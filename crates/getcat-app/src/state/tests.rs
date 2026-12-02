@@ -9446,3 +9446,270 @@ fn ws_tab_draws_composer_templates_and_timeline(cx: &mut TestAppContext) {
     });
     cx.read(|app| assert_eq!(tab.read(app).ws.selected, Some(1)));
 }
+
+/// 极简 MCP 服务器（无状态版）：按 JSON-RPC method 应答，支持 keep-alive 的多次请求。
+/// `tools/call` 回显 `arguments` 的 JSON 文本；`fail` 工具回 JSON-RPC 错误。
+fn mcp_fake_server() -> String {
+    fn handle(body: &serde_json::Value) -> (u16, serde_json::Value) {
+        let id = body["id"].clone();
+        let ok = |result: serde_json::Value| {
+            (
+                200,
+                serde_json::json!({"jsonrpc": "2.0", "id": id, "result": result}),
+            )
+        };
+        match body["method"].as_str().unwrap_or("") {
+            "tools/list" => ok(serde_json::json!({"tools": [
+                {"name": "add", "description": "Add numbers", "inputSchema": {
+                    "type": "object",
+                    "properties": {"a": {"type": "integer"}, "b": {"type": "integer"}, "note": {"type": "string"}},
+                    "required": ["a", "b"]
+                }},
+                {"name": "fail", "inputSchema": {"type": "object"}}
+            ]})),
+            "tools/call" if body["params"]["name"] == "fail" => (
+                200,
+                serde_json::json!({"jsonrpc": "2.0", "id": id, "error": {"code": -32000, "message": "boom"}}),
+            ),
+            "tools/call" => ok(serde_json::json!({"content": [
+                {"type": "text", "text": body["params"]["arguments"].to_string()}
+            ]})),
+            "resources/list" => {
+                ok(serde_json::json!({"resources": [{"uri": "mem://a", "name": "a"}]}))
+            }
+            "resources/read" => {
+                ok(serde_json::json!({"contents": [{"uri": "mem://a", "text": "A"}]}))
+            }
+            _ => (
+                404,
+                serde_json::json!({"jsonrpc": "2.0", "id": id, "error": {"code": -32601, "message": "not found"}}),
+            ),
+        }
+    }
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    std::thread::spawn(move || {
+        while let Ok((mut stream, _)) = listener.accept() {
+            std::thread::spawn(move || {
+                let mut buf = Vec::new();
+                let mut chunk = [0u8; 4096];
+                loop {
+                    // 读到一个完整请求（头 + Content-Length 正文）
+                    let Some(head_end) = buf.windows(4).position(|w| w == b"\r\n\r\n") else {
+                        match stream.read(&mut chunk) {
+                            Ok(0) | Err(_) => return,
+                            Ok(n) => buf.extend_from_slice(&chunk[..n]),
+                        }
+                        continue;
+                    };
+                    let head = String::from_utf8_lossy(&buf[..head_end]).to_lowercase();
+                    let len: usize = head
+                        .lines()
+                        .find_map(|l| l.strip_prefix("content-length:"))
+                        .and_then(|v| v.trim().parse().ok())
+                        .unwrap_or(0);
+                    while buf.len() < head_end + 4 + len {
+                        match stream.read(&mut chunk) {
+                            Ok(0) | Err(_) => return,
+                            Ok(n) => buf.extend_from_slice(&chunk[..n]),
+                        }
+                    }
+                    let body: serde_json::Value =
+                        serde_json::from_slice(&buf[head_end + 4..head_end + 4 + len])
+                            .unwrap_or_default();
+                    buf.drain(..head_end + 4 + len);
+                    let (status, reply) = handle(&body);
+                    let text = reply.to_string();
+                    let resp = format!(
+                        "HTTP/1.1 {status} X\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{text}",
+                        text.len()
+                    );
+                    if stream.write_all(resp.as_bytes()).is_err() {
+                        return;
+                    }
+                }
+            });
+        }
+    });
+    format!("http://{addr}/mcp")
+}
+
+fn mcp_connected_sheet(cx: &mut VisualTestContext) -> Entity<crate::ui::mcp_sheet::McpSheet> {
+    use crate::ui::mcp_sheet::{McpPhase, McpSheet};
+    let url = mcp_fake_server();
+    let sheet = cx.update(|window, cx| cx.new(|cx| McpSheet::new(window, cx)));
+    cx.update(|window, cx| {
+        sheet.update(cx, |s, cx| {
+            s.url.update(cx, |u, cx| u.set_value(url, window, cx));
+            s.connect(cx);
+        })
+    });
+    wait_until(cx, |cx| {
+        cx.read(|app| !matches!(sheet.read(app).phase, McpPhase::Connecting))
+    });
+    sheet
+}
+
+#[gpui_kit::test]
+fn mcp_sheet_connects_and_lists_tools(cx: &mut TestAppContext) {
+    use crate::ui::mcp_sheet::{ListSlot, McpPhase, McpTab};
+    cx.executor().allow_parking();
+    let cx = init(cx);
+    let sheet = mcp_connected_sheet(cx);
+    cx.read(|app| {
+        let s = sheet.read(app);
+        assert!(
+            matches!(s.phase, McpPhase::Connected { .. }),
+            "{:?}",
+            s.phase
+        );
+        let ListSlot::Ready(tools) = &s.tools else {
+            panic!("{:?}", s.tools)
+        };
+        assert_eq!(tools.len(), 2);
+        assert_eq!(tools[0].name, "add");
+        assert!(matches!(&s.resources, ListSlot::Ready(r) if r.len() == 1));
+        // 服务器不支持 prompts：只有这一页报错，不影响连接
+        assert!(matches!(&s.prompts, ListSlot::Failed(_)));
+        assert_eq!(s.tab, McpTab::Tools);
+    });
+    // 资源页：选中后读取
+    cx.update(|window, cx| {
+        sheet.update(cx, |s, cx| {
+            s.select_tab(McpTab::Resources, cx);
+            s.select(0, window, cx);
+            s.invoke(cx);
+        })
+    });
+    wait_until(cx, |cx| {
+        cx.read(|app| {
+            matches!(
+                sheet.read(app).call,
+                crate::ui::mcp_sheet::CallState::Done(_)
+            )
+        })
+    });
+    cx.update(|window, cx| window.blur(cx));
+    let element = sheet.clone();
+    cx.draw(point(px(0.), px(0.)), size(px(640.), px(900.)), |_, _| {
+        element.into_any_element()
+    });
+}
+
+#[gpui_kit::test]
+fn mcp_tool_form_calls_with_arguments(cx: &mut TestAppContext) {
+    use crate::ui::mcp_sheet::CallState;
+    cx.executor().allow_parking();
+    let cx = init(cx);
+    let sheet = mcp_connected_sheet(cx);
+    cx.update(|window, cx| sheet.update(cx, |s, cx| s.select(0, window, cx)));
+    cx.read(|app| {
+        let names: Vec<_> = sheet
+            .read(app)
+            .form
+            .iter()
+            .map(|r| r.spec.name.clone())
+            .collect();
+        assert_eq!(names, ["a", "b", "note"]);
+    });
+    // 类型不对：不发请求，表单报错
+    cx.update(|window, cx| {
+        sheet.update(cx, |s, cx| {
+            s.form[0]
+                .input
+                .update(cx, |i, cx| i.set_value("x", window, cx));
+            s.form[1]
+                .input
+                .update(cx, |i, cx| i.set_value("2", window, cx));
+            s.invoke(cx);
+        })
+    });
+    cx.read(|app| {
+        let s = sheet.read(app);
+        assert!(s.form_error.is_some());
+        assert!(matches!(s.call, CallState::Idle));
+    });
+    cx.update(|window, cx| {
+        sheet.update(cx, |s, cx| {
+            s.form[0]
+                .input
+                .update(cx, |i, cx| i.set_value("1", window, cx));
+            s.invoke(cx);
+        })
+    });
+    wait_until(cx, |cx| {
+        cx.read(|app| !matches!(sheet.read(app).call, CallState::Running))
+    });
+    cx.read(|app| {
+        let s = sheet.read(app);
+        assert!(s.form_error.is_none());
+        let CallState::Done(out) = &s.call else {
+            panic!("{:?}", s.call)
+        };
+        assert_eq!(out.texts(), vec![r#"{"a":1,"b":2}"#.to_string()]);
+    });
+}
+
+#[gpui_kit::test]
+fn mcp_error_is_shown(cx: &mut TestAppContext) {
+    use crate::ui::mcp_sheet::{CallState, McpPhase, McpSheet};
+    cx.executor().allow_parking();
+    let cx = init(cx);
+    let sheet = mcp_connected_sheet(cx);
+    cx.update(|window, cx| {
+        sheet.update(cx, |s, cx| {
+            s.select(1, window, cx);
+            s.invoke(cx);
+        })
+    });
+    wait_until(cx, |cx| {
+        cx.read(|app| !matches!(sheet.read(app).call, CallState::Running))
+    });
+    cx.read(|app| {
+        let CallState::Failed(e) = &sheet.read(app).call else {
+            panic!()
+        };
+        assert!(e.contains("boom"), "{e}");
+    });
+    // 连不上的地址：连接失败
+    let other = cx.update(|window, cx| cx.new(|cx| McpSheet::new(window, cx)));
+    cx.update(|window, cx| {
+        other.update(cx, |s, cx| {
+            s.url.update(cx, |u, cx| {
+                u.set_value("http://127.0.0.1:1/mcp", window, cx)
+            });
+            s.connect(cx);
+        })
+    });
+    wait_until(cx, |cx| {
+        cx.read(|app| !matches!(other.read(app).phase, McpPhase::Connecting))
+    });
+    cx.read(|app| assert!(matches!(other.read(app).phase, McpPhase::Failed(_))));
+}
+
+#[gpui_kit::test]
+fn tool_rail_opens_and_toggles_mcp_sheet(cx: &mut TestAppContext) {
+    init_globals(cx);
+    let slot: Rc<RefCell<Option<Entity<Workspace>>>> = Rc::new(RefCell::new(None));
+    let slot_for_root = slot.clone();
+    let (_, cx) = cx.add_window_view(move |window, cx| {
+        let ws = cx.new(|cx| Workspace::new(window, cx));
+        *slot_for_root.borrow_mut() = Some(ws.clone());
+        Root::new(ws, window, cx)
+    });
+    let ws = slot.borrow_mut().take().unwrap();
+    cx.update(|window, cx| {
+        ws.update(cx, |ws, cx| {
+            ws.open_tool_section(ToolSection::Mcp, window, cx)
+        })
+    });
+    cx.run_until_parked();
+    cx.read(|app| assert_eq!(ws.read(app).open_tool(), Some(ToolSection::Mcp)));
+    cx.update(|window, cx| {
+        ws.update(cx, |ws, cx| {
+            ws.open_tool_section(ToolSection::Mcp, window, cx)
+        })
+    });
+    cx.run_until_parked();
+    cx.read(|app| assert_eq!(ws.read(app).open_tool(), None));
+}

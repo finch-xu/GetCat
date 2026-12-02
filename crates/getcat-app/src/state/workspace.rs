@@ -61,6 +61,7 @@ use crate::ui::cookies_sheet::{COOKIES_SHEET_WIDTH, CookiesSheet};
 use crate::ui::curl_sheet::{CURL_SHEET_WIDTH, CurlSheet, import_button};
 use crate::ui::folder_settings_sheet::{FOLDER_SETTINGS_SHEET_WIDTH, FolderSettingsSheet};
 use crate::ui::import_sheet::{IMPORT_SHEET_WIDTH, ImportSheet, collection_import_button};
+use crate::ui::mcp_sheet::{MCP_SHEET_WIDTH, McpSheet};
 use crate::ui::runner_sheet::{RUNNER_SHEET_WIDTH, RunnerSheet, RunnerSheetEvent};
 use crate::ui::settings_dialog::{SettingsPage, open_settings, open_settings_page};
 use crate::ui::tab_strip::{TabDragState, next_tab_rows, page_count, tabs_per_page};
@@ -112,6 +113,8 @@ pub enum ToolSection {
     Cookies,
     /// 运行集合抽屉；也能从文件夹右键带着文件夹打开。
     Runner,
+    /// MCP 客户端抽屉（连接、列出 tools / resources / prompts、调用）。
+    Mcp,
     /// 文件夹设置抽屉：从侧栏右键打开，不在图标栏上（不在 `ALL` 里）。
     FolderSettings,
     /// 对比响应抽屉：从历史行右键打开，同样不在图标栏上。
@@ -119,13 +122,14 @@ pub enum ToolSection {
 }
 
 impl ToolSection {
-    pub const ALL: [ToolSection; 6] = [
+    pub const ALL: [ToolSection; 7] = [
         ToolSection::CodeGen,
         ToolSection::ImportCurl,
         ToolSection::ImportCollection,
         ToolSection::Variables,
         ToolSection::Cookies,
         ToolSection::Runner,
+        ToolSection::Mcp,
     ];
 }
 
@@ -195,6 +199,8 @@ pub struct Workspace {
     pub(crate) cookies_sheet: Entity<CookiesSheet>,
     pub(crate) compare_sheet: Entity<CompareSheet>,
     pub(crate) runner_sheet: Entity<RunnerSheet>,
+    /// MCP 抽屉：关掉再开连接仍在（会话内）
+    pub(crate) mcp_sheet: Entity<McpSheet>,
     pub(crate) palette: Entity<CommandPalette>,
     /// 命令面板是否开着（对话框没法从测试窗口里查询，自己记）。
     palette_open: bool,
@@ -286,6 +292,7 @@ impl Workspace {
             cookies_sheet: cx.new(|cx| CookiesSheet::new(window, cx)),
             compare_sheet: cx.new(|_| CompareSheet::new()),
             runner_sheet: cx.new(|cx| RunnerSheet::new(window, cx)),
+            mcp_sheet: cx.new(|cx| McpSheet::new(window, cx)),
             palette: cx.new(|cx| CommandPalette::new(window, cx)),
             palette_open: false,
             compare_mark: None,
@@ -2915,6 +2922,7 @@ impl Workspace {
             }
             ToolSection::Cookies => self.open_cookies_sheet(window, cx),
             ToolSection::Runner => self.open_runner(None, window, cx),
+            ToolSection::Mcp => self.open_mcp_sheet(window, cx),
             // 不在图标栏上，只从侧栏右键带着文件夹 id 打开
             ToolSection::FolderSettings => {
                 if let Some(id) = self.folder_settings_sheet.read(cx).folder() {
@@ -3379,6 +3387,18 @@ impl Workspace {
         window.open_sheet(cx, move |sh, _, _| {
             sh.size(px(RUNNER_SHEET_WIDTH))
                 .title(div().child(tr!("runner.title")))
+                .child(sheet.clone())
+        });
+        cx.notify();
+    }
+
+    /// 打开「MCP」抽屉。
+    pub fn open_mcp_sheet(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.open_tool = Some(ToolSection::Mcp);
+        let sheet = self.mcp_sheet.clone();
+        window.open_sheet(cx, move |sh, _, _| {
+            sh.size(px(MCP_SHEET_WIDTH))
+                .title(div().child(tr!("mcp.title")))
                 .child(sheet.clone())
         });
         cx.notify();

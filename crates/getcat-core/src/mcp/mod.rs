@@ -14,6 +14,9 @@ use std::time::Instant;
 
 use serde_json::{Value, json};
 
+/// 调用参数 / 结果的 JSON 值（app 不直接依赖 serde_json）
+pub use serde_json::Value as JsonValue;
+
 pub const STATELESS_VERSION: &str = "2026-07-28";
 pub const SESSION_VERSION: &str = "2025-06-18";
 const ACCEPT: &str = "application/json, text/event-stream";
@@ -41,6 +44,8 @@ pub enum McpError {
     InvalidResponse(String),
     #[error("not initialized")]
     NotInitialized,
+    #[error("invalid URL: {0}")]
+    InvalidUrl(String),
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -143,6 +148,25 @@ impl McpClient {
             session: None,
             next_id: 1,
         }
+    }
+
+    /// 从设置建好的 client 组里按主机挑一个（代理、客户端证书与普通请求一致）
+    pub fn from_set(
+        set: &crate::client_cert::ClientSet,
+        endpoint: &str,
+        headers: Vec<(String, String)>,
+        version: McpVersion,
+    ) -> Result<Self, McpError> {
+        let url = url::Url::parse(endpoint.trim())
+            .map_err(|e| McpError::InvalidUrl(format!("{endpoint}: {e}")))?;
+        if !matches!(url.scheme(), "http" | "https") {
+            return Err(McpError::InvalidUrl(endpoint.to_string()));
+        }
+        let clients = set
+            .select(&url)
+            .map_err(|e| McpError::Transport(e.to_string()))?;
+        let http = clients.get(crate::model::HttpVersionPref::Auto).clone();
+        Ok(Self::new(http, url.to_string(), headers, version))
     }
 
     pub fn version(&self) -> McpVersion {

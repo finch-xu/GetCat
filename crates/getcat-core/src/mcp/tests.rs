@@ -339,3 +339,25 @@ fn build_arguments_validates_types() {
     let err = build_arguments(&fields, &vals(&[("text", "a"), ("opts", "{")])).unwrap_err();
     assert_eq!(err.field, "opts");
 }
+
+#[tokio::test]
+async fn client_from_set_parses_endpoint() {
+    let set = crate::http::build_client_set(&crate::model::RequestSettings::default(), None);
+    assert!(matches!(
+        McpClient::from_set(&set, "not a url", vec![], McpVersion::Stateless2026),
+        Err(McpError::InvalidUrl(_))
+    ));
+    let server = MockServer::start().await;
+    Mock::given(body_partial_json(json!({"method": "tools/list"})))
+        .respond_with(rpc_result(json!({"tools": []})))
+        .mount(&server)
+        .await;
+    let mut c = McpClient::from_set(
+        &set,
+        &format!("{}/mcp", server.uri()),
+        vec![],
+        McpVersion::Stateless2026,
+    )
+    .unwrap();
+    assert!(c.list_tools().await.unwrap().is_empty());
+}
