@@ -503,7 +503,6 @@ fn colon_to_brace(url: &str) -> String {
 }
 
 /// 导出用：整段的 `{name}` 换回 `:name`。
-#[allow(dead_code)] // 导出（M4 Task 4）接上后去掉
 pub(crate) fn brace_to_colon(url: &str) -> String {
     url.split('/')
         .map(|seg| {

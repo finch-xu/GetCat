@@ -59,7 +59,7 @@
               "raw": "{{baseUrl}}/users?page=1&per_page=20",
               "host": ["{{baseUrl}}"],
               "path": ["users"],
-              "query": [{ "key": "page", "value": "1" }, { "key": "per_page", "value": "20" }]
+              "query": [{ "key": "page", "value": "1" }, { "key": "per_page", "value": "20" }, { "key": "sort", "value": "name", "disabled": true }]
             }
           }
         },

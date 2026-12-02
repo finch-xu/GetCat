@@ -6,6 +6,7 @@ pub mod client_cert;
 pub mod codegen;
 pub mod cookies;
 pub mod detect;
+pub mod export;
 pub mod folders;
 pub mod http;
 pub mod import;
