@@ -909,6 +909,9 @@ pub struct WorkspaceState {
     /// 旧文件没有此字段时为单行；越界值读入后夹回合法范围。
     #[serde(default = "default_tab_rows")]
     pub tab_rows: u8,
+    /// 侧栏里展开着的文件夹。指向已删除文件夹的 id 无害，读入时忽略。
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub expanded_folders: Vec<Ulid>,
 }
 
 /// 标签栏多行模式的行数上限。再多行标签栏就该自己占半屏了。
@@ -932,6 +935,7 @@ impl Default for WorkspaceState {
             theme: ThemePref::default(),
             split: SplitDirection::default(),
             tab_rows: default_tab_rows(),
+            expanded_folders: Vec::new(),
         }
     }
 }

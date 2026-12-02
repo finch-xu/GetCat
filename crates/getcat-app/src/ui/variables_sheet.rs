@@ -34,6 +34,8 @@ use gpui_kit::{
 };
 
 use crate::i18n::{Locale, tr};
+use crate::state::collections::{self, CollectionsHandle};
+use crate::state::folder_tree;
 use crate::state::variables::{self, VariablesHandle};
 use crate::ui::kv_table::{KvPlaceholder, KvTable, KvTableEvent};
 use crate::ui::text::postman_env_error_line;
@@ -47,14 +49,14 @@ pub enum SheetScope {
     #[default]
     Global,
     Environment,
-    Group,
+    Folder,
 }
 
 impl SheetScope {
     pub const ALL: [SheetScope; 3] = [
         SheetScope::Global,
         SheetScope::Environment,
-        SheetScope::Group,
+        SheetScope::Folder,
     ];
 
     pub fn index(self) -> usize {
@@ -69,7 +71,7 @@ impl SheetScope {
         match self {
             SheetScope::Global => tr!("variables.scope_global"),
             SheetScope::Environment => tr!("variables.scope_environment"),
-            SheetScope::Group => tr!("variables.scope_group"),
+            SheetScope::Folder => tr!("variables.scope_folder"),
         }
     }
 }
@@ -122,12 +124,12 @@ pub struct VariablesSheet {
     scope: SheetScope,
     /// 环境页当前选中的环境（不一定是激活的那个）。
     env_id: Option<Ulid>,
-    /// 分类页当前选中的分类。
-    group: Option<String>,
-    /// 分类候选（打开抽屉时由 Workspace 传入快照）。
-    groups: Vec<String>,
+    /// 文件夹页当前选中的文件夹。
+    folder: Option<Ulid>,
+    /// 文件夹候选：`(id, 路径标签)`，按树的先序；随全局文件夹树刷新。
+    folders: Vec<(Ulid, String)>,
     env_select: Entity<LabelSelect>,
-    group_select: Entity<LabelSelect>,
+    folder_select: Entity<LabelSelect>,
     /// 上一次灌进 `env_select` 的 `(各环境名, 选中下标)`：没变就不重灌，
     /// 免得每次写回（每次按键）都重置下拉的高亮与滚动。
     env_items: (Vec<SharedString>, Option<usize>),
@@ -140,7 +142,7 @@ pub struct VariablesSheet {
 impl VariablesSheet {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let env_select = cx.new(|cx| SelectState::new(Vec::new(), None, window, cx));
-        let group_select = cx.new(|cx| SelectState::new(Vec::new(), None, window, cx));
+        let folder_select = cx.new(|cx| SelectState::new(Vec::new(), None, window, cx));
         let env_name = cx
             .new(|cx| InputState::new(window, cx).placeholder(tr!("variables.rename_placeholder")));
         let table =
@@ -160,17 +162,22 @@ impl VariablesSheet {
                 },
             ),
             cx.subscribe_in(
-                &group_select,
+                &folder_select,
                 window,
                 |this, sel, _: &SelectEvent<Vec<SharedString>>, window, cx| {
                     let ix = sel.read(cx).selected_index(cx).map(|p| p.row);
-                    this.group = ix.and_then(|ix| this.groups.get(ix).cloned());
+                    this.folder = ix.and_then(|ix| this.folders.get(ix).map(|(id, _)| *id));
                     this.fill_table(window, cx);
                 },
             ),
             cx.subscribe_in(&env_name, window, Self::on_env_name_event),
             // 变量表会在抽屉开着时被后台改写（响应到达后的提取、前置操作），抽屉必须跟上
             cx.observe_global_in::<VariablesHandle>(window, Self::on_variables_changed),
+            // 文件夹被改名 / 删除 / 新建时下拉跟上
+            cx.observe_global_in::<CollectionsHandle>(window, |this, window, cx| {
+                this.refresh_folder_items(window, cx);
+                this.fill_table(window, cx);
+            }),
             // 改名输入框的占位符驻留在 InputState 里，切换界面语言时自己刷新
             cx.observe_global_in::<Locale>(window, |this, window, cx| {
                 this.env_name.update(cx, |s, cx| {
@@ -181,10 +188,10 @@ impl VariablesSheet {
         Self {
             scope: SheetScope::Global,
             env_id: None,
-            group: None,
-            groups: Vec::new(),
+            folder: None,
+            folders: Vec::new(),
             env_select,
-            group_select,
+            folder_select,
             env_items: (Vec::new(), None),
             env_name,
             table,
@@ -204,8 +211,13 @@ impl VariablesSheet {
     }
 
     #[cfg(test)]
-    pub fn group_select(&self) -> &Entity<LabelSelect> {
-        &self.group_select
+    pub fn folder_select(&self) -> &Entity<LabelSelect> {
+        &self.folder_select
+    }
+
+    #[cfg(test)]
+    pub fn folder_for_test(&self) -> Option<Ulid> {
+        self.folder
     }
 
     #[cfg(test)]
@@ -214,28 +226,20 @@ impl VariablesSheet {
     }
 
     /// 打开抽屉时由 Workspace 调用：定位到某一页，重读变量表。
-    /// `group` 为 None 时分类页取候选里的第一个。
+    /// `folder` 为 None 时文件夹页取候选里的第一个。
     pub fn load(
         &mut self,
         scope: SheetScope,
-        group: Option<String>,
-        groups: Vec<String>,
+        folder: Option<Ulid>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         self.scope = scope;
-        self.groups = groups;
-        // 指名的分类不在候选里（调用方快照与变量表不同步）也照样能编辑
-        if let Some(g) = &group
-            && !self.groups.contains(g)
-        {
-            self.groups.push(g.clone());
-        }
-        self.group = group.or_else(|| self.groups.first().cloned());
+        self.folder = folder;
         self.env_id = default_env_id(variables::variables(cx));
         self.notice = None;
         self.refresh_env_items(window, cx);
-        self.refresh_group_items(window, cx);
+        self.refresh_folder_items(window, cx);
         self.fill_table(window, cx);
     }
 
@@ -309,10 +313,9 @@ impl VariablesSheet {
                 .find(|e| Some(e.id) == self.env_id)
                 .map(|e| e.variables.clone())
                 .unwrap_or_default(),
-            SheetScope::Group => self
-                .group
-                .as_deref()
-                .map(|g| sets.group_vars(Some(g)).to_vec())
+            SheetScope::Folder => self
+                .folder
+                .map(|id| sets.folder_vars(id).to_vec())
                 .unwrap_or_default(),
         }
     }
@@ -370,18 +373,23 @@ impl VariablesSheet {
         });
     }
 
-    fn refresh_group_items(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    /// 按全局文件夹树重建候选；选中的文件夹已不存在时回落到第一个。
+    fn refresh_folder_items(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.folders = folder_tree::folder_options(collections::collections(cx));
+        if !self.folders.iter().any(|(id, _)| Some(*id) == self.folder) {
+            self.folder = self.folders.first().map(|(id, _)| *id);
+        }
         let items: Vec<SharedString> = self
-            .groups
+            .folders
             .iter()
-            .map(|g| SharedString::from(g.clone()))
+            .map(|(_, label)| SharedString::from(label.clone()))
             .collect();
         let selected = self
-            .groups
+            .folders
             .iter()
-            .position(|g| Some(g) == self.group.as_ref())
+            .position(|(id, _)| Some(*id) == self.folder)
             .map(IndexPath::new);
-        self.group_select.update(cx, |s, cx| {
+        self.folder_select.update(cx, |s, cx| {
             s.set_items(items, window, cx);
             s.set_selected_index(selected, window, cx);
         });
@@ -390,7 +398,7 @@ impl VariablesSheet {
     /// 表格改动 → 写回当前页。
     fn commit_table(&mut self, cx: &mut Context<Self>) {
         let vars = self.table.read(cx).variables(cx);
-        let (scope, env_id, group) = (self.scope, self.env_id, self.group.clone());
+        let (scope, env_id, folder) = (self.scope, self.env_id, self.folder);
         variables::update(cx, |s| match scope {
             SheetScope::Global => s.globals = vars,
             SheetScope::Environment => {
@@ -398,13 +406,13 @@ impl VariablesSheet {
                     e.variables = vars;
                 }
             }
-            SheetScope::Group => {
-                if let Some(g) = group {
-                    // 清空的分类不留空条目，variables.json 里只有真正挂着变量的分类
+            SheetScope::Folder => {
+                if let Some(id) = folder {
+                    // 清空的文件夹不留空条目，variables.json 里只有真正挂着变量的文件夹
                     if vars.is_empty() {
-                        s.groups.remove(&g);
+                        s.folders.remove(&id);
                     } else {
-                        s.groups.insert(g, vars);
+                        s.folders.insert(id, vars);
                     }
                 }
             }
@@ -594,7 +602,7 @@ impl VariablesSheet {
                     .iter()
                     .any(|e| e.id == id)
             }),
-            SheetScope::Group => false,
+            SheetScope::Folder => false,
         }
     }
 
@@ -633,7 +641,7 @@ impl VariablesSheet {
                     postman_env::render(&env.name, PostmanScope::Environment, &env.variables),
                 ))
             }
-            SheetScope::Group => None,
+            SheetScope::Folder => None,
         }
     }
 
@@ -727,7 +735,7 @@ impl Render for VariablesSheet {
             .child(match scope {
                 SheetScope::Global => self.render_import_export(cx),
                 SheetScope::Environment => self.render_env_toolbar(cx),
-                SheetScope::Group => self.render_group_toolbar(),
+                SheetScope::Folder => self.render_folder_toolbar(),
             })
             .when_some(self.notice.as_ref(), |v, notice| {
                 let text = notice.text();
@@ -841,17 +849,17 @@ impl VariablesSheet {
             .into_any_element()
     }
 
-    fn render_group_toolbar(&self) -> AnyElement {
+    fn render_folder_toolbar(&self) -> AnyElement {
         h_flex()
             .flex_none()
             .gap_2()
             .items_center()
             .child(
                 div().w_64().flex_none().child(
-                    Select::new(&self.group_select)
+                    Select::new(&self.folder_select)
                         .small()
-                        .disabled(self.groups.is_empty())
-                        .accessibility_label(tr!("variables.group_select_aria")),
+                        .disabled(self.folders.is_empty())
+                        .accessibility_label(tr!("variables.folder_select_aria")),
                 ),
             )
             .into_any_element()
@@ -862,7 +870,7 @@ impl VariablesSheet {
             SheetScope::Environment if self.env_id.is_none() => {
                 Some(tr!("variables.no_environment"))
             }
-            SheetScope::Group if self.group.is_none() => Some(tr!("variables.no_group")),
+            SheetScope::Folder if self.folder.is_none() => Some(tr!("variables.no_folder")),
             _ => None,
         };
         if let Some(text) = empty_hint {

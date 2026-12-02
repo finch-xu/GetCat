@@ -27,6 +27,7 @@ static EMPTY: VariableSets = VariableSets {
     globals: Vec::new(),
     environments: Vec::new(),
     active_environment: None,
+    folders: BTreeMap::new(),
     groups: BTreeMap::new(),
 };
 
@@ -52,6 +53,11 @@ pub fn should_persist(path: &Path, errors: &[LoadError]) -> bool {
         );
     }
     !unreadable
+}
+
+/// 变量改动当前会不会落盘（没安装全局时按会处理）。
+pub fn persists(cx: &App) -> bool {
+    cx.try_global::<VariablesHandle>().is_none_or(|h| h.persist)
 }
 
 pub fn variables(cx: &App) -> &VariableSets {
@@ -84,10 +90,11 @@ pub fn set_active_environment(cx: &mut App, id: Option<Ulid>) {
     update(cx, |s| s.active_environment = id);
 }
 
-/// 按当前变量表替换一份草稿；`group` 是这条请求所属的分类（未保存 / 未分类为 None）。
+/// 按当前变量表替换一份草稿；`chain` 是请求所在文件夹的祖先链（根 → 叶，未归类为空），
+/// 见 [`crate::state::collections::chain`]。
 /// 按值接收：调用方手里都是刚取出、用完即丢的草稿，省掉一次多 MB body 的克隆。
-pub fn resolve(cx: &App, group: Option<&str>, draft: RequestDraft) -> Resolved {
-    vars::resolve_draft(draft, &variables(cx).context(group))
+pub fn resolve(cx: &App, chain: &[Ulid], draft: RequestDraft) -> Resolved {
+    vars::resolve_draft(draft, &variables(cx).context(chain))
 }
 
 /// 一次发送的准备结果，见 [`prepare_send`]。
@@ -105,18 +112,18 @@ pub struct PreparedSend {
 /// 发送前的变量处理：在全局变量表的**副本**上依次执行前置操作，再按副本替换草稿——
 /// 顺序决定了 `{{ts}}` 能引用前置操作刚设的值。本函数不改全局、不写盘。
 /// 按值接收草稿，理由同 [`resolve`]。
-pub fn prepare_send(cx: &App, group: Option<&str>, draft: RequestDraft) -> PreparedSend {
+pub fn prepare_send(cx: &App, chain: &[Ulid], draft: RequestDraft) -> PreparedSend {
     let current = variables(cx);
     if !draft.pre_ops.iter().any(|o| o.enabled) {
         return PreparedSend {
             next: None,
             pre_results: Vec::new(),
-            resolved: vars::resolve_draft(draft, &current.context(group)),
+            resolved: vars::resolve_draft(draft, &current.context(chain)),
         };
     }
     let mut next = current.clone();
-    let pre = ops::run_pre_ops(&draft.pre_ops, &mut next, group);
-    let mut resolved = vars::resolve_draft(draft, &next.context(group));
+    let pre = ops::run_pre_ops(&draft.pre_ops, &mut next, chain);
+    let mut resolved = vars::resolve_draft(draft, &next.context(chain));
     resolved.unresolved.extend(pre.unresolved);
     PreparedSend {
         next: Some(next),
@@ -127,9 +134,9 @@ pub fn prepare_send(cx: &App, group: Option<&str>, draft: RequestDraft) -> Prepa
 
 /// 把后置提取的值写进变量表，并把写不进去的提取行改写为「跳过」。
 /// 调用方负责先做 generation 校验；渲染「操作」页签之前必须先调它。
-pub fn apply_extracted(cx: &mut App, group: Option<&str>, report: &mut PostReport) {
+pub fn apply_extracted(cx: &mut App, chain: &[Ulid], report: &mut PostReport) {
     if report.extracted.is_empty() {
         return;
     }
-    update(cx, |sets| ops::apply_extracted(report, sets, group));
+    update(cx, |sets| ops::apply_extracted(report, sets, chain));
 }

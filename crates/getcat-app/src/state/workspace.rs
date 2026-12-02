@@ -4,8 +4,10 @@
 // gpui 重导出的 `#[proc_macro_attribute] test`，与标准库 `#[test]` 同名冲突，
 // 导致该属性宏对自身生成的 `#[test]` 反复展开直至递归上限溢出。
 use std::cell::Cell;
+use std::collections::HashSet;
 use std::rc::Rc;
 
+use getcat_core::folders::{Collections, Folder, normalize_folder_name};
 use getcat_core::model::{
     HistoryEntry, MAX_HISTORY_ENTRIES, MAX_TAB_ROWS, Method, SavedRequest, SplitDirection,
     TabDraft, TabId, ThemePref, Ulid, WorkspaceState, now_ms,
@@ -35,8 +37,9 @@ use gpui_updater_core::UpdateStatus;
 
 use crate::brand::APP_NAME;
 use crate::i18n::tr;
+use crate::state::collections;
+use crate::state::folder_tree::{self, TreeRow};
 use crate::state::request_tab::{CompletedRequest, RequestTab, SendPulse};
-use crate::state::saved_filter::{self, SavedFilter};
 use crate::state::settings;
 use crate::state::store::{banner, store};
 use crate::state::update;
@@ -125,8 +128,8 @@ pub struct Workspace {
     saved: Rc<Vec<SavedRequest>>,
     /// 侧栏列表的滚动句柄。
     saved_scroll: UniformListScrollHandle,
-    /// 侧栏「已保存」当前的过滤器。会话状态，不落盘（spec §3），重启回「全部」。
-    saved_filter: SavedFilter,
+    /// 侧栏「已保存」树里展开着的文件夹；写入 workspace.json。
+    expanded_folders: HashSet<Ulid>,
     /// 请求历史记录，最新在前，上限 [`MAX_HISTORY_ENTRIES`]；Rc 让侧栏列表每帧只 clone 指针。
     history: Rc<Vec<HistoryEntry>>,
     /// 历史列表的虚拟滚动句柄。
@@ -183,6 +186,8 @@ impl Workspace {
             settings: _,
             // 变量由全局句柄管理，这里不用
             variables: _,
+            // 文件夹树同理，由全局句柄管理（main 里已安装并完成旧分类迁移）
+            collections: _,
             mut history,
             drafts,
             requests,
@@ -204,7 +209,7 @@ impl Workspace {
             split: state.split,
             saved: Rc::new(saved),
             saved_scroll: UniformListScrollHandle::new(),
-            saved_filter: SavedFilter::default(),
+            expanded_folders: state.expanded_folders.iter().copied().collect(),
             history: Rc::new(history),
             history_scroll: UniformListScrollHandle::new(),
             tab_scroll: ScrollHandle::new(),
@@ -265,6 +270,12 @@ impl Workspace {
                 cx.notify()
             }),
         );
+        // 文件夹树同理：侧栏、URL 栏的文件夹路径都直接读全局
+        ws._subs.push(
+            cx.observe_global_in::<collections::CollectionsHandle>(window, |_this, _window, cx| {
+                cx.notify()
+            }),
+        );
 
         let (drafts, active) = order_drafts(&state, drafts);
         let split = ws.split;
@@ -274,7 +285,7 @@ impl Workspace {
                 .and_then(|id| ws.saved.iter().find(|r| r.id == id));
             let saved_name: Option<SharedString> =
                 saved.map(|r| SharedString::from(r.name.clone()));
-            let saved_group = saved.and_then(|r| r.group.clone());
+            let saved_folder = saved.and_then(|r| r.folder);
             let still_saved = saved_name.is_some();
             let tab = cx.new(|cx| {
                 let mut tab = RequestTab::new(d.id, window, cx);
@@ -283,7 +294,7 @@ impl Workspace {
                 // 对应的已保存请求文件已不存在（被手工删除）：退化为有改动的未保存 Tab
                 tab.saved_id = d.saved_id.filter(|_| still_saved);
                 tab.saved_name = saved_name;
-                tab.saved_group = saved_group;
+                tab.saved_folder = saved_folder;
                 tab.dirty = d.dirty || (d.saved_id.is_some() && !still_saved);
                 tab
             });
@@ -684,6 +695,11 @@ impl Workspace {
             theme: self.theme,
             split: self.split,
             tab_rows: self.tab_rows,
+            expanded_folders: {
+                let mut ids: Vec<Ulid> = self.expanded_folders.iter().copied().collect();
+                ids.sort();
+                ids
+            },
         }
     }
 
@@ -818,20 +834,46 @@ impl Workspace {
         &self.saved_scroll
     }
 
-    pub(crate) fn saved_filter(&self) -> &SavedFilter {
-        &self.saved_filter
+    /// 侧栏「已保存」树当前的可见行。
+    pub(crate) fn tree_rows(&self, cx: &App) -> Vec<TreeRow> {
+        folder_tree::visible_rows(
+            collections::collections(cx),
+            &self.saved,
+            &self.expanded_folders,
+        )
     }
 
-    pub fn set_saved_filter(&mut self, filter: SavedFilter, cx: &mut Context<Self>) {
-        if self.saved_filter != filter {
-            self.saved_filter = filter;
+    #[cfg(test)]
+    pub fn is_folder_expanded(&self, id: Ulid) -> bool {
+        self.expanded_folders.contains(&id)
+    }
+
+    /// 展开 / 折叠一个文件夹（写入 workspace.json）。
+    pub fn toggle_folder(&mut self, id: Ulid, cx: &mut Context<Self>) {
+        if !self.expanded_folders.remove(&id) {
+            self.expanded_folders.insert(id);
+        }
+        self.persist_workspace(cx);
+        cx.notify();
+    }
+
+    /// 展开一个请求的全部祖先文件夹，让它在树里可见。
+    pub fn reveal_saved(&mut self, id: Ulid, cx: &mut Context<Self>) {
+        let Some(folder) = self
+            .saved
+            .iter()
+            .find(|r| r.id == id)
+            .and_then(|r| r.folder)
+        else {
+            return;
+        };
+        let chain = collections::chain(cx, Some(folder));
+        let before = self.expanded_folders.len();
+        self.expanded_folders.extend(chain);
+        if self.expanded_folders.len() != before {
+            self.persist_workspace(cx);
             cx.notify();
         }
-    }
-
-    /// 当前过滤下的下标快照；渲染闭包拿它 + `saved_rc()`，每帧仍是 O(可见行)。
-    pub(crate) fn filtered_saved_indices(&self) -> Vec<usize> {
-        saved_filter::filter_indices(&self.saved_filter, &self.saved)
     }
 
     /// 历史记录读取用（最新在前）。
@@ -913,20 +955,20 @@ impl Workspace {
         cx.notify();
     }
 
-    /// 组织操作共用：`retag` 返回 None = 这条不动，Some(g) = 把 group 设为 g。
+    /// 组织操作共用：`retag` 返回 None = 这条不动，Some(f) = 把所在文件夹设为 f。
     /// 只重写真正变化的文件；**不碰 `updated_at`**（spec §3，组织操作不算内容修改）。
     fn retag_saved(
         &mut self,
-        mut retag: impl FnMut(&SavedRequest) -> Option<Option<String>>,
+        mut retag: impl FnMut(&SavedRequest) -> Option<Option<Ulid>>,
         cx: &mut Context<Self>,
     ) {
         let list = Rc::make_mut(&mut self.saved);
         let mut changed = Vec::new();
         for request in list.iter_mut() {
-            if let Some(new_group) = retag(request)
-                && request.group != new_group
+            if let Some(new_folder) = retag(request)
+                && request.folder != new_folder
             {
-                request.group = new_group;
+                request.folder = new_folder;
                 changed.push(request.clone());
             }
         }
@@ -936,9 +978,9 @@ impl Workspace {
         for request in &changed {
             for tab in &self.tabs {
                 if tab.read(cx).saved_id == Some(request.id) {
-                    let group = request.group.clone();
+                    let folder = request.folder;
                     tab.update(cx, |t, cx| {
-                        t.saved_group = group;
+                        t.saved_folder = folder;
                         cx.notify();
                     });
                 }
@@ -949,7 +991,6 @@ impl Workspace {
                 store.write_request(request);
             }
         }
-        self.ensure_saved_filter_valid();
         cx.notify();
     }
 
@@ -1150,42 +1191,157 @@ impl Workspace {
         });
     }
 
-    pub fn move_saved_to_group(&mut self, id: Ulid, group: Option<String>, cx: &mut Context<Self>) {
-        // 所有写 group 的入口统一在这里归一化（M3-a），调用方不必各自 trim/判空。
-        let group = group.and_then(|g| saved_filter::normalize_group(&g));
-        self.retag_saved(|r| (r.id == id).then(|| group.clone()), cx);
+    /// 把已保存请求移到某个文件夹（None = 未归类）；文件夹不存在时按未归类处理。
+    pub fn move_saved_to_folder(&mut self, id: Ulid, folder: Option<Ulid>, cx: &mut Context<Self>) {
+        let folder = folder.filter(|f| collections::collections(cx).get(*f).is_some());
+        self.retag_saved(|r| (r.id == id).then_some(folder), cx);
+        self.reveal_saved(id, cx);
     }
 
-    /// 重命名分类；目标名已存在时自然合并（推导模型下同名即同类）。
-    pub fn rename_group(&mut self, from: &str, to: &str, cx: &mut Context<Self>) {
-        let Some(to) = saved_filter::normalize_group(to) else {
-            return; // 空名不接受，对话框层已挡，这里兜底
+    /// 在 `parent`（None = 根）下新建文件夹，返回新 id；新文件夹排在同级最后，父级自动展开。
+    pub fn create_folder(
+        &mut self,
+        parent: Option<Ulid>,
+        name: &str,
+        cx: &mut Context<Self>,
+    ) -> Result<Ulid, FolderError> {
+        let name = normalize_folder_name(name).ok_or(FolderError::EmptyName)?;
+        let tree = collections::collections(cx);
+        if parent.is_some_and(|p| tree.get(p).is_none()) {
+            return Err(FolderError::NotFound);
+        }
+        if tree.sibling_name_taken(parent, &name, None) {
+            return Err(FolderError::NameTaken);
+        }
+        let folder = Folder {
+            order: next_order(tree, parent),
+            ..Folder::new(name, parent)
         };
-        if from == to {
+        let id = folder.id;
+        collections::update(cx, |c| c.folders.push(folder));
+        if let Some(parent) = parent {
+            self.expanded_folders.insert(parent);
+            self.persist_workspace(cx);
+        }
+        cx.notify();
+        Ok(id)
+    }
+
+    pub fn rename_folder(
+        &mut self,
+        id: Ulid,
+        name: &str,
+        cx: &mut Context<Self>,
+    ) -> Result<(), FolderError> {
+        let name = normalize_folder_name(name).ok_or(FolderError::EmptyName)?;
+        let tree = collections::collections(cx);
+        let parent = tree.get(id).ok_or(FolderError::NotFound)?.parent;
+        if tree.sibling_name_taken(parent, &name, Some(id)) {
+            return Err(FolderError::NameTaken);
+        }
+        collections::update(cx, |c| {
+            if let Some(f) = c.get_mut(id) {
+                f.name = name;
+            }
+        });
+        cx.notify();
+        Ok(())
+    }
+
+    /// 把文件夹挂到 `new_parent`（None = 根）下；挂到自己或子孙下面会成环，拒绝且不做任何改动。
+    pub fn move_folder(
+        &mut self,
+        id: Ulid,
+        new_parent: Option<Ulid>,
+        cx: &mut Context<Self>,
+    ) -> Result<(), FolderError> {
+        let tree = collections::collections(cx);
+        let folder = tree.get(id).ok_or(FolderError::NotFound)?;
+        if folder.parent == new_parent {
+            return Ok(());
+        }
+        if new_parent.is_some_and(|p| tree.get(p).is_none()) {
+            return Err(FolderError::NotFound);
+        }
+        if tree.would_cycle(id, new_parent) {
+            return Err(FolderError::Cycle);
+        }
+        if tree.sibling_name_taken(new_parent, &folder.name, Some(id)) {
+            return Err(FolderError::NameTaken);
+        }
+        let order = next_order(tree, new_parent);
+        collections::update(cx, |c| {
+            if let Some(f) = c.get_mut(id) {
+                f.parent = new_parent;
+                f.order = order;
+            }
+        });
+        if let Some(parent) = new_parent {
+            self.expanded_folders.insert(parent);
+            self.persist_workspace(cx);
+        }
+        cx.notify();
+        Ok(())
+    }
+
+    /// 删除文件夹。`KeepContents`：子文件夹与请求上移到它的父级（与父级同名的子文件夹自动改名）；
+    /// `DeleteContents`：连同全部子孙文件夹与其中的请求一起删除。两种模式都删掉被删文件夹的变量。
+    pub fn delete_folder(&mut self, id: Ulid, mode: DeleteFolderMode, cx: &mut Context<Self>) {
+        let tree = collections::collections(cx).clone();
+        let Some(folder) = tree.get(id) else {
             return;
+        };
+        let parent = folder.parent;
+        let removed: Vec<Ulid> = match mode {
+            DeleteFolderMode::KeepContents => vec![id],
+            DeleteFolderMode::DeleteContents => {
+                std::iter::once(id).chain(tree.descendants(id)).collect()
+            }
+        };
+        match mode {
+            DeleteFolderMode::KeepContents => {
+                self.retag_saved(|r| (r.folder == Some(id)).then_some(parent), cx);
+                collections::update(cx, |c| {
+                    c.folders.retain(|f| f.id != id);
+                    let children: Vec<Ulid> = c
+                        .folders
+                        .iter()
+                        .filter(|f| f.parent == Some(id))
+                        .map(|f| f.id)
+                        .collect();
+                    for child in children {
+                        let name = c.get(child).map(|f| f.name.clone()).unwrap_or_default();
+                        let unique = unique_sibling_name(c, parent, &name, child);
+                        if let Some(f) = c.get_mut(child) {
+                            f.parent = parent;
+                            f.name = unique;
+                        }
+                    }
+                });
+            }
+            DeleteFolderMode::DeleteContents => {
+                let doomed: Vec<Ulid> = self
+                    .saved
+                    .iter()
+                    .filter(|r| r.folder.is_some_and(|f| removed.contains(&f)))
+                    .map(|r| r.id)
+                    .collect();
+                for request in doomed {
+                    self.delete_saved(request, cx);
+                }
+                collections::update(cx, |c| c.folders.retain(|f| !removed.contains(&f.id)));
+            }
         }
-        // 正看着旧名就跟着切到新名，别让用户被甩回「全部」
-        if self.saved_filter == SavedFilter::Group(from.to_string()) {
-            self.saved_filter = SavedFilter::Group(to.clone());
+        variables::update(cx, |s| {
+            for f in &removed {
+                s.remove_folder(*f);
+            }
+        });
+        for f in &removed {
+            self.expanded_folders.remove(f);
         }
-        self.retag_saved(
-            |r| (r.group.as_deref() == Some(from)).then(|| Some(to.clone())),
-            cx,
-        );
-        variables::update(cx, |s| s.rename_group(from, &to));
-    }
-
-    /// 解散分类：成员回未分类，请求本身不删。
-    pub fn dissolve_group(&mut self, name: &str, cx: &mut Context<Self>) {
-        self.retag_saved(|r| (r.group.as_deref() == Some(name)).then_some(None), cx);
-        variables::update(cx, |s| s.remove_group(name));
-    }
-
-    /// 选中的分类没有成员了（删光/解散/合并走）→ 回退「全部」。
-    fn ensure_saved_filter_valid(&mut self) {
-        if !saved_filter::filter_still_valid(&self.saved_filter, &self.saved) {
-            self.saved_filter = SavedFilter::All;
-        }
+        self.persist_workspace(cx);
+        cx.notify();
     }
 
     /// 侧栏点击：已有 Tab 打开着这条 → 激活它；否则新建 Tab 载入。
@@ -1207,7 +1363,7 @@ impl Workspace {
             t.load_draft(&request.draft, window, cx);
             t.saved_id = Some(id);
             t.saved_name = Some(request.name.clone().into());
-            t.saved_group = request.group.clone();
+            t.saved_folder = request.folder;
             t.dirty = false;
             t.save_draft_now(cx);
             cx.notify();
@@ -1253,14 +1409,13 @@ impl Workspace {
                 tab.update(cx, |t, cx| {
                     t.saved_id = None;
                     t.saved_name = None;
-                    t.saved_group = None;
+                    t.saved_folder = None;
                     t.dirty = true;
                     t.save_draft_now(cx);
                     cx.notify();
                 });
             }
         }
-        self.ensure_saved_filter_valid();
         cx.notify();
     }
 
@@ -1307,104 +1462,105 @@ impl Workspace {
         });
     }
 
-    /// 重命名分类：输入框对话框；同名即合并（正文写明）。
-    pub(crate) fn prompt_rename_group(
+    /// 新建 / 重命名文件夹：输入框对话框。名字无效或与同级重名时对话框不关闭，正文给出原因。
+    pub(crate) fn prompt_folder_name(
         &mut self,
-        name: String,
+        target: FolderNameTarget,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         if window.has_active_dialog(cx) {
             return;
         }
+        let tree = collections::collections(cx);
+        let (title, default) = match target {
+            FolderNameTarget::New { parent } => (
+                match parent {
+                    Some(p) => tr!("dialog.folder.new_sub_title", parent = tree.path_label(p)),
+                    None => tr!("dialog.folder.new_title"),
+                },
+                String::new(),
+            ),
+            FolderNameTarget::Rename { id } => {
+                let Some(f) = tree.get(id) else {
+                    return;
+                };
+                (
+                    tr!("dialog.folder.rename_title", name = f.name.clone()),
+                    f.name.clone(),
+                )
+            }
+        };
         let input = cx.new(|cx| {
             InputState::new(window, cx)
-                .placeholder(tr!("dialog.rename_group.name"))
-                .default_value(SharedString::from(name.clone()))
+                .placeholder(tr!("dialog.folder.name"))
+                .default_value(SharedString::from(default))
         });
+        let error: Entity<Option<SharedString>> = cx.new(|_| None);
         let weak = cx.entity().downgrade();
         let input_for_focus = input.clone();
         window.open_dialog(cx, move |dialog, _, _| {
             let input_for_content = input.clone();
             let input_for_ok = input.clone();
+            let error_for_content = error.clone();
+            let error_for_ok = error.clone();
             let weak = weak.clone();
-            let from = name.clone();
             dialog
-                .title(tr!("dialog.rename_group.title", name = from.clone()))
+                .title(title.clone())
                 .content(move |content, _, cx| {
                     content
-                        .child(
-                            Input::new(&input_for_content)
-                                .aria_label(tr!("dialog.rename_group.name")),
-                        )
-                        .child(
-                            div()
-                                .text_xs()
-                                .text_color(cx.theme().muted_foreground)
-                                .child(tr!("dialog.rename_group.body")),
-                        )
+                        .child(Input::new(&input_for_content).aria_label(tr!("dialog.folder.name")))
+                        .when_some(error_for_content.read(cx).clone(), |c, msg| {
+                            c.child(div().text_xs().text_color(cx.theme().danger).child(msg))
+                        })
                 })
                 .footer(
                     DialogFooter::new()
                         .child(
                             DialogClose::new().child(
-                                Button::new("cancel-rename")
+                                Button::new("cancel-folder")
                                     .outline()
                                     .label(tr!("common.cancel")),
                             ),
                         )
                         .child(
                             DialogAction::new().child(
-                                Button::new("ok-rename").primary().label(tr!("common.save")),
+                                Button::new("ok-folder").primary().label(tr!("common.save")),
                             ),
                         ),
                 )
                 .on_ok(move |_, _, cx| {
-                    let to = input_for_ok.read(cx).value().to_string();
-                    if let Some(ws) = weak.upgrade() {
-                        ws.update(cx, |ws, cx| ws.rename_group(&from, &to, cx));
+                    let name = input_for_ok.read(cx).value().to_string();
+                    let Some(ws) = weak.upgrade() else {
+                        return true;
+                    };
+                    let result = ws.update(cx, |ws, cx| match target {
+                        FolderNameTarget::New { parent } => {
+                            ws.create_folder(parent, &name, cx).map(|_| ())
+                        }
+                        FolderNameTarget::Rename { id } => ws.rename_folder(id, &name, cx),
+                    });
+                    match result {
+                        Ok(()) => true,
+                        Err(e) => {
+                            error_for_ok.update(cx, |msg, cx| {
+                                *msg = Some(folder_error_text(e));
+                                cx.notify();
+                            });
+                            false
+                        }
                     }
-                    true
                 })
         });
-        input_for_focus.update(cx, |s, cx| s.focus(window, cx));
-    }
-
-    /// 解散分类：AlertDialog 确认（与删除请求同款式样）。
-    pub(crate) fn confirm_dissolve_group(
-        &mut self,
-        name: String,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if window.has_active_dialog(cx) {
-            return;
-        }
-        let weak = cx.entity().downgrade();
-        window.open_alert_dialog(cx, move |alert, _, _| {
-            let weak = weak.clone();
-            let name = name.clone();
-            alert
-                .title(tr!("dialog.dissolve_group.title", name = name.clone()))
-                .description(tr!("dialog.dissolve_group.body"))
-                .button_props(
-                    DialogButtonProps::default()
-                        .ok_text(tr!("dialog.dissolve_group.ok"))
-                        .ok_variant(ButtonVariant::Danger)
-                        .cancel_text(tr!("common.cancel"))
-                        .show_cancel(true),
-                )
-                .on_ok(move |_, _, cx| {
-                    if let Some(ws) = weak.upgrade() {
-                        ws.update(cx, |ws, cx| ws.dissolve_group(&name, cx));
-                    }
-                    true
-                })
+        input_for_focus.update(cx, |s, cx| {
+            s.focus(window, cx);
+            s.select_all(window, cx);
         });
     }
 
-    /// 「移动到分类 ▸ 新建分类…」：输入框对话框，确定后移动。
-    pub(crate) fn prompt_move_to_new_group(
+    /// 删除文件夹：三个按钮——取消 / 保留内容（上移一级）/ 全部删除。
+    /// 空文件夹只给「删除」一个确认。
+    pub(crate) fn confirm_delete_folder(
         &mut self,
         id: Ulid,
         window: &mut Window,
@@ -1413,22 +1569,184 @@ impl Workspace {
         if window.has_active_dialog(cx) {
             return;
         }
-        let input = cx.new(|cx| {
-            InputState::new(window, cx).placeholder(tr!("dialog.move_to_new_group.name"))
-        });
+        let tree = collections::collections(cx);
+        let Some(folder) = tree.get(id) else {
+            return;
+        };
+        let name = folder.name.clone();
+        let mut ids = tree.descendants(id);
+        ids.push(id);
+        let requests = self
+            .saved
+            .iter()
+            .filter(|r| r.folder.is_some_and(|f| ids.contains(&f)))
+            .count();
+        let empty = requests == 0 && ids.len() == 1;
         let weak = cx.entity().downgrade();
-        let input_for_focus = input.clone();
         window.open_dialog(cx, move |dialog, _, _| {
-            let input_for_content = input.clone();
-            let input_for_ok = input.clone();
-            let weak = weak.clone();
+            let keep = weak.clone();
+            let all = weak.clone();
+            let body = if empty {
+                tr!("dialog.folder.delete_empty_body")
+            } else {
+                tr!("dialog.folder.delete_body", count = requests)
+            };
+            let mut footer = DialogFooter::new().child(
+                DialogClose::new().child(
+                    Button::new("cancel-delete-folder")
+                        .outline()
+                        .label(tr!("common.cancel")),
+                ),
+            );
+            if !empty {
+                footer = footer.child(
+                    Button::new("delete-folder-keep")
+                        .outline()
+                        .label(tr!("dialog.folder.delete_keep"))
+                        .on_click(move |_, window, cx| {
+                            if let Some(ws) = keep.upgrade() {
+                                ws.update(cx, |ws, cx| {
+                                    ws.delete_folder(id, DeleteFolderMode::KeepContents, cx)
+                                });
+                            }
+                            window.close_dialog(cx);
+                        }),
+                );
+            }
+            footer = footer.child(
+                Button::new("delete-folder-all")
+                    .danger()
+                    .label(if empty {
+                        tr!("common.delete")
+                    } else {
+                        tr!("dialog.folder.delete_all")
+                    })
+                    .on_click(move |_, window, cx| {
+                        if let Some(ws) = all.upgrade() {
+                            ws.update(cx, |ws, cx| {
+                                ws.delete_folder(id, DeleteFolderMode::DeleteContents, cx)
+                            });
+                        }
+                        window.close_dialog(cx);
+                    }),
+            );
             dialog
-                .title(tr!("dialog.move_to_new_group.title"))
-                .content(move |content, _, _| {
+                .title(tr!("dialog.folder.delete_title", name = name.clone()))
+                .content(move |content, _, cx| {
                     content.child(
-                        Input::new(&input_for_content)
-                            .aria_label(tr!("dialog.move_to_new_group.name")),
+                        div()
+                            .text_sm()
+                            .text_color(cx.theme().muted_foreground)
+                            .child(body.clone()),
                     )
+                })
+                .footer(footer)
+        });
+    }
+
+    /// 「移动到…」：选择目标文件夹（含「未归类」）的对话框。
+    pub(crate) fn prompt_move_saved(
+        &mut self,
+        id: Ulid,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if window.has_active_dialog(cx) {
+            return;
+        }
+        let Some(current) = self.saved.iter().find(|r| r.id == id).map(|r| r.folder) else {
+            return;
+        };
+        let mut targets: Vec<Option<Ulid>> = vec![None];
+        let mut labels = vec![tr!("dialog.folder.uncategorized").to_string()];
+        for (fid, label) in folder_tree::folder_options(collections::collections(cx)) {
+            targets.push(Some(fid));
+            labels.push(label);
+        }
+        let selected = targets.iter().position(|t| *t == current).unwrap_or(0);
+        self.open_folder_picker(
+            tr!("dialog.folder.move_request_title"),
+            labels,
+            selected,
+            move |ws, row, cx| {
+                ws.move_saved_to_folder(id, targets[row], cx);
+                Ok(())
+            },
+            window,
+            cx,
+        );
+    }
+
+    /// 「移动文件夹到…」：目标里排除自己与子孙（那会成环）。
+    pub(crate) fn prompt_move_folder(
+        &mut self,
+        id: Ulid,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if window.has_active_dialog(cx) {
+            return;
+        }
+        let tree = collections::collections(cx);
+        let Some(folder) = tree.get(id) else {
+            return;
+        };
+        let current = folder.parent;
+        let mut targets: Vec<Option<Ulid>> = vec![None];
+        let mut labels = vec![tr!("dialog.folder.root").to_string()];
+        for (fid, label) in folder_tree::folder_options(tree) {
+            if !tree.would_cycle(id, Some(fid)) {
+                targets.push(Some(fid));
+                labels.push(label);
+            }
+        }
+        let selected = targets.iter().position(|t| *t == current).unwrap_or(0);
+        self.open_folder_picker(
+            tr!("dialog.folder.move_folder_title"),
+            labels,
+            selected,
+            move |ws, row, cx| ws.move_folder(id, targets[row], cx),
+            window,
+            cx,
+        );
+    }
+
+    /// 文件夹选择对话框的公共部分：一个下拉 + 确定；`apply` 出错时对话框不关并显示原因。
+    fn open_folder_picker(
+        &mut self,
+        title: SharedString,
+        labels: Vec<String>,
+        selected: usize,
+        apply: impl Fn(&mut Workspace, usize, &mut Context<Workspace>) -> Result<(), FolderError>
+        + 'static,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let select =
+            cx.new(|cx| SelectState::new(labels, Some(IndexPath::new(selected)), window, cx));
+        let error: Entity<Option<SharedString>> = cx.new(|_| None);
+        let weak = cx.entity().downgrade();
+        let apply = Rc::new(apply);
+        window.open_dialog(cx, move |dialog, _, _| {
+            let select_for_content = select.clone();
+            let select_for_ok = select.clone();
+            let error_for_content = error.clone();
+            let error_for_ok = error.clone();
+            let weak = weak.clone();
+            let apply = apply.clone();
+            dialog
+                .title(title.clone())
+                .content(move |content, _, cx| {
+                    content
+                        .child(
+                            div()
+                                .id("folder-picker")
+                                .aria_label(tr!("dialog.folder.target"))
+                                .child(Select::new(&select_for_content)),
+                        )
+                        .when_some(error_for_content.read(cx).clone(), |c, msg| {
+                            c.child(div().text_xs().text_color(cx.theme().danger).child(msg))
+                        })
                 })
                 .footer(
                     DialogFooter::new()
@@ -1440,20 +1758,34 @@ impl Workspace {
                             ),
                         )
                         .child(
-                            DialogAction::new()
-                                .child(Button::new("ok-move").primary().label(tr!("common.save"))),
+                            DialogAction::new().child(
+                                Button::new("ok-move")
+                                    .primary()
+                                    .label(tr!("dialog.folder.move_ok")),
+                            ),
                         ),
                 )
                 .on_ok(move |_, _, cx| {
-                    let group =
-                        crate::state::saved_filter::normalize_group(&input_for_ok.read(cx).value());
-                    if let Some(ws) = weak.upgrade() {
-                        ws.update(cx, |ws, cx| ws.move_saved_to_group(id, group, cx));
+                    let row = select_for_ok
+                        .read(cx)
+                        .selected_index(cx)
+                        .map(|ix| ix.row)
+                        .unwrap_or(0);
+                    let Some(ws) = weak.upgrade() else {
+                        return true;
+                    };
+                    match ws.update(cx, |ws, cx| apply(ws, row, cx)) {
+                        Ok(()) => true,
+                        Err(e) => {
+                            error_for_ok.update(cx, |msg, cx| {
+                                *msg = Some(folder_error_text(e));
+                                cx.notify();
+                            });
+                            false
+                        }
                     }
-                    true
                 })
         });
-        input_for_focus.update(cx, |s, cx| s.focus(window, cx));
     }
 
     /// ⌘S / "保存"按钮：保存过的 Tab 直接覆盖；否则弹名字对话框。
@@ -1478,11 +1810,11 @@ impl Workspace {
             ..existing
         };
         let name: SharedString = request.name.clone().into();
-        let group = request.group.clone();
+        let folder = request.folder;
         self.upsert_saved(request, cx);
         tab.update(cx, |t, cx| {
             t.saved_name = Some(name);
-            t.saved_group = group;
+            t.saved_folder = folder;
             t.mark_clean(cx);
             t.save_draft_now(cx);
         });
@@ -1490,13 +1822,13 @@ impl Workspace {
     }
 
     /// 以给定名字保存为一条新请求（空名字回退为 Tab 标题）；返回新 id。
-    /// `group` 为 `None` 或空白时归为未分类（见 `saved_filter::normalize_group`）。
+    /// `folder` 为 `None` 或指向不存在的文件夹时归为未归类。
     /// 对话框确认时该 Tab 可能已被关闭（草稿已删除）：此时不写任何文件，返回 `None`。
     pub(crate) fn finish_save(
         &mut self,
         tab: Entity<RequestTab>,
         name: String,
-        group: Option<String>,
+        folder: Option<Ulid>,
         cx: &mut Context<Self>,
     ) -> Option<Ulid> {
         if !self.tabs.contains(&tab) {
@@ -1509,18 +1841,20 @@ impl Workspace {
             trimmed.to_string()
         };
         let mut request = SavedRequest::new(name.clone(), tab.read(cx).draft(cx));
-        request.group = group.and_then(|g| saved_filter::normalize_group(&g));
+        request.folder = folder.filter(|f| collections::collections(cx).get(*f).is_some());
         let id = request.id;
-        let group = request.group.clone();
+        let folder = request.folder;
         self.upsert_saved(request, cx);
         tab.update(cx, |t, cx| {
             t.saved_id = Some(id);
             t.saved_name = Some(name.into());
             t.pending_name = None;
-            t.saved_group = group;
+            t.saved_folder = folder;
             t.mark_clean(cx);
             t.save_draft_now(cx);
         });
+        // 存进折叠着的文件夹时展开它，刚保存的请求要在侧栏里看得见
+        self.reveal_saved(id, cx);
         cx.notify();
         Some(id)
     }
@@ -1556,13 +1890,17 @@ impl Workspace {
                 .placeholder(tr!("dialog.save_request.name"))
                 .default_value(default_name)
         });
-        // 选项 = 「无分类」 + 现有分类 + 「新建分类…」
-        let group_names: Vec<String> = saved_filter::derive_groups(&self.saved)
+        // 选项 = 「未归类」 + 全部文件夹（路径标签，先序） + 「新建文件夹…」（建在根上）
+        let folders: Vec<Ulid> = folder_tree::folder_options(collections::collections(cx))
             .into_iter()
-            .map(|(name, _)| name)
+            .map(|(id, _)| id)
             .collect();
         let mut options: Vec<String> = vec![tr!("dialog.save_request.no_group").to_string()];
-        options.extend(group_names.iter().cloned());
+        options.extend(
+            folder_tree::folder_options(collections::collections(cx))
+                .into_iter()
+                .map(|(_, label)| label),
+        );
         options.push(tr!("dialog.save_request.new_group").to_string());
         let new_group_row = options.len() - 1;
         let select = cx.new(|cx| SelectState::new(options, Some(IndexPath::new(0)), window, cx));
@@ -1578,7 +1916,7 @@ impl Workspace {
             let select_for_ok = select.clone();
             let new_group_for_content = new_group_input.clone();
             let new_group_for_ok = new_group_input.clone();
-            let group_names = group_names.clone();
+            let folders = folders.clone();
             let tab = tab.clone();
             let weak = weak.clone();
             dialog
@@ -1630,18 +1968,32 @@ impl Workspace {
                         .selected_index(cx)
                         .map(|ix| ix.row)
                         .unwrap_or(0);
-                    let group = if row == 0 {
-                        None
-                    } else if row == new_group_row {
-                        saved_filter::normalize_group(&new_group_for_ok.read(cx).value())
-                    } else {
-                        Some(group_names[row - 1].clone())
+                    let Some(ws) = weak.upgrade() else {
+                        return true;
                     };
-                    if let Some(ws) = weak.upgrade() {
-                        ws.update(cx, |ws, cx| {
-                            ws.finish_save(tab.clone(), name, group, cx);
-                        });
-                    }
+                    ws.update(cx, |ws, cx| {
+                        let folder = if row == 0 {
+                            None
+                        } else if row == new_group_row {
+                            // 新建文件夹失败（空名）就当未归类保存；重名时直接用已有的同名根文件夹
+                            let new_name = new_group_for_ok.read(cx).value().to_string();
+                            match ws.create_folder(None, &new_name, cx) {
+                                Ok(id) => Some(id),
+                                Err(FolderError::NameTaken) => {
+                                    let tree = collections::collections(cx);
+                                    let wanted = new_name.trim().to_lowercase();
+                                    tree.children(None)
+                                        .into_iter()
+                                        .find(|f| f.name.to_lowercase() == wanted)
+                                        .map(|f| f.id)
+                                }
+                                Err(_) => None,
+                            }
+                        } else {
+                            folders.get(row - 1).copied()
+                        };
+                        ws.finish_save(tab.clone(), name, folder, cx);
+                    });
                     true
                 })
         });
@@ -1704,6 +2056,65 @@ impl Workspace {
 }
 
 /// 关闭 `closing` 后新的 active 下标；`len` 为关闭前的 Tab 数（≥ 2）。
+/// 文件夹操作失败的原因。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FolderError {
+    EmptyName,
+    NameTaken,
+    Cycle,
+    NotFound,
+}
+
+fn folder_error_text(e: FolderError) -> SharedString {
+    match e {
+        FolderError::EmptyName => tr!("dialog.folder.error_empty"),
+        FolderError::NameTaken => tr!("dialog.folder.error_taken"),
+        FolderError::Cycle => tr!("dialog.folder.error_cycle"),
+        FolderError::NotFound => tr!("dialog.folder.error_missing"),
+    }
+}
+
+/// 删除文件夹时如何处理其中的内容。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DeleteFolderMode {
+    /// 子文件夹与请求上移到被删文件夹的父级。
+    KeepContents,
+    /// 连同全部子孙文件夹与其中的请求一起删除。
+    DeleteContents,
+}
+
+/// 文件夹名对话框的用途。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FolderNameTarget {
+    New { parent: Option<Ulid> },
+    Rename { id: Ulid },
+}
+
+/// 新成员在某个父级下的排序键：排在现有同级之后。
+fn next_order(tree: &Collections, parent: Option<Ulid>) -> i64 {
+    tree.children(parent)
+        .iter()
+        .map(|f| f.order + 1)
+        .max()
+        .unwrap_or(0)
+}
+
+/// 同级不重名的名字：`name`、`name (2)`、`name (3)` …（`except` 是正在挪的那个自己）。
+fn unique_sibling_name(
+    tree: &Collections,
+    parent: Option<Ulid>,
+    name: &str,
+    except: Ulid,
+) -> String {
+    if !tree.sibling_name_taken(parent, name, Some(except)) {
+        return name.to_string();
+    }
+    (2..)
+        .map(|i| format!("{name} ({i})"))
+        .find(|n| !tree.sibling_name_taken(parent, n, Some(except)))
+        .expect("unbounded counter")
+}
+
 pub(crate) fn active_after_close(active: usize, closing: usize, len: usize) -> usize {
     let new_len = len - 1;
     if active >= new_len {
@@ -1855,13 +2266,12 @@ impl Workspace {
     pub fn open_variables_sheet(
         &mut self,
         scope: SheetScope,
-        group: Option<String>,
+        folder: Option<Ulid>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let groups = self.variable_group_names(cx);
         self.variables_sheet
-            .update(cx, |s, cx| s.load(scope, group, groups, window, cx));
+            .update(cx, |s, cx| s.load(scope, folder, window, cx));
         self.open_tool = Some(ToolSection::Variables);
         let sheet = self.variables_sheet.clone();
         window.open_sheet(cx, move |sh, _, _| {
@@ -1870,21 +2280,6 @@ impl Workspace {
                 .child(sheet.clone())
         });
         cx.notify();
-    }
-
-    /// 变量抽屉分类页的候选 = 已保存请求推导出的分类 ∪ 变量表里挂着变量的分类名。
-    /// spec 规定分类因成员移走而自然消失时变量保留——只列前者的话，这些变量既看不到也删不掉。
-    pub(crate) fn variable_group_names(&self, cx: &App) -> Vec<String> {
-        let mut groups: Vec<String> = saved_filter::derive_groups(&self.saved)
-            .into_iter()
-            .map(|(name, _)| name)
-            .collect();
-        for name in variables::variables(cx).groups.keys() {
-            if !groups.contains(name) {
-                groups.push(name.clone());
-            }
-        }
-        groups
     }
 
     /// 把抽屉里解析好的草稿开成一个新 Tab。
@@ -1916,12 +2311,13 @@ impl Workspace {
     /// 下一次打开抽屉就该看到它消失。
     pub(crate) fn refresh_code_sheet(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let tab = self.active_tab();
-        let (draft, group) = {
+        let (draft, folder) = {
             let tab = tab.read(cx);
-            (tab.draft(cx), tab.saved_group.clone())
+            (tab.draft(cx), tab.saved_folder)
         };
         // 生成的代码要等于真正发出去的请求：变量展开，但前置操作不在这里跑（它有副作用）
-        let draft = variables::resolve(cx, group.as_deref(), draft).draft;
+        let chain = collections::chain(cx, folder);
+        let draft = variables::resolve(cx, &chain, draft).draft;
         let disabled = settings::settings(cx).request.disabled_default_headers;
         self.code_sheet.update(cx, |sheet, cx| {
             sheet.load(draft, disabled, window, cx);

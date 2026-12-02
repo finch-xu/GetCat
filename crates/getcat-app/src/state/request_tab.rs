@@ -33,6 +33,7 @@ use tokio::sync::mpsc;
 
 use crate::bridge;
 use crate::i18n::{Locale, tr};
+use crate::state::collections;
 use crate::state::response::{
     CancelFlag, OpsReport, Prepared, ResponseState, ResponseView, SseLive, prepare_guarded,
 };
@@ -311,10 +312,10 @@ pub struct RequestTab {
     /// 还没保存的请求在标题行里起的名字：只记在这个 Tab 上（不落盘），
     /// 有则作为 Tab 标题，首次保存时作为名字对话框的默认值；保存后清空。
     pub pending_name: Option<SharedString>,
-    /// 对应已保存请求的分类（分类级变量按它取）；未保存 / 未分类为 None。
+    /// 对应已保存请求所在的文件夹（文件夹变量按它的祖先链取）；未保存 / 未归类为 None。
     /// 缓存在 Tab 上是因为 ⌘⏎ 的 listener 在 `Workspace::update` 内部 `update` 本实体，
     /// 这里没法回读 Workspace（重入会 panic）。同步点与 `saved_name` 相同。
-    pub saved_group: Option<String>,
+    pub saved_folder: Option<Ulid>,
     /// 自上次保存以来是否有改动；Tab 标题前显示圆点。
     pub dirty: bool,
     pub method: Entity<SelectState<Vec<&'static str>>>,
@@ -527,7 +528,7 @@ impl RequestTab {
             saved_id: None,
             saved_name: None,
             pending_name: None,
-            saved_group: None,
+            saved_folder: None,
             dirty: false,
             method,
             url,
@@ -1072,7 +1073,8 @@ impl RequestTab {
         // 保留一份发送前的原文草稿（未展开 `{{var}}`，不落盘明文 secret）用于历史记录
         let raw_draft = self.draft(cx);
         // 前置操作在变量表副本上执行，再按副本替换
-        let prepared = variables::prepare_send(cx, self.saved_group.as_deref(), raw_draft.clone());
+        let chain = collections::chain(cx, self.saved_folder);
+        let prepared = variables::prepare_send(cx, &chain, raw_draft.clone());
         self.unresolved_vars = prepared.resolved.unresolved;
         let mut draft = prepared.resolved.draft;
         let req = match http::prepare(&draft) {
@@ -1273,9 +1275,10 @@ impl RequestTab {
                 if let Some(report) = report.as_mut() {
                     // generation 已在函数开头校验：过期回调不会走到这里，提取值也就不会写盘。
                     // 必须在组装 OpsReport 之前调：写不进去的提取行在这里才被改写为「跳过」。
-                    // 分类取响应到达时的 saved_group 是有意的：分类改名 / 解散会同步 Tab 的
-                    // saved_group，发送时的旧名可能已经不存在了
-                    variables::apply_extracted(cx, self.saved_group.as_deref(), report);
+                    // 文件夹取响应到达时的 saved_folder 是有意的：请求在途中被移动 / 文件夹被删时
+                    // 会同步 Tab 的 saved_folder，发送时的文件夹可能已经不存在了
+                    let chain = collections::chain(cx, self.saved_folder);
+                    variables::apply_extracted(cx, &chain, report);
                 }
                 let ops = (!pre.is_empty() || report.is_some()).then(|| OpsReport {
                     pre,

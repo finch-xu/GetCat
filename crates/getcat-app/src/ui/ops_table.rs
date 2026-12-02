@@ -119,7 +119,7 @@ pub fn scope_label(scope: VarScope) -> SharedString {
     match scope {
         VarScope::Global => tr!("ops.scope_global"),
         VarScope::Environment => tr!("ops.scope_environment"),
-        VarScope::Group => tr!("ops.scope_group"),
+        VarScope::Folder => tr!("ops.scope_folder"),
     }
 }
 
@@ -801,14 +801,14 @@ mod tests {
                 PostRowKind::ExtractJson,
                 true,
                 "$.a",
-                VarScope::Group,
+                VarScope::Folder,
                 AssertOp::Equals,
                 "k"
             ),
             PostOp {
                 enabled: true,
                 kind: PostOpKind::Extract {
-                    scope: VarScope::Group,
+                    scope: VarScope::Folder,
                     key: "k".into(),
                     source: ResponseSource::JsonPath { path: "$.a".into() },
                 },

@@ -17,6 +17,7 @@ use std::{
 use getcat_core::body::spill::SpillFile;
 use getcat_core::body::tier::{EDITOR_MAX_LINES, ViewTier};
 use getcat_core::codegen::{CodeTarget, PLACEHOLDER_URL};
+use getcat_core::folders::Folder;
 use getcat_core::http::{BodyStore, RequestError};
 use getcat_core::model::{
     AppSettings, AssertOp, BodyKind, Environment, FormField, FormValue, HttpVersionPref, KeyValue,
@@ -34,25 +35,26 @@ use gpui_kit::component::{
     select::{SelectEvent, SelectState},
 };
 use gpui_kit::{
-    AppContext, Entity, Focusable, IntoElement, Modifiers, MouseButton, SharedString,
-    TestAppContext, VisualTestContext, point, px, size,
+    AppContext, Entity, Focusable, IntoElement, Modifiers, MouseButton, Pixels, Point,
+    SharedString, TestAppContext, VisualTestContext, point, px, size,
 };
 use tempfile::TempDir;
 
 use crate::i18n::Locale;
+use crate::state::collections;
+use crate::state::folder_tree::TreeRow;
 use crate::state::request_tab::{
     BODY_HINT_BYTES, BodyHint, BodyMode, DRAFT_DEBOUNCE, Notice, RequestSection, RequestTab,
     ResponseSection, SseBodyMode,
 };
 use crate::state::response::{OpsReport, ResponseState, ResponseView};
-use crate::state::saved_filter::SavedFilter;
 use crate::state::settings;
 use crate::state::store;
 use crate::state::update::{self, InstallKind};
 use crate::state::variables;
 use crate::state::workspace::{
-    SIDEBAR_DEFAULT_WIDTH, SIDEBAR_MAX_WIDTH, SIDEBAR_MIN_WIDTH, SidebarSection, ToolSection,
-    Workspace, save_dialog_default_name,
+    DeleteFolderMode, FolderError, SIDEBAR_DEFAULT_WIDTH, SIDEBAR_MAX_WIDTH, SIDEBAR_MIN_WIDTH,
+    SidebarSection, ToolSection, Workspace, save_dialog_default_name,
 };
 use crate::ui::body_view::{LINE_HEIGHT_PX, gutter_px};
 use crate::ui::kv_table::{KvPlaceholder, KvTable, RowKind};
@@ -1581,6 +1583,7 @@ fn restore_rebuilds_tabs_from_prepared_root(cx: &mut TestAppContext) {
         theme: ThemePref::Dark,
         split: SplitDirection::Horizontal,
         tab_rows: 1,
+        expanded_folders: Vec::new(),
     });
     assert!(store.flush());
     let loaded = store.load_all();
@@ -1969,28 +1972,39 @@ fn renaming_from_the_sidebar_syncs_the_open_tab(cx: &mut TestAppContext) {
     });
 }
 
-/// 保存时带分类：finish_save 的 group 参数进文件，分类列表随之出现。
+/// 保存进文件夹：finish_save 的 folder 参数进文件；存进折叠的子文件夹时祖先自动展开。
 #[gpui_kit::test]
-fn saving_with_a_group_persists_it(cx: &mut TestAppContext) {
+fn saving_into_a_folder_persists_it(cx: &mut TestAppContext) {
     let (cx, store, _dir) = init_with_store(cx);
     let ws = cx.update(|window, cx| cx.new(|cx| Workspace::new(window, cx)));
+    let (root, sub) = cx.update(|_, cx| {
+        ws.update(cx, |ws, cx| {
+            let root = ws.create_folder(None, "订单", cx).unwrap();
+            let sub = ws.create_folder(Some(root), "退款", cx).unwrap();
+            (root, sub)
+        })
+    });
+    cx.update(|_, cx| ws.update(cx, |ws, cx| ws.toggle_folder(root, cx)));
+    cx.read(|app| assert!(!ws.read(app).is_folder_expanded(root)));
     let tab = cx.read(|app| ws.read(app).active_tab());
     change_url(&tab, "https://api.test/a", cx);
     cx.update(|_, cx| {
         ws.update(cx, |ws, cx| {
-            ws.finish_save(tab.clone(), "甲".into(), Some("订单".into()), cx)
+            ws.finish_save(tab.clone(), "甲".into(), Some(sub), cx)
         })
     })
     .unwrap();
+    cx.read(|app| assert!(ws.read(app).is_folder_expanded(root)));
     assert!(store.flush());
     let loaded = store.load_all();
-    assert_eq!(loaded.requests[0].group.as_deref(), Some("订单"));
-    // ⌘S 覆盖：分类不变（overwrite_saved 路径不碰 group）
+    assert_eq!(loaded.requests[0].folder, Some(sub));
+    assert_eq!(loaded.collections.unwrap().folders.len(), 2);
+    // ⌘S 覆盖：文件夹不变（overwrite_saved 路径不碰 folder）
     change_url(&tab, "https://api.test/a2", cx);
     cx.update(|window, cx| ws.update(cx, |ws, cx| ws.save_active(window, cx)));
     assert!(store.flush());
     let loaded = store.load_all();
-    assert_eq!(loaded.requests[0].group.as_deref(), Some("订单"));
+    assert_eq!(loaded.requests[0].folder, Some(sub));
     assert_eq!(loaded.requests[0].draft.url, "https://api.test/a2");
 }
 
@@ -2503,7 +2517,7 @@ fn variables_sheet_edits_import_and_export(cx: &mut TestAppContext) {
     // 全局页：表格改动 → 写回
     cx.update(|window, cx| {
         sheet.update(cx, |s, cx| {
-            s.load(SheetScope::Global, None, vec![], window, cx);
+            s.load(SheetScope::Global, None, window, cx);
             s.table().update(cx, |t, cx| {
                 t.set_variables(&[Variable::new("host", "h")], window, cx)
             });
@@ -2580,7 +2594,7 @@ fn variables_sheet_edits_import_and_export(cx: &mut TestAppContext) {
     // 导出环境页：打开时定位到激活环境（刚导入的 Dev 2），经下拉切回 Dev 再导出
     cx.update(|window, cx| {
         sheet.update(cx, |s, cx| {
-            s.load(SheetScope::Environment, None, vec![], window, cx)
+            s.load(SheetScope::Environment, None, window, cx)
         })
     });
     let (name, _) = cx.read(|app| sheet.read(app).export_text(app)).unwrap();
@@ -2594,12 +2608,9 @@ fn variables_sheet_edits_import_and_export(cx: &mut TestAppContext) {
     assert_eq!(parsed.name, "Dev");
     assert_eq!(parsed.variables[0].key, "code");
     assert!(parsed.variables[0].secret);
-    // 分类页没有 Postman 对应格式，不导出
-    cx.update(|window, cx| {
-        sheet.update(cx, |s, cx| {
-            s.load(SheetScope::Group, None, vec!["api".into()], window, cx)
-        })
-    });
+    // 文件夹页没有 Postman 对应格式，不导出
+    cx.update(|_, cx| collections::update(cx, |c| c.folders.push(Folder::new("api", None))));
+    cx.update(|window, cx| sheet.update(cx, |s, cx| s.load(SheetScope::Folder, None, window, cx)));
     assert!(cx.read(|app| sheet.read(app).export_text(app)).is_none());
     // 坏文件报错，不改变量
     let before = cx.read(|app| variables::variables(app).clone());
@@ -2616,11 +2627,7 @@ fn variables_sheet_imports_and_exports_through_file_dialogs(cx: &mut TestAppCont
     let _locale = crate::i18n::locale_test_lock();
     let (cx, _store, dir) = init_with_store(cx);
     let sheet = cx.update(|window, cx| cx.new(|cx| VariablesSheet::new(window, cx)));
-    cx.update(|window, cx| {
-        sheet.update(cx, |s, cx| {
-            s.load(SheetScope::Global, None, vec![], window, cx)
-        })
-    });
+    cx.update(|window, cx| sheet.update(cx, |s, cx| s.load(SheetScope::Global, None, window, cx)));
     let good = dir.path().join("dev.postman_environment.json");
     std::fs::write(
         &good,
@@ -2673,10 +2680,14 @@ fn variables_sheet_imports_and_exports_through_file_dialogs(cx: &mut TestAppCont
 }
 
 /// 抽屉：下拉切环境换表；改名边打字边写回，观察者不会把输入框重置（尾随空格不被吃掉）；
-/// 分类页写回该分类，清空后不留空条目。
+/// 文件夹页写回该文件夹，清空后不留空条目。
 #[gpui_kit::test]
-fn variables_sheet_switches_renames_and_edits_groups(cx: &mut TestAppContext) {
+fn variables_sheet_switches_renames_and_edits_folder_vars(cx: &mut TestAppContext) {
     let (cx, store, _dir) = init_with_store(cx);
+    let api = Folder::new("api", None);
+    let orphan = Folder::new("orphan", None);
+    let (api_id, orphan_id) = (api.id, orphan.id);
+    cx.update(|_, app| collections::update(app, |c| c.folders = vec![api, orphan]));
     cx.update(|_, app| {
         variables::update(app, |s| {
             let mut a = Environment::new("A");
@@ -2685,8 +2696,7 @@ fn variables_sheet_switches_renames_and_edits_groups(cx: &mut TestAppContext) {
             b.variables.push(Variable::new("k", "b"));
             s.active_environment = Some(b.id);
             s.environments = vec![a, b];
-            s.groups
-                .insert("orphan".into(), vec![Variable::new("g", "1")]);
+            s.folders.insert(orphan_id, vec![Variable::new("g", "1")]);
         })
     });
     let sheet = cx.update(|window, cx| cx.new(|cx| VariablesSheet::new(window, cx)));
@@ -2704,7 +2714,7 @@ fn variables_sheet_switches_renames_and_edits_groups(cx: &mut TestAppContext) {
     };
     cx.update(|window, cx| {
         sheet.update(cx, |s, cx| {
-            s.load(SheetScope::Environment, None, vec![], window, cx)
+            s.load(SheetScope::Environment, None, window, cx)
         })
     });
     // 默认定位到激活环境
@@ -2753,16 +2763,10 @@ fn variables_sheet_switches_renames_and_edits_groups(cx: &mut TestAppContext) {
         assert_eq!(sets.active_environment, Some(sets.environments[0].id));
     });
 
-    // 分类页：定位到给定分类，改动写回该分类
+    // 文件夹页：定位到给定文件夹，改动写回该文件夹
     cx.update(|window, cx| {
         sheet.update(cx, |s, cx| {
-            s.load(
-                SheetScope::Group,
-                Some("orphan".into()),
-                vec!["api".into(), "orphan".into()],
-                window,
-                cx,
-            )
+            s.load(SheetScope::Folder, Some(orphan_id), window, cx)
         })
     });
     assert_eq!(table_values(cx), vec![("g".to_string(), "1".to_string())]);
@@ -2774,10 +2778,15 @@ fn variables_sheet_switches_renames_and_edits_groups(cx: &mut TestAppContext) {
             s.commit_table_for_test(cx);
         })
     });
-    cx.read(|app| assert_eq!(variables::variables(app).groups["orphan"][0].value, "2"));
-    // 切到另一个分类再清空：不留空条目
-    let group_select = cx.read(|app| sheet.read(app).group_select().clone());
-    pick_select(cx, &group_select, 0);
+    cx.read(|app| {
+        assert_eq!(
+            variables::variables(app).folder_vars(orphan_id)[0].value,
+            "2"
+        )
+    });
+    // 切到另一个文件夹再清空：不留空条目
+    let folder_select = cx.read(|app| sheet.read(app).folder_select().clone());
+    pick_select(cx, &folder_select, 0);
     cx.run_until_parked();
     assert!(table_values(cx).is_empty());
     cx.update(|window, cx| {
@@ -2791,30 +2800,34 @@ fn variables_sheet_switches_renames_and_edits_groups(cx: &mut TestAppContext) {
             s.commit_table_for_test(cx);
         })
     });
-    cx.read(|app| assert!(!variables::variables(app).groups.contains_key("api")));
+    cx.read(|app| assert!(!variables::variables(app).folders.contains_key(&api_id)));
     assert!(store.flush());
 }
 
-/// 分类页的候选 = 已保存请求推导出的分类 ∪ 变量表里挂着变量的分类（成员移走后变量仍可见可删）。
+/// 文件夹页的候选跟着全局文件夹树走：抽屉开着时新建 / 删除文件夹，下拉随之更新。
 #[gpui_kit::test]
-fn variables_sheet_group_candidates_include_orphaned_group_vars(cx: &mut TestAppContext) {
+fn variables_sheet_folder_candidates_follow_the_tree(cx: &mut TestAppContext) {
     let (cx, _store, _dir) = init_with_store(cx);
-    cx.update(|_, app| {
-        variables::update(app, |s| {
-            s.groups.insert("api".into(), vec![Variable::new("a", "1")]);
-            s.groups
-                .insert("orphan".into(), vec![Variable::new("o", "1")]);
+    let a = Folder::new("A", None);
+    let b = Folder::new("B", Some(a.id));
+    let (aid, bid) = (a.id, b.id);
+    cx.update(|_, app| collections::update(app, |c| c.folders = vec![a, b]));
+    let sheet = cx.update(|window, cx| cx.new(|cx| VariablesSheet::new(window, cx)));
+    cx.update(|window, cx| {
+        sheet.update(cx, |s, cx| {
+            s.load(SheetScope::Folder, Some(bid), window, cx)
         })
     });
-    let ws = cx.update(|window, cx| cx.new(|cx| Workspace::new(window, cx)));
-    let tab = cx.read(|app| ws.read(app).active_tab());
-    cx.update(|_, cx| {
-        ws.update(cx, |ws, cx| {
-            ws.finish_save(tab.clone(), "r".into(), Some("api".into()), cx)
-        })
+    cx.read(|app| assert_eq!(sheet.read(app).folder_for_test(), Some(bid)));
+    cx.update(|_, app| collections::update(app, |c| c.folders.retain(|f| f.id != bid)));
+    cx.run_until_parked();
+    cx.read(|app| {
+        assert_eq!(
+            sheet.read(app).folder_for_test(),
+            Some(aid),
+            "删掉的文件夹回落到第一个"
+        )
     });
-    let groups = cx.read(|app| ws.read(app).variable_group_names(app));
-    assert_eq!(groups, vec!["api".to_string(), "orphan".to_string()]);
 }
 
 /// 真实 `Root` 窗口里走一遍：图标栏打开抽屉 → 抽屉上弹删除确认 → 整窗画帧 → 确认删除 → 再点图标收起。
@@ -2858,7 +2871,7 @@ fn variables_sheet_and_delete_dialog_draw_over_the_workspace(cx: &mut TestAppCon
     let sheet = cx.read(|app| ws.read(app).variables_sheet.clone());
     cx.update(|window, cx| {
         sheet.update(cx, |s, cx| {
-            s.load(SheetScope::Environment, None, vec![], window, cx);
+            s.load(SheetScope::Environment, None, window, cx);
             s.confirm_delete_env_for_test(window, cx);
         })
     });
@@ -2909,13 +2922,18 @@ fn variables_sheet_renders_every_scope_on_its_own(cx: &mut TestAppContext) {
         })
     });
     let sheet = cx.update(|window, cx| cx.new(|cx| VariablesSheet::new(window, cx)));
-    for (scope, groups) in [
-        (SheetScope::Global, vec![]),
-        (SheetScope::Environment, vec![]),
-        (SheetScope::Group, vec![]),
-        (SheetScope::Group, vec!["api".to_string()]),
+    for (scope, with_folder) in [
+        (SheetScope::Global, false),
+        (SheetScope::Environment, false),
+        (SheetScope::Folder, false),
+        (SheetScope::Folder, true),
     ] {
-        cx.update(|window, cx| sheet.update(cx, |s, cx| s.load(scope, None, groups, window, cx)));
+        if with_folder {
+            cx.update(|_, app| {
+                collections::update(app, |c| c.folders.push(Folder::new("api", None)))
+            });
+        }
+        cx.update(|window, cx| sheet.update(cx, |s, cx| s.load(scope, None, window, cx)));
         cx.draw(point(px(0.), px(0.)), size(px(640.), px(700.)), |_, _| {
             sheet.clone().into_any_element()
         });
@@ -4083,7 +4101,7 @@ fn ops_table_only_emits_changed_when_ops_can_change(cx: &mut TestAppContext) {
 
     // 非空行（第 0 行）改作用域：发一次
     let scope_select = cx.read(|app| table.read(app).row_scope_select(0));
-    pick_select(cx, &scope_select, VarScope::Group.index());
+    pick_select(cx, &scope_select, VarScope::Folder.index());
     assert_eq!(changed.get(), 1);
 
     // 新的末尾空行（第 1 行）改类型：不发
@@ -5042,6 +5060,7 @@ fn write_tabs_with_active(store: &Store, count: usize, active: usize, tab_rows: 
         theme: ThemePref::System,
         split: SplitDirection::default(),
         tab_rows,
+        expanded_folders: Vec::new(),
     });
     assert!(store.flush());
     ids
@@ -5222,207 +5241,451 @@ fn a_command_that_is_not_curl_yields_no_draft(cx: &mut TestAppContext) {
     });
 }
 
-/// 组织操作（移动/重命名/解散分类）批量重写文件但不碰 updated_at（spec §3）：
+/// `debug_bounds` 只收 `&'static str`；测试里按 id 拼出来的选择器泄漏一下无妨。
+fn leak(selector: String) -> &'static str {
+    Box::leak(selector.into_boxed_str())
+}
+
+/// 存一条新请求（当前 Tab 改 URL 后另存），返回其 id。
+fn save_new(
+    ws: &Entity<Workspace>,
+    name: &str,
+    url: &str,
+    folder: Option<Ulid>,
+    cx: &mut VisualTestContext,
+) -> Ulid {
+    cx.update(|window, cx| ws.update(cx, |ws, cx| ws.new_tab(window, cx)));
+    let tab = cx.read(|app| ws.read(app).active_tab());
+    change_url(&tab, url, cx);
+    cx.update(|_, cx| {
+        ws.update(cx, |ws, cx| {
+            ws.finish_save(tab.clone(), name.into(), folder, cx)
+        })
+    })
+    .unwrap()
+}
+
+/// 组织操作（移动请求 / 改名文件夹 / 删除文件夹保留内容）不碰 updated_at（spec §3）：
 /// updated_at 表达「内容何时改过」，组织操作不算，列表排序因此不被搅乱。
 #[gpui_kit::test]
 fn organizing_saved_requests_rewrites_files_without_touching_updated_at(cx: &mut TestAppContext) {
     let (cx, store, _dir) = init_with_store(cx);
     let ws = cx.update(|window, cx| cx.new(|cx| Workspace::new(window, cx)));
-    let tab = cx.read(|app| ws.read(app).active_tab());
-    change_url(&tab, "https://api.test/a", cx);
-    let id = cx
-        .update(|_, cx| {
-            ws.update(cx, |ws, cx| {
-                ws.finish_save(tab.clone(), "甲".into(), None, cx)
-            })
-        })
-        .unwrap();
+    let id = save_new(&ws, "甲", "https://api.test/a", None, cx);
     let before = cx.read(|app| ws.read(app).saved()[0].updated_at);
+    let folder = cx
+        .update(|_, cx| ws.update(cx, |ws, cx| ws.create_folder(None, "订单", cx)))
+        .unwrap();
 
-    // 移入分类
+    cx.update(|_, cx| ws.update(cx, |ws, cx| ws.move_saved_to_folder(id, Some(folder), cx)));
+    assert!(store.flush());
+    let loaded = store.load_all();
+    assert_eq!(loaded.requests[0].folder, Some(folder));
+    assert_eq!(loaded.requests[0].updated_at, before, "移动不碰 updated_at");
+
+    // 改名只改 collections.json，请求文件不变
+    cx.update(|_, cx| ws.update(cx, |ws, cx| ws.rename_folder(folder, "  订单v2 ", cx)))
+        .unwrap();
+    assert!(store.flush());
+    let loaded = store.load_all();
+    assert_eq!(
+        loaded.collections.unwrap().folders[0].name,
+        "订单v2",
+        "trim 后生效"
+    );
+    assert_eq!(loaded.requests[0].folder, Some(folder));
+
+    // 删除文件夹（保留内容）：请求回到根，请求不删
     cx.update(|_, cx| {
         ws.update(cx, |ws, cx| {
-            ws.move_saved_to_group(id, Some("订单".into()), cx)
+            ws.delete_folder(folder, DeleteFolderMode::KeepContents, cx)
         })
     });
-    assert!(store.flush());
-    let loaded = store.load_all();
-    assert_eq!(loaded.requests[0].group.as_deref(), Some("订单"));
-    assert_eq!(
-        loaded.requests[0].updated_at, before,
-        "移动分类不碰 updated_at"
-    );
-
-    // 重命名分类
-    cx.update(|_, cx| ws.update(cx, |ws, cx| ws.rename_group("订单", "  订单v2 ", cx)));
-    assert!(store.flush());
-    let loaded = store.load_all();
-    assert_eq!(
-        loaded.requests[0].group.as_deref(),
-        Some("订单v2"),
-        "重命名 trim 后生效"
-    );
-    assert_eq!(loaded.requests[0].updated_at, before);
-
-    // 解散分类：成员回未分类，请求不删
-    cx.update(|_, cx| ws.update(cx, |ws, cx| ws.dissolve_group("订单v2", cx)));
     assert!(store.flush());
     let loaded = store.load_all();
     assert_eq!(loaded.requests.len(), 1);
-    assert_eq!(loaded.requests[0].group, None);
+    assert_eq!(loaded.requests[0].folder, None);
     assert_eq!(loaded.requests[0].updated_at, before);
 }
 
-/// 重命名到已存在的分类名 = 合并（推导模型下同名即同类，spec §3）。
 #[gpui_kit::test]
-fn renaming_a_group_onto_another_merges_them(cx: &mut TestAppContext) {
+fn create_rename_and_reject_duplicate_sibling_names(cx: &mut TestAppContext) {
+    let (cx, _store, _dir) = init_with_store(cx);
+    let ws = cx.update(|window, cx| cx.new(|cx| Workspace::new(window, cx)));
+    let result = cx.update(|_, cx| {
+        ws.update(cx, |ws, cx| {
+            let a = ws.create_folder(None, "Orders", cx).unwrap();
+            let b = ws.create_folder(None, "Users", cx).unwrap();
+            assert_eq!(
+                ws.create_folder(None, "orders", cx),
+                Err(FolderError::NameTaken)
+            );
+            assert_eq!(
+                ws.create_folder(None, "   ", cx),
+                Err(FolderError::EmptyName)
+            );
+            // 不同父级下同名可以
+            assert!(ws.create_folder(Some(a), "Users", cx).is_ok());
+            assert_eq!(
+                ws.rename_folder(b, "ORDERS", cx),
+                Err(FolderError::NameTaken)
+            );
+            // 改成自己的名字（只变大小写）可以
+            ws.rename_folder(a, "ORDERS", cx)
+        })
+    });
+    assert_eq!(result, Ok(()));
+}
+
+#[gpui_kit::test]
+fn moving_folder_into_descendant_is_rejected(cx: &mut TestAppContext) {
     let (cx, store, _dir) = init_with_store(cx);
     let ws = cx.update(|window, cx| cx.new(|cx| Workspace::new(window, cx)));
-    let tab = cx.read(|app| ws.read(app).active_tab());
-    change_url(&tab, "https://api.test/a", cx);
-    let a = cx
-        .update(|_, cx| {
-            ws.update(cx, |ws, cx| {
-                ws.finish_save(tab.clone(), "甲".into(), None, cx)
-            })
-        })
-        .unwrap();
-    cx.update(|window, cx| ws.update(cx, |ws, cx| ws.new_tab(window, cx)));
-    let tab2 = cx.read(|app| ws.read(app).active_tab());
-    change_url(&tab2, "https://api.test/b", cx);
-    let b = cx
-        .update(|_, cx| {
-            ws.update(cx, |ws, cx| {
-                ws.finish_save(tab2.clone(), "乙".into(), None, cx)
-            })
-        })
-        .unwrap();
-    cx.update(|_, cx| {
+    let (a, c) = cx.update(|_, cx| {
         ws.update(cx, |ws, cx| {
-            ws.move_saved_to_group(a, Some("旧".into()), cx);
-            ws.move_saved_to_group(b, Some("新".into()), cx);
-            ws.rename_group("旧", "新", cx);
+            let a = ws.create_folder(None, "A", cx).unwrap();
+            let b = ws.create_folder(Some(a), "B", cx).unwrap();
+            let c = ws.create_folder(Some(b), "C", cx).unwrap();
+            (a, c)
         })
     });
     assert!(store.flush());
+    let before = store.load_all().collections;
+    let result = cx.update(|_, cx| ws.update(cx, |ws, cx| ws.move_folder(a, Some(c), cx)));
+    assert_eq!(result, Err(FolderError::Cycle));
+    let result = cx.update(|_, cx| ws.update(cx, |ws, cx| ws.move_folder(a, Some(a), cx)));
+    assert_eq!(result, Err(FolderError::Cycle));
+    assert!(store.flush());
+    assert_eq!(store.load_all().collections, before, "磁盘不变");
+    // 往上挪是可以的
+    let result = cx.update(|_, cx| ws.update(cx, |ws, cx| ws.move_folder(c, None, cx)));
+    assert_eq!(result, Ok(()));
+    cx.read(|app| assert_eq!(collections::collections(app).get(c).unwrap().parent, None));
+}
+
+#[gpui_kit::test]
+fn delete_folder_keep_contents_lifts_children(cx: &mut TestAppContext) {
+    let (cx, _store, _dir) = init_with_store(cx);
+    let ws = cx.update(|window, cx| cx.new(|cx| Workspace::new(window, cx)));
+    let (a, b, dup) = cx.update(|_, cx| {
+        ws.update(cx, |ws, cx| {
+            let a = ws.create_folder(None, "A", cx).unwrap();
+            let b = ws.create_folder(Some(a), "B", cx).unwrap();
+            // 与 A 的父级（根）里已有的名字重名：上移时自动改名
+            let dup = ws.create_folder(Some(a), "Z", cx).unwrap();
+            ws.create_folder(None, "Z", cx).unwrap();
+            (a, b, dup)
+        })
+    });
+    let r = save_new(&ws, "r", "https://api.test/r", Some(a), cx);
+    cx.update(|_, cx| {
+        variables::update(cx, |s| {
+            s.folders.insert(a, vec![Variable::new("k", "v")]);
+        })
+    });
+    cx.update(|_, cx| {
+        ws.update(cx, |ws, cx| {
+            ws.delete_folder(a, DeleteFolderMode::KeepContents, cx)
+        })
+    });
+    cx.read(|app| {
+        let tree = collections::collections(app);
+        assert!(tree.get(a).is_none());
+        assert_eq!(tree.get(b).unwrap().parent, None);
+        assert_eq!(tree.get(dup).unwrap().name, "Z (2)");
+        let saved = ws.read(app).saved();
+        assert_eq!(saved.iter().find(|s| s.id == r).unwrap().folder, None);
+        assert!(variables::variables(app).folder_vars(a).is_empty());
+    });
+}
+
+#[gpui_kit::test]
+fn delete_folder_with_contents_removes_requests_and_vars(cx: &mut TestAppContext) {
+    let (cx, store, _dir) = init_with_store(cx);
+    let ws = cx.update(|window, cx| cx.new(|cx| Workspace::new(window, cx)));
+    let (a, b, keep) = cx.update(|_, cx| {
+        ws.update(cx, |ws, cx| {
+            let a = ws.create_folder(None, "A", cx).unwrap();
+            let b = ws.create_folder(Some(a), "B", cx).unwrap();
+            let keep = ws.create_folder(None, "Keep", cx).unwrap();
+            (a, b, keep)
+        })
+    });
+    let in_b = save_new(&ws, "in-b", "https://api.test/b", Some(b), cx);
+    let kept = save_new(&ws, "kept", "https://api.test/k", Some(keep), cx);
+    cx.update(|_, cx| {
+        variables::update(cx, |s| {
+            s.folders.insert(b, vec![Variable::new("k", "v")]);
+            s.folders.insert(keep, vec![Variable::new("k", "v")]);
+        })
+    });
+    cx.update(|_, cx| {
+        ws.update(cx, |ws, cx| {
+            ws.delete_folder(a, DeleteFolderMode::DeleteContents, cx)
+        })
+    });
+    cx.read(|app| {
+        let tree = collections::collections(app);
+        assert!(tree.get(a).is_none() && tree.get(b).is_none());
+        assert!(tree.get(keep).is_some());
+        let ids: Vec<Ulid> = ws.read(app).saved().iter().map(|r| r.id).collect();
+        assert!(!ids.contains(&in_b));
+        assert!(ids.contains(&kept));
+        // 打开着被删请求的 Tab 退化为未保存
+        let tab = ws.read(app).active_tab();
+        assert!(tab.read(app).saved_id != Some(in_b));
+        let sets = variables::variables(app);
+        assert!(sets.folder_vars(b).is_empty());
+        assert_eq!(sets.folder_vars(keep).len(), 1);
+    });
+    assert!(store.flush());
+    assert_eq!(store.load_all().requests.len(), 1);
+}
+
+#[gpui_kit::test]
+fn request_with_dangling_folder_is_uncategorized(cx: &mut TestAppContext) {
+    let (cx, store, _dir) = init_with_store(cx);
+    let ghost = Ulid::generate();
+    let mut request = SavedRequest::new(
+        "ghost",
+        RequestDraft {
+            url: "http://h/{{x}}".into(),
+            ..Default::default()
+        },
+    );
+    request.folder = Some(ghost);
+    store.write_request(request.clone());
+    assert!(store.flush());
     let loaded = store.load_all();
-    assert!(
-        loaded
-            .requests
-            .iter()
-            .all(|r| r.group.as_deref() == Some("新"))
-    );
-}
-
-/// 选中分类的最后一个成员被删 / 移走 / 解散后，过滤器回退「全部」（spec §7）。
-#[gpui_kit::test]
-fn saved_filter_falls_back_to_all_when_the_group_vanishes(cx: &mut TestAppContext) {
-    let (cx, _store, _dir) = init_with_store(cx);
-    let ws = cx.update(|window, cx| cx.new(|cx| Workspace::new(window, cx)));
-    let tab = cx.read(|app| ws.read(app).active_tab());
-    change_url(&tab, "https://api.test/a", cx);
-    let id = cx
-        .update(|_, cx| {
-            ws.update(cx, |ws, cx| {
-                ws.finish_save(tab.clone(), "甲".into(), None, cx)
-            })
-        })
-        .unwrap();
     cx.update(|_, cx| {
-        ws.update(cx, |ws, cx| {
-            ws.move_saved_to_group(id, Some("g".into()), cx);
-            ws.set_saved_filter(SavedFilter::Group("g".into()), cx);
+        variables::update(cx, |s| {
+            s.globals.push(Variable::new("x", "global"));
+            s.folders.insert(ghost, vec![Variable::new("x", "ghost")]);
         })
     });
+    let ws = cx.update(|window, cx| cx.new(|cx| Workspace::restore(loaded, window, cx)));
+    cx.update(|window, cx| ws.update(cx, |ws, cx| ws.open_saved(request.id, window, cx)));
     cx.read(|app| {
-        assert_eq!(ws.read(app).filtered_saved_indices(), vec![0]);
-    });
-    // 移出分类 → 分类消失 → 回退 All
-    cx.update(|_, cx| ws.update(cx, |ws, cx| ws.move_saved_to_group(id, None, cx)));
-    cx.read(|app| {
-        assert_eq!(*ws.read(app).saved_filter(), SavedFilter::All);
-    });
-    // 再试删除路径
-    cx.update(|_, cx| {
-        ws.update(cx, |ws, cx| {
-            ws.move_saved_to_group(id, Some("h".into()), cx);
-            ws.set_saved_filter(SavedFilter::Group("h".into()), cx);
-            ws.delete_saved(id, cx);
-        })
-    });
-    cx.read(|app| {
-        assert_eq!(*ws.read(app).saved_filter(), SavedFilter::All);
+        let rows = ws.read(app).tree_rows(app);
+        assert_eq!(rows, vec![TreeRow::Request { index: 0, depth: 0 }]);
+        let tab = ws.read(app).active_tab();
+        let chain = collections::chain(app, tab.read(app).saved_folder);
+        assert!(chain.is_empty());
+        let r = variables::resolve(app, &chain, request.draft.clone());
+        assert_eq!(r.draft.url, "http://h/global");
     });
 }
 
-/// 两栏面板：分类列画出「全部/未分类/分类」，切换过滤后请求列行数跟着变。
+/// 旧版数据（请求带 group、variables.json 里有分类变量）启动后迁移成根文件夹，磁盘随之改写。
 #[gpui_kit::test]
-fn saved_panel_draws_two_panes_and_filters_rows(cx: &mut TestAppContext) {
-    let (cx, _store, _dir) = init_with_store(cx);
+fn legacy_groups_are_migrated_on_startup(cx: &mut TestAppContext) {
+    let (cx, store, _dir) = init_with_store(cx);
+    let mut request = SavedRequest::new("old", RequestDraft::default());
+    request.group = Some("订单".into());
+    store.write_request(request.clone());
+    let mut sets = getcat_core::model::VariableSets::default();
+    sets.groups
+        .insert("订单".into(), vec![Variable::new("code", "418")]);
+    store.write_variables(sets.clone());
+    assert!(store.flush());
+    let mut loaded = store.load_all();
+    cx.update(|_, cx| {
+        variables::install(cx, loaded.variables.take(), true);
+        collections::install(cx, loaded.collections.take(), true);
+        collections::migrate_loaded(cx, &mut loaded);
+    });
+    let folder = cx.read(|app| {
+        let tree = collections::collections(app);
+        assert_eq!(tree.folders.len(), 1);
+        assert_eq!(tree.folders[0].name, "订单");
+        let id = tree.folders[0].id;
+        assert_eq!(variables::variables(app).folder_vars(id)[0].value, "418");
+        id
+    });
+    assert_eq!(loaded.requests[0].folder, Some(folder));
+    assert!(store.flush());
+    let on_disk = store.load_all();
+    assert_eq!(on_disk.requests[0].folder, Some(folder));
+    assert_eq!(on_disk.requests[0].group, None);
+    assert!(on_disk.variables.unwrap().groups.is_empty());
+    assert_eq!(on_disk.collections.unwrap().folders.len(), 1);
+}
+
+/// 展开状态写进 workspace.json，重启后保持。
+#[gpui_kit::test]
+fn expanded_state_survives_restart(cx: &mut TestAppContext) {
+    let (cx, store, _dir) = init_with_store(cx);
     let ws = cx.update(|window, cx| cx.new(|cx| Workspace::new(window, cx)));
-    // 两条请求：一条进「订单」，一条未分类
-    let tab = cx.read(|app| ws.read(app).active_tab());
-    change_url(&tab, "https://api.test/a", cx);
     let a = cx
-        .update(|_, cx| {
-            ws.update(cx, |ws, cx| {
-                ws.finish_save(tab.clone(), "甲".into(), None, cx)
-            })
-        })
+        .update(|_, cx| ws.update(cx, |ws, cx| ws.create_folder(None, "A", cx)))
         .unwrap();
-    cx.update(|window, cx| ws.update(cx, |ws, cx| ws.new_tab(window, cx)));
-    let tab2 = cx.read(|app| ws.read(app).active_tab());
-    change_url(&tab2, "https://api.test/b", cx);
-    cx.update(|_, cx| {
+    cx.update(|_, cx| ws.update(cx, |ws, cx| ws.toggle_folder(a, cx)));
+    cx.update(|_, cx| ws.update(cx, |ws, cx| ws.flush_drafts(cx)));
+    assert!(store.flush());
+    let loaded = store.load_all();
+    assert_eq!(loaded.workspace.as_ref().unwrap().expanded_folders, vec![a]);
+    let ws2 = cx.update(|window, cx| cx.new(|cx| Workspace::restore(loaded, window, cx)));
+    cx.read(|app| assert!(ws2.read(app).is_folder_expanded(a)));
+}
+
+/// 带 `Root` 与数据目录的工作区窗口：点击 / 拖拽这类要走真实命中测试的侧栏测试用。
+fn workspace_in_root_window(
+    cx: &mut TestAppContext,
+) -> (Entity<Workspace>, &mut VisualTestContext, Store, TempDir) {
+    cx.executor().allow_parking();
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::open_with_delay(dir.path().to_path_buf(), Duration::ZERO).unwrap();
+    cx.update(|cx| store::install(cx, Ok(store.clone())));
+    init_globals(cx);
+    let slot: Rc<RefCell<Option<Entity<Workspace>>>> = Rc::new(RefCell::new(None));
+    let slot_for_root = slot.clone();
+    let (_, cx) = cx.add_window_view(move |window, cx| {
+        let ws = cx.new(|cx| Workspace::new(window, cx));
+        *slot_for_root.borrow_mut() = Some(ws.clone());
+        Root::new(ws, window, cx)
+    });
+    let ws = slot
+        .borrow_mut()
+        .take()
+        .expect("workspace created inside the root view");
+    (ws, cx, store, dir)
+}
+
+fn draw_window(cx: &mut VisualTestContext) {
+    cx.update(|window, cx| {
+        let _ = window.draw(cx);
+    });
+}
+
+/// 建 A ⊃ B 两层，B 里一条 deep、根上一条 loose，侧栏展开并全部折叠；返回 (a, b, deep, loose)。
+fn tree_fixture(ws: &Entity<Workspace>, cx: &mut VisualTestContext) -> (Ulid, Ulid, Ulid, Ulid) {
+    let (a, b) = cx.update(|_, cx| {
         ws.update(cx, |ws, cx| {
-            ws.finish_save(tab2.clone(), "乙".into(), None, cx);
-            ws.move_saved_to_group(a, Some("订单".into()), cx);
-            ws.toggle_sidebar(cx);
+            let a = ws.create_folder(None, "A", cx).unwrap();
+            let b = ws.create_folder(Some(a), "B", cx).unwrap();
+            (a, b)
         })
     });
-    cx.update(|window, cx| window.blur(cx));
+    let deep = save_new(ws, "deep", "https://api.test/d", Some(b), cx);
+    let loose = save_new(ws, "loose", "https://api.test/l", None, cx);
+    // 保存进 B 时自动展开了 A、B；先全部折起来，并打开侧栏
+    cx.update(|_, cx| {
+        ws.update(cx, |ws, cx| {
+            ws.toggle_folder(a, cx);
+            ws.toggle_folder(b, cx);
+            if ws.sidebar_collapsed() {
+                ws.toggle_sidebar(cx);
+            }
+        })
+    });
+    (a, b, deep, loose)
+}
 
-    let draw = |cx: &mut VisualTestContext| {
-        let element = ws.clone();
-        cx.draw(point(px(0.), px(0.)), size(px(1200.), px(800.)), |_, _| {
-            element.into_any_element()
-        });
-    };
-    // 「全部」：两行
-    draw(cx);
+fn saved_content_height(ws: &Entity<Workspace>, cx: &mut VisualTestContext) -> Pixels {
     cx.read(|app| {
-        let laid_out = ws
-            .read(app)
+        ws.read(app)
             .saved_scroll()
             .0
             .borrow()
             .last_item_size
-            .expect("saved list was laid out");
-        assert_eq!(laid_out.contents.height, px(SAVED_ROW_HEIGHT * 2.));
+            .expect("saved list was laid out")
+            .contents
+            .height
+    })
+}
+
+/// 侧栏树：文件夹折叠时只见文件夹行，点击展开后子项出现、逐层缩进；所有行同高（issue #3）。
+#[gpui_kit::test]
+fn saved_tree_draws_nested_folders_with_uniform_rows(cx: &mut TestAppContext) {
+    let (ws, cx, _store, _dir) = workspace_in_root_window(cx);
+    let (a, b, deep, _) = tree_fixture(&ws, cx);
+    // 折叠：A + loose 两行
+    draw_window(cx);
+    assert_eq!(saved_content_height(&ws, cx), px(SAVED_ROW_HEIGHT * 2.));
+    assert!(cx.debug_bounds(leak(format!("saved-folder-{a}"))).is_some());
+    assert!(cx.debug_bounds(leak(format!("saved-folder-{b}"))).is_none());
+
+    // 点击 A 行展开，再点 B：A、B、deep、loose 四行，同高、逐层缩进
+    let a_bounds = cx.debug_bounds(leak(format!("saved-folder-{a}"))).unwrap();
+    cx.simulate_click(a_bounds.center(), Modifiers::none());
+    draw_window(cx);
+    let b_bounds = cx.debug_bounds(leak(format!("saved-folder-{b}"))).unwrap();
+    cx.simulate_click(b_bounds.center(), Modifiers::none());
+    draw_window(cx);
+    assert_eq!(saved_content_height(&ws, cx), px(SAVED_ROW_HEIGHT * 4.));
+    let a_row = cx.debug_bounds(leak(format!("saved-folder-{a}"))).unwrap();
+    let b_row = cx.debug_bounds(leak(format!("saved-folder-{b}"))).unwrap();
+    let deep_row = cx.debug_bounds(leak(format!("saved-row-{deep}"))).unwrap();
+    assert_eq!(a_row.size.height, b_row.size.height);
+    assert_eq!(b_row.size.height, deep_row.size.height);
+    cx.read(|app| {
+        let rows = ws.read(app).tree_rows(app);
+        let depths: Vec<usize> = rows
+            .iter()
+            .map(|r| match r {
+                TreeRow::Folder { depth, .. } | TreeRow::Request { depth, .. } => *depth,
+            })
+            .collect();
+        assert_eq!(depths, vec![0, 1, 2, 0]);
     });
-    // 分类列画出来了（debug_selector 锚点）
-    assert!(
-        cx.debug_bounds("saved-groups").is_some(),
-        "分类列应当画了出来"
+}
+
+fn drag(cx: &mut VisualTestContext, from: Point<Pixels>, to: Point<Pixels>) {
+    cx.simulate_mouse_down(from, MouseButton::Left, Modifiers::default());
+    // 先挪一小段越过拖拽阈值，再到目标
+    cx.simulate_mouse_move(
+        from + point(px(10.), px(10.)),
+        Some(MouseButton::Left),
+        Modifiers::default(),
     );
+    cx.simulate_mouse_move(to, Some(MouseButton::Left), Modifiers::default());
+    cx.simulate_mouse_up(to, MouseButton::Left, Modifiers::default());
+    draw_window(cx);
+}
 
-    // 切到「订单」：一行
-    cx.update(|_, cx| {
-        ws.update(cx, |ws, cx| {
-            ws.set_saved_filter(SavedFilter::Group("订单".into()), cx)
-        })
-    });
-    draw(cx);
+#[gpui_kit::test]
+fn dragging_request_onto_folder_moves_it(cx: &mut TestAppContext) {
+    let (ws, cx, _store, _dir) = workspace_in_root_window(cx);
+    let (a, _, _, loose) = tree_fixture(&ws, cx);
+    draw_window(cx);
+    let from = cx
+        .debug_bounds(leak(format!("saved-row-{loose}")))
+        .unwrap()
+        .center();
+    let to = cx
+        .debug_bounds(leak(format!("saved-folder-{a}")))
+        .unwrap()
+        .center();
+    drag(cx, from, to);
     cx.read(|app| {
-        let laid_out = ws
+        let r = ws
             .read(app)
-            .saved_scroll()
-            .0
-            .borrow()
-            .last_item_size
-            .expect("saved list was laid out");
-        assert_eq!(laid_out.contents.height, px(SAVED_ROW_HEIGHT));
+            .saved()
+            .iter()
+            .find(|r| r.id == loose)
+            .unwrap()
+            .folder;
+        assert_eq!(r, Some(a));
     });
+}
+
+#[gpui_kit::test]
+fn dragging_folder_onto_its_child_does_nothing(cx: &mut TestAppContext) {
+    let (ws, cx, _store, _dir) = workspace_in_root_window(cx);
+    let (a, b, _, _) = tree_fixture(&ws, cx);
+    cx.update(|_, cx| ws.update(cx, |ws, cx| ws.toggle_folder(a, cx)));
+    draw_window(cx);
+    let from = cx
+        .debug_bounds(leak(format!("saved-folder-{a}")))
+        .unwrap()
+        .center();
+    let to = cx
+        .debug_bounds(leak(format!("saved-folder-{b}")))
+        .unwrap()
+        .center();
+    let before = cx.read(|app| collections::collections(app).clone());
+    drag(cx, from, to);
+    cx.read(|app| assert_eq!(*collections::collections(app), before));
 }
 
 /// 宽度常量按 spec §4.3 调整。
@@ -5451,13 +5714,17 @@ fn variables_update_persists_and_no_change_skips_write(cx: &mut TestAppContext) 
 }
 
 #[gpui_kit::test]
-fn resolve_layers_environment_over_group_over_global(cx: &mut TestAppContext) {
+fn resolve_layers_environment_over_folders_over_global(cx: &mut TestAppContext) {
     let cx = init(cx);
+    let (outer, inner) = (Ulid::generate(), Ulid::generate());
     cx.update(|_, app| {
         variables::update(app, |s| {
             s.globals = vec![Variable::new("code", "200"), Variable::new("host", "h")];
-            s.groups
-                .insert("g".into(), vec![Variable::new("code", "418")]);
+            s.folders.insert(
+                outer,
+                vec![Variable::new("code", "301"), Variable::new("host", "outer")],
+            );
+            s.folders.insert(inner, vec![Variable::new("code", "418")]);
             let mut env = Environment::new("dev");
             env.variables.push(Variable::new("code", "503"));
             s.active_environment = Some(env.id);
@@ -5469,20 +5736,23 @@ fn resolve_layers_environment_over_group_over_global(cx: &mut TestAppContext) {
         ..Default::default()
     };
     cx.read(|app| {
-        let r = variables::resolve(app, Some("g"), draft.clone());
-        assert_eq!(r.draft.url, "http://h/status/503?x={{nope}}");
+        let r = variables::resolve(app, &[outer, inner], draft.clone());
+        assert_eq!(r.draft.url, "http://outer/status/503?x={{nope}}");
         assert!(r.unresolved.contains("nope"));
-        let r = variables::resolve(app, None, draft.clone());
+        let r = variables::resolve(app, &[], draft.clone());
         assert_eq!(r.draft.url, "http://h/status/503?x={{nope}}");
     });
     cx.update(|_, app| variables::set_active_environment(app, None));
     cx.read(|app| {
+        // 近的文件夹优先，远的文件夹补上近的没有的
         assert_eq!(
-            variables::resolve(app, Some("g"), draft.clone()).draft.url,
-            "http://h/status/418?x={{nope}}"
+            variables::resolve(app, &[outer, inner], draft.clone())
+                .draft
+                .url,
+            "http://outer/status/418?x={{nope}}"
         );
         assert_eq!(
-            variables::resolve(app, None, draft.clone()).draft.url,
+            variables::resolve(app, &[], draft.clone()).draft.url,
             "http://h/status/200?x={{nope}}"
         );
     });
@@ -5588,68 +5858,52 @@ fn select_environment_refreshes_the_open_code_sheet(cx: &mut TestAppContext) {
     assert!(!after.contains("dev.test"), "{after}");
 }
 
-/// Tab 记住自己所属分类：保存 / 打开 / 改名 / 解散 / 删除都要同步，变量表也跟着联动。
+/// Tab 记住自己所在的文件夹：保存 / 移动 / 删除文件夹 / 重启 / 删除请求都要同步。
 #[gpui_kit::test]
-fn saved_group_follows_the_request_and_variables_follow_the_group(cx: &mut TestAppContext) {
+fn saved_folder_follows_the_request(cx: &mut TestAppContext) {
     let (cx, store, _dir) = init_with_store(cx);
     let ws = cx.update(|window, cx| cx.new(|cx| Workspace::new(window, cx)));
+    let (orders, other) = cx.update(|_, cx| {
+        ws.update(cx, |ws, cx| {
+            (
+                ws.create_folder(None, "订单", cx).unwrap(),
+                ws.create_folder(None, "其他", cx).unwrap(),
+            )
+        })
+    });
     let tab = cx.read(|app| ws.read(app).active_tab());
     change_url(&tab, "https://api.test/a", cx);
     let id = cx
         .update(|_, cx| {
             ws.update(cx, |ws, cx| {
-                ws.finish_save(tab.clone(), "a".into(), Some("订单".into()), cx)
+                ws.finish_save(tab.clone(), "a".into(), Some(orders), cx)
             })
         })
         .unwrap();
-    cx.read(|app| assert_eq!(tab.read(app).saved_group.as_deref(), Some("订单")));
-
-    cx.update(|_, app| {
-        variables::update(app, |s| {
-            s.groups
-                .insert("订单".into(), vec![Variable::new("code", "418")]);
-        });
-    });
-    // 改名：Tab 与变量表一起搬
-    cx.update(|_, cx| ws.update(cx, |ws, cx| ws.rename_group("订单", "订单2", cx)));
-    cx.read(|app| {
-        assert_eq!(tab.read(app).saved_group.as_deref(), Some("订单2"));
-        let sets = variables::variables(app);
-        assert!(!sets.groups.contains_key("订单"));
-        assert_eq!(sets.group_vars(Some("订单2"))[0].value, "418");
-    });
-    // 移动到未分类
-    cx.update(|_, cx| ws.update(cx, |ws, cx| ws.move_saved_to_group(id, None, cx)));
-    cx.read(|app| assert_eq!(tab.read(app).saved_group, None));
-    // 分类变量在成员走光后仍保留
-    cx.read(|app| assert_eq!(variables::variables(app).group_vars(Some("订单2")).len(), 1));
-    // 解散：变量删除
+    cx.read(|app| assert_eq!(tab.read(app).saved_folder, Some(orders)));
+    // 移动
+    cx.update(|_, cx| ws.update(cx, |ws, cx| ws.move_saved_to_folder(id, Some(other), cx)));
+    cx.read(|app| assert_eq!(tab.read(app).saved_folder, Some(other)));
+    // 删除文件夹（保留内容）：请求与 Tab 回到根
     cx.update(|_, cx| {
         ws.update(cx, |ws, cx| {
-            ws.move_saved_to_group(id, Some("订单2".into()), cx)
+            ws.delete_folder(other, DeleteFolderMode::KeepContents, cx)
         })
     });
-    cx.update(|_, cx| ws.update(cx, |ws, cx| ws.dissolve_group("订单2", cx)));
-    cx.read(|app| {
-        assert_eq!(tab.read(app).saved_group, None);
-        assert!(variables::variables(app).groups.is_empty());
-    });
+    cx.read(|app| assert_eq!(tab.read(app).saved_folder, None));
     // 重启恢复：从已保存请求反查
-    cx.update(|_, cx| {
-        ws.update(cx, |ws, cx| {
-            ws.move_saved_to_group(id, Some("g".into()), cx)
-        })
-    });
+    cx.update(|_, cx| ws.update(cx, |ws, cx| ws.move_saved_to_folder(id, Some(orders), cx)));
+    cx.update(|_, cx| ws.update(cx, |ws, cx| ws.flush_drafts(cx)));
     assert!(store.flush());
     let loaded = store.load_all();
     let ws2 = cx.update(|window, cx| cx.new(|cx| Workspace::restore(loaded, window, cx)));
     cx.read(|app| {
         let t = ws2.read(app).active_tab();
-        assert_eq!(t.read(app).saved_group.as_deref(), Some("g"));
+        assert_eq!(t.read(app).saved_folder, Some(orders));
     });
-    // 删除已保存请求：分类清空
+    // 删除已保存请求：文件夹清空
     cx.update(|_, cx| ws2.update(cx, |ws, cx| ws.delete_saved(id, cx)));
-    cx.read(|app| assert_eq!(ws2.read(app).active_tab().read(app).saved_group, None));
+    cx.read(|app| assert_eq!(ws2.read(app).active_tab().read(app).saved_folder, None));
 }
 
 /// 回一次固定 JSON，并把收到的请求首行（`GET /path?x HTTP/1.1`）与全部头送回来。
@@ -6199,12 +6453,18 @@ fn variables_persist_only_when_the_file_is_not_left_unreadable() {
     ));
 }
 
-/// 保存到分类的请求：后置提取到「分类」作用域，写进该分类的变量表并落盘。
+/// 保存到文件夹的请求：后置提取到「文件夹」作用域，写进直接所在文件夹的变量表并落盘。
 #[gpui_kit::test]
-fn post_ops_extract_into_the_saved_group(cx: &mut TestAppContext) {
+fn post_ops_extract_into_the_saved_folder(cx: &mut TestAppContext) {
     let (cx, store, _dir) = init_with_store(cx);
     let (base, _rx) = echo_server(r#"{"data":{"token":"T"}}"#);
     let ws = cx.update(|window, cx| cx.new(|cx| Workspace::new(window, cx)));
+    let (parent, g) = cx.update(|_, cx| {
+        ws.update(cx, |ws, cx| {
+            let parent = ws.create_folder(None, "p", cx).unwrap();
+            (parent, ws.create_folder(Some(parent), "g", cx).unwrap())
+        })
+    });
     let tab = cx.read(|app| ws.read(app).active_tab());
     change_url(&tab, &base, cx);
     cx.update(|window, cx| {
@@ -6214,7 +6474,7 @@ fn post_ops_extract_into_the_saved_group(cx: &mut TestAppContext) {
                     &[PostOp {
                         enabled: true,
                         kind: PostOpKind::Extract {
-                            scope: VarScope::Group,
+                            scope: VarScope::Folder,
                             key: "token".into(),
                             source: ResponseSource::JsonPath {
                                 path: "$.data.token".into(),
@@ -6229,7 +6489,7 @@ fn post_ops_extract_into_the_saved_group(cx: &mut TestAppContext) {
     });
     cx.update(|_, cx| {
         ws.update(cx, |ws, cx| {
-            ws.finish_save(tab.clone(), "login".into(), Some("g".into()), cx)
+            ws.finish_save(tab.clone(), "login".into(), Some(g), cx)
         })
     })
     .unwrap();
@@ -6249,12 +6509,13 @@ fn post_ops_extract_into_the_saved_group(cx: &mut TestAppContext) {
             _ => panic!("expected Done with ops, got {:?}", t.response.error()),
         }
         let sets = variables::variables(app);
-        assert_eq!(sets.group_vars(Some("g")), [Variable::new("token", "T")]);
+        assert_eq!(sets.folder_vars(g), [Variable::new("token", "T")]);
+        assert!(sets.folder_vars(parent).is_empty());
         assert!(sets.globals.is_empty());
     });
     assert!(store.flush());
     let on_disk = store.load_all().variables.unwrap();
-    assert_eq!(on_disk.group_vars(Some("g")), [Variable::new("token", "T")]);
+    assert_eq!(on_disk.folder_vars(g), [Variable::new("token", "T")]);
 }
 
 /// 前后置操作表是子实体：程序化载入草稿不置脏，但用户在表格里改动（发出 `Changed`）要置脏，

@@ -154,7 +154,7 @@ pub fn op_detail(outcome: &OpOutcome) -> Option<SharedString> {
     Some(match outcome {
         OpOutcome::Passed => return None,
         OpOutcome::Skipped(OpSkip::NoActiveEnvironment) => tr!("ops.skip_no_environment"),
-        OpOutcome::Skipped(OpSkip::NoGroup) => tr!("ops.skip_no_group"),
+        OpOutcome::Skipped(OpSkip::NoFolder) => tr!("ops.skip_no_folder"),
         OpOutcome::Skipped(OpSkip::RequestFailed) => tr!("ops.skip_request_failed"),
         OpOutcome::Failed(f) => match f {
             OpFailure::EmptyKey => tr!("ops.fail_empty_key"),
@@ -262,8 +262,8 @@ mod tests {
             Some("Path not found: $.a")
         );
         assert_eq!(
-            op_detail(&OpOutcome::Skipped(OpSkip::NoGroup)).as_deref(),
-            Some("This request is not in a category")
+            op_detail(&OpOutcome::Skipped(OpSkip::NoFolder)).as_deref(),
+            Some("This request is not in a folder")
         );
         assert_eq!(
             op_detail(&OpOutcome::Skipped(OpSkip::RequestFailed)).as_deref(),

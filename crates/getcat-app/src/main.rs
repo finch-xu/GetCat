@@ -158,6 +158,15 @@ fn main() {
                     )
                 });
                 state::variables::install(cx, loaded.variables.take(), persist);
+                // 文件夹树同理；装好后把旧版分类迁移成文件夹（幂等，见 collections::migrate_loaded）
+                let persist_tree = state::store::store(cx).is_none_or(|store| {
+                    state::variables::should_persist(
+                        &store.layout().collections_path(),
+                        &loaded.errors,
+                    )
+                });
+                state::collections::install(cx, loaded.collections.take(), persist_tree);
+                state::collections::migrate_loaded(cx, &mut loaded);
                 // 更新器在开窗前安装：Workspace 构造时要订阅它
                 update::install(cx);
                 #[cfg(target_os = "linux")]
@@ -271,6 +280,9 @@ fn reopen_main_window(cx: &mut App) {
             .await;
         cx.update(|cx| {
             cx.global_mut::<MainWindow>().opening = false;
+            // 关窗前未落盘的迁移写入可能让重读到的请求仍带旧分类：再按已安装的树迁移一次（幂等）
+            let mut loaded = loaded;
+            state::collections::migrate_loaded(cx, &mut loaded);
             match open_main_window(loaded, cx) {
                 Ok(_) => cx.activate(true),
                 Err(e) => tracing::error!("failed to reopen window: {e}"),

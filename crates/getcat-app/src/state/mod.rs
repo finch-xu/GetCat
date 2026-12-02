@@ -1,8 +1,9 @@
+pub mod collections;
 pub mod data_directory;
 pub mod desktop_entry;
+pub mod folder_tree;
 pub mod request_tab;
 pub mod response;
-pub mod saved_filter;
 pub mod settings;
 pub mod store;
 pub mod update;

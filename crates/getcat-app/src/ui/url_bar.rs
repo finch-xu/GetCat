@@ -1,4 +1,4 @@
-//! URL 栏：标题行（分类 › 请求名）+ 一整条胶囊（方法 | URL | HTTP 版本）+ 发送 / 取消 +
+//! URL 栏：标题行（文件夹路径 › 请求名）+ 一整条胶囊（方法 | URL | HTTP 版本）+ 发送 / 取消 +
 //! 保存，以及校验提示。
 
 use gpui_kit::component::{
@@ -17,6 +17,7 @@ use gpui_kit::*;
 use getcat_core::model::HttpVersionPref;
 
 use crate::i18n::tr;
+use crate::state::collections;
 use crate::state::request_tab::RequestTab;
 use crate::state::response::ResponseState;
 use crate::ui::text::{prepare_error_line, unresolved_vars_line};
@@ -50,7 +51,7 @@ fn send_shortcut_label() -> &'static str {
 }
 
 impl RequestTab {
-    /// 标题行：已保存请求显示「分类 › 请求名」（未分类只有名字），未保存的显示 URL 末段；
+    /// 标题行：已保存请求显示「文件夹路径 › 请求名」（未归类只有名字），未保存的显示 URL 末段；
     /// 有未保存的改动时跟一句提示。只是展示，改名仍走保存对话框。
     ///
     /// 由 Workspace 渲染：标题本身（`title`，展示态可点、编辑态是输入框）与右端的
@@ -63,20 +64,34 @@ impl RequestTab {
         cx: &App,
     ) -> impl IntoElement {
         let muted = cx.theme().muted_foreground;
+        let folder_path = self
+            .saved_folder
+            .filter(|id| collections::collections(cx).get(*id).is_some())
+            .map(|id| collections::collections(cx).path_label(id));
         h_flex()
             .h_7()
             .px_1()
             .gap_2()
             .items_center()
             .min_w_0()
-            .when_some(self.saved_group.clone(), |h, group| {
-                h.child(div().flex_none().text_sm().text_color(muted).child(group))
-                    .child(
-                        Icon::new(IconName::ChevronRight)
-                            .xsmall()
-                            .text_color(muted)
-                            .flex_none(),
-                    )
+            .when_some(folder_path, |h, path| {
+                // 深层路径可能很长：给它截断余地，请求名优先保留
+                h.child(
+                    div()
+                        .flex_shrink(1.)
+                        .min_w_0()
+                        .max_w_1_2()
+                        .truncate()
+                        .text_sm()
+                        .text_color(muted)
+                        .child(path),
+                )
+                .child(
+                    Icon::new(IconName::ChevronRight)
+                        .xsmall()
+                        .text_color(muted)
+                        .flex_none(),
+                )
             })
             .child(title)
             .when(self.dirty, |h| {

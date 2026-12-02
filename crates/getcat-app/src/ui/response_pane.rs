@@ -46,7 +46,7 @@ use crate::{FindInResponse, SendRequest};
 
 /// 响应到达时状态行的入场时长（画布「动效规范」：160 ms，ease_out_cubic）。
 const STATUS_ARRIVAL_DURATION: std::time::Duration = std::time::Duration::from_millis(160);
-use getcat_core::model::{PreOpKind, VarScope, VariableSets};
+use getcat_core::model::{PreOpKind, Ulid, VarScope, VariableSets};
 use getcat_core::ops::OpOutcome;
 
 fn empty_state(text: impl Into<SharedString>, cx: &App) -> AnyElement {
@@ -160,7 +160,7 @@ fn secret_values(sets: &VariableSets) -> Vec<String> {
         .globals
         .iter()
         .chain(sets.environments.iter().flat_map(|e| e.variables.iter()))
-        .chain(sets.groups.values().flat_map(|vars| vars.iter()))
+        .chain(sets.folders.values().flat_map(|vars| vars.iter()))
         .filter(|v| v.secret && !v.value.is_empty())
         .map(|v| v.value.clone())
         .collect();
@@ -186,7 +186,7 @@ fn mask_with(text: &str, secrets: &[String]) -> String {
 fn is_extracted_var_secret(
     sets: &VariableSets,
     scope: VarScope,
-    group: Option<&str>,
+    folder: Option<Ulid>,
     key: &str,
 ) -> bool {
     let vars = match scope {
@@ -195,13 +195,13 @@ fn is_extracted_var_secret(
             .active_env()
             .map(|e| e.variables.as_slice())
             .unwrap_or(&[]),
-        VarScope::Group => sets.group_vars(group),
+        VarScope::Folder => folder.map(|id| sets.folder_vars(id)).unwrap_or(&[]),
     };
     vars.iter().any(|v| v.key == key && v.secret)
 }
 
 /// 「操作」页签：前置在前、后置在后，每条一行：状态色圆点 + 操作描述 + 原因 / 提取值。
-fn render_ops_report(report: &OpsReport, group: Option<&str>, cx: &App) -> AnyElement {
+fn render_ops_report(report: &OpsReport, folder: Option<Ulid>, cx: &App) -> AnyElement {
     let sets = variables::variables(cx);
     // 每次渲染只算一遍、排一次序，逐行复用——secret 列表与行数无关
     let secrets = secret_values(sets);
@@ -264,7 +264,7 @@ fn render_ops_report(report: &OpsReport, group: Option<&str>, cx: &App) -> AnyEl
             .iter()
             .find(|e| e.index == ix)
             .map(|e| {
-                let value = if is_extracted_var_secret(sets, e.scope, group, &e.key) {
+                let value = if is_extracted_var_secret(sets, e.scope, folder, &e.key) {
                     "••••••".to_string()
                 } else {
                     e.value.clone()
@@ -605,7 +605,7 @@ impl RequestTab {
                 if section == ResponseSection::Ops
                     && let Some(report) = ops
                 {
-                    return render_ops_report(report, self.saved_group.as_deref(), cx);
+                    return render_ops_report(report, self.saved_folder, cx);
                 }
                 v_flex()
                     .size_full()
@@ -652,7 +652,7 @@ impl RequestTab {
                     None => self.render_body_view(body, view, cx),
                 },
                 ResponseSection::Ops => match ops {
-                    Some(report) => render_ops_report(report, self.saved_group.as_deref(), cx),
+                    Some(report) => render_ops_report(report, self.saved_folder, cx),
                     // 没有报告时页签本就不出现，防御性地回落到 Body
                     None => self.render_body_view(body, view, cx),
                 },
@@ -1063,8 +1063,8 @@ mod tests {
         env.variables.push(secret("env_token", "ENVSECRET"));
         sets.active_environment = Some(env.id);
         sets.environments.push(env);
-        sets.groups
-            .insert("g".into(), vec![secret("grp_token", "GRPSECRET")]);
+        sets.folders
+            .insert(Ulid::generate(), vec![secret("grp_token", "GRPSECRET")]);
 
         let values = secret_values(&sets);
         assert!(values.contains(&"ENVSECRET".to_string()));

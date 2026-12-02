@@ -295,7 +295,7 @@ tools:
       ja: 変数
       fr: Variables
 
-# 「变量」抽屉：全局 / 环境 / 分类三层变量的编辑，环境管理，Postman 导入导出
+# 「变量」抽屉：全局 / 环境 / 文件夹多层变量的编辑，环境管理，Postman 导入导出
 variables:
   scope_global:
     en: Global
@@ -309,12 +309,12 @@ variables:
     zh-TW: 環境
     ja: 環境
     fr: Environnements
-  scope_group:
-    en: Categories
-    zh-CN: 分类
-    zh-TW: 分類
-    ja: カテゴリ
-    fr: Catégories
+  scope_folder:
+    en: Folders
+    zh-CN: 文件夹
+    zh-TW: 資料夾
+    ja: フォルダ
+    fr: Dossiers
   scope_aria:
     en: Variable scope
     zh-CN: 变量作用域
@@ -327,24 +327,24 @@ variables:
     zh-TW: 環境
     ja: 環境
     fr: Environnement
-  group_select_aria:
-    en: Category
-    zh-CN: 分类
-    zh-TW: 分類
-    ja: カテゴリ
-    fr: Catégorie
+  folder_select_aria:
+    en: Folder
+    zh-CN: 文件夹
+    zh-TW: 資料夾
+    ja: フォルダ
+    fr: Dossier
   no_environment:
     en: No environments yet. Create one to get started.
     zh-CN: 还没有环境，先新建一个。
     zh-TW: 還沒有環境，先新增一個。
     ja: 環境がまだありません。まず作成してください。
     fr: Aucun environnement pour l’instant. Créez-en un pour commencer.
-  no_group:
-    en: No categories yet. Save a request into a category first.
-    zh-CN: 还没有分类，先把请求保存到某个分类。
-    zh-TW: 還沒有分類，先把請求儲存到某個分類。
-    ja: カテゴリがまだありません。まずリクエストをカテゴリに保存してください。
-    fr: Aucune catégorie pour l’instant. Enregistrez d’abord une requête dans une catégorie.
+  no_folder:
+    en: No folders yet. Create one in the Saved sidebar first.
+    zh-CN: 还没有文件夹，先在侧栏「已保存」里新建一个。
+    zh-TW: 還沒有資料夾，先在側欄「已儲存」中新增一個。
+    ja: フォルダがまだありません。まずサイドバーの「保存済み」で作成してください。
+    fr: Aucun dossier pour l’instant. Créez-en un dans la barre latérale « Enregistrées ».
   new_env:
     en: New
     zh-CN: 新建
@@ -607,66 +607,60 @@ sidebar:
       zh-TW: 刪除…
       ja: 削除…
       fr: Supprimer…
-    filter_all:
-      en: All
-      zh-CN: 全部
-      zh-TW: 全部
-      ja: すべて
-      fr: Toutes
-    filter_uncategorized:
-      en: Uncategorized
-      zh-CN: 未分类
-      zh-TW: 未分類
-      ja: 未分類
-      fr: Sans catégorie
-    groups_aria:
-      en: Categories
-      zh-CN: 分类列表
-      zh-TW: 分類列表
-      ja: カテゴリ一覧
-      fr: Catégories
-    group_row_aria:
-      en: "Category %{name}, %{count} requests"
-      zh-CN: "分类 %{name}，%{count} 条请求"
-      zh-TW: "分類 %{name}，%{count} 個請求"
-      ja: "カテゴリ %{name}、リクエスト %{count} 件"
-      fr: "Catégorie %{name}, %{count} requêtes"
+    tree_aria:
+      en: Saved requests
+      zh-CN: 已保存的请求
+      zh-TW: 已儲存的請求
+      ja: 保存済みリクエスト
+      fr: Requêtes enregistrées
+    folder_row_aria:
+      en: "Folder %{name}, %{count} requests"
+      zh-CN: "文件夹 %{name}，%{count} 条请求"
+      zh-TW: "資料夾 %{name}，%{count} 個請求"
+      ja: "フォルダ %{name}、リクエスト %{count} 件"
+      fr: "Dossier %{name}, %{count} requêtes"
     menu_move_to:
-      en: Move to Category
-      zh-CN: 移动到分类
-      zh-TW: 移動到分類
-      ja: カテゴリへ移動
-      fr: Déplacer vers une catégorie
-    menu_new_group:
-      en: New Category…
-      zh-CN: 新建分类…
-      zh-TW: 新增分類…
-      ja: 新しいカテゴリ…
-      fr: Nouvelle catégorie…
-    menu_clear_group:
-      en: Remove from Category
-      zh-CN: 移出分类
-      zh-TW: 移出分類
-      ja: カテゴリから外す
-      fr: Retirer de la catégorie
-    menu_rename_group:
-      en: Rename Category…
-      zh-CN: 重命名分类…
-      zh-TW: 重新命名分類…
-      ja: カテゴリ名を変更…
-      fr: Renommer la catégorie…
-    menu_dissolve_group:
-      en: Dissolve Category
-      zh-CN: 解散分类
-      zh-TW: 解散分類
-      ja: カテゴリを解除
-      fr: Dissoudre la catégorie
-    menu_group_vars:
-      en: Category Variables…
-      zh-CN: 分类变量…
-      zh-TW: 分類變數…
-      ja: カテゴリの変数…
-      fr: Variables de la catégorie…
+      en: Move to Folder…
+      zh-CN: 移动到文件夹…
+      zh-TW: 移動到資料夾…
+      ja: フォルダへ移動…
+      fr: Déplacer vers un dossier…
+    new_folder:
+      en: New folder
+      zh-CN: 新建文件夹
+      zh-TW: 新增資料夾
+      ja: 新しいフォルダ
+      fr: Nouveau dossier
+    menu_new_subfolder:
+      en: New Subfolder…
+      zh-CN: 新建子文件夹…
+      zh-TW: 新增子資料夾…
+      ja: 新しいサブフォルダ…
+      fr: Nouveau sous-dossier…
+    menu_rename_folder:
+      en: Rename Folder…
+      zh-CN: 重命名文件夹…
+      zh-TW: 重新命名資料夾…
+      ja: フォルダ名を変更…
+      fr: Renommer le dossier…
+    menu_move_folder:
+      en: Move Folder…
+      zh-CN: 移动文件夹…
+      zh-TW: 移動資料夾…
+      ja: フォルダを移動…
+      fr: Déplacer le dossier…
+    menu_folder_vars:
+      en: Folder Variables…
+      zh-CN: 文件夹变量…
+      zh-TW: 資料夾變數…
+      ja: フォルダの変数…
+      fr: Variables du dossier…
+    menu_delete_folder:
+      en: Delete Folder…
+      zh-CN: 删除文件夹…
+      zh-TW: 刪除資料夾…
+      ja: フォルダを削除…
+      fr: Supprimer le dossier…
   templates:
     title:
       en: Templates
@@ -1353,12 +1347,12 @@ ops:
     zh-TW: 目前環境
     ja: 現在の環境
     fr: Environnement
-  scope_group:
-    en: Category
-    zh-CN: 当前分类
-    zh-TW: 目前分類
-    ja: 現在のカテゴリ
-    fr: Catégorie
+  scope_folder:
+    en: Folder
+    zh-CN: 当前文件夹
+    zh-TW: 目前資料夾
+    ja: 現在のフォルダ
+    fr: Dossier
   op_equals:
     en: equals
     zh-CN: 等于
@@ -1480,12 +1474,12 @@ ops:
     zh-TW: 請求失敗，未執行
     ja: リクエストが失敗したため実行されませんでした
     fr: Échec de la requête, non exécutée
-  skip_no_group:
-    en: This request is not in a category
-    zh-CN: 这条请求不属于任何分类
-    zh-TW: 這個請求不屬於任何分類
-    ja: このリクエストはカテゴリに属していません
-    fr: Cette requête n’appartient à aucune catégorie
+  skip_no_folder:
+    en: This request is not in a folder
+    zh-CN: 这条请求不在任何文件夹里
+    zh-TW: 這個請求不在任何資料夾中
+    ja: このリクエストはフォルダに入っていません
+    fr: Cette requête n’est dans aucun dossier
   fail_empty_key:
     en: Variable name is empty
     zh-CN: 变量名为空
@@ -2110,29 +2104,29 @@ dialog:
       ja: リクエスト名
       fr: Nom de la requête
     group_label:
-      en: Category
-      zh-CN: 分类
-      zh-TW: 分類
-      ja: カテゴリ
-      fr: Catégorie
+      en: Folder
+      zh-CN: 文件夹
+      zh-TW: 資料夾
+      ja: フォルダ
+      fr: Dossier
     no_group:
-      en: No category
-      zh-CN: 无分类
-      zh-TW: 無分類
-      ja: カテゴリなし
-      fr: Sans catégorie
+      en: Not in a folder
+      zh-CN: 不放入文件夹
+      zh-TW: 不放入資料夾
+      ja: フォルダに入れない
+      fr: Hors dossier
     new_group:
-      en: New category…
-      zh-CN: 新建分类…
-      zh-TW: 新增分類…
-      ja: 新しいカテゴリ…
-      fr: Nouvelle catégorie…
+      en: New folder…
+      zh-CN: 新建文件夹…
+      zh-TW: 新增資料夾…
+      ja: 新しいフォルダ…
+      fr: Nouveau dossier…
     new_group_name:
-      en: Category name
-      zh-CN: 分类名称
-      zh-TW: 分類名稱
-      ja: カテゴリ名
-      fr: Nom de la catégorie
+      en: Folder name
+      zh-CN: 文件夹名称
+      zh-TW: 資料夾名稱
+      ja: フォルダ名
+      fr: Nom du dossier
   rename_request:
     title:
       en: "Rename “%{name}”"
@@ -2140,57 +2134,121 @@ dialog:
       zh-TW: "重新命名「%{name}」"
       ja: "「%{name}」の名前を変更"
       fr: "Renommer « %{name} »"
-  rename_group:
-    title:
-      en: "Rename category “%{name}”"
-      zh-CN: "重命名分类「%{name}」"
-      zh-TW: "重新命名分類「%{name}」"
-      ja: "カテゴリ「%{name}」の名前を変更"
-      fr: "Renommer la catégorie « %{name} »"
-    body:
-      en: Renaming to an existing category merges them.
-      zh-CN: 改成已存在的分类名会合并两个分类。
-      zh-TW: 改成已存在的分類名稱會合併兩個分類。
-      ja: 既存のカテゴリ名に変更すると、2 つのカテゴリは統合されます。
-      fr: Renommer avec le nom d’une catégorie existante les fusionne.
+  folder:
+    new_title:
+      en: New folder
+      zh-CN: 新建文件夹
+      zh-TW: 新增資料夾
+      ja: 新しいフォルダ
+      fr: Nouveau dossier
+    new_sub_title:
+      en: "New folder in “%{parent}”"
+      zh-CN: "在「%{parent}」中新建文件夹"
+      zh-TW: "在「%{parent}」中新增資料夾"
+      ja: "「%{parent}」に新しいフォルダ"
+      fr: "Nouveau dossier dans « %{parent} »"
+    rename_title:
+      en: "Rename folder “%{name}”"
+      zh-CN: "重命名文件夹「%{name}」"
+      zh-TW: "重新命名資料夾「%{name}」"
+      ja: "フォルダ「%{name}」の名前を変更"
+      fr: "Renommer le dossier « %{name} »"
     name:
-      en: Category name
-      zh-CN: 分类名称
-      zh-TW: 分類名稱
-      ja: カテゴリ名
-      fr: Nom de la catégorie
-  dissolve_group:
-    title:
-      en: "Dissolve category “%{name}”?"
-      zh-CN: "解散分类「%{name}」？"
-      zh-TW: "解散分類「%{name}」？"
-      ja: "カテゴリ「%{name}」を解除しますか？"
-      fr: "Dissoudre la catégorie « %{name} » ?"
-    body:
-      en: Its requests move back to Uncategorized and its category variables are deleted. No request is deleted.
-      zh-CN: 该分类下的请求会回到未分类，分类变量会被删除；不会删除任何请求。
-      zh-TW: 該分類下的請求會回到未分類，分類變數會被刪除；不會刪除任何請求。
-      ja: このカテゴリのリクエストは未分類に戻り、カテゴリの変数は削除されます。リクエストは削除されません。
-      fr: Ses requêtes reviennent dans « Sans catégorie » et ses variables de catégorie sont supprimées. Aucune requête n’est supprimée.
-    ok:
-      en: Dissolve
-      zh-CN: 解散
-      zh-TW: 解散
-      ja: 解除
-      fr: Dissoudre
-  move_to_new_group:
-    title:
-      en: New category
-      zh-CN: 新建分类
-      zh-TW: 新增分類
-      ja: 新しいカテゴリ
-      fr: Nouvelle catégorie
-    name:
-      en: Category name
-      zh-CN: 分类名称
-      zh-TW: 分類名稱
-      ja: カテゴリ名
-      fr: Nom de la catégorie
+      en: Folder name
+      zh-CN: 文件夹名称
+      zh-TW: 資料夾名稱
+      ja: フォルダ名
+      fr: Nom du dossier
+    delete_title:
+      en: "Delete folder “%{name}”?"
+      zh-CN: "删除文件夹「%{name}」？"
+      zh-TW: "刪除資料夾「%{name}」？"
+      ja: "フォルダ「%{name}」を削除しますか？"
+      fr: "Supprimer le dossier « %{name} » ?"
+    delete_body:
+      en: "It contains %{count} requests. Keep contents moves its subfolders and requests up one level; Delete all also deletes them. Folder variables are deleted either way."
+      zh-CN: "其中有 %{count} 条请求。「保留内容」会把子文件夹和请求移到上一层；「全部删除」会一并删除它们。两种方式都会删除该文件夹的变量。"
+      zh-TW: "其中有 %{count} 個請求。「保留內容」會把子資料夾和請求移到上一層；「全部刪除」會一併刪除它們。兩種方式都會刪除該資料夾的變數。"
+      ja: "リクエストが %{count} 件含まれています。「中身を残す」はサブフォルダとリクエストを 1 つ上の階層へ移動し、「すべて削除」はそれらも削除します。どちらでもフォルダの変数は削除されます。"
+      fr: "Il contient %{count} requêtes. « Conserver le contenu » remonte ses sous-dossiers et requêtes d’un niveau ; « Tout supprimer » les supprime aussi. Les variables du dossier sont supprimées dans les deux cas."
+    delete_empty_body:
+      en: This folder is empty. Its folder variables will be deleted.
+      zh-CN: 这是一个空文件夹，它的文件夹变量会被删除。
+      zh-TW: 這是一個空資料夾，它的資料夾變數會被刪除。
+      ja: このフォルダは空です。フォルダの変数は削除されます。
+      fr: Ce dossier est vide. Ses variables de dossier seront supprimées.
+    delete_keep:
+      en: Keep contents
+      zh-CN: 保留内容
+      zh-TW: 保留內容
+      ja: 中身を残す
+      fr: Conserver le contenu
+    delete_all:
+      en: Delete all
+      zh-CN: 全部删除
+      zh-TW: 全部刪除
+      ja: すべて削除
+      fr: Tout supprimer
+    uncategorized:
+      en: Not in a folder
+      zh-CN: 不在文件夹中
+      zh-TW: 不在資料夾中
+      ja: フォルダなし
+      fr: Hors dossier
+    root:
+      en: Top level
+      zh-CN: 顶层
+      zh-TW: 頂層
+      ja: 最上位
+      fr: Niveau supérieur
+    move_request_title:
+      en: Move request to…
+      zh-CN: 移动请求到…
+      zh-TW: 移動請求到…
+      ja: リクエストの移動先…
+      fr: Déplacer la requête vers…
+    move_folder_title:
+      en: Move folder to…
+      zh-CN: 移动文件夹到…
+      zh-TW: 移動資料夾到…
+      ja: フォルダの移動先…
+      fr: Déplacer le dossier vers…
+    target:
+      en: Destination
+      zh-CN: 目标位置
+      zh-TW: 目標位置
+      ja: 移動先
+      fr: Destination
+    move_ok:
+      en: Move
+      zh-CN: 移动
+      zh-TW: 移動
+      ja: 移動
+      fr: Déplacer
+    error_empty:
+      en: Name cannot be empty.
+      zh-CN: 名称不能为空。
+      zh-TW: 名稱不能為空。
+      ja: 名前を入力してください。
+      fr: Le nom ne peut pas être vide.
+    error_taken:
+      en: A folder with this name already exists here.
+      zh-CN: 这里已有同名文件夹。
+      zh-TW: 這裡已有同名資料夾。
+      ja: ここには同じ名前のフォルダがすでにあります。
+      fr: Un dossier portant ce nom existe déjà ici.
+    error_cycle:
+      en: A folder cannot be moved into itself or its subfolders.
+      zh-CN: 不能把文件夹移到它自己或它的子文件夹里。
+      zh-TW: 不能把資料夾移到它自己或它的子資料夾裡。
+      ja: フォルダを自身やそのサブフォルダへは移動できません。
+      fr: Un dossier ne peut pas être déplacé dans lui-même ni dans ses sous-dossiers.
+    error_missing:
+      en: This folder no longer exists.
+      zh-CN: 该文件夹已不存在。
+      zh-TW: 該資料夾已不存在。
+      ja: このフォルダはもう存在しません。
+      fr: Ce dossier n’existe plus.
 
 store:
   unavailable:

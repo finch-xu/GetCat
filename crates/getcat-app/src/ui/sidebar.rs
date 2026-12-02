@@ -3,8 +3,8 @@
 //! - **图标栏**（48 px，始终可见、从不移动）：顶部 logo，下面每个图标代表一个功能
 //!   （目前只有「已保存请求」），底部是主题切换（一个按钮三种图标）与设置。
 //! - **面板**（可拖宽）：点某个功能图标展开，顶部显示该功能的名字，下面是内容；
-//!   再点同一个图标（或顶部的收起按钮、⌘B）收起。「已保存请求」内部是两栏主从式
-//!   （spec §4.1）：左边固定宽的分类列，右边是当前分类下的请求列表。
+//!   再点同一个图标（或顶部的收起按钮、⌘B）收起。「已保存请求」是一棵可多级嵌套的
+//!   文件夹树（`collections.json`），文件夹可折叠，请求与文件夹都能拖动。
 //!
 //! 没有用 gpui-component 的 `Sidebar`：它要求子项实现 `SidebarItem`（菜单式），
 //! 而这里的列表是 `uniform_list` 虚拟化 + 每行带删除按钮，自绘更贴合。
@@ -23,15 +23,16 @@ use gpui_kit::component::{
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
-use getcat_core::model::ThemePref;
+use getcat_core::model::{SavedRequest, ThemePref, Ulid};
 
 use crate::assets::{ICON_HISTORY, logo_mini_path};
 use crate::brand::APP_NAME;
 use crate::i18n::tr;
+use crate::state::collections;
+use crate::state::folder_tree::{self, TreeRow};
 use crate::state::request_tab::SendPulse;
 use crate::state::request_tab::tab_title;
-use crate::state::saved_filter::{self, SavedFilter};
-use crate::state::workspace::{SidebarSection, Workspace};
+use crate::state::workspace::{FolderNameTarget, SidebarSection, Workspace};
 use crate::templates::{self, TemplateGroup};
 use crate::ui::text::theme_label;
 use crate::ui::variables_sheet::SheetScope;
@@ -195,6 +196,7 @@ impl Workspace {
     fn render_sidebar_body(&self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let section = self.sidebar_section();
         let show_clear_history = section == SidebarSection::History && !self.history().is_empty();
+        let show_new_folder = section == SidebarSection::Saved;
         v_flex()
             .size_full()
             .child(
@@ -215,6 +217,23 @@ impl Workspace {
                             .truncate()
                             .child(section.title()),
                     )
+                    .when(show_new_folder, |h| {
+                        h.child(
+                            Button::new("new-folder")
+                                .ghost()
+                                .xsmall()
+                                .icon(Icon::new(IconName::Plus).size_4())
+                                .accessibility_label(tr!("sidebar.saved.new_folder"))
+                                .tooltip(tr!("sidebar.saved.new_folder"))
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    this.prompt_folder_name(
+                                        FolderNameTarget::New { parent: None },
+                                        window,
+                                        cx,
+                                    )
+                                })),
+                        )
+                    })
                     .when(show_clear_history, |h| {
                         h.child(
                             Button::new("clear-history")
@@ -496,7 +515,7 @@ impl Workspace {
     }
 
     fn render_saved_list(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        if self.saved().is_empty() {
+        if self.saved().is_empty() && collections::collections(cx).folders.is_empty() {
             // 快捷键用 Kbd 按当前绑定渲染（平台自动显示 ⌘ 或 Ctrl），不手写字符串
             let save_key = Kbd::binding_for_action(&SaveRequest, None, window);
             return v_flex()
@@ -520,130 +539,278 @@ impl Workspace {
                 )
                 .into_any_element();
         }
-        let groups = saved_filter::derive_groups(self.saved());
-        if groups.is_empty() {
-            // I1：一个分类都没有时，「全部」与「未分类」两行计数永远相同（都等于
-            // 总数或都为 0），分类列零信息量却白占 116px——直接不画它，请求列独占
-            // 整个面板宽度。spec §4.1 默认两栏并存，这条偏离已在终审中裁决为预期
-            // 行为。此时 saved_filter 必为 All（没有分类列就没有入口切到别的过滤器）。
-            return self.render_saved_rows(&groups, cx);
-        }
-        h_flex()
-            .flex_1()
-            .min_h_0()
-            .items_stretch()
-            .child(self.render_saved_groups(&groups, cx))
-            .child(self.render_saved_rows(&groups, cx))
-            .into_any_element()
+        self.render_saved_tree(cx)
     }
 
-    /// 分类列（spec §4.1）：固定 116px，「全部」+（有未分类时）「未分类」+ 分隔线 + 分类。
-    ///
-    /// `groups` 由 `render_saved_list` 算好传入，这里不再重复 `derive_groups`
-    /// （侧栏一帧只算一次分类，`render_saved_rows` 也复用同一份）。
-    fn render_saved_groups(
-        &self,
-        groups: &[(String, usize)],
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let entries = saved_filter::group_entries(self.saved(), groups);
-        let current = self.saved_filter().clone();
-        let active_bg = cx.theme().list_active;
-        let hover_bg = cx.theme().list_hover;
-        let muted = cx.theme().muted_foreground;
-        let radius = cx.theme().radius;
+    /// 「已保存」树：文件夹与请求同在一个 `uniform_list` 里，所有行同高（issue #3：
+    /// 旧版分类列与请求列行高不同，展开后间距参差）。缩进按 depth 计。
+    fn render_saved_tree(&self, cx: &mut Context<Self>) -> AnyElement {
+        // 渲染闭包只持有 Rc 与弱引用：每帧 O(可见行)，不复制列表内容。
+        let saved = self.saved_rc();
+        let rows = Rc::new(self.tree_rows(cx));
+        let active_saved = self.active_tab().read(cx).saved_id;
         let weak = cx.entity().downgrade();
+        let list = uniform_list("saved-requests", rows.len(), move |range, _window, cx| {
+            let tree = collections::collections(cx);
+            range
+                .map(|ix| match rows[ix] {
+                    TreeRow::Folder {
+                        id,
+                        depth,
+                        expanded,
+                        count,
+                    } => {
+                        let name: SharedString = tree
+                            .get(id)
+                            .map(|f| f.name.clone())
+                            .unwrap_or_default()
+                            .into();
+                        render_folder_row(ix, id, name, depth, expanded, count, &weak, cx)
+                    }
+                    TreeRow::Request { index, depth } => {
+                        let request = &saved[index];
+                        let selected = active_saved == Some(request.id);
+                        let parent = folder_tree::effective_folder(tree, request);
+                        render_request_row(ix, request, parent, depth, selected, &weak, cx)
+                    }
+                })
+                .collect::<Vec<_>>()
+        })
+        .track_scroll(self.saved_scroll())
+        .size_full();
 
-        // 固定项（全部 + 可能的未分类）之后第一条即是分类项的位置，用来画分隔线。
-        let fixed = entries
-            .iter()
-            .take_while(|e| !matches!(e.filter, SavedFilter::Group(_)))
-            .count();
+        let root_drop = cx.entity().downgrade();
+        div()
+            .id("saved-tree")
+            .role(Role::Tree)
+            .aria_label(tr!("sidebar.saved.tree_aria"))
+            .debug_selector(|| "saved-tree".into())
+            .relative()
+            .flex_1()
+            .min_h_0()
+            .min_w_0()
+            .px_2()
+            .pb_2()
+            // 拖到列表空白处 = 移到根
+            .on_drop(move |drag: &TreeDrag, _, cx| drop_into(&root_drop, drag, None, cx))
+            .child(list)
+            .child(Scrollbar::vertical(self.saved_scroll()))
+            .into_any_element()
+    }
+}
 
-        let mut rows: Vec<AnyElement> = Vec::new();
-        for (ix, entry) in entries.into_iter().enumerate() {
-            let is_group = matches!(entry.filter, SavedFilter::Group(_));
-            let filter = entry.filter;
-            let count = entry.count;
-            let label: SharedString = match &filter {
-                SavedFilter::All => tr!("sidebar.saved.filter_all"),
-                SavedFilter::Uncategorized => tr!("sidebar.saved.filter_uncategorized"),
-                SavedFilter::Group(name) => SharedString::from(name.clone()),
-            };
-            if ix == fixed && is_group {
-                // 固定项与分类项之间的分隔线（spec §4.1：伪项靠位置和分隔线区分）
-                rows.push(
-                    div()
-                        .h(px(1.))
-                        .mx_2()
-                        .my_1()
-                        .bg(cx.theme().sidebar_border)
-                        .into_any_element(),
-                );
-            }
-            let selected = current == filter;
-            let click_ws = weak.clone();
-            let click_filter = filter.clone();
-            let row = h_flex()
-                .id(("saved-group", ix))
-                .h_8()
-                .px_2()
-                .mx_1()
+/// 侧栏树里正在拖的东西。
+#[derive(Clone)]
+pub(crate) enum TreeDrag {
+    Request { id: Ulid, name: SharedString },
+    Folder { id: Ulid, name: SharedString },
+}
+
+impl TreeDrag {
+    fn label(&self) -> SharedString {
+        match self {
+            TreeDrag::Request { name, .. } | TreeDrag::Folder { name, .. } => name.clone(),
+        }
+    }
+
+    /// 能否放进 `target`（None = 根）：文件夹不能放进自己或子孙。
+    fn can_drop_into(&self, target: Option<Ulid>, cx: &App) -> bool {
+        match self {
+            TreeDrag::Request { .. } => true,
+            TreeDrag::Folder { id, .. } => !collections::collections(cx).would_cycle(*id, target),
+        }
+    }
+}
+
+struct TreeDragPreview(SharedString);
+
+impl Render for TreeDragPreview {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .px_2()
+            .py_1()
+            .rounded(cx.theme().radius)
+            .bg(cx.theme().popover)
+            .border_1()
+            .border_color(cx.theme().border)
+            .text_sm()
+            .text_color(cx.theme().popover_foreground)
+            .child(self.0.clone())
+    }
+}
+
+/// 执行一次放下：请求移进 `target`，文件夹挂到 `target` 下（成环 / 重名时什么都不做）。
+fn drop_into(ws: &WeakEntity<Workspace>, drag: &TreeDrag, target: Option<Ulid>, cx: &mut App) {
+    let Some(ws) = ws.upgrade() else {
+        return;
+    };
+    ws.update(cx, |ws, cx| match drag {
+        TreeDrag::Request { id, .. } => ws.move_saved_to_folder(*id, target, cx),
+        TreeDrag::Folder { id, .. } => {
+            let _ = ws.move_folder(*id, target, cx);
+        }
+    });
+}
+
+/// 缩进：每层 12 px，叠在行本身的内边距上。
+fn indent(depth: usize) -> Pixels {
+    px(12. * depth as f32)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn render_folder_row(
+    ix: usize,
+    id: Ulid,
+    name: SharedString,
+    depth: usize,
+    expanded: bool,
+    count: usize,
+    weak: &WeakEntity<Workspace>,
+    cx: &App,
+) -> AnyElement {
+    let hover_bg = cx.theme().list_hover;
+    let muted = cx.theme().muted_foreground;
+    let radius = cx.theme().radius;
+    let drop_bg = cx.theme().list_active;
+    let toggle = weak.clone();
+    let menu_ws = weak.clone();
+    let drop_ws = weak.clone();
+    let drag = TreeDrag::Folder {
+        id,
+        name: name.clone(),
+    };
+    div()
+        .h_11()
+        .w_full()
+        .py_0p5()
+        .child(
+            h_flex()
+                .id(("saved-folder", ix))
+                .debug_selector(move || format!("saved-folder-{id}"))
+                .role(Role::TreeItem)
+                .aria_expanded(expanded)
+                .aria_label(tr!(
+                    "sidebar.saved.folder_row_aria",
+                    name = name.clone(),
+                    count = count
+                ))
+                .size_full()
+                .pl(indent(depth) + px(4.))
+                .pr_2()
                 .gap_1()
                 .items_center()
                 .rounded(radius)
-                .text_xs()
-                .when(selected, |r| r.bg(active_bg))
                 .hover(|s| s.bg(hover_bg))
-                .aria_selected(selected)
-                .aria_label(tr!(
-                    "sidebar.saved.group_row_aria",
-                    name = label.clone(),
-                    count = count
-                ))
-                .on_click(move |_, _, cx| {
-                    if let Some(ws) = click_ws.upgrade() {
-                        ws.update(cx, |ws, cx| ws.set_saved_filter(click_filter.clone(), cx));
+                .drag_over::<TreeDrag>(move |style, drag, _, cx| {
+                    if drag.can_drop_into(Some(id), cx) {
+                        style.bg(drop_bg)
+                    } else {
+                        style
                     }
                 })
-                .child(div().flex_1().min_w_0().truncate().child(label.clone()))
-                .child(div().flex_none().text_color(muted).child(count.to_string()));
-            let row: AnyElement = if is_group {
-                // 「全部/未分类」是固定伪项，名字是文案不会被截断，tooltip 属于噪音
-                // （M3-d）；只有真分类（用户输入的名字）可能超长，才需要悬停看全名。
-                let tooltip_label = label.clone();
-                let row = row.tooltip(move |window, cx| {
-                    gpui_kit::component::tooltip::Tooltip::new(tooltip_label.clone())
-                        .build(window, cx)
-                });
-                let name = label.to_string();
-                let menu_ws = weak.clone();
-                row.context_menu(move |menu, _, _| {
+                .on_drag(drag, |drag, _, _, cx| {
+                    let label = drag.label();
+                    cx.new(|_| TreeDragPreview(label))
+                })
+                .on_drop(move |drag: &TreeDrag, _, cx| {
+                    cx.stop_propagation();
+                    if drag.can_drop_into(Some(id), cx) {
+                        drop_into(&drop_ws, drag, Some(id), cx);
+                    }
+                })
+                .on_click(move |_, _, cx| {
+                    if let Some(ws) = toggle.upgrade() {
+                        ws.update(cx, |ws, cx| ws.toggle_folder(id, cx));
+                    }
+                })
+                .child(
+                    Icon::new(if expanded {
+                        IconName::ChevronDown
+                    } else {
+                        IconName::ChevronRight
+                    })
+                    .xsmall()
+                    .text_color(muted)
+                    .flex_none(),
+                )
+                .child(
+                    Icon::new(if expanded {
+                        IconName::FolderOpen
+                    } else {
+                        IconName::Folder
+                    })
+                    .small()
+                    .text_color(muted)
+                    .flex_none(),
+                )
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .text_sm()
+                        .truncate()
+                        .child(name.clone()),
+                )
+                .child(
+                    div()
+                        .flex_none()
+                        .text_xs()
+                        .text_color(muted)
+                        .child(count.to_string()),
+                )
+                .context_menu(move |menu, _, _| {
+                    let new_ws = menu_ws.clone();
                     let rename_ws = menu_ws.clone();
+                    let move_ws = menu_ws.clone();
                     let vars_ws = menu_ws.clone();
-                    let dissolve_ws = menu_ws.clone();
-                    let rename_name = name.clone();
-                    let vars_name = name.clone();
-                    let dissolve_name = name.clone();
+                    let delete_ws = menu_ws.clone();
                     menu.item(
-                        PopupMenuItem::new(tr!("sidebar.saved.menu_rename_group")).on_click(
+                        PopupMenuItem::new(tr!("sidebar.saved.menu_new_subfolder")).on_click(
                             move |_, window, cx| {
-                                if let Some(ws) = rename_ws.upgrade() {
+                                if let Some(ws) = new_ws.upgrade() {
                                     ws.update(cx, |ws, cx| {
-                                        ws.prompt_rename_group(rename_name.clone(), window, cx)
+                                        ws.prompt_folder_name(
+                                            FolderNameTarget::New { parent: Some(id) },
+                                            window,
+                                            cx,
+                                        )
                                     });
                                 }
                             },
                         ),
                     )
                     .item(
-                        PopupMenuItem::new(tr!("sidebar.saved.menu_group_vars")).on_click(
+                        PopupMenuItem::new(tr!("sidebar.saved.menu_rename_folder")).on_click(
+                            move |_, window, cx| {
+                                if let Some(ws) = rename_ws.upgrade() {
+                                    ws.update(cx, |ws, cx| {
+                                        ws.prompt_folder_name(
+                                            FolderNameTarget::Rename { id },
+                                            window,
+                                            cx,
+                                        )
+                                    });
+                                }
+                            },
+                        ),
+                    )
+                    .item(
+                        PopupMenuItem::new(tr!("sidebar.saved.menu_move_folder")).on_click(
+                            move |_, window, cx| {
+                                if let Some(ws) = move_ws.upgrade() {
+                                    ws.update(cx, |ws, cx| ws.prompt_move_folder(id, window, cx));
+                                }
+                            },
+                        ),
+                    )
+                    .item(
+                        PopupMenuItem::new(tr!("sidebar.saved.menu_folder_vars")).on_click(
                             move |_, window, cx| {
                                 if let Some(ws) = vars_ws.upgrade() {
                                     ws.update(cx, |ws, cx| {
                                         ws.open_variables_sheet(
-                                            SheetScope::Group,
-                                            Some(vars_name.clone()),
+                                            SheetScope::Folder,
+                                            Some(id),
                                             window,
                                             cx,
                                         )
@@ -654,253 +821,159 @@ impl Workspace {
                     )
                     .separator()
                     .item(
-                        PopupMenuItem::new(tr!("sidebar.saved.menu_dissolve_group")).on_click(
+                        PopupMenuItem::new(tr!("sidebar.saved.menu_delete_folder")).on_click(
                             move |_, window, cx| {
-                                if let Some(ws) = dissolve_ws.upgrade() {
+                                if let Some(ws) = delete_ws.upgrade() {
                                     ws.update(cx, |ws, cx| {
-                                        ws.confirm_dissolve_group(dissolve_name.clone(), window, cx)
+                                        ws.confirm_delete_folder(id, window, cx)
                                     });
                                 }
                             },
                         ),
                     )
-                })
-                .into_any_element()
-            } else {
-                row.into_any_element()
-            };
-            rows.push(row);
-        }
-
-        v_flex()
-            .id("saved-groups")
-            .role(Role::Group)
-            .aria_label(tr!("sidebar.saved.groups_aria"))
-            .debug_selector(|| "saved-groups".into())
-            // 116px 像素例外（M3-f）：spec §4.1 把分类列定为固定宽，不随内容或
-            // 容器缩放，用 rem 刻度凑不出这个精确值，故直接写死像素。
-            .w(px(116.))
-            .flex_none()
-            .h_full()
-            .py_1()
-            .border_r_1()
-            .border_color(cx.theme().sidebar_border)
-            .overflow_y_scroll()
-            .children(rows)
-            .into_any_element()
-    }
-
-    /// 请求列：当前分类过滤下的已保存请求，右键菜单多一条「移动到分类 ▸」。
-    ///
-    /// `groups` 由 `render_saved_list` 算好传入（与 `render_saved_groups` 共享
-    /// 同一份），这里只取名字给「移动到分类」菜单用，不再重复 `derive_groups`。
-    fn render_saved_rows(&self, groups: &[(String, usize)], cx: &mut Context<Self>) -> AnyElement {
-        // 渲染闭包只持有 Rc 与弱引用：每帧 O(可见行)，不复制列表内容。
-        let saved = self.saved_rc();
-        let indices = Rc::new(self.filtered_saved_indices());
-        let group_names: Rc<Vec<String>> = Rc::new(groups.iter().map(|(n, _)| n.clone()).collect());
-        let active_saved = self.active_tab().read(cx).saved_id;
-        let weak = cx.entity().downgrade();
-        let list = uniform_list(
-            "saved-requests",
-            indices.len(),
-            move |range, _window, cx| {
-                let active_bg = cx.theme().list_active;
-                let hover_bg = cx.theme().list_hover;
-                let muted = cx.theme().muted_foreground;
-                let radius = cx.theme().radius;
-                range
-                    .map(|ix| {
-                        let request = &saved[indices[ix]];
-                        let id = request.id;
-                        let method = request.draft.method;
-                        let name: SharedString = request.name.clone().into();
-                        let tail = tab_title(&request.draft.url);
-                        let selected = active_saved == Some(id);
-                        let current_group = request.group.clone();
-                        let open = weak.clone();
-                        let delete = weak.clone();
-                        let menu_ws = weak.clone();
-                        let names = group_names.clone();
-                        // 行本身留 2 px 上下间隙，让选中底色成为一个悬浮的圆角块而不是整条色带
-                        div().h_11().w_full().py_0p5().child(
-                            h_flex()
-                                .id(("saved-row", ix))
-                                .group("saved-row")
-                                .size_full()
-                                .px_2()
-                                .gap_2()
-                                .items_center()
-                                .rounded(radius)
-                                .when(selected, |row| row.bg(active_bg))
-                                .hover(|style| style.bg(hover_bg))
-                                .aria_selected(selected)
-                                .aria_label(tr!("sidebar.saved.row_aria", name = name))
-                                .on_click(move |_, window, cx| {
-                                    if let Some(ws) = open.upgrade() {
-                                        ws.update(cx, |ws, cx| ws.open_saved(id, window, cx));
-                                    }
-                                })
-                                .child(
-                                    div()
-                                        .w_12()
-                                        .flex_none()
-                                        .text_xs()
-                                        .font_weight(FontWeight::SEMIBOLD)
-                                        .text_color(method_color(method, cx))
-                                        .child(method.as_str()),
-                                )
-                                .child(
-                                    v_flex()
-                                        .flex_1()
-                                        .min_w_0()
-                                        .child(div().text_sm().truncate().child(name))
-                                        .child(
-                                            div()
-                                                .text_xs()
-                                                .text_color(muted)
-                                                .truncate()
-                                                .child(tail),
-                                        ),
-                                )
-                                .child(
-                                    Button::new(("saved-delete", ix))
-                                        .ghost()
-                                        .xsmall()
-                                        .icon(IconName::Delete)
-                                        // Button 只实现 InteractiveElement（非 Stateful），没有
-                                        // aria_label；tooltip 就是它对外的可读名字。
-                                        .tooltip(tr!("sidebar.saved.delete"))
-                                        .on_click(move |_, window, cx| {
-                                            // 不让点击冒泡成"打开"
-                                            cx.stop_propagation();
-                                            if let Some(ws) = delete.upgrade() {
-                                                ws.update(cx, |ws, cx| {
-                                                    ws.confirm_delete_saved(id, window, cx)
-                                                });
-                                            }
-                                        }),
-                                )
-                                // 对象级命令放右键菜单（设计指南）：与行内按钮是同一组动作，
-                                // 键盘与辅助技术用户多一条可达路径
-                                .context_menu(move |menu, window, cx| {
-                                    let open = menu_ws.clone();
-                                    let rename = menu_ws.clone();
-                                    let delete = menu_ws.clone();
-                                    let move_ws = menu_ws.clone();
-                                    let names = names.clone();
-                                    let current_group = current_group.clone();
-                                    menu.item(
-                                        PopupMenuItem::new(tr!("sidebar.saved.menu_open"))
-                                            .on_click(move |_, window, cx| {
-                                                if let Some(ws) = open.upgrade() {
-                                                    ws.update(cx, |ws, cx| {
-                                                        ws.open_saved(id, window, cx)
-                                                    });
-                                                }
-                                            }),
-                                    )
-                                    .item(
-                                        PopupMenuItem::new(tr!("sidebar.saved.menu_rename"))
-                                            .on_click(move |_, window, cx| {
-                                                if let Some(ws) = rename.upgrade() {
-                                                    ws.update(cx, |ws, cx| {
-                                                        ws.prompt_rename_saved(id, window, cx)
-                                                    });
-                                                }
-                                            }),
-                                    )
-                                    .separator()
-                                    .submenu(
-                                        tr!("sidebar.saved.menu_move_to"),
-                                        window,
-                                        cx,
-                                        move |menu, _, _| {
-                                            let mut menu = menu;
-                                            for name in names.iter() {
-                                                let target_ws = move_ws.clone();
-                                                let target = name.clone();
-                                                let disabled =
-                                                    current_group.as_deref() == Some(name.as_str());
-                                                menu = menu.item(
-                                                    PopupMenuItem::new(SharedString::from(
-                                                        name.clone(),
-                                                    ))
-                                                    .disabled(disabled)
-                                                    .on_click(move |_, _, cx| {
-                                                        if let Some(ws) = target_ws.upgrade() {
-                                                            ws.update(cx, |ws, cx| {
-                                                                ws.move_saved_to_group(
-                                                                    id,
-                                                                    Some(target.clone()),
-                                                                    cx,
-                                                                )
-                                                            });
-                                                        }
-                                                    }),
-                                                );
-                                            }
-                                            if current_group.is_some() {
-                                                let clear_ws = move_ws.clone();
-                                                menu = menu.separator().item(
-                                                    PopupMenuItem::new(tr!(
-                                                        "sidebar.saved.menu_clear_group"
-                                                    ))
-                                                    .on_click(move |_, _, cx| {
-                                                        if let Some(ws) = clear_ws.upgrade() {
-                                                            ws.update(cx, |ws, cx| {
-                                                                ws.move_saved_to_group(id, None, cx)
-                                                            });
-                                                        }
-                                                    }),
-                                                );
-                                            }
-                                            let new_ws = move_ws.clone();
-                                            menu.separator().item(
-                                                PopupMenuItem::new(tr!(
-                                                    "sidebar.saved.menu_new_group"
-                                                ))
-                                                .on_click(move |_, window, cx| {
-                                                    if let Some(ws) = new_ws.upgrade() {
-                                                        ws.update(cx, |ws, cx| {
-                                                            ws.prompt_move_to_new_group(
-                                                                id, window, cx,
-                                                            )
-                                                        });
-                                                    }
-                                                }),
-                                            )
-                                        },
-                                    )
-                                    .separator()
-                                    .item(
-                                        PopupMenuItem::new(tr!("sidebar.saved.menu_delete"))
-                                            .on_click(move |_, window, cx| {
-                                                if let Some(ws) = delete.upgrade() {
-                                                    ws.update(cx, |ws, cx| {
-                                                        ws.confirm_delete_saved(id, window, cx)
-                                                    });
-                                                }
-                                            }),
-                                    )
-                                }),
-                        )
-                    })
-                    .collect::<Vec<_>>()
-            },
+                }),
         )
-        .track_scroll(self.saved_scroll())
-        .size_full();
+        .into_any_element()
+}
 
-        div()
-            .relative()
-            .flex_1()
-            .min_h_0()
-            .min_w_0()
-            .px_2()
-            .pb_2()
-            .child(list)
-            .child(Scrollbar::vertical(self.saved_scroll()))
-            .into_any_element()
-    }
+fn render_request_row(
+    ix: usize,
+    request: &SavedRequest,
+    parent: Option<Ulid>,
+    depth: usize,
+    selected: bool,
+    weak: &WeakEntity<Workspace>,
+    cx: &App,
+) -> AnyElement {
+    let active_bg = cx.theme().list_active;
+    let hover_bg = cx.theme().list_hover;
+    let muted = cx.theme().muted_foreground;
+    let radius = cx.theme().radius;
+    let id = request.id;
+    let method = request.draft.method;
+    let name: SharedString = request.name.clone().into();
+    let tail = tab_title(&request.draft.url);
+    let open = weak.clone();
+    let delete = weak.clone();
+    let menu_ws = weak.clone();
+    let drop_ws = weak.clone();
+    let drag = TreeDrag::Request {
+        id,
+        name: name.clone(),
+    };
+    // 行本身留 2 px 上下间隙，让选中底色成为一个悬浮的圆角块而不是整条色带
+    div()
+        .h_11()
+        .w_full()
+        .py_0p5()
+        .child(
+            h_flex()
+                .id(("saved-row", ix))
+                .debug_selector(move || format!("saved-row-{id}"))
+                .group("saved-row")
+                .role(Role::TreeItem)
+                .size_full()
+                // 与同层文件夹行的名字对齐：文件夹行前面有箭头 + 图标
+                .pl(indent(depth) + px(8.))
+                .pr_2()
+                .gap_2()
+                .items_center()
+                .rounded(radius)
+                .when(selected, |row| row.bg(active_bg))
+                .hover(|style| style.bg(hover_bg))
+                .aria_selected(selected)
+                .aria_label(tr!("sidebar.saved.row_aria", name = name.clone()))
+                .on_drag(drag, |drag, _, _, cx| {
+                    let label = drag.label();
+                    cx.new(|_| TreeDragPreview(label))
+                })
+                // 放到请求行上 = 放进它所在的文件夹
+                .on_drop(move |drag: &TreeDrag, _, cx| {
+                    cx.stop_propagation();
+                    if drag.can_drop_into(parent, cx) {
+                        drop_into(&drop_ws, drag, parent, cx);
+                    }
+                })
+                .on_click(move |_, window, cx| {
+                    if let Some(ws) = open.upgrade() {
+                        ws.update(cx, |ws, cx| ws.open_saved(id, window, cx));
+                    }
+                })
+                .child(
+                    div()
+                        .w_12()
+                        .flex_none()
+                        .text_xs()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(method_color(method, cx))
+                        .child(method.as_str()),
+                )
+                .child(
+                    v_flex()
+                        .flex_1()
+                        .min_w_0()
+                        .child(div().text_sm().truncate().child(name))
+                        .child(div().text_xs().text_color(muted).truncate().child(tail)),
+                )
+                .child(
+                    Button::new(("saved-delete", ix))
+                        .ghost()
+                        .xsmall()
+                        .icon(IconName::Delete)
+                        // Button 只实现 InteractiveElement（非 Stateful），没有
+                        // aria_label；tooltip 就是它对外的可读名字。
+                        .tooltip(tr!("sidebar.saved.delete"))
+                        .on_click(move |_, window, cx| {
+                            // 不让点击冒泡成"打开"
+                            cx.stop_propagation();
+                            if let Some(ws) = delete.upgrade() {
+                                ws.update(cx, |ws, cx| ws.confirm_delete_saved(id, window, cx));
+                            }
+                        }),
+                )
+                // 对象级命令放右键菜单（设计指南）：与行内按钮是同一组动作，
+                // 键盘与辅助技术用户多一条可达路径
+                .context_menu(move |menu, _, _| {
+                    let open = menu_ws.clone();
+                    let rename = menu_ws.clone();
+                    let move_ws = menu_ws.clone();
+                    let delete = menu_ws.clone();
+                    menu.item(PopupMenuItem::new(tr!("sidebar.saved.menu_open")).on_click(
+                        move |_, window, cx| {
+                            if let Some(ws) = open.upgrade() {
+                                ws.update(cx, |ws, cx| ws.open_saved(id, window, cx));
+                            }
+                        },
+                    ))
+                    .item(
+                        PopupMenuItem::new(tr!("sidebar.saved.menu_rename")).on_click(
+                            move |_, window, cx| {
+                                if let Some(ws) = rename.upgrade() {
+                                    ws.update(cx, |ws, cx| ws.prompt_rename_saved(id, window, cx));
+                                }
+                            },
+                        ),
+                    )
+                    .item(
+                        PopupMenuItem::new(tr!("sidebar.saved.menu_move_to")).on_click(
+                            move |_, window, cx| {
+                                if let Some(ws) = move_ws.upgrade() {
+                                    ws.update(cx, |ws, cx| ws.prompt_move_saved(id, window, cx));
+                                }
+                            },
+                        ),
+                    )
+                    .separator()
+                    .item(
+                        PopupMenuItem::new(tr!("sidebar.saved.menu_delete")).on_click(
+                            move |_, window, cx| {
+                                if let Some(ws) = delete.upgrade() {
+                                    ws.update(cx, |ws, cx| ws.confirm_delete_saved(id, window, cx));
+                                }
+                            },
+                        ),
+                    )
+                }),
+        )
+        .into_any_element()
 }
