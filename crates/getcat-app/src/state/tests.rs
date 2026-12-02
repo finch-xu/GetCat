@@ -9713,3 +9713,196 @@ fn tool_rail_opens_and_toggles_mcp_sheet(cx: &mut TestAppContext) {
     cx.run_until_parked();
     cx.read(|app| assert_eq!(ws.read(app).open_tool(), None));
 }
+
+/// 只应答一次的 HTTP 服务器：返回给定的 Content-Type 与正文，并把收到的请求正文发回给测试
+fn fake_llm_server(
+    content_type: &'static str,
+    body: &'static str,
+) -> (String, std::sync::mpsc::Receiver<String>) {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let Ok((mut stream, _)) = listener.accept() else {
+            return;
+        };
+        let mut buf = Vec::new();
+        let mut chunk = [0u8; 4096];
+        loop {
+            if let Some(end) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
+                let head = String::from_utf8_lossy(&buf[..end]).to_lowercase();
+                let len: usize = head
+                    .lines()
+                    .find_map(|l| l.strip_prefix("content-length:"))
+                    .and_then(|v| v.trim().parse().ok())
+                    .unwrap_or(0);
+                if buf.len() >= end + 4 + len {
+                    let _ = tx.send(String::from_utf8_lossy(&buf[end + 4..end + 4 + len]).into());
+                    break;
+                }
+            }
+            match stream.read(&mut chunk) {
+                Ok(0) | Err(_) => return,
+                Ok(n) => buf.extend_from_slice(&chunk[..n]),
+            }
+        }
+        let resp = format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            body.len()
+        );
+        let _ = stream.write_all(resp.as_bytes());
+    });
+    (format!("http://{addr}/v1/chat"), rx)
+}
+
+#[gpui_kit::test]
+fn model_compare_runs_requests_in_parallel(cx: &mut TestAppContext) {
+    use crate::ui::model_compare_sheet::{ColumnRun, ModelCompareSheet};
+    use getcat_core::model::SavedRequest;
+    cx.executor().allow_parking();
+    let cx = init(cx);
+    let (sse_url, sse_seen) = fake_llm_server(
+        "text/event-stream",
+        "data: {\"choices\":[{\"delta\":{\"content\":\"Hi\"}}]}\n\ndata: {\"choices\":[],\"usage\":{\"prompt_tokens\":4,\"completion_tokens\":2}}\n\ndata: [DONE]\n\n",
+    );
+    let (json_url, json_seen) = fake_llm_server(
+        "application/json",
+        r#"{"content":[{"type":"text","text":"Hello"}],"usage":{"input_tokens":5,"output_tokens":3}}"#,
+    );
+    let saved = |name: &str, url: String| {
+        SavedRequest::new(
+            name,
+            RequestDraft {
+                method: Method::Post,
+                url,
+                body: BodyKind::Raw {
+                    format: RawFormat::Json,
+                    text: r#"{"messages":[{"role":"user","content":"{{prompt}}"}]}"#.into(),
+                },
+                ..Default::default()
+            },
+        )
+    };
+    let a = saved("gpt", sse_url);
+    let b = saved("claude", json_url);
+    let (ida, idb) = (a.id, b.id);
+    let sheet = cx.update(|window, cx| cx.new(|cx| ModelCompareSheet::new(window, cx)));
+    cx.update(|window, cx| {
+        sheet.update(cx, |s, cx| {
+            s.refresh(&[a, b], window, cx);
+            s.toggle(ida, window, cx);
+            s.toggle(idb, window, cx);
+            s.prompt
+                .update(cx, |p, cx| p.set_value("say hi", window, cx));
+            s.run(cx);
+        })
+    });
+    wait_until(cx, |cx| {
+        cx.read(|app| {
+            sheet
+                .read(app)
+                .columns
+                .iter()
+                .all(|c| !matches!(c.run, ColumnRun::Idle | ColumnRun::Running { .. }))
+        })
+    });
+    assert!(sse_seen.try_recv().unwrap().contains("say hi"));
+    assert!(json_seen.try_recv().unwrap().contains("say hi"));
+    cx.read(|app| {
+        let cols = &sheet.read(app).columns;
+        assert_eq!(cols.len(), 2);
+        let ColumnRun::Done { metrics, status } = &cols[0].run else {
+            panic!("{:?}", cols[0].run)
+        };
+        assert_eq!(*status, 200);
+        assert_eq!(metrics.text, "Hi");
+        assert!(metrics.ttft_ms.is_some());
+        assert_eq!(metrics.output_tokens, Some(2));
+        let ColumnRun::Done { metrics, .. } = &cols[1].run else {
+            panic!("{:?}", cols[1].run)
+        };
+        assert_eq!(metrics.text, "Hello");
+        assert_eq!(metrics.ttft_ms, None);
+        assert_eq!(metrics.input_tokens, Some(5));
+    });
+    // 价格填上后能估成本
+    cx.update(|window, cx| {
+        sheet.update(cx, |s, cx| {
+            let col = &s.columns[1];
+            col.price_in
+                .update(cx, |i, cx| i.set_value("1000000", window, cx));
+            col.price_out
+                .update(cx, |i, cx| i.set_value("0", window, cx));
+        })
+    });
+    cx.read(|app| {
+        let s = sheet.read(app);
+        assert_eq!(s.column_cost(1, app), Some(5.0));
+    });
+    cx.update(|window, cx| window.blur(cx));
+    let element = sheet.clone();
+    cx.draw(point(px(0.), px(0.)), size(px(900.), px(800.)), |_, _| {
+        element.into_any_element()
+    });
+}
+
+#[gpui_kit::test]
+fn closing_model_compare_abandons_requests(cx: &mut TestAppContext) {
+    use crate::ui::model_compare_sheet::ColumnRun;
+    use getcat_core::model::SavedRequest;
+    cx.executor().allow_parking();
+    init_globals(cx);
+    let a = SavedRequest::new(
+        "a",
+        RequestDraft {
+            url: hanging_server(),
+            ..Default::default()
+        },
+    );
+    let b = SavedRequest::new(
+        "b",
+        RequestDraft {
+            url: hanging_server(),
+            ..Default::default()
+        },
+    );
+    let ids = [a.id, b.id];
+    let slot: Rc<RefCell<Option<Entity<Workspace>>>> = Rc::new(RefCell::new(None));
+    let slot_for_root = slot.clone();
+    let (_, cx) = cx.add_window_view(move |window, cx| {
+        let loaded = getcat_core::store::Loaded {
+            requests: vec![a, b],
+            ..Default::default()
+        };
+        let ws = cx.new(|cx| Workspace::restore(loaded, window, cx));
+        *slot_for_root.borrow_mut() = Some(ws.clone());
+        Root::new(ws, window, cx)
+    });
+    let ws = slot.borrow_mut().take().unwrap();
+    cx.update(|window, cx| {
+        ws.update(cx, |ws, cx| {
+            ws.open_tool_section(ToolSection::ModelCompare, window, cx);
+            let sheet = ws.model_compare_sheet.clone();
+            sheet.update(cx, |s, cx| {
+                for id in ids {
+                    s.toggle(id, window, cx);
+                }
+                s.run(cx);
+            });
+        })
+    });
+    let sheet = cx.read(|app| ws.read(app).model_compare_sheet.clone());
+    cx.read(|app| assert!(sheet.read(app).is_running()));
+    // 再点一次图标 = 收起抽屉：在途请求被放弃
+    cx.update(|window, cx| {
+        ws.update(cx, |ws, cx| {
+            ws.open_tool_section(ToolSection::ModelCompare, window, cx)
+        })
+    });
+    cx.run_until_parked();
+    cx.read(|app| {
+        let s = sheet.read(app);
+        assert!(!s.is_running());
+        assert!(s.columns.iter().all(|c| matches!(c.run, ColumnRun::Idle)));
+    });
+}

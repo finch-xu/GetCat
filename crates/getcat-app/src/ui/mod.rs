@@ -13,6 +13,7 @@ pub mod folder_settings_sheet;
 pub mod import_sheet;
 pub mod kv_table;
 pub mod mcp_sheet;
+pub mod model_compare_sheet;
 pub mod ops_table;
 pub mod request_pane;
 pub mod response_filter;

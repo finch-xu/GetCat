@@ -62,6 +62,8 @@ pub const ICON_COOKIE: &str = "icons/cookie.svg";
 pub const ICON_FOLDER_INPUT: &str = "icons/folder-input.svg";
 /// 右侧工具栏「MCP」抽屉的图标。
 pub const ICON_PLUG: &str = "icons/plug.svg";
+/// 右侧工具栏「模型对比」抽屉的图标（并排的列）。
+pub const ICON_COLUMNS: &str = "icons/columns-3.svg";
 
 /// 应用自带的资源表。上游 `gpui-component-assets` 没有的图标补在这里——
 /// 都取自 Lucide（ISC），与上游图标集同源，风格与 24px 网格自然一致。
@@ -100,6 +102,10 @@ const ASSETS: &[(&str, &[u8])] = &[
     (ICON_HISTORY, include_bytes!("../assets/icons/history.svg")),
     (ICON_COOKIE, include_bytes!("../assets/icons/cookie.svg")),
     (ICON_PLUG, include_bytes!("../assets/icons/plug.svg")),
+    (
+        ICON_COLUMNS,
+        include_bytes!("../assets/icons/columns-3.svg"),
+    ),
     (
         ICON_FOLDER_INPUT,
         include_bytes!("../assets/icons/folder-input.svg"),
@@ -175,6 +181,7 @@ mod tests {
             ICON_COOKIE,
             ICON_FOLDER_INPUT,
             ICON_PLUG,
+            ICON_COLUMNS,
         ] {
             let bytes = AppAssets
                 .load(path)

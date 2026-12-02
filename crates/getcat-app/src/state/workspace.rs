@@ -62,6 +62,7 @@ use crate::ui::curl_sheet::{CURL_SHEET_WIDTH, CurlSheet, import_button};
 use crate::ui::folder_settings_sheet::{FOLDER_SETTINGS_SHEET_WIDTH, FolderSettingsSheet};
 use crate::ui::import_sheet::{IMPORT_SHEET_WIDTH, ImportSheet, collection_import_button};
 use crate::ui::mcp_sheet::{MCP_SHEET_WIDTH, McpSheet};
+use crate::ui::model_compare_sheet::{MODEL_COMPARE_SHEET_WIDTH, ModelCompareSheet};
 use crate::ui::runner_sheet::{RUNNER_SHEET_WIDTH, RunnerSheet, RunnerSheetEvent};
 use crate::ui::settings_dialog::{SettingsPage, open_settings, open_settings_page};
 use crate::ui::tab_strip::{TabDragState, next_tab_rows, page_count, tabs_per_page};
@@ -115,6 +116,8 @@ pub enum ToolSection {
     Runner,
     /// MCP 客户端抽屉（连接、列出 tools / resources / prompts、调用）。
     Mcp,
+    /// 模型对比抽屉：同一提示并行发给多个已保存的大模型请求。
+    ModelCompare,
     /// 文件夹设置抽屉：从侧栏右键打开，不在图标栏上（不在 `ALL` 里）。
     FolderSettings,
     /// 对比响应抽屉：从历史行右键打开，同样不在图标栏上。
@@ -122,7 +125,7 @@ pub enum ToolSection {
 }
 
 impl ToolSection {
-    pub const ALL: [ToolSection; 7] = [
+    pub const ALL: [ToolSection; 8] = [
         ToolSection::CodeGen,
         ToolSection::ImportCurl,
         ToolSection::ImportCollection,
@@ -130,6 +133,7 @@ impl ToolSection {
         ToolSection::Cookies,
         ToolSection::Runner,
         ToolSection::Mcp,
+        ToolSection::ModelCompare,
     ];
 }
 
@@ -201,6 +205,7 @@ pub struct Workspace {
     pub(crate) runner_sheet: Entity<RunnerSheet>,
     /// MCP 抽屉：关掉再开连接仍在（会话内）
     pub(crate) mcp_sheet: Entity<McpSheet>,
+    pub(crate) model_compare_sheet: Entity<ModelCompareSheet>,
     pub(crate) palette: Entity<CommandPalette>,
     /// 命令面板是否开着（对话框没法从测试窗口里查询，自己记）。
     palette_open: bool,
@@ -293,6 +298,7 @@ impl Workspace {
             compare_sheet: cx.new(|_| CompareSheet::new()),
             runner_sheet: cx.new(|cx| RunnerSheet::new(window, cx)),
             mcp_sheet: cx.new(|cx| McpSheet::new(window, cx)),
+            model_compare_sheet: cx.new(|cx| ModelCompareSheet::new(window, cx)),
             palette: cx.new(|cx| CommandPalette::new(window, cx)),
             palette_open: false,
             compare_mark: None,
@@ -2923,6 +2929,7 @@ impl Workspace {
             ToolSection::Cookies => self.open_cookies_sheet(window, cx),
             ToolSection::Runner => self.open_runner(None, window, cx),
             ToolSection::Mcp => self.open_mcp_sheet(window, cx),
+            ToolSection::ModelCompare => self.open_model_compare(window, cx),
             // 不在图标栏上，只从侧栏右键带着文件夹 id 打开
             ToolSection::FolderSettings => {
                 if let Some(id) = self.folder_settings_sheet.read(cx).folder() {
@@ -2943,6 +2950,10 @@ impl Workspace {
     /// `Root::read`，窗口根不是 `gpui_kit::component::Root` 时直接 unwrap 一个 None
     /// （`#[gpui_kit::test]` 的测试窗口就是这样）。`open_tool` 本来就完整记录了这件事。
     fn close_tool_sheet(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // 模型对比的在途请求随抽屉关闭而放弃（不在后台继续烧 token）
+        if self.open_tool == Some(ToolSection::ModelCompare) {
+            self.model_compare_sheet.update(cx, |s, cx| s.stop(cx));
+        }
         if self.open_tool.take().is_some() {
             window.close_sheet(cx);
         }
@@ -3399,6 +3410,21 @@ impl Workspace {
         window.open_sheet(cx, move |sh, _, _| {
             sh.size(px(MCP_SHEET_WIDTH))
                 .title(div().child(tr!("mcp.title")))
+                .child(sheet.clone())
+        });
+        cx.notify();
+    }
+
+    /// 打开「模型对比」抽屉；候选列表与最新保存的请求对齐。
+    pub fn open_model_compare(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let saved = self.saved.clone();
+        self.model_compare_sheet
+            .update(cx, |s, cx| s.refresh(&saved, window, cx));
+        self.open_tool = Some(ToolSection::ModelCompare);
+        let sheet = self.model_compare_sheet.clone();
+        window.open_sheet(cx, move |sh, _, _| {
+            sh.size(px(MODEL_COMPARE_SHEET_WIDTH))
+                .title(div().child(tr!("model_compare.title")))
                 .child(sheet.clone())
         });
         cx.notify();
