@@ -10,7 +10,8 @@ GetCat：Rust + GPUI 写的原生跨平台 HTTP 接口调试工具（Postman 替
 
 ```
 crates/
-├─ getcat-core   # 无 UI：请求模型、发送（reqwest + tokio）、大响应分级与落盘、变量/前后置操作、curl 导入、代码生成、JSON 文件存储
+├─ getcat-core   # 无 UI：请求模型、发送（reqwest + tokio）、大响应分级与落盘、变量/前后置操作、curl 导入、代码生成、JSON 文件存储、
+│                #        GraphQL（introspection / 补全）、WebSocket（ws）、MCP 客户端（mcp）、LLM 指标（llm）
 ├─ getcat-app    # GPUI 界面：Workspace / RequestTab 状态（src/state）、视图（src/ui）、i18n、应用内更新
 ├─ getcat-cli    # 命令行集合运行器（二进制 getcat-cli）：只读数据目录，复用 core 的 runner / report
 └─ gpui-tokio    # tokio ⇄ gpui 桥接（移植自 zed）
