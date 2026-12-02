@@ -153,6 +153,7 @@ mod tests {
             body_len: None,
             error: None,
             folder: None,
+            response: None,
         }
     }
 

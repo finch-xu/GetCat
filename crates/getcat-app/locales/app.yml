@@ -3026,6 +3026,48 @@ settings:
     zh-TW: 請求 Body 與回應內文使用的等寬字級（px）
     ja: リクエストボディとレスポンス本文に使う等幅フォントのサイズ（px）
     fr: Taille de la police à chasse fixe du corps de la requête et de la réponse (px)
+  history:
+    en: History
+    zh-CN: 历史记录
+    zh-TW: 歷史紀錄
+    ja: 履歴
+    fr: Historique
+  history_max_entries:
+    en: Entries to keep
+    zh-CN: 保留条数
+    zh-TW: 保留筆數
+    ja: 保持する件数
+    fr: Entrées conservées
+  history_save_responses:
+    en: Save responses
+    zh-CN: 保存响应
+    zh-TW: 儲存回應
+    ja: レスポンスを保存
+    fr: Enregistrer les réponses
+  history_save_responses_desc:
+    en: Keep response headers and bodies with each history entry so they can be compared later. Responses may contain tokens or personal data.
+    zh-CN: 把响应头和正文随历史一起保存，之后可以对比。响应里可能有令牌或个人数据。
+    zh-TW: 將回應標頭與內文隨歷史一起儲存，之後可以比對。回應中可能含有權杖或個人資料。
+    ja: 各履歴にレスポンスのヘッダーと本文を保存し、後で比較できるようにします。レスポンスにはトークンや個人データが含まれる場合があります。
+    fr: Conserve les en-têtes et le corps des réponses avec chaque entrée pour pouvoir les comparer. Les réponses peuvent contenir des jetons ou des données personnelles.
+  history_max_body_kb:
+    en: Max saved body size (KB)
+    zh-CN: 单条正文上限（KB）
+    zh-TW: 單筆內文上限（KB）
+    ja: 保存する本文の上限（KB）
+    fr: Taille max. du corps enregistré (Ko)
+  history_clear:
+    en: Clear history (%{count})
+    zh-CN: 清空历史（%{count}）
+    zh-TW: 清除歷史（%{count}）
+    ja: 履歴を消去（%{count}）
+    fr: Effacer l’historique (%{count})
+  history_clear_confirm:
+    en: Click again to clear
+    zh-CN: 再点一次确认清空
+    zh-TW: 再按一次確認清除
+    ja: もう一度クリックして消去
+    fr: Cliquez à nouveau pour effacer
   timeout:
     en: Timeout
     zh-CN: 超时

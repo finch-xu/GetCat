@@ -9,10 +9,10 @@ use getcat_core::body::pretty::{is_valid_json, pretty_json};
 use getcat_core::body::tier::{ViewTier, mib_label};
 use getcat_core::detect::ContentKind;
 use getcat_core::folders::effective::EffectiveSources;
-use getcat_core::http::{self, HttpResponse, RequestError, guess_content_type};
+use getcat_core::http::{self, BodyStore, HttpResponse, RequestError, guess_content_type};
 use getcat_core::model::{
-    BodyKind, HistoryEntry, HttpVersionPref, Method, PostOp, PreOp, RawFormat, RequestDraft,
-    SplitDirection, TabDraft, TabId, Ulid, now_ms,
+    BodyKind, HistoryEntry, HistoryResponse, HttpVersionPref, Method, PostOp, PreOp, RawFormat,
+    RequestDraft, SplitDirection, TabDraft, TabId, Ulid, now_ms,
 };
 use getcat_core::ops::{self, OpOutcome};
 use getcat_core::url::extract_path_params;
@@ -1112,6 +1112,32 @@ impl RequestTab {
         cx.notify();
     }
 
+    /// 开了「保存响应」时把响应摘要挂到历史条目上、正文（截到上限）交给写入线程。
+    /// 正文在这里写而不是等 Workspace 记录：BodyStore 只在这一刻还在手里。
+    fn keep_history_response(
+        entry: &mut HistoryEntry,
+        body: &BodyStore,
+        view: &ResponseView,
+        cx: &App,
+    ) {
+        let history = settings::settings(cx).history;
+        if !history.save_responses {
+            return;
+        }
+        let bytes = body.head(history.max_body_bytes());
+        let truncated = (bytes.len() as u64) < body.len();
+        let body_file = !bytes.is_empty();
+        if body_file && let Some(store) = store(cx) {
+            store.write_history_body(entry.id, bytes.to_vec());
+        }
+        entry.response = Some(HistoryResponse {
+            content_type: view.meta.content_type.clone(),
+            headers: view.meta.headers.clone(),
+            body_file,
+            truncated,
+        });
+    }
+
     /// 请求结果的唯一写入口（取消由 `cancel()` 直接写 Failed）：
     /// generation 不匹配（已取消或已重发）则直接丢弃，过期响应不得覆盖新状态。
     pub(crate) fn apply_outcome(
@@ -1142,7 +1168,11 @@ impl RequestTab {
                         body_len: Some(view.meta.body_len),
                         error: None,
                         folder: self.saved_folder,
+                        response: None,
                     });
+                }
+                if let Some(entry) = history_entry.as_mut() {
+                    Self::keep_history_response(entry, &body, &view, cx);
                 }
                 // TTFT（首个内容 delta 的时刻）只有在途解析才知道：从被替换掉的
                 // InFlight 状态里合并进 Done 视图。
@@ -1200,6 +1230,7 @@ impl RequestTab {
                             body_len: None,
                             error: Some(error.to_string()),
                             folder: self.saved_folder,
+                            response: None,
                         });
                     }
                     let post = ops::skip_all(&sent_post_ops);

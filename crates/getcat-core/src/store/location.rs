@@ -1,8 +1,9 @@
 //! 数据目录的独立引导配置与显式复制；不会把位置设置写进可切换的 settings.json。
 
 use super::{
-    COLLECTIONS_FILE, COOKIES_FILE, DRAFTS_DIR, HISTORY_FILE, Layout, OAUTH_TOKENS_FILE,
-    REQUESTS_DIR, SETTINGS_FILE, StoreError, VARIABLES_FILE, WORKSPACE_FILE, write_atomic,
+    COLLECTIONS_FILE, COOKIES_FILE, DRAFTS_DIR, HISTORY_BODY_EXT, HISTORY_DIR, HISTORY_FILE,
+    Layout, OAUTH_TOKENS_FILE, REQUESTS_DIR, SETTINGS_FILE, StoreError, VARIABLES_FILE,
+    WORKSPACE_FILE, write_atomic,
 };
 use serde::{Deserialize, Serialize};
 use std::{
@@ -22,6 +23,12 @@ const ROOT_FILES: [&str; 7] = [
     COLLECTIONS_FILE,
     COOKIES_FILE,
     OAUTH_TOKENS_FILE,
+];
+/// 数据目录下要整体迁移的子目录，以及其中算作数据的文件扩展名。
+const DATA_DIRS: [(&str, &str); 3] = [
+    (REQUESTS_DIR, "json"),
+    (DRAFTS_DIR, "json"),
+    (HISTORY_DIR, HISTORY_BODY_EXT),
 ];
 
 #[derive(Debug, thiserror::Error)]
@@ -311,7 +318,7 @@ fn ensure_complete(root: &Path) -> Result<(), LocationError> {
 }
 
 fn ensure_layout_directories(root: &Path) -> Result<(), LocationError> {
-    for name in [REQUESTS_DIR, DRAFTS_DIR] {
+    for (name, _) in DATA_DIRS {
         ensure_regular(&root.join(name), true)?;
     }
     Ok(())
@@ -326,7 +333,7 @@ fn has_data(root: &Path) -> io::Result<bool> {
             Err(e) => return Err(e),
         }
     }
-    for name in [REQUESTS_DIR, DRAFTS_DIR] {
+    for (name, _) in DATA_DIRS {
         let path = root.join(name);
         match fs::symlink_metadata(&path) {
             Ok(metadata) if !metadata.is_dir() => return Ok(true),
@@ -368,7 +375,7 @@ fn data_files(root: &Path) -> Result<Vec<PathBuf>, LocationError> {
             files.push(PathBuf::from(name));
         }
     }
-    for name in [REQUESTS_DIR, DRAFTS_DIR] {
+    for (name, ext) in DATA_DIRS {
         let path = root.join(name);
         ensure_regular(&path, true)?;
         let entries = match fs::read_dir(path) {
@@ -378,7 +385,7 @@ fn data_files(root: &Path) -> Result<Vec<PathBuf>, LocationError> {
         };
         for entry in entries {
             let entry = entry?;
-            if entry.path().extension().is_some_and(|ext| ext == "json") {
+            if entry.path().extension().is_some_and(|e| e == ext) {
                 ensure_regular(&entry.path(), false)?;
                 files.push(Path::new(name).join(entry.file_name()));
             }
@@ -402,6 +409,30 @@ mod tests {
         let path = root.join(file);
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         fs::write(path, bytes).unwrap();
+    }
+
+    #[test]
+    fn migration_moves_history_bodies() {
+        let dir = tempfile::tempdir().unwrap();
+        let loc = location(dir.path(), false);
+        data(
+            &loc.system_root,
+            "history/01ARZ3NDEKTSV4RRFFQ69G5FAV.body",
+            b"{\"a\":1}",
+        );
+        // 其它扩展名不是数据，不复制
+        data(&loc.system_root, "history/stray.tmp", b"x");
+        let target = loc.select(&dir.path().join("target")).unwrap();
+        assert_eq!(loc.migrate_from_system(&target).unwrap(), 1);
+        assert_eq!(
+            fs::read(target.join("history/01ARZ3NDEKTSV4RRFFQ69G5FAV.body")).unwrap(),
+            b"{\"a\":1}"
+        );
+        assert!(!target.join("history/stray.tmp").exists());
+        // 只有历史正文也算已有数据
+        let only = dir.path().join("only");
+        data(&only, "history/x.body", b"1");
+        assert!(has_data(&only).unwrap());
     }
 
     #[test]

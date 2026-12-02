@@ -643,8 +643,78 @@ pub struct RequestDraft {
     pub post_ops: Vec<PostOp>,
 }
 
-/// 历史记录保留上限：超出后淘汰最旧的条目。
+/// 历史记录保留条数的默认值（设置里可改，见 [`HistorySettings`]）。
 pub const MAX_HISTORY_ENTRIES: usize = 200;
+/// 「保留条数」的可选范围。
+pub const HISTORY_ENTRIES_RANGE: std::ops::RangeInclusive<usize> = 10..=5000;
+/// 单条历史保存的响应体上限（KB）的可选范围。
+pub const HISTORY_BODY_KB_RANGE: std::ops::RangeInclusive<u32> = 16..=10_240;
+
+/// 历史记录的设置（`settings.json` 的 `history` 段）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HistorySettings {
+    #[serde(default = "default_history_entries")]
+    pub max_entries: usize,
+    /// 同时把响应（头与正文）存进历史，供之后对比。默认关：响应里常有令牌、个人数据。
+    #[serde(default)]
+    pub save_responses: bool,
+    /// 单条保存的正文上限，超出部分截掉并标记。
+    #[serde(default = "default_history_body_kb")]
+    pub max_body_kb: u32,
+}
+
+fn default_history_entries() -> usize {
+    MAX_HISTORY_ENTRIES
+}
+
+fn default_history_body_kb() -> u32 {
+    1024
+}
+
+impl Default for HistorySettings {
+    fn default() -> Self {
+        Self {
+            max_entries: default_history_entries(),
+            save_responses: false,
+            max_body_kb: default_history_body_kb(),
+        }
+    }
+}
+
+impl HistorySettings {
+    /// 手改过的 settings.json 可能越界：用之前夹到合法范围。
+    pub fn clamped(self) -> Self {
+        Self {
+            max_entries: self
+                .max_entries
+                .clamp(*HISTORY_ENTRIES_RANGE.start(), *HISTORY_ENTRIES_RANGE.end()),
+            save_responses: self.save_responses,
+            max_body_kb: self
+                .max_body_kb
+                .clamp(*HISTORY_BODY_KB_RANGE.start(), *HISTORY_BODY_KB_RANGE.end()),
+        }
+    }
+
+    pub fn max_body_bytes(self) -> usize {
+        self.clamped().max_body_kb as usize * 1024
+    }
+}
+
+/// 历史条目里保存的响应摘要；正文在 `history/<id>.body`（不进 history.json，免得每次记录
+/// 都重写几 MB）。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HistoryResponse {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub content_type: Option<String>,
+    #[serde(default)]
+    pub headers: Vec<(String, String)>,
+    /// 正文写了文件（空正文不写）。
+    #[serde(default)]
+    pub body_file: bool,
+    /// 正文超过上限被截断。
+    #[serde(default)]
+    pub truncated: bool,
+}
 
 /// 单条请求历史快照（`history.json`）。
 ///
@@ -671,6 +741,9 @@ pub struct HistoryEntry {
     /// 发送时请求所在的文件夹：草稿可能依赖文件夹继承（相对 URL、继承鉴权），重开时要按它合成。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub folder: Option<Ulid>,
+    /// 开了「保存响应」时才有。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub response: Option<HistoryResponse>,
 }
 
 /// 历史记录文件（`history.json`）的顶层对象：走版本化包装要求顶层是结构体而非裸数组。
@@ -1058,6 +1131,8 @@ pub struct AppSettings {
     /// 对齐才好扫；需要看长行时随时可以开。
     #[serde(default)]
     pub wrap_response_body: bool,
+    #[serde(default)]
+    pub history: HistorySettings,
 }
 
 pub const EDITOR_FONT_SIZE_RANGE: std::ops::RangeInclusive<u32> = 10..=24;
@@ -1076,6 +1151,7 @@ impl Default for AppSettings {
             update_source: UpdateSourcePref::Auto,
             wrap_request_body: true,
             wrap_response_body: false,
+            history: HistorySettings::default(),
         }
     }
 }
@@ -1167,6 +1243,30 @@ pub struct ResponseMeta {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn history_settings_default_and_old_files() {
+        let old: AppSettings = serde_json::from_str("{}").unwrap();
+        assert_eq!(old.history, HistorySettings::default());
+        assert_eq!(old.history.max_entries, 200);
+        assert!(!old.history.save_responses);
+        let wild = HistorySettings {
+            max_entries: 1,
+            save_responses: true,
+            max_body_kb: 1_000_000,
+        }
+        .clamped();
+        assert_eq!(wild.max_entries, 10);
+        assert_eq!(wild.max_body_kb, 10_240);
+        assert_eq!(HistorySettings::default().max_body_bytes(), 1024 * 1024);
+        // 旧历史条目没有 response 字段；新条目没有响应时也不写这个字段
+        let entry: HistoryEntry = serde_json::from_str(
+            r#"{"id":"01ARZ3NDEKTSV4RRFFQ69G5FAV","timestamp":1,"draft":{"method":"GET","url":""}}"#,
+        )
+        .unwrap();
+        assert!(entry.response.is_none());
+        assert!(!serde_json::to_string(&entry).unwrap().contains("response"));
+    }
 
     #[test]
     fn method_roundtrip() {

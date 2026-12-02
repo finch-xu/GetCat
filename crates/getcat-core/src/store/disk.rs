@@ -28,6 +28,9 @@ pub const COOKIES_FILE: &str = "cookies.json";
 pub const OAUTH_TOKENS_FILE: &str = "oauth_tokens.json";
 pub const REQUESTS_DIR: &str = "requests";
 pub const DRAFTS_DIR: &str = "drafts";
+/// 历史条目保存的响应正文：`history/<id>.body`。
+pub const HISTORY_DIR: &str = "history";
+pub const HISTORY_BODY_EXT: &str = "body";
 
 /// 数据目录布局（spec §9.2）：`workspace.json`、`settings.json`、`variables.json`、`requests/<ulid>.json`、`drafts/<tab-id>.json`。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -88,9 +91,22 @@ impl Layout {
         self.drafts_dir().join(format!("{id}.json"))
     }
 
+    pub fn history_dir(&self) -> PathBuf {
+        self.root.join(HISTORY_DIR)
+    }
+
+    pub fn history_body_path(&self, id: Ulid) -> PathBuf {
+        self.history_dir().join(format!("{id}.{HISTORY_BODY_EXT}"))
+    }
+
     /// 创建三级目录并做一次真实写入探测；任何失败都归为"数据目录不可写"（spec §9.4）。
     pub fn ensure(&self) -> Result<(), StoreError> {
-        for dir in [self.root.clone(), self.requests_dir(), self.drafts_dir()] {
+        for dir in [
+            self.root.clone(),
+            self.requests_dir(),
+            self.drafts_dir(),
+            self.history_dir(),
+        ] {
             fs::create_dir_all(&dir).map_err(|e| self.unwritable(e))?;
         }
         // 独占创建随机临时文件；不能覆盖/删除用户目录里的固定同名文件。
@@ -408,7 +424,11 @@ mod tests {
         let (_dir, layout) = layout();
         assert!(layout.requests_dir().is_dir());
         assert!(layout.drafts_dir().is_dir());
-        assert_eq!(entries(layout.root()), vec!["drafts", "requests"]);
+        assert!(layout.history_dir().is_dir());
+        assert_eq!(
+            entries(layout.root()),
+            vec!["drafts", "history", "requests"]
+        );
     }
 
     #[test]
@@ -420,7 +440,7 @@ mod tests {
         assert_eq!(std::fs::read(&path).unwrap(), b"v2-longer");
         assert_eq!(
             entries(layout.root()),
-            vec!["drafts", "requests", "workspace.json"]
+            vec!["drafts", "history", "requests", "workspace.json"]
         );
         // 父目录不存在时自动创建
         let nested = layout.root().join("deep").join("x.json");
@@ -624,7 +644,7 @@ mod tests {
         assert_eq!(std::fs::read(&dest).unwrap(), b"keep");
         assert_eq!(
             entries(layout.root()),
-            vec!["drafts", "keep.bin", "requests"]
+            vec!["drafts", "history", "keep.bin", "requests"]
         );
     }
 
@@ -661,7 +681,7 @@ mod tests {
         assert_eq!(sets.environments[0].variables[0].value, "x");
         assert_eq!(
             entries(layout.root()),
-            vec!["drafts", "requests", "variables.json"]
+            vec!["drafts", "history", "requests", "variables.json"]
         );
     }
 }

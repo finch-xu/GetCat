@@ -13,9 +13,9 @@ use std::{
 
 pub use codec::{FORMAT_VERSION, StoreError};
 pub use disk::{
-    COLLECTIONS_FILE, COOKIES_FILE, DRAFTS_DIR, HISTORY_FILE, Layout, LoadError, Loaded,
-    OAUTH_TOKENS_FILE, REQUESTS_DIR, SETTINGS_FILE, VARIABLES_FILE, WORKSPACE_FILE, copy_atomic,
-    copy_atomic_user, load_all, write_atomic, write_atomic_user,
+    COLLECTIONS_FILE, COOKIES_FILE, DRAFTS_DIR, HISTORY_BODY_EXT, HISTORY_DIR, HISTORY_FILE,
+    Layout, LoadError, Loaded, OAUTH_TOKENS_FILE, REQUESTS_DIR, SETTINGS_FILE, VARIABLES_FILE,
+    WORKSPACE_FILE, copy_atomic, copy_atomic_user, load_all, write_atomic, write_atomic_user,
 };
 pub use writer::{COALESCE_WINDOW, FLUSH_TIMEOUT, StoreWriter};
 
@@ -112,6 +112,60 @@ impl Store {
         let path = self.layout.history_path();
         let log = HistoryLog { entries };
         self.writer.write(path, move || codec::encode(&log));
+    }
+
+    /// 历史条目的响应正文；与 history.json 走同一个写入线程，先后顺序有保证。
+    pub fn write_history_body(&self, id: Ulid, bytes: Vec<u8>) {
+        let path = self.layout.history_body_path(id);
+        self.writer.write(path, move || Ok(bytes));
+    }
+
+    pub fn delete_history_body(&self, id: Ulid) {
+        self.writer.delete(self.layout.history_body_path(id));
+    }
+
+    /// 阻塞读取；只能在后台线程调用。先 flush，刚记录的正文也读得到。
+    pub fn read_history_body(&self, id: Ulid) -> std::io::Result<Vec<u8>> {
+        let path = self.layout.history_body_path(id);
+        self.writer
+            .read_snapshot(move || std::fs::read(path))
+            .map_err(|e| std::io::Error::other(e.to_string()))?
+    }
+
+    /// 删掉没有对应历史条目的正文文件（上次在写 history.json 之前崩溃、或被外部改过）。
+    /// 只看 id 时间早于 `older_than_ms` 的：启动后新记录的正文不在 `keep` 快照里，不能误删。
+    /// 阻塞列目录；只能在后台线程调用。返回删除的个数。
+    pub fn prune_history_bodies(
+        &self,
+        keep: &std::collections::HashSet<Ulid>,
+        older_than_ms: u64,
+    ) -> usize {
+        let Ok(entries) = std::fs::read_dir(self.layout.history_dir()) else {
+            return 0;
+        };
+        let mut removed = 0;
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path
+                .extension()
+                .is_none_or(|ext| ext != disk::HISTORY_BODY_EXT)
+            {
+                continue;
+            }
+            let id = path
+                .file_stem()
+                .and_then(|s| s.to_str())
+                .and_then(|s| s.parse::<Ulid>().ok());
+            let stale = match id {
+                Some(id) => !keep.contains(&id) && id.timestamp_ms() < older_than_ms,
+                None => true,
+            };
+            if stale {
+                self.writer.delete(path);
+                removed += 1;
+            }
+        }
+        removed
     }
 
     pub fn delete_request(&self, id: Ulid) {
@@ -358,6 +412,7 @@ mod tests {
             body_len: Some(1024),
             error: None,
             folder: None,
+            response: None,
         };
         store.write_history(vec![entry.clone()]);
         assert!(store.flush());
@@ -365,6 +420,34 @@ mod tests {
     }
 
     #[cfg(unix)]
+    #[test]
+    fn history_bodies_write_read_delete_and_prune() {
+        let (dir, store) = open(Duration::from_millis(10));
+        let keep = Ulid::generate();
+        let orphan = Ulid::generate();
+        store.write_history_body(keep, b"kept".to_vec());
+        store.write_history_body(orphan, b"lost".to_vec());
+        assert_eq!(store.read_history_body(keep).unwrap(), b"kept");
+        assert!(
+            dir.path()
+                .join("history")
+                .join(format!("{keep}.body"))
+                .is_file()
+        );
+        // 无关文件不碰
+        std::fs::write(dir.path().join("history/notes.txt"), b"x").unwrap();
+        let keep_set = [keep].into_iter().collect();
+        // 截止时间之前生成的才算孤儿
+        assert_eq!(store.prune_history_bodies(&keep_set, 0), 0);
+        let removed = store.prune_history_bodies(&keep_set, u64::MAX);
+        assert_eq!(removed, 1);
+        assert!(store.flush());
+        assert!(store.read_history_body(orphan).is_err());
+        assert!(dir.path().join("history/notes.txt").is_file());
+        store.delete_history_body(keep);
+        assert!(store.read_history_body(keep).is_err());
+    }
+
     #[test]
     fn unwritable_root_fails_to_open() {
         use std::os::unix::fs::PermissionsExt;

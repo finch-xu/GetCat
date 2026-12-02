@@ -7105,6 +7105,7 @@ fn history_records_persists_opens_and_clears(cx: &mut TestAppContext) {
         body_len: Some(256),
         error: None,
         folder: None,
+        response: None,
     };
 
     cx.update(|_, cx| {
@@ -7927,6 +7928,7 @@ fn history_fixture(
         body_len: None,
         error: None,
         folder: None,
+        response: None,
     }
 }
 
@@ -8022,4 +8024,134 @@ fn save_history_entry_to_collection(cx: &mut TestAppContext) {
             )
         })
     });
+}
+
+/// 「保留条数」设置：记录时按它截断；调小时立刻截断、落盘，并删掉被淘汰条目的正文文件。
+#[gpui_kit::test]
+fn history_respects_max_entries_setting(cx: &mut TestAppContext) {
+    let (cx, store, _dir) = init_with_store(cx);
+    let ws = cx.update(|window, cx| cx.new(|cx| Workspace::new(window, cx)));
+    cx.update(|_, cx| settings::update(cx, |s| s.history.max_entries = 12));
+    let mut entries = Vec::new();
+    for i in 0..15 {
+        let mut e = history_fixture(Method::Get, &format!("https://a/{i}"), Some(200));
+        e.response = Some(getcat_core::model::HistoryResponse {
+            content_type: None,
+            headers: Vec::new(),
+            body_file: true,
+            truncated: false,
+        });
+        store.write_history_body(e.id, b"x".to_vec());
+        entries.push(e);
+    }
+    cx.update(|_, cx| {
+        ws.update(cx, |ws, cx| {
+            for e in &entries {
+                ws.record_history(e.clone(), cx);
+            }
+        })
+    });
+    cx.read(|app| {
+        let h = ws.read(app).history();
+        assert_eq!(h.len(), 12);
+        assert_eq!(h[0].id, entries[14].id);
+    });
+    assert!(store.flush());
+    assert!(
+        store.read_history_body(entries[2].id).is_err(),
+        "被淘汰的正文要删"
+    );
+    assert!(store.read_history_body(entries[3].id).is_ok());
+    // 调小：立刻截断并落盘
+    cx.update(|_, cx| settings::update(cx, |s| s.history.max_entries = 10));
+    cx.run_until_parked();
+    cx.read(|app| assert_eq!(ws.read(app).history().len(), 10));
+    assert!(store.flush());
+    assert_eq!(store.load_all().history.len(), 10);
+    assert!(store.read_history_body(entries[4].id).is_err());
+    assert!(store.read_history_body(entries[5].id).is_ok());
+}
+
+fn send_from_workspace(ws: &Entity<Workspace>, url: &str, cx: &mut VisualTestContext) {
+    let tab = cx.read(|app| ws.read(app).active_tab());
+    set_url_and_send(&tab, url, cx);
+    wait_until(cx, |cx| {
+        cx.read(|app| !tab.read(app).response.is_in_flight())
+    });
+    cx.run_until_parked();
+}
+
+/// 开了「保存响应」：历史条目带响应头摘要，正文写进 history/<id>.body；没开时什么都不存。
+#[gpui_kit::test]
+fn history_saves_response_body_when_enabled(cx: &mut TestAppContext) {
+    let (cx, store, _dir) = init_with_store(cx);
+    let ws = cx.update(|window, cx| cx.new(|cx| Workspace::new(window, cx)));
+    send_from_workspace(&ws, &fake_json_server(r#"{"off":1}"#), cx);
+    cx.read(|app| assert!(ws.read(app).history()[0].response.is_none()));
+
+    cx.update(|_, cx| settings::update(cx, |s| s.history.save_responses = true));
+    send_from_workspace(&ws, &fake_json_server(r#"{"on":2}"#), cx);
+    let entry = cx.read(|app| ws.read(app).history()[0].clone());
+    let resp = entry.response.clone().expect("开了保存响应");
+    assert_eq!(resp.content_type.as_deref(), Some("application/json"));
+    assert!(
+        resp.headers
+            .iter()
+            .any(|(k, _)| k.eq_ignore_ascii_case("content-length"))
+    );
+    assert!(resp.body_file && !resp.truncated);
+    assert!(store.flush());
+    assert_eq!(store.read_history_body(entry.id).unwrap(), br#"{"on":2}"#);
+    assert_eq!(store.load_all().history[0].response, Some(resp));
+}
+
+/// 正文超过上限：只存前 max_body_kb，标记截断。
+#[gpui_kit::test]
+fn history_body_is_truncated_at_limit(cx: &mut TestAppContext) {
+    let (cx, store, _dir) = init_with_store(cx);
+    let ws = cx.update(|window, cx| cx.new(|cx| Workspace::new(window, cx)));
+    cx.update(|_, cx| {
+        settings::update(cx, |s| {
+            s.history.save_responses = true;
+            s.history.max_body_kb = 16;
+        })
+    });
+    let big: &'static str = Box::leak(format!("\"{}\"", "z".repeat(20 * 1024)).into_boxed_str());
+    send_from_workspace(&ws, &fake_json_server(big), cx);
+    let entry = cx.read(|app| ws.read(app).history()[0].clone());
+    assert!(entry.response.as_ref().unwrap().truncated);
+    assert!(store.flush());
+    assert_eq!(store.read_history_body(entry.id).unwrap().len(), 16 * 1024);
+}
+
+/// 单删 / 清空历史时同步删正文文件；启动时清理孤儿正文。
+#[gpui_kit::test]
+fn deleting_history_removes_body_file(cx: &mut TestAppContext) {
+    let (cx, store, _dir) = init_with_store(cx);
+    let ws = cx.update(|window, cx| cx.new(|cx| Workspace::new(window, cx)));
+    cx.update(|_, cx| settings::update(cx, |s| s.history.save_responses = true));
+    send_from_workspace(&ws, &fake_json_server(r#"{"a":1}"#), cx);
+    send_from_workspace(&ws, &fake_json_server(r#"{"b":2}"#), cx);
+    let (first, second) = cx.read(|app| {
+        let h = ws.read(app).history();
+        (h[0].id, h[1].id)
+    });
+    assert!(store.flush());
+    assert!(store.read_history_body(first).is_ok());
+    cx.update(|_, cx| ws.update(cx, |ws, cx| ws.delete_history_entry(first, cx)));
+    assert!(store.flush());
+    assert!(store.read_history_body(first).is_err());
+    assert!(store.read_history_body(second).is_ok());
+    cx.update(|_, cx| ws.update(cx, |ws, cx| ws.clear_history(cx)));
+    assert!(store.flush());
+    assert!(store.read_history_body(second).is_err());
+
+    // 孤儿：正文写了但 history.json 里没有（例如写历史前崩溃）——重启时清掉
+    let orphan = Ulid::generate();
+    store.write_history_body(orphan, b"o".to_vec());
+    assert!(store.flush());
+    let _ws2 = cx.update(|window, cx| cx.new(|cx| Workspace::new(window, cx)));
+    cx.run_until_parked();
+    assert!(store.flush());
+    assert!(store.read_history_body(orphan).is_err());
 }

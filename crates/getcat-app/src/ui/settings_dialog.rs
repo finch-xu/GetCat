@@ -4,7 +4,8 @@
 //! 主题偏好仍记在 [`Workspace`]（它属于布局状态，写进 `workspace.json`）。
 
 use getcat_core::model::{
-    EDITOR_FONT_SIZE_RANGE, LanguagePref, ProxyMode, ThemePref, UpdateSourcePref,
+    EDITOR_FONT_SIZE_RANGE, HISTORY_BODY_KB_RANGE, HISTORY_ENTRIES_RANGE, LanguagePref, ProxyMode,
+    ThemePref, UpdateSourcePref,
 };
 use gpui_kit::component::{
     ActiveTheme, Disableable, Icon, IconName, Sizable, WindowExt,
@@ -134,7 +135,9 @@ fn render_settings(workspace: WeakEntity<Workspace>, page: SettingsPage, _cx: &A
         settings = settings.page(match entry {
             SettingsPage::General => general_page(workspace.clone()),
             SettingsPage::Request => request_page(),
-            SettingsPage::Data => crate::ui::data_directory::page(),
+            SettingsPage::Data => {
+                crate::ui::data_directory::page().group(history_group(workspace.clone()))
+            }
             SettingsPage::Updates => updates_page(),
             SettingsPage::About => about_page(),
         });
@@ -339,6 +342,93 @@ fn request_page() -> SettingPage {
                         .into_any_element()
                 })),
         )
+}
+
+/// 「数据」页里的历史分组：保留条数、保存响应（开关 + 正文上限）、清空历史。
+fn history_group(workspace: WeakEntity<Workspace>) -> SettingGroup {
+    SettingGroup::new()
+        .title(tr!("settings.history"))
+        .item(SettingItem::new(
+            tr!("settings.history_max_entries"),
+            SettingField::number_input(
+                NumberFieldOptions {
+                    min: *HISTORY_ENTRIES_RANGE.start() as f64,
+                    max: *HISTORY_ENTRIES_RANGE.end() as f64,
+                    step: 10.0,
+                },
+                |cx| settings::settings(cx).history.clamped().max_entries as f64,
+                |value, cx| {
+                    settings::update(cx, |s| {
+                        s.history.max_entries = value.max(0.0).round() as usize;
+                        s.history = s.history.clamped();
+                    })
+                },
+            )
+            .default_value(200.0),
+        ))
+        .item(
+            SettingItem::new(
+                tr!("settings.history_save_responses"),
+                SettingField::switch(
+                    |cx| settings::settings(cx).history.save_responses,
+                    |value, cx| settings::update(cx, |s| s.history.save_responses = value),
+                )
+                .default_value(false),
+            )
+            .description(tr!("settings.history_save_responses_desc")),
+        )
+        .item(SettingItem::new(
+            tr!("settings.history_max_body_kb"),
+            SettingField::number_input(
+                NumberFieldOptions {
+                    min: *HISTORY_BODY_KB_RANGE.start() as f64,
+                    max: *HISTORY_BODY_KB_RANGE.end() as f64,
+                    step: 256.0,
+                },
+                |cx| settings::settings(cx).history.clamped().max_body_kb as f64,
+                |value, cx| {
+                    settings::update(cx, |s| {
+                        s.history.max_body_kb = value.max(0.0).round() as u32;
+                        s.history = s.history.clamped();
+                    })
+                },
+            )
+            .default_value(1024.0),
+        ))
+        .item(SettingItem::render(move |_, window, cx| {
+            // 两步确认：设置本身就是对话框，不再叠一层确认框
+            let armed = window.use_keyed_state("clear-history-armed", cx, |_, _| false);
+            let is_armed = *armed.read(cx);
+            let count = workspace
+                .upgrade()
+                .map_or(0, |ws| ws.read(cx).history().len());
+            let ws = workspace.clone();
+            let label = if is_armed {
+                tr!("settings.history_clear_confirm")
+            } else {
+                tr!("settings.history_clear", count = count)
+            };
+            h_flex().w_full().justify_end().child(
+                Button::new("settings-clear-history")
+                    .small()
+                    .when(is_armed, |b| b.danger())
+                    .when(!is_armed, |b| b.outline())
+                    .label(label.clone())
+                    .accessibility_label(label)
+                    .disabled(count == 0)
+                    .on_click(move |_, _, cx| {
+                        if *armed.read(cx) {
+                            if let Some(ws) = ws.upgrade() {
+                                ws.update(cx, |ws, cx| ws.clear_history(cx));
+                            }
+                            armed.update(cx, |a, _| *a = false);
+                        } else {
+                            armed.update(cx, |a, _| *a = true);
+                        }
+                        cx.refresh_windows();
+                    }),
+            )
+        }))
 }
 
 fn proxy_mode_key(mode: ProxyMode) -> SharedString {

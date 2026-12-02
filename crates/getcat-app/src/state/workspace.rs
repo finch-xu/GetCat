@@ -13,8 +13,8 @@ use getcat_core::history::HistoryQuery;
 use getcat_core::import::bundle::{ImportBundle, ImportFormat};
 use getcat_core::import::openapi::sync::{self as spec_sync, DiffLine, ParamPlace, SyncPlan};
 use getcat_core::model::{
-    HistoryEntry, MAX_HISTORY_ENTRIES, MAX_TAB_ROWS, Method, SavedRequest, SplitDirection,
-    TabDraft, TabId, ThemePref, Ulid, WorkspaceState, now_ms,
+    HistoryEntry, MAX_TAB_ROWS, Method, SavedRequest, SplitDirection, TabDraft, TabId, ThemePref,
+    Ulid, WorkspaceState, now_ms,
 };
 use getcat_core::store::Loaded;
 use gpui_kit::component::{
@@ -145,7 +145,7 @@ pub struct Workspace {
     saved_scroll: UniformListScrollHandle,
     /// 侧栏「已保存」树里展开着的文件夹；写入 workspace.json。
     expanded_folders: HashSet<Ulid>,
-    /// 请求历史记录，最新在前，上限 [`MAX_HISTORY_ENTRIES`]；Rc 让侧栏列表每帧只 clone 指针。
+    /// 请求历史记录，最新在前，上限见设置「保留条数」；Rc 让侧栏列表每帧只 clone 指针。
     history: Rc<Vec<HistoryEntry>>,
     /// 历史列表的虚拟滚动句柄。
     history_scroll: UniformListScrollHandle,
@@ -222,7 +222,7 @@ impl Workspace {
         } = loaded;
         let mut saved = requests;
         sort_saved(&mut saved);
-        history.truncate(MAX_HISTORY_ENTRIES);
+        history.truncate(settings::settings(cx).history.clamped().max_entries);
         let state = state.unwrap_or_default();
         let mut ws = Self {
             tabs: Vec::new(),
@@ -276,6 +276,13 @@ impl Workspace {
         ));
 
         ws.refilter_history();
+        ws.prune_history_bodies(cx);
+        // 「保留条数」调小时立刻生效
+        ws._subs.push(
+            cx.observe_global::<settings::SettingsHandle>(|this, cx| {
+                this.enforce_history_limit(cx)
+            }),
+        );
         let history_search = ws.history_search.clone();
         ws._subs.push(cx.subscribe_in(
             &history_search,
@@ -981,20 +988,52 @@ impl Workspace {
 
     /// 把一条刚完成的请求记录插入历史最前，超出上限时淘汰最旧的条目并异步落盘。
     pub fn record_history(&mut self, entry: HistoryEntry, cx: &mut Context<Self>) {
-        let mut next = Vec::with_capacity((self.history.len() + 1).min(MAX_HISTORY_ENTRIES));
+        let mut next = Vec::with_capacity(self.history.len() + 1);
         next.push(entry);
-        next.extend(
-            self.history
-                .iter()
-                .take(MAX_HISTORY_ENTRIES.saturating_sub(1))
-                .cloned(),
-        );
+        next.extend(self.history.iter().cloned());
+        self.replace_history(next, cx);
+    }
+
+    /// 设置里的「保留条数」变小后截断。
+    fn enforce_history_limit(&mut self, cx: &mut Context<Self>) {
+        if self.history.len() > history_limit(cx) {
+            self.replace_history((*self.history).clone(), cx);
+        }
+    }
+
+    /// 历史列表的唯一写入口：按上限截断、删掉不再被引用的正文文件、重算过滤、落盘。
+    fn replace_history(&mut self, mut next: Vec<HistoryEntry>, cx: &mut Context<Self>) {
+        next.truncate(history_limit(cx));
+        if let Some(store) = store(cx) {
+            let kept: HashSet<Ulid> = next.iter().map(|h| h.id).collect();
+            for gone in self.history.iter().filter(|h| !kept.contains(&h.id)) {
+                if gone.response.as_ref().is_some_and(|r| r.body_file) {
+                    store.delete_history_body(gone.id);
+                }
+            }
+            store.write_history(next.clone());
+        }
         self.history = Rc::new(next);
         self.refilter_history();
-        if let Some(store) = store(cx) {
-            store.write_history((*self.history).clone());
-        }
         cx.notify();
+    }
+
+    /// 启动时在后台清掉没有历史条目引用的正文文件。
+    fn prune_history_bodies(&self, cx: &mut Context<Self>) {
+        let Some(store) = store(cx).cloned() else {
+            return;
+        };
+        let keep: HashSet<Ulid> = self
+            .history
+            .iter()
+            .filter(|h| h.response.as_ref().is_some_and(|r| r.body_file))
+            .map(|h| h.id)
+            .collect();
+        let cutoff = u64::try_from(now_ms()).unwrap_or(0);
+        cx.background_spawn(async move {
+            store.prune_history_bodies(&keep, cutoff);
+        })
+        .detach();
     }
 
     /// 打开历史记录条目：开一个新 Tab 并载入当时的请求快照（不破坏已有 Tab）。
@@ -1051,12 +1090,7 @@ impl Workspace {
         if next.len() == before {
             return;
         }
-        self.history = Rc::new(next);
-        self.refilter_history();
-        if let Some(store) = store(cx) {
-            store.write_history((*self.history).clone());
-        }
-        cx.notify();
+        self.replace_history(next, cx);
     }
 
     /// 清空全部历史记录。
@@ -1064,12 +1098,7 @@ impl Workspace {
         if self.history.is_empty() {
             return;
         }
-        self.history = Rc::new(Vec::new());
-        self.refilter_history();
-        if let Some(store) = store(cx) {
-            store.write_history(Vec::new());
-        }
-        cx.notify();
+        self.replace_history(Vec::new(), cx);
     }
 
     /// 组织操作共用：`retag` 返回 None = 这条不动，Some(f) = 把所在文件夹设为 f。
@@ -3146,6 +3175,11 @@ impl Render for Workspace {
                     .child(self.render_tool_rail(cx)),
             )
     }
+}
+
+/// 当前设置下的历史保留条数。
+fn history_limit(cx: &App) -> usize {
+    settings::settings(cx).history.clamped().max_entries
 }
 
 #[cfg(test)]
