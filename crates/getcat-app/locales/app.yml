@@ -196,6 +196,109 @@ tools:
       zh-TW: 產生的程式碼
       ja: 生成されたコード
       fr: Code généré
+  import_collection:
+    title:
+      en: Import Collection
+      zh-CN: 导入集合
+      zh-TW: 匯入集合
+      ja: コレクションをインポート
+      fr: Importer une collection
+    hint:
+      en: "Postman Collection (v2.0 / v2.1), OpenAPI 3.x or Swagger 2.0, as JSON or YAML. Everything lands in a new folder."
+      zh-CN: "支持 Postman 集合（v2.0 / v2.1）、OpenAPI 3.x 与 Swagger 2.0，JSON 或 YAML 均可。导入内容放进一个新文件夹。"
+      zh-TW: "支援 Postman 集合（v2.0 / v2.1）、OpenAPI 3.x 與 Swagger 2.0，JSON 或 YAML 皆可。匯入內容放進一個新資料夾。"
+      ja: "Postman コレクション（v2.0 / v2.1）、OpenAPI 3.x、Swagger 2.0 に対応（JSON / YAML）。内容は新しいフォルダーに入ります。"
+      fr: "Collection Postman (v2.0 / v2.1), OpenAPI 3.x ou Swagger 2.0, en JSON ou YAML. Le contenu est placé dans un nouveau dossier."
+    choose:
+      en: Choose File…
+      zh-CN: 选择文件…
+      zh-TW: 選擇檔案…
+      ja: ファイルを選択…
+      fr: Choisir un fichier…
+    loading:
+      en: Reading…
+      zh-CN: 正在读取…
+      zh-TW: 正在讀取…
+      ja: 読み込み中…
+      fr: Lecture…
+    import:
+      en: Import
+      zh-CN: 导入
+      zh-TW: 匯入
+      ja: インポート
+      fr: Importer
+    format_postman:
+      en: Postman Collection
+      zh-CN: Postman 集合
+      zh-TW: Postman 集合
+      ja: Postman コレクション
+      fr: Collection Postman
+    format_openapi3:
+      en: OpenAPI 3
+      zh-CN: OpenAPI 3
+      zh-TW: OpenAPI 3
+      ja: OpenAPI 3
+      fr: OpenAPI 3
+    format_swagger2:
+      en: Swagger 2.0
+      zh-CN: Swagger 2.0
+      zh-TW: Swagger 2.0
+      ja: Swagger 2.0
+      fr: Swagger 2.0
+    summary:
+      en: "%{format} · %{folders} folders · %{requests} requests"
+      zh-CN: "%{format} · %{folders} 个文件夹 · %{requests} 个请求"
+      zh-TW: "%{format} · %{folders} 個資料夾 · %{requests} 個請求"
+      ja: "%{format} · フォルダー %{folders} 件 · リクエスト %{requests} 件"
+      fr: "%{format} · %{folders} dossiers · %{requests} requêtes"
+    warnings:
+      en: "%{count} item(s) could not be imported as-is"
+      zh-CN: "%{count} 处未能原样导入"
+      zh-TW: "%{count} 處未能原樣匯入"
+      ja: "%{count} 件はそのままインポートできませんでした"
+      fr: "%{count} élément(s) n'ont pas pu être importés tels quels"
+    warn_script:
+      en: "%{location}: script not imported (GetCat does not run scripts)"
+      zh-CN: "%{location}：脚本未导入（GetCat 不执行脚本）"
+      zh-TW: "%{location}：腳本未匯入（GetCat 不執行腳本）"
+      ja: "%{location}：スクリプトはインポートされません（GetCat はスクリプトを実行しません）"
+      fr: "%{location} : script non importé (GetCat n'exécute pas de scripts)"
+    warn_auth:
+      en: "%{location}: unsupported auth %{detail}, set to inherit"
+      zh-CN: "%{location}：不支持的鉴权 %{detail}，已设为继承"
+      zh-TW: "%{location}：不支援的驗證 %{detail}，已設為繼承"
+      ja: "%{location}：未対応の認証 %{detail}（継承に設定）"
+      fr: "%{location} : authentification %{detail} non prise en charge, héritage appliqué"
+    warn_body:
+      en: "%{location}: unsupported body %{detail}"
+      zh-CN: "%{location}：不支持的请求体 %{detail}"
+      zh-TW: "%{location}：不支援的請求本文 %{detail}"
+      ja: "%{location}：未対応のボディ %{detail}"
+      fr: "%{location} : corps %{detail} non pris en charge"
+    warn_other:
+      en: "%{location}: unsupported %{detail}"
+      zh-CN: "%{location}：不支持 %{detail}"
+      zh-TW: "%{location}：不支援 %{detail}"
+      ja: "%{location}：未対応 %{detail}"
+      fr: "%{location} : %{detail} non pris en charge"
+    error_unknown:
+      en: Not a Postman collection or an OpenAPI / Swagger document
+      zh-CN: 不是 Postman 集合，也不是 OpenAPI / Swagger 文档
+      zh-TW: 不是 Postman 集合，也不是 OpenAPI / Swagger 文件
+      ja: Postman コレクションでも OpenAPI / Swagger ドキュメントでもありません
+      fr: Ni une collection Postman ni un document OpenAPI / Swagger
+    error_read:
+      en: "Could not read the file: %{error}"
+      zh-CN: "无法读取文件：%{error}"
+      zh-TW: "無法讀取檔案：%{error}"
+      ja: "ファイルを読み込めません：%{error}"
+      fr: "Impossible de lire le fichier : %{error}"
+    error_parse:
+      en: "Could not parse the file: %{error}"
+      zh-CN: "无法解析文件：%{error}"
+      zh-TW: "無法解析檔案：%{error}"
+      ja: "ファイルを解析できません：%{error}"
+      fr: "Impossible d'analyser le fichier : %{error}"
   import_curl:
     title:
       en: Import cURL

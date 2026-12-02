@@ -8,6 +8,7 @@ pub mod cookies_sheet;
 pub mod curl_sheet;
 pub mod data_directory;
 pub mod folder_settings_sheet;
+pub mod import_sheet;
 pub mod kv_table;
 pub mod ops_table;
 pub mod request_pane;

@@ -7644,3 +7644,90 @@ fn unreadable_client_cert_fails_the_request_explicitly(cx: &mut TestAppContext) 
     );
     assert!(rx.try_recv().is_err(), "不能不带证书就发出去");
 }
+
+const POSTMAN_FIXTURE: &str =
+    include_str!("../../../getcat-core/tests/fixtures/postman_sample.json");
+
+/// 导入集合：根文件夹 + 子文件夹 + 请求 + 文件夹变量一次落地，并展开根文件夹。
+#[gpui_kit::test]
+fn import_collection_creates_folders_requests_and_vars(cx: &mut TestAppContext) {
+    let (cx, store, _dir) = init_with_store(cx);
+    let ws = cx.update(|window, cx| cx.new(|cx| Workspace::new(window, cx)));
+    let (_, bundle) = getcat_core::import::import_collection(POSTMAN_FIXTURE, None).unwrap();
+    let root = cx.update(|_, cx| ws.update(cx, |ws, cx| ws.apply_import(bundle, cx)));
+    cx.read(|app| {
+        let tree = collections::collections(app);
+        assert_eq!(tree.get(root).unwrap().name, "Sample API");
+        let subs: Vec<String> = tree
+            .children(Some(root))
+            .iter()
+            .map(|f| f.name.clone())
+            .collect();
+        assert_eq!(subs, ["Auth", "Users"]);
+        let saved = ws.read(app).saved();
+        assert_eq!(saved.len(), 6);
+        let login = saved.iter().find(|r| r.name == "Login").unwrap();
+        assert_eq!(tree.get(login.folder.unwrap()).unwrap().name, "Auth");
+        let vars = variables::variables(app).folder_vars(root);
+        assert_eq!(vars.len(), 2);
+        assert!(ws.read(app).is_folder_expanded(root));
+    });
+    assert!(store.flush());
+    let loaded = store.load_all();
+    assert_eq!(loaded.requests.len(), 6);
+    assert_eq!(loaded.collections.unwrap().folders.len(), 3);
+    assert_eq!(loaded.variables.unwrap().folders[&root].len(), 2);
+}
+
+/// 根文件夹与已有的同名时自动加序号，不覆盖、不合并。
+#[gpui_kit::test]
+fn import_root_name_is_deduplicated(cx: &mut TestAppContext) {
+    let (cx, _store, _dir) = init_with_store(cx);
+    let ws = cx.update(|window, cx| cx.new(|cx| Workspace::new(window, cx)));
+    cx.update(|_, cx| ws.update(cx, |ws, cx| ws.create_folder(None, "Sample API", cx)))
+        .unwrap();
+    let mut roots = Vec::new();
+    for _ in 0..2 {
+        let (_, bundle) = getcat_core::import::import_collection(POSTMAN_FIXTURE, None).unwrap();
+        roots.push(cx.update(|_, cx| ws.update(cx, |ws, cx| ws.apply_import(bundle, cx))));
+    }
+    cx.read(|app| {
+        let tree = collections::collections(app);
+        assert_eq!(tree.get(roots[0]).unwrap().name, "Sample API (2)");
+        assert_eq!(tree.get(roots[1]).unwrap().name, "Sample API (3)");
+        assert_eq!(ws.read(app).saved().len(), 12);
+    });
+}
+
+/// 导入抽屉：读不出 / 认不出的文件给出错误；认出来的给出摘要，「导入」后清空。
+#[gpui_kit::test]
+fn import_sheet_previews_and_reports_errors(cx: &mut TestAppContext) {
+    let (cx, _store, _dir) = init_with_store(cx);
+    let ws = cx.update(|window, cx| cx.new(|cx| Workspace::new(window, cx)));
+    let sheet = cx.read(|app| ws.read(app).import_sheet.clone());
+    cx.update(|_, cx| {
+        sheet.update(cx, |s, cx| {
+            s.load_text_for_test(r#"{"hello":1}"#, "a.json", cx)
+        })
+    });
+    cx.read(|app| {
+        let s = sheet.read(app);
+        assert!(s.bundle().is_none());
+        assert!(s.error_text().is_some());
+    });
+    cx.update(|_, cx| {
+        sheet.update(cx, |s, cx| {
+            s.load_text_for_test(POSTMAN_FIXTURE, "c.json", cx)
+        })
+    });
+    cx.read(|app| {
+        let s = sheet.read(app);
+        assert_eq!(s.bundle().unwrap().requests.len(), 6);
+        assert!(s.error_text().is_none());
+    });
+    cx.update(|window, cx| ws.update(cx, |ws, cx| ws.import_collection(window, cx)));
+    cx.read(|app| {
+        assert_eq!(ws.read(app).saved().len(), 6);
+        assert!(sheet.read(app).bundle().is_none(), "导入后清空");
+    });
+}

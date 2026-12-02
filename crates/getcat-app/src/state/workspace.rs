@@ -8,6 +8,7 @@ use std::collections::HashSet;
 use std::rc::Rc;
 
 use getcat_core::folders::{Collections, Folder, normalize_folder_name};
+use getcat_core::import::bundle::ImportBundle;
 use getcat_core::model::{
     HistoryEntry, MAX_HISTORY_ENTRIES, MAX_TAB_ROWS, Method, SavedRequest, SplitDirection,
     TabDraft, TabId, ThemePref, Ulid, WorkspaceState, now_ms,
@@ -52,6 +53,7 @@ use crate::ui::code_sheet::{CODE_SHEET_WIDTH, CodeSheet};
 use crate::ui::cookies_sheet::{COOKIES_SHEET_WIDTH, CookiesSheet};
 use crate::ui::curl_sheet::{CURL_SHEET_WIDTH, CurlSheet, import_button};
 use crate::ui::folder_settings_sheet::{FOLDER_SETTINGS_SHEET_WIDTH, FolderSettingsSheet};
+use crate::ui::import_sheet::{IMPORT_SHEET_WIDTH, ImportSheet, collection_import_button};
 use crate::ui::settings_dialog::{SettingsPage, open_settings, open_settings_page};
 use crate::ui::tab_strip::{TabDragState, next_tab_rows, page_count, tabs_per_page};
 use crate::ui::variables_sheet::{SheetScope, VARIABLES_SHEET_WIDTH, VariablesSheet};
@@ -97,6 +99,7 @@ pub enum ToolSection {
     #[default]
     CodeGen,
     ImportCurl,
+    ImportCollection,
     Variables,
     Cookies,
     /// 文件夹设置抽屉：从侧栏右键打开，不在图标栏上（不在 `ALL` 里）。
@@ -104,9 +107,10 @@ pub enum ToolSection {
 }
 
 impl ToolSection {
-    pub const ALL: [ToolSection; 4] = [
+    pub const ALL: [ToolSection; 5] = [
         ToolSection::CodeGen,
         ToolSection::ImportCurl,
+        ToolSection::ImportCollection,
         ToolSection::Variables,
         ToolSection::Cookies,
     ];
@@ -163,6 +167,7 @@ pub struct Workspace {
     pub(crate) code_sheet: Entity<CodeSheet>,
     /// 「导入 cURL」抽屉的正文。与 `code_sheet` 同样的约束：必须是独立实体。
     pub(crate) curl_sheet: Entity<CurlSheet>,
+    pub(crate) import_sheet: Entity<ImportSheet>,
     /// 「变量」抽屉的正文。同上：必须是独立实体。
     pub(crate) variables_sheet: Entity<VariablesSheet>,
     pub(crate) folder_settings_sheet: Entity<FolderSettingsSheet>,
@@ -234,6 +239,7 @@ impl Workspace {
             update_status: update::status(cx),
             code_sheet: cx.new(|cx| CodeSheet::new(window, cx)),
             curl_sheet: cx.new(|cx| CurlSheet::new(window, cx)),
+            import_sheet: cx.new(|_| ImportSheet::new()),
             variables_sheet: cx.new(|cx| VariablesSheet::new(window, cx)),
             folder_settings_sheet: cx.new(|cx| FolderSettingsSheet::new(window, cx)),
             cookies_sheet: cx.new(|cx| CookiesSheet::new(window, cx)),
@@ -2267,6 +2273,7 @@ impl Workspace {
         match section {
             ToolSection::CodeGen => self.open_code_sheet(window, cx),
             ToolSection::ImportCurl => self.open_curl_sheet(window, cx),
+            ToolSection::ImportCollection => self.open_import_sheet(window, cx),
             ToolSection::Variables => {
                 self.open_variables_sheet(SheetScope::Global, None, window, cx)
             }
@@ -2365,6 +2372,81 @@ impl Workspace {
                 .child(sheet.clone())
         });
         cx.notify();
+    }
+
+    /// 打开「导入集合」抽屉。builder 里只放实体与弱引用（同 cURL 抽屉）。
+    pub fn open_import_sheet(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.open_tool = Some(ToolSection::ImportCollection);
+        let sheet = self.import_sheet.clone();
+        let ws = cx.entity().downgrade();
+        window.open_sheet(cx, move |sh, _, cx| {
+            let ready = sheet.read(cx).bundle().is_some();
+            let ws = ws.clone();
+            sh.size(px(IMPORT_SHEET_WIDTH))
+                .title(div().child(tr!("tools.import_collection.title")))
+                .footer(collection_import_button(ready, move |_, window, cx| {
+                    if let Some(ws) = ws.upgrade() {
+                        ws.update(cx, |ws, cx| ws.import_collection(window, cx));
+                    }
+                }))
+                .child(sheet.clone())
+        });
+        cx.notify();
+    }
+
+    /// 抽屉里解析好的集合落进侧栏，关掉抽屉。
+    pub fn import_collection(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(bundle) = self.import_sheet.update(cx, |s, cx| s.take_bundle(cx)) else {
+            return;
+        };
+        self.apply_import(bundle, cx);
+        self.close_tool_sheet(window, cx);
+    }
+
+    /// 导入结果落地：文件夹（名字在同级去重）、文件夹变量、请求一次写入，返回根文件夹 id。
+    /// 根文件夹排在根上最后并展开，让用户一眼看到导进来的东西。
+    pub fn apply_import(&mut self, bundle: ImportBundle, cx: &mut Context<Self>) -> Ulid {
+        let ImportBundle {
+            folders,
+            requests,
+            folder_vars,
+            ..
+        } = bundle;
+        let mut tree = collections::collections(cx).clone();
+        let root_id = folders.first().map(|f| f.id).unwrap_or_else(Ulid::generate);
+        let mut placed = Vec::with_capacity(folders.len());
+        // 文件夹按父先子后的顺序给出：逐个放进树里，去重时能看到已放下的兄弟
+        for mut folder in folders {
+            let name = normalize_folder_name(&folder.name).unwrap_or_else(|| "Folder".into());
+            if folder.id == root_id {
+                folder.parent = None;
+                folder.order = next_order(&tree, None);
+            }
+            folder.name = tree.unique_name(folder.parent, &name, folder.id);
+            tree.folders.push(folder.clone());
+            placed.push(folder);
+        }
+        collections::update(cx, |c| c.folders.extend(placed));
+        if !folder_vars.is_empty() {
+            variables::update(cx, |v| {
+                for (id, vars) in folder_vars {
+                    v.folders.entry(id).or_default().extend(vars);
+                }
+            });
+        }
+        let list = Rc::make_mut(&mut self.saved);
+        let writer = store(cx).cloned();
+        for request in requests {
+            if let Some(writer) = &writer {
+                writer.write_request(request.clone());
+            }
+            list.push(request);
+        }
+        sort_saved(list);
+        self.expanded_folders.insert(root_id);
+        self.persist_workspace(cx);
+        cx.notify();
+        root_id
     }
 
     /// 打开「Cookies」抽屉。builder 里只放实体，不碰 `self`（同变量抽屉）。

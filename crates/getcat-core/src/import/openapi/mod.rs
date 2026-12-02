@@ -725,15 +725,17 @@ mod tests {
                 fields: vec![KeyValue::new("petId", "7"), KeyValue::new("quantity", "0")]
             }
         );
-        // multipart 属性按名字排序（serde_json 对象有序）
+        // 字段顺序取决于 serde_json 是否开了 preserve_order（工作区里由别的依赖打开），按名字比
+        let BodyKind::FormData { mut fields } = by_op(&b, "uploadImage").draft.body.clone() else {
+            panic!()
+        };
+        fields.sort_by(|a, b| a.key.cmp(&b.key));
         assert_eq!(
-            by_op(&b, "uploadImage").draft.body,
-            BodyKind::FormData {
-                fields: vec![
-                    FormField::file("file", Default::default()),
-                    FormField::text("note", "front")
-                ]
-            }
+            fields,
+            vec![
+                FormField::file("file", Default::default()),
+                FormField::text("note", "front")
+            ]
         );
         let d = doc(json!({"/x": {"put": {"requestBody": {"content": {
             "application/octet-stream": {}}}}, "post": {"requestBody": {"content": {
