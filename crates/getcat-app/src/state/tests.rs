@@ -1573,6 +1573,7 @@ fn restore_rebuilds_tabs_from_prepared_root(cx: &mut TestAppContext) {
             },
             saved_id: None,
             dirty: i == 1,
+            folder: None,
         });
     }
     store.write_workspace(WorkspaceState {
@@ -1647,6 +1648,7 @@ fn restore_clears_orphan_saved_id(cx: &mut TestAppContext) {
         },
         saved_id: Some(Ulid::generate()),
         dirty: false,
+        folder: None,
     });
     assert!(store.flush());
     let loaded = store.load_all();
@@ -5050,6 +5052,7 @@ fn write_tabs_with_active(store: &Store, count: usize, active: usize, tab_rows: 
             },
             saved_id: None,
             dirty: false,
+            folder: None,
         });
     }
     store.write_workspace(WorkspaceState {
@@ -6684,6 +6687,79 @@ fn folder_settings_sheet_edits_persist(cx: &mut TestAppContext) {
     cx.read(|app| assert!(collections::collections(app).folders.is_empty()));
 }
 
+/// 依赖文件夹继承的请求：历史记录记下所在文件夹，从历史重开、复制 Tab、重启后都还按同一文件夹合成。
+#[gpui_kit::test]
+fn history_duplicate_and_restart_keep_folder_context(cx: &mut TestAppContext) {
+    let (cx, store, _dir) = init_with_store(cx);
+    let (base, _rx) = echo_server("{}");
+    let ws = cx.update(|window, cx| cx.new(|cx| Workspace::new(window, cx)));
+    let folder = cx
+        .update(|_, cx| ws.update(cx, |ws, cx| ws.create_folder(None, "api", cx)))
+        .unwrap();
+    cx.update(|_, cx| {
+        ws.update(cx, |ws, cx| {
+            ws.set_folder_config(
+                folder,
+                FolderConfig {
+                    base_url: base.clone(),
+                    ..FolderConfig::default()
+                },
+                cx,
+            )
+        })
+    });
+    let tab = cx.read(|app| ws.read(app).active_tab());
+    change_url(&tab, "/ping", cx);
+    cx.update(|_, cx| {
+        ws.update(cx, |ws, cx| {
+            ws.finish_save(tab.clone(), "ping".into(), Some(folder), cx)
+        })
+    })
+    .unwrap();
+    cx.update(|window, cx| tab.update(cx, |t, cx| t.send(window, cx)));
+    wait_until(cx, |cx| cx.read(|app| !ws.read(app).history().is_empty()));
+    let entry = cx.read(|app| ws.read(app).history()[0].clone());
+    assert_eq!(entry.folder, Some(folder));
+
+    cx.update(|window, cx| ws.update(cx, |ws, cx| ws.open_history_entry(entry.id, window, cx)));
+    let reopened = cx.read(|app| ws.read(app).active_tab());
+    cx.read(|app| {
+        let t = reopened.read(app);
+        assert_eq!(t.saved_id, None);
+        assert_eq!(t.saved_folder, Some(folder));
+        assert_eq!(t.inheritance_preview(app).base_url_from, Some(folder));
+    });
+
+    let ix = cx.read(|app| ws.read(app).active_index());
+    cx.update(|window, cx| ws.update(cx, |ws, cx| ws.duplicate_tab(ix, window, cx)));
+    let copy = cx.read(|app| ws.read(app).active_tab());
+    cx.read(|app| assert_eq!(copy.read(app).saved_folder, Some(folder)));
+
+    // 未保存的 Tab 重启后仍记得所在文件夹
+    cx.update(|_, cx| ws.update(cx, |ws, cx| ws.flush_drafts(cx)));
+    assert!(store.flush());
+    let loaded = store.load_all();
+    let copy_id = cx.read(|app| copy.read(app).id);
+    assert_eq!(
+        loaded
+            .drafts
+            .iter()
+            .find(|d| d.id == copy_id)
+            .unwrap()
+            .folder,
+        Some(folder)
+    );
+    let ws2 = cx.update(|window, cx| cx.new(|cx| Workspace::restore(loaded, window, cx)));
+    cx.read(|app| {
+        let w = ws2.read(app);
+        let restored = (0..w.tab_count())
+            .map(|ix| w.tab_at(ix))
+            .find(|t| t.read(app).id == copy_id)
+            .unwrap();
+        assert_eq!(restored.read(app).saved_folder, Some(folder));
+    });
+}
+
 /// 代码生成与实际发送用同一份合成结果。
 #[gpui_kit::test]
 fn code_sheet_uses_the_effective_request(cx: &mut TestAppContext) {
@@ -6962,6 +7038,7 @@ fn history_records_persists_opens_and_clears(cx: &mut TestAppContext) {
         duration_ms: 120,
         body_len: Some(256),
         error: None,
+        folder: None,
     };
 
     cx.update(|_, cx| {

@@ -501,6 +501,7 @@ mod tests {
             draft: RequestDraft::default(),
             saved_id: Some(req.id),
             dirty: true,
+            folder: None,
         };
         let ws = WorkspaceState {
             theme: ThemePref::Dark,

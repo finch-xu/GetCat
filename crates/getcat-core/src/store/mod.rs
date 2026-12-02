@@ -159,6 +159,7 @@ mod tests {
             },
             saved_id: None,
             dirty: false,
+            folder: None,
         }
     }
 
@@ -293,6 +294,7 @@ mod tests {
             duration_ms: 85,
             body_len: Some(1024),
             error: None,
+            folder: None,
         };
         store.write_history(vec![entry.clone()]);
         assert!(store.flush());

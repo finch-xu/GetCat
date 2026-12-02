@@ -1,7 +1,7 @@
 //! 文件夹配置继承：按祖先链把文件夹的 base URL、鉴权、请求头、前后置操作合成进请求，
 //! 得到真正发送（以及代码生成）用的「有效请求」。纯函数，发送与代码生成共用，保证两边一致。
 
-use crate::model::{AuthConfig, KeyValue, RequestDraft, Ulid};
+use crate::model::{ApiKeyLocation, AuthConfig, KeyValue, RequestDraft, Ulid};
 
 use super::FolderConfig;
 
@@ -65,6 +65,11 @@ pub fn compose(
         }
     }
     inherited.retain(|(_, e)| !draft.headers.iter().any(|h| active(h) && same_name(h, e)));
+    // 生效的鉴权要注入的头，压过继承来的同名头：否则文件夹里手写的 Authorization 会悄悄顶掉
+    // 请求（或更近一层文件夹）明确配置的鉴权。只有请求自己手写的头才优先于鉴权（http::prepare）。
+    if let Some(target) = auth_header_name(&draft.auth) {
+        inherited.retain(|(_, e)| !e.key.trim().eq_ignore_ascii_case(&target));
+    }
     if !inherited.is_empty() {
         let own = std::mem::take(&mut draft.headers);
         draft.headers = inherited.iter().map(|(_, h)| h.clone()).collect();
@@ -94,6 +99,23 @@ pub fn compose(
     }
 
     (draft, sources)
+}
+
+/// 鉴权会注入的请求头名；与 `http::prepare` 的注入条件一致（空 token / 空 key 不注入）。
+pub fn auth_header_name(auth: &AuthConfig) -> Option<String> {
+    match auth {
+        AuthConfig::Inherit | AuthConfig::None => None,
+        AuthConfig::Bearer { token } => {
+            (!token.trim().is_empty()).then(|| "Authorization".to_string())
+        }
+        AuthConfig::Basic { username, password } => {
+            (!username.is_empty() || !password.is_empty()).then(|| "Authorization".to_string())
+        }
+        AuthConfig::ApiKey { key, location, .. } => {
+            let key = key.trim();
+            (*location == ApiKeyLocation::Header && !key.is_empty()).then(|| key.to_string())
+        }
+    }
 }
 
 /// 空 URL 或以 `/` 开头的路径才拼 base URL；带 scheme、以 `{{` 开头（变量自带主机）的不动。
@@ -216,6 +238,67 @@ mod tests {
                 .map(|(id, h)| (*id, h.key.as_str()))
                 .collect::<Vec<_>>(),
             [(a, "X-Root"), (b, "x-env")]
+        );
+    }
+
+    #[test]
+    fn effective_auth_beats_inherited_header_of_the_same_name() {
+        // 文件夹手写的 Authorization 头不能顶掉请求自己（或更近一层）的鉴权；只有请求自己手写的头才优先
+        let (a, b) = (Ulid::generate(), Ulid::generate());
+        let root = FolderConfig {
+            headers: vec![
+                KeyValue::new("Authorization", "Bearer folder"),
+                KeyValue::new("X-Api-Key", "folder"),
+            ],
+            ..Default::default()
+        };
+        let req = RequestDraft {
+            auth: bearer("mine"),
+            ..draft("https://x")
+        };
+        let (out, src) = compose(req, &[(a, &root)]);
+        assert!(
+            out.headers.iter().all(|h| h.key != "Authorization"),
+            "{:?}",
+            out.headers
+        );
+        assert!(
+            src.inherited_headers
+                .iter()
+                .all(|(_, h)| h.key != "Authorization")
+        );
+        // 更近一层的 API Key（Header 位置）同样压过上层同名头
+        let leaf = FolderConfig {
+            auth: AuthConfig::ApiKey {
+                key: "x-api-key".into(),
+                value: "leaf".into(),
+                location: crate::model::ApiKeyLocation::Header,
+            },
+            ..Default::default()
+        };
+        let (out, _) = compose(draft("https://x"), &[(a, &root), (b, &leaf)]);
+        assert!(
+            out.headers
+                .iter()
+                .all(|h| !h.key.eq_ignore_ascii_case("x-api-key"))
+        );
+        assert!(
+            out.headers.iter().any(|h| h.key == "Authorization"),
+            "无冲突的照常继承"
+        );
+        // 请求自己手写的头仍然优先于鉴权（由 http::prepare 处理，这里原样保留）
+        let req = RequestDraft {
+            auth: bearer("mine"),
+            headers: vec![KeyValue::new("Authorization", "Manual")],
+            ..draft("https://x")
+        };
+        let (out, _) = compose(req, &[(a, &root)]);
+        assert_eq!(
+            out.headers,
+            vec![
+                KeyValue::new("X-Api-Key", "folder"),
+                KeyValue::new("Authorization", "Manual")
+            ]
         );
     }
 

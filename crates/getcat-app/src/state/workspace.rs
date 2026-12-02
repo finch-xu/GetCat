@@ -290,7 +290,11 @@ impl Workspace {
                 .and_then(|id| ws.saved.iter().find(|r| r.id == id));
             let saved_name: Option<SharedString> =
                 saved.map(|r| SharedString::from(r.name.clone()));
-            let saved_folder = saved.and_then(|r| r.folder);
+            // 已保存的以请求文件为准；未保存的用草稿里记下的上下文文件夹（从历史重开 / 复制而来）
+            let saved_folder = match saved {
+                Some(r) => r.folder,
+                None => d.folder,
+            };
             let still_saved = saved_name.is_some();
             let tab = cx.new(|cx| {
                 let mut tab = RequestTab::new(d.id, window, cx);
@@ -446,9 +450,9 @@ impl Workspace {
         if source_ix >= self.tabs.len() {
             return;
         }
-        let (draft, raw_format) = {
+        let (draft, raw_format, folder) = {
             let t = self.tabs[source_ix].read(cx);
-            (t.draft(cx), t.raw_format)
+            (t.draft(cx), t.raw_format, t.saved_folder)
         };
 
         // 复用 new_tab 的整套流程（建实体、带上 split、立即落草稿），它固定追加到末尾
@@ -460,6 +464,8 @@ impl Workspace {
             // 用户切回 raw 才会看到和源 Tab 一样的格式
             t.raw_format = raw_format;
             t.saved_id = None;
+            // 副本依旧按源请求所在文件夹继承配置（相对 URL、继承鉴权才发得出去）
+            t.saved_folder = folder;
             // load_draft 走的是不发事件的程序化写入，不会置脏，这里手动标记
             t.mark_dirty(cx);
             t.save_draft_now(cx);
@@ -917,11 +923,15 @@ impl Workspace {
         let Some(entry) = self.history.iter().find(|h| h.id == id).cloned() else {
             return;
         };
+        let folder = entry
+            .folder
+            .filter(|id| collections::collections(cx).get(*id).is_some());
         self.new_tab(window, cx);
         let tab = self.active_tab();
         tab.update(cx, |t, cx| {
             t.load_draft(&entry.draft, window, cx);
             t.saved_id = None;
+            t.saved_folder = folder;
             t.dirty = true;
             t.save_draft_now(cx);
             cx.notify();
@@ -1203,7 +1213,6 @@ impl Workspace {
         self.reveal_saved(id, cx);
     }
 
-    /// 在 `parent`（None = 根）下新建文件夹，返回新 id；新文件夹排在同级最后，父级自动展开。
     /// 替换文件夹的继承配置；文件夹不存在时什么都不做。界面上由文件夹设置抽屉直接写全局树，
     /// 这里给测试搭场景用。
     #[cfg(test)]
@@ -1241,6 +1250,7 @@ impl Workspace {
         }
     }
 
+    /// 在 `parent`（None = 根）下新建文件夹，返回新 id；新文件夹排在同级最后，父级自动展开。
     pub fn create_folder(
         &mut self,
         parent: Option<Ulid>,
@@ -1949,7 +1959,14 @@ impl Workspace {
         );
         options.push(tr!("dialog.save_request.new_folder").to_string());
         let new_group_row = options.len() - 1;
-        let select = cx.new(|cx| SelectState::new(options, Some(IndexPath::new(0)), window, cx));
+        // 预选 Tab 当前所在的文件夹（从文件夹里的请求复制 / 重开而来时）
+        let current = tab.read(cx).saved_folder;
+        let preselect = folders
+            .iter()
+            .position(|id| Some(*id) == current)
+            .map_or(0, |ix| ix + 1);
+        let select =
+            cx.new(|cx| SelectState::new(options, Some(IndexPath::new(preselect)), window, cx));
         let new_group_input = cx.new(|cx| {
             InputState::new(window, cx).placeholder(tr!("dialog.save_request.new_folder_name"))
         });
@@ -2550,6 +2567,7 @@ mod tests {
             draft: RequestDraft::default(),
             saved_id: None,
             dirty: false,
+            folder: None,
         }
     }
 

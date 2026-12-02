@@ -101,12 +101,16 @@ impl AuthEditor {
     }
 
     /// 「继承」模式下的说明文字（来源文件夹、生效的鉴权类型）。
+    ///
+    /// 注入的闭包通常经弱引用回读持有者实体：只能在持有者**没被 update 借用**时调用
+    /// （编辑器自己的 render 满足这一点），在 `owner.update(..)` 里调会二次借用 panic。
     pub fn inherit_note(mut self, f: impl Fn(&App) -> SharedString + 'static) -> Self {
         self.inherit_note = Box::new(f);
         self
     }
 
     /// 持有者的请求头里是否已手写了某个（启用的）头：是的话鉴权不会注入同名头，要给出提示。
+    /// 借用约束同 [`Self::inherit_note`]。
     pub fn header_written(mut self, f: impl Fn(&str, &App) -> bool + 'static) -> Self {
         self.header_written = Box::new(f);
         self

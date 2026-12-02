@@ -606,6 +606,9 @@ pub struct HistoryEntry {
     /// 失败原因摘要（仅网络或后台错误时有值）。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
+    /// 发送时请求所在的文件夹：草稿可能依赖文件夹继承（相对 URL、继承鉴权），重开时要按它合成。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub folder: Option<Ulid>,
 }
 
 /// 历史记录文件（`history.json`）的顶层对象：走版本化包装要求顶层是结构体而非裸数组。
@@ -676,6 +679,9 @@ pub struct TabDraft {
     pub saved_id: Option<Ulid>,
     #[serde(default)]
     pub dirty: bool,
+    /// 未保存 Tab 的「所在文件夹」上下文（从历史重开、复制而来），决定继承；已保存的 Tab 以请求文件为准。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub folder: Option<Ulid>,
 }
 
 /// 主题偏好：跟随系统，或固定明 / 暗。

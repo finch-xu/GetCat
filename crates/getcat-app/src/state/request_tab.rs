@@ -876,6 +876,7 @@ impl RequestTab {
             draft: self.draft(cx),
             saved_id: self.saved_id,
             dirty: self.dirty,
+            folder: self.saved_folder,
         }
     }
 
@@ -1142,6 +1143,7 @@ impl RequestTab {
                         duration_ms: view.meta.duration.as_millis() as u64,
                         body_len: Some(view.meta.body_len),
                         error: None,
+                        folder: self.saved_folder,
                     });
                 }
                 // TTFT（首个内容 delta 的时刻）只有在途解析才知道：从被替换掉的
@@ -1199,6 +1201,7 @@ impl RequestTab {
                                 .unwrap_or(0),
                             body_len: None,
                             error: Some(error.to_string()),
+                            folder: self.saved_folder,
                         });
                     }
                     let post = ops::skip_all(&sent_post_ops);
