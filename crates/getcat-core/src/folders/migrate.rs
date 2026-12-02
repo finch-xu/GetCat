@@ -7,7 +7,7 @@ use std::collections::BTreeSet;
 
 use crate::model::{SavedRequest, Ulid, VariableSets};
 
-use super::{Collections, Folder, normalize_folder_name};
+use super::{Collections, Folder, MAX_FOLDER_NAME_LEN, normalize_folder_name};
 
 /// 一次迁移改了什么；调用方只需写回有改动的部分。
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -33,9 +33,9 @@ pub fn migrate_groups(
     let mut names: BTreeSet<String> = requests
         .iter()
         .filter(|r| r.folder.is_none())
-        .filter_map(|r| r.group.as_deref().and_then(normalize_folder_name))
+        .filter_map(|r| r.group.as_deref().and_then(legacy_folder_name))
         .collect();
-    names.extend(vars.groups.keys().filter_map(|g| normalize_folder_name(g)));
+    names.extend(vars.groups.keys().filter_map(|g| legacy_folder_name(g)));
     for name in &names {
         root_folder(collections, name, &mut out);
     }
@@ -46,14 +46,14 @@ pub fn migrate_groups(
         };
         if request.folder.is_none() {
             request.folder =
-                normalize_folder_name(&group).map(|n| root_folder(collections, &n, &mut out));
+                legacy_folder_name(&group).map(|n| root_folder(collections, &n, &mut out));
         }
         out.requests_changed.push(request.id);
     }
 
     for (group, moved) in std::mem::take(&mut vars.groups) {
         out.variables_changed = true;
-        let Some(name) = normalize_folder_name(&group) else {
+        let Some(name) = legacy_folder_name(&group) else {
             continue;
         };
         let id = root_folder(collections, &name, &mut out);
@@ -65,6 +65,21 @@ pub fn migrate_groups(
         }
     }
     out
+}
+
+/// 旧分类名 → 文件夹名。旧版不限长度，超长的按字符边界截断而不是丢弃，
+/// 否则请求会变成未归类、分类变量会随 `groups` 清空而永久丢失。
+/// 只有空白名（旧版本身不会产生）才映射为未归类。
+fn legacy_folder_name(group: &str) -> Option<String> {
+    let mut name = group.trim();
+    if name.len() > MAX_FOLDER_NAME_LEN {
+        let mut end = MAX_FOLDER_NAME_LEN;
+        while !name.is_char_boundary(end) {
+            end -= 1;
+        }
+        name = name[..end].trim_end();
+    }
+    normalize_folder_name(name)
 }
 
 /// 根级同名（精确匹配）文件夹的 id；没有就新建，排在现有根文件夹之后。
@@ -229,5 +244,29 @@ mod tests {
         assert!(c.folders.is_empty());
         assert!(reqs[0].folder.is_none() && reqs[0].group.is_none());
         assert_eq!(out.requests_changed.len(), 1);
+    }
+
+    #[test]
+    fn overlong_group_names_are_truncated_not_dropped() {
+        // 旧版分类名没有长度上限：60 个汉字 = 180 字节，超过 MAX_FOLDER_NAME_LEN
+        let long = "订".repeat(60);
+        let mut c = Collections::default();
+        let mut reqs = vec![req("a", Some(&long))];
+        let mut vars = VariableSets::default();
+        vars.groups
+            .insert(long.clone(), vec![Variable::new("token", "s3cret")]);
+        migrate_groups(&mut c, &mut reqs, &mut vars);
+        assert_eq!(c.folders.len(), 1);
+        let folder = &c.folders[0];
+        assert!(folder.name.len() <= crate::folders::MAX_FOLDER_NAME_LEN);
+        assert!(long.starts_with(&folder.name), "按字符边界截断");
+        assert_eq!(reqs[0].folder, Some(folder.id));
+        assert_eq!(
+            vars.folder_vars(folder.id),
+            [Variable::new("token", "s3cret")]
+        );
+        // 再跑一次不多建文件夹
+        let again = migrate_groups(&mut c, &mut reqs, &mut vars);
+        assert!(again.is_noop());
     }
 }
