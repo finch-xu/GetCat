@@ -15,6 +15,7 @@ pub mod history;
 pub mod http;
 pub mod import;
 pub mod jsonpath;
+pub mod mcp;
 pub mod model;
 pub mod ops;
 pub mod pipeline;
