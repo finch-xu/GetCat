@@ -25,6 +25,7 @@ pub mod text;
 pub mod tool_rail;
 pub mod url_bar;
 pub mod variables_sheet;
+pub mod ws_view;
 
 use std::rc::Rc;
 use std::time::Duration;

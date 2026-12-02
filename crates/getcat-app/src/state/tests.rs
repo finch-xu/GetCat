@@ -1359,6 +1359,10 @@ fn load_draft_restores_every_body_kind_without_dirtying(cx: &mut TestAppContext)
             },
             pre_ops: Vec::new(),
             post_ops: Vec::new(),
+            ws_messages: vec![getcat_core::model::WsTemplate {
+                name: "hi".into(),
+                text: "hello".into(),
+            }],
         },
         RequestDraft {
             method: Method::Put,
@@ -9266,4 +9270,179 @@ fn fetch_schema_reports_errors(cx: &mut TestAppContext) {
         panic!("{status:?}")
     };
     assert!(e.contains("introspection disabled"), "{e}");
+}
+
+/// 同步 WebSocket 回显服务器（只接一个连接）；连接结束（收到 Close 或断开）时往 `closed` 发信号。
+fn ws_echo_server() -> (String, std::sync::mpsc::Receiver<()>) {
+    use tokio_tungstenite::tungstenite;
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let Ok((stream, _)) = listener.accept() else {
+            return;
+        };
+        let Ok(mut ws) = tungstenite::accept(stream) else {
+            return;
+        };
+        loop {
+            match ws.read() {
+                Ok(msg @ (tungstenite::Message::Text(_) | tungstenite::Message::Binary(_))) => {
+                    if ws.send(msg).is_err() {
+                        break;
+                    }
+                }
+                Ok(tungstenite::Message::Close(_)) => {
+                    let _ = ws.flush();
+                    break;
+                }
+                Ok(_) => {}
+                Err(_) => break,
+            }
+        }
+        let _ = tx.send(());
+    });
+    (format!("ws://{addr}/live"), rx)
+}
+
+fn ws_connect_tab(
+    cx: &mut VisualTestContext,
+) -> (Entity<RequestTab>, std::sync::mpsc::Receiver<()>) {
+    let tab = new_tab(cx);
+    let (url, closed) = ws_echo_server();
+    change_url(&tab, &url, cx);
+    assert!(cx.read(|app| tab.read(app).is_websocket(app)));
+    cx.update(|window, cx| tab.update(cx, |t, cx| t.send(window, cx)));
+    wait_until(cx, |cx| {
+        cx.read(|app| {
+            matches!(
+                tab.read(app).ws.phase,
+                crate::state::websocket::WsPhase::Open { .. }
+            )
+        })
+    });
+    (tab, closed)
+}
+
+#[gpui_kit::test]
+fn ws_tab_connects_sends_and_receives(cx: &mut TestAppContext) {
+    cx.executor().allow_parking();
+    let cx = init(cx);
+    let (tab, _closed) = ws_connect_tab(cx);
+    cx.update(|window, cx| {
+        tab.update(cx, |t, cx| {
+            t.ws_composer
+                .update(cx, |e, cx| e.set_value("hello", window, cx));
+            t.ws_send(cx);
+        })
+    });
+    wait_until(cx, |cx| cx.read(|app| tab.read(app).ws.messages.len() == 2));
+    cx.read(|app| {
+        let msgs = &tab.read(app).ws.messages;
+        assert_eq!(msgs[0].dir, getcat_core::ws::WsDir::Sent);
+        assert_eq!(msgs[1].dir, getcat_core::ws::WsDir::Received);
+        assert_eq!(msgs[1].data, b"hello");
+    });
+    // 连接中再点「发送」（⌘⏎）发的是消息，不会重复连接
+    cx.update(|window, cx| tab.update(cx, |t, cx| t.send(window, cx)));
+    wait_until(cx, |cx| cx.read(|app| tab.read(app).ws.messages.len() == 4));
+    // 主动断开：收到服务器的关闭回应后进入 Closed
+    cx.update(|_, cx| tab.update(cx, |t, cx| t.ws_toggle(cx)));
+    wait_until(cx, |cx| {
+        cx.read(|app| {
+            matches!(
+                tab.read(app).ws.phase,
+                crate::state::websocket::WsPhase::Closed { .. }
+            )
+        })
+    });
+}
+
+#[gpui_kit::test]
+fn ws_templates_round_trip_in_draft(cx: &mut TestAppContext) {
+    let cx = init(cx);
+    let tab = new_tab(cx);
+    change_url(&tab, "wss://example.com/socket", cx);
+    cx.update(|window, cx| {
+        tab.update(cx, |t, cx| {
+            t.ws_composer
+                .update(cx, |e, cx| e.set_value("{\"op\":\"ping\"}", window, cx));
+            t.ws_save_template(cx);
+        })
+    });
+    let draft = cx.read(|app| tab.read(app).draft(app));
+    assert_eq!(draft.ws_messages.len(), 1);
+    assert_eq!(draft.ws_messages[0].text, "{\"op\":\"ping\"}");
+    assert!(!draft.ws_messages[0].name.is_empty());
+
+    let other = new_tab(cx);
+    cx.update(|window, cx| other.update(cx, |t, cx| t.load_draft(&draft, window, cx)));
+    cx.update(|window, cx| {
+        other.update(cx, |t, cx| t.ws_apply_template(0, window, cx));
+    });
+    cx.read(|app| {
+        let t = other.read(app);
+        assert_eq!(t.draft(app).ws_messages, draft.ws_messages);
+        assert_eq!(
+            t.ws_composer.read(app).text().to_string(),
+            "{\"op\":\"ping\"}"
+        );
+    });
+    cx.update(|_, cx| other.update(cx, |t, cx| t.ws_delete_template(0, cx)));
+    cx.read(|app| {
+        let t = other.read(app);
+        assert!(t.draft(app).ws_messages.is_empty());
+        assert!(t.dirty);
+    });
+}
+
+#[gpui_kit::test]
+fn ws_disconnect_on_url_change_and_close(cx: &mut TestAppContext) {
+    cx.executor().allow_parking();
+    let cx = init(cx);
+    // 改 URL：连接关闭，状态回到未连接
+    let (tab, closed) = ws_connect_tab(cx);
+    change_url(&tab, "ws://127.0.0.1:1/other", cx);
+    wait_until(cx, |cx| {
+        cx.run_until_parked();
+        closed.try_recv().is_ok()
+    });
+    cx.read(|app| {
+        assert!(matches!(
+            tab.read(app).ws.phase,
+            crate::state::websocket::WsPhase::Idle
+        ))
+    });
+    // 关 Tab（实体被释放）：后台任务随之结束，服务器看到连接关闭
+    let (tab, closed) = ws_connect_tab(cx);
+    drop(tab);
+    // update 结束时 flush effects，释放最后一个强引用
+    wait_until(cx, |cx| {
+        cx.update(|_, _| {});
+        closed.try_recv().is_ok()
+    });
+}
+
+#[gpui_kit::test]
+fn ws_tab_draws_composer_templates_and_timeline(cx: &mut TestAppContext) {
+    cx.executor().allow_parking();
+    let cx = init(cx);
+    let (tab, _closed) = ws_connect_tab(cx);
+    cx.update(|window, cx| {
+        tab.update(cx, |t, cx| {
+            t.request_section = RequestSection::Body;
+            t.ws_composer
+                .update(cx, |e, cx| e.set_value("ping", window, cx));
+            t.ws_save_template(cx);
+            t.ws_send(cx);
+        })
+    });
+    wait_until(cx, |cx| cx.read(|app| tab.read(app).ws.messages.len() == 2));
+    cx.update(|_, cx| tab.update(cx, |t, cx| t.ws_select(1, cx)));
+    cx.update(|window, cx| window.blur(cx));
+    let element = tab.clone();
+    cx.draw(point(px(0.), px(0.)), size(px(1200.), px(800.)), |_, _| {
+        element.into_any_element()
+    });
+    cx.read(|app| assert_eq!(tab.read(app).ws.selected, Some(1)));
 }

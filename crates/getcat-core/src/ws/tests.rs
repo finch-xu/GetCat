@@ -239,3 +239,103 @@ async fn wss_verify_setting_controls_self_signed() {
     };
     assert_eq!(m.data, b"tls");
 }
+
+#[test]
+fn ws_request_from_draft_injects_auth_and_headers() {
+    use crate::model::{AuthConfig, KeyValue, RequestDraft};
+    let draft = RequestDraft {
+        url: "wss://chat.example.com/live".into(),
+        params: vec![KeyValue::new("room", "1")],
+        headers: vec![KeyValue::new("X-Client", "getcat")],
+        auth: AuthConfig::Bearer {
+            token: "abc".into(),
+        },
+        ..Default::default()
+    };
+    let req = request_from_draft(&draft, false, Duration::from_secs(3)).unwrap();
+    assert_eq!(req.url, "wss://chat.example.com/live?room=1");
+    assert!(req.headers.contains(&("X-Client".into(), "getcat".into())));
+    assert!(
+        req.headers
+            .contains(&("Authorization".into(), "Bearer abc".into()))
+    );
+    assert!(!req.verify_tls);
+    assert_eq!(req.timeout, Duration::from_secs(3));
+
+    // 请求体不参与握手：带着非法 GraphQL 变量的草稿也能连
+    let draft = RequestDraft {
+        url: "ws://localhost:1/".into(),
+        body: crate::model::BodyKind::GraphQl {
+            query: "{a}".into(),
+            variables: "not json".into(),
+        },
+        ..Default::default()
+    };
+    assert!(request_from_draft(&draft, true, Duration::from_secs(1)).is_ok());
+}
+
+#[test]
+fn is_websocket_url_detects_scheme() {
+    assert!(is_websocket_url("ws://a"));
+    assert!(is_websocket_url("  WSS://a/b"));
+    assert!(!is_websocket_url("https://a"));
+    assert!(!is_websocket_url("{{base}}/ws"));
+    assert!(is_websocket_url("ws://"));
+    assert!(!is_websocket_url("wé"));
+}
+
+/// 握手后什么都不做、也不回 Close 的服务器；连接结束时发信号
+async fn silent_server() -> (String, tokio::sync::oneshot::Receiver<()>) {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    tokio::spawn(async move {
+        let (tcp, _) = listener.accept().await.unwrap();
+        let mut ws = tokio_tungstenite::accept_async(tcp).await.unwrap();
+        // 只读不写：收到 Close 也不回应（不再 poll 就不会自动回 Close）
+        while let Some(Ok(msg)) = ws.next().await {
+            if msg.is_close() {
+                // 挂住，直到对端断开 TCP
+                let mut raw = ws.into_inner();
+                let mut buf = [0u8; 64];
+                use tokio::io::AsyncReadExt;
+                while raw.read(&mut buf).await.map(|n| n > 0).unwrap_or(false) {}
+                break;
+            }
+        }
+        let _ = tx.send(());
+    });
+    (format!("ws://{addr}/"), rx)
+}
+
+#[tokio::test]
+async fn ws_dropping_events_closes_connection() {
+    let (url, closed) = silent_server().await;
+    let session = connect(request(&url)).await.unwrap();
+    let WsSession { outgoing, events } = session;
+    drop(events);
+    tokio::time::timeout(Duration::from_secs(5), closed)
+        .await
+        .expect("丢弃事件接收端后连接应被关闭")
+        .unwrap();
+    drop(outgoing);
+}
+
+#[tokio::test]
+async fn ws_close_gives_up_on_silent_server() {
+    let (url, closed) = silent_server().await;
+    let mut session = connect(request(&url)).await.unwrap();
+    let _opened = next(&mut session).await;
+    session.outgoing.send(WsOutgoing::Close).await.unwrap();
+    match tokio::time::timeout(Duration::from_secs(8), session.events.recv())
+        .await
+        .expect("关闭应在宽限期后结束")
+    {
+        Some(WsEvent::Closed { code, .. }) => assert_eq!(code, None),
+        other => panic!("{other:?}"),
+    }
+    tokio::time::timeout(Duration::from_secs(5), closed)
+        .await
+        .unwrap()
+        .unwrap();
+}

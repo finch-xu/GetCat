@@ -49,6 +49,7 @@ impl RequestTab {
         let params_count = self.params.read(cx).count(cx) + self.path_params.read(cx).count(cx);
         let headers_count = self.headers.read(cx).count(cx);
         let section = self.request_section;
+        let is_ws = self.is_websocket(cx);
         let label = |name: &str, n: usize| -> SharedString {
             if n > 0 {
                 format!("{name} ({n})").into()
@@ -76,10 +77,11 @@ impl RequestTab {
                         usize::from(self.auth.read(cx).is_configured()),
                     )))
                     .child(Tab::new().label(label("Headers", headers_count)))
-                    .child(
-                        Tab::new()
-                            .label(label("Body", usize::from(self.body_mode != BodyMode::None))),
-                    )
+                    .child(Tab::new().label(if is_ws {
+                        label(&tr!("ws.section_message"), self.ws_templates.len())
+                    } else {
+                        label("Body", usize::from(self.body_mode != BodyMode::None))
+                    }))
                     .child(Tab::new().label(label(
                         &tr!("request.section_ops"),
                         self.pre_ops.read(cx).count(cx) + self.post_ops.read(cx).count(cx),
@@ -110,6 +112,7 @@ impl RequestTab {
                             .children(self.render_inherited_headers(cx))
                             .child(self.headers.clone())
                             .into_any_element(),
+                        RequestSection::Body if is_ws => self.render_ws_composer(cx),
                         RequestSection::Body => self.render_body_section(cx),
                         RequestSection::Ops => v_flex()
                             .gap_3()

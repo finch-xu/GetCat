@@ -1,0 +1,364 @@
+//! WebSocket 模式的界面：URL 栏的连接按钮、消息编辑器与模板、响应区的消息时间线。
+
+use getcat_core::ws::{WsDir, WsKind, WsMessage};
+use gpui_kit::component::{
+    ActiveTheme, Disableable, IconName, Sizable,
+    button::{Button, ButtonVariants},
+    h_flex,
+    input::Editor,
+    v_flex,
+};
+use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::*;
+
+use crate::i18n::tr;
+use crate::state::request_tab::RequestTab;
+use crate::state::websocket::WsPhase;
+use crate::ui::format_bytes;
+
+const ROW_HEIGHT: f32 = 26.;
+/// 时间线一行的预览字数上限
+const PREVIEW_CHARS: usize = 200;
+/// 详情区最多展示的字节（二进制按十六进制展示，再大就截断）
+const DETAIL_MAX_BYTES: usize = 64 * 1024;
+
+fn preview(msg: &WsMessage) -> SharedString {
+    match msg.kind {
+        WsKind::Text => {
+            let text = String::from_utf8_lossy(&msg.data);
+            let line: String = text
+                .chars()
+                .map(|c| if c.is_control() { ' ' } else { c })
+                .take(PREVIEW_CHARS)
+                .collect();
+            line.into()
+        }
+        WsKind::Binary => tr!(
+            "ws.binary_preview",
+            size = format_bytes(msg.data.len() as u64)
+        ),
+    }
+}
+
+fn detail(msg: &WsMessage) -> String {
+    let shown = &msg.data[..msg.data.len().min(DETAIL_MAX_BYTES)];
+    let mut out = match msg.kind {
+        WsKind::Text => String::from_utf8_lossy(shown).into_owned(),
+        WsKind::Binary => shown
+            .chunks(16)
+            .map(|row| {
+                row.iter()
+                    .map(|b| format!("{b:02x}"))
+                    .collect::<Vec<_>>()
+                    .join(" ")
+            })
+            .collect::<Vec<_>>()
+            .join("\n"),
+    };
+    if msg.data.len() > DETAIL_MAX_BYTES {
+        out.push_str("\n…");
+    }
+    out
+}
+
+fn format_at(ms: u64) -> String {
+    format!("{}.{:03}s", ms / 1000, ms % 1000)
+}
+
+impl RequestTab {
+    /// URL 栏右侧：连接 / 断开
+    pub fn render_ws_action(&self, cx: &mut Context<Self>) -> AnyElement {
+        let active = self.ws.is_active();
+        let connecting = matches!(self.ws.phase, WsPhase::Connecting | WsPhase::Closing);
+        let label = if active {
+            tr!("ws.disconnect")
+        } else {
+            tr!("ws.connect")
+        };
+        let button = Button::new("ws-toggle")
+            .large()
+            .label(label.clone())
+            .accessibility_label(label)
+            .loading(connecting)
+            .on_click(cx.listener(|this, _, _, cx| this.ws_toggle(cx)));
+        if active {
+            button.outline().into_any_element()
+        } else {
+            button.primary().into_any_element()
+        }
+    }
+
+    /// 请求区「消息」页：编辑器 + 发送 / 存为模板 + 模板列表
+    pub fn render_ws_composer(&self, cx: &mut Context<Self>) -> AnyElement {
+        let muted = cx.theme().muted_foreground;
+        let can_send = self.ws.can_send();
+        let templates = self.ws_templates.iter().enumerate().map(|(ix, t)| {
+            let name: SharedString = t.name.clone().into();
+            h_flex()
+                .id(("ws-template", ix))
+                .gap_1()
+                .items_center()
+                .child(
+                    Button::new(("ws-template-use", ix))
+                        .ghost()
+                        .small()
+                        .label(name.clone())
+                        .accessibility_label(tr!("ws.template_use_aria", name = name.clone()))
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            this.ws_apply_template(ix, window, cx)
+                        })),
+                )
+                .child(
+                    Button::new(("ws-template-delete", ix))
+                        .ghost()
+                        .xsmall()
+                        .icon(IconName::Close)
+                        .accessibility_label(tr!("ws.template_delete_aria", name = name))
+                        .on_click(
+                            cx.listener(move |this, _, _, cx| this.ws_delete_template(ix, cx)),
+                        ),
+                )
+        });
+        v_flex()
+            .size_full()
+            .min_h_0()
+            .gap_2()
+            .child(
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .rounded(cx.theme().radius)
+                    .border_1()
+                    .border_color(cx.theme().border)
+                    .overflow_hidden()
+                    .child(
+                        Editor::new(&self.ws_composer)
+                            .aria_label(tr!("ws.composer_aria"))
+                            .font_family(cx.theme().mono_font_family.clone())
+                            .text_size(cx.theme().mono_font_size)
+                            .size_full(),
+                    ),
+            )
+            .child(
+                h_flex()
+                    .gap_2()
+                    .items_center()
+                    .child(
+                        Button::new("ws-send")
+                            .primary()
+                            .small()
+                            .label(tr!("ws.send"))
+                            .accessibility_label(tr!("ws.send"))
+                            .disabled(!can_send)
+                            .on_click(cx.listener(|this, _, _, cx| this.ws_send(cx))),
+                    )
+                    .child(
+                        Button::new("ws-save-template")
+                            .outline()
+                            .small()
+                            .label(tr!("ws.save_template"))
+                            .accessibility_label(tr!("ws.save_template"))
+                            .on_click(cx.listener(|this, _, _, cx| this.ws_save_template(cx))),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .text_xs()
+                            .text_color(muted)
+                            .child(tr!("ws.hint")),
+                    ),
+            )
+            .when(!self.ws_templates.is_empty(), |v| {
+                v.child(div().text_xs().text_color(muted).child(tr!("ws.templates")))
+                    .child(h_flex().flex_wrap().gap_1().children(templates))
+            })
+            .into_any_element()
+    }
+
+    /// 响应区：连接状态 + 消息时间线 + 选中消息的全文
+    pub fn render_ws_timeline(&self, cx: &mut Context<Self>) -> AnyElement {
+        let theme = cx.theme();
+        let muted = theme.muted_foreground;
+        let (status, status_color): (SharedString, Hsla) = match &self.ws.phase {
+            WsPhase::Idle => (tr!("ws.status_idle"), muted),
+            WsPhase::Connecting => (tr!("ws.status_connecting"), muted),
+            WsPhase::Open { status } => (
+                tr!("ws.status_open", status = status.to_string()),
+                theme.success,
+            ),
+            WsPhase::Closing => (tr!("ws.status_closing"), muted),
+            WsPhase::Closed { code, reason } => {
+                let code = code.map(|c| c.to_string()).unwrap_or_else(|| "—".into());
+                (
+                    tr!("ws.status_closed", code = code, reason = reason.clone()),
+                    theme.warning,
+                )
+            }
+            WsPhase::Failed(e) => (tr!("ws.status_failed", error = e.clone()), theme.danger),
+        };
+        let count = self.ws.messages.len();
+        let selected = self.ws.selected;
+        let entity = cx.entity();
+        let sent_color = theme.primary;
+        let recv_color = theme.success;
+        let selection = theme.selection;
+        let list = uniform_list("ws-timeline", count, move |range, _window, cx| {
+            let tab = entity.read(cx);
+            range
+                .filter_map(|ix| {
+                    let msg = tab.ws.messages.get(ix)?;
+                    let (arrow, color, dir_label) = match msg.dir {
+                        WsDir::Sent => ("↑", sent_color, tr!("ws.dir_sent")),
+                        WsDir::Received => ("↓", recv_color, tr!("ws.dir_received")),
+                    };
+                    let row_entity = entity.clone();
+                    Some(
+                        h_flex()
+                            .id(("ws-row", ix))
+                            .h(px(ROW_HEIGHT))
+                            .px_2()
+                            .gap_3()
+                            .items_center()
+                            .whitespace_nowrap()
+                            .cursor_pointer()
+                            .when(selected == Some(ix), |h| h.bg(selection))
+                            .aria_label(dir_label)
+                            .on_click(move |_, _, cx| {
+                                row_entity.update(cx, |t, cx| t.ws_select(ix, cx));
+                            })
+                            .child(div().w(px(14.)).text_color(color).child(arrow))
+                            .child(
+                                div()
+                                    .w(px(64.))
+                                    .flex_none()
+                                    .text_color(muted)
+                                    .child(format_at(msg.at_ms)),
+                            )
+                            .child(
+                                div()
+                                    .w(px(64.))
+                                    .flex_none()
+                                    .text_color(muted)
+                                    .child(format_bytes(msg.data.len() as u64)),
+                            )
+                            .child(div().flex_1().min_w_0().truncate().child(preview(msg))),
+                    )
+                })
+                .collect()
+        })
+        .flex_1()
+        .min_h_0();
+
+        let detail_text = selected.and_then(|ix| self.ws.messages.get(ix)).map(detail);
+
+        v_flex()
+            .size_full()
+            .min_h_0()
+            .child(
+                h_flex()
+                    .px_3()
+                    .py_2()
+                    .gap_3()
+                    .items_center()
+                    .border_b_1()
+                    .border_color(theme.border)
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .text_sm()
+                            .text_color(status_color)
+                            .child(status),
+                    )
+                    .child(div().text_xs().text_color(muted).child(tr!(
+                        "ws.message_count",
+                        count = (count + self.ws.dropped).to_string()
+                    )))
+                    .child(
+                        Button::new("ws-clear")
+                            .ghost()
+                            .xsmall()
+                            .label(tr!("ws.clear"))
+                            .accessibility_label(tr!("ws.clear"))
+                            .disabled(count == 0)
+                            .on_click(cx.listener(|this, _, _, cx| this.ws_clear_messages(cx))),
+                    ),
+            )
+            .child(if count == 0 {
+                div()
+                    .flex_1()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .text_sm()
+                    .text_color(muted)
+                    .child(tr!("ws.timeline_empty"))
+                    .into_any_element()
+            } else {
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .flex()
+                    .flex_col()
+                    .font_family(theme.mono_font_family.clone())
+                    .text_xs()
+                    .child(list)
+                    .into_any_element()
+            })
+            .when_some(detail_text, |v, text| {
+                v.child(
+                    div()
+                        .id("ws-detail")
+                        .h(px(160.))
+                        .flex_none()
+                        .border_t_1()
+                        .border_color(theme.border)
+                        .p_2()
+                        .overflow_y_scroll()
+                        .font_family(theme.mono_font_family.clone())
+                        .text_xs()
+                        .child(text),
+                )
+            })
+            .into_any_element()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{DETAIL_MAX_BYTES, WsDir, WsKind, WsMessage, detail, format_at, preview};
+
+    #[test]
+    fn binary_detail_is_hex_and_truncated() {
+        let msg = WsMessage {
+            dir: WsDir::Received,
+            kind: WsKind::Binary,
+            data: (0u8..20).collect(),
+            at_ms: 1234,
+        };
+        let d = detail(&msg);
+        assert!(d.starts_with("00 01 02"));
+        assert_eq!(d.lines().count(), 2);
+        assert_eq!(format_at(1234), "1.234s");
+        let big = WsMessage {
+            kind: WsKind::Text,
+            data: vec![b'a'; DETAIL_MAX_BYTES + 10],
+            ..msg
+        };
+        assert!(detail(&big).ends_with('…'));
+    }
+
+    #[test]
+    fn preview_flattens_control_characters() {
+        let msg = WsMessage {
+            dir: WsDir::Sent,
+            kind: WsKind::Text,
+            data: b"a\nb\tc".to_vec(),
+            at_ms: 0,
+        };
+        assert_eq!(preview(&msg).as_ref(), "a b c");
+    }
+}

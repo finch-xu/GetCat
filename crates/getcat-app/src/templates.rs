@@ -94,6 +94,7 @@ impl RequestTemplate {
             },
             pre_ops: Vec::new(),
             post_ops: Vec::new(),
+            ws_messages: Vec::new(),
         }
     }
 

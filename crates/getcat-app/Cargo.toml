@@ -39,6 +39,8 @@ serde_json.workspace = true
 url.workspace = true
 # 客户端证书设置的测试：生成一张能被 rustls 读的 PEM 证书
 rcgen.workspace = true
+# WebSocket 测试：同步回显服务器
+tokio-tungstenite.workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]
 # X11 的窗口图标要交给 gpui 一张 image::RgbaImage；gpui 不重导出 image，自己声明同一个 0.25 系列

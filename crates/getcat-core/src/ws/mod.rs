@@ -76,6 +76,46 @@ pub struct WsSession {
     pub events: mpsc::Receiver<WsEvent>,
 }
 
+/// URL 是否 WebSocket 地址（按原文判断，不展开变量）。
+pub fn is_websocket_url(url: &str) -> bool {
+    let head: String = url.trim_start().chars().take(6).collect();
+    let lower = head.to_ascii_lowercase();
+    lower.starts_with("ws://") || lower.starts_with("wss://")
+}
+
+/// 从（已合成并展开变量的）草稿得到握手参数：URL、查询参数、请求头与鉴权头沿用 HTTP 的规则，
+/// 请求体忽略。需要往返请求的鉴权（Digest / SigV4 / OAuth 2.0）在握手里不生效。
+pub fn request_from_draft(
+    draft: &crate::model::RequestDraft,
+    verify_tls: bool,
+    timeout: Duration,
+) -> Result<WsRequest, crate::http::RequestError> {
+    let mut draft = draft.clone();
+    draft.method = crate::model::Method::Get;
+    draft.body = crate::model::BodyKind::None;
+    // HTTP 的 URL 构建只认 http(s)：借用对应的 scheme 走完参数 / 鉴权规则，再换回来
+    let trimmed = draft.url.trim_start();
+    let (secure, rest) = match trimmed.find("://") {
+        Some(i) if trimmed[..i].eq_ignore_ascii_case("wss") => (true, &trimmed[i + 3..]),
+        Some(i) if trimmed[..i].eq_ignore_ascii_case("ws") => (false, &trimmed[i + 3..]),
+        _ => return Err(crate::http::RequestError::InvalidUrl(draft.url.clone())),
+    };
+    draft.url = format!("{}://{rest}", if secure { "https" } else { "http" });
+    let prepared = crate::http::prepare(&draft)?;
+    let mut url = prepared.url;
+    url.set_scheme(if secure { "wss" } else { "ws" })
+        .map_err(|_| crate::http::RequestError::InvalidUrl(draft.url.clone()))?;
+    Ok(WsRequest {
+        url: url.to_string(),
+        headers: prepared.headers,
+        verify_tls,
+        timeout,
+    })
+}
+
+/// 发出 Close 后等对端回应的宽限期；对端不回就直接断开 TCP
+const CLOSE_GRACE: Duration = Duration::from_secs(3);
+
 /// 发出 / 收到的事件通道容量：UI 每帧取空，满了说明 UI 卡住，此时让收包背压而不是无限占内存
 const CHANNEL_CAP: usize = 256;
 
@@ -160,9 +200,16 @@ async fn pump<S>(
     use futures::{SinkExt, StreamExt};
 
     let at = || started.elapsed().as_millis() as u64;
-    let mut closing = false;
+    let mut close_deadline: Option<tokio::time::Instant> = None;
     loop {
+        let closing = close_deadline.is_some();
         tokio::select! {
+            // UI 丢弃了接收端（关 Tab / 改 URL）：没人看了，收尾退出
+            _ = events.closed() => break,
+            _ = tokio::time::sleep_until(close_deadline.unwrap_or_else(tokio::time::Instant::now)), if closing => {
+                let _ = events.send(WsEvent::Closed { code: None, reason: String::new() }).await;
+                return;
+            }
             out = outgoing.recv(), if !closing => {
                 let (msg, echo) = match out {
                     Some(WsOutgoing::Text(t)) => {
@@ -174,7 +221,7 @@ async fn pump<S>(
                     }
                     // 主动关闭或发送端被丢弃（关 Tab / 改 URL）：发 Close 后继续读，等对端回 Close
                     Some(WsOutgoing::Close) | None => {
-                        closing = true;
+                        close_deadline = Some(tokio::time::Instant::now() + CLOSE_GRACE);
                         let frame = tokio_tungstenite::tungstenite::protocol::CloseFrame {
                             code: tokio_tungstenite::tungstenite::protocol::frame::coding::CloseCode::Normal,
                             reason: "".into(),
@@ -213,7 +260,7 @@ async fn pump<S>(
                             None => (None, String::new()),
                         };
                         // tungstenite 已自动回 Close；把剩余的关闭握手走完再报告
-                        let _ = stream.close(None).await;
+                        let _ = tokio::time::timeout(CLOSE_GRACE, stream.close(None)).await;
                         let _ = events.send(WsEvent::Closed { code, reason }).await;
                         return;
                     }
@@ -234,8 +281,8 @@ async fn pump<S>(
             }
         }
     }
-    // 事件接收端已丢弃：尽力关闭后退出
-    let _ = stream.close(None).await;
+    // 事件接收端已丢弃：尽力发 Close 后退出（drop 即断开 TCP）
+    let _ = tokio::time::timeout(CLOSE_GRACE, stream.close(None)).await;
 }
 
 /// 与 reqwest 同一套 rustls（aws-lc-rs）；校验开启时用平台根证书（与 reqwest 行为一致）

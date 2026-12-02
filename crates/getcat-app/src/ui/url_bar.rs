@@ -135,7 +135,9 @@ impl RequestTab {
         // 发送中按钮原位换成「转圈 + 取消 · 实时耗时」：一眼看出还在等、等了多久，点一下就停。
         // 不用 Button 自带的 loading：那会让按钮变成不可点的惰性状态，取消就没了入口。
         // 耗时靠 RequestTab 的计时任务每 tick 重绘；系统要求减弱动态效果时转圈换成静态图标。
-        let action_button = if let ResponseState::InFlight { started, .. } = &self.response {
+        let action_button = if self.is_websocket(cx) {
+            self.render_ws_action(cx)
+        } else if let ResponseState::InFlight { started, .. } = &self.response {
             let label = format!(
                 "{} · {}",
                 tr!("url_bar.cancel"),
@@ -158,6 +160,7 @@ impl RequestTab {
                         .child(div().text_sm().child(label)),
                 )
                 .on_click(cx.listener(|this, _, _, cx| this.cancel(cx)))
+                .into_any_element()
         } else {
             Button::new("send")
                 .primary()
@@ -167,6 +170,7 @@ impl RequestTab {
                 // 快捷键直接写在按钮上：它是这一行最常用的动作，不该藏进 tooltip
                 .child(div().text_xs().opacity(0.75).child(send_shortcut_label()))
                 .on_click(cx.listener(|this, _, window, cx| this.send(window, cx)))
+                .into_any_element()
         };
 
         v_flex()

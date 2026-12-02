@@ -15,7 +15,7 @@ use getcat_core::graphql;
 use getcat_core::http::{self, BodyStore, HttpResponse, RequestError, guess_content_type};
 use getcat_core::model::{
     BodyKind, HistoryEntry, HistoryResponse, HttpVersionPref, Method, PostOp, PreOp, RawFormat,
-    RequestDraft, SplitDirection, TabDraft, TabId, Ulid, now_ms,
+    RequestDraft, SplitDirection, TabDraft, TabId, Ulid, WsTemplate, now_ms,
 };
 use getcat_core::ops::{self, OpOutcome};
 use getcat_core::url::extract_path_params;
@@ -46,6 +46,7 @@ use crate::state::response_filter::ResponseFilter;
 use crate::state::settings;
 use crate::state::store::store;
 use crate::state::variables;
+use crate::state::websocket::WsConn;
 use crate::ui::auth_editor::{AuthEditor, AuthEditorEvent};
 use crate::ui::kv_table::{KvPlaceholder, KvTable, KvTableEvent};
 use crate::ui::ops_table::{OpsMode, OpsTable, OpsTableEvent};
@@ -258,6 +259,8 @@ pub enum Notice {
     EmptyBodySearch,
     SavedTo(PathBuf),
     SaveFailed(String),
+    /// WebSocket 发送通道已满（对端收得太慢）
+    WsBusy,
 }
 
 impl Notice {
@@ -270,6 +273,7 @@ impl Notice {
             Notice::EmptyBodySearch => tr!("notice.empty_body_search"),
             Notice::SavedTo(path) => tr!("notice.saved_to", path = path.display()),
             Notice::SaveFailed(error) => tr!("notice.save_failed", error = error),
+            Notice::WsBusy => tr!("ws.busy"),
         }
     }
 }
@@ -372,6 +376,12 @@ pub struct RequestTab {
     pub gql_schema: SchemaStatus,
     gql_slot: SchemaSlot,
     gql_task: Option<Task<()>>,
+    /// WebSocket 会话（URL 为 ws:// / wss:// 时使用；会话内，不落盘）
+    pub ws: WsConn,
+    /// WebSocket 消息编辑器
+    pub ws_composer: Entity<EditorState>,
+    /// WebSocket 消息模板（随请求落盘）
+    pub ws_templates: Vec<WsTemplate>,
     body_editors: Vec<(RawFormat, Entity<EditorState>)>,
     response_editors: Vec<(&'static str, Entity<EditorState>)>,
     /// 已套用到编辑器上的换行开关 `(请求体, 响应体)`。偏好是全局的，但 `set_soft_wrap`
@@ -473,6 +483,12 @@ impl RequestTab {
                 .line_number(true)
                 .soft_wrap(wrap.0)
         });
+        let ws_composer = cx.new(|cx| {
+            EditorState::new(window, cx)
+                .language("json")
+                .line_number(true)
+                .soft_wrap(wrap.0)
+        });
         let response_editors = RESPONSE_LANGUAGES
             .iter()
             .map(|lang| {
@@ -527,6 +543,7 @@ impl RequestTab {
         for (_, editor) in &body_editors {
             subs.push(cx.subscribe_in(editor, window, Self::on_body_editor_event));
         }
+        // 消息编辑器不是请求的一部分（模板才是），改动不置脏
         for editor in [&gql_query, &gql_variables] {
             subs.push(
                 cx.subscribe_in(editor, window, |this, _, ev: &InputEvent, _, cx| {
@@ -583,6 +600,9 @@ impl RequestTab {
             gql_schema: SchemaStatus::Idle,
             gql_slot,
             gql_task: None,
+            ws: WsConn::default(),
+            ws_composer,
+            ws_templates: Vec::new(),
             body_editors,
             response_editors,
             applied_wrap: wrap,
@@ -619,8 +639,12 @@ impl RequestTab {
                 // 上一次发送的校验错误与未定义变量提示都描述旧 URL，一起清掉
                 self.prepare_error = None;
                 self.unresolved_vars.clear();
+                // 已有的 WebSocket 连接属于旧地址
+                self.ws_on_url_changed();
                 self.mark_dirty(cx);
             }
+            // URL 栏回车只负责连接；消息由消息编辑器的 ⌘⏎ / 发送按钮发出
+            InputEvent::PressEnter { .. } if self.is_websocket(cx) => self.ws_connect(cx),
             InputEvent::PressEnter { .. } => self.send(window, cx),
             _ => {}
         }
@@ -782,6 +806,7 @@ impl RequestTab {
             body,
             pre_ops: self.pre_ops.read(cx).pre_ops(cx),
             post_ops: self.post_ops.read(cx).post_ops(cx),
+            ws_messages: self.ws_templates.clone(),
         }
     }
 
@@ -995,6 +1020,7 @@ impl RequestTab {
             .update(cx, |t, cx| t.set_pre_ops(&draft.pre_ops, window, cx));
         self.post_ops
             .update(cx, |t, cx| t.set_post_ops(&draft.post_ops, window, cx));
+        self.ws_templates = draft.ws_messages.clone();
         self.prepare_error = None;
         self.unresolved_vars.clear();
         self.refresh_body_hint(cx);
@@ -1087,6 +1113,15 @@ impl RequestTab {
     pub fn send(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         // 在途请求期间按钮显示"取消"，此时 ⌘⏎ / Enter 不应重复发送。
         if self.response.is_in_flight() {
+            return;
+        }
+        // WebSocket 地址：未连接则连接；已连接时 ⌘⏎ 发送编辑器里的消息
+        if self.is_websocket(cx) {
+            if self.ws.can_send() {
+                self.ws_send(cx);
+            } else {
+                self.ws_connect(cx);
+            }
             return;
         }
         // 保留一份发送前的原文草稿（未展开 `{{var}}`，不落盘明文 secret）用于历史记录
@@ -1692,10 +1727,13 @@ impl Render for RequestTab {
                             ),
                         )
                         .child(
-                            half().child(
-                                second_gap(div().size_full())
-                                    .child(card(cx).child(self.render_response_pane(window, cx))),
-                            ),
+                            half().child(second_gap(div().size_full()).child(card(cx).child(
+                                if self.is_websocket(cx) {
+                                    self.render_ws_timeline(cx)
+                                } else {
+                                    self.render_response_pane(window, cx).into_any_element()
+                                },
+                            ))),
                         ),
                 ),
             )

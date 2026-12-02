@@ -1,0 +1,361 @@
+//! Tab 的 WebSocket 会话：连接状态、消息时间线（会话内，不落盘）与消息模板（随请求落盘）。
+
+use std::time::Duration;
+
+use getcat_core::model::WsTemplate;
+use getcat_core::vars;
+use getcat_core::ws::{self, WsError, WsEvent, WsMessage, WsOutgoing};
+use gpui_kit::{App, Context, SharedString, Task, Window};
+use gpui_tokio::Tokio;
+use tokio::sync::mpsc;
+
+use crate::i18n::tr;
+use crate::state::request_tab::RequestTab;
+use crate::state::{collections, settings, variables};
+
+/// 时间线最多保留的消息数；超出后成批丢掉最早的（避免每条消息都整体搬移）
+pub const MAX_MESSAGES: usize = 2000;
+/// 「总超时 = 0（不限）」时握手仍需一个上限，免得连不上的地址一直挂在「连接中」
+const DEFAULT_HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(30);
+
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub enum WsPhase {
+    #[default]
+    Idle,
+    Connecting,
+    Open {
+        status: u16,
+    },
+    /// 已发 Close，等对端回应
+    Closing,
+    Closed {
+        code: Option<u16>,
+        reason: String,
+    },
+    Failed(SharedString),
+}
+
+#[derive(Default)]
+pub struct WsConn {
+    pub phase: WsPhase,
+    pub messages: Vec<WsMessage>,
+    /// 因超出上限被丢掉的早期消息条数
+    pub dropped: usize,
+    pub selected: Option<usize>,
+    pub handshake_headers: Vec<(String, String)>,
+    outgoing: Option<mpsc::Sender<WsOutgoing>>,
+    /// 接收事件的前台任务；drop 即丢弃事件接收端，后台连接随之收尾
+    task: Option<Task<()>>,
+    generation: u64,
+}
+
+impl WsConn {
+    /// 连接中 / 已连接 / 关闭中：URL 栏按钮显示「断开」
+    pub fn is_active(&self) -> bool {
+        matches!(
+            self.phase,
+            WsPhase::Connecting | WsPhase::Open { .. } | WsPhase::Closing
+        )
+    }
+
+    pub fn can_send(&self) -> bool {
+        self.outgoing.is_some() && matches!(self.phase, WsPhase::Open { .. })
+    }
+
+    fn push(&mut self, msg: WsMessage) {
+        self.messages.push(msg);
+        if self.messages.len() > MAX_MESSAGES {
+            let cut = MAX_MESSAGES / 10;
+            self.messages.drain(..cut);
+            self.dropped += cut;
+            self.selected = self.selected.and_then(|ix| ix.checked_sub(cut));
+        }
+    }
+
+    /// 立即放弃当前连接（改 URL 时）：丢掉发送端与接收任务，后台连接自行发 Close 收尾。
+    fn teardown(&mut self) {
+        self.generation += 1;
+        self.outgoing = None;
+        self.task = None;
+        self.phase = WsPhase::Idle;
+    }
+}
+
+pub fn ws_error_text(e: &WsError) -> SharedString {
+    match e {
+        WsError::InvalidUrl(u) => tr!("ws.error_invalid_url", url = u),
+        WsError::InvalidHeader(h) => tr!("ws.error_invalid_header", name = h),
+        WsError::Timeout => tr!("ws.error_timeout"),
+        WsError::Http { status } => tr!("ws.error_http", status = status),
+        WsError::Connect(m) => m.clone().into(),
+    }
+}
+
+/// 模板名：消息第一行非空文字，过长截断
+fn template_name(text: &str, ix: usize) -> String {
+    let line = text.lines().map(str::trim).find(|l| !l.is_empty());
+    match line {
+        Some(l) if l.chars().count() > 32 => {
+            let head: String = l.chars().take(32).collect();
+            format!("{head}…")
+        }
+        Some(l) => l.to_string(),
+        None => tr!("ws.template_default_name", n = ix + 1).to_string(),
+    }
+}
+
+impl RequestTab {
+    /// URL 原文是否 ws:// / wss://（不展开变量）
+    pub fn is_websocket(&self, cx: &App) -> bool {
+        ws::is_websocket_url(&self.url.read(cx).value())
+    }
+
+    /// URL 栏按钮：未连接则连接，否则断开
+    pub fn ws_toggle(&mut self, cx: &mut Context<Self>) {
+        if self.ws.is_active() {
+            self.ws_disconnect(cx);
+        } else {
+            self.ws_connect(cx);
+        }
+    }
+
+    /// 用合成后的请求（文件夹继承、变量、鉴权头）握手。前置 / 后置操作不执行，也不写历史。
+    pub fn ws_connect(&mut self, cx: &mut Context<Self>) {
+        if self.ws.is_active() {
+            return;
+        }
+        let raw = self.draft(cx);
+        let chain = collections::chain(cx, self.saved_folder);
+        let (mut effective, _) = collections::effective_draft(cx, self.saved_folder, raw);
+        effective.pre_ops.clear();
+        effective.post_ops.clear();
+        let prepared = variables::prepare_send(cx, &chain, effective);
+        self.unresolved_vars = prepared.resolved.unresolved;
+        let request = settings::settings(cx).request;
+        let timeout = match request.timeout_secs {
+            0 => DEFAULT_HANDSHAKE_TIMEOUT,
+            s => Duration::from_secs(s),
+        };
+        let req =
+            match ws::request_from_draft(&prepared.resolved.draft, request.verify_tls, timeout) {
+                Ok(req) => req,
+                Err(e) => {
+                    self.ws.phase = WsPhase::Failed(crate::ui::text::error_detail(&e));
+                    cx.notify();
+                    return;
+                }
+            };
+        self.ws.generation += 1;
+        let generation = self.ws.generation;
+        self.ws.messages.clear();
+        self.ws.dropped = 0;
+        self.ws.selected = None;
+        self.ws.handshake_headers.clear();
+        self.ws.phase = WsPhase::Connecting;
+        let connect = Tokio::spawn(cx, ws::connect(req));
+        self.ws.task = Some(cx.spawn(async move |this, cx| {
+            let session = match connect.await {
+                Ok(Ok(session)) => session,
+                Ok(Err(e)) => {
+                    let text = ws_error_text(&e);
+                    let _ = this.update(cx, |t, cx| t.ws_fail(generation, text, cx));
+                    return;
+                }
+                Err(e) => {
+                    let text: SharedString = e.to_string().into();
+                    let _ = this.update(cx, |t, cx| t.ws_fail(generation, text, cx));
+                    return;
+                }
+            };
+            let ws::WsSession {
+                outgoing,
+                mut events,
+            } = session;
+            let attached = this
+                .update(cx, |t, _| {
+                    if t.ws.generation != generation {
+                        return false;
+                    }
+                    t.ws.outgoing = Some(outgoing);
+                    true
+                })
+                .unwrap_or(false);
+            if !attached {
+                return;
+            }
+            while let Some(ev) = events.recv().await {
+                let keep = this
+                    .update(cx, |t, cx| t.ws_apply(generation, ev, cx))
+                    .unwrap_or(false);
+                if !keep {
+                    return;
+                }
+            }
+            // 后台任务结束却没报告关闭（理论上不会）：按无关闭码的关闭处理
+            let _ = this.update(cx, |t, cx| {
+                if t.ws.generation == generation && t.ws.is_active() {
+                    t.ws.outgoing = None;
+                    t.ws.phase = WsPhase::Closed {
+                        code: None,
+                        reason: String::new(),
+                    };
+                    cx.notify();
+                }
+            });
+        }));
+        cx.notify();
+    }
+
+    fn ws_fail(&mut self, generation: u64, text: SharedString, cx: &mut Context<Self>) {
+        if self.ws.generation != generation {
+            return;
+        }
+        self.ws.outgoing = None;
+        self.ws.phase = WsPhase::Failed(text);
+        cx.notify();
+    }
+
+    fn ws_apply(&mut self, generation: u64, ev: WsEvent, cx: &mut Context<Self>) -> bool {
+        if self.ws.generation != generation {
+            return false;
+        }
+        match ev {
+            WsEvent::Opened { status, headers } => {
+                self.ws.phase = WsPhase::Open { status };
+                self.ws.handshake_headers = headers;
+            }
+            WsEvent::Message(msg) => self.ws.push(msg),
+            WsEvent::Closed { code, reason } => {
+                self.ws.outgoing = None;
+                self.ws.phase = WsPhase::Closed { code, reason };
+            }
+            WsEvent::Error(e) => {
+                self.ws.outgoing = None;
+                self.ws.phase = WsPhase::Failed(e.into());
+            }
+        }
+        cx.notify();
+        true
+    }
+
+    /// 主动断开：丢掉发送端即让后台发 Close（1000）并等对端回应；握手中直接放弃。
+    pub fn ws_disconnect(&mut self, cx: &mut Context<Self>) {
+        match self.ws.phase {
+            WsPhase::Open { .. } => {
+                self.ws.outgoing = None;
+                self.ws.phase = WsPhase::Closing;
+            }
+            // 握手未完成或对端迟迟不回 Close：直接放弃
+            WsPhase::Connecting | WsPhase::Closing => self.ws.teardown(),
+            _ => return,
+        }
+        cx.notify();
+    }
+
+    /// URL 改动时调用：连接属于旧地址，立即放弃
+    pub(crate) fn ws_on_url_changed(&mut self) {
+        if self.ws.is_active() {
+            self.ws.teardown();
+        }
+    }
+
+    /// 发送编辑器里的消息（`{{var}}` 按当前环境与文件夹展开）；编辑器内容保留，方便重复发送
+    pub fn ws_send(&mut self, cx: &mut Context<Self>) {
+        let Some(tx) = self.ws.outgoing.clone() else {
+            return;
+        };
+        let mut text = self.ws_composer.read(cx).text().to_string();
+        if text.is_empty() {
+            return;
+        }
+        let chain = collections::chain(cx, self.saved_folder);
+        let ctx = variables::variables(cx).context(&chain);
+        vars::Resolver::new(&ctx).resolve_in(&mut text);
+        if tx.try_send(WsOutgoing::Text(text)).is_err() {
+            // 通道满说明对端收得太慢（或连接正在关闭）：提示而不是阻塞 UI
+            self.notice = Some(crate::state::request_tab::Notice::WsBusy);
+        }
+        cx.notify();
+    }
+
+    pub fn ws_select(&mut self, ix: usize, cx: &mut Context<Self>) {
+        self.ws.selected = (ix < self.ws.messages.len()).then_some(ix);
+        cx.notify();
+    }
+
+    pub fn ws_clear_messages(&mut self, cx: &mut Context<Self>) {
+        self.ws.messages.clear();
+        self.ws.dropped = 0;
+        self.ws.selected = None;
+        cx.notify();
+    }
+
+    /// 把编辑器当前内容存为模板（随请求保存）
+    pub fn ws_save_template(&mut self, cx: &mut Context<Self>) {
+        let text = self.ws_composer.read(cx).text().to_string();
+        if text.trim().is_empty() {
+            return;
+        }
+        let name = template_name(&text, self.ws_templates.len());
+        self.ws_templates.push(WsTemplate { name, text });
+        self.mark_dirty(cx);
+        cx.notify();
+    }
+
+    pub fn ws_apply_template(&mut self, ix: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(t) = self.ws_templates.get(ix) else {
+            return;
+        };
+        let text = t.text.clone();
+        self.ws_composer
+            .update(cx, |e, cx| e.set_value(text, window, cx));
+    }
+
+    pub fn ws_delete_template(&mut self, ix: usize, cx: &mut Context<Self>) {
+        if ix < self.ws_templates.len() {
+            self.ws_templates.remove(ix);
+            self.mark_dirty(cx);
+            cx.notify();
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use getcat_core::ws::{WsDir, WsKind};
+
+    fn msg(n: u8) -> WsMessage {
+        WsMessage {
+            dir: WsDir::Received,
+            kind: WsKind::Text,
+            data: vec![n],
+            at_ms: 0,
+        }
+    }
+
+    #[test]
+    fn timeline_trims_in_batches_and_keeps_selection() {
+        let mut conn = WsConn::default();
+        for i in 0..MAX_MESSAGES {
+            conn.push(msg((i % 250) as u8));
+        }
+        conn.selected = Some(MAX_MESSAGES - 1);
+        conn.push(msg(1));
+        assert_eq!(conn.messages.len(), MAX_MESSAGES + 1 - MAX_MESSAGES / 10);
+        assert_eq!(conn.dropped, MAX_MESSAGES / 10);
+        assert_eq!(conn.selected, Some(MAX_MESSAGES - 1 - MAX_MESSAGES / 10));
+        conn.selected = Some(0);
+        for _ in 0..MAX_MESSAGES {
+            conn.push(msg(2));
+        }
+        assert_eq!(conn.selected, None);
+    }
+
+    #[test]
+    fn template_names_use_first_line() {
+        assert_eq!(template_name("\n  {\"op\":1}\nmore", 0), "{\"op\":1}");
+        let long = "x".repeat(40);
+        assert_eq!(template_name(&long, 0), format!("{}…", "x".repeat(32)));
+    }
+}

@@ -253,6 +253,7 @@ impl Collected {
                 body,
                 pre_ops: Vec::new(),
                 post_ops: Vec::new(),
+                ws_messages: Vec::new(),
             },
             warnings: self.warnings,
         })

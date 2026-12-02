@@ -2485,6 +2485,7 @@ dependencies = [
  "sys-locale",
  "tempfile",
  "tokio",
+ "tokio-tungstenite",
  "tracing",
  "tracing-subscriber",
  "url",

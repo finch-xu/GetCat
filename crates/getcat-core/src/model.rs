@@ -650,6 +650,18 @@ pub struct RequestDraft {
     /// 后置操作（响应完成后执行）。
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub post_ops: Vec<PostOp>,
+    /// WebSocket 消息模板（URL 为 ws:// / wss:// 时使用）；空时不写进 JSON。
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub ws_messages: Vec<WsTemplate>,
+}
+
+/// 已保存的 WebSocket 消息模板：名字 + 原文（发送时展开 `{{var}}`）。
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct WsTemplate {
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub text: String,
 }
 
 /// 历史记录保留条数的默认值（设置里可改，见 [`HistorySettings`]）。
@@ -1357,10 +1369,20 @@ mod tests {
             },
             pre_ops: Vec::new(),
             post_ops: Vec::new(),
+            ws_messages: vec![WsTemplate {
+                name: "ping".into(),
+                text: r#"{"op":"ping"}"#.into(),
+            }],
         };
         let json = serde_json::to_string(&d).unwrap();
         let back: RequestDraft = serde_json::from_str(&json).unwrap();
         assert_eq!(back, d);
+        // 没有模板时不写进 JSON，旧草稿读出来为空
+        assert!(
+            !serde_json::to_string(&RequestDraft::default())
+                .unwrap()
+                .contains("ws_messages")
+        );
 
         // 旧版草稿没有 auth 字段时按「继承」读（无文件夹时等同无鉴权），且继承不序列化进 JSON
         let legacy: RequestDraft =
