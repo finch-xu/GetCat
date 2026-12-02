@@ -147,6 +147,19 @@ pub fn write_atomic_user(path: &Path, bytes: &[u8]) -> io::Result<()> {
     write_atomic_with(path, bytes, FilePerms::User)
 }
 
+/// 用写好的临时文件替换 `dest`。
+///
+/// 不用 `NamedTempFile::persist`：它在 Windows 上走 `MoveFileExW`，只要别处还开着 `dest`
+/// （例如迁移快照，即便带 `FILE_SHARE_DELETE`）就报拒绝访问。`std::fs::rename` 在 Windows
+/// 上用 POSIX 语义替换，旧句柄继续读旧内容，与 Unix 行为一致。
+fn replace_with_temp(tmp: NamedTempFile, dest: &Path) -> io::Result<()> {
+    // 先 keep：关闭句柄、清掉临时属性、取消 drop 时删除；rename 失败再手动清理
+    let path = tmp.into_temp_path().keep().map_err(|e| e.error)?;
+    fs::rename(&path, dest).inspect_err(|_| {
+        let _ = fs::remove_file(&path);
+    })
+}
+
 fn write_atomic_with(path: &Path, bytes: &[u8], perms: FilePerms) -> io::Result<()> {
     let dir = path
         .parent()
@@ -155,8 +168,7 @@ fn write_atomic_with(path: &Path, bytes: &[u8], perms: FilePerms) -> io::Result<
     let mut tmp = temp_file_in(dir, perms)?;
     tmp.write_all(bytes)?;
     tmp.as_file().sync_all()?;
-    tmp.persist(path).map_err(|e| e.error)?;
-    Ok(())
+    replace_with_temp(tmp, path)
 }
 
 /// 原子拷贝：把 `src` 整个复制到 `dest` 同目录的临时文件，fsync 后 rename 覆盖。
@@ -184,8 +196,7 @@ fn copy_atomic_with(src: &Path, dest: &Path, perms: FilePerms) -> io::Result<()>
     let mut tmp = temp_file_in(dir, perms)?;
     io::copy(&mut reader, &mut tmp)?;
     tmp.as_file().sync_all()?;
-    tmp.persist(dest).map_err(|e| e.error)?;
-    Ok(())
+    replace_with_temp(tmp, dest)
 }
 
 pub fn remove_if_exists(path: &Path) -> io::Result<()> {
