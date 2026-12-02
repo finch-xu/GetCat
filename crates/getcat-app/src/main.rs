@@ -167,6 +167,12 @@ fn main() {
                 });
                 state::collections::install(cx, loaded.collections.take(), persist_tree);
                 state::collections::migrate_loaded(cx, &mut loaded);
+                // Cookie 罐在 bridge::init 时已挂到 client 上，这里灌入落盘内容；
+                // 放在变量之后：作用域跟随的是当前环境
+                let persist_cookies = state::store::store(cx).is_none_or(|store| {
+                    state::variables::should_persist(&store.layout().cookies_path(), &loaded.errors)
+                });
+                state::cookies::load(cx, loaded.cookies.take(), persist_cookies);
                 // 更新器在开窗前安装：Workspace 构造时要订阅它
                 update::install(cx);
                 #[cfg(target_os = "linux")]

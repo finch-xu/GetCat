@@ -312,6 +312,19 @@ fn request_page() -> SettingPage {
                 .description(tr!("settings.verify_tls_desc")),
             ),
         )
+        .group(
+            SettingGroup::new().title(tr!("settings.cookies")).item(
+                SettingItem::new(
+                    tr!("settings.cookies_enabled"),
+                    SettingField::switch(
+                        |cx| settings::settings(cx).request.cookies_enabled,
+                        |value, cx| settings::update(cx, |s| s.request.cookies_enabled = value),
+                    )
+                    .default_value(true),
+                )
+                .description(tr!("settings.cookies_enabled_desc")),
+            ),
+        )
         .group(proxy_group())
 }
 

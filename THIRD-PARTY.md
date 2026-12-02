@@ -10,13 +10,13 @@ Linux、Windows 三个平台的依赖并集，已排除仅测试期使用的 dev
 > 依赖变化后请重新生成本文件：`python3 scripts/gen-third-party.py`
 
 
-共 **915** 个第三方依赖，分属 **33** 种许可证声明。
+共 **917** 个第三方依赖，分属 **33** 种许可证声明。
 
 ## 依赖清单
 
 ### Apache-2.0 OR MIT
 
-_537 个依赖_
+_539 个依赖_
 
 | 依赖 | 版本 | 来源 | 备注 |
 | --- | --- | --- | --- |
@@ -316,6 +316,8 @@ _537 个依赖_
 | `profiling-procmacros` | 1.0.18 | [github.com/aclysma/profiling](https://github.com/aclysma/profiling) |  |
 | `proptest` | 1.12.0 | [github.com/proptest-rs/proptest](https://github.com/proptest-rs/proptest) |  |
 | `proptest-macro` | 0.6.0 | [github.com/proptest-rs/proptest](https://github.com/proptest-rs/proptest) |  |
+| `psl-types` | 2.0.11 | [github.com/addr-rs/psl-types](https://github.com/addr-rs/psl-types) |  |
+| `publicsuffix` | 2.3.0 | [github.com/rushmorem/publicsuffix](https://github.com/rushmorem/publicsuffix) |  |
 | `qoi` | 0.4.1 | [github.com/aldanor/qoi-rust](https://github.com/aldanor/qoi-rust) |  |
 | `quick-error` | 1.2.3 | [http://github.com/tailhook/quick-error](http://github.com/tailhook/quick-error) |  |
 | `quick-error` | 2.0.1 | [http://github.com/tailhook/quick-error](http://github.com/tailhook/quick-error) |  |

@@ -13,12 +13,13 @@ use std::{
 
 pub use codec::{FORMAT_VERSION, StoreError};
 pub use disk::{
-    COLLECTIONS_FILE, DRAFTS_DIR, HISTORY_FILE, Layout, LoadError, Loaded, REQUESTS_DIR,
-    SETTINGS_FILE, VARIABLES_FILE, WORKSPACE_FILE, copy_atomic, copy_atomic_user, load_all,
-    write_atomic, write_atomic_user,
+    COLLECTIONS_FILE, COOKIES_FILE, DRAFTS_DIR, HISTORY_FILE, Layout, LoadError, Loaded,
+    REQUESTS_DIR, SETTINGS_FILE, VARIABLES_FILE, WORKSPACE_FILE, copy_atomic, copy_atomic_user,
+    load_all, write_atomic, write_atomic_user,
 };
 pub use writer::{COALESCE_WINDOW, FLUSH_TIMEOUT, StoreWriter};
 
+use crate::cookies::CookieFile;
 use crate::folders::Collections;
 use crate::model::{
     AppSettings, HistoryEntry, HistoryLog, SavedRequest, TabDraft, TabId, Ulid, VariableSets,
@@ -94,6 +95,11 @@ impl Store {
     pub fn write_collections(&self, collections: Collections) {
         let path = self.layout.collections_path();
         self.writer.write(path, move || codec::encode(&collections));
+    }
+
+    pub fn write_cookies(&self, cookies: CookieFile) {
+        let path = self.layout.cookies_path();
+        self.writer.write(path, move || codec::encode(&cookies));
     }
 
     pub fn write_history(&self, entries: Vec<HistoryEntry>) {
@@ -251,6 +257,34 @@ mod tests {
         store.write_collections(collections.clone());
         assert!(store.flush());
         assert_eq!(store.load_all().collections, Some(collections));
+    }
+
+    #[test]
+    fn write_cookies_round_trips_and_is_a_root_file() {
+        let (_dir, store) = open(Duration::ZERO);
+        let jar = crate::cookies::SharedJar::default();
+        jar.upsert(
+            "env",
+            crate::cookies::CookieRecord {
+                name: "sid".into(),
+                value: "1".into(),
+                domain: "example.com".into(),
+                path: "/".into(),
+                host_only: true,
+                secure: false,
+                http_only: true,
+                expires_ms: None,
+            },
+            None,
+        )
+        .unwrap();
+        store.write_cookies(jar.snapshot());
+        assert!(store.flush());
+        assert_eq!(store.load_all().cookies, Some(jar.snapshot()));
+        assert_eq!(
+            store.layout().cookies_path().file_name().unwrap(),
+            COOKIES_FILE
+        );
     }
 
     #[test]

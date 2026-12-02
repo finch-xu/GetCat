@@ -56,6 +56,8 @@ pub const ICON_LOCK: &str = "icons/lock.svg";
 pub const ICON_BRACES: &str = "icons/braces.svg";
 /// 侧栏「历史记录」图标。
 pub const ICON_HISTORY: &str = "icons/history.svg";
+/// 右侧工具栏「Cookies」抽屉的图标。
+pub const ICON_COOKIE: &str = "icons/cookie.svg";
 
 /// 应用自带的资源表。上游 `gpui-component-assets` 没有的图标补在这里——
 /// 都取自 Lucide（ISC），与上游图标集同源，风格与 24px 网格自然一致。
@@ -92,6 +94,7 @@ const ASSETS: &[(&str, &[u8])] = &[
     (ICON_LOCK, include_bytes!("../assets/icons/lock.svg")),
     (ICON_BRACES, include_bytes!("../assets/icons/braces.svg")),
     (ICON_HISTORY, include_bytes!("../assets/icons/history.svg")),
+    (ICON_COOKIE, include_bytes!("../assets/icons/cookie.svg")),
 ];
 
 pub struct AppAssets;
@@ -160,6 +163,7 @@ mod tests {
             ICON_LOCK,
             ICON_BRACES,
             ICON_HISTORY,
+            ICON_COOKIE,
         ] {
             let bytes = AppAssets
                 .load(path)

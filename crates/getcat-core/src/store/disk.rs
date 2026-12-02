@@ -10,6 +10,7 @@ use serde::de::DeserializeOwned;
 use tempfile::NamedTempFile;
 use tracing::warn;
 
+use crate::cookies::CookieFile;
 use crate::folders::Collections;
 use crate::model::{
     AppSettings, HistoryEntry, HistoryLog, SavedRequest, TabDraft, TabId, Ulid, VariableSets,
@@ -22,6 +23,7 @@ pub const SETTINGS_FILE: &str = "settings.json";
 pub const VARIABLES_FILE: &str = "variables.json";
 pub const HISTORY_FILE: &str = "history.json";
 pub const COLLECTIONS_FILE: &str = "collections.json";
+pub const COOKIES_FILE: &str = "cookies.json";
 pub const REQUESTS_DIR: &str = "requests";
 pub const DRAFTS_DIR: &str = "drafts";
 
@@ -58,6 +60,10 @@ impl Layout {
 
     pub fn collections_path(&self) -> PathBuf {
         self.root.join(COLLECTIONS_FILE)
+    }
+
+    pub fn cookies_path(&self) -> PathBuf {
+        self.root.join(COOKIES_FILE)
     }
 
     pub fn requests_dir(&self) -> PathBuf {
@@ -222,6 +228,8 @@ pub struct Loaded {
     pub variables: Option<VariableSets>,
     /// 文件夹树；已 [`Collections::repair`]。文件不存在或损坏时为 None。
     pub collections: Option<Collections>,
+    /// Cookie 罐；文件不存在或损坏时为 None（损坏文件照常隔离）。
+    pub cookies: Option<CookieFile>,
     pub history: Vec<HistoryEntry>,
     pub drafts: Vec<TabDraft>,
     pub requests: Vec<SavedRequest>,
@@ -239,6 +247,7 @@ pub fn load_all(layout: &Layout) -> Loaded {
             c.repair();
             c
         });
+    let cookies = load_file(&layout.cookies_path(), &mut errors);
     let history = load_file::<HistoryLog>(&layout.history_path(), &mut errors)
         .map(|log| log.entries)
         .unwrap_or_default();
@@ -251,6 +260,7 @@ pub fn load_all(layout: &Layout) -> Loaded {
         settings,
         variables,
         collections,
+        cookies,
         history,
         drafts,
         requests,

@@ -1,4 +1,5 @@
 pub mod collections;
+pub mod cookies;
 pub mod data_directory;
 pub mod desktop_entry;
 pub mod folder_tree;

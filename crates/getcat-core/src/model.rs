@@ -821,6 +821,9 @@ pub struct RequestSettings {
     /// 代理：默认跟随系统（环境变量 / 系统设置）。
     #[serde(default)]
     pub proxy: ProxySettings,
+    /// 自动保存响应的 Set-Cookie 并在后续请求中带上（按环境隔离）。
+    #[serde(default = "default_true")]
+    pub cookies_enabled: bool,
 }
 
 /// 代理模式。
@@ -918,6 +921,7 @@ impl Default for RequestSettings {
             verify_tls: true,
             disabled_default_headers: Vec::new(),
             proxy: ProxySettings::default(),
+            cookies_enabled: true,
         }
     }
 }

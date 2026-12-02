@@ -3,6 +3,7 @@
 pub mod auth_editor;
 pub mod body_view;
 pub mod code_sheet;
+pub mod cookies_sheet;
 pub mod curl_sheet;
 pub mod data_directory;
 pub mod folder_settings_sheet;

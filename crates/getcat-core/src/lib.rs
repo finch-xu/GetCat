@@ -2,6 +2,7 @@
 
 pub mod body;
 pub mod codegen;
+pub mod cookies;
 pub mod detect;
 pub mod folders;
 pub mod http;

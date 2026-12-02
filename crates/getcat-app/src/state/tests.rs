@@ -7143,3 +7143,218 @@ fn history_records_persists_opens_and_clears(cx: &mut TestAppContext) {
     });
     cx.read(|app| assert!(ws.read(app).history().is_empty()));
 }
+
+/// 连续服务 `count` 个连接：每个连接把请求原文送回测试，响应里下发 `Set-Cookie`。
+fn cookie_server(
+    count: usize,
+    set_cookie: &'static str,
+) -> (String, std::sync::mpsc::Receiver<String>) {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        for _ in 0..count {
+            let Ok((mut stream, _)) = listener.accept() else {
+                return;
+            };
+            let mut buf = [0u8; 8192];
+            let mut got = Vec::new();
+            while let Ok(n) = stream.read(&mut buf) {
+                if n == 0 {
+                    break;
+                }
+                got.extend_from_slice(&buf[..n]);
+                if got.windows(4).any(|w| w == b"\r\n\r\n") {
+                    break;
+                }
+            }
+            let _ = tx.send(String::from_utf8_lossy(&got).to_ascii_lowercase());
+            let head = format!(
+                "HTTP/1.1 200 OK\r\nSet-Cookie: {set_cookie}\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{{}}"
+            );
+            let _ = stream.write_all(head.as_bytes());
+            let _ = stream.flush();
+        }
+    });
+    (format!("http://{addr}"), rx)
+}
+
+fn send_and_capture(
+    tab: &Entity<RequestTab>,
+    rx: &std::sync::mpsc::Receiver<String>,
+    cx: &mut VisualTestContext,
+) -> String {
+    cx.update(|window, cx| tab.update(cx, |t, cx| t.send(window, cx)));
+    let raw = rx.recv_timeout(Duration::from_secs(5)).unwrap();
+    wait_until(cx, |cx| {
+        cx.read(|app| !tab.read(app).response.is_in_flight())
+    });
+    raw
+}
+
+/// 切换环境就换罐：A 环境拿到的 cookie 不会在 B 环境发出去，切回 A 又带上；并且会落盘。
+#[gpui_kit::test]
+fn switching_environment_switches_jar(cx: &mut TestAppContext) {
+    let (cx, store, _dir) = init_with_store(cx);
+    let (base, rx) = cookie_server(3, "sid=a; Path=/");
+    let (a, b) = cx.update(|_, app| {
+        let a = Environment::new("A");
+        let b = Environment::new("B");
+        let ids = (a.id, b.id);
+        variables::update(app, |s| {
+            s.environments.push(a);
+            s.environments.push(b);
+            s.active_environment = Some(ids.0);
+        });
+        ids
+    });
+    let ws = cx.update(|window, cx| cx.new(|cx| Workspace::new(window, cx)));
+    let tab = cx.read(|app| ws.read(app).active_tab().clone());
+    change_url(&tab, &format!("{base}/login"), cx);
+
+    let first = send_and_capture(&tab, &rx, cx);
+    assert!(!first.contains("\r\ncookie:"), "{first}");
+
+    cx.update(|_, app| variables::set_active_environment(app, Some(b)));
+    let in_b = send_and_capture(&tab, &rx, cx);
+    assert!(
+        !in_b.contains("\r\ncookie:"),
+        "B 环境不能带 A 的 cookie：{in_b}"
+    );
+
+    cx.update(|_, app| variables::set_active_environment(app, Some(a)));
+    let back_in_a = send_and_capture(&tab, &rx, cx);
+    assert!(back_in_a.contains("\r\ncookie: sid=a"), "{back_in_a}");
+
+    assert!(store.flush());
+    let saved = store.load_all().cookies.expect("cookies.json 应已写出");
+    assert_eq!(saved.jars[&a.to_string()][0].name, "sid");
+    // B 环境也收到过 Set-Cookie（同一服务器每次都下发），各存各的
+    assert!(saved.jars.contains_key(&b.to_string()));
+    assert!(!saved.jars.contains_key(getcat_core::cookies::GLOBAL_SCOPE));
+}
+
+/// 设置里关掉 cookie：既不存也不发；重新打开后照常工作。
+#[gpui_kit::test]
+fn disabled_cookies_neither_store_nor_send(cx: &mut TestAppContext) {
+    let _locale = crate::i18n::locale_test_lock();
+    let (cx, _store, _dir) = init_with_store(cx);
+    let (base, rx) = cookie_server(4, "sid=x; Path=/");
+    cx.update(|_, app| {
+        settings::install(app, None);
+        settings::update(app, |s| s.request.cookies_enabled = false);
+    });
+    let tab = new_tab(cx);
+    change_url(&tab, &format!("{base}/a"), cx);
+    send_and_capture(&tab, &rx, cx);
+    let jar = cx.read(|app| crate::state::cookies::jar(app).unwrap());
+    assert!(
+        jar.list(getcat_core::cookies::GLOBAL_SCOPE).is_empty(),
+        "关闭时不存"
+    );
+
+    cx.update(|_, app| settings::update(app, |s| s.request.cookies_enabled = true));
+    send_and_capture(&tab, &rx, cx);
+    assert_eq!(jar.list(getcat_core::cookies::GLOBAL_SCOPE).len(), 1);
+
+    cx.update(|_, app| settings::update(app, |s| s.request.cookies_enabled = false));
+    let raw = send_and_capture(&tab, &rx, cx);
+    assert!(!raw.contains("\r\ncookie:"), "关闭时不发：{raw}");
+
+    cx.update(|_, app| settings::update(app, |s| s.request.cookies_enabled = true));
+    let raw = send_and_capture(&tab, &rx, cx);
+    assert!(raw.contains("\r\ncookie: sid=x"), "{raw}");
+}
+
+/// 删掉一个环境，它的 cookie 一并清掉。
+#[gpui_kit::test]
+fn deleting_environment_drops_its_cookies(cx: &mut TestAppContext) {
+    let (cx, _store, _dir) = init_with_store(cx);
+    let env = Environment::new("A");
+    let id = env.id;
+    cx.update(|_, app| {
+        variables::update(app, |s| {
+            s.environments.push(env);
+            s.active_environment = Some(id);
+        })
+    });
+    let jar = cx.read(|app| crate::state::cookies::jar(app).unwrap());
+    jar.upsert(
+        &id.to_string(),
+        getcat_core::cookies::CookieRecord {
+            name: "sid".into(),
+            value: "1".into(),
+            domain: "example.com".into(),
+            path: "/".into(),
+            host_only: true,
+            secure: false,
+            http_only: false,
+            expires_ms: None,
+        },
+        None,
+    )
+    .unwrap();
+    cx.update(|_, app| {
+        variables::update(app, |s| {
+            s.environments.clear();
+            s.active_environment = None;
+        })
+    });
+    assert!(jar.list(&id.to_string()).is_empty());
+}
+
+/// Cookies 抽屉：新增、编辑（改名替换旧条目）、删除、清空都直接作用于当前环境的罐并落盘。
+#[gpui_kit::test]
+fn cookies_sheet_edits_the_active_jar(cx: &mut TestAppContext) {
+    let (cx, store, _dir) = init_with_store(cx);
+    let sheet = cx
+        .update(|window, cx| cx.new(|cx| crate::ui::cookies_sheet::CookiesSheet::new(window, cx)));
+    let fill = |cx: &mut VisualTestContext, name: &str, domain: &str| {
+        let (name, domain) = (name.to_string(), domain.to_string());
+        cx.update(|window, cx| {
+            sheet.update(cx, |s, cx| {
+                s.name_input()
+                    .update(cx, |i, cx| i.set_value(name, window, cx));
+                s.domain_input()
+                    .update(cx, |i, cx| i.set_value(domain, window, cx));
+                s.save(cx);
+            })
+        });
+    };
+    cx.update(|window, cx| sheet.update(cx, |s, cx| s.start_edit(None, window, cx)));
+    // 域名为空：报错、不写入
+    fill(cx, "sid", "");
+    assert!(cx.read(|app| sheet.read(app).records(app)).is_empty());
+    assert!(cx.read(|app| sheet.read(app).form_error().is_some()));
+    fill(cx, "sid", "example.com");
+    let records = cx.read(|app| sheet.read(app).records(app));
+    assert_eq!(records.len(), 1);
+    assert_eq!(records[0].path, "/");
+
+    cx.update(|window, cx| {
+        sheet.update(cx, |s, cx| {
+            s.start_edit(Some(records[0].clone()), window, cx)
+        })
+    });
+    fill(cx, "token", "example.com");
+    let records = cx.read(|app| sheet.read(app).records(app));
+    assert_eq!(
+        records.iter().map(|r| r.name.as_str()).collect::<Vec<_>>(),
+        ["token"]
+    );
+    assert!(store.flush());
+    let saved = store.load_all().cookies.unwrap();
+    assert_eq!(
+        saved.jars[getcat_core::cookies::GLOBAL_SCOPE][0].name,
+        "token"
+    );
+
+    cx.update(|_, cx| sheet.update(cx, |s, cx| s.remove(&records[0].key(), cx)));
+    assert!(cx.read(|app| sheet.read(app).records(app)).is_empty());
+    cx.update(|window, cx| sheet.update(cx, |s, cx| s.start_edit(None, window, cx)));
+    fill(cx, "a", "example.com");
+    cx.update(|_, cx| sheet.update(cx, |s, cx| s.clear(cx)));
+    assert!(cx.read(|app| sheet.read(app).records(app)).is_empty());
+    assert!(store.flush());
+    assert!(store.load_all().cookies.unwrap().jars.is_empty());
+}

@@ -11,7 +11,7 @@ use gpui_kit::{App, Global, Task};
 use gpui_tokio::Tokio;
 use tokio::sync::mpsc;
 
-use crate::state::variables;
+use crate::state::{cookies, variables};
 
 /// 全局共享的 reqwest Client 组；发送流程按 Tab 选的 HTTP 版本从这里取用。
 pub struct HttpClient(pub HttpClients);
@@ -19,7 +19,9 @@ impl Global for HttpClient {}
 
 pub fn init(cx: &mut App) {
     gpui_tokio::init(cx);
-    cx.set_global(HttpClient(http::build_clients()));
+    // 罐要先于 client：client 构建时挂上的就是这一个共享罐
+    cookies::init(cx);
+    rebuild_client(cx, &RequestSettings::default());
 }
 
 /// 按请求设置重建全局 client（设置改动后调用）。正在进行的请求继续用旧 client 直到结束。
@@ -33,7 +35,11 @@ pub fn rebuild_client(cx: &mut App, settings: &RequestSettings) {
         resolver.resolve_in(&mut settings.proxy.url);
         resolver.resolve_in(&mut settings.proxy.no_proxy);
     }
-    cx.set_global(HttpClient(http::build_clients_with(&settings)));
+    let jar = cookies::jar(cx);
+    cx.set_global(HttpClient(http::build_clients_with_jar(
+        &settings,
+        jar.as_ref(),
+    )));
 }
 
 /// 代理设置是否引用了变量：是的话变量一变就得重建 client。

@@ -18,6 +18,7 @@ use url::Url;
 pub use error::RequestError;
 
 use crate::body::spill::{HEAD_BYTES, SpillFile};
+use crate::cookies::SharedJar;
 use crate::model::{
     ApiKeyLocation, AuthConfig, BodyKind, FormValue, HttpVersionPref, Method, ProxyMode,
     ProxySettings, RequestDraft, RequestSettings, ResponseMeta,
@@ -283,12 +284,14 @@ pub fn build_client() -> Client {
 /// 按设置构建 reqwest client。设置改动后整个 client 要重建：超时、跳转策略与 TLS 校验
 /// 都是 builder 级别的选项。`timeout_secs == 0` 表示不设总超时（连接超时仍然固定 10 s）。
 pub fn build_client_with(settings: &RequestSettings) -> Client {
-    build_client_tuned(settings, |b| b)
+    build_client_tuned(settings, None, |b| b)
 }
 
-/// `build_client_with` 的可加料版本：`tune` 负责按 HTTP 版本偏好动 ALPN。
+/// `build_client_with` 的可加料版本：`jar` 是共享 cookie 罐（None 表示不处理 cookie），
+/// `tune` 负责按 HTTP 版本偏好动 ALPN。
 fn build_client_tuned(
     settings: &RequestSettings,
+    jar: Option<&SharedJar>,
     tune: impl FnOnce(reqwest::ClientBuilder) -> reqwest::ClientBuilder,
 ) -> Client {
     let redirect = if settings.follow_redirects {
@@ -330,6 +333,12 @@ fn build_client_tuned(
         builder = builder.timeout(Duration::from_secs(settings.timeout_secs));
     }
     builder = apply_proxy(builder, &settings.proxy);
+    if let Some(jar) = jar {
+        // 开关在罐上而不是这里：关掉 cookie 时 client 照样挂着罐，由罐自己不存不发，
+        // 这样切换开关不必等 client 重建也立刻生效
+        jar.set_enabled(settings.cookies_enabled);
+        builder = builder.cookie_provider(Arc::new(jar.clone()));
+    }
     tune(builder).build().expect("reqwest client")
 }
 
@@ -386,12 +395,17 @@ pub fn build_clients() -> HttpClients {
 }
 
 pub fn build_clients_with(settings: &RequestSettings) -> HttpClients {
+    build_clients_with_jar(settings, None)
+}
+
+/// 三个 client 共用同一个 cookie 罐：换 HTTP 版本不该丢登录态。
+pub fn build_clients_with_jar(settings: &RequestSettings, jar: Option<&SharedJar>) -> HttpClients {
     HttpClients {
-        auto: build_client_with(settings),
-        http1: build_client_tuned(settings, |b| b.http1_only()),
+        auto: build_client_tuned(settings, jar, |b| b),
+        http1: build_client_tuned(settings, jar, |b| b.http1_only()),
         // 对 https 是「ALPN 只提供 h2」，对明文 http 则是 h2c prior knowledge——
         // 后者多数服务端不支持，属于用户显式选 HTTP/2 的代价
-        http2: build_client_tuned(settings, |b| b.http2_prior_knowledge()),
+        http2: build_client_tuned(settings, jar, |b| b.http2_prior_knowledge()),
     }
 }
 

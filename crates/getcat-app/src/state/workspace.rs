@@ -38,6 +38,7 @@ use gpui_updater_core::UpdateStatus;
 use crate::brand::APP_NAME;
 use crate::i18n::tr;
 use crate::state::collections;
+use crate::state::cookies;
 use crate::state::folder_tree::{self, TreeRow};
 use crate::state::request_tab::{CompletedRequest, RequestTab, SendPulse};
 use crate::state::settings;
@@ -47,6 +48,7 @@ use crate::state::variables;
 use crate::templates;
 use crate::ui::card_gap_resizable;
 use crate::ui::code_sheet::{CODE_SHEET_WIDTH, CodeSheet};
+use crate::ui::cookies_sheet::{COOKIES_SHEET_WIDTH, CookiesSheet};
 use crate::ui::curl_sheet::{CURL_SHEET_WIDTH, CurlSheet, import_button};
 use crate::ui::folder_settings_sheet::{FOLDER_SETTINGS_SHEET_WIDTH, FolderSettingsSheet};
 use crate::ui::settings_dialog::{SettingsPage, open_settings, open_settings_page};
@@ -95,15 +97,17 @@ pub enum ToolSection {
     CodeGen,
     ImportCurl,
     Variables,
+    Cookies,
     /// 文件夹设置抽屉：从侧栏右键打开，不在图标栏上（不在 `ALL` 里）。
     FolderSettings,
 }
 
 impl ToolSection {
-    pub const ALL: [ToolSection; 3] = [
+    pub const ALL: [ToolSection; 4] = [
         ToolSection::CodeGen,
         ToolSection::ImportCurl,
         ToolSection::Variables,
+        ToolSection::Cookies,
     ];
 }
 
@@ -161,6 +165,7 @@ pub struct Workspace {
     /// 「变量」抽屉的正文。同上：必须是独立实体。
     pub(crate) variables_sheet: Entity<VariablesSheet>,
     pub(crate) folder_settings_sheet: Entity<FolderSettingsSheet>,
+    pub(crate) cookies_sheet: Entity<CookiesSheet>,
     /// 当前打开着的是哪个抽屉。`Sheet` 是窗口级单例，只靠 `has_active_sheet`
     /// 分不清「点的是同一个（该收起）」还是「点的是另一个（该换内容）」。
     open_tool: Option<ToolSection>,
@@ -192,6 +197,8 @@ impl Workspace {
             variables: _,
             // 文件夹树同理，由全局句柄管理（main 里已安装并完成旧分类迁移）
             collections: _,
+            // Cookie 罐同理，main 里已灌入全局罐
+            cookies: _,
             mut history,
             drafts,
             requests,
@@ -227,6 +234,7 @@ impl Workspace {
             curl_sheet: cx.new(|cx| CurlSheet::new(window, cx)),
             variables_sheet: cx.new(|cx| VariablesSheet::new(window, cx)),
             folder_settings_sheet: cx.new(|cx| FolderSettingsSheet::new(window, cx)),
+            cookies_sheet: cx.new(|cx| CookiesSheet::new(window, cx)),
             open_tool: None,
             title_editor: cx.new(|cx| InputState::new(window, cx)),
             editing_title: None,
@@ -260,6 +268,8 @@ impl Workspace {
                 for entry in entries {
                     this.record_history(entry, cx);
                 }
+                // 响应里的 Set-Cookie 已在 tokio 线程上进了罐，这里顺手落盘
+                cookies::persist_if_changed(cx);
             }));
         // 更新器状态变化 → 刷新状态栏提示；设置对话框层在本实体的 render 里，同一次 notify 也刷新「关于」页
         if let Some(updater) = update::updater(cx) {
@@ -2257,6 +2267,7 @@ impl Workspace {
             ToolSection::Variables => {
                 self.open_variables_sheet(SheetScope::Global, None, window, cx)
             }
+            ToolSection::Cookies => self.open_cookies_sheet(window, cx),
             // 不在图标栏上，只从侧栏右键带着文件夹 id 打开
             ToolSection::FolderSettings => {
                 if let Some(id) = self.folder_settings_sheet.read(cx).folder() {
@@ -2348,6 +2359,18 @@ impl Workspace {
         window.open_sheet(cx, move |sh, _, _| {
             sh.size(px(VARIABLES_SHEET_WIDTH))
                 .title(div().child(tr!("tools.variables.title")))
+                .child(sheet.clone())
+        });
+        cx.notify();
+    }
+
+    /// 打开「Cookies」抽屉。builder 里只放实体，不碰 `self`（同变量抽屉）。
+    pub fn open_cookies_sheet(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.open_tool = Some(ToolSection::Cookies);
+        let sheet = self.cookies_sheet.clone();
+        window.open_sheet(cx, move |sh, _, _| {
+            sh.size(px(COOKIES_SHEET_WIDTH))
+                .title(div().child(tr!("cookies.title")))
                 .child(sheet.clone())
         });
         cx.notify();

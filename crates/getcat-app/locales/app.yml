@@ -2525,6 +2525,24 @@ settings:
     zh-TW: 預設開啟，遇到有問題的憑證會直接交握失敗。除錯本機自我簽署的介面時可關閉；關閉後仍會偵測憑證問題，並在回應的「憑證」頁籤裡顯示。
     ja: デフォルトはオンで、不正な証明書ではハンドシェイクが失敗します。ローカルの自己署名エンドポイントをデバッグするときはオフにできます。オフでも証明書の問題は検出され、レスポンスの「証明書」タブに表示されます。
     fr: "Activé par défaut : un certificat invalide fait échouer la négociation. Désactivez-le pour déboguer des services locaux auto-signés ; les problèmes de certificat restent détectés et affichés dans l’onglet Certificat de la réponse."
+  cookies:
+    en: Cookies
+    zh-CN: Cookie
+    zh-TW: Cookie
+    ja: Cookie
+    fr: Cookies
+  cookies_enabled:
+    en: Store and send cookies
+    zh-CN: 保存并发送 Cookie
+    zh-TW: 儲存並傳送 Cookie
+    ja: Cookie を保存して送信
+    fr: Enregistrer et envoyer les cookies
+  cookies_enabled_desc:
+    en: Keep cookies from responses and send them with later requests. Each environment has its own jar; manage them in the Cookies panel on the right.
+    zh-CN: 保存响应里的 cookie，并在之后的请求中自动带上。每个环境各有一个 cookie 罐，可在右侧的 Cookies 抽屉里管理。
+    zh-TW: 儲存回應裡的 Cookie，並在之後的請求中自動帶上。每個環境各有一個 Cookie 罐，可在右側的 Cookies 抽屜裡管理。
+    ja: レスポンスの Cookie を保存し、以降のリクエストで送信します。環境ごとに別々に保存され、右側の Cookie パネルで管理できます。
+    fr: Conserve les cookies des réponses et les renvoie avec les requêtes suivantes. Chaque environnement a son propre stockage, géré dans le panneau Cookies à droite.
   proxy:
     en: Proxy
     zh-CN: 代理
@@ -2894,3 +2912,126 @@ folder_settings:
     zh-TW: 該資料夾已不存在。
     ja: このフォルダはもう存在しません。
     fr: Ce dossier n’existe plus.
+
+# 「Cookies」抽屉：按环境隔离的 cookie 罐
+cookies:
+  title:
+    en: Cookies
+    zh-CN: Cookies
+    zh-TW: Cookies
+    ja: Cookie
+    fr: Cookies
+  scope_env:
+    en: "Environment: %{name}"
+    zh-CN: "环境：%{name}"
+    zh-TW: "環境：%{name}"
+    ja: "環境：%{name}"
+    fr: "Environnement : %{name}"
+  scope_global:
+    en: No environment (shared jar)
+    zh-CN: 无环境（共用的 cookie 罐）
+    zh-TW: 無環境（共用的 Cookie 罐）
+    ja: 環境なし（共有の Cookie 保存先）
+    fr: Aucun environnement (stockage partagé)
+  add:
+    en: Add
+    zh-CN: 新增
+    zh-TW: 新增
+    ja: 追加
+    fr: Ajouter
+  clear:
+    en: Clear All
+    zh-CN: 全部清空
+    zh-TW: 全部清除
+    ja: すべて削除
+    fr: Tout effacer
+  edit:
+    en: Edit
+    zh-CN: 编辑
+    zh-TW: 編輯
+    ja: 編集
+    fr: Modifier
+  edit_aria:
+    en: "Edit cookie %{name}"
+    zh-CN: "编辑 cookie %{name}"
+    zh-TW: "編輯 Cookie %{name}"
+    ja: "Cookie %{name} を編集"
+    fr: "Modifier le cookie %{name}"
+  delete:
+    en: Delete
+    zh-CN: 删除
+    zh-TW: 刪除
+    ja: 削除
+    fr: Supprimer
+  delete_aria:
+    en: "Delete cookie %{name}"
+    zh-CN: "删除 cookie %{name}"
+    zh-TW: "刪除 Cookie %{name}"
+    ja: "Cookie %{name} を削除"
+    fr: "Supprimer le cookie %{name}"
+  save:
+    en: Save
+    zh-CN: 保存
+    zh-TW: 儲存
+    ja: 保存
+    fr: Enregistrer
+  name:
+    en: Name
+    zh-CN: 名称
+    zh-TW: 名稱
+    ja: 名前
+    fr: Nom
+  value:
+    en: Value
+    zh-CN: 值
+    zh-TW: 值
+    ja: 値
+    fr: Valeur
+  domain:
+    en: Domain
+    zh-CN: 域名
+    zh-TW: 網域
+    ja: ドメイン
+    fr: Domaine
+  path:
+    en: Path
+    zh-CN: 路径
+    zh-TW: 路徑
+    ja: パス
+    fr: Chemin
+  session:
+    en: Session
+    zh-CN: 会话
+    zh-TW: 工作階段
+    ja: セッション
+    fr: Session
+  empty:
+    en: No cookies yet. Cookies set by responses in this environment appear here.
+    zh-CN: 还没有 cookie。在当前环境下收到的 Set-Cookie 会出现在这里。
+    zh-TW: 還沒有 Cookie。在目前環境下收到的 Set-Cookie 會出現在這裡。
+    ja: Cookie はまだありません。この環境で受け取った Set-Cookie がここに表示されます。
+    fr: Aucun cookie pour l’instant. Les cookies reçus dans cet environnement apparaîtront ici.
+  disabled_hint:
+    en: Cookies are turned off in Settings → Request; they are neither stored nor sent.
+    zh-CN: 已在「设置 → 请求」中关闭 Cookie：既不保存也不发送。
+    zh-TW: 已在「設定 → 請求」中關閉 Cookie：既不儲存也不傳送。
+    ja: 「設定 → リクエスト」で Cookie がオフになっています。保存も送信もされません。
+    fr: Les cookies sont désactivés dans Réglages → Requête ; ils ne sont ni enregistrés ni envoyés.
+  error_name:
+    en: Name is required.
+    zh-CN: 请填写名称。
+    zh-TW: 請填寫名稱。
+    ja: 名前を入力してください。
+    fr: Le nom est obligatoire.
+  error_domain:
+    en: Domain is required.
+    zh-CN: 请填写域名。
+    zh-TW: 請填寫網域。
+    ja: ドメインを入力してください。
+    fr: Le domaine est obligatoire.
+  error_invalid:
+    en: "Invalid cookie: %{detail}"
+    zh-CN: "cookie 无效：%{detail}"
+    zh-TW: "Cookie 無效：%{detail}"
+    ja: "無効な Cookie：%{detail}"
+    fr: "Cookie invalide : %{detail}"
