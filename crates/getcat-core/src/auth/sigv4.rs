@@ -94,26 +94,49 @@ fn canonical_uri(url: &Url, service: &str) -> String {
         .join("/")
 }
 
-fn canonical_query(url: &Url) -> String {
+/// 查询串拆成 AWS 编码后的键值对（保持原顺序）。原始 `+` 按表单编码视为空格——参数表
+/// 经 form_urlencoded 构建 URL 时空格就写成 `+`，字面的 `+` 则是 `%2B`。
+fn encoded_pairs(url: &Url) -> Vec<(String, String)> {
     let Some(query) = url.query() else {
-        return String::new();
+        return Vec::new();
     };
-    let mut pairs: Vec<(String, String)> = query
+    let encode = |s: &str| {
+        let spaced = s.replace('+', " ");
+        let raw: Vec<u8> = percent_decode_str(&spaced).collect();
+        aws_encode(&raw)
+    };
+    query
         .split('&')
         .filter(|p| !p.is_empty())
         .map(|p| {
             let (k, v) = p.split_once('=').unwrap_or((p, ""));
-            let k: Vec<u8> = percent_decode_str(k).collect();
-            let v: Vec<u8> = percent_decode_str(v).collect();
-            (aws_encode(&k), aws_encode(&v))
+            (encode(k), encode(v))
         })
-        .collect();
+        .collect()
+}
+
+fn canonical_query(url: &Url) -> String {
+    let mut pairs = encoded_pairs(url);
     pairs.sort();
+    join_pairs(pairs)
+}
+
+fn join_pairs(pairs: Vec<(String, String)>) -> String {
     pairs
         .into_iter()
         .map(|(k, v)| format!("{k}={v}"))
         .collect::<Vec<_>>()
         .join("&")
+}
+
+/// 把要发出去的查询串改写成签名时用的编码形式：服务端按收到的字节重算规范请求，
+/// `+` / `!` 之类各家解码习惯不一，发出去的和签的逐字一致才不会对不上。
+pub fn normalize_query(url: &mut Url) {
+    if url.query().is_none() {
+        return;
+    }
+    let query = join_pairs(encoded_pairs(url));
+    url.set_query(Some(&query));
 }
 
 /// URL 的 Host 头值（非默认端口带端口）。
@@ -215,6 +238,16 @@ pub fn sign_headers(
     if !config.session_token.is_empty() && !has(headers, "x-amz-security-token") {
         headers.push(("x-amz-security-token".into(), config.session_token.clone()));
     }
+    // 用户自己写了 x-amz-date / x-amz-content-sha256（如 UNSIGNED-PAYLOAD）时，签的必须是
+    // 实际发出去的那个值
+    let value_of = |name: &str| {
+        headers
+            .iter()
+            .find(|(k, _)| k.eq_ignore_ascii_case(name))
+            .map(|(_, v)| v.trim().to_string())
+    };
+    let amz_date = value_of("x-amz-date").unwrap_or_else(|| amz_date.to_string());
+    let payload_hash = value_of("x-amz-content-sha256").unwrap_or_else(|| payload_hash.to_string());
     // reqwest 自己写 Host；签名里的 host 必须和它一致
     let mut signed: Vec<(String, String)> = headers
         .iter()
@@ -222,7 +255,7 @@ pub fn sign_headers(
         .cloned()
         .collect();
     signed.push(("host".into(), host_header(url)));
-    let auth = authorization(config, method, url, &signed, payload_hash, amz_date);
+    let auth = authorization(config, method, url, &signed, &payload_hash, &amz_date);
     headers.push(("Authorization".into(), auth));
 }
 
@@ -383,6 +416,60 @@ mod tests {
             "{auth}"
         );
         assert_eq!(host_header(&url), "localhost:9000");
+    }
+
+    #[test]
+    fn plus_in_query_is_a_space_like_the_url_builder_writes_it() {
+        // 参数表里的空格经 form_urlencoded 写成 `+`；签名必须按空格（%20）算
+        let url = Url::parse("https://h.example/?q=a+b&x=1%2B2").unwrap();
+        assert_eq!(canonical_query(&url), "q=a%20b&x=1%2B2");
+    }
+
+    #[test]
+    fn normalize_query_sends_exactly_what_was_signed() {
+        let mut url = Url::parse("https://h.example/p?z=a+b&x=1%2B2&e&t=~!").unwrap();
+        normalize_query(&mut url);
+        // 顺序保留，编码统一成 AWS 规范形式
+        assert_eq!(url.query(), Some("z=a%20b&x=1%2B2&e=&t=~%21"));
+        assert_eq!(canonical_query(&url), "e=&t=~%21&x=1%2B2&z=a%20b");
+        let mut bare = Url::parse("https://h.example/p").unwrap();
+        normalize_query(&mut bare);
+        assert_eq!(bare.as_str(), "https://h.example/p");
+    }
+
+    #[test]
+    fn user_written_amz_headers_are_the_values_signed() {
+        let url = Url::parse("https://example.amazonaws.com/").unwrap();
+        let mut headers = vec![
+            (
+                "X-Amz-Content-Sha256".to_string(),
+                UNSIGNED_PAYLOAD.to_string(),
+            ),
+            ("X-Amz-Date".to_string(), DATE.to_string()),
+        ];
+        sign_headers(
+            &suite(),
+            "PUT",
+            &url,
+            &mut headers,
+            &sha256_hex(b"body"),
+            "20991231T000000Z",
+        );
+        let signed = vec![
+            (
+                "X-Amz-Content-Sha256".to_string(),
+                UNSIGNED_PAYLOAD.to_string(),
+            ),
+            ("X-Amz-Date".to_string(), DATE.to_string()),
+            ("host".to_string(), "example.amazonaws.com".to_string()),
+        ];
+        let expected = authorization(&suite(), "PUT", &url, &signed, UNSIGNED_PAYLOAD, DATE);
+        let auth = headers
+            .iter()
+            .find(|(k, _)| k == "Authorization")
+            .map(|(_, v)| v.clone())
+            .unwrap();
+        assert_eq!(auth, expected);
     }
 
     #[test]

@@ -819,6 +819,7 @@ async fn sign_sigv4(req: &mut HttpRequest, config: &SigV4Config) -> Result<(), R
         // boundary 到 reqwest 构建时才生成，签不了请求体
         OutboundBody::Multipart { .. } => sigv4::UNSIGNED_PAYLOAD.to_string(),
     };
+    sigv4::normalize_query(&mut req.url);
     let method = to_reqwest_method(req.method);
     sigv4::sign_headers(
         config,

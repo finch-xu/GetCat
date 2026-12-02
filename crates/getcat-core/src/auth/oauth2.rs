@@ -8,7 +8,7 @@
 //! 令牌缓存按配置指纹（grant + token URL + client id + scope）存，落盘为 `oauth_tokens.json`。
 //! 这是数据目录里的普通文件（0600），历史记录不含令牌——历史存的是原始草稿。
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use reqwest::Client;
@@ -154,6 +154,9 @@ struct State {
 #[derive(Clone)]
 pub struct TokenStore {
     state: Arc<Mutex<State>>,
+    /// 每个指纹一把异步锁：并发请求同时遇到过期令牌时只刷新一次。很多服务端会轮换
+    /// refresh_token，两个请求各拿旧 RT 去刷新，后到的那个必然被拒。
+    refresh_locks: Arc<Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>>,
 }
 
 impl std::fmt::Debug for TokenStore {
@@ -172,6 +175,7 @@ impl TokenStore {
     pub fn new(file: TokenFile) -> TokenStore {
         TokenStore {
             state: Arc::new(Mutex::new(State { file, revision: 0 })),
+            refresh_locks: Arc::default(),
         }
     }
 
@@ -202,6 +206,26 @@ impl TokenStore {
         }
     }
 
+    /// 只有缓存里还是用过的那个 refresh_token 时才删——期间别处（「获取新令牌」、
+    /// 另一次刷新）换上的新令牌不受这次失败牵连。
+    pub fn remove_if_refresh_token(&self, fingerprint: &str, refresh_token: &str) {
+        let mut state = self.lock();
+        let same = state
+            .file
+            .tokens
+            .get(fingerprint)
+            .is_some_and(|t| t.refresh_token.as_deref() == Some(refresh_token));
+        if same {
+            state.file.tokens.remove(fingerprint);
+            state.revision += 1;
+        }
+    }
+
+    fn refresh_lock(&self, fingerprint: &str) -> Arc<tokio::sync::Mutex<()>> {
+        let mut locks = self.refresh_locks.lock().unwrap_or_else(|e| e.into_inner());
+        locks.entry(fingerprint.to_string()).or_default().clone()
+    }
+
     pub fn revision(&self) -> u64 {
         self.lock().revision
     }
@@ -219,23 +243,35 @@ pub async fn ensure_token(
 ) -> Result<StoredToken, OAuthError> {
     validate(config)?;
     let fingerprint = config.fingerprint();
-    let cached = store.get(&fingerprint);
-    if let Some(token) = &cached
-        && token.is_valid_at(now_ms())
-    {
-        return Ok(token.clone());
+    let valid = |t: &StoredToken| t.is_valid_at(now_ms());
+    if let Some(token) = store.get(&fingerprint).filter(valid) {
+        return Ok(token);
     }
-    let refreshed = match cached.as_ref().and_then(|t| t.refresh_token.clone()) {
-        Some(refresh_token) => Some(refresh(client, config, &refresh_token).await),
+    let lock = store.refresh_lock(&fingerprint);
+    let _guard = lock.lock().await;
+    // 拿到锁后再看一眼：可能刚有人刷新完
+    let cached = store.get(&fingerprint);
+    if let Some(token) = cached.clone().filter(valid) {
+        return Ok(token);
+    }
+    let used_refresh = cached.and_then(|t| t.refresh_token);
+    let refreshed = match &used_refresh {
+        Some(rt) => Some(token_request(client, config, refresh_form(rt), Some(rt)).await),
         None => None,
     };
     let token = match (refreshed, config.grant) {
         (Some(Ok(token)), _) => token,
         // 客户端凭证随时可以重新获取，刷新失败也不必打扰用户
         (_, OAuth2Grant::ClientCredentials) => fetch_client_credentials(client, config).await?,
-        (Some(Err(err)), OAuth2Grant::AuthorizationCode) => {
-            store.remove(&fingerprint);
-            return Err(match err {
+        (Some(Err(failure)), OAuth2Grant::AuthorizationCode) => {
+            // 只有服务端明确拒绝（invalid_grant）才丢掉 refresh_token；网络错误、5xx 等
+            // 暂时性失败保留它，下次发送再试
+            if failure.rejected
+                && let Some(rt) = &used_refresh
+            {
+                store.remove_if_refresh_token(&fingerprint, rt);
+            }
+            return Err(match failure.error {
                 OAuthError::TokenRequest(detail) => OAuthError::RefreshFailed(detail),
                 other => other,
             });
@@ -266,7 +302,9 @@ pub async fn fetch_client_credentials(
     if !config.scope.trim().is_empty() {
         form.push(("scope", config.scope.trim().to_string()));
     }
-    token_request(client, config, form, None).await
+    token_request(client, config, form, None)
+        .await
+        .map_err(|f| f.error)
 }
 
 pub async fn refresh(
@@ -274,11 +312,21 @@ pub async fn refresh(
     config: &OAuth2Config,
     refresh_token: &str,
 ) -> Result<StoredToken, OAuthError> {
-    let form = vec![
+    token_request(
+        client,
+        config,
+        refresh_form(refresh_token),
+        Some(refresh_token),
+    )
+    .await
+    .map_err(|f| f.error)
+}
+
+fn refresh_form(refresh_token: &str) -> Vec<(&'static str, String)> {
+    vec![
         ("grant_type", "refresh_token".to_string()),
         ("refresh_token", refresh_token.to_string()),
-    ];
-    token_request(client, config, form, Some(refresh_token)).await
+    ]
 }
 
 /// 授权码换令牌（PKCE）。
@@ -295,7 +343,24 @@ pub async fn exchange_code(
         ("redirect_uri", redirect_uri.to_string()),
         ("code_verifier", verifier.to_string()),
     ];
-    token_request(client, config, form, None).await
+    token_request(client, config, form, None)
+        .await
+        .map_err(|f| f.error)
+}
+
+/// 令牌请求失败：错误本身 + 服务端是否明确拒绝了凭据（RFC 6749 §5.2 的 invalid_grant）。
+struct TokenFailure {
+    error: OAuthError,
+    rejected: bool,
+}
+
+impl From<OAuthError> for TokenFailure {
+    fn from(error: OAuthError) -> Self {
+        TokenFailure {
+            error,
+            rejected: false,
+        }
+    }
 }
 
 /// 向令牌端点发表单请求。有 client secret 时用 HTTP Basic 认证客户端（RFC 6749 §2.3.1 推荐），
@@ -305,7 +370,7 @@ async fn token_request(
     config: &OAuth2Config,
     mut form: Vec<(&'static str, String)>,
     previous_refresh: Option<&str>,
-) -> Result<StoredToken, OAuthError> {
+) -> Result<StoredToken, TokenFailure> {
     validate(config)?;
     let secret = config.client_secret.trim();
     let mut builder = client
@@ -349,7 +414,11 @@ async fn token_request(
             (Some(code), None) => code,
             _ => format!("HTTP {} {}", status.as_u16(), truncate(&text, 200)),
         };
-        return Err(OAuthError::TokenRequest(detail));
+        let rejected = status.is_client_error() && get("error").as_deref() == Some("invalid_grant");
+        return Err(TokenFailure {
+            error: OAuthError::TokenRequest(detail),
+            rejected,
+        });
     }
     let expires_at_ms = get("expires_in")
         .and_then(|v| v.parse::<i64>().ok())
@@ -507,6 +576,77 @@ mod tests {
         // 再发：没有令牌了，提示去授权
         let err = ensure_token(&client(), &cfg, &store).await.unwrap_err();
         assert_eq!(err, OAuthError::NeedsAuthorization);
+    }
+
+    fn expired_with_refresh(rt: &str) -> StoredToken {
+        StoredToken {
+            access_token: "OLD".into(),
+            refresh_token: Some(rt.into()),
+            expires_at_ms: Some(now_ms() - 1),
+            token_type: "Bearer".into(),
+            scope: String::new(),
+        }
+    }
+
+    #[tokio::test]
+    async fn transient_refresh_failure_keeps_the_cached_refresh_token() {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .respond_with(ResponseTemplate::new(503).set_body_string("down"))
+            .mount(&server)
+            .await;
+        let store = TokenStore::default();
+        let cfg = config(&server, OAuth2Grant::AuthorizationCode);
+        store.put(&cfg.fingerprint(), expired_with_refresh("RT"));
+        let err = ensure_token(&client(), &cfg, &store).await.unwrap_err();
+        assert!(matches!(err, OAuthError::RefreshFailed(_)), "{err:?}");
+        // 服务端暂时不可用不代表 refresh_token 失效：留着下次再试
+        assert_eq!(
+            store
+                .get(&cfg.fingerprint())
+                .unwrap()
+                .refresh_token
+                .as_deref(),
+            Some("RT")
+        );
+    }
+
+    #[tokio::test]
+    async fn concurrent_requests_refresh_only_once() {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(body_string_contains("refresh_token=RT"))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .set_body_json(serde_json::json!({
+                        "access_token": "AT2", "refresh_token": "RT2", "expires_in": 3600
+                    }))
+                    .set_delay(std::time::Duration::from_millis(200)),
+            )
+            .expect(1)
+            .mount(&server)
+            .await;
+        let store = TokenStore::default();
+        let cfg = config(&server, OAuth2Grant::AuthorizationCode);
+        store.put(&cfg.fingerprint(), expired_with_refresh("RT"));
+        let c = client();
+        let (a, b) = tokio::join!(
+            ensure_token(&c, &cfg, &store),
+            ensure_token(&c, &cfg, &store)
+        );
+        assert_eq!(a.unwrap().access_token, "AT2");
+        assert_eq!(b.unwrap().access_token, "AT2");
+    }
+
+    #[test]
+    fn rejected_refresh_only_removes_the_token_it_used() {
+        let store = TokenStore::default();
+        store.put("fp", expired_with_refresh("NEW"));
+        // 别处已经换上了新令牌：用旧 RT 的失败不能把它删掉
+        store.remove_if_refresh_token("fp", "RT");
+        assert!(store.get("fp").is_some());
+        store.remove_if_refresh_token("fp", "NEW");
+        assert!(store.get("fp").is_none());
     }
 
     #[tokio::test]
