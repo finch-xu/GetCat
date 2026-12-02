@@ -8391,3 +8391,218 @@ fn compare_requires_saved_body(cx: &mut TestAppContext) {
     });
     assert!(compare_status_text(&ws, cx).is_err());
 }
+
+fn open_palette(
+    ws: &Entity<Workspace>,
+    cx: &mut VisualTestContext,
+) -> Entity<crate::ui::command_palette::CommandPalette> {
+    // 对话框要求窗口根是 Root，测试窗口不是：直接走「快照候选项 + reset」这半段
+    cx.update(|window, cx| {
+        ws.update(cx, |ws, cx| {
+            let candidates = ws.palette_candidates(cx);
+            let palette = ws.palette.clone();
+            palette.update(cx, |p, cx| p.reset(candidates, window, cx));
+            palette
+        })
+    })
+}
+
+fn save_named(ws: &Entity<Workspace>, name: &str, url: &str, cx: &mut VisualTestContext) -> Ulid {
+    let name = name.to_string();
+    let url = url.to_string();
+    cx.update(|window, cx| {
+        ws.update(cx, |ws, cx| {
+            ws.new_tab(window, cx);
+            let tab = ws.active_tab();
+            tab.update(cx, |t, cx| {
+                t.url.update(cx, |u, cx| u.set_value(url, window, cx))
+            });
+            ws.finish_save(tab, name, None, cx).unwrap()
+        })
+    })
+}
+
+/// 模糊查询把对的已保存请求排到第一；回车执行 = 切到该请求的标签。
+#[gpui_kit::test]
+fn palette_ranks_and_executes_saved_request(cx: &mut TestAppContext) {
+    use crate::state::palette::PaletteItem;
+    use crate::ui::command_palette::PaletteEvent;
+    let (cx, _store, _dir) = init_with_store(cx);
+    let ws = cx.update(|window, cx| cx.new(|cx| Workspace::new(window, cx)));
+    let list = save_named(&ws, "List users", "https://a/users", cx);
+    let _create = save_named(&ws, "Create order", "https://a/orders", cx);
+    cx.update(|window, cx| ws.update(cx, |ws, cx| ws.new_tab(window, cx)));
+    let palette = open_palette(&ws, cx);
+    cx.update(|window, cx| palette.update(cx, |p, cx| p.set_query("lsus", window, cx)));
+    cx.read(|app| {
+        assert_eq!(
+            palette.read(app).selected_item(),
+            Some(PaletteItem::Saved(list))
+        )
+    });
+    // 回车 → 事件 → Workspace 执行
+    let events = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+    let sink = events.clone();
+    let _sub = cx.update(|_, cx| {
+        cx.subscribe(&palette, move |_, ev: &PaletteEvent, _| {
+            if let PaletteEvent::Run(item) = ev {
+                sink.borrow_mut().push(*item);
+            }
+        })
+    });
+    cx.update(|_, cx| palette.update(cx, |p, cx| p.confirm(cx)));
+    cx.run_until_parked();
+    assert_eq!(*events.borrow(), vec![PaletteItem::Saved(list)]);
+    cx.read(|app| assert_eq!(ws.read(app).active_tab().read(app).saved_id, Some(list)));
+    cx.draw(
+        gpui_kit::point(gpui_kit::px(0.), gpui_kit::px(0.)),
+        gpui_kit::size(gpui_kit::px(1200.), gpui_kit::px(760.)),
+        |_, _| ws.clone().into_any_element(),
+    );
+}
+
+/// 环境项：执行即切换激活环境；「不使用环境」切回 None。
+#[gpui_kit::test]
+fn palette_switches_environment(cx: &mut TestAppContext) {
+    use crate::state::palette::PaletteItem;
+    let (cx, _store, _dir) = init_with_store(cx);
+    let ws = cx.update(|window, cx| cx.new(|cx| Workspace::new(window, cx)));
+    let env = getcat_core::model::Environment {
+        id: Ulid::generate(),
+        name: "Staging".into(),
+        variables: Vec::new(),
+    };
+    let id = env.id;
+    cx.update(|_, cx| variables::update(cx, |s| s.environments.push(env)));
+    let palette = open_palette(&ws, cx);
+    cx.update(|window, cx| palette.update(cx, |p, cx| p.set_query("staging", window, cx)));
+    let item = cx.read(|app| palette.read(app).selected_item());
+    assert_eq!(item, Some(PaletteItem::Environment(Some(id))));
+    cx.update(|window, cx| ws.update(cx, |ws, cx| ws.run_palette_item(item.unwrap(), window, cx)));
+    cx.read(|app| assert_eq!(variables::variables(app).active_environment, Some(id)));
+    cx.update(|window, cx| {
+        ws.update(cx, |ws, cx| {
+            ws.run_palette_item(PaletteItem::Environment(None), window, cx)
+        })
+    });
+    cx.read(|app| assert_eq!(variables::variables(app).active_environment, None));
+}
+
+/// 命令项：新标签、切换侧栏；文件夹项：展开到该文件夹。
+#[gpui_kit::test]
+fn palette_runs_command(cx: &mut TestAppContext) {
+    use crate::state::palette::{PaletteCommand, PaletteItem};
+    let (cx, _store, _dir) = init_with_store(cx);
+    let ws = cx.update(|window, cx| cx.new(|cx| Workspace::new(window, cx)));
+    let tabs = cx.read(|app| ws.read(app).tab_count());
+    cx.update(|window, cx| {
+        ws.update(cx, |ws, cx| {
+            ws.run_palette_item(PaletteItem::Command(PaletteCommand::NewTab), window, cx)
+        })
+    });
+    cx.read(|app| assert_eq!(ws.read(app).tab_count(), tabs + 1));
+    let collapsed = cx.read(|app| ws.read(app).sidebar_collapsed());
+    cx.update(|window, cx| {
+        ws.update(cx, |ws, cx| {
+            ws.run_palette_item(
+                PaletteItem::Command(PaletteCommand::ToggleSidebar),
+                window,
+                cx,
+            )
+        })
+    });
+    cx.read(|app| assert_eq!(ws.read(app).sidebar_collapsed(), !collapsed));
+    let (root, child) = cx.update(|_, cx| {
+        ws.update(cx, |ws, cx| {
+            let root = ws.create_folder(None, "Orders", cx).unwrap();
+            let child = ws.create_folder(Some(root), "Refunds", cx).unwrap();
+            (root, child)
+        })
+    });
+    cx.update(|window, cx| {
+        ws.update(cx, |ws, cx| {
+            if ws.is_folder_expanded(root) {
+                ws.toggle_folder(root, cx);
+            }
+            ws.run_palette_item(PaletteItem::Folder(child), window, cx)
+        })
+    });
+    cx.read(|app| {
+        let ws = ws.read(app);
+        assert_eq!(ws.sidebar_section(), SidebarSection::Saved);
+        assert!(ws.is_folder_expanded(root) && ws.is_folder_expanded(child));
+    });
+    // 空查询列出全部命令
+    let palette = open_palette(&ws, cx);
+    cx.read(|app| {
+        let n = palette
+            .read(app)
+            .results
+            .iter()
+            .filter(|e| matches!(e.candidate.item, PaletteItem::Command(_)))
+            .count();
+        assert_eq!(n, PaletteCommand::ALL.len());
+    });
+}
+
+/// 键盘：↓↑ 移动选中、到头不绕回；没有结果时回车什么都不做。
+#[gpui_kit::test]
+fn palette_keyboard_navigation(cx: &mut TestAppContext) {
+    let (cx, _store, _dir) = init_with_store(cx);
+    let ws = cx.update(|window, cx| cx.new(|cx| Workspace::new(window, cx)));
+    let palette = open_palette(&ws, cx);
+    let sel = |cx: &mut VisualTestContext| cx.read(|app| palette.read(app).selected);
+    assert_eq!(sel(cx), 0);
+    cx.update(|_, cx| palette.update(cx, |p, cx| p.move_selection(-1, cx)));
+    assert_eq!(sel(cx), 0);
+    cx.update(|_, cx| {
+        palette.update(cx, |p, cx| {
+            p.move_selection(1, cx);
+            p.move_selection(1, cx);
+        })
+    });
+    assert_eq!(sel(cx), 2);
+    cx.update(|_, cx| palette.update(cx, |p, cx| p.move_selection(1000, cx)));
+    let last = cx.read(|app| palette.read(app).results.len() - 1);
+    assert_eq!(sel(cx), last);
+    // 改查询 → 选中回到第一项
+    cx.update(|window, cx| palette.update(cx, |p, cx| p.set_query("new", window, cx)));
+    assert_eq!(sel(cx), 0);
+    cx.update(|window, cx| palette.update(cx, |p, cx| p.set_query("qqqqzzzz", window, cx)));
+    cx.read(|app| {
+        assert!(palette.read(app).results.is_empty());
+        assert!(palette.read(app).selected_item().is_none());
+    });
+    // capture_key_down 截获的按键：上下移动、Esc 发关闭事件、其它键放给输入框
+    cx.update(|window, cx| palette.update(cx, |p, cx| p.set_query("", window, cx)));
+    let dismissed = std::rc::Rc::new(std::cell::Cell::new(false));
+    let flag = dismissed.clone();
+    let _sub = cx.update(|_, cx| {
+        cx.subscribe(
+            &palette,
+            move |_, ev: &crate::ui::command_palette::PaletteEvent, _| {
+                if matches!(ev, crate::ui::command_palette::PaletteEvent::Dismiss) {
+                    flag.set(true);
+                }
+            },
+        )
+    });
+    cx.update(|_, cx| {
+        palette.update(cx, |p, cx| {
+            assert!(p.handle_key("down", cx));
+            assert!(p.handle_key("down", cx));
+            assert!(p.handle_key("up", cx));
+            assert!(!p.handle_key("a", cx));
+            assert!(p.handle_key("escape", cx));
+        })
+    });
+    cx.run_until_parked();
+    assert_eq!(sel(cx), 1);
+    assert!(dismissed.get());
+    let p2 = palette.clone();
+    cx.draw(
+        gpui_kit::point(gpui_kit::px(0.), gpui_kit::px(0.)),
+        gpui_kit::size(gpui_kit::px(560.), gpui_kit::px(500.)),
+        move |_, _| p2.clone().into_any_element(),
+    );
+}

@@ -45,6 +45,7 @@ use crate::state::collections;
 use crate::state::cookies;
 use crate::state::folder_tree::{self, TreeRow};
 use crate::state::oauth;
+use crate::state::palette::{Candidate, PaletteCommand, PaletteGroup, PaletteItem};
 use crate::state::request_tab::{CompletedRequest, RequestTab, SendPulse};
 use crate::state::response::ResponseState;
 use crate::state::settings;
@@ -54,6 +55,7 @@ use crate::state::variables;
 use crate::templates;
 use crate::ui::card_gap_resizable;
 use crate::ui::code_sheet::{CODE_SHEET_WIDTH, CodeSheet};
+use crate::ui::command_palette::{CommandPalette, PALETTE_WIDTH, PaletteEvent};
 use crate::ui::compare_sheet::{self, COMPARE_SHEET_WIDTH, CompareSheet};
 use crate::ui::cookies_sheet::{COOKIES_SHEET_WIDTH, CookiesSheet};
 use crate::ui::curl_sheet::{CURL_SHEET_WIDTH, CurlSheet, import_button};
@@ -63,8 +65,8 @@ use crate::ui::settings_dialog::{SettingsPage, open_settings, open_settings_page
 use crate::ui::tab_strip::{TabDragState, next_tab_rows, page_count, tabs_per_page};
 use crate::ui::variables_sheet::{SheetScope, VARIABLES_SHEET_WIDTH, VariablesSheet};
 use crate::{
-    CloseTab, DuplicateTab, FindInResponse, NewTab, OpenSettings, SaveRequest, SendRequest,
-    ToggleSidebar,
+    CloseTab, DuplicateTab, FindInResponse, NewTab, OpenCommandPalette, OpenSettings, SaveRequest,
+    SendRequest, ToggleSidebar,
 };
 
 /// 侧栏默认宽度（spec §4.3：两栏主从式分类列上线后加宽，容纳分类列 + 请求列）。
@@ -186,6 +188,9 @@ pub struct Workspace {
     pub(crate) folder_settings_sheet: Entity<FolderSettingsSheet>,
     pub(crate) cookies_sheet: Entity<CookiesSheet>,
     pub(crate) compare_sheet: Entity<CompareSheet>,
+    pub(crate) palette: Entity<CommandPalette>,
+    /// 命令面板是否开着（对话框没法从测试窗口里查询，自己记）。
+    palette_open: bool,
     /// 历史行「标记以对比」记下的条目；会话状态，不落盘。
     pub(crate) compare_mark: Option<Ulid>,
     /// 当前打开着的是哪个抽屉。`Sheet` 是窗口级单例，只靠 `has_active_sheet`
@@ -265,6 +270,8 @@ impl Workspace {
             folder_settings_sheet: cx.new(|cx| FolderSettingsSheet::new(window, cx)),
             cookies_sheet: cx.new(|cx| CookiesSheet::new(window, cx)),
             compare_sheet: cx.new(|_| CompareSheet::new()),
+            palette: cx.new(|cx| CommandPalette::new(window, cx)),
+            palette_open: false,
             compare_mark: None,
             open_tool: None,
             title_editor: cx.new(|cx| InputState::new(window, cx)),
@@ -286,6 +293,18 @@ impl Workspace {
 
         ws.refilter_history();
         ws.prune_history_bodies(cx);
+        let palette = ws.palette.clone();
+        ws._subs.push(cx.subscribe_in(
+            &palette,
+            window,
+            |this, _, event: &PaletteEvent, window, cx| match event {
+                PaletteEvent::Run(item) => {
+                    this.close_palette(window, cx);
+                    this.run_palette_item(*item, window, cx);
+                }
+                PaletteEvent::Dismiss => this.close_palette(window, cx),
+            },
+        ));
         // 「保留条数」调小时立刻生效
         ws._subs.push(
             cx.observe_global::<settings::SettingsHandle>(|this, cx| {
@@ -1085,6 +1104,161 @@ impl Workspace {
         if let Some(tab) = self.open_history_for_save(id, window, cx) {
             self.prompt_save_name(tab, window, cx);
         }
+    }
+
+    /// ⌘K：快照候选项并打开面板（已开着就关掉）。
+    pub fn open_command_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.palette_open {
+            self.close_palette(window, cx);
+            return;
+        }
+        if window.has_active_dialog(cx) {
+            return;
+        }
+        let candidates = self.palette_candidates(cx);
+        let palette = self.palette.clone();
+        palette.update(cx, |p, cx| p.reset(candidates, window, cx));
+        self.palette_open = true;
+        let ws = cx.entity().downgrade();
+        let content = palette.clone();
+        window.open_dialog(cx, move |dialog, _, _| {
+            let ws = ws.clone();
+            dialog
+                .w(px(PALETTE_WIDTH))
+                .close_button(false)
+                .p_2()
+                .on_close(move |_, _, cx| {
+                    if let Some(ws) = ws.upgrade() {
+                        ws.update(cx, |ws, _| ws.palette_open = false);
+                    }
+                })
+                .child(content.clone())
+        });
+        palette.update(cx, |p, cx| p.focus(window, cx));
+    }
+
+    fn close_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if std::mem::take(&mut self.palette_open) {
+            window.close_dialog(cx);
+        }
+    }
+
+    /// 面板候选项：命令、已保存请求（副标题是文件夹路径）、文件夹、环境、历史（最新在前）。
+    pub(crate) fn palette_candidates(&self, cx: &App) -> Vec<Candidate> {
+        let mut out: Vec<Candidate> = PaletteCommand::ALL
+            .iter()
+            .map(|c| Candidate {
+                item: PaletteItem::Command(*c),
+                group: PaletteGroup::Commands,
+                title: c.title(),
+                subtitle: None,
+                method: None,
+            })
+            .collect();
+        let folder_paths: std::collections::HashMap<Ulid, String> =
+            folder_tree::folder_options(collections::collections(cx))
+                .into_iter()
+                .collect();
+        out.extend(self.saved.iter().map(|r| {
+            Candidate {
+                item: PaletteItem::Saved(r.id),
+                group: PaletteGroup::Saved,
+                title: r.name.clone().into(),
+                subtitle: r
+                    .folder
+                    .and_then(|f| folder_paths.get(&f).cloned())
+                    .map(Into::into),
+                method: Some(r.draft.method),
+            }
+        }));
+        out.extend(folder_paths.iter().map(|(id, path)| Candidate {
+            item: PaletteItem::Folder(*id),
+            group: PaletteGroup::Folders,
+            title: path.clone().into(),
+            subtitle: None,
+            method: None,
+        }));
+        let sets = variables::variables(cx);
+        out.push(Candidate {
+            item: PaletteItem::Environment(None),
+            group: PaletteGroup::Environments,
+            title: tr!("palette.no_environment"),
+            subtitle: None,
+            method: None,
+        });
+        out.extend(sets.environments.iter().map(|e| Candidate {
+            item: PaletteItem::Environment(Some(e.id)),
+            group: PaletteGroup::Environments,
+            title: tr!("palette.environment", name = e.name.clone()),
+            subtitle: (sets.active_environment == Some(e.id)).then(|| tr!("palette.active")),
+            method: None,
+        }));
+        out.extend(self.history.iter().map(|h| {
+            Candidate {
+                item: PaletteItem::History(h.id),
+                group: PaletteGroup::History,
+                title: if h.draft.url.is_empty() {
+                    tr!("palette.untitled")
+                } else {
+                    h.draft.url.clone().into()
+                },
+                subtitle: Some(
+                    h.status
+                        .map(|s| s.to_string().into())
+                        .unwrap_or_else(|| tr!("sidebar.history.failed")),
+                ),
+                method: Some(h.draft.method),
+            }
+        }));
+        out
+    }
+
+    /// 执行面板里选中的一项。
+    pub fn run_palette_item(
+        &mut self,
+        item: PaletteItem,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match item {
+            PaletteItem::Command(c) => match c {
+                PaletteCommand::NewTab => self.new_tab(window, cx),
+                PaletteCommand::Save => self.save_active(window, cx),
+                PaletteCommand::Send => {
+                    self.active_tab().update(cx, |tab, cx| tab.send(window, cx))
+                }
+                PaletteCommand::Settings => self.open_settings(window, cx),
+                PaletteCommand::ToggleTheme => self.cycle_theme(window, cx),
+                PaletteCommand::ToggleSidebar => self.toggle_sidebar(cx),
+                PaletteCommand::ImportCurl => self.open_curl_sheet(window, cx),
+                PaletteCommand::ImportCollection => self.open_import_sheet(window, cx),
+                PaletteCommand::Variables => {
+                    self.open_variables_sheet(SheetScope::Global, None, window, cx)
+                }
+                PaletteCommand::Cookies => self.open_cookies_sheet(window, cx),
+                PaletteCommand::CodeGen => self.open_code_sheet(window, cx),
+            },
+            PaletteItem::Saved(id) => self.open_saved(id, window, cx),
+            PaletteItem::Folder(id) => self.reveal_folder(id, cx),
+            PaletteItem::Environment(id) => {
+                variables::set_active_environment(cx, id);
+                cx.notify();
+            }
+            PaletteItem::History(id) => self.open_history_entry(id, window, cx),
+        }
+    }
+
+    /// 在侧栏「已保存」里展开到这个文件夹（含它自己）。
+    fn reveal_folder(&mut self, id: Ulid, cx: &mut Context<Self>) {
+        if collections::collections(cx).get(id).is_none() {
+            return;
+        }
+        self.sidebar_section = SidebarSection::Saved;
+        self.sidebar_collapsed = false;
+        self.expanded_folders
+            .extend(collections::chain(cx, Some(id)));
+        self.persist_workspace(cx);
+        cx.notify();
     }
 
     /// 历史行「与当前响应对比」：左边历史条目，右边当前标签的响应。
@@ -3281,6 +3455,9 @@ impl Render for Workspace {
             .on_action(
                 cx.listener(|this, _: &OpenSettings, window, cx| this.open_settings(window, cx)),
             )
+            .on_action(cx.listener(|this, _: &OpenCommandPalette, window, cx| {
+                this.open_command_palette(window, cx)
+            }))
             .child(self.render_title_bar(cx))
             .when_some(banner(cx), |d, text| d.child(render_banner(text)))
             .child(

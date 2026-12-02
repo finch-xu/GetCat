@@ -38,7 +38,8 @@ actions!(
         SaveRequest,
         DuplicateTab,
         FindInResponse,
-        OpenSettings
+        OpenSettings,
+        OpenCommandPalette
     ]
 );
 
@@ -112,6 +113,7 @@ fn main() {
             KeyBinding::new(primary!("s"), SaveRequest, None),
             KeyBinding::new(primary!("f"), FindInResponse, None),
             KeyBinding::new(primary!(","), OpenSettings, None),
+            KeyBinding::new(primary!("k"), OpenCommandPalette, None),
             // B/C 档行视图：⌘A 全选响应体（⌘C 由 gpui-component 的 Root 统一处理窗口选区）
             KeyBinding::new(
                 primary!("a"),
