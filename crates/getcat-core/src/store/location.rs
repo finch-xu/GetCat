@@ -435,7 +435,11 @@ mod tests {
         std::fs::create_dir(&custom).unwrap();
         location.select(&custom).unwrap();
         let before = std::fs::read_dir(&custom).unwrap().count();
-        assert_eq!(location.peek().unwrap(), custom);
+        // select 存的是规范化路径（macOS 的 /private/var、Windows 的 \\?\ 前缀）
+        assert_eq!(
+            location.peek().unwrap(),
+            std::fs::canonicalize(&custom).unwrap()
+        );
         assert_eq!(std::fs::read_dir(&custom).unwrap().count(), before);
     }
 
