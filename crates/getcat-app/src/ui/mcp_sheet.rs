@@ -73,7 +73,11 @@ impl<T> ListSlot<T> {
 pub enum CallState {
     Idle,
     Running,
-    Done(McpOutcome),
+    Done {
+        outcome: McpOutcome,
+        /// 美化并截断后的原始结果：调用结束时算一次，渲染时直接用（大结果不在每帧重算）
+        pretty: SharedString,
+    },
     Failed(SharedString),
 }
 
@@ -365,7 +369,10 @@ impl McpSheet {
                     return;
                 }
                 this.call = match result {
-                    Ok(Ok(out)) => CallState::Done(out),
+                    Ok(Ok(out)) => CallState::Done {
+                        pretty: result_text(&out.result),
+                        outcome: out,
+                    },
                     Ok(Err(e)) => CallState::Failed(mcp_error_text(&e)),
                     Err(e) => CallState::Failed(e.to_string().into()),
                 };
@@ -635,7 +642,7 @@ impl McpSheet {
                     .child(e.clone())
                     .into_any_element(),
             ),
-            CallState::Done(out) => Some(render_outcome(out, cx)),
+            CallState::Done { outcome, pretty } => Some(render_outcome(outcome, pretty, cx)),
         };
         Some(
             v_flex()
@@ -665,11 +672,10 @@ impl McpSheet {
     }
 }
 
-fn render_outcome(out: &McpOutcome, cx: &App) -> AnyElement {
-    let theme = cx.theme();
-    let muted = theme.muted_foreground;
+/// 结果 JSON 美化后截断到 [`RESULT_JSON_LIMIT`]（按字符边界）
+fn result_text(result: &getcat_core::mcp::JsonValue) -> SharedString {
     let mut json =
-        String::from_utf8_lossy(&pretty_json(out.result.to_string().as_bytes())).into_owned();
+        String::from_utf8_lossy(&pretty_json(result.to_string().as_bytes())).into_owned();
     if json.len() > RESULT_JSON_LIMIT {
         let mut cut = RESULT_JSON_LIMIT;
         while !json.is_char_boundary(cut) {
@@ -678,6 +684,12 @@ fn render_outcome(out: &McpOutcome, cx: &App) -> AnyElement {
         json.truncate(cut);
         json.push_str("\n…");
     }
+    json.into()
+}
+
+fn render_outcome(out: &McpOutcome, pretty: &SharedString, cx: &App) -> AnyElement {
+    let theme = cx.theme();
+    let muted = theme.muted_foreground;
     let block = |text: String| {
         div()
             .p_2()
@@ -706,7 +718,7 @@ fn render_outcome(out: &McpOutcome, cx: &App) -> AnyElement {
                 .text_color(muted)
                 .child(tr!("mcp.raw_result")),
         )
-        .child(block(json))
+        .child(block(pretty.to_string()))
         .when(!out.notifications.is_empty(), |v| {
             v.child(div().text_xs().text_color(muted).child(tr!(
                 "mcp.notifications",
@@ -715,4 +727,21 @@ fn render_outcome(out: &McpOutcome, cx: &App) -> AnyElement {
             .children(out.notifications.iter().map(|n| block(n.to_string())))
         })
         .into_any_element()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{RESULT_JSON_LIMIT, result_text};
+    use getcat_core::mcp::JsonValue;
+
+    #[test]
+    fn result_text_is_pretty_and_capped() {
+        let small: JsonValue = serde_json::json!({"a": 1});
+        assert_eq!(result_text(&small).as_ref(), "{\n  \"a\": 1\n}");
+        // 超大结果截断到上限（按字符边界），末尾标省略号
+        let big: JsonValue = serde_json::json!({"text": "文".repeat(RESULT_JSON_LIMIT)});
+        let text = result_text(&big);
+        assert!(text.len() <= RESULT_JSON_LIMIT + "\n…".len());
+        assert!(text.ends_with('…'));
+    }
 }

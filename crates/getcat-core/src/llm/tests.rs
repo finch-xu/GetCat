@@ -111,3 +111,32 @@ fn tokens_per_s_guards_zero_duration() {
     // 首 token 后立刻结束：生成阶段为 0，退回按总耗时算
     assert_eq!(m.tokens_per_s(), Some(20.0));
 }
+
+#[test]
+fn prompt_overlay_escapes_for_json_bodies() {
+    use crate::model::{BodyKind, RawFormat};
+    let prompt = "say \"hi\"\nnow \\ done";
+    let json = BodyKind::Raw {
+        format: RawFormat::Json,
+        text: r#"{"content":"{{prompt}}"}"#.into(),
+    };
+    let v = prompt_overlay(&json, prompt);
+    assert_eq!(v.key, PROMPT_VAR);
+    assert_eq!(v.value, r#"say \"hi\"\nnow \\ done"#);
+    // 展开后仍是合法 JSON，且内容就是原提示
+    let body = r#"{"content":"{{prompt}}"}"#.replace("{{prompt}}", &v.value);
+    let parsed: serde_json::Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(parsed["content"], prompt);
+    // GraphQL 的变量 / 查询里同样处在字符串字面量中
+    let gql = BodyKind::GraphQl {
+        query: String::new(),
+        variables: String::new(),
+    };
+    assert_eq!(prompt_overlay(&gql, prompt).value, v.value);
+    // 纯文本正文原样插入
+    let text = BodyKind::Raw {
+        format: RawFormat::Text,
+        text: "{{prompt}}".into(),
+    };
+    assert_eq!(prompt_overlay(&text, prompt).value, prompt);
+}

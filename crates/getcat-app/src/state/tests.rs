@@ -9585,7 +9585,7 @@ fn mcp_sheet_connects_and_lists_tools(cx: &mut TestAppContext) {
         cx.read(|app| {
             matches!(
                 sheet.read(app).call,
-                crate::ui::mcp_sheet::CallState::Done(_)
+                crate::ui::mcp_sheet::CallState::Done { .. }
             )
         })
     });
@@ -9643,10 +9643,12 @@ fn mcp_tool_form_calls_with_arguments(cx: &mut TestAppContext) {
     cx.read(|app| {
         let s = sheet.read(app);
         assert!(s.form_error.is_none());
-        let CallState::Done(out) = &s.call else {
+        let CallState::Done { outcome, pretty } = &s.call else {
             panic!("{:?}", s.call)
         };
-        assert_eq!(out.texts(), vec![r#"{"a":1,"b":2}"#.to_string()]);
+        assert_eq!(outcome.texts(), vec![r#"{"a":1,"b":2}"#.to_string()]);
+        // 美化后的结果在调用结束时算好一次，渲染时直接用
+        assert!(pretty.contains("\"content\""));
     });
 }
 
@@ -9793,7 +9795,7 @@ fn model_compare_runs_requests_in_parallel(cx: &mut TestAppContext) {
             s.toggle(ida, window, cx);
             s.toggle(idb, window, cx);
             s.prompt
-                .update(cx, |p, cx| p.set_value("say hi", window, cx));
+                .update(cx, |p, cx| p.set_value("say \"hi\"\nnow", window, cx));
             s.run(cx);
         })
     });
@@ -9806,8 +9808,11 @@ fn model_compare_runs_requests_in_parallel(cx: &mut TestAppContext) {
                 .all(|c| !matches!(c.run, ColumnRun::Idle | ColumnRun::Running { .. }))
         })
     });
-    assert!(sse_seen.try_recv().unwrap().contains("say hi"));
-    assert!(json_seen.try_recv().unwrap().contains("say hi"));
+    // 带引号与换行的提示按 JSON 转义插入：请求体仍是合法 JSON，内容就是原提示
+    for seen in [sse_seen, json_seen] {
+        let body: serde_json::Value = serde_json::from_str(&seen.try_recv().unwrap()).unwrap();
+        assert_eq!(body["messages"][0]["content"], "say \"hi\"\nnow");
+    }
     cx.read(|app| {
         let cols = &sheet.read(app).columns;
         assert_eq!(cols.len(), 2);
@@ -9846,6 +9851,14 @@ fn model_compare_runs_requests_in_parallel(cx: &mut TestAppContext) {
     });
 }
 
+/// 绑定后从不 accept 也不关闭的端口：连接停在 backlog 里，请求一直挂着（可反复连）
+fn blackhole_server() -> String {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    std::mem::forget(listener);
+    format!("http://{addr}/")
+}
+
 #[gpui_kit::test]
 fn closing_model_compare_abandons_requests(cx: &mut TestAppContext) {
     use crate::ui::model_compare_sheet::ColumnRun;
@@ -9855,14 +9868,14 @@ fn closing_model_compare_abandons_requests(cx: &mut TestAppContext) {
     let a = SavedRequest::new(
         "a",
         RequestDraft {
-            url: hanging_server(),
+            url: blackhole_server(),
             ..Default::default()
         },
     );
     let b = SavedRequest::new(
         "b",
         RequestDraft {
-            url: hanging_server(),
+            url: blackhole_server(),
             ..Default::default()
         },
     );
@@ -9905,4 +9918,33 @@ fn closing_model_compare_abandons_requests(cx: &mut TestAppContext) {
         assert!(!s.is_running());
         assert!(s.columns.iter().all(|c| matches!(c.run, ColumnRun::Idle)));
     });
+
+    // 运行中直接点另一个工具（抽屉换内容，不经过收起）：同样放弃
+    cx.update(|window, cx| {
+        ws.update(cx, |ws, cx| {
+            ws.open_tool_section(ToolSection::ModelCompare, window, cx);
+            ws.model_compare_sheet.update(cx, |s, cx| s.run(cx));
+        })
+    });
+    cx.read(|app| assert!(sheet.read(app).is_running()));
+    cx.update(|window, cx| {
+        ws.update(cx, |ws, cx| {
+            ws.open_tool_section(ToolSection::Cookies, window, cx)
+        })
+    });
+    cx.run_until_parked();
+    cx.read(|app| assert!(!sheet.read(app).is_running()));
+
+    // Esc 关闭抽屉（走 Sheet 的 on_close）：同样放弃
+    cx.update(|window, cx| {
+        ws.update(cx, |ws, cx| {
+            ws.open_tool_section(ToolSection::ModelCompare, window, cx);
+            ws.model_compare_sheet.update(cx, |s, cx| s.run(cx));
+        })
+    });
+    cx.run_until_parked();
+    cx.read(|app| assert!(sheet.read(app).is_running()));
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
+    cx.read(|app| assert!(!sheet.read(app).is_running()));
 }

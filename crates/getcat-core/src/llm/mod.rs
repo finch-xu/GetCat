@@ -41,6 +41,33 @@ pub fn cost(m: &Metrics, price_in_per_m: f64, price_out_per_m: f64) -> Option<f6
     Some((input * price_in_per_m + output * price_out_per_m) / 1_000_000.0)
 }
 
+/// 模型对比里注入提示用的变量名（请求正文里写 `{{prompt}}`）
+pub const PROMPT_VAR: &str = "prompt";
+
+/// 提示的覆盖层变量。JSON / GraphQL 正文里 `{{prompt}}` 处在字符串字面量中，
+/// 值按 JSON 字符串转义（不含两侧引号），带引号、换行的提示也不会把请求体弄坏。
+pub fn prompt_overlay(body: &crate::model::BodyKind, prompt: &str) -> crate::model::Variable {
+    use crate::model::{BodyKind, RawFormat};
+    let escape = matches!(
+        body,
+        BodyKind::Raw {
+            format: RawFormat::Json,
+            ..
+        } | BodyKind::GraphQl { .. }
+    );
+    let value = if escape {
+        let quoted = serde_json::to_string(prompt).unwrap_or_default();
+        quoted
+            .strip_prefix('"')
+            .and_then(|q| q.strip_suffix('"'))
+            .unwrap_or(&quoted)
+            .to_string()
+    } else {
+        prompt.to_string()
+    };
+    crate::model::Variable::new(PROMPT_VAR, value)
+}
+
 /// 增量收集：流式响应逐块 `push_chunk`，结束时 `finish`（非流式把整份正文交给 `finish`）
 #[derive(Debug, Default)]
 pub struct MetricsBuilder {

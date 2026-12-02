@@ -10,7 +10,7 @@ use std::time::Instant;
 
 use getcat_core::http::{self, HttpRequest, HttpResponse, RequestError, StreamEvent};
 use getcat_core::llm::{self, Metrics, MetricsBuilder};
-use getcat_core::model::{HttpVersionPref, SavedRequest, Ulid, Variable};
+use getcat_core::model::{HttpVersionPref, SavedRequest, Ulid};
 use gpui_kit::component::{
     ActiveTheme, Disableable, Sizable,
     button::{Button, ButtonVariants},
@@ -32,8 +32,6 @@ use crate::ui::{format_duration, status_color};
 pub const MODEL_COMPARE_SHEET_WIDTH: f32 = 900.;
 pub const MIN_COLUMNS: usize = 2;
 pub const MAX_COLUMNS: usize = 4;
-/// 提示注入用的变量名
-pub const PROMPT_VAR: &str = "prompt";
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum ColumnRun {
@@ -228,7 +226,6 @@ impl ModelCompareSheet {
         self.notice = None;
         let generation = self.generation;
         let prompt = self.prompt.read(cx).text().to_string();
-        let overlay = [Variable::new(PROMPT_VAR, prompt)];
         // 先在只读借用下把所有请求准备好，再逐个发出
         let prepared: Vec<(Ulid, Result<HttpRequest, RequestError>)> = self
             .columns
@@ -239,6 +236,7 @@ impl ModelCompareSheet {
                 };
                 let chain = collections::chain(cx, c.folder);
                 let (effective, _) = collections::effective_draft(cx, c.folder, c.draft.clone());
+                let overlay = [llm::prompt_overlay(&effective.body, &prompt)];
                 let send = getcat_core::pipeline::prepare_send(
                     effective,
                     variables::variables(cx),

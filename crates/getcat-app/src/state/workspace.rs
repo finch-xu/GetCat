@@ -2919,6 +2919,10 @@ impl Workspace {
             self.close_tool_sheet(window, cx);
             return;
         }
+        // 抽屉直接换成别的内容（不经过收起）：模型对比的在途请求同样放弃
+        if self.open_tool == Some(ToolSection::ModelCompare) {
+            self.model_compare_sheet.update(cx, |s, cx| s.stop(cx));
+        }
         match section {
             ToolSection::CodeGen => self.open_code_sheet(window, cx),
             ToolSection::ImportCurl => self.open_curl_sheet(window, cx),
@@ -3422,9 +3426,26 @@ impl Workspace {
             .update(cx, |s, cx| s.refresh(&saved, window, cx));
         self.open_tool = Some(ToolSection::ModelCompare);
         let sheet = self.model_compare_sheet.clone();
+        let ws = cx.entity().downgrade();
         window.open_sheet(cx, move |sh, _, _| {
+            let on_close_sheet = sheet.downgrade();
+            let ws = ws.clone();
             sh.size(px(MODEL_COMPARE_SHEET_WIDTH))
                 .title(div().child(tr!("model_compare.title")))
+                // 点遮罩 / 按 Esc 关闭不经过 close_tool_sheet：在这里放弃在途请求并同步开合状态
+                .on_close(move |_, _, cx| {
+                    if let Some(sheet) = on_close_sheet.upgrade() {
+                        sheet.update(cx, |s, cx| s.stop(cx));
+                    }
+                    if let Some(ws) = ws.upgrade() {
+                        ws.update(cx, |ws, cx| {
+                            if ws.open_tool == Some(ToolSection::ModelCompare) {
+                                ws.open_tool = None;
+                                cx.notify();
+                            }
+                        });
+                    }
+                })
                 .child(sheet.clone())
         });
         cx.notify();
