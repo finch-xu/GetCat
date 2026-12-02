@@ -818,6 +818,83 @@ pub struct RequestSettings {
     /// 老的 `settings.json` 不必迁移，新头自动生效。
     #[serde(default)]
     pub disabled_default_headers: Vec<String>,
+    /// 代理：默认跟随系统（环境变量 / 系统设置）。
+    #[serde(default)]
+    pub proxy: ProxySettings,
+}
+
+/// 代理模式。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ProxyMode {
+    /// 跟随系统（`HTTP_PROXY` / `HTTPS_PROXY` / `NO_PROXY` 与系统代理设置）。
+    #[default]
+    System,
+    /// 手动指定一个代理（HTTP / HTTPS / SOCKS5），所有请求都走它，例外列表除外。
+    Manual,
+    /// 一律直连，连环境变量里的代理也忽略。
+    None,
+}
+
+impl ProxyMode {
+    pub const ALL: [ProxyMode; 3] = [ProxyMode::System, ProxyMode::Manual, ProxyMode::None];
+
+    pub fn index(self) -> usize {
+        Self::ALL.iter().position(|m| *m == self).unwrap_or(0)
+    }
+
+    pub fn from_index(ix: usize) -> Self {
+        Self::ALL.get(ix).copied().unwrap_or_default()
+    }
+}
+
+/// 代理设置。`url` 与 `no_proxy` 支持 `{{var}}`（构建 client 前由调用方按当前变量展开）。
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct ProxySettings {
+    #[serde(default)]
+    pub mode: ProxyMode,
+    /// `http://host:port`、`https://…`、`socks5://…` 或 `socks5h://…`，可带 `user:pass@`。
+    #[serde(default)]
+    pub url: String,
+    /// 逗号分隔的直连例外：域名（含子域）、IP、CIDR，`*` 表示全部直连。
+    #[serde(default)]
+    pub no_proxy: String,
+}
+
+/// 代理地址不合法的原因。
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum ProxyError {
+    #[error("proxy URL is empty")]
+    Empty,
+    #[error("unsupported proxy scheme: {0}")]
+    Scheme(String),
+    #[error("invalid proxy URL: {0}")]
+    Invalid(String),
+}
+
+impl ProxySettings {
+    /// 手动模式下校验代理地址；含 `{{` 的留到展开后再说。
+    pub fn validate(&self) -> Result<(), ProxyError> {
+        if self.mode != ProxyMode::Manual {
+            return Ok(());
+        }
+        let url = self.url.trim();
+        if url.is_empty() {
+            return Err(ProxyError::Empty);
+        }
+        if url.contains("{{") {
+            return Ok(());
+        }
+        let parsed = url::Url::parse(url).map_err(|e| ProxyError::Invalid(e.to_string()))?;
+        match parsed.scheme() {
+            "http" | "https" | "socks5" | "socks5h" => {}
+            other => return Err(ProxyError::Scheme(other.to_string())),
+        }
+        if parsed.host_str().is_none_or(str::is_empty) {
+            return Err(ProxyError::Invalid(url.to_string()));
+        }
+        Ok(())
+    }
 }
 
 /// 默认**不限**总超时。调接口时「慢」和「挂了」得由人来判断：卡在 30 s 上限
@@ -840,6 +917,7 @@ impl Default for RequestSettings {
             max_redirects: default_max_redirects(),
             verify_tls: true,
             disabled_default_headers: Vec::new(),
+            proxy: ProxySettings::default(),
         }
     }
 }

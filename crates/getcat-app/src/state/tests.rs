@@ -6760,6 +6760,52 @@ fn history_duplicate_and_restart_keep_folder_context(cx: &mut TestAppContext) {
     });
 }
 
+/// 代理地址引用变量：发送走展开后的代理；变量变了，下一次发送走新代理（client 重建）。
+#[gpui_kit::test]
+fn proxy_variable_change_rebuilds_clients(cx: &mut TestAppContext) {
+    // settings::install / update 会触碰进程级的 locale
+    let _locale = crate::i18n::locale_test_lock();
+    let (cx, _store, _dir) = init_with_store(cx);
+    let (first, first_rx) = echo_server("{}");
+    let (second, second_rx) = echo_server("{}");
+    cx.update(|_, cx| {
+        variables::update(cx, |s| {
+            s.globals.push(Variable::new("proxy", first.clone()))
+        });
+        settings::install(cx, None);
+        settings::update(cx, |s| {
+            s.request.proxy = getcat_core::model::ProxySettings {
+                mode: getcat_core::model::ProxyMode::Manual,
+                url: "{{proxy}}".into(),
+                no_proxy: String::new(),
+            }
+        });
+    });
+    let tab = new_tab(cx);
+    change_url(&tab, "http://target.invalid/a", cx);
+    cx.update(|window, cx| tab.update(cx, |t, cx| t.send(window, cx)));
+    let raw = first_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+    assert!(
+        raw.starts_with("GET http://target.invalid/a HTTP/1.1"),
+        "{raw}"
+    );
+    wait_until(cx, |cx| {
+        cx.read(|app| !tab.read(app).response.is_in_flight())
+    });
+
+    cx.update(|_, cx| {
+        variables::update(cx, |s| s.globals[0].value = second.clone());
+    });
+    cx.run_until_parked();
+    change_url(&tab, "http://target.invalid/b", cx);
+    cx.update(|window, cx| tab.update(cx, |t, cx| t.send(window, cx)));
+    let raw = second_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+    assert!(
+        raw.starts_with("GET http://target.invalid/b HTTP/1.1"),
+        "{raw}"
+    );
+}
+
 /// 代码生成与实际发送用同一份合成结果。
 #[gpui_kit::test]
 fn code_sheet_uses_the_effective_request(cx: &mut TestAppContext) {

@@ -2525,6 +2525,72 @@ settings:
     zh-TW: 預設開啟，遇到有問題的憑證會直接交握失敗。除錯本機自我簽署的介面時可關閉；關閉後仍會偵測憑證問題，並在回應的「憑證」頁籤裡顯示。
     ja: デフォルトはオンで、不正な証明書ではハンドシェイクが失敗します。ローカルの自己署名エンドポイントをデバッグするときはオフにできます。オフでも証明書の問題は検出され、レスポンスの「証明書」タブに表示されます。
     fr: "Activé par défaut : un certificat invalide fait échouer la négociation. Désactivez-le pour déboguer des services locaux auto-signés ; les problèmes de certificat restent détectés et affichés dans l’onglet Certificat de la réponse."
+  proxy:
+    en: Proxy
+    zh-CN: 代理
+    zh-TW: 代理
+    ja: プロキシ
+    fr: Proxy
+  proxy_mode:
+    en: Mode
+    zh-CN: 模式
+    zh-TW: 模式
+    ja: モード
+    fr: Mode
+  proxy_mode_desc:
+    en: "System follows HTTP_PROXY / HTTPS_PROXY / NO_PROXY and the OS settings; None always connects directly."
+    zh-CN: "跟随系统：使用 HTTP_PROXY / HTTPS_PROXY / NO_PROXY 与系统设置；不使用：一律直连。"
+    zh-TW: "跟隨系統：使用 HTTP_PROXY / HTTPS_PROXY / NO_PROXY 與系統設定；不使用：一律直連。"
+    ja: "システム：HTTP_PROXY / HTTPS_PROXY / NO_PROXY と OS の設定に従います。使用しない：常に直接接続します。"
+    fr: "Système : suit HTTP_PROXY / HTTPS_PROXY / NO_PROXY et les réglages du système ; Aucun : connexion toujours directe."
+  proxy_system:
+    en: System
+    zh-CN: 跟随系统
+    zh-TW: 跟隨系統
+    ja: システム
+    fr: Système
+  proxy_manual:
+    en: Manual
+    zh-CN: 手动
+    zh-TW: 手動
+    ja: 手動
+    fr: Manuel
+  proxy_none:
+    en: None
+    zh-CN: 不使用
+    zh-TW: 不使用
+    ja: 使用しない
+    fr: Aucun
+  proxy_url:
+    en: Proxy URL
+    zh-CN: 代理地址
+    zh-TW: 代理位址
+    ja: プロキシ URL
+    fr: URL du proxy
+  proxy_url_desc:
+    en: "Manual mode only. http://, https:// or socks5://, optionally with user:pass@. {{variables}} are supported."
+    zh-CN: "仅手动模式。支持 http://、https://、socks5://，可带 user:pass@，可使用 {{变量}}。"
+    zh-TW: "僅手動模式。支援 http://、https://、socks5://，可帶 user:pass@，可使用 {{變數}}。"
+    ja: "手動モードのみ。http://、https://、socks5:// に対応し、user:pass@ や {{変数}} も使えます。"
+    fr: "Mode manuel uniquement. http://, https:// ou socks5://, avec user:pass@ en option. Les {{variables}} sont prises en charge."
+  proxy_no_proxy:
+    en: Bypass list
+    zh-CN: 直连例外
+    zh-TW: 直連例外
+    ja: 除外リスト
+    fr: Liste d’exclusion
+  proxy_no_proxy_desc:
+    en: "Comma-separated hosts, IPs or CIDRs that connect directly, e.g. localhost, 127.0.0.1, .internal.example.com"
+    zh-CN: "逗号分隔的直连主机、IP 或网段，例如 localhost, 127.0.0.1, .internal.example.com"
+    zh-TW: "以逗號分隔的直連主機、IP 或網段，例如 localhost, 127.0.0.1, .internal.example.com"
+    ja: "直接接続するホスト・IP・CIDR をカンマ区切りで指定（例：localhost, 127.0.0.1, .internal.example.com）"
+    fr: "Hôtes, IP ou CIDR en connexion directe, séparés par des virgules, p. ex. localhost, 127.0.0.1, .internal.example.com"
+  proxy_invalid:
+    en: "Invalid proxy URL (%{error}). Requests will fail until it is fixed."
+    zh-CN: "代理地址无效（%{error}）。修正之前请求会失败。"
+    zh-TW: "代理位址無效（%{error}）。修正之前請求會失敗。"
+    ja: "プロキシ URL が無効です（%{error}）。修正するまでリクエストは失敗します。"
+    fr: "URL de proxy invalide (%{error}). Les requêtes échoueront tant qu’elle n’est pas corrigée."
   storage:
     en: Storage
     zh-CN: 存储位置

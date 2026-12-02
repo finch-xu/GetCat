@@ -19,8 +19,8 @@ pub use error::RequestError;
 
 use crate::body::spill::{HEAD_BYTES, SpillFile};
 use crate::model::{
-    ApiKeyLocation, AuthConfig, BodyKind, FormValue, HttpVersionPref, Method, RequestDraft,
-    RequestSettings, ResponseMeta,
+    ApiKeyLocation, AuthConfig, BodyKind, FormValue, HttpVersionPref, Method, ProxyMode,
+    ProxySettings, RequestDraft, RequestSettings, ResponseMeta,
 };
 use crate::tls;
 use crate::url::build_url;
@@ -329,8 +329,34 @@ fn build_client_tuned(
     if settings.timeout_secs > 0 {
         builder = builder.timeout(Duration::from_secs(settings.timeout_secs));
     }
+    builder = apply_proxy(builder, &settings.proxy);
     tune(builder).build().expect("reqwest client")
 }
+
+/// 按代理设置配置 builder。手动模式的地址在设置界面已校验；这里仍解析失败（比如变量展开后不合法）
+/// 时**不**退回直连——用户以为在走代理，悄悄直连会泄露流量——而是指向一个必然连不上的代理，
+/// 让请求明确失败。
+fn apply_proxy(builder: reqwest::ClientBuilder, proxy: &ProxySettings) -> reqwest::ClientBuilder {
+    match proxy.mode {
+        ProxyMode::System => builder,
+        ProxyMode::None => builder.no_proxy(),
+        ProxyMode::Manual => {
+            let no_proxy = reqwest::NoProxy::from_string(proxy.no_proxy.trim());
+            let configured = proxy
+                .validate()
+                .ok()
+                .and_then(|()| reqwest::Proxy::all(proxy.url.trim()).ok());
+            let proxy = configured.unwrap_or_else(|| {
+                tracing::warn!("invalid proxy URL; requests will fail instead of going direct");
+                reqwest::Proxy::all(UNREACHABLE_PROXY).expect("static proxy URL")
+            });
+            builder.proxy(proxy.no_proxy(no_proxy))
+        }
+    }
+}
+
+/// 代理地址不合法时用的占位：保留地址的 0 端口，连接必然失败。
+const UNREACHABLE_PROXY: &str = "http://127.0.0.1:0";
 
 /// 三个 HTTP 版本偏好各一个 client。
 ///
@@ -761,7 +787,10 @@ pub(crate) async fn execute_with_threshold(
 mod tests {
     use super::*;
     use crate::body::spill::HEAD_BYTES;
-    use crate::model::{BodyKind, FormField, FormValue, KeyValue, Method, RawFormat, RequestDraft};
+    use crate::model::{
+        BodyKind, FormField, FormValue, KeyValue, Method, ProxyMode, ProxySettings, RawFormat,
+        RequestDraft,
+    };
     use std::io::Write;
     use std::path::PathBuf;
     use wiremock::matchers::{
@@ -863,6 +892,7 @@ mod tests {
                             max_redirects: 3,
                             verify_tls,
                             disabled_default_headers: disabled_default_headers.clone(),
+                            ..RequestSettings::default()
                         });
                     }
                 }
@@ -1262,6 +1292,111 @@ mod tests {
             }
         }
         assert_eq!(last.expect("progress").received, 8192);
+    }
+
+    /// 假代理：接一条连接，把请求行回传，回 200。
+    fn fake_proxy() -> (String, std::sync::mpsc::Receiver<String>) {
+        use std::io::{BufRead, BufReader};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            if let Ok((stream, _)) = listener.accept() {
+                let mut reader = BufReader::new(stream.try_clone().unwrap());
+                let mut line = String::new();
+                let _ = reader.read_line(&mut line);
+                let _ = tx.send(line.trim_end().to_string());
+                let mut stream = stream;
+                let _ = stream.write_all(
+                    b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok",
+                );
+            }
+        });
+        (format!("http://{addr}"), rx)
+    }
+
+    fn proxy_settings(mode: ProxyMode, url: &str, no_proxy: &str) -> RequestSettings {
+        RequestSettings {
+            proxy: ProxySettings {
+                mode,
+                url: url.into(),
+                no_proxy: no_proxy.into(),
+            },
+            ..RequestSettings::default()
+        }
+    }
+
+    #[tokio::test]
+    async fn manual_proxy_routes_requests() {
+        let (proxy, rx) = fake_proxy();
+        let client = build_client_with(&proxy_settings(ProxyMode::Manual, &proxy, ""));
+        let req = prepare(&draft(Method::Get, "http://target.invalid/x?y=1".into())).unwrap();
+        let resp = execute(&client, req, None).await.unwrap();
+        assert_eq!(resp.meta.status, 200);
+        let line = rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert_eq!(line, "GET http://target.invalid/x?y=1 HTTP/1.1");
+    }
+
+    #[tokio::test]
+    async fn no_proxy_list_bypasses_the_proxy() {
+        let (proxy, rx) = fake_proxy();
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .respond_with(ResponseTemplate::new(204))
+            .mount(&server)
+            .await;
+        let client = build_client_with(&proxy_settings(
+            ProxyMode::Manual,
+            &proxy,
+            "localhost, 127.0.0.1",
+        ));
+        let req = prepare(&draft(Method::Get, format!("{}/direct", server.uri()))).unwrap();
+        let resp = execute(&client, req, None).await.unwrap();
+        assert_eq!(resp.meta.status, 204, "直连到了 mock 服务器");
+        assert!(rx.try_recv().is_err(), "代理不该收到请求");
+    }
+
+    #[test]
+    fn proxy_settings_validate_urls() {
+        assert!(
+            proxy_settings(ProxyMode::Manual, "http://127.0.0.1:8080", "")
+                .proxy
+                .validate()
+                .is_ok()
+        );
+        assert!(
+            proxy_settings(ProxyMode::Manual, "socks5://127.0.0.1:1080", "")
+                .proxy
+                .validate()
+                .is_ok()
+        );
+        assert!(
+            proxy_settings(ProxyMode::Manual, "{{proxy}}", "")
+                .proxy
+                .validate()
+                .is_ok(),
+            "变量展开前不校验"
+        );
+        assert!(
+            proxy_settings(ProxyMode::Manual, "", "")
+                .proxy
+                .validate()
+                .is_err()
+        );
+        assert!(
+            proxy_settings(ProxyMode::Manual, "ftp://x", "")
+                .proxy
+                .validate()
+                .is_err()
+        );
+        assert!(
+            proxy_settings(ProxyMode::System, "", "")
+                .proxy
+                .validate()
+                .is_ok()
+        );
+        let old: RequestSettings = serde_json::from_str("{}").unwrap();
+        assert_eq!(old.proxy.mode, ProxyMode::System, "旧设置文件默认跟随系统");
     }
 
     #[tokio::test]

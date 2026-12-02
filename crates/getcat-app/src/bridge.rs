@@ -6,9 +6,12 @@ use getcat_core::http::{
 };
 use getcat_core::model::{HttpVersionPref, RequestSettings};
 use getcat_core::store::{copy_atomic_user, write_atomic_user};
+use getcat_core::vars;
 use gpui_kit::{App, Global, Task};
 use gpui_tokio::Tokio;
 use tokio::sync::mpsc;
+
+use crate::state::variables;
 
 /// 全局共享的 reqwest Client 组；发送流程按 Tab 选的 HTTP 版本从这里取用。
 pub struct HttpClient(pub HttpClients);
@@ -20,8 +23,22 @@ pub fn init(cx: &mut App) {
 }
 
 /// 按请求设置重建全局 client（设置改动后调用）。正在进行的请求继续用旧 client 直到结束。
+/// 代理地址与例外列表里的 `{{var}}` 按全局变量 + 当前环境展开（client 级设置，不看文件夹）。
 pub fn rebuild_client(cx: &mut App, settings: &RequestSettings) {
-    cx.set_global(HttpClient(http::build_clients_with(settings)));
+    let mut settings = settings.clone();
+    if proxy_uses_variables(&settings) {
+        let sets = variables::variables(cx);
+        let ctx = sets.context(&[]);
+        let mut resolver = vars::Resolver::new(&ctx);
+        resolver.resolve_in(&mut settings.proxy.url);
+        resolver.resolve_in(&mut settings.proxy.no_proxy);
+    }
+    cx.set_global(HttpClient(http::build_clients_with(&settings)));
+}
+
+/// 代理设置是否引用了变量：是的话变量一变就得重建 client。
+pub fn proxy_uses_variables(settings: &RequestSettings) -> bool {
+    settings.proxy.url.contains("{{") || settings.proxy.no_proxy.contains("{{")
 }
 
 /// 在 tokio runtime 上执行请求；返回的 gpui Task 被 drop 时底层 tokio 任务自动 abort。

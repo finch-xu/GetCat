@@ -3,7 +3,9 @@
 //! 设置值的读写都走 [`crate::state::settings`]（请求段改了重建 HTTP client、字号直接套到主题），
 //! 主题偏好仍记在 [`Workspace`]（它属于布局状态，写进 `workspace.json`）。
 
-use getcat_core::model::{EDITOR_FONT_SIZE_RANGE, LanguagePref, ThemePref, UpdateSourcePref};
+use getcat_core::model::{
+    EDITOR_FONT_SIZE_RANGE, LanguagePref, ProxyMode, ThemePref, UpdateSourcePref,
+};
 use gpui_kit::component::{
     ActiveTheme, Disableable, Icon, IconName, Sizable, WindowExt,
     button::{Button, ButtonVariants},
@@ -20,8 +22,8 @@ use gpui_kit::component::{
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AnyElement, App, Entity, FontWeight, IntoElement, ParentElement, SharedString, Styled,
-    WeakEntity, Window, div, img, px, rems,
+    AnyElement, App, Entity, FontWeight, InteractiveElement, IntoElement, ParentElement,
+    SharedString, Styled, WeakEntity, Window, div, img, px, rems,
 };
 use gpui_updater_core::UpdateStatus;
 
@@ -310,6 +312,83 @@ fn request_page() -> SettingPage {
                 .description(tr!("settings.verify_tls_desc")),
             ),
         )
+        .group(proxy_group())
+}
+
+fn proxy_mode_key(mode: ProxyMode) -> SharedString {
+    match mode {
+        ProxyMode::System => "system".into(),
+        ProxyMode::Manual => "manual".into(),
+        ProxyMode::None => "none".into(),
+    }
+}
+
+fn proxy_mode_label(mode: ProxyMode) -> SharedString {
+    match mode {
+        ProxyMode::System => tr!("settings.proxy_system"),
+        ProxyMode::Manual => tr!("settings.proxy_manual"),
+        ProxyMode::None => tr!("settings.proxy_none"),
+    }
+}
+
+/// 代理：模式 + 手动模式下的地址与直连例外。地址不合法时在下方给出错误（请求会失败而不是悄悄直连）。
+fn proxy_group() -> SettingGroup {
+    SettingGroup::new()
+        .title(tr!("settings.proxy"))
+        .item(
+            SettingItem::new(
+                tr!("settings.proxy_mode"),
+                SettingField::dropdown(
+                    ProxyMode::ALL
+                        .iter()
+                        .map(|m| (proxy_mode_key(*m), proxy_mode_label(*m)))
+                        .collect(),
+                    |cx| proxy_mode_key(settings::settings(cx).request.proxy.mode),
+                    |value, cx| {
+                        let mode = ProxyMode::ALL
+                            .iter()
+                            .copied()
+                            .find(|m| proxy_mode_key(*m) == value)
+                            .unwrap_or_default();
+                        settings::update(cx, |s| s.request.proxy.mode = mode);
+                    },
+                )
+                .default_value(proxy_mode_key(ProxyMode::System)),
+            )
+            .description(tr!("settings.proxy_mode_desc")),
+        )
+        .item(
+            SettingItem::new(
+                tr!("settings.proxy_url"),
+                SettingField::input(
+                    |cx| settings::settings(cx).request.proxy.url.into(),
+                    |value, cx| settings::update(cx, |s| s.request.proxy.url = value.to_string()),
+                ),
+            )
+            .description(tr!("settings.proxy_url_desc")),
+        )
+        .item(
+            SettingItem::new(
+                tr!("settings.proxy_no_proxy"),
+                SettingField::input(
+                    |cx| settings::settings(cx).request.proxy.no_proxy.into(),
+                    |value, cx| {
+                        settings::update(cx, |s| s.request.proxy.no_proxy = value.to_string())
+                    },
+                ),
+            )
+            .description(tr!("settings.proxy_no_proxy_desc")),
+        )
+        .item(SettingItem::render(|_, _, cx| {
+            let error = settings::settings(cx).request.proxy.validate().err();
+            div()
+                .id("proxy-error")
+                .text_xs()
+                .text_color(cx.theme().danger)
+                .when_some(error, |d, e| {
+                    d.child(tr!("settings.proxy_invalid", error = e.to_string()))
+                })
+        }))
 }
 
 /// 「检查更新」页：启动时自动检查的开关 + 当前状态与动作。
