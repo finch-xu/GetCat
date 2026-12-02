@@ -15,8 +15,10 @@ use crate::url::extract_path_params;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SyncPlan {
     pub root: Ulid,
-    /// servers[0] 变了时的新 base URL。
+    /// 规范的 servers[0] 变了、且新地址非空、与当前 base URL 不同时，提议的新 base URL。
     pub base_url: Option<String>,
+    /// 规范的 servers[0] 与上次记下的不同：应用时记到根文件夹的来源里。
+    pub spec_server: Option<String>,
     /// 要新建的 tag 文件夹（父级是根文件夹）。
     pub new_folders: Vec<Folder>,
     /// 新增的请求，folder 已指向现有或 `new_folders` 里的文件夹。
@@ -96,14 +98,26 @@ pub fn plan(
         .get(root)
         .map(|f| f.config.base_url.clone())
         .unwrap_or_default();
-    let base_url = fresh
+    // 上次记下的规范地址；没记过（旧数据）时退回当前 base URL
+    let recorded = tree
+        .get(root)
+        .and_then(|f| f.source.as_ref())
+        .and_then(|s| s.server.clone())
+        .unwrap_or_else(|| current_base.clone());
+    let fresh_server = fresh
         .root()
         .map(|f| f.config.base_url.clone())
-        .filter(|b| *b != current_base);
+        .unwrap_or_default();
+    let spec_server = (fresh_server != recorded).then(|| fresh_server.clone());
+    // 只有规范自己换了地址才提议改；规范去掉 servers（空）时不清空用户的 base URL
+    let base_url = spec_server
+        .clone()
+        .filter(|s| !s.is_empty() && *s != current_base);
 
     let mut plan = SyncPlan {
         root,
         base_url,
+        spec_server,
         new_folders: Vec::new(),
         added: Vec::new(),
         changed: Vec::new(),
@@ -361,6 +375,7 @@ mod tests {
             "/pets/{id}": {"get": {"operationId": "show", "tags": ["pets"]}}
         }));
         next.folders[0].config.base_url = "https://v2.example.com".into();
+        next.folders[0].source.as_mut().unwrap().server = Some("https://v2.example.com".into());
         let p = plan(first.folders[0].id, &tree, &existing, &next);
         assert_eq!(p.base_url.as_deref(), Some("https://v2.example.com"));
         assert_eq!(p.added.len(), 1);
@@ -507,6 +522,29 @@ mod tests {
             p.changed[0].merged.draft.path_params,
             vec![KeyValue::new("id", "7")]
         );
+    }
+
+    #[test]
+    fn sync_base_url_follows_spec_changes_not_user_edits() {
+        let first = v1();
+        let (mut tree, existing) = workspace(&first);
+        let root = first.folders[0].id;
+        // 用户把 base URL 改成了变量：规范没变就不提议改回去
+        tree.get_mut(root).unwrap().config.base_url = "{{host}}".into();
+        assert!(plan(root, &tree, &existing, &v1()).base_url.is_none());
+        // 规范自己换了地址：提议，并记下新的规范地址
+        let mut moved = v1();
+        moved.folders[0].config.base_url = "https://v2.example.com".into();
+        moved.folders[0].source.as_mut().unwrap().server = Some("https://v2.example.com".into());
+        let p = plan(root, &tree, &existing, &moved);
+        assert_eq!(p.base_url.as_deref(), Some("https://v2.example.com"));
+        assert_eq!(p.spec_server.as_deref(), Some("https://v2.example.com"));
+        // 规范去掉了 servers：不提议清空用户的 base URL
+        let mut gone = v1();
+        gone.folders[0].config.base_url = String::new();
+        gone.folders[0].source.as_mut().unwrap().server = Some(String::new());
+        let p = plan(root, &tree, &existing, &gone);
+        assert!(p.base_url.is_none());
     }
 
     #[test]

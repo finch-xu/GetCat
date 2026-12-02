@@ -129,6 +129,7 @@ impl Cx {
             kind: SourceKind::Postman,
             spec: self.spec.clone(),
             operation_id: item.get("id").and_then(Value::as_str).map(str::to_string),
+            server: None,
         });
         self.bundle.requests.push(saved);
     }

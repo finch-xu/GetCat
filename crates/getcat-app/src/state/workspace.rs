@@ -2193,6 +2193,16 @@ pub enum FolderNameTarget {
 }
 
 /// 新成员在某个父级下的排序键：排在现有同级之后。
+/// 解析规范文本（不碰 App，可在后台线程跑）；必须仍是 OpenAPI / Swagger。
+pub(crate) fn parse_spec(text: &str, spec: Option<&str>) -> Result<ImportBundle, SharedString> {
+    let (format, fresh) = getcat_core::import::import_collection(text, spec)
+        .map_err(|e| tr!("dialog.resync.parse_failed", error = e.to_string()))?;
+    if format == ImportFormat::Postman {
+        return Err(tr!("dialog.resync.not_openapi"));
+    }
+    Ok(fresh)
+}
+
 /// 读规范文件；失败信息带上路径，用户才知道去哪找。
 pub(crate) fn read_spec(path: &str) -> Result<String, SharedString> {
     std::fs::read_to_string(path).map_err(|e| {
@@ -2651,7 +2661,8 @@ impl Workspace {
             .map(|s| s.spec.clone())
     }
 
-    /// 用规范文本算同步计划。文本必须仍是 OpenAPI / Swagger。
+    /// 用规范文本算同步计划（测试用；界面上解析放在后台，见 [`Self::start_resync`]）。
+    #[cfg(test)]
     pub fn resync_plan_from_text(
         &self,
         id: Ulid,
@@ -2659,34 +2670,37 @@ impl Workspace {
         cx: &App,
     ) -> Result<SyncPlan, SharedString> {
         let spec = Self::resync_spec_path(id, cx);
-        let (format, fresh) = getcat_core::import::import_collection(text, spec.as_deref())
-            .map_err(|e| tr!("dialog.resync.parse_failed", error = e.to_string()))?;
-        if format == ImportFormat::Postman {
-            return Err(tr!("dialog.resync.not_openapi"));
-        }
-        Ok(spec_sync::plan(
-            id,
-            collections::collections(cx),
-            &self.saved,
-            &fresh,
-        ))
+        let fresh = parse_spec(text, spec.as_deref())?;
+        Ok(self.resync_plan_from_bundle(id, &fresh, cx))
+    }
+
+    /// 比对已解析的规范与工作区现状（只是遍历比较，主线程上做很便宜）。
+    pub fn resync_plan_from_bundle(&self, id: Ulid, fresh: &ImportBundle, cx: &App) -> SyncPlan {
+        spec_sync::plan(id, collections::collections(cx), &self.saved, fresh)
     }
 
     /// 应用同步计划：新文件夹、base URL、新增与变更的请求。规范里没有了的请求不动。
-    pub fn apply_sync_plan(&mut self, plan: SyncPlan, cx: &mut Context<Self>) {
+    /// 打开着的、没有未保存修改的标签跟着换成同步后的内容；有修改的标签保留用户草稿。
+    pub fn apply_sync_plan(&mut self, plan: SyncPlan, window: &mut Window, cx: &mut Context<Self>) {
         let SyncPlan {
             root,
             base_url,
+            spec_server,
             new_folders,
             added,
             changed,
             ..
         } = plan;
         collections::update(cx, |c| {
-            if let Some(base) = base_url
-                && let Some(f) = c.get_mut(root)
-            {
-                f.config.base_url = base;
+            if let Some(f) = c.get_mut(root) {
+                if let Some(base) = base_url {
+                    f.config.base_url = base;
+                }
+                if let Some(server) = spec_server
+                    && let Some(source) = f.source.as_mut()
+                {
+                    source.server = Some(server);
+                }
             }
             let start = c
                 .children(Some(root))
@@ -2700,14 +2714,45 @@ impl Workspace {
                 c.folders.push(f);
             }
         });
-        for request in added
-            .into_iter()
-            .chain(changed.into_iter().map(|c| c.merged))
-        {
+        for request in added {
             self.upsert_saved(request, cx);
         }
-        // 打开着的 Tab 若对应被改的请求，它们的草稿是用户的，不替换（Tab 仍显示旧内容直到重开）
+        for change in changed {
+            let merged = change.merged;
+            for tab in self.tabs_for_saved(merged.id, cx) {
+                tab.update(cx, |t, cx| {
+                    if t.dirty {
+                        return;
+                    }
+                    t.load_draft(&merged.draft, window, cx);
+                    t.mark_clean(cx);
+                    t.save_draft_now(cx);
+                });
+            }
+            self.upsert_saved(merged, cx);
+        }
         cx.notify();
+    }
+
+    fn tabs_for_saved(&self, id: Ulid, cx: &App) -> Vec<Entity<RequestTab>> {
+        self.tabs
+            .iter()
+            .filter(|t| t.read(cx).saved_id == Some(id))
+            .cloned()
+            .collect()
+    }
+
+    /// 有未保存修改、同步时不会更新的标签所对应的请求名。
+    fn dirty_tabs_in_plan(&self, plan: &SyncPlan, cx: &App) -> Vec<String> {
+        plan.changed
+            .iter()
+            .filter(|c| {
+                self.tabs_for_saved(c.merged.id, cx)
+                    .iter()
+                    .any(|t| t.read(cx).dirty)
+            })
+            .map(|c| c.merged.name.clone())
+            .collect()
     }
 
     /// 右键「从规范重新同步…」：后台读规范文件，算出计划后弹确认框。
@@ -2717,11 +2762,15 @@ impl Workspace {
         };
         cx.spawn_in(window, async move |this, cx| {
             let read_path = path.clone();
-            let text = cx
-                .background_spawn(async move { read_spec(&read_path) })
+            // 读文件 + 解析 + 生成示例都在后台：几百个接口的规范也不卡界面
+            let fresh = cx
+                .background_spawn(async move {
+                    let text = read_spec(&read_path)?;
+                    parse_spec(&text, Some(&read_path))
+                })
                 .await;
             let _ = this.update_in(cx, |ws, window, cx| {
-                let plan = text.and_then(|t| ws.resync_plan_from_text(id, &t, cx));
+                let plan = fresh.map(|f| ws.resync_plan_from_bundle(id, &f, cx));
                 match plan {
                     Err(e) => info_dialog(tr!("dialog.resync.failed_title"), vec![e], window, cx),
                     Ok(plan) if plan.is_empty() => info_dialog(
@@ -2745,7 +2794,12 @@ impl Workspace {
             .get(plan.root)
             .map(|f| f.name.clone())
             .unwrap_or_default();
-        let lines = resync_lines(&plan);
+        let mut lines = resync_lines(&plan);
+        let dirty = self.dirty_tabs_in_plan(&plan, cx);
+        if !dirty.is_empty() {
+            lines.push((true, tr!("dialog.resync.dirty_tabs", count = dirty.len())));
+            lines.extend(dirty.into_iter().map(|n| (false, SharedString::from(n))));
+        }
         let weak = cx.entity().downgrade();
         let plan = Rc::new(plan);
         window.open_dialog(cx, move |dialog, _, _| {
@@ -2788,7 +2842,9 @@ impl Workspace {
                                 .on_click(move |_, window, cx| {
                                     if let Some(ws) = apply_ws.upgrade() {
                                         let plan = (*plan).clone();
-                                        ws.update(cx, |ws, cx| ws.apply_sync_plan(plan, cx));
+                                        ws.update(cx, |ws, cx| {
+                                            ws.apply_sync_plan(plan, window, cx)
+                                        });
                                     }
                                     window.close_dialog(cx);
                                 }),

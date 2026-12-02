@@ -7779,12 +7779,23 @@ fn resync_applies_plan(cx: &mut TestAppContext) {
     assert_eq!(plan.added.len(), 1);
     assert_eq!(plan.changed.len(), 1);
     assert!(plan.removed.is_empty());
-    cx.update(|_, cx| ws.update(cx, |ws, cx| ws.apply_sync_plan(plan, cx)));
+    cx.update(|window, cx| ws.update(cx, |ws, cx| ws.apply_sync_plan(plan, window, cx)));
     cx.read(|app| {
         let tree = collections::collections(app);
         assert_eq!(
             tree.get(root).unwrap().config.base_url,
             "https://api.petstore.example.com/v2"
+        );
+        // 记下新的规范地址：下次同步不再把它当差异
+        assert_eq!(
+            tree.get(root)
+                .unwrap()
+                .source
+                .as_ref()
+                .unwrap()
+                .server
+                .as_deref(),
+            Some("https://api.petstore.example.com/v2")
         );
         let saved = ws.read(app).saved();
         assert_eq!(saved.len(), 8);
@@ -7828,4 +7839,72 @@ fn resync_missing_spec_reports_error(cx: &mut TestAppContext) {
         cx.read(|app| Workspace::resync_spec_path(plain, app))
             .is_none()
     );
+}
+
+/// 规范解析是纯函数，不碰 App：可以整个放到后台线程跑（大规范不卡界面）。
+#[test]
+fn spec_parsing_runs_without_app_context() {
+    let bundle = crate::state::workspace::parse_spec(PETSTORE_FIXTURE, Some("/s.yaml")).unwrap();
+    assert_eq!(bundle.requests.len(), 7);
+    assert!(crate::state::workspace::parse_spec(POSTMAN_FIXTURE, None).is_err());
+}
+
+/// 同步后，打开着且没改动的标签跟着更新；有未保存修改的标签不动（用户的草稿优先）。
+#[gpui_kit::test]
+fn resync_refreshes_clean_tabs_and_leaves_dirty_ones(cx: &mut TestAppContext) {
+    let (cx, _store, _dir) = init_with_store(cx);
+    let ws = cx.update(|window, cx| cx.new(|cx| Workspace::new(window, cx)));
+    let (_, bundle) =
+        getcat_core::import::import_collection(PETSTORE_FIXTURE, Some("/s.yaml")).unwrap();
+    let root = cx.update(|_, cx| ws.update(cx, |ws, cx| ws.apply_import(bundle, cx)));
+    let id_of = |name: &str, cx: &mut VisualTestContext| {
+        cx.read(|app| {
+            ws.read(app)
+                .saved()
+                .iter()
+                .find(|r| r.name == name)
+                .unwrap()
+                .id
+        })
+    };
+    let list = id_of("List all pets", cx);
+    let create = id_of("Create a pet", cx);
+    cx.update(|window, cx| {
+        ws.update(cx, |ws, cx| {
+            ws.open_saved(list, window, cx);
+            ws.open_saved(create, window, cx);
+        })
+    });
+    // 把 create 的标签改脏
+    let create_tab = cx.read(|app| {
+        let ws = ws.read(app);
+        (0..ws.tab_count())
+            .map(|i| ws.tab_at(i))
+            .find(|t| t.read(app).saved_id == Some(create))
+            .unwrap()
+    });
+    change_url(&create_tab, "/pets?mine=1", cx);
+    let next = PETSTORE_FIXTURE.replace("  /pets:\n", "  /animals:\n");
+    let plan = cx
+        .read(|app| ws.read(app).resync_plan_from_text(root, &next, app))
+        .unwrap();
+    assert_eq!(plan.changed.len(), 2, "list 与 create 的 URL 都变了");
+    cx.update(|window, cx| ws.update(cx, |ws, cx| ws.apply_sync_plan(plan, window, cx)));
+    cx.read(|app| {
+        let ws = ws.read(app);
+        let tab_url = |id: Ulid| {
+            (0..ws.tab_count())
+                .map(|i| ws.tab_at(i))
+                .find(|t| t.read(app).saved_id == Some(id))
+                .map(|t| t.read(app).draft(app).url)
+                .unwrap()
+        };
+        assert_eq!(tab_url(list), "/animals");
+        assert_eq!(tab_url(create), "/pets?mine=1", "脏标签保留用户的草稿");
+        let list_tab = (0..ws.tab_count())
+            .map(|i| ws.tab_at(i))
+            .find(|t| t.read(app).saved_id == Some(list))
+            .unwrap();
+        assert!(!list_tab.read(app).dirty, "刷新后的标签仍是干净的");
+    });
 }

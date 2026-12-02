@@ -694,6 +694,10 @@ pub struct Source {
     pub kind: SourceKind,
     pub spec: String,
     pub operation_id: Option<String>,
+    /// OpenAPI 根文件夹：上次导入 / 同步时规范的 servers[0]。重新同步只在规范自己的地址变了时
+    /// 才提议改 base URL，用户手改过的 base URL 不会被当成「差异」改回去。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub server: Option<String>,
 }
 
 /// 一条已保存请求：一个文件一条（`requests/<ulid>.json`）。
@@ -1410,6 +1414,7 @@ mod tests {
             kind: SourceKind::OpenApi,
             spec: "https://api.example.com/openapi.json".into(),
             operation_id: Some("listUsers".into()),
+            server: None,
         });
         assert_eq!(req.created_at, req.updated_at);
         let json = serde_json::to_string(&req).unwrap();

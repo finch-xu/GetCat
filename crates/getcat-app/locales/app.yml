@@ -2596,6 +2596,12 @@ dialog:
       zh-TW: "規範中已沒有（%{count}）——保留，如需要請手動刪除"
       ja: "仕様から削除済み（%{count}）— 保持されます。必要なら手動で削除してください"
       fr: "Absentes de la spécification (%{count}) — conservées, supprimez-les si besoin"
+    dirty_tabs:
+      en: "Open tabs with unsaved changes are not updated (%{count})"
+      zh-CN: "有未保存修改的标签不会更新（%{count}）"
+      zh-TW: "有未儲存修改的分頁不會更新（%{count}）"
+      ja: "未保存の変更があるタブは更新されません（%{count}）"
+      fr: "Les onglets ouverts avec des modifications non enregistrées ne sont pas mis à jour (%{count})"
     apply:
       en: "Apply"
       zh-CN: "应用"

@@ -284,6 +284,7 @@ mod tests {
             kind: crate::model::SourceKind::OpenApi,
             spec: "/specs/petstore.yaml".into(),
             operation_id: None,
+            server: None,
         });
         let json = serde_json::to_string(&imported).unwrap();
         let back: Folder = serde_json::from_str(&json).unwrap();

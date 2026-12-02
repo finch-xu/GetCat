@@ -43,6 +43,7 @@ pub fn import(doc: &Value, spec_path: Option<&str>) -> Result<ImportBundle, Impo
         kind: SourceKind::OpenApi,
         spec: spec.clone(),
         operation_id: None,
+        server: Some(root.config.base_url.clone()),
     });
     let mut cx = Cx {
         doc,
@@ -233,6 +234,7 @@ impl<'a> Cx<'a> {
             kind: SourceKind::OpenApi,
             spec: self.spec.clone(),
             operation_id: Some(operation_key(op, &upper, path)),
+            server: None,
         });
         self.bundle.requests.push(saved);
     }
@@ -653,7 +655,8 @@ mod tests {
             Some(Source {
                 kind: SourceKind::OpenApi,
                 spec: "/specs/petstore.yaml".into(),
-                operation_id: None
+                operation_id: None,
+                server: Some("https://api.petstore.example.com/v1".into())
             })
         );
         assert_eq!(b.requests.len(), 7);
