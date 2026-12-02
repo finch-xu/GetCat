@@ -10,7 +10,7 @@ Linux、Windows 三个平台的依赖并集，已排除仅测试期使用的 dev
 > 依赖变化后请重新生成本文件：`python3 scripts/gen-third-party.py`
 
 
-共 **954** 个第三方依赖，分属 **33** 种许可证声明。
+共 **959** 个第三方依赖，分属 **33** 种许可证声明。
 
 ## 依赖清单
 
@@ -595,7 +595,7 @@ _572 个依赖_
 
 ### MIT
 
-_203 个依赖_
+_207 个依赖_
 
 | 依赖 | 版本 | 来源 | 备注 |
 | --- | --- | --- | --- |
@@ -719,6 +719,10 @@ _203 个依赖_
 | `schemars` | 1.2.3 | [github.com/GREsau/schemars](https://github.com/GREsau/schemars) |  |
 | `schemars_derive` | 1.2.3 | [github.com/GREsau/schemars](https://github.com/GREsau/schemars) |  |
 | `seahash` | 4.1.0 | [gitlab.redox-os.org/redox-os/seahash](https://gitlab.redox-os.org/redox-os/seahash) |  |
+| `serde_json_path` | 0.7.2 | [github.com/hiltontj/serde_json_path](https://github.com/hiltontj/serde_json_path) |  |
+| `serde_json_path_core` | 0.2.2 | [github.com/hiltontj/serde_json_path](https://github.com/hiltontj/serde_json_path) |  |
+| `serde_json_path_macros` | 0.1.6 | [github.com/hiltontj/serde_json_path](https://github.com/hiltontj/serde_json_path) |  |
+| `serde_json_path_macros_internal` | 0.1.2 | [github.com/hiltontj/serde_json_path](https://github.com/hiltontj/serde_json_path) |  |
 | `serde_yaml_ng` | 0.10.0 | [github.com/acatton/serde-yaml-ng](https://github.com/acatton/serde-yaml-ng) |  |
 | `sharded-slab` | 0.1.7 | [github.com/hawkw/sharded-slab](https://github.com/hawkw/sharded-slab) |  |
 | `simd-adler32` | 0.3.10 | [github.com/mcountryman/simd-adler32](https://github.com/mcountryman/simd-adler32) |  |
@@ -805,7 +809,7 @@ _203 个依赖_
 
 ### Apache-2.0
 
-_50 个依赖_
+_51 个依赖_
 
 | 依赖 | 版本 | 来源 | 备注 |
 | --- | --- | --- | --- |
@@ -856,6 +860,7 @@ _50 个依赖_
 | `gpui-tokio` | 0.1.0 | — |  |
 | `khronos_api` | 3.1.0 | [github.com/brendanzab/gl-rs/](https://github.com/brendanzab/gl-rs/) |  |
 | `similar` | 2.7.0 | [github.com/mitsuhiko/similar](https://github.com/mitsuhiko/similar) |  |
+| `similar` | 3.2.1 | [github.com/mitsuhiko/similar](https://github.com/mitsuhiko/similar) |  |
 | `spirv` | 0.4.0+sdk-1.4.341.0 | [github.com/gfx-rs/rspirv](https://github.com/gfx-rs/rspirv) |  |
 | `sync_wrapper` | 1.0.2 | [github.com/Actyx/sync_wrapper](https://github.com/Actyx/sync_wrapper) |  |
 | `unicode-linebreak` | 0.1.5 | [github.com/axelf4/unicode-linebreak](https://github.com/axelf4/unicode-linebreak) |  |
