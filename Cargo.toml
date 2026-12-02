@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/getcat-core", "crates/getcat-app", "crates/gpui-tokio"]
+members = ["crates/getcat-core", "crates/getcat-app", "crates/getcat-cli", "crates/gpui-tokio"]
 
 [workspace.package]
 version = "1.0.1"
@@ -67,6 +67,8 @@ tokio-rustls = { version = "0.26.6", default-features = false }
 
 # dev
 wiremock = "0.6.5"
+# 命令行参数解析（getcat-cli）
+clap = { version = "4.5", default-features = false, features = ["std", "derive", "help", "usage", "error-context"] }
 flate2 = "1.1.11"
 
 [profile.dev]

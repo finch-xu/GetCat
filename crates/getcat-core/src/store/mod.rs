@@ -15,7 +15,8 @@ pub use codec::{FORMAT_VERSION, StoreError};
 pub use disk::{
     COLLECTIONS_FILE, COOKIES_FILE, DRAFTS_DIR, HISTORY_BODY_EXT, HISTORY_DIR, HISTORY_FILE,
     Layout, LoadError, Loaded, OAUTH_TOKENS_FILE, REQUESTS_DIR, SETTINGS_FILE, VARIABLES_FILE,
-    WORKSPACE_FILE, copy_atomic, copy_atomic_user, load_all, write_atomic, write_atomic_user,
+    WORKSPACE_FILE, copy_atomic, copy_atomic_user, load_all, load_all_readonly, write_atomic,
+    write_atomic_user,
 };
 pub use writer::{COALESCE_WINDOW, FLUSH_TIMEOUT, StoreWriter};
 

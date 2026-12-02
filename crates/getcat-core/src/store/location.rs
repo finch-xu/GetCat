@@ -92,30 +92,9 @@ impl DataLocation {
 
     /// 不在失败时悄悄换目录：损坏的引导配置也会返回错误，由应用显示存储不可用。
     pub fn resolve(&self) -> Result<PathBuf, LocationError> {
-        match fs::read(self.config_path()) {
-            Ok(bytes) => {
-                let config: LocationConfig = serde_json::from_slice(&bytes)
-                    .map_err(|e| LocationError::Config(e.to_string()))?;
-                if config.version != 1 {
-                    return Err(LocationError::Config(format!(
-                        "unsupported version {}",
-                        config.version
-                    )));
-                }
-                if config.root.is_absolute() {
-                    return existing_root(config.root);
-                }
-                // 便携默认目录只存相对名字，移动 exe 文件夹后仍可找到。
-                if config.root == Path::new(PORTABLE_DATA_DIR)
-                    && let Some(dir) = &self.portable_dir
-                {
-                    return existing_root(dir.join(config.root));
-                }
-                Err(LocationError::Config(
-                    "expected an absolute data path".into(),
-                ))
-            }
-            Err(e) if e.kind() == io::ErrorKind::NotFound => {
+        match self.configured_root()? {
+            Some(root) => existing_root(root),
+            None => {
                 let default = self.default_root();
                 ensure_complete(&default)?;
                 if self.portable_dir.is_some()
@@ -130,8 +109,43 @@ impl DataLocation {
                     Ok(default)
                 }
             }
-            Err(e) => Err(e.into()),
         }
+    }
+
+    /// 只读版 [`Self::resolve`]：只看引导配置，不建目录、不检查迁移标记（命令行运行器用）。
+    pub fn peek(&self) -> Result<PathBuf, LocationError> {
+        Ok(self
+            .configured_root()?
+            .unwrap_or_else(|| self.default_root()))
+    }
+
+    /// 引导配置里记的目录；没有配置文件时为 None。
+    fn configured_root(&self) -> Result<Option<PathBuf>, LocationError> {
+        let bytes = match fs::read(self.config_path()) {
+            Ok(bytes) => bytes,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
+            Err(e) => return Err(e.into()),
+        };
+        let config: LocationConfig =
+            serde_json::from_slice(&bytes).map_err(|e| LocationError::Config(e.to_string()))?;
+        if config.version != 1 {
+            return Err(LocationError::Config(format!(
+                "unsupported version {}",
+                config.version
+            )));
+        }
+        if config.root.is_absolute() {
+            return Ok(Some(config.root));
+        }
+        // 便携默认目录只存相对名字，移动 exe 文件夹后仍可找到。
+        if config.root == Path::new(PORTABLE_DATA_DIR)
+            && let Some(dir) = &self.portable_dir
+        {
+            return Ok(Some(dir.join(config.root)));
+        }
+        Err(LocationError::Config(
+            "expected an absolute data path".into(),
+        ))
     }
 
     /// 只保存下一次启动使用的位置；调用方保留当前 Store，不热切换。
@@ -409,6 +423,20 @@ mod tests {
         let path = root.join(file);
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         fs::write(path, bytes).unwrap();
+    }
+
+    #[test]
+    fn peek_follows_config_without_creating_anything() {
+        let dir = tempfile::tempdir().unwrap();
+        let location = DataLocation::new(dir.path().join("system"), None);
+        assert_eq!(location.peek().unwrap(), dir.path().join("system"));
+        assert!(!dir.path().join("system").exists());
+        let custom = dir.path().join("custom");
+        std::fs::create_dir(&custom).unwrap();
+        location.select(&custom).unwrap();
+        let before = std::fs::read_dir(&custom).unwrap().count();
+        assert_eq!(location.peek().unwrap(), custom);
+        assert_eq!(std::fs::read_dir(&custom).unwrap().count(), before);
     }
 
     #[test]

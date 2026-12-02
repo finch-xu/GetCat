@@ -262,24 +262,36 @@ pub struct Loaded {
 
 /// 一次性读取数据目录内全部文件（spec §9.4）。不存在的目录 / 文件视为空；损坏文件改名隔离并继续。
 pub fn load_all(layout: &Layout) -> Loaded {
-    let mut errors = Vec::new();
-    let workspace = load_file(&layout.workspace_path(), &mut errors);
-    let settings = load_file(&layout.settings_path(), &mut errors);
-    let variables = load_file(&layout.variables_path(), &mut errors);
-    let collections =
-        load_file::<Collections>(&layout.collections_path(), &mut errors).map(|mut c| {
-            c.repair();
-            c
-        });
-    let cookies = load_file(&layout.cookies_path(), &mut errors);
-    let oauth_tokens = load_file(&layout.oauth_tokens_path(), &mut errors);
-    let history = load_file::<HistoryLog>(&layout.history_path(), &mut errors)
+    load(layout, true)
+}
+
+/// 只读版 [`load_all`]：损坏文件只报告、不改名（命令行运行器用，数据目录可能在 Git 仓库里或正被应用使用）。
+pub fn load_all_readonly(layout: &Layout) -> Loaded {
+    load(layout, false)
+}
+
+fn load(layout: &Layout, isolate: bool) -> Loaded {
+    let mut ctx = LoadCtx {
+        errors: Vec::new(),
+        isolate,
+    };
+    let errors = &mut ctx;
+    let workspace = load_file(&layout.workspace_path(), errors);
+    let settings = load_file(&layout.settings_path(), errors);
+    let variables = load_file(&layout.variables_path(), errors);
+    let collections = load_file::<Collections>(&layout.collections_path(), errors).map(|mut c| {
+        c.repair();
+        c
+    });
+    let cookies = load_file(&layout.cookies_path(), errors);
+    let oauth_tokens = load_file(&layout.oauth_tokens_path(), errors);
+    let history = load_file::<HistoryLog>(&layout.history_path(), errors)
         .map(|log| log.entries)
         .unwrap_or_default();
     let mut requests = Vec::new();
-    load_dir(&layout.requests_dir(), &mut requests, &mut errors);
+    load_dir(&layout.requests_dir(), &mut requests, errors);
     let mut drafts = Vec::new();
-    load_dir(&layout.drafts_dir(), &mut drafts, &mut errors);
+    load_dir(&layout.drafts_dir(), &mut drafts, errors);
     Loaded {
         workspace,
         settings,
@@ -290,17 +302,27 @@ pub fn load_all(layout: &Layout) -> Loaded {
         history,
         drafts,
         requests,
-        errors,
+        errors: ctx.errors,
     }
 }
 
+struct LoadCtx {
+    errors: Vec<LoadError>,
+    /// 解析失败的文件是否改名隔离。
+    isolate: bool,
+}
+
 /// 读取目录内所有 `*.json` 普通文件（按文件名排序）；临时文件与 `.corrupt-*` 因扩展名不同被自然忽略。
-fn load_dir<T: DeserializeOwned>(dir: &Path, out: &mut Vec<T>, errors: &mut Vec<LoadError>) {
+fn load_dir<T: DeserializeOwned>(dir: &Path, out: &mut Vec<T>, ctx: &mut LoadCtx) {
     let entries = match fs::read_dir(dir) {
         Ok(entries) => entries,
         Err(e) if e.kind() == io::ErrorKind::NotFound => return,
         Err(e) => {
-            record(dir, format!("Couldn't read directory: {e}"), errors);
+            record(
+                dir,
+                format!("Couldn't read directory: {e}"),
+                &mut ctx.errors,
+            );
             return;
         }
     };
@@ -310,26 +332,30 @@ fn load_dir<T: DeserializeOwned>(dir: &Path, out: &mut Vec<T>, errors: &mut Vec<
         .collect();
     paths.sort();
     for path in paths {
-        if let Some(value) = load_file(&path, errors) {
+        if let Some(value) = load_file(&path, ctx) {
             out.push(value);
         }
     }
 }
 
 /// 单个文件：不存在 → None；读不出来 → 记录（不改名，文件可能只是暂时不可读）；解析失败 → 隔离。
-fn load_file<T: DeserializeOwned>(path: &Path, errors: &mut Vec<LoadError>) -> Option<T> {
+fn load_file<T: DeserializeOwned>(path: &Path, ctx: &mut LoadCtx) -> Option<T> {
     let bytes = match fs::read(path) {
         Ok(bytes) => bytes,
         Err(e) if e.kind() == io::ErrorKind::NotFound => return None,
         Err(e) => {
-            record(path, format!("Couldn't read file: {e}"), errors);
+            record(path, format!("Couldn't read file: {e}"), &mut ctx.errors);
             return None;
         }
     };
     match decode::<T>(&bytes) {
         Ok(value) => Some(value),
+        Err(err) if ctx.isolate => {
+            quarantine(path, &err, &mut ctx.errors);
+            None
+        }
         Err(err) => {
-            quarantine(path, &err, errors);
+            record(path, format!("File is corrupt: {err}"), &mut ctx.errors);
             None
         }
     }
@@ -399,6 +425,19 @@ mod tests {
         let loaded = load_all(&layout);
         assert_eq!(loaded.settings, Some(settings));
         assert!(loaded.errors.is_empty());
+    }
+
+    #[test]
+    fn readonly_load_reports_corrupt_files_without_renaming() {
+        let (_dir, layout) = layout();
+        std::fs::write(layout.settings_path(), b"{not json").unwrap();
+        let loaded = load_all_readonly(&layout);
+        assert!(loaded.settings.is_none());
+        assert_eq!(loaded.errors.len(), 1);
+        assert_eq!(
+            entries(layout.root()),
+            vec!["drafts", "history", "requests", "settings.json"]
+        );
     }
 
     #[test]

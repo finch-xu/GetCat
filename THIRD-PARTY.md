@@ -10,13 +10,13 @@ Linux、Windows 三个平台的依赖并集，已排除仅测试期使用的 dev
 > 依赖变化后请重新生成本文件：`python3 scripts/gen-third-party.py`
 
 
-共 **959** 个第三方依赖，分属 **33** 种许可证声明。
+共 **962** 个第三方依赖，分属 **33** 种许可证声明。
 
 ## 依赖清单
 
 ### Apache-2.0 OR MIT
 
-_572 个依赖_
+_573 个依赖_
 
 | 依赖 | 版本 | 来源 | 备注 |
 | --- | --- | --- | --- |
@@ -100,6 +100,7 @@ _572 个依赖_
 | `cipher` | 0.5.2 | [github.com/RustCrypto/traits](https://github.com/RustCrypto/traits) |  |
 | `clap` | 4.6.9 | [github.com/clap-rs/clap](https://github.com/clap-rs/clap) |  |
 | `clap_builder` | 4.6.7 | [github.com/clap-rs/clap](https://github.com/clap-rs/clap) |  |
+| `clap_derive` | 4.6.9 | [github.com/clap-rs/clap](https://github.com/clap-rs/clap) |  |
 | `clap_lex` | 1.1.2 | [github.com/clap-rs/clap](https://github.com/clap-rs/clap) |  |
 | `cmake` | 0.1.58 | [github.com/rust-lang/cmake-rs](https://github.com/rust-lang/cmake-rs) |  |
 | `cmov` | 0.5.4 | [github.com/RustCrypto/utils](https://github.com/RustCrypto/utils) |  |
@@ -954,13 +955,15 @@ _13 个依赖_
 
 ### MIT OR Unlicense
 
-_10 个依赖_
+_12 个依赖_
 
 | 依赖 | 版本 | 来源 | 备注 |
 | --- | --- | --- | --- |
 | `aho-corasick` | 1.1.5 | [github.com/BurntSushi/aho-corasick](https://github.com/BurntSushi/aho-corasick) |  |
 | `byteorder` | 1.5.0 | [github.com/BurntSushi/byteorder](https://github.com/BurntSushi/byteorder) |  |
 | `byteorder-lite` | 0.1.0 | [github.com/image-rs/byteorder-lite](https://github.com/image-rs/byteorder-lite) |  |
+| `csv` | 1.4.0 | [github.com/BurntSushi/rust-csv](https://github.com/BurntSushi/rust-csv) |  |
+| `csv-core` | 0.1.13 | [github.com/BurntSushi/rust-csv](https://github.com/BurntSushi/rust-csv) |  |
 | `globset` | 0.4.21 | [github.com/BurntSushi/ripgrep/tree/master/crates/globset](https://github.com/BurntSushi/ripgrep/tree/master/crates/globset) |  |
 | `ignore` | 0.4.34 | [github.com/BurntSushi/ripgrep/tree/master/crates/ignore](https://github.com/BurntSushi/ripgrep/tree/master/crates/ignore) |  |
 | `memchr` | 2.8.3 | [github.com/BurntSushi/memchr](https://github.com/BurntSushi/memchr) |  |

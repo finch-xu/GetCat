@@ -1,0 +1,21 @@
+[package]
+name = "getcat-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "Run GetCat collections from the command line"
+
+[[bin]]
+name = "getcat-cli"
+path = "src/main.rs"
+
+[dependencies]
+getcat-core.workspace = true
+clap.workspace = true
+tokio.workspace = true
+
+[dev-dependencies]
+wiremock.workspace = true
+tempfile.workspace = true
+serde_json.workspace = true
