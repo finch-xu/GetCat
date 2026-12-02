@@ -39,6 +39,14 @@ impl<'a> VarContext<'a> {
         Self { layers }
     }
 
+    /// 在最高优先级再叠一层（运行器的数据行：盖过环境）。空切片等于不叠。
+    pub fn with_overlay(mut self, overlay: &'a [Variable]) -> Self {
+        if !overlay.is_empty() {
+            self.layers.push(overlay);
+        }
+        self
+    }
+
     /// 高层优先；同层取第一条启用的。
     fn lookup(&self, name: &str) -> Option<&'a str> {
         self.layers.iter().rev().find_map(|layer| {

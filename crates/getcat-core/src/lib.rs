@@ -16,6 +16,7 @@ pub mod import;
 pub mod jsonpath;
 pub mod model;
 pub mod ops;
+pub mod pipeline;
 pub mod postman_env;
 pub mod sse;
 pub mod store;

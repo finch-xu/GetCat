@@ -6,8 +6,8 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 
-use getcat_core::model::{PreOp, RequestDraft, Ulid, VariableSets};
-use getcat_core::ops::{self, OpOutcome, PostReport};
+use getcat_core::model::{RequestDraft, Ulid, VariableSets};
+use getcat_core::ops::{self, PostReport};
 use getcat_core::store::LoadError;
 use getcat_core::vars::{self, Resolved};
 use gpui_kit::{App, Global};
@@ -97,39 +97,12 @@ pub fn resolve(cx: &App, chain: &[Ulid], draft: RequestDraft) -> Resolved {
     vars::resolve_draft(draft, &variables(cx).context(chain))
 }
 
-/// 一次发送的准备结果，见 [`prepare_send`]。
-pub struct PreparedSend {
-    /// 执行过前置操作的变量表副本；没有启用的前置操作时为 None（不复制、也无需提交）。
-    /// 调用方要等请求真正能发出（`http::prepare` 成功）后再用 [`update`] 装回全局——
-    /// 发不出去就直接丢掉，全局不变、不写盘。
-    pub next: Option<VariableSets>,
-    /// 每条启用的前置操作一行。
-    pub pre_results: Vec<(PreOp, OpOutcome)>,
-    /// 按副本替换后的草稿；`unresolved` 已并入前置操作值里的未解析名。
-    pub resolved: Resolved,
-}
+pub use getcat_core::pipeline::PreparedSend;
 
-/// 发送前的变量处理：在全局变量表的**副本**上依次执行前置操作，再按副本替换草稿——
-/// 顺序决定了 `{{ts}}` 能引用前置操作刚设的值。本函数不改全局、不写盘。
-/// 按值接收草稿，理由同 [`resolve`]。
+/// 发送前的变量处理（逻辑在 core，见 [`getcat_core::pipeline::prepare_send`]）：在全局变量表的
+/// **副本**上执行前置操作再替换。本函数不改全局、不写盘。
 pub fn prepare_send(cx: &App, chain: &[Ulid], draft: RequestDraft) -> PreparedSend {
-    let current = variables(cx);
-    if !draft.pre_ops.iter().any(|o| o.enabled) {
-        return PreparedSend {
-            next: None,
-            pre_results: Vec::new(),
-            resolved: vars::resolve_draft(draft, &current.context(chain)),
-        };
-    }
-    let mut next = current.clone();
-    let pre = ops::run_pre_ops(&draft.pre_ops, &mut next, chain);
-    let mut resolved = vars::resolve_draft(draft, &next.context(chain));
-    resolved.unresolved.extend(pre.unresolved);
-    PreparedSend {
-        next: Some(next),
-        pre_results: pre.results,
-        resolved,
-    }
+    getcat_core::pipeline::prepare_send(draft, variables(cx), chain, &[])
 }
 
 /// 把后置提取的值写进变量表，并把写不进去的提取行改写为「跳过」。
