@@ -34,8 +34,14 @@ GPU-rendered · Light on resources · No account · Your data stays local · No 
 - **Complete request building**: GET / POST / PUT / PATCH / DELETE / HEAD / OPTIONS; path parameters (`{name}` in the URL), query, and headers; bodies as form-data (text and file fields, files streamed with a known length), x-www-form-urlencoded, raw JSON / Text / XML, or a whole binary file.
 - **LLM streaming debugging**: SSE (text/event-stream) responses render as they arrive — no waiting for the stream to finish. The stream formats of OpenAI Chat Completions / Responses and Anthropic Messages are recognized automatically, with three views (event list / assembled text / raw) plus TTFT, event count, token usage, and generation-rate stats. The sidebar ships request templates for all three APIs (plain text / with image / streaming), and for both MCP protocol eras.
 - **Commands in and out**: the right-hand rail turns the current request into a cURL / Python snippet, and takes one back — paste a curl command (a browser's "Copy as cURL" works as-is) and it becomes a new tab, with anything that couldn't be carried over listed explicitly.
-- **Variables & pre/post operations**: global / category / environment scopes with `{{var}}` and `{{$timestamp}}`; set variables before sending, extract response fields and assert afterwards — no scripting; Postman environment import/export; secret variables are masked in the UI.
-- **Your data is yours**: no history, no stored responses, nothing uploaded anywhere. Saved requests, drafts, and settings are pretty-printed JSON files you can hand-edit and track in Git.
+- **Collections in folders**: nest saved requests in folders as deep as you like, drag to move, and give each folder a base URL, auth, headers, variables, and pre/post operations that everything inside inherits.
+- **Auth and network**: Bearer, Basic, API key, Digest, AWS Signature V4, and OAuth 2.0 (client credentials, authorization code + PKCE, with token caching and refresh); client certificates (mTLS); system / manual / no proxy; a cookie jar per environment.
+- **Import and export**: Postman Collection v2.0 / v2.1, OpenAPI 3.0 / 3.1 and Swagger 2.0 (JSON or YAML) with a preview before importing; re-sync a folder from its OpenAPI spec; export folders back to Postman.
+- **History that helps**: searchable request history (URL, method, status, time window), optional saved responses with a line-by-line diff, JSONPath filtering of JSON responses, and a ⌘K command palette.
+- **Collection runner and CLI**: run a folder in order with iterations, delays, stop-on-failure, and CSV / JSON data files; export JSON or JUnit reports. `getcat-cli` runs the same collections from a terminal or CI.
+- **Beyond REST**: GraphQL bodies with schema introspection and field completion; WebSocket connections with a message timeline and saved message templates; an MCP client that lists tools / resources / prompts and calls tools through generated forms; side-by-side model comparison with TTFT, token usage, throughput, and cost estimates.
+- **Variables & pre/post operations**: global / folder / environment scopes with `{{var}}` and `{{$timestamp}}`; set variables before sending, extract response fields and assert afterwards — no scripting; Postman environment import/export; secret variables are masked in the UI.
+- **Your data is yours**: no account, nothing uploaded anywhere. Saved requests, folders, variables, history, and settings are pretty-printed JSON files you can hand-edit and track in Git; storing response bodies in history is opt-in.
 - **Theme and language follow the system**, or pin them to light / dark and English / Simplified Chinese / Traditional Chinese / Japanese / French. The title bar is custom-drawn, so all three platforms look the same.
 - **Accessible**: every control has an accessible name and works with screen readers.
 
@@ -122,7 +128,9 @@ Neither is code-signed yet, so SmartScreen will stop it the first time. For the 
 1. Pick a method, type a URL, and press **⌘ Enter** (Ctrl Enter on Windows / Linux) to send.
 2. Fill in parameters under the Params / Headers / Body tabs; any `{name}` in the URL shows up automatically in the path parameter table.
 3. The response pane shows status / time / size, toggles between Pretty and Raw, searches with **⌘ F**, and saves to a file.
-4. **⌘ S** saves the request to the sidebar — click it later to load it back. Saved requests support one-level categories: pick or create a category when saving, browse by category in the sidebar.
+4. **⌘ S** saves the request to the sidebar — click it later to load it back. Pick a folder when saving; right-click a folder for its settings, to run it, or to export it.
+5. **⌘ K** opens the command palette: jump to any command, saved request, folder, environment, or history entry.
+6. The right-hand rail holds the tools: code generation, cURL and collection import, variables, cookies, the collection runner, MCP, and model comparison. A URL starting with `ws://` or `wss://` switches the tab to WebSocket mode.
 
 | Action | macOS | Windows / Linux |
 |---|---|---|
@@ -131,9 +139,20 @@ Neither is code-signed yet, so SmartScreen will stop it the first time. For the 
 | Collapse sidebar | ⌘ B | Ctrl B |
 | Save request | ⌘ S | Ctrl S |
 | Search in response | ⌘ F | Ctrl F |
+| Command palette | ⌘ K | Ctrl K |
 | Settings | ⌘ , | Ctrl , |
 
-Settings cover the interface language (system / English / Simplified Chinese / Traditional Chinese / Japanese / French), request timeout, redirects, TLS verification, editor font size, and whether to check for updates at startup.
+Settings cover the interface language (system / English / Simplified Chinese / Traditional Chinese / Japanese / French), request timeout, redirects, TLS verification, proxy, client certificates, cookies, history retention, editor font size, and whether to check for updates at startup.
+
+### Command line
+
+`getcat-cli` runs a folder of saved requests outside the app — the same data directory (or `--data-dir`), read-only, so it is safe to point at a directory tracked in Git:
+
+```bash
+getcat-cli run "API/Users" --env Staging --data rows.csv --reporter junit --out report.xml
+```
+
+It exits with 0 when everything passes, 1 when a request or assertion fails, and 2 for usage or data errors. Build it with `cargo build --release -p getcat-cli`; `getcat-cli run --help` lists every option.
 
 ### Data directory
 
@@ -155,9 +174,14 @@ Migration copies a snapshot taken at its start; later edits stay in the current 
 
 ```
 workspace.json          # tab order, sidebar, split direction, theme preference
+settings.json           # application settings
+collections.json        # folder tree and folder settings
+variables.json          # global / folder / environment variables
+history.json            # request history (history/<id>.body holds saved responses, if enabled)
+cookies.json            # cookie jar, one per environment
+oauth_tokens.json       # cached OAuth 2.0 tokens
 requests/<ulid>.json    # one file per saved request
 drafts/<tab-id>.json    # one draft per tab
-settings.json           # application settings
 ```
 
 Writes are atomic (temp file → rename), so a crash never leaves a half-written file; a file that fails to parse is renamed to `.corrupt-<timestamp>` and skipped. Headers such as `Authorization` are stored in plain text (same as Postman's and Insomnia's local stores), with 0600 file permissions on Unix.
@@ -168,8 +192,10 @@ Writes are atomic (temp file → rename), so a crash never leaves a half-written
 
 ```
 crates/
-├─ getcat-core   # UI-free core: request model, sending (reqwest + tokio), large-response tiering and spill-to-disk, JSON file storage
-└─ getcat-app    # GPUI interface: Workspace / RequestTab state, settings dialog, in-app updates
+├─ getcat-core   # UI-free core: request model, sending (reqwest + tokio), large-response tiering and spill-to-disk,
+│                #   variables and pre/post operations, import/export, collection runner, GraphQL, WebSocket, MCP, JSON file storage
+├─ getcat-app    # GPUI interface: Workspace / RequestTab state, sheets and dialogs, in-app updates
+└─ getcat-cli    # command-line collection runner (binary getcat-cli), read-only over the data directory
 ```
 
 - The UI is built on Zed's [gpui](https://github.com/zed-industries/zed/tree/main/crates/gpui) plus [GPUI Kit](https://github.com/longbridge/gpui-kit) (the gpui-component library). Following the Kit 0.6 convention, the app depends on the single crates.io `gpui-kit` crate, which pins the matching gpui release.
@@ -197,7 +223,7 @@ python3 tools/testserver/server.py                             # 127.0.0.1:8765,
 python3 tools/testserver/server.py --port 9000 --host 0.0.0.0  # different port / reachable from other devices
 ```
 
-Before committing: `cargo fmt --all`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace`. CI builds and tests on all three platforms and uses cargo-deny to block copyleft dependencies.
+Before committing: `cargo fmt --all`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace`. CI runs on demand (`gh workflow run ci.yml`), builds and tests on all three platforms, and uses cargo-deny to block copyleft dependencies.
 
 ## License
 

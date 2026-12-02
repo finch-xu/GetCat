@@ -34,8 +34,14 @@ Rendu GPU · Léger en ressources · Sans compte · Vos données restent en loca
 - **Construction complète des requêtes** : GET / POST / PUT / PATCH / DELETE / HEAD / OPTIONS ; paramètres de chemin (`{name}` dans l’URL), query et en-têtes ; corps en form-data (champs texte et fichier, fichiers envoyés en streaming avec une longueur connue), x-www-form-urlencoded, raw JSON / Text / XML, ou un fichier binaire entier.
 - **Débogage du streaming des LLM** : les réponses SSE (text/event-stream) s’affichent au fil de l’eau, sans attendre la fin du flux. Les formats de flux d’OpenAI Chat Completions / Responses et d’Anthropic Messages sont reconnus automatiquement, avec trois vues (liste d’événements / texte assemblé / brut) ainsi que le TTFT, le nombre d’événements, l’usage des tokens et le débit de génération. La barre latérale fournit des modèles de requêtes pour les trois API (texte brut / avec image / streaming), ainsi que pour les deux générations du protocole MCP.
 - **Des commandes dans les deux sens** : la barre de droite transforme la requête en cours en extrait cURL / Python, et l’inverse — collez une commande curl (la sortie de « Copier en tant que cURL » d’un navigateur fonctionne telle quelle) et elle devient un nouvel onglet, avec la liste explicite de ce qui n’a pas pu être repris.
-- **Variables et opérations pré/post** : portées globale / catégorie / environnement avec `{{var}}` et `{{$timestamp}}` ; définissez des variables avant l’envoi, extrayez des champs de la réponse et faites des assertions ensuite — sans écrire de script ; import/export des environnements Postman ; les variables secrètes sont masquées dans l’interface.
-- **Vos données vous appartiennent** : pas d’historique, pas de réponses stockées, rien n’est envoyé nulle part. Les requêtes enregistrées, les brouillons et les paramètres sont des fichiers JSON indentés, modifiables à la main et versionnables avec Git.
+- **Collections en dossiers** : rangez les requêtes enregistrées dans des dossiers aussi profonds que vous le voulez, déplacez-les par glisser-déposer, et donnez à chaque dossier une URL de base, une authentification, des en-têtes, des variables et des opérations pré/post dont tout son contenu hérite.
+- **Authentification et réseau** : Bearer, Basic, clé d’API, Digest, AWS Signature V4 et OAuth 2.0 (identifiants client, code d’autorisation + PKCE, avec mise en cache et renouvellement des jetons) ; certificats client (mTLS) ; proxy système / manuel / aucun ; un pot à cookies par environnement.
+- **Import et export** : Postman Collection v2.0 / v2.1, OpenAPI 3.0 / 3.1 et Swagger 2.0 (JSON ou YAML) avec aperçu avant import ; resynchronisation d’un dossier depuis sa spécification OpenAPI ; export des dossiers vers Postman.
+- **Un historique utile** : historique des requêtes consultable (URL, méthode, statut, fenêtre de temps), enregistrement facultatif des réponses avec comparaison ligne à ligne, filtrage JSONPath des réponses JSON et palette de commandes ⌘K.
+- **Exécuteur de collections et CLI** : exécutez un dossier dans l’ordre avec itérations, délais, arrêt au premier échec et fichiers de données CSV / JSON ; exportez des rapports JSON ou JUnit. `getcat-cli` exécute les mêmes collections depuis un terminal ou une CI.
+- **Au-delà de REST** : corps GraphQL avec introspection du schéma et complétion des champs ; connexions WebSocket avec chronologie des messages et modèles de messages enregistrés ; un client MCP qui liste les tools / resources / prompts et appelle les outils via des formulaires générés ; comparaison côte à côte de modèles avec TTFT, usage des tokens, débit et estimation du coût.
+- **Variables et opérations pré/post** : portées globale / dossier / environnement avec `{{var}}` et `{{$timestamp}}` ; définissez des variables avant l’envoi, extrayez des champs de la réponse et faites des assertions ensuite — sans écrire de script ; import/export des environnements Postman ; les variables secrètes sont masquées dans l’interface.
+- **Vos données vous appartiennent** : pas de compte, rien n’est envoyé nulle part. Les requêtes enregistrées, dossiers, variables, l’historique et les paramètres sont des fichiers JSON indentés, modifiables à la main et versionnables avec Git ; l’enregistrement des corps de réponse dans l’historique est facultatif.
 - **Le thème et la langue suivent le système**, ou se fixent sur clair / sombre et English / chinois simplifié / chinois traditionnel / japonais / français. La barre de titre est dessinée par l’application, donc les trois plateformes ont le même aspect.
 - **Accessible** : chaque contrôle a un nom accessible et fonctionne avec les lecteurs d’écran.
 
@@ -122,7 +128,9 @@ Aucun des deux n’est encore signé, SmartScreen les bloque donc au premier lan
 1. Choisissez une méthode, saisissez une URL et appuyez sur **⌘ Entrée** (Ctrl Entrée sous Windows / Linux) pour l’envoyer.
 2. Renseignez les paramètres dans les onglets Params / Headers / Body ; tout `{name}` présent dans l’URL apparaît automatiquement dans le tableau des paramètres de chemin.
 3. Le panneau de réponse affiche le statut / la durée / la taille, bascule entre Pretty et Raw, recherche avec **⌘ F** et enregistre dans un fichier.
-4. **⌘ S** enregistre la requête dans la barre latérale — cliquez dessus plus tard pour la rouvrir. Les requêtes enregistrées prennent en charge des catégories à un niveau : choisissez ou créez une catégorie à l’enregistrement, et parcourez-les par catégorie dans la barre latérale.
+4. **⌘ S** enregistre la requête dans la barre latérale — cliquez dessus plus tard pour la rouvrir. Choisissez un dossier à l’enregistrement ; un clic droit sur un dossier ouvre ses paramètres, l’exécute ou l’exporte.
+5. **⌘ K** ouvre la palette de commandes : accédez à n’importe quelle commande, requête enregistrée, dossier, environnement ou entrée d’historique.
+6. La barre de droite regroupe les outils : génération de code, import cURL et de collections, variables, cookies, exécuteur de collections, MCP et comparaison de modèles. Une URL commençant par `ws://` ou `wss://` fait passer l’onglet en mode WebSocket.
 
 | Action | macOS | Windows / Linux |
 |---|---|---|
@@ -131,9 +139,20 @@ Aucun des deux n’est encore signé, SmartScreen les bloque donc au premier lan
 | Réduire la barre latérale | ⌘ B | Ctrl B |
 | Enregistrer la requête | ⌘ S | Ctrl S |
 | Rechercher dans la réponse | ⌘ F | Ctrl F |
+| Palette de commandes | ⌘ K | Ctrl K |
 | Paramètres | ⌘ , | Ctrl , |
 
-Les paramètres couvrent la langue de l’interface (système / English / chinois simplifié / chinois traditionnel / japonais / français), le délai d’expiration des requêtes, les redirections, la vérification TLS, la taille de police de l’éditeur et la recherche de mises à jour au démarrage.
+Les paramètres couvrent la langue de l’interface (système / English / chinois simplifié / chinois traditionnel / japonais / français), le délai d’expiration des requêtes, les redirections, la vérification TLS, le proxy, les certificats client, les cookies, la conservation de l’historique, la taille de police de l’éditeur et la recherche de mises à jour au démarrage.
+
+### Ligne de commande
+
+`getcat-cli` exécute un dossier de requêtes enregistrées en dehors de l’application — même répertoire de données (ou `--data-dir`), en lecture seule, vous pouvez donc le pointer sans risque vers un répertoire suivi par Git :
+
+```bash
+getcat-cli run "API/Users" --env Staging --data rows.csv --reporter junit --out report.xml
+```
+
+Il renvoie 0 quand tout passe, 1 quand une requête ou une assertion échoue, et 2 pour une erreur d’usage ou de données. Compilez-le avec `cargo build --release -p getcat-cli` ; `getcat-cli run --help` liste toutes les options.
 
 ### Dossier de données
 
@@ -155,9 +174,14 @@ La migration copie un instantané pris au début ; les modifications ultérieure
 
 ```
 workspace.json          # ordre des onglets, barre latérale, sens de la division, thème préféré
+settings.json           # paramètres de l’application
+collections.json        # arborescence des dossiers et paramètres des dossiers
+variables.json          # variables globales / de dossier / d’environnement
+history.json            # historique des requêtes (history/<id>.body contient les réponses enregistrées, si activé)
+cookies.json            # pot à cookies, un par environnement
+oauth_tokens.json       # jetons OAuth 2.0 en cache
 requests/<ulid>.json    # un fichier par requête enregistrée
 drafts/<tab-id>.json    # un brouillon par onglet
-settings.json           # paramètres de l’application
 ```
 
 Les écritures sont atomiques (fichier temporaire → renommage) : un plantage ne laisse jamais de fichier à moitié écrit ; un fichier illisible est renommé en `.corrupt-<horodatage>` et ignoré. Les en-têtes comme `Authorization` sont stockés en clair (comme dans les stockages locaux de Postman et d’Insomnia), avec des permissions 0600 sous Unix.
@@ -168,8 +192,10 @@ Les écritures sont atomiques (fichier temporaire → renommage) : un plantage 
 
 ```
 crates/
-├─ getcat-core   # cœur sans UI : modèle de requête, envoi (reqwest + tokio), paliers des grandes réponses et écriture sur disque, stockage en fichiers JSON
-└─ getcat-app    # interface GPUI : état Workspace / RequestTab, boîte de dialogue des paramètres, mises à jour intégrées
+├─ getcat-core   # cœur sans UI : modèle de requête, envoi (reqwest + tokio), paliers des grandes réponses et écriture sur disque,
+│                #   variables et opérations pré/post, import/export, exécuteur de collections, GraphQL, WebSocket, MCP, stockage en fichiers JSON
+├─ getcat-app    # interface GPUI : état Workspace / RequestTab, panneaux et boîtes de dialogue, mises à jour intégrées
+└─ getcat-cli    # exécuteur de collections en ligne de commande (binaire getcat-cli), en lecture seule sur le répertoire de données
 ```
 
 - L’interface repose sur [gpui](https://github.com/zed-industries/zed/tree/main/crates/gpui) de Zed et sur [GPUI Kit](https://github.com/longbridge/gpui-kit) (la bibliothèque gpui-component). Suivant la convention de Kit 0.6, l’application ne dépend que de la crate `gpui-kit` de crates.io, qui fixe la version de gpui correspondante.
@@ -197,7 +223,7 @@ python3 tools/testserver/server.py                             # 127.0.0.1:8765,
 python3 tools/testserver/server.py --port 9000 --host 0.0.0.0  # autre port / accessible depuis d’autres appareils
 ```
 
-Avant de commiter : `cargo fmt --all`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace`. La CI compile et teste sur les trois plateformes et utilise cargo-deny pour bloquer les dépendances copyleft.
+Avant de commiter : `cargo fmt --all`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace`. La CI se lance à la demande (`gh workflow run ci.yml`), compile et teste sur les trois plateformes et utilise cargo-deny pour bloquer les dépendances copyleft.
 
 ## Licence
 

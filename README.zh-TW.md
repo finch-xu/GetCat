@@ -34,8 +34,14 @@ GPU 繪製 · 低資源占用 · 免帳號 · 資料全在本機 · No Electron,
 - **完整的請求建構**：GET / POST / PUT / PATCH / DELETE / HEAD / OPTIONS；Path 參數（URL 中的 `{name}`）、Query、Headers；Body 支援 form-data（文字 / 檔案欄位，檔案以固定長度串流上傳）、x-www-form-urlencoded、raw JSON / Text / XML、binary 整個檔案上傳。
 - **大型語言模型串流除錯**：SSE（text/event-stream）回應邊收邊顯示，不必等串流結束；自動辨識 OpenAI Chat Completions / Responses 與 Anthropic Messages 的串流格式，提供事件串流 / 組合文字 / 原始三種檢視，並附 TTFT、事件數、token 用量與生成速率統計。側欄內建三家 API 的請求範本（純文字 / 含圖片 / 串流），以及 MCP 兩個協定世代的範本。
 - **指令進出自如**：右側欄可把目前的請求轉成 cURL / Python 範例，也能反過來貼上一條 curl 指令匯入——瀏覽器「複製為 cURL」的輸出可直接使用，沒能匯入的選項會如實列出。
-- **變數與前後置操作**：全域 / 分類 / 環境三層變數，支援 `{{var}}` 與 `{{$timestamp}}` 替換；傳送前設定變數、回應後擷取欄位到變數並做斷言，不用寫指令碼；可匯入匯出 Postman environment；敏感變數在介面上以遮罩顯示。
-- **資料屬於你**：不存歷史、不存回應、不上傳任何東西。已儲存的請求、草稿、設定都是排版過的 JSON 檔案，可手動編輯、可用 Git 管理。
+- **多層集合**：已儲存的請求可放進任意層級的資料夾，拖放移動；每個資料夾可設定 base URL、驗證、請求標頭、變數與前後置操作，裡面的請求自動繼承。
+- **驗證與網路**：Bearer、Basic、API Key、Digest、AWS Signature V4、OAuth 2.0（用戶端憑證、授權碼 + PKCE，權杖快取與自動更新）；用戶端憑證（mTLS）；系統 / 手動 / 不使用代理；每個環境一個 Cookie 罐。
+- **匯入匯出**：Postman Collection v2.0 / v2.1、OpenAPI 3.0 / 3.1 與 Swagger 2.0（JSON 或 YAML），匯入前可預覽；可從 OpenAPI 規格重新同步資料夾；資料夾可匯出為 Postman 集合。
+- **好用的歷史**：可搜尋的請求歷史（URL、方法、狀態、時間範圍），可選擇儲存回應並逐行比對，JSON 回應支援 JSONPath 篩選，⌘K 命令面板。
+- **集合執行器與命令列**：依序執行資料夾，支援反覆次數、間隔、失敗即停與 CSV / JSON 資料檔，可匯出 JSON 或 JUnit 報告；`getcat-cli` 在終端機或 CI 裡執行同一份集合。
+- **不只 REST**：GraphQL 請求本文（introspection 取得 schema、欄位補全）；WebSocket 連線（收發時間軸、訊息範本）；MCP 用戶端（列出 tools / resources / prompts，以表單呼叫工具）；多模型並排比較（TTFT、token 用量、吞吐量與成本估算）。
+- **變數與前後置操作**：全域 / 資料夾 / 環境三層變數，支援 `{{var}}` 與 `{{$timestamp}}` 替換；傳送前設定變數、回應後擷取欄位到變數並做斷言，不用寫指令碼；可匯入匯出 Postman environment；敏感變數在介面上以遮罩顯示。
+- **資料屬於你**：不需帳號，不上傳任何東西。已儲存的請求、資料夾、變數、歷史與設定都是排版過的 JSON 檔案，可手動編輯、可用 Git 管理；在歷史中儲存回應本文需要手動開啟。
 - **主題與語言跟隨系統**，也可固定為淺色 / 深色、English / 简体中文 / 繁體中文 / 日本語 / Français；自繪標題列，三平台外觀一致。
 - **無障礙**：所有控制項都有無障礙名稱，可搭配螢幕閱讀器使用。
 
@@ -122,7 +128,9 @@ vulkaninfo --summary
 1. 選擇方法、輸入 URL，按 **⌘ Enter**（Windows / Linux 為 Ctrl Enter）傳送。
 2. 在 Params / Headers / Body 頁籤填寫參數；URL 裡的 `{name}` 會自動出現在 Path 參數表中。
 3. 在回應區檢視狀態 / 耗時 / 大小，切換 Pretty / Raw，按 **⌘ F** 在回應內搜尋，或儲存到檔案。
-4. 按 **⌘ S** 把請求儲存到側欄，之後點開即可使用。已儲存的請求支援單層分類：儲存時選擇或新增分類，側欄會按分類瀏覽。
+4. 按 **⌘ S** 把請求儲存到側欄，之後點開即可使用。儲存時選擇資料夾；在資料夾上按右鍵可開啟資料夾設定、執行或匯出。
+5. **⌘ K** 開啟命令面板：快速跳到任何命令、已儲存的請求、資料夾、環境或歷史紀錄。
+6. 右側工具列放著各種工具：產生程式碼、匯入 cURL 與集合、變數、Cookies、執行集合、MCP 與模型比較。URL 以 `ws://` / `wss://` 開頭時，Tab 會切換為 WebSocket 模式。
 
 | 操作 | macOS | Windows / Linux |
 |---|---|---|
@@ -131,9 +139,20 @@ vulkaninfo --summary
 | 收合側欄 | ⌘ B | Ctrl B |
 | 儲存請求 | ⌘ S | Ctrl S |
 | 在回應內搜尋 | ⌘ F | Ctrl F |
+| 命令面板 | ⌘ K | Ctrl K |
 | 設定 | ⌘ , | Ctrl , |
 
-設定裡可以調整介面語言（跟隨系統 / English / 简体中文 / 繁體中文 / 日本語 / Français）、請求逾時、重新導向、TLS 驗證、編輯器字級，以及是否在啟動時檢查更新。
+設定裡可以調整介面語言（跟隨系統 / English / 简体中文 / 繁體中文 / 日本語 / Français）、請求逾時、重新導向、TLS 驗證、代理、用戶端憑證、Cookie、歷史保留、編輯器字級，以及是否在啟動時檢查更新。
+
+### 命令列
+
+`getcat-cli` 在應用程式之外執行一個資料夾裡的已儲存請求——讀取同一個資料目錄（或 `--data-dir` 指定的目錄），唯讀不寫入，可以放心指向以 Git 管理的目錄：
+
+```bash
+getcat-cli run "API/Users" --env Staging --data rows.csv --reporter junit --out report.xml
+```
+
+全部通過時結束代碼為 0，有請求或斷言失敗為 1，參數或資料錯誤為 2。以 `cargo build --release -p getcat-cli` 建置；`getcat-cli run --help` 列出所有選項。
 
 ### 資料目錄
 
@@ -155,9 +174,14 @@ vulkaninfo --summary
 
 ```
 workspace.json          # Tab 順序、側欄、分欄方向、主題偏好
+settings.json           # 應用程式設定
+collections.json        # 資料夾樹與資料夾設定
+variables.json          # 全域 / 資料夾 / 環境變數
+history.json            # 請求歷史（開啟「儲存回應」時本文存於 history/<id>.body）
+cookies.json            # Cookie 罐，每個環境一個
+oauth_tokens.json       # OAuth 2.0 權杖快取
 requests/<ulid>.json    # 每個已儲存的請求一個檔案
 drafts/<tab-id>.json    # 每個 Tab 一份草稿
-settings.json           # 應用程式設定
 ```
 
 寫入是不可分割的（暫存檔 → 取代），當機也不會留下寫到一半的檔案；解析失敗的檔案會被改名為 `.corrupt-<時間>` 並略過。Header 裡的 `Authorization` 等以明文儲存（與 Postman / Insomnia 的本機資料庫一致），在 Unix 上檔案權限為 0600。
@@ -168,8 +192,10 @@ settings.json           # 應用程式設定
 
 ```
 crates/
-├─ getcat-core   # 不含 UI 的核心：請求模型、傳送（reqwest + tokio）、大型回應分級與寫入磁碟、JSON 檔案儲存
-└─ getcat-app    # GPUI 介面：Workspace / RequestTab 狀態、設定對話框、應用程式內更新
+├─ getcat-core   # 不含 UI 的核心：請求模型、傳送（reqwest + tokio）、大型回應分級與寫入磁碟、
+│                #   變數與前後置操作、匯入匯出、集合執行器、GraphQL、WebSocket、MCP、JSON 檔案儲存
+├─ getcat-app    # GPUI 介面：Workspace / RequestTab 狀態、各抽屜與對話框、應用程式內更新
+└─ getcat-cli    # 命令列集合執行器（執行檔 getcat-cli），對資料目錄唯讀
 ```
 
 - UI 框架是 Zed 的 [gpui](https://github.com/zed-industries/zed/tree/main/crates/gpui) + [GPUI Kit](https://github.com/longbridge/gpui-kit)（gpui-component 元件庫），依照 Kit 0.6 官方的方式只依賴 crates.io 上的 `gpui-kit` 一個套件，由它鎖定配套的 gpui 版本。
@@ -197,7 +223,7 @@ python3 tools/testserver/server.py                             # 127.0.0.1:8765�
 python3 tools/testserver/server.py --port 9000 --host 0.0.0.0  # 換連接埠 / 讓同網段的裝置也能存取
 ```
 
-提交前：`cargo fmt --all`、`cargo clippy --workspace --all-targets -- -D warnings`、`cargo test --workspace`。CI 會在三個平台上執行建置與測試，並用 cargo-deny 攔截 copyleft 依賴。
+提交前：`cargo fmt --all`、`cargo clippy --workspace --all-targets -- -D warnings`、`cargo test --workspace`。CI 依需要手動觸發（`gh workflow run ci.yml`），在三個平台上執行建置與測試，並用 cargo-deny 攔截 copyleft 依賴。
 
 ## 授權條款
 
