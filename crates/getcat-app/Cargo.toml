@@ -34,6 +34,8 @@ gpui-kit = { workspace = true, features = ["test-support"] }
 tempfile.workspace = true
 # 校验内置模板的请求体确实是合法 JSON
 serde_json.workspace = true
+# OAuth 回调测试里解析授权 URL
+url.workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]
 # X11 的窗口图标要交给 gpui 一张 image::RgbaImage；gpui 不重导出 image，自己声明同一个 0.25 系列

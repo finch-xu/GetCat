@@ -20,9 +20,14 @@ use gpui_kit::component::{
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
+use crate::bridge;
 use crate::i18n::{Locale, tr};
 use crate::state::request_tab::AuthMode;
 use crate::state::{oauth, variables};
+use crate::ui::text::oauth_error_text;
+use getcat_core::auth::oauth2_flow;
+use getcat_core::model::HttpVersionPref;
+use gpui_tokio::Tokio;
 
 /// 模式、字段或 API Key 位置被用户改动。
 pub enum AuthEditorEvent {
@@ -56,6 +61,10 @@ pub struct AuthEditor {
     pub reveal_secret: bool,
     inherit_note: InheritNote,
     header_written: HeaderWritten,
+    /// 「获取新令牌」进行中（授权码模式在等浏览器回调）。drop 即取消。
+    oauth_task: Option<Task<()>>,
+    /// 上一次获取令牌的结果（成功提示或错误说明）。
+    pub oauth_message: Option<(bool, SharedString)>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -174,6 +183,8 @@ impl AuthEditor {
             reveal_secret: false,
             inherit_note: Box::new(|_| tr!("request.auth_inherit_none")),
             header_written: Box::new(|_, _| false),
+            oauth_task: None,
+            oauth_message: None,
             _subscriptions: subs,
         }
     }
@@ -398,6 +409,69 @@ impl AuthEditor {
         }
     }
 
+    pub fn oauth_busy(&self) -> bool {
+        self.oauth_task.is_some()
+    }
+
+    /// 「获取新令牌」：客户端凭证直接取；授权码模式起回环监听、用系统浏览器打开授权页、
+    /// 等回调换令牌。再点一次（进行中）即取消。
+    pub fn get_oauth_token(&mut self, cx: &mut Context<Self>) {
+        if self.oauth_task.take().is_some() {
+            self.oauth_message = None;
+            cx.notify();
+            return;
+        }
+        let (Some(config), Some(store)) = (self.oauth_config(cx), oauth::tokens(cx)) else {
+            self.oauth_message = Some((false, tr!("request.oauth_config_incomplete")));
+            cx.notify();
+            return;
+        };
+        let client = cx
+            .global::<bridge::HttpClient>()
+            .0
+            .get(HttpVersionPref::Auto)
+            .clone();
+        self.oauth_message = None;
+        self.oauth_task = Some(cx.spawn(async move |this, cx| {
+            let result = match config.grant {
+                OAuth2Grant::ClientCredentials => {
+                    Tokio::spawn_result(cx, async move {
+                        Ok(oauth2_flow::fetch_now(&client, &config, &store).await)
+                    })
+                    .await
+                }
+                OAuth2Grant::AuthorizationCode => {
+                    let (tx, rx) = tokio::sync::oneshot::channel::<String>();
+                    let job = Tokio::spawn_result(cx, async move {
+                        Ok(oauth2_flow::authorize(
+                            &client,
+                            &config,
+                            &store,
+                            tx,
+                            oauth2_flow::AUTHORIZE_TIMEOUT,
+                        )
+                        .await)
+                    });
+                    if let Ok(url) = rx.await {
+                        cx.update(|cx| cx.open_url(&url));
+                    }
+                    job.await
+                }
+            };
+            let _ = this.update(cx, |this, cx| {
+                this.oauth_task = None;
+                this.oauth_message = Some(match result {
+                    Ok(Ok(_)) => (true, tr!("request.oauth_token_obtained")),
+                    Ok(Err(err)) => (false, oauth_error_text(&err)),
+                    Err(err) => (false, err.to_string().into()),
+                });
+                oauth::persist_if_changed(cx);
+                cx.notify();
+            });
+        }));
+        cx.notify();
+    }
+
     pub fn clear_oauth_token(&mut self, cx: &mut Context<Self>) {
         if let Some(config) = self.oauth_config(cx) {
             oauth::clear(cx, &config);
@@ -530,11 +604,47 @@ impl AuthEditor {
                     .child(div().flex_1().text_xs().text_color(muted).child(status))
                     .children(self.render_oauth_actions(token.is_some(), cx)),
             )
+            .when(self.oauth_busy() && code, |el| {
+                el.child(
+                    div()
+                        .text_xs()
+                        .text_color(muted)
+                        .child(tr!("request.oauth_waiting_browser")),
+                )
+            })
+            .when_some(self.oauth_message.clone(), |el, (ok, message)| {
+                el.child(
+                    div()
+                        .id("oauth-message")
+                        .text_xs()
+                        .text_color(if ok {
+                            cx.theme().success
+                        } else {
+                            cx.theme().danger
+                        })
+                        .child(message),
+                )
+            })
     }
 
     /// 令牌状态行右侧的按钮。
     fn render_oauth_actions(&self, has_token: bool, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let busy = self.oauth_busy();
+        let waiting_browser = busy && self.oauth_grant == OAuth2Grant::AuthorizationCode;
         vec![
+            Button::new("oauth-get-token")
+                .outline()
+                .small()
+                .label(if busy {
+                    tr!("request.oauth_cancel")
+                } else {
+                    tr!("request.oauth_get_token")
+                })
+                .when(waiting_browser, |b| {
+                    b.tooltip(tr!("request.oauth_waiting_browser"))
+                })
+                .on_click(cx.listener(|this, _, _, cx| this.get_oauth_token(cx)))
+                .into_any_element(),
             Button::new("oauth-clear-token")
                 .ghost()
                 .small()

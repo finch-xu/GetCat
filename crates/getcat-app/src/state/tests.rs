@@ -7493,3 +7493,63 @@ fn oauth2_authorization_code_without_token_explains_what_to_do(cx: &mut TestAppC
     );
     assert!(rx.try_recv().is_err(), "没有令牌时不应发出请求");
 }
+
+/// 用原始 TCP 对回调地址发一个 GET（模拟浏览器被重定向回来）。
+fn browser_get(url: &str) -> String {
+    let url = url::Url::parse(url).unwrap();
+    let mut stream =
+        std::net::TcpStream::connect((url.host_str().unwrap(), url.port().unwrap())).unwrap();
+    let target = match url.query() {
+        Some(q) => format!("{}?{q}", url.path()),
+        None => url.path().to_string(),
+    };
+    write!(
+        stream,
+        "GET {target} HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n"
+    )
+    .unwrap();
+    let mut out = String::new();
+    let _ = stream.read_to_string(&mut out);
+    out
+}
+
+/// 「获取新令牌」（授权码 + PKCE）：打开系统浏览器到授权页，回调后换到令牌并落盘。
+#[gpui_kit::test]
+fn oauth2_get_new_token_runs_the_browser_flow(cx: &mut TestAppContext) {
+    let (cx, store, _dir) = init_with_store(cx);
+    let (base, _rx) = oauth_server(1);
+    let tab = new_tab(cx);
+    let draft = oauth_draft(&base, getcat_core::model::OAuth2Grant::AuthorizationCode);
+    cx.update(|window, cx| tab.update(cx, |t, cx| t.load_draft(&draft, window, cx)));
+    let auth = cx.read(|app| tab.read(app).auth.clone());
+    cx.update(|_, cx| auth.update(cx, |a, cx| a.get_oauth_token(cx)));
+    assert!(cx.read(|app| auth.read(app).oauth_busy()));
+    wait_until(cx, |cx| cx.opened_url().is_some());
+    let opened = url::Url::parse(&cx.opened_url().unwrap()).unwrap();
+    assert!(opened.as_str().starts_with(&format!("{base}/authorize?")));
+    let q = |k: &str| {
+        opened
+            .query_pairs()
+            .find(|(n, _)| n == k)
+            .map(|(_, v)| v.into_owned())
+            .unwrap()
+    };
+    assert_eq!(q("code_challenge_method"), "S256");
+    let callback = format!("{}?code=C&state={}", q("redirect_uri"), q("state"));
+    let reply = std::thread::spawn(move || browser_get(&callback))
+        .join()
+        .unwrap();
+    assert!(reply.starts_with("HTTP/1.1 200"), "{reply}");
+    wait_until(cx, |cx| cx.read(|app| !auth.read(app).oauth_busy()));
+    let message = cx.read(|app| auth.read(app).oauth_message.clone()).unwrap();
+    assert!(message.0, "{message:?}");
+    let config = cx.read(|app| auth.read(app).oauth_config(app)).unwrap();
+    assert_eq!(
+        cx.read(|app| crate::state::oauth::cached(app, &config))
+            .unwrap()
+            .access_token,
+        "AT"
+    );
+    assert!(store.flush());
+    assert_eq!(store.load_all().oauth_tokens.unwrap().tokens.len(), 1);
+}

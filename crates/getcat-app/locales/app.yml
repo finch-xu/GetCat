@@ -1288,6 +1288,36 @@ request:
     zh-TW: "清除權杖"
     ja: "トークンを削除"
     fr: "Effacer le jeton"
+  oauth_get_token:
+    en: "Get New Token"
+    zh-CN: "获取新令牌"
+    zh-TW: "取得新權杖"
+    ja: "新しいトークンを取得"
+    fr: "Obtenir un nouveau jeton"
+  oauth_cancel:
+    en: "Cancel"
+    zh-CN: "取消"
+    zh-TW: "取消"
+    ja: "キャンセル"
+    fr: "Annuler"
+  oauth_waiting_browser:
+    en: "Waiting for you to finish signing in in the browser (up to 5 minutes)…"
+    zh-CN: "正在等待你在浏览器中完成登录（最长 5 分钟）…"
+    zh-TW: "正在等待你在瀏覽器中完成登入（最長 5 分鐘）…"
+    ja: "ブラウザでのサインイン完了を待っています（最大 5 分）…"
+    fr: "En attente de la connexion dans le navigateur (5 minutes max.)…"
+  oauth_token_obtained:
+    en: "New token obtained."
+    zh-CN: "已获取新令牌。"
+    zh-TW: "已取得新權杖。"
+    ja: "新しいトークンを取得しました。"
+    fr: "Nouveau jeton obtenu."
+  oauth_config_incomplete:
+    en: "Fill in the token URL first."
+    zh-CN: "请先填写令牌地址。"
+    zh-TW: "請先填寫權杖網址。"
+    ja: "先にトークン URL を入力してください。"
+    fr: "Renseignez d’abord l’URL du jeton."
   auth_api_key:
     en: API Key
     zh-CN: API Key
