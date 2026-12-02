@@ -800,6 +800,12 @@ sidebar:
       zh-TW: 移動資料夾…
       ja: フォルダを移動…
       fr: Déplacer le dossier…
+    menu_run_folder:
+      en: Run Folder…
+      zh-CN: 运行文件夹…
+      zh-TW: 執行資料夾…
+      ja: フォルダを実行…
+      fr: Exécuter le dossier…
     menu_folder_settings:
       en: Folder Settings…
       zh-CN: 文件夹设置…
@@ -4039,3 +4045,228 @@ palette:
       zh-TW: "產生程式碼"
       ja: "コードを生成"
       fr: "Générer du code"
+
+# 集合运行器抽屉
+runner:
+  title:
+    en: "Run Collection"
+    zh-CN: "运行集合"
+    zh-TW: "執行集合"
+    ja: "コレクションを実行"
+    fr: "Exécuter la collection"
+  folder:
+    en: "Folder"
+    zh-CN: "文件夹"
+    zh-TW: "資料夾"
+    ja: "フォルダ"
+    fr: "Dossier"
+  folder_placeholder:
+    en: "Choose a folder…"
+    zh-CN: "选择文件夹…"
+    zh-TW: "選擇資料夾…"
+    ja: "フォルダを選択…"
+    fr: "Choisir un dossier…"
+  no_folder:
+    en: "Choose a folder to run its requests."
+    zh-CN: "选择一个文件夹来运行其中的请求。"
+    zh-TW: "選擇一個資料夾來執行其中的請求。"
+    ja: "実行するフォルダを選択してください。"
+    fr: "Choisissez un dossier pour exécuter ses requêtes."
+  empty:
+    en: "This folder has no saved requests."
+    zh-CN: "这个文件夹里没有保存的请求。"
+    zh-TW: "這個資料夾裡沒有儲存的請求。"
+    ja: "このフォルダには保存済みのリクエストがありません。"
+    fr: "Ce dossier ne contient aucune requête enregistrée."
+  requests:
+    en: "Requests (%{enabled}/%{total})"
+    zh-CN: "请求（%{enabled}/%{total}）"
+    zh-TW: "請求（%{enabled}/%{total}）"
+    ja: "リクエスト（%{enabled}/%{total}）"
+    fr: "Requêtes (%{enabled}/%{total})"
+  include:
+    en: "Include \"%{name}\""
+    zh-CN: "包含“%{name}”"
+    zh-TW: "包含「%{name}」"
+    ja: "「%{name}」を含める"
+    fr: "Inclure « %{name} »"
+  move_up:
+    en: "Move \"%{name}\" up"
+    zh-CN: "上移“%{name}”"
+    zh-TW: "上移「%{name}」"
+    ja: "「%{name}」を上へ"
+    fr: "Monter « %{name} »"
+  move_down:
+    en: "Move \"%{name}\" down"
+    zh-CN: "下移“%{name}”"
+    zh-TW: "下移「%{name}」"
+    ja: "「%{name}」を下へ"
+    fr: "Descendre « %{name} »"
+  select_all:
+    en: "All"
+    zh-CN: "全选"
+    zh-TW: "全選"
+    ja: "すべて"
+    fr: "Tout"
+  select_none:
+    en: "None"
+    zh-CN: "全不选"
+    zh-TW: "全不選"
+    ja: "なし"
+    fr: "Aucun"
+  iterations:
+    en: "Iterations"
+    zh-CN: "迭代次数"
+    zh-TW: "迭代次數"
+    ja: "反復回数"
+    fr: "Itérations"
+  delay:
+    en: "Delay between requests (ms)"
+    zh-CN: "请求间隔（毫秒）"
+    zh-TW: "請求間隔（毫秒）"
+    ja: "リクエスト間の待機（ms）"
+    fr: "Délai entre les requêtes (ms)"
+  stop_on_failure:
+    en: "Stop at the first failure"
+    zh-CN: "失败即停"
+    zh-TW: "失敗即停"
+    ja: "最初の失敗で停止"
+    fr: "Arrêter au premier échec"
+  keep_variables:
+    en: "Keep variable changes"
+    zh-CN: "保留变量更改"
+    zh-TW: "保留變數變更"
+    ja: "変数の変更を保持"
+    fr: "Conserver les modifications de variables"
+  keep_variables_hint:
+    en: "Values written by pre-request steps and extractions are saved when the run finishes."
+    zh-CN: "运行结束后保存前置操作与提取写入的变量。"
+    zh-TW: "執行結束後儲存前置操作與擷取寫入的變數。"
+    ja: "実行完了後、前処理と抽出で書き込まれた値を保存します。"
+    fr: "Les valeurs écrites par les étapes préalables et les extractions sont enregistrées à la fin."
+  data:
+    en: "Data file"
+    zh-CN: "数据文件"
+    zh-TW: "資料檔案"
+    ja: "データファイル"
+    fr: "Fichier de données"
+  choose_data:
+    en: "Choose CSV / JSON…"
+    zh-CN: "选择 CSV / JSON…"
+    zh-TW: "選擇 CSV / JSON…"
+    ja: "CSV / JSON を選択…"
+    fr: "Choisir CSV / JSON…"
+  data_rows:
+    en: "%{name} · %{rows} row(s), one iteration each"
+    zh-CN: "%{name} · %{rows} 行，每行一次迭代"
+    zh-TW: "%{name} · %{rows} 列，每列一次迭代"
+    ja: "%{name} · %{rows} 行（1 行ごとに 1 回）"
+    fr: "%{name} · %{rows} ligne(s), une itération chacune"
+  data_error:
+    en: "Couldn't read the data file: %{error}"
+    zh-CN: "无法读取数据文件：%{error}"
+    zh-TW: "無法讀取資料檔案：%{error}"
+    ja: "データファイルを読み込めません：%{error}"
+    fr: "Impossible de lire le fichier de données : %{error}"
+  clear_data:
+    en: "Remove data file"
+    zh-CN: "移除数据文件"
+    zh-TW: "移除資料檔案"
+    ja: "データファイルを外す"
+    fr: "Retirer le fichier de données"
+  run:
+    en: "Run"
+    zh-CN: "运行"
+    zh-TW: "執行"
+    ja: "実行"
+    fr: "Exécuter"
+  stop:
+    en: "Stop"
+    zh-CN: "停止"
+    zh-TW: "停止"
+    ja: "停止"
+    fr: "Arrêter"
+  progress:
+    en: "Running %{done} / %{total}"
+    zh-CN: "正在运行 %{done} / %{total}"
+    zh-TW: "正在執行 %{done} / %{total}"
+    ja: "実行中 %{done} / %{total}"
+    fr: "Exécution %{done} / %{total}"
+  summary:
+    en: "%{passed} passed, %{failed} failed · %{duration}"
+    zh-CN: "通过 %{passed}，失败 %{failed} · %{duration}"
+    zh-TW: "通過 %{passed}，失敗 %{failed} · %{duration}"
+    ja: "成功 %{passed}、失敗 %{failed} · %{duration}"
+    fr: "%{passed} réussie(s), %{failed} échouée(s) · %{duration}"
+  cancelled:
+    en: "Stopped by you"
+    zh-CN: "已手动停止"
+    zh-TW: "已手動停止"
+    ja: "手動で停止しました"
+    fr: "Arrêté manuellement"
+  stopped:
+    en: "Stopped at the first failure"
+    zh-CN: "因失败而停止"
+    zh-TW: "因失敗而停止"
+    ja: "失敗したため停止しました"
+    fr: "Arrêté au premier échec"
+  error:
+    en: "The run failed: %{error}"
+    zh-CN: "运行出错：%{error}"
+    zh-TW: "執行出錯：%{error}"
+    ja: "実行エラー：%{error}"
+    fr: "L'exécution a échoué : %{error}"
+  export_json:
+    en: "Export JSON…"
+    zh-CN: "导出 JSON…"
+    zh-TW: "匯出 JSON…"
+    ja: "JSON をエクスポート…"
+    fr: "Exporter en JSON…"
+  export_junit:
+    en: "Export JUnit…"
+    zh-CN: "导出 JUnit…"
+    zh-TW: "匯出 JUnit…"
+    ja: "JUnit をエクスポート…"
+    fr: "Exporter en JUnit…"
+  exported:
+    en: "Report saved to %{path}"
+    zh-CN: "报告已保存到 %{path}"
+    zh-TW: "報告已儲存到 %{path}"
+    ja: "レポートを %{path} に保存しました"
+    fr: "Rapport enregistré dans %{path}"
+  export_failed:
+    en: "Couldn't save the report: %{error}"
+    zh-CN: "无法保存报告：%{error}"
+    zh-TW: "無法儲存報告：%{error}"
+    ja: "レポートを保存できません：%{error}"
+    fr: "Impossible d'enregistrer le rapport : %{error}"
+  iteration:
+    en: "#%{n}"
+    zh-CN: "#%{n}"
+    zh-TW: "#%{n}"
+    ja: "#%{n}"
+    fr: "#%{n}"
+  no_status:
+    en: "no response"
+    zh-CN: "无响应"
+    zh-TW: "無回應"
+    ja: "応答なし"
+    fr: "pas de réponse"
+  results_truncated:
+    en: "Showing the first %{shown} of %{total} results"
+    zh-CN: "仅显示前 %{shown} 条（共 %{total} 条）"
+    zh-TW: "僅顯示前 %{shown} 筆（共 %{total} 筆）"
+    ja: "%{total} 件中最初の %{shown} 件を表示"
+    fr: "Affichage des %{shown} premiers résultats sur %{total}"
+  results_aria:
+    en: "Run results"
+    zh-CN: "运行结果"
+    zh-TW: "執行結果"
+    ja: "実行結果"
+    fr: "Résultats de l'exécution"
+  requests_aria:
+    en: "Requests to run"
+    zh-CN: "要运行的请求"
+    zh-TW: "要執行的請求"
+    ja: "実行するリクエスト"
+    fr: "Requêtes à exécuter"

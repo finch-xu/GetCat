@@ -5,7 +5,9 @@ pub mod plan;
 
 pub use data::DataError;
 pub use plan::{RunItem, find_folder_by_path, plan_folder};
+pub mod merge;
 pub mod report;
 pub mod run;
 
+pub use merge::merge_variable_changes;
 pub use run::{RequestResult, RunEnv, RunEvent, RunOptions, RunSummary, run};

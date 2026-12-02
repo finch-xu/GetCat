@@ -36,6 +36,7 @@ impl ToolSection {
             ToolSection::ImportCollection => tr!("tools.import_collection.title"),
             ToolSection::Variables => tr!("tools.variables.title"),
             ToolSection::Cookies => tr!("cookies.title"),
+            ToolSection::Runner => tr!("runner.title"),
             ToolSection::FolderSettings => tr!("folder_settings.title"),
             ToolSection::Compare => tr!("compare.title"),
         }
@@ -49,6 +50,7 @@ impl ToolSection {
             ToolSection::ImportCollection => Icon::empty().path(ICON_FOLDER_INPUT),
             ToolSection::Variables => Icon::empty().path(ICON_BRACES),
             ToolSection::Cookies => Icon::empty().path(ICON_COOKIE),
+            ToolSection::Runner => Icon::new(IconName::Play),
             ToolSection::FolderSettings => Icon::new(IconName::Settings),
             ToolSection::Compare => Icon::new(IconName::Copy),
         }

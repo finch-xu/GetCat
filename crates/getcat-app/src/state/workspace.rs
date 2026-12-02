@@ -61,6 +61,7 @@ use crate::ui::cookies_sheet::{COOKIES_SHEET_WIDTH, CookiesSheet};
 use crate::ui::curl_sheet::{CURL_SHEET_WIDTH, CurlSheet, import_button};
 use crate::ui::folder_settings_sheet::{FOLDER_SETTINGS_SHEET_WIDTH, FolderSettingsSheet};
 use crate::ui::import_sheet::{IMPORT_SHEET_WIDTH, ImportSheet, collection_import_button};
+use crate::ui::runner_sheet::{RUNNER_SHEET_WIDTH, RunnerSheet, RunnerSheetEvent};
 use crate::ui::settings_dialog::{SettingsPage, open_settings, open_settings_page};
 use crate::ui::tab_strip::{TabDragState, next_tab_rows, page_count, tabs_per_page};
 use crate::ui::variables_sheet::{SheetScope, VARIABLES_SHEET_WIDTH, VariablesSheet};
@@ -109,6 +110,8 @@ pub enum ToolSection {
     ImportCollection,
     Variables,
     Cookies,
+    /// 运行集合抽屉；也能从文件夹右键带着文件夹打开。
+    Runner,
     /// 文件夹设置抽屉：从侧栏右键打开，不在图标栏上（不在 `ALL` 里）。
     FolderSettings,
     /// 对比响应抽屉：从历史行右键打开，同样不在图标栏上。
@@ -116,12 +119,13 @@ pub enum ToolSection {
 }
 
 impl ToolSection {
-    pub const ALL: [ToolSection; 5] = [
+    pub const ALL: [ToolSection; 6] = [
         ToolSection::CodeGen,
         ToolSection::ImportCurl,
         ToolSection::ImportCollection,
         ToolSection::Variables,
         ToolSection::Cookies,
+        ToolSection::Runner,
     ];
 }
 
@@ -190,6 +194,7 @@ pub struct Workspace {
     pub(crate) folder_settings_sheet: Entity<FolderSettingsSheet>,
     pub(crate) cookies_sheet: Entity<CookiesSheet>,
     pub(crate) compare_sheet: Entity<CompareSheet>,
+    pub(crate) runner_sheet: Entity<RunnerSheet>,
     pub(crate) palette: Entity<CommandPalette>,
     /// 命令面板是否开着（对话框没法从测试窗口里查询，自己记）。
     palette_open: bool,
@@ -280,6 +285,7 @@ impl Workspace {
             folder_settings_sheet: cx.new(|cx| FolderSettingsSheet::new(window, cx)),
             cookies_sheet: cx.new(|cx| CookiesSheet::new(window, cx)),
             compare_sheet: cx.new(|_| CompareSheet::new()),
+            runner_sheet: cx.new(|cx| RunnerSheet::new(window, cx)),
             palette: cx.new(|cx| CommandPalette::new(window, cx)),
             palette_open: false,
             compare_mark: None,
@@ -303,6 +309,15 @@ impl Workspace {
 
         ws.refilter_history();
         ws.prune_history_bodies(cx);
+        let runner_sheet = ws.runner_sheet.clone();
+        ws._subs.push(cx.subscribe_in(
+            &runner_sheet,
+            window,
+            |this, _, event: &RunnerSheetEvent, _, cx| match event {
+                RunnerSheetEvent::SelectFolder(id) => this.select_runner_folder(*id, cx),
+                RunnerSheetEvent::Start => this.start_runner(cx),
+            },
+        ));
         let palette = ws.palette.clone();
         ws._subs.push(cx.subscribe_in(
             &palette,
@@ -2899,6 +2914,7 @@ impl Workspace {
                 self.open_variables_sheet(SheetScope::Global, None, window, cx)
             }
             ToolSection::Cookies => self.open_cookies_sheet(window, cx),
+            ToolSection::Runner => self.open_runner(None, window, cx),
             // 不在图标栏上，只从侧栏右键带着文件夹 id 打开
             ToolSection::FolderSettings => {
                 if let Some(id) = self.folder_settings_sheet.read(cx).folder() {
@@ -3340,6 +3356,49 @@ impl Workspace {
                 .child(sheet.clone())
         });
         cx.notify();
+    }
+
+    /// 打开「运行集合」抽屉；`folder` 为 Some 时（文件夹右键）直接选中它。
+    /// 列表与最新保存的请求对齐（改名、新增、删除过的请求立即反映）。
+    pub fn open_runner(
+        &mut self,
+        folder: Option<Ulid>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let saved = self.saved.clone();
+        let runner = self.runner_sheet.read(cx).state.clone();
+        runner.update(cx, |r, cx| match folder {
+            Some(id) => r.select_folder(id, &saved, cx),
+            None => r.sync(&saved, cx),
+        });
+        self.runner_sheet
+            .update(cx, |s, cx| s.refresh_folders(window, cx));
+        self.open_tool = Some(ToolSection::Runner);
+        let sheet = self.runner_sheet.clone();
+        window.open_sheet(cx, move |sh, _, _| {
+            sh.size(px(RUNNER_SHEET_WIDTH))
+                .title(div().child(tr!("runner.title")))
+                .child(sheet.clone())
+        });
+        cx.notify();
+    }
+
+    #[cfg(test)]
+    pub(crate) fn open_tool(&self) -> Option<ToolSection> {
+        self.open_tool
+    }
+
+    pub(crate) fn select_runner_folder(&mut self, id: Ulid, cx: &mut Context<Self>) {
+        let saved = self.saved.clone();
+        let runner = self.runner_sheet.read(cx).state.clone();
+        runner.update(cx, |r, cx| r.select_folder(id, &saved, cx));
+    }
+
+    pub(crate) fn start_runner(&mut self, cx: &mut Context<Self>) {
+        let saved = self.saved.clone();
+        let runner = self.runner_sheet.read(cx).state.clone();
+        runner.update(cx, |r, cx| r.start(&saved, cx));
     }
 
     /// 打开某个文件夹的「文件夹设置」抽屉。builder 里只放实体，不碰 `self`（同变量抽屉）。

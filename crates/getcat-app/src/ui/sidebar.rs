@@ -858,6 +858,7 @@ fn render_folder_row(
                     let move_ws = menu_ws.clone();
                     let vars_ws = menu_ws.clone();
                     let settings_ws = menu_ws.clone();
+                    let run_ws = menu_ws.clone();
                     let delete_ws = menu_ws.clone();
                     menu.item(
                         PopupMenuItem::new(tr!("sidebar.saved.menu_new_subfolder")).on_click(
@@ -894,6 +895,15 @@ fn render_folder_row(
                             move |_, window, cx| {
                                 if let Some(ws) = move_ws.upgrade() {
                                     ws.update(cx, |ws, cx| ws.prompt_move_folder(id, window, cx));
+                                }
+                            },
+                        ),
+                    )
+                    .item(
+                        PopupMenuItem::new(tr!("sidebar.saved.menu_run_folder")).on_click(
+                            move |_, window, cx| {
+                                if let Some(ws) = run_ws.upgrade() {
+                                    ws.update(cx, |ws, cx| ws.open_runner(Some(id), window, cx));
                                 }
                             },
                         ),

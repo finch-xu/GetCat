@@ -8,6 +8,7 @@ pub mod palette;
 pub mod request_tab;
 pub mod response;
 pub mod response_filter;
+pub mod runner;
 pub mod settings;
 pub mod store;
 pub mod update;

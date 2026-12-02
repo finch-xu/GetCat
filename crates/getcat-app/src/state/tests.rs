@@ -8693,3 +8693,380 @@ fn compare_marks_truncated_side(cx: &mut TestAppContext) {
         assert!(sheet.right_note.is_none());
     });
 }
+
+// ---- 集合运行器 ----
+
+/// 一直应答的 JSON 服务；返回基址与按到达顺序记录的请求路径。
+fn recording_json_server(body: &'static str) -> (String, Arc<std::sync::Mutex<Vec<String>>>) {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    let seen = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let log = seen.clone();
+    std::thread::spawn(move || {
+        for mut stream in listener.incoming().flatten() {
+            let mut buf = [0u8; 4096];
+            let mut got = Vec::new();
+            while let Ok(n) = stream.read(&mut buf) {
+                if n == 0 {
+                    break;
+                }
+                got.extend_from_slice(&buf[..n]);
+                if got.windows(4).any(|w| w == b"\r\n\r\n") {
+                    break;
+                }
+            }
+            let line = String::from_utf8_lossy(&got);
+            let path = line.split(' ').nth(1).unwrap_or("").to_string();
+            log.lock().unwrap().push(path);
+            let head = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                body.len()
+            );
+            let _ = stream.write_all(head.as_bytes());
+            let _ = stream.write_all(body.as_bytes());
+            let _ = stream.flush();
+        }
+    });
+    (format!("http://{addr}"), seen)
+}
+
+/// 文件夹 `Run` + 若干请求（名字 → URL），装进全局集合；返回文件夹 id 与保存的请求。
+fn runner_fixture(
+    cx: &mut VisualTestContext,
+    requests: &[(&str, String)],
+) -> (Ulid, Vec<SavedRequest>) {
+    let folder = Folder::new("Run", None);
+    let id = folder.id;
+    cx.update(|_, cx| {
+        collections::install(
+            cx,
+            Some(getcat_core::folders::Collections {
+                folders: vec![folder],
+            }),
+            false,
+        );
+        variables::install(cx, None, false);
+    });
+    let saved = requests
+        .iter()
+        .map(|(name, url)| {
+            let mut r = SavedRequest::new(
+                *name,
+                RequestDraft {
+                    url: url.clone(),
+                    ..Default::default()
+                },
+            );
+            r.folder = Some(id);
+            r
+        })
+        .collect();
+    (id, saved)
+}
+
+fn new_runner(cx: &mut VisualTestContext) -> Entity<crate::state::runner::RunnerState> {
+    cx.update(|_, cx| cx.new(|_| crate::state::runner::RunnerState::default()))
+}
+
+fn wait_runner_done(
+    runner: &Entity<crate::state::runner::RunnerState>,
+    cx: &mut VisualTestContext,
+) {
+    wait_until(cx, |cx| cx.read(|app| !runner.read(app).is_running()));
+}
+
+#[gpui_kit::test]
+fn runner_runs_folder_and_collects_results(cx: &mut TestAppContext) {
+    cx.executor().allow_parking();
+    let cx = init(cx);
+    let (base, seen) = recording_json_server(r#"{"ok":true}"#);
+    let (folder, saved) = runner_fixture(
+        cx,
+        &[("b", format!("{base}/b")), ("a", format!("{base}/a"))],
+    );
+    let runner = new_runner(cx);
+    cx.update(|_, cx| {
+        runner.update(cx, |r, cx| {
+            r.select_folder(folder, &saved, cx);
+            r.iterations = 2;
+            r.start(&saved, cx);
+        })
+    });
+    assert!(cx.read(|app| runner.read(app).is_running()));
+    wait_runner_done(&runner, cx);
+    cx.read(|app| {
+        let r = runner.read(app);
+        let summary = r.summary.as_ref().expect("summary");
+        assert_eq!(summary.results.len(), 4);
+        assert_eq!(summary.failed(), 0);
+        assert_eq!(r.results.len(), 4);
+    });
+    // 与侧栏同序：按名字
+    assert_eq!(*seen.lock().unwrap(), ["/a", "/b", "/a", "/b"]);
+}
+
+#[gpui_kit::test]
+fn runner_reorder_and_skip(cx: &mut TestAppContext) {
+    cx.executor().allow_parking();
+    let cx = init(cx);
+    let (base, seen) = recording_json_server("{}");
+    let (folder, mut saved) = runner_fixture(
+        cx,
+        &[
+            ("a", format!("{base}/a")),
+            ("b", format!("{base}/b")),
+            ("c", format!("{base}/c")),
+        ],
+    );
+    let runner = new_runner(cx);
+    cx.update(|_, cx| {
+        runner.update(cx, |r, cx| {
+            r.select_folder(folder, &saved, cx);
+            r.move_row(2, true, cx); // a c b
+            r.move_row(0, true, cx); // 到头：不动
+            r.toggle_row(0, cx); // 跳过 a
+        })
+    });
+    // 运行前请求被改了 URL、又新增了一条：用最新草稿，新请求追加在末尾
+    saved[1].draft.url = format!("{base}/b2");
+    let mut d = SavedRequest::new(
+        "d",
+        RequestDraft {
+            url: format!("{base}/d"),
+            ..Default::default()
+        },
+    );
+    d.folder = Some(folder);
+    saved.push(d);
+    cx.update(|_, cx| runner.update(cx, |r, cx| r.start(&saved, cx)));
+    wait_runner_done(&runner, cx);
+    assert_eq!(*seen.lock().unwrap(), ["/c", "/b2", "/d"]);
+    cx.read(|app| {
+        let names: Vec<_> = runner
+            .read(app)
+            .rows
+            .iter()
+            .map(|r| (r.item.name.clone(), r.enabled))
+            .collect();
+        assert_eq!(
+            names,
+            [
+                ("a".to_string(), false),
+                ("c".to_string(), true),
+                ("b".to_string(), true),
+                ("d".to_string(), true)
+            ]
+        );
+    });
+}
+
+#[gpui_kit::test]
+fn runner_keep_variables_option(cx: &mut TestAppContext) {
+    cx.executor().allow_parking();
+    let cx = init(cx);
+    let (base, _) = recording_json_server(r#"{"token":"t1"}"#);
+    let (folder, mut saved) = runner_fixture(cx, &[("login", format!("{base}/login"))]);
+    saved[0].draft.post_ops.push(PostOp {
+        enabled: true,
+        kind: PostOpKind::Extract {
+            scope: VarScope::Global,
+            key: "token".into(),
+            source: ResponseSource::JsonPath {
+                path: "$.token".into(),
+            },
+        },
+    });
+    let runner = new_runner(cx);
+    let token = |cx: &mut VisualTestContext| {
+        cx.read(|app| {
+            variables::variables(app)
+                .globals
+                .iter()
+                .find(|v| v.key == "token")
+                .map(|v| v.value.clone())
+        })
+    };
+    // 默认不写回
+    cx.update(|_, cx| {
+        runner.update(cx, |r, cx| {
+            r.select_folder(folder, &saved, cx);
+            r.start(&saved, cx);
+        })
+    });
+    wait_runner_done(&runner, cx);
+    assert_eq!(token(cx), None);
+    // 勾选后合并回全局；运行期间用户新增的变量保留
+    cx.update(|_, cx| {
+        runner.update(cx, |r, cx| {
+            r.keep_variables = true;
+            r.start(&saved, cx);
+        });
+        variables::update(cx, |s| s.globals.push(Variable::new("mine", "1")));
+    });
+    wait_runner_done(&runner, cx);
+    assert_eq!(token(cx).as_deref(), Some("t1"));
+    assert!(cx.read(|app| {
+        variables::variables(app)
+            .globals
+            .iter()
+            .any(|v| v.key == "mine")
+    }));
+}
+
+#[gpui_kit::test]
+fn runner_stop_cancels(cx: &mut TestAppContext) {
+    cx.executor().allow_parking();
+    let cx = init(cx);
+    let (folder, mut saved) = runner_fixture(cx, &[("hang", hanging_server())]);
+    saved[0].draft.post_ops.push(PostOp {
+        enabled: true,
+        kind: PostOpKind::Extract {
+            scope: VarScope::Global,
+            key: "never".into(),
+            source: ResponseSource::Status,
+        },
+    });
+    let runner = new_runner(cx);
+    cx.update(|_, cx| {
+        runner.update(cx, |r, cx| {
+            r.keep_variables = true;
+            r.select_folder(folder, &saved, cx);
+            r.start(&saved, cx);
+        })
+    });
+    cx.run_until_parked();
+    cx.update(|_, cx| runner.update(cx, |r, cx| r.stop(cx)));
+    cx.read(|app| {
+        let r = runner.read(app);
+        assert!(!r.is_running());
+        assert!(r.summary.as_ref().is_some_and(|s| s.cancelled));
+    });
+    cx.run_until_parked();
+    assert!(cx.read(|app| variables::variables(app).globals.is_empty()));
+}
+
+#[gpui_kit::test]
+fn runner_data_file_sets_iterations_and_reports_errors(cx: &mut TestAppContext) {
+    let cx = init(cx);
+    let runner = new_runner(cx);
+    let dir = tempfile::tempdir().unwrap();
+    let good = dir.path().join("rows.csv");
+    std::fs::write(&good, "id\n1\n2\n3\n").unwrap();
+    let bad = dir.path().join("rows.json");
+    std::fs::write(&bad, "{\"not\":\"array\"}").unwrap();
+    cx.update(|_, cx| {
+        runner.update(cx, |r, cx| {
+            r.iterations = 7;
+            r.load_data_file(&good, cx);
+            assert_eq!(r.planned_iterations(), 3);
+            r.load_data_file(&bad, cx);
+            // 失败时保留上一份数据
+            assert!(r.data_error.is_some());
+            assert_eq!(r.data.as_ref().unwrap().rows.len(), 3);
+            r.clear_data(cx);
+            assert_eq!(r.planned_iterations(), 7);
+        })
+    });
+}
+
+#[gpui_kit::test]
+fn runner_sheet_renders_idle_and_results(cx: &mut TestAppContext) {
+    cx.executor().allow_parking();
+    let cx = init(cx);
+    let sheet =
+        cx.update(|window, cx| cx.new(|cx| crate::ui::runner_sheet::RunnerSheet::new(window, cx)));
+    let draw = |cx: &mut VisualTestContext| {
+        let sheet = sheet.clone();
+        cx.draw(point(px(0.), px(0.)), size(px(620.), px(800.)), |_, _| {
+            sheet.into_any_element()
+        });
+    };
+    // 空状态：没有文件夹
+    draw(cx);
+    let (base, _) = recording_json_server("{}");
+    let (folder, mut saved) = runner_fixture(
+        cx,
+        &[("one", format!("{base}/1")), ("two", format!("{base}/2"))],
+    );
+    saved[1].draft.post_ops.push(PostOp {
+        enabled: true,
+        kind: PostOpKind::Assert {
+            subject: ResponseSource::Status,
+            op: AssertOp::Equals,
+            expected: "201".into(),
+        },
+    });
+    let runner = cx.read(|app| sheet.read(app).state.clone());
+    cx.update(|_, cx| {
+        runner.update(cx, |r, cx| {
+            r.select_folder(folder, &saved, cx);
+            r.start(&saved, cx);
+        })
+    });
+    // 运行中也能画
+    draw(cx);
+    wait_runner_done(&runner, cx);
+    draw(cx);
+    cx.read(|app| {
+        let r = runner.read(app);
+        assert_eq!(r.results.len(), 2);
+        assert_eq!(r.summary.as_ref().unwrap().failed(), 1);
+        let json = sheet
+            .read(app)
+            .report_text(crate::ui::runner_sheet::ReportFormat::Json, app)
+            .unwrap();
+        assert!(json.contains("\"total\": 2"), "{json}");
+        let xml = sheet
+            .read(app)
+            .report_text(crate::ui::runner_sheet::ReportFormat::Junit, app)
+            .unwrap();
+        assert!(xml.contains("<testsuites name=\"Run\""), "{xml}");
+    });
+}
+
+/// 文件夹右键「运行文件夹…」：抽屉打开并选中该文件夹，列表来自工作区里最新保存的请求。
+#[gpui_kit::test]
+fn folder_menu_opens_runner_with_folder(cx: &mut TestAppContext) {
+    init_globals(cx);
+    let folder = Folder::new("Run", None);
+    let id = folder.id;
+    let mut req = SavedRequest::new(
+        "ping",
+        RequestDraft {
+            url: "http://127.0.0.1:9/ping".into(),
+            ..Default::default()
+        },
+    );
+    req.folder = Some(id);
+    cx.update(|cx| {
+        collections::install(
+            cx,
+            Some(getcat_core::folders::Collections {
+                folders: vec![folder],
+            }),
+            false,
+        );
+    });
+    let slot: Rc<RefCell<Option<Entity<Workspace>>>> = Rc::new(RefCell::new(None));
+    let slot_for_root = slot.clone();
+    let (_, cx) = cx.add_window_view(move |window, cx| {
+        let loaded = getcat_core::store::Loaded {
+            requests: vec![req],
+            ..Default::default()
+        };
+        let ws = cx.new(|cx| Workspace::restore(loaded, window, cx));
+        *slot_for_root.borrow_mut() = Some(ws.clone());
+        Root::new(ws, window, cx)
+    });
+    let ws = slot.borrow_mut().take().unwrap();
+    cx.update(|window, cx| ws.update(cx, |ws, cx| ws.open_runner(Some(id), window, cx)));
+    cx.run_until_parked();
+    cx.read(|app| {
+        let ws = ws.read(app);
+        assert_eq!(ws.open_tool(), Some(ToolSection::Runner));
+        let runner = ws.runner_sheet.read(app).state.read(app);
+        assert_eq!(runner.folder, Some(id));
+        assert_eq!(runner.rows.len(), 1);
+        assert_eq!(runner.rows[0].item.name, "ping");
+    });
+}
