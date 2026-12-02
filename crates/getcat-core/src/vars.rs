@@ -278,6 +278,18 @@ pub fn resolve_draft(draft: RequestDraft, ctx: &VarContext) -> Resolved {
                 r.resolve_in(field);
             }
         }
+        AuthConfig::OAuth2 {
+            token_url,
+            auth_url,
+            client_id,
+            client_secret,
+            scope,
+            ..
+        } => {
+            for field in [token_url, auth_url, client_id, client_secret, scope] {
+                r.resolve_in(field);
+            }
+        }
     }
     match &mut out.body {
         BodyKind::None => {}

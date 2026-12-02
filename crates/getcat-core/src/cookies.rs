@@ -60,16 +60,7 @@ impl CookieRecord {
 impl CookieRecord {
     /// 过期时间的展示文本（UTC，精确到分钟）；会话 cookie 为 None。
     pub fn expires_label(&self) -> Option<String> {
-        let ms = self.expires_ms?;
-        let at = time::OffsetDateTime::from_unix_timestamp(ms.div_euclid(1000)).ok()?;
-        Some(format!(
-            "{:04}-{:02}-{:02} {:02}:{:02} UTC",
-            at.year(),
-            u8::from(at.month()),
-            at.day(),
-            at.hour(),
-            at.minute()
-        ))
+        crate::model::utc_minute_label(self.expires_ms?)
     }
 }
 

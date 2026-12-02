@@ -21,6 +21,19 @@ pub fn now_ms() -> i64 {
         .unwrap_or(0)
 }
 
+/// Unix 毫秒 → `YYYY-MM-DD HH:MM UTC`（界面上展示过期时间用）；超出范围时为 None。
+pub fn utc_minute_label(ms: i64) -> Option<String> {
+    let at = time::OffsetDateTime::from_unix_timestamp(ms.div_euclid(1000)).ok()?;
+    Some(format!(
+        "{:04}-{:02}-{:02} {:02}:{:02} UTC",
+        at.year(),
+        u8::from(at.month()),
+        at.day(),
+        at.hour(),
+        at.minute()
+    ))
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
 #[serde(rename_all = "UPPERCASE")]
 pub enum Method {
@@ -565,6 +578,35 @@ pub enum AuthConfig {
         #[serde(default)]
         service: String,
     },
+    /// OAuth 2.0：发送前取得访问令牌（缓存 / 刷新 / 客户端凭证获取），以 Bearer 发出。
+    OAuth2 {
+        #[serde(default)]
+        grant: OAuth2Grant,
+        #[serde(default)]
+        token_url: String,
+        /// 授权码模式的授权端点。
+        #[serde(default)]
+        auth_url: String,
+        #[serde(default)]
+        client_id: String,
+        #[serde(default)]
+        client_secret: String,
+        #[serde(default)]
+        scope: String,
+        /// 授权码模式回调监听端口；0 表示随机。
+        #[serde(default)]
+        redirect_port: u16,
+    },
+}
+
+/// OAuth 2.0 授权方式。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum OAuth2Grant {
+    #[default]
+    ClientCredentials,
+    /// 授权码 + PKCE（S256），在系统浏览器里完成授权。
+    AuthorizationCode,
 }
 
 impl AuthConfig {

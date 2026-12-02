@@ -10,6 +10,7 @@ use serde::de::DeserializeOwned;
 use tempfile::NamedTempFile;
 use tracing::warn;
 
+use crate::auth::oauth2::TokenFile;
 use crate::cookies::CookieFile;
 use crate::folders::Collections;
 use crate::model::{
@@ -24,6 +25,7 @@ pub const VARIABLES_FILE: &str = "variables.json";
 pub const HISTORY_FILE: &str = "history.json";
 pub const COLLECTIONS_FILE: &str = "collections.json";
 pub const COOKIES_FILE: &str = "cookies.json";
+pub const OAUTH_TOKENS_FILE: &str = "oauth_tokens.json";
 pub const REQUESTS_DIR: &str = "requests";
 pub const DRAFTS_DIR: &str = "drafts";
 
@@ -64,6 +66,10 @@ impl Layout {
 
     pub fn cookies_path(&self) -> PathBuf {
         self.root.join(COOKIES_FILE)
+    }
+
+    pub fn oauth_tokens_path(&self) -> PathBuf {
+        self.root.join(OAUTH_TOKENS_FILE)
     }
 
     pub fn requests_dir(&self) -> PathBuf {
@@ -230,6 +236,8 @@ pub struct Loaded {
     pub collections: Option<Collections>,
     /// Cookie 罐；文件不存在或损坏时为 None（损坏文件照常隔离）。
     pub cookies: Option<CookieFile>,
+    /// OAuth 2.0 令牌缓存；同上。
+    pub oauth_tokens: Option<TokenFile>,
     pub history: Vec<HistoryEntry>,
     pub drafts: Vec<TabDraft>,
     pub requests: Vec<SavedRequest>,
@@ -248,6 +256,7 @@ pub fn load_all(layout: &Layout) -> Loaded {
             c
         });
     let cookies = load_file(&layout.cookies_path(), &mut errors);
+    let oauth_tokens = load_file(&layout.oauth_tokens_path(), &mut errors);
     let history = load_file::<HistoryLog>(&layout.history_path(), &mut errors)
         .map(|log| log.entries)
         .unwrap_or_default();
@@ -261,6 +270,7 @@ pub fn load_all(layout: &Layout) -> Loaded {
         variables,
         collections,
         cookies,
+        oauth_tokens,
         history,
         drafts,
         requests,

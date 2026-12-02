@@ -1,11 +1,14 @@
-//! 鉴权编辑器：继承 / 无 / Bearer / Basic / Digest / API Key / AWS SigV4 的模式切换与字段。
+//! 鉴权编辑器：继承 / 无 / Bearer / Basic / Digest / API Key / AWS SigV4 / OAuth 2.0 的模式切换与字段。
 //!
 //! 请求 Tab 与文件夹设置面板共用。两处唯一的差别——「继承」模式下显示什么、手写请求头是否
 //! 会顶掉鉴权头——由持有者在构造时以闭包注入，编辑器本身不认识 Tab 或文件夹。
 
-use getcat_core::model::{ApiKeyLocation, AuthConfig};
+use getcat_core::auth::oauth2::OAuth2Config;
+use getcat_core::model::{
+    ApiKeyLocation, AuthConfig, OAuth2Grant, RequestDraft, now_ms, utc_minute_label,
+};
 use gpui_kit::component::{
-    ActiveTheme, IconName, Sizable,
+    ActiveTheme, Disableable, IconName, Sizable,
     alert::Alert,
     button::{Button, ButtonVariants},
     h_flex,
@@ -19,6 +22,7 @@ use gpui_kit::*;
 
 use crate::i18n::{Locale, tr};
 use crate::state::request_tab::AuthMode;
+use crate::state::{oauth, variables};
 
 /// 模式、字段或 API Key 位置被用户改动。
 pub enum AuthEditorEvent {
@@ -41,6 +45,13 @@ pub struct AuthEditor {
     pub aws_session_token: Entity<InputState>,
     pub aws_region: Entity<InputState>,
     pub aws_service: Entity<InputState>,
+    pub oauth_grant: OAuth2Grant,
+    pub oauth_token_url: Entity<InputState>,
+    pub oauth_auth_url: Entity<InputState>,
+    pub oauth_client_id: Entity<InputState>,
+    pub oauth_client_secret: Entity<InputState>,
+    pub oauth_scope: Entity<InputState>,
+    pub oauth_redirect_port: Entity<InputState>,
     /// 敏感字段（Token / Password / API Key Value）是否明文显示。
     pub reveal_secret: bool,
     inherit_note: InheritNote,
@@ -72,6 +83,13 @@ impl AuthEditor {
         let aws_session_token = masked(tr!("request.aws_session_token_placeholder"), window, cx);
         let aws_region = plain(tr!("request.aws_region_placeholder"), window, cx);
         let aws_service = plain(tr!("request.aws_service_placeholder"), window, cx);
+        let oauth_token_url = plain(tr!("request.oauth_token_url_placeholder"), window, cx);
+        let oauth_auth_url = plain(tr!("request.oauth_auth_url_placeholder"), window, cx);
+        let oauth_client_id = plain(tr!("request.oauth_client_id_placeholder"), window, cx);
+        let oauth_client_secret =
+            masked(tr!("request.oauth_client_secret_placeholder"), window, cx);
+        let oauth_scope = plain(tr!("request.oauth_scope_placeholder"), window, cx);
+        let oauth_redirect_port = plain(tr!("request.oauth_redirect_port_placeholder"), window, cx);
 
         let mut subs = Vec::new();
         for input in [
@@ -85,6 +103,12 @@ impl AuthEditor {
             &aws_session_token,
             &aws_region,
             &aws_service,
+            &oauth_token_url,
+            &oauth_auth_url,
+            &oauth_client_id,
+            &oauth_client_secret,
+            &oauth_scope,
+            &oauth_redirect_port,
         ] {
             subs.push(
                 cx.subscribe_in(input, window, |_, _, ev: &InputEvent, _, cx| {
@@ -110,6 +134,18 @@ impl AuthEditor {
                 ),
                 (&this.aws_region, "request.aws_region_placeholder"),
                 (&this.aws_service, "request.aws_service_placeholder"),
+                (&this.oauth_token_url, "request.oauth_token_url_placeholder"),
+                (&this.oauth_auth_url, "request.oauth_auth_url_placeholder"),
+                (&this.oauth_client_id, "request.oauth_client_id_placeholder"),
+                (
+                    &this.oauth_client_secret,
+                    "request.oauth_client_secret_placeholder",
+                ),
+                (&this.oauth_scope, "request.oauth_scope_placeholder"),
+                (
+                    &this.oauth_redirect_port,
+                    "request.oauth_redirect_port_placeholder",
+                ),
             ] {
                 input.update(cx, |s, cx| s.set_placeholder(tr!(key), window, cx));
             }
@@ -128,6 +164,13 @@ impl AuthEditor {
             aws_session_token,
             aws_region,
             aws_service,
+            oauth_grant: OAuth2Grant::ClientCredentials,
+            oauth_token_url,
+            oauth_auth_url,
+            oauth_client_id,
+            oauth_client_secret,
+            oauth_scope,
+            oauth_redirect_port,
             reveal_secret: false,
             inherit_note: Box::new(|_| tr!("request.auth_inherit_none")),
             header_written: Box::new(|_, _| false),
@@ -179,6 +222,16 @@ impl AuthEditor {
                 region: value(&self.aws_region),
                 service: value(&self.aws_service),
             },
+            AuthMode::OAuth2 => AuthConfig::OAuth2 {
+                grant: self.oauth_grant,
+                token_url: value(&self.oauth_token_url),
+                auth_url: value(&self.oauth_auth_url),
+                client_id: value(&self.oauth_client_id),
+                client_secret: value(&self.oauth_client_secret),
+                scope: value(&self.oauth_scope),
+                // 端口填错（非数字 / 越界）按随机处理，界面上有提示
+                redirect_port: value(&self.oauth_redirect_port).trim().parse().unwrap_or(0),
+            },
         }
     }
 
@@ -228,6 +281,29 @@ impl AuthEditor {
                 set(&self.aws_region, region);
                 set(&self.aws_service, service);
             }
+            AuthConfig::OAuth2 {
+                grant,
+                token_url,
+                auth_url,
+                client_id,
+                client_secret,
+                scope,
+                redirect_port,
+            } => {
+                self.mode = AuthMode::OAuth2;
+                self.oauth_grant = *grant;
+                set(&self.oauth_token_url, token_url);
+                set(&self.oauth_auth_url, auth_url);
+                set(&self.oauth_client_id, client_id);
+                set(&self.oauth_client_secret, client_secret);
+                set(&self.oauth_scope, scope);
+                let port = if *redirect_port == 0 {
+                    String::new()
+                } else {
+                    redirect_port.to_string()
+                };
+                set(&self.oauth_redirect_port, &port);
+            }
         }
         cx.notify();
     }
@@ -249,6 +325,7 @@ impl AuthEditor {
             &self.apikey_value,
             &self.aws_secret_key,
             &self.aws_session_token,
+            &self.oauth_client_secret,
         ] {
             field.update(cx, |s, cx| s.set_masked(masked, window, cx));
         }
@@ -259,9 +336,11 @@ impl AuthEditor {
     pub fn target_header(&self, cx: &App) -> Option<String> {
         match self.mode {
             AuthMode::Inherit | AuthMode::None => None,
-            AuthMode::Bearer | AuthMode::Basic | AuthMode::Digest | AuthMode::AwsSigV4 => {
-                Some("Authorization".to_string())
-            }
+            AuthMode::Bearer
+            | AuthMode::Basic
+            | AuthMode::Digest
+            | AuthMode::AwsSigV4
+            | AuthMode::OAuth2 => Some("Authorization".to_string()),
             AuthMode::ApiKey => {
                 let key = self.apikey_key.read(cx).value().trim().to_string();
                 (self.apikey_location == ApiKeyLocation::Header && !key.is_empty()).then_some(key)
@@ -291,11 +370,181 @@ impl AuthMode {
             AuthMode::Digest => tr!("request.auth_digest"),
             AuthMode::ApiKey => tr!("request.auth_api_key"),
             AuthMode::AwsSigV4 => tr!("request.auth_aws_sigv4"),
+            AuthMode::OAuth2 => tr!("request.auth_oauth2"),
         }
     }
 }
 
 impl AuthEditor {
+    /// 当前 OAuth 2.0 配置，按全局变量 + 当前环境展开（令牌状态与「获取令牌」用；文件夹变量
+    /// 在这里拿不到，与实际发送时展开结果可能不同——指纹不同只会表现为「没有缓存的令牌」）。
+    pub fn oauth_config(&self, cx: &App) -> Option<OAuth2Config> {
+        if self.mode != AuthMode::OAuth2 {
+            return None;
+        }
+        let draft = RequestDraft {
+            auth: self.config(cx),
+            ..RequestDraft::default()
+        };
+        let resolved = variables::resolve(cx, &[], draft).draft;
+        OAuth2Config::from_auth(&resolved.auth)
+    }
+
+    pub fn set_oauth_grant(&mut self, grant: OAuth2Grant, cx: &mut Context<Self>) {
+        if self.oauth_grant != grant {
+            self.oauth_grant = grant;
+            cx.emit(AuthEditorEvent::Changed);
+            cx.notify();
+        }
+    }
+
+    pub fn clear_oauth_token(&mut self, cx: &mut Context<Self>) {
+        if let Some(config) = self.oauth_config(cx) {
+            oauth::clear(cx, &config);
+        }
+        cx.notify();
+    }
+
+    fn render_oauth2(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let muted = cx.theme().muted_foreground;
+        let field = |label: SharedString, input: Input, cx: &App| {
+            v_flex()
+                .flex_1()
+                .gap_1p5()
+                .child(section_label(label.clone(), cx))
+                .child(input.small().aria_label(label))
+        };
+        let reveal = self.reveal_secret;
+        let secret_label = if reveal {
+            tr!("request.auth_hide_secret")
+        } else {
+            tr!("request.auth_show_secret")
+        };
+        let code = self.oauth_grant == OAuth2Grant::AuthorizationCode;
+        let config = self.oauth_config(cx);
+        let token = config.as_ref().and_then(|c| oauth::cached(cx, c));
+        let status = match &token {
+            None => tr!("request.oauth_no_token"),
+            Some(t) => match t.expires_at_ms {
+                Some(_) if !t.is_valid_at(now_ms()) => {
+                    if t.refresh_token.is_some() {
+                        tr!("request.oauth_token_expired_refreshable")
+                    } else {
+                        tr!("request.oauth_token_expired")
+                    }
+                }
+                Some(at) => tr!(
+                    "request.oauth_token_valid_until",
+                    time = utc_minute_label(at).unwrap_or_default()
+                ),
+                None => tr!("request.oauth_token_cached"),
+            },
+        };
+        v_flex()
+            .gap_3()
+            .max_w(px(560.))
+            .child(
+                v_flex()
+                    .gap_1p5()
+                    .child(section_label(tr!("request.oauth_grant"), cx))
+                    .child(
+                        h_flex().child(
+                            TabBar::new("auth-oauth-grant")
+                                .segmented()
+                                .small()
+                                .selected_index(usize::from(code))
+                                .on_click(cx.listener(|this, ix: &usize, _, cx| {
+                                    let grant = if *ix == 1 {
+                                        OAuth2Grant::AuthorizationCode
+                                    } else {
+                                        OAuth2Grant::ClientCredentials
+                                    };
+                                    this.set_oauth_grant(grant, cx);
+                                }))
+                                .child(tr!("request.oauth_grant_client_credentials"))
+                                .child(tr!("request.oauth_grant_authorization_code")),
+                        ),
+                    ),
+            )
+            .when(code, |el| {
+                el.child(field(
+                    tr!("request.oauth_auth_url"),
+                    Input::new(&self.oauth_auth_url),
+                    cx,
+                ))
+            })
+            .child(field(
+                tr!("request.oauth_token_url"),
+                Input::new(&self.oauth_token_url),
+                cx,
+            ))
+            .child(
+                h_flex()
+                    .gap_3()
+                    .child(field(
+                        tr!("request.oauth_client_id"),
+                        Input::new(&self.oauth_client_id),
+                        cx,
+                    ))
+                    .child(field(
+                        tr!("request.oauth_client_secret"),
+                        Input::new(&self.oauth_client_secret).suffix(
+                            Button::new("auth-reveal-oauth-secret")
+                                .ghost()
+                                .xsmall()
+                                .icon(if reveal {
+                                    IconName::EyeOff
+                                } else {
+                                    IconName::Eye
+                                })
+                                .accessibility_label(secret_label.clone())
+                                .tooltip(secret_label)
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    this.toggle_secret(window, cx)
+                                })),
+                        ),
+                        cx,
+                    )),
+            )
+            .child(
+                h_flex()
+                    .gap_3()
+                    .child(field(
+                        tr!("request.oauth_scope"),
+                        Input::new(&self.oauth_scope),
+                        cx,
+                    ))
+                    .when(code, |el| {
+                        el.child(div().w(px(140.)).child(field(
+                            tr!("request.oauth_redirect_port"),
+                            Input::new(&self.oauth_redirect_port),
+                            cx,
+                        )))
+                    }),
+            )
+            .child(
+                h_flex()
+                    .id("oauth-token-status")
+                    .gap_2()
+                    .items_center()
+                    .child(div().flex_1().text_xs().text_color(muted).child(status))
+                    .children(self.render_oauth_actions(token.is_some(), cx)),
+            )
+    }
+
+    /// 令牌状态行右侧的按钮。
+    fn render_oauth_actions(&self, has_token: bool, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        vec![
+            Button::new("oauth-clear-token")
+                .ghost()
+                .small()
+                .label(tr!("request.oauth_clear_token"))
+                .disabled(!has_token)
+                .on_click(cx.listener(|this, _, _, cx| this.clear_oauth_token(cx)))
+                .into_any_element(),
+        ]
+    }
+
     /// 模式选择：下拉菜单。类型多了（Digest、签名、OAuth）分段控件放不下。
     /// builder 是 `Fn`、每帧可能在本实体 render 内求值，只握弱引用。
     fn render_mode_picker(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -452,6 +701,7 @@ impl Render for AuthEditor {
                             ),
                     )
                     .into_any_element(),
+                AuthMode::OAuth2 => self.render_oauth2(cx).into_any_element(),
                 AuthMode::AwsSigV4 => v_flex()
                     .gap_3()
                     .max_w(px(560.))

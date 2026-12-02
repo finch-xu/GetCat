@@ -18,6 +18,7 @@ use url::Url;
 pub use error::RequestError;
 
 use crate::auth::digest;
+use crate::auth::oauth2::{self, OAuth2Config, TokenStore};
 use crate::auth::sigv4::{self, SigV4Config};
 use crate::body::spill::{HEAD_BYTES, SpillFile};
 use crate::cookies::SharedJar;
@@ -106,6 +107,10 @@ pub struct HttpRequest {
     pub digest: Option<Credentials>,
     /// AWS SigV4：发送前对最终请求签名。
     pub sigv4: Option<SigV4Config>,
+    /// OAuth 2.0：发送前取令牌（见 [`oauth2::ensure_token`]）。
+    pub oauth2: Option<OAuth2Config>,
+    /// 令牌缓存；app 在发送前挂上全局的那份，None 时用一次性的空缓存（每次都重新获取）。
+    pub tokens: Option<TokenStore>,
 }
 
 /// 用户名 + 密码。`Debug` 不打印密码，免得进日志。
@@ -466,6 +471,7 @@ pub fn prepare(draft: &RequestDraft) -> Result<HttpRequest, RequestError> {
     };
     let mut digest = None;
     let mut sigv4 = None;
+    let mut oauth = None;
     match &draft.auth {
         // 继承应在合成有效请求时解析掉；漏到这里就按无鉴权处理
         AuthConfig::Inherit | AuthConfig::None => {}
@@ -512,6 +518,11 @@ pub fn prepare(draft: &RequestDraft) -> Result<HttpRequest, RequestError> {
                     region: region.trim().to_string(),
                     service: service.trim().to_string(),
                 });
+            }
+        }
+        AuthConfig::OAuth2 { .. } => {
+            if !has_header(&headers, "authorization") {
+                oauth = OAuth2Config::from_auth(&draft.auth);
             }
         }
         AuthConfig::ApiKey {
@@ -599,6 +610,8 @@ pub fn prepare(draft: &RequestDraft) -> Result<HttpRequest, RequestError> {
         body,
         digest,
         sigv4,
+        oauth2: oauth,
+        tokens: None,
     })
 }
 
@@ -689,6 +702,14 @@ async fn send_with_auth(
     client: &Client,
     mut req: HttpRequest,
 ) -> Result<reqwest::Response, RequestError> {
+    if let Some(config) = req.oauth2.take() {
+        let store = req.tokens.take().unwrap_or_default();
+        let token = oauth2::ensure_token(client, &config, &store).await?;
+        req.headers.push((
+            "Authorization".to_string(),
+            oauth2::authorization_value(&token),
+        ));
+    }
     if let Some(config) = req.sigv4.take() {
         sign_sigv4(&mut req, &config).await?;
     }
@@ -1783,6 +1804,66 @@ mod tests {
             sigv4::sha256_hex(b"file-bytes")
         );
         assert!(req.headers.get("x-amz-security-token").is_none());
+    }
+
+    /// OAuth 2.0 客户端凭证：先到令牌端点取令牌，再以 Bearer 发出；令牌写进挂上的缓存。
+    #[tokio::test]
+    async fn oauth2_client_credentials_injects_bearer_and_caches() {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/token"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "access_token": "AT", "expires_in": 3600
+            })))
+            .expect(1)
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/api"))
+            .and(header("authorization", "Bearer AT"))
+            .respond_with(ResponseTemplate::new(200))
+            .mount(&server)
+            .await;
+        let mut d = draft(Method::Get, format!("{}/api", server.uri()));
+        d.auth = AuthConfig::OAuth2 {
+            grant: crate::model::OAuth2Grant::ClientCredentials,
+            token_url: format!("{}/token", server.uri()),
+            auth_url: String::new(),
+            client_id: "c".into(),
+            client_secret: "s".into(),
+            scope: String::new(),
+            redirect_port: 0,
+        };
+        let store = TokenStore::default();
+        for _ in 0..2 {
+            let mut req = prepare(&d).unwrap();
+            req.tokens = Some(store.clone());
+            let resp = execute(&build_client(), req, None).await.unwrap();
+            assert_eq!(resp.meta.status, 200);
+        }
+        assert_eq!(store.snapshot().tokens.len(), 1);
+    }
+
+    /// 授权码模式还没有令牌：明确报错，不发出请求。
+    #[tokio::test]
+    async fn oauth2_authorization_code_without_token_fails_before_sending() {
+        let server = MockServer::start().await;
+        let mut d = draft(Method::Get, format!("{}/api", server.uri()));
+        d.auth = AuthConfig::OAuth2 {
+            grant: crate::model::OAuth2Grant::AuthorizationCode,
+            token_url: format!("{}/token", server.uri()),
+            auth_url: format!("{}/authorize", server.uri()),
+            client_id: "c".into(),
+            client_secret: String::new(),
+            scope: String::new(),
+            redirect_port: 0,
+        };
+        let err = run(&d).await.unwrap_err();
+        assert_eq!(
+            err,
+            RequestError::OAuth(oauth2::OAuthError::NeedsAuthorization)
+        );
+        assert!(server.received_requests().await.unwrap().is_empty());
     }
 
     /// 手写了 Authorization 头时不走 Digest。

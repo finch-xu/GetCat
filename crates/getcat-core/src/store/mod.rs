@@ -14,11 +14,12 @@ use std::{
 pub use codec::{FORMAT_VERSION, StoreError};
 pub use disk::{
     COLLECTIONS_FILE, COOKIES_FILE, DRAFTS_DIR, HISTORY_FILE, Layout, LoadError, Loaded,
-    REQUESTS_DIR, SETTINGS_FILE, VARIABLES_FILE, WORKSPACE_FILE, copy_atomic, copy_atomic_user,
-    load_all, write_atomic, write_atomic_user,
+    OAUTH_TOKENS_FILE, REQUESTS_DIR, SETTINGS_FILE, VARIABLES_FILE, WORKSPACE_FILE, copy_atomic,
+    copy_atomic_user, load_all, write_atomic, write_atomic_user,
 };
 pub use writer::{COALESCE_WINDOW, FLUSH_TIMEOUT, StoreWriter};
 
+use crate::auth::oauth2::TokenFile;
 use crate::cookies::CookieFile;
 use crate::folders::Collections;
 use crate::model::{
@@ -100,6 +101,11 @@ impl Store {
     pub fn write_cookies(&self, cookies: CookieFile) {
         let path = self.layout.cookies_path();
         self.writer.write(path, move || codec::encode(&cookies));
+    }
+
+    pub fn write_oauth_tokens(&self, tokens: TokenFile) {
+        let path = self.layout.oauth_tokens_path();
+        self.writer.write(path, move || codec::encode(&tokens));
     }
 
     pub fn write_history(&self, entries: Vec<HistoryEntry>) {
@@ -284,6 +290,29 @@ mod tests {
         assert_eq!(
             store.layout().cookies_path().file_name().unwrap(),
             COOKIES_FILE
+        );
+    }
+
+    #[test]
+    fn write_oauth_tokens_round_trips() {
+        let (_dir, store) = open(Duration::ZERO);
+        let tokens = crate::auth::oauth2::TokenStore::default();
+        tokens.put(
+            "fp",
+            crate::auth::oauth2::StoredToken {
+                access_token: "AT".into(),
+                refresh_token: Some("RT".into()),
+                expires_at_ms: Some(1),
+                token_type: "Bearer".into(),
+                scope: String::new(),
+            },
+        );
+        store.write_oauth_tokens(tokens.snapshot());
+        assert!(store.flush());
+        assert_eq!(store.load_all().oauth_tokens, Some(tokens.snapshot()));
+        assert_eq!(
+            store.layout().oauth_tokens_path().file_name().unwrap(),
+            OAUTH_TOKENS_FILE
         );
     }
 

@@ -118,6 +118,9 @@ pub fn auth_header_name(auth: &AuthConfig) -> Option<String> {
         AuthConfig::AwsSigV4 { access_key, .. } => {
             (!access_key.trim().is_empty()).then(|| "Authorization".to_string())
         }
+        AuthConfig::OAuth2 { token_url, .. } => {
+            (!token_url.trim().is_empty()).then(|| "Authorization".to_string())
+        }
     }
 }
 

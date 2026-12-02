@@ -1156,6 +1156,138 @@ request:
     zh-TW: "在傳送前一刻簽章：涵蓋 host、x-amz-* 標頭、Content-Type、你填寫的請求標頭以及請求本文雜湊。multipart 請求本文以 UNSIGNED-PAYLOAD 傳送。"
     ja: "送信直前に署名します。host、x-amz-* ヘッダー、Content-Type、入力したヘッダーとボディのハッシュが対象です。multipart ボディは UNSIGNED-PAYLOAD として送信されます。"
     fr: "La requête est signée juste avant l’envoi : host, en-têtes x-amz-*, Content-Type, vos en-têtes et le hachage du corps. Les corps multipart sont envoyés en UNSIGNED-PAYLOAD."
+  auth_oauth2:
+    en: "OAuth 2.0"
+    zh-CN: "OAuth 2.0"
+    zh-TW: "OAuth 2.0"
+    ja: "OAuth 2.0"
+    fr: "OAuth 2.0"
+  oauth_grant:
+    en: "Grant type"
+    zh-CN: "授权方式"
+    zh-TW: "授權方式"
+    ja: "グラントタイプ"
+    fr: "Type d’autorisation"
+  oauth_grant_client_credentials:
+    en: "Client Credentials"
+    zh-CN: "客户端凭证"
+    zh-TW: "用戶端憑證"
+    ja: "クライアント資格情報"
+    fr: "Identifiants client"
+  oauth_grant_authorization_code:
+    en: "Authorization Code (PKCE)"
+    zh-CN: "授权码（PKCE）"
+    zh-TW: "授權碼（PKCE）"
+    ja: "認可コード（PKCE）"
+    fr: "Code d’autorisation (PKCE)"
+  oauth_auth_url:
+    en: "Authorization URL"
+    zh-CN: "授权地址"
+    zh-TW: "授權網址"
+    ja: "認可 URL"
+    fr: "URL d’autorisation"
+  oauth_auth_url_placeholder:
+    en: "https://auth.example.com/authorize"
+    zh-CN: "https://auth.example.com/authorize"
+    zh-TW: "https://auth.example.com/authorize"
+    ja: "https://auth.example.com/authorize"
+    fr: "https://auth.example.com/authorize"
+  oauth_token_url:
+    en: "Token URL"
+    zh-CN: "令牌地址"
+    zh-TW: "權杖網址"
+    ja: "トークン URL"
+    fr: "URL du jeton"
+  oauth_token_url_placeholder:
+    en: "https://auth.example.com/token"
+    zh-CN: "https://auth.example.com/token"
+    zh-TW: "https://auth.example.com/token"
+    ja: "https://auth.example.com/token"
+    fr: "https://auth.example.com/token"
+  oauth_client_id:
+    en: "Client ID"
+    zh-CN: "客户端 ID"
+    zh-TW: "用戶端 ID"
+    ja: "クライアント ID"
+    fr: "ID client"
+  oauth_client_id_placeholder:
+    en: "Client ID or {{client_id}}"
+    zh-CN: "客户端 ID 或 {{client_id}}"
+    zh-TW: "用戶端 ID 或 {{client_id}}"
+    ja: "クライアント ID または {{client_id}}"
+    fr: "ID client ou {{client_id}}"
+  oauth_client_secret:
+    en: "Client Secret"
+    zh-CN: "客户端密钥"
+    zh-TW: "用戶端密鑰"
+    ja: "クライアントシークレット"
+    fr: "Secret client"
+  oauth_client_secret_placeholder:
+    en: "Leave empty for public clients"
+    zh-CN: "公共客户端可留空"
+    zh-TW: "公開用戶端可留空"
+    ja: "パブリッククライアントは空欄"
+    fr: "Vide pour un client public"
+  oauth_scope:
+    en: "Scope"
+    zh-CN: "权限范围（Scope）"
+    zh-TW: "權限範圍（Scope）"
+    ja: "スコープ"
+    fr: "Portée (scope)"
+  oauth_scope_placeholder:
+    en: "read write"
+    zh-CN: "read write"
+    zh-TW: "read write"
+    ja: "read write"
+    fr: "read write"
+  oauth_redirect_port:
+    en: "Callback port"
+    zh-CN: "回调端口"
+    zh-TW: "回呼連接埠"
+    ja: "コールバックポート"
+    fr: "Port de rappel"
+  oauth_redirect_port_placeholder:
+    en: "Random"
+    zh-CN: "随机"
+    zh-TW: "隨機"
+    ja: "ランダム"
+    fr: "Aléatoire"
+  oauth_no_token:
+    en: "No token yet."
+    zh-CN: "还没有令牌。"
+    zh-TW: "還沒有權杖。"
+    ja: "トークンはまだありません。"
+    fr: "Aucun jeton pour l’instant."
+  oauth_token_cached:
+    en: "Token cached (no expiry given)."
+    zh-CN: "已缓存令牌（服务端未给出过期时间）。"
+    zh-TW: "已快取權杖（伺服器未提供到期時間）。"
+    ja: "トークンをキャッシュ済み（有効期限の指定なし）。"
+    fr: "Jeton en cache (sans date d’expiration)."
+  oauth_token_valid_until:
+    en: "Token valid until %{time}."
+    zh-CN: "令牌有效期至 %{time}。"
+    zh-TW: "權杖有效至 %{time}。"
+    ja: "トークンの有効期限：%{time}。"
+    fr: "Jeton valide jusqu’au %{time}."
+  oauth_token_expired:
+    en: "Token expired; a new one is requested on the next send."
+    zh-CN: "令牌已过期，下次发送时会重新获取。"
+    zh-TW: "權杖已過期，下次傳送時會重新取得。"
+    ja: "トークンの有効期限が切れています。次の送信時に再取得します。"
+    fr: "Jeton expiré ; un nouveau sera demandé au prochain envoi."
+  oauth_token_expired_refreshable:
+    en: "Token expired; it will be refreshed on the next send."
+    zh-CN: "令牌已过期，下次发送时会自动刷新。"
+    zh-TW: "權杖已過期，下次傳送時會自動重新整理。"
+    ja: "トークンの有効期限が切れています。次の送信時に自動更新します。"
+    fr: "Jeton expiré ; il sera renouvelé au prochain envoi."
+  oauth_clear_token:
+    en: "Clear Token"
+    zh-CN: "清除令牌"
+    zh-TW: "清除權杖"
+    ja: "トークンを削除"
+    fr: "Effacer le jeton"
   auth_api_key:
     en: API Key
     zh-CN: API Key
@@ -2122,6 +2254,12 @@ content:
 # 请求错误：kind 是短标签（状态行 / 标题），detail 只在种类本身没有附加信息时使用
 error:
   kind:
+    oauth:
+      en: OAuth 2.0 token error
+      zh-CN: OAuth 2.0 令牌错误
+      zh-TW: OAuth 2.0 權杖錯誤
+      ja: OAuth 2.0 トークンエラー
+      fr: Erreur de jeton OAuth 2.0
     invalid_url:
       en: Invalid URL
       zh-CN: URL 无效
@@ -2195,6 +2333,18 @@ error:
       ja: バックグラウンド処理に失敗しました
       fr: Échec du traitement en arrière-plan
   detail:
+    oauth_needs_token:
+      en: No access token yet. Open the Auth tab and click “Get New Token” to sign in.
+      zh-CN: 还没有访问令牌。请打开「鉴权」页，点击「获取新令牌」完成登录。
+      zh-TW: 還沒有存取權杖。請開啟「驗證」頁，點擊「取得新權杖」完成登入。
+      ja: アクセストークンがまだありません。「認証」タブで「新しいトークンを取得」をクリックしてサインインしてください。
+      fr: Aucun jeton d’accès. Ouvrez l’onglet Authentification et cliquez sur « Obtenir un nouveau jeton » pour vous connecter.
+    oauth_refresh_failed:
+      en: "Refreshing the token failed (%{detail}). Click “Get New Token” in the Auth tab to sign in again."
+      zh-CN: "刷新令牌失败（%{detail}）。请在「鉴权」页点击「获取新令牌」重新登录。"
+      zh-TW: "重新整理權杖失敗（%{detail}）。請在「驗證」頁點擊「取得新權杖」重新登入。"
+      ja: "トークンの更新に失敗しました（%{detail}）。「認証」タブの「新しいトークンを取得」から再度サインインしてください。"
+      fr: "Échec du renouvellement du jeton (%{detail}). Cliquez sur « Obtenir un nouveau jeton » dans l’onglet Authentification pour vous reconnecter."
     timeout:
       en: The connection timed out
       zh-CN: 连接超时

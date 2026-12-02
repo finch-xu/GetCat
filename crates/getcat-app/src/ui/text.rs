@@ -5,6 +5,7 @@
 
 use std::collections::BTreeSet;
 
+use getcat_core::auth::oauth2::OAuthError;
 use getcat_core::body::spill::HEAD_BYTES;
 use getcat_core::body::tier::{EDITOR_MAX_BYTES, EDITOR_MAX_LINES, ViewTier, mib_label};
 use getcat_core::detect::ContentKind;
@@ -42,6 +43,7 @@ pub fn error_kind(error: &RequestError) -> SharedString {
         RequestError::Spill(_) => tr!("error.kind.spill"),
         RequestError::FileBody(_) => tr!("error.kind.file_body"),
         RequestError::Cancelled => tr!("error.kind.cancelled"),
+        RequestError::OAuth(_) => tr!("error.kind.oauth"),
         // 后台准备阶段 panic 被包成 Other（见 response::prepare_guarded）：不是网络问题，单独给标签
         RequestError::Other(s) if s.starts_with(PREPARE_PANIC_PREFIX) => {
             tr!("error.kind.background_failed")
@@ -68,6 +70,18 @@ pub fn error_detail(error: &RequestError) -> SharedString {
             .into(),
         RequestError::Timeout => tr!("error.detail.timeout"),
         RequestError::Cancelled => tr!("error.kind.cancelled"),
+        RequestError::OAuth(err) => oauth_error_text(err),
+    }
+}
+
+/// OAuth 错误的说明：需要用户动手的两种给翻译过的提示，其余保留服务端原文。
+pub fn oauth_error_text(err: &OAuthError) -> SharedString {
+    match err {
+        OAuthError::NeedsAuthorization => tr!("error.detail.oauth_needs_token"),
+        OAuthError::RefreshFailed(detail) => {
+            tr!("error.detail.oauth_refresh_failed", detail = detail)
+        }
+        other => other.to_string().into(),
     }
 }
 

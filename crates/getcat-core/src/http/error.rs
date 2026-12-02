@@ -24,6 +24,8 @@ pub enum RequestError {
     FileBody(String),
     #[error("Cancelled")]
     Cancelled,
+    #[error("OAuth 2.0: {0}")]
+    OAuth(#[from] crate::auth::oauth2::OAuthError),
     #[error("Network error: {0}")]
     Other(String),
 }

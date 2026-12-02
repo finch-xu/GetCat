@@ -40,6 +40,7 @@ use crate::i18n::tr;
 use crate::state::collections;
 use crate::state::cookies;
 use crate::state::folder_tree::{self, TreeRow};
+use crate::state::oauth;
 use crate::state::request_tab::{CompletedRequest, RequestTab, SendPulse};
 use crate::state::settings;
 use crate::state::store::{banner, store};
@@ -199,6 +200,7 @@ impl Workspace {
             collections: _,
             // Cookie 罐同理，main 里已灌入全局罐
             cookies: _,
+            oauth_tokens: _,
             mut history,
             drafts,
             requests,
@@ -270,6 +272,7 @@ impl Workspace {
                 }
                 // 响应里的 Set-Cookie 已在 tokio 线程上进了罐，这里顺手落盘
                 cookies::persist_if_changed(cx);
+                oauth::persist_if_changed(cx);
             }));
         // 更新器状态变化 → 刷新状态栏提示；设置对话框层在本实体的 render 里，同一次 notify 也刷新「关于」页
         if let Some(updater) = update::updater(cx) {

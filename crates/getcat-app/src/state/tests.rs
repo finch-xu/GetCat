@@ -7005,6 +7005,15 @@ fn auth_section_round_trips_masks_and_renders_all_modes(cx: &mut TestAppContext)
             region: "eu-west-1".into(),
             service: "s3".into(),
         },
+        AuthConfig::OAuth2 {
+            grant: getcat_core::model::OAuth2Grant::AuthorizationCode,
+            token_url: "https://auth.test/token".into(),
+            auth_url: "https://auth.test/authorize".into(),
+            client_id: "{{cid}}".into(),
+            client_secret: "sec".into(),
+            scope: "read".into(),
+            redirect_port: 8899,
+        },
         AuthConfig::ApiKey {
             key: "X-API-Key".into(),
             value: "k-99".into(),
@@ -7368,4 +7377,119 @@ fn cookies_sheet_edits_the_active_jar(cx: &mut TestAppContext) {
     assert!(cx.read(|app| sheet.read(app).records(app)).is_empty());
     assert!(store.flush());
     assert!(store.load_all().cookies.unwrap().jars.is_empty());
+}
+
+/// 令牌端点 + API 合一的测试服务器：`/token` 回一个令牌，其余路径把请求原文交给测试。
+fn oauth_server(count: usize) -> (String, std::sync::mpsc::Receiver<String>) {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        for _ in 0..count {
+            let Ok((mut stream, _)) = listener.accept() else {
+                return;
+            };
+            let mut buf = [0u8; 8192];
+            let mut got = Vec::new();
+            while let Ok(n) = stream.read(&mut buf) {
+                if n == 0 {
+                    break;
+                }
+                got.extend_from_slice(&buf[..n]);
+                if got.windows(4).any(|w| w == b"\r\n\r\n") {
+                    break;
+                }
+            }
+            let text = String::from_utf8_lossy(&got).to_ascii_lowercase();
+            let body = if text.starts_with("post /token") {
+                r#"{"access_token":"AT","token_type":"bearer","expires_in":3600}"#
+            } else {
+                let _ = tx.send(text);
+                "{}"
+            };
+            let head = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            let _ = stream.write_all(head.as_bytes());
+            let _ = stream.flush();
+        }
+    });
+    (format!("http://{addr}"), rx)
+}
+
+fn oauth_draft(base: &str, grant: getcat_core::model::OAuth2Grant) -> RequestDraft {
+    RequestDraft {
+        url: format!("{base}/api"),
+        auth: AuthConfig::OAuth2 {
+            grant,
+            token_url: format!("{base}/token"),
+            auth_url: format!("{base}/authorize"),
+            client_id: "cid".into(),
+            client_secret: "sec".into(),
+            scope: String::new(),
+            redirect_port: 0,
+        },
+        ..Default::default()
+    }
+}
+
+/// 客户端凭证：发送时自动取令牌、以 Bearer 发出，令牌写进 oauth_tokens.json；
+/// 编辑器的令牌状态随之显示「有效期至」，清除后消失。
+#[gpui_kit::test]
+fn oauth2_client_credentials_token_is_fetched_and_persisted(cx: &mut TestAppContext) {
+    let (cx, store, _dir) = init_with_store(cx);
+    let (base, rx) = oauth_server(2);
+    let ws = cx.update(|window, cx| cx.new(|cx| Workspace::new(window, cx)));
+    let tab = cx.read(|app| ws.read(app).active_tab().clone());
+    let draft = oauth_draft(&base, getcat_core::model::OAuth2Grant::ClientCredentials);
+    cx.update(|window, cx| tab.update(cx, |t, cx| t.load_draft(&draft, window, cx)));
+    let raw = send_and_capture(&tab, &rx, cx);
+    assert!(raw.contains("\r\nauthorization: bearer at\r\n"), "{raw}");
+    assert!(store.flush());
+    assert_eq!(store.load_all().oauth_tokens.unwrap().tokens.len(), 1);
+
+    let auth = cx.read(|app| tab.read(app).auth.clone());
+    let config = cx.read(|app| auth.read(app).oauth_config(app)).unwrap();
+    assert!(
+        cx.read(|app| crate::state::oauth::cached(app, &config))
+            .is_some()
+    );
+    cx.update(|_, cx| auth.update(cx, |a, cx| a.clear_oauth_token(cx)));
+    assert!(
+        cx.read(|app| crate::state::oauth::cached(app, &config))
+            .is_none()
+    );
+    assert!(store.flush());
+    assert!(store.load_all().oauth_tokens.unwrap().tokens.is_empty());
+}
+
+/// 授权码模式还没有令牌：不发请求，错误说明提示去获取令牌。
+#[gpui_kit::test]
+fn oauth2_authorization_code_without_token_explains_what_to_do(cx: &mut TestAppContext) {
+    let (cx, _store, _dir) = init_with_store(cx);
+    let (base, rx) = oauth_server(1);
+    let tab = new_tab(cx);
+    let draft = oauth_draft(&base, getcat_core::model::OAuth2Grant::AuthorizationCode);
+    cx.update(|window, cx| {
+        tab.update(cx, |t, cx| {
+            t.load_draft(&draft, window, cx);
+            t.send(window, cx);
+        })
+    });
+    wait_until(cx, |cx| {
+        cx.read(|app| !tab.read(app).response.is_in_flight())
+    });
+    let error = cx
+        .read(|app| tab.read(app).response.error().cloned())
+        .unwrap();
+    assert_eq!(
+        error,
+        RequestError::OAuth(getcat_core::auth::oauth2::OAuthError::NeedsAuthorization)
+    );
+    assert_eq!(
+        crate::ui::text::error_detail(&error),
+        crate::i18n::tr!("error.detail.oauth_needs_token")
+    );
+    assert!(rx.try_recv().is_err(), "没有令牌时不应发出请求");
 }

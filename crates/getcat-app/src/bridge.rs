@@ -11,7 +11,7 @@ use gpui_kit::{App, Global, Task};
 use gpui_tokio::Tokio;
 use tokio::sync::mpsc;
 
-use crate::state::{cookies, variables};
+use crate::state::{cookies, oauth, variables};
 
 /// 全局共享的 reqwest Client 组；发送流程按 Tab 选的 HTTP 版本从这里取用。
 pub struct HttpClient(pub HttpClients);
@@ -21,6 +21,7 @@ pub fn init(cx: &mut App) {
     gpui_tokio::init(cx);
     // 罐要先于 client：client 构建时挂上的就是这一个共享罐
     cookies::init(cx);
+    oauth::init(cx);
     rebuild_client(cx, &RequestSettings::default());
 }
 
@@ -50,10 +51,12 @@ pub fn proxy_uses_variables(settings: &RequestSettings) -> bool {
 /// 在 tokio runtime 上执行请求；返回的 gpui Task 被 drop 时底层 tokio 任务自动 abort。
 pub fn send(
     cx: &App,
-    req: HttpRequest,
+    mut req: HttpRequest,
     version: HttpVersionPref,
     progress: mpsc::Sender<StreamEvent>,
 ) -> Task<anyhow::Result<Result<HttpResponse, RequestError>>> {
+    // OAuth 2.0 令牌用全局缓存：取到 / 刷新的令牌留给后续请求
+    req.tokens = oauth::tokens(cx);
     let client = cx.global::<HttpClient>().0.get(version).clone();
     Tokio::spawn_result(cx, async move {
         Ok(http::execute(&client, req, Some(progress)).await)

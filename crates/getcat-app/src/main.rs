@@ -173,6 +173,13 @@ fn main() {
                     state::variables::should_persist(&store.layout().cookies_path(), &loaded.errors)
                 });
                 state::cookies::load(cx, loaded.cookies.take(), persist_cookies);
+                let persist_tokens = state::store::store(cx).is_none_or(|store| {
+                    state::variables::should_persist(
+                        &store.layout().oauth_tokens_path(),
+                        &loaded.errors,
+                    )
+                });
+                state::oauth::load(cx, loaded.oauth_tokens.take(), persist_tokens);
                 // 更新器在开窗前安装：Workspace 构造时要订阅它
                 update::install(cx);
                 #[cfg(target_os = "linux")]

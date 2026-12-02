@@ -533,6 +533,7 @@ pub(crate) fn auth_kind_label(auth: &AuthConfig) -> SharedString {
         AuthConfig::Basic { .. } => tr!("request.auth_basic"),
         AuthConfig::Digest { .. } => tr!("request.auth_digest"),
         AuthConfig::AwsSigV4 { .. } => tr!("request.auth_aws_sigv4"),
+        AuthConfig::OAuth2 { .. } => tr!("request.auth_oauth2"),
         AuthConfig::ApiKey { .. } => tr!("request.auth_api_key"),
     }
 }
