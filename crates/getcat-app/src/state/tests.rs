@@ -8155,3 +8155,119 @@ fn deleting_history_removes_body_file(cx: &mut TestAppContext) {
     assert!(store.flush());
     assert!(store.read_history_body(orphan).is_err());
 }
+
+/// 响应 JSONPath 过滤：命中时正文区换成美化后的结果；清空表达式恢复；重新发送后对新响应重跑。
+#[gpui_kit::test]
+fn response_filter_shows_matches(cx: &mut TestAppContext) {
+    use crate::state::response_filter::FilterStatus;
+    cx.executor().allow_parking();
+    let cx = init(cx);
+    let tab = new_tab(cx);
+    // 发送前：没有响应，不可用
+    cx.update(|window, cx| tab.update(cx, |t, cx| t.set_response_filter("$.a", window, cx)));
+    cx.read(|app| {
+        assert!(matches!(
+            tab.read(app).filter.status,
+            FilterStatus::Unavailable(_)
+        ))
+    });
+    set_url_and_send(
+        &tab,
+        &fake_json_server(r#"{"items":[{"id":1},{"id":2}],"a":"x"}"#),
+        cx,
+    );
+    wait_until(cx, |cx| cx.read(|app| tab.read(app).response.is_done()));
+    // 已有的表达式在响应到达时自动重跑
+    cx.read(|app| assert_eq!(tab.read(app).filter.status, FilterStatus::Matches(1)));
+    cx.update(|window, cx| {
+        tab.update(cx, |t, cx| {
+            t.set_response_filter("$.items[*].id", window, cx)
+        })
+    });
+    cx.read(|app| {
+        let t = tab.read(app);
+        assert_eq!(t.filter.status, FilterStatus::Matches(2));
+        assert_eq!(
+            t.filter.output.read(app).value().as_ref(),
+            "[\n  1,\n  2\n]"
+        );
+        // 通配表达式不能写成后置操作路径
+        assert!(t.filter.simple_path(app).is_none());
+    });
+    draw_tab(&tab, cx);
+    cx.update(|window, cx| tab.update(cx, |t, cx| t.set_response_filter("  ", window, cx)));
+    cx.read(|app| assert_eq!(tab.read(app).filter.status, FilterStatus::Off));
+}
+
+/// 表达式写错：报错，不替换正文；非 JSON 响应：不可用。
+#[gpui_kit::test]
+fn response_filter_error_is_reported(cx: &mut TestAppContext) {
+    use crate::state::response_filter::FilterStatus;
+    cx.executor().allow_parking();
+    let cx = init(cx);
+    let tab = new_tab(cx);
+    set_url_and_send(&tab, &fake_json_server(r#"{"a":1}"#), cx);
+    wait_until(cx, |cx| cx.read(|app| tab.read(app).response.is_done()));
+    cx.update(|window, cx| tab.update(cx, |t, cx| t.set_response_filter("$.a[", window, cx)));
+    cx.read(|app| {
+        assert!(matches!(
+            tab.read(app).filter.status,
+            FilterStatus::Error(_)
+        ))
+    });
+    draw_tab(&tab, cx);
+    // 清空响应后同一个表达式变成不可用（不会拿旧响应的解析结果）
+    cx.update(|window, cx| {
+        tab.update(cx, |t, cx| {
+            t.set_response_filter("$.a", window, cx);
+            t.clear_response(window, cx);
+        })
+    });
+    cx.read(|app| {
+        assert!(matches!(
+            tab.read(app).filter.status,
+            FilterStatus::Unavailable(_)
+        ))
+    });
+}
+
+/// 「提取为变量」：简单路径追加成一条提取后置操作，标签置脏；复杂表达式拒绝。
+#[gpui_kit::test]
+fn extract_filter_as_variable_adds_post_op(cx: &mut TestAppContext) {
+    use getcat_core::model::{PostOpKind, ResponseSource, VarScope};
+    cx.executor().allow_parking();
+    let cx = init(cx);
+    let tab = new_tab(cx);
+    set_url_and_send(
+        &tab,
+        &fake_json_server(r#"{"data":{"token":"t"},"list":[1]}"#),
+        cx,
+    );
+    wait_until(cx, |cx| cx.read(|app| tab.read(app).response.is_done()));
+    cx.update(|window, cx| {
+        tab.update(cx, |t, cx| {
+            t.dirty = false;
+            t.set_response_filter("$.list[*]", window, cx);
+            assert!(!t.extract_filter_as_variable("x", VarScope::Global, window, cx));
+            t.set_response_filter("$.data.token", window, cx);
+            assert!(!t.extract_filter_as_variable("  ", VarScope::Global, window, cx));
+            assert!(t.extract_filter_as_variable(" token ", VarScope::Environment, window, cx));
+        })
+    });
+    cx.read(|app| {
+        let t = tab.read(app);
+        assert!(t.dirty);
+        let ops = t.draft(app).post_ops;
+        assert_eq!(ops.len(), 1);
+        assert_eq!(
+            ops[0].kind,
+            PostOpKind::Extract {
+                scope: VarScope::Environment,
+                key: "token".into(),
+                source: ResponseSource::JsonPath {
+                    path: "$.data.token".into()
+                },
+            }
+        );
+    });
+}

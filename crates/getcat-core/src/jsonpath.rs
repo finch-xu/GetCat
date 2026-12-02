@@ -3,8 +3,13 @@
 //! 与后置操作的 [`crate::ops::json_path`] 子集不同：这里支持通配、递归下降、切片与过滤，
 //! 只读、只用于查看。能落进后置操作子集的表达式由 [`to_simple_path`] 识别，供「提取为变量」。
 
-use serde_json::Value;
+pub use serde_json::Value;
 use serde_json_path::JsonPath;
+
+/// 解析待过滤的响应正文；不是合法 JSON 时 None。
+pub fn parse_document(text: &str) -> Option<Value> {
+    serde_json::from_str(text).ok()
+}
 
 /// 对 JSON 值求表达式，返回全部命中的节点（按文档顺序）。
 pub fn query(value: &Value, expr: &str) -> Result<Vec<Value>, String> {

@@ -6,6 +6,7 @@ pub mod folder_tree;
 pub mod oauth;
 pub mod request_tab;
 pub mod response;
+pub mod response_filter;
 pub mod settings;
 pub mod store;
 pub mod update;

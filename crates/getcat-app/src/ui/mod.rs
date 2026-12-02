@@ -12,6 +12,7 @@ pub mod import_sheet;
 pub mod kv_table;
 pub mod ops_table;
 pub mod request_pane;
+pub mod response_filter;
 pub mod response_pane;
 pub mod selectable_lines;
 pub mod settings_dialog;

@@ -1,0 +1,176 @@
+//! 响应 Body 的 JSONPath 过滤与「提取为变量」。
+//!
+//! 只对整段在内存里、走编辑器档（A 档）的 JSON 响应生效：B/C 档几十 MB 起步，每次按键
+//! 都整段解析不现实，界面上直接说明不可用。解析结果按响应缓存，改表达式只重跑查询。
+
+use std::sync::Arc;
+
+use getcat_core::body::tier::ViewTier;
+use getcat_core::detect::ContentKind;
+use getcat_core::jsonpath;
+use getcat_core::jsonpath::Value;
+use getcat_core::model::{PostOp, PostOpKind, ResponseSource, VarScope};
+use gpui_kit::component::input::{EditorState, InputEvent, InputState};
+use gpui_kit::{AppContext as _, Context, Entity, SharedString, Window};
+
+use crate::i18n::tr;
+use crate::state::request_tab::RequestTab;
+use crate::state::response::ResponseState;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FilterStatus {
+    /// 表达式为空：正文照常显示。
+    Off,
+    /// 有结果，正文区换成过滤结果。
+    Matches(usize),
+    /// 表达式不合法。
+    Error(SharedString),
+    /// 当前响应不能过滤（不是 JSON、太大、解析失败）。
+    Unavailable(SharedString),
+}
+
+pub struct ResponseFilter {
+    pub input: Entity<InputState>,
+    /// 过滤结果的只读编辑器（美化 JSON）。
+    pub output: Entity<EditorState>,
+    pub status: FilterStatus,
+    /// 当前响应解析出的 JSON；`None` 表示还没解析（或响应换了）。
+    source: Option<Result<Arc<Value>, SharedString>>,
+}
+
+impl ResponseFilter {
+    pub fn new<T: 'static>(window: &mut Window, cx: &mut Context<T>) -> Self {
+        Self {
+            input: cx.new(|cx| {
+                InputState::new(window, cx).placeholder(tr!("response.filter_placeholder"))
+            }),
+            output: cx.new(|cx| {
+                EditorState::new(window, cx)
+                    .language("json")
+                    .line_number(true)
+            }),
+            status: FilterStatus::Off,
+            source: None,
+        }
+    }
+
+    pub fn expression(&self, cx: &gpui_kit::App) -> String {
+        self.input.read(cx).value().trim().to_string()
+    }
+
+    /// 能直接写成后置操作取值路径的表达式。
+    pub fn simple_path(&self, cx: &gpui_kit::App) -> Option<String> {
+        match self.status {
+            FilterStatus::Matches(_) => jsonpath::to_simple_path(&self.expression(cx)),
+            _ => None,
+        }
+    }
+}
+
+impl RequestTab {
+    pub(crate) fn on_filter_event(
+        &mut self,
+        _: &Entity<InputState>,
+        event: &InputEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if matches!(event, InputEvent::Change) {
+            self.apply_response_filter(window, cx);
+        }
+    }
+
+    /// 新响应到达 / 清空时：丢掉缓存的解析结果，已有表达式对新响应重跑。
+    pub(crate) fn reset_filter_source(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.filter.source = None;
+        self.apply_response_filter(window, cx);
+    }
+
+    #[cfg(test)]
+    pub fn set_response_filter(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.filter
+            .input
+            .update(cx, |s, cx| s.set_value(text.to_string(), window, cx));
+        self.apply_response_filter(window, cx);
+    }
+
+    pub(crate) fn apply_response_filter(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let expr = self.filter.expression(cx);
+        let status = if expr.is_empty() {
+            FilterStatus::Off
+        } else {
+            match self.filter_source() {
+                Err(reason) => FilterStatus::Unavailable(reason),
+                Ok(value) => match jsonpath::query(&value, &expr) {
+                    Ok(matches) => {
+                        let text = jsonpath::render(&matches);
+                        self.filter
+                            .output
+                            .update(cx, |e, cx| e.set_value(text, window, cx));
+                        FilterStatus::Matches(matches.len())
+                    }
+                    Err(e) => FilterStatus::Error(tr!("response.filter_error", error = e)),
+                },
+            }
+        };
+        if status != self.filter.status {
+            self.filter.status = status;
+        }
+        cx.notify();
+    }
+
+    fn filter_source(&mut self) -> Result<Arc<Value>, SharedString> {
+        if let Some(cached) = &self.filter.source {
+            return cached.clone();
+        }
+        let parsed = match &self.response {
+            ResponseState::Done { view, .. }
+                if view.kind == ContentKind::Json && view.sse.is_none() =>
+            {
+                match view.raw.as_ref() {
+                    Some(doc) if doc.tier == ViewTier::Editor => {
+                        jsonpath::parse_document(doc.doc.text())
+                            .map(Arc::new)
+                            .ok_or_else(|| tr!("response.filter_invalid_json"))
+                    }
+                    _ => Err(tr!("response.filter_too_large")),
+                }
+            }
+            ResponseState::Done { .. } => Err(tr!("response.filter_not_json")),
+            _ => Err(tr!("response.filter_no_response")),
+        };
+        // 响应每次变化（到达、清空）都会 reset_filter_source，缓存不会跨响应
+        self.filter.source = Some(parsed.clone());
+        parsed
+    }
+
+    /// 把当前过滤表达式追加成一条「提取」后置操作；表达式不能落进简单路径或变量名为空时返回 false。
+    pub fn extract_filter_as_variable(
+        &mut self,
+        name: &str,
+        scope: VarScope,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let name = name.trim();
+        let Some(path) = self.filter.simple_path(cx) else {
+            return false;
+        };
+        if name.is_empty() {
+            return false;
+        }
+        let mut ops = self.post_ops.read(cx).post_ops(cx);
+        ops.push(PostOp {
+            enabled: true,
+            kind: PostOpKind::Extract {
+                scope,
+                key: name.to_string(),
+                source: ResponseSource::JsonPath { path },
+            },
+        });
+        self.post_ops
+            .update(cx, |t, cx| t.set_post_ops(&ops, window, cx));
+        self.mark_dirty(cx);
+        true
+    }
+}

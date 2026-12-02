@@ -291,7 +291,7 @@ impl RequestTab {
     ) -> impl IntoElement {
         // 只取用得上的两样（一个 bool、一个 Copy 枚举），不整份 clone 证书——
         // 那是八个 String，每帧重绘都要重新分配一遍
-        let (is_done, has_pretty, sse_done, headers_count, has_certificate, banner) =
+        let (is_done, has_pretty, sse_done, headers_count, has_certificate, banner, is_json) =
             match &self.response {
                 ResponseState::Done { view, .. } => {
                     let cert = view.meta.certificate.as_deref();
@@ -304,9 +304,10 @@ impl RequestTab {
                         // 证书没问题时不打扰，只有体检出结果才挂横幅
                         cert.filter(|info| !info.is_trustworthy())
                             .and_then(|info| info.warnings.first().copied()),
+                        view.kind == getcat_core::detect::ContentKind::Json && view.sse.is_none(),
                     )
                 }
-                _ => (false, false, false, 0, false, None),
+                _ => (false, false, false, 0, false, None, false),
             };
         let section = self.response_section;
         let ops_report = self.ops_report();
@@ -507,6 +508,10 @@ impl RequestTab {
             })
             .when_some(banner, |v, warning| {
                 v.child(self.render_certificate_banner(warning, cx))
+            })
+            // JSON 响应的 Body 页才有过滤条；表达式为空时它只是一行输入框
+            .when(is_json && section == ResponseSection::Body, |v| {
+                v.child(self.render_filter_bar(cx))
             })
             .child(
                 div()
@@ -789,6 +794,12 @@ impl RequestTab {
         // SSE 响应整块换成 统计条 + 三视图
         if let Some(sse) = &view.sse {
             return self.render_sse_body(view, sse, cx);
+        }
+        if matches!(
+            self.filter.status,
+            crate::state::response_filter::FilterStatus::Matches(_)
+        ) {
+            return self.render_filter_output(cx);
         }
         let Some(doc) = view.doc(self.pretty) else {
             return v_flex()

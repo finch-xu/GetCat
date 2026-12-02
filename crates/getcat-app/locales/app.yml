@@ -1987,6 +1987,96 @@ ops:
     fr: Absent
 
 response:
+  filter_placeholder:
+    en: "JSONPath filter, e.g. $.data[*].id"
+    zh-CN: "JSONPath 过滤，例如 $.data[*].id"
+    zh-TW: "JSONPath 篩選，例如 $.data[*].id"
+    ja: "JSONPath フィルター（例: $.data[*].id）"
+    fr: "Filtre JSONPath, p. ex. $.data[*].id"
+  filter_aria:
+    en: Filter the response with JSONPath
+    zh-CN: 用 JSONPath 过滤响应
+    zh-TW: 用 JSONPath 篩選回應
+    ja: JSONPath でレスポンスを絞り込む
+    fr: Filtrer la réponse avec JSONPath
+  filter_result_aria:
+    en: Filtered response
+    zh-CN: 过滤结果
+    zh-TW: 篩選結果
+    ja: 絞り込み結果
+    fr: Réponse filtrée
+  filter_matches:
+    en: "%{count} match(es)"
+    zh-CN: "命中 %{count} 项"
+    zh-TW: "命中 %{count} 項"
+    ja: "%{count} 件一致"
+    fr: "%{count} résultat(s)"
+  filter_error:
+    en: "Invalid JSONPath: %{error}"
+    zh-CN: "JSONPath 有误：%{error}"
+    zh-TW: "JSONPath 有誤：%{error}"
+    ja: "JSONPath が正しくありません: %{error}"
+    fr: "JSONPath invalide : %{error}"
+  filter_invalid_json:
+    en: The response is not valid JSON, so it can't be filtered
+    zh-CN: 响应不是合法 JSON，无法过滤
+    zh-TW: 回應不是合法 JSON，無法篩選
+    ja: レスポンスが正しい JSON ではないため絞り込めません
+    fr: La réponse n’est pas un JSON valide et ne peut pas être filtrée
+  filter_too_large:
+    en: Filtering is only available for responses shown in the editor (not for very large ones)
+    zh-CN: 只有在编辑器里显示的响应才能过滤（超大响应不支持）
+    zh-TW: 只有在編輯器中顯示的回應才能篩選（超大回應不支援）
+    ja: 絞り込みはエディターで表示されるレスポンスのみ対応しています（非常に大きいものは不可）
+    fr: Le filtrage n’est disponible que pour les réponses affichées dans l’éditeur (pas les très volumineuses)
+  filter_not_json:
+    en: Filtering only works on JSON responses
+    zh-CN: 只能过滤 JSON 响应
+    zh-TW: 只能篩選 JSON 回應
+    ja: 絞り込みは JSON レスポンスのみ対応しています
+    fr: Le filtrage ne fonctionne que sur les réponses JSON
+  filter_no_response:
+    en: Send the request to filter its response
+    zh-CN: 发送请求后才能过滤响应
+    zh-TW: 送出請求後才能篩選回應
+    ja: リクエストを送信するとレスポンスを絞り込めます
+    fr: Envoyez la requête pour filtrer sa réponse
+  extract_variable:
+    en: Extract as variable
+    zh-CN: 提取为变量
+    zh-TW: 擷取為變數
+    ja: 変数として抽出
+    fr: Extraire en variable
+  extract_variable_tooltip:
+    en: Add a post-response step that saves this value into a variable
+    zh-CN: 加一条后置操作，把这个值存进变量
+    zh-TW: 新增一條後置操作，將這個值存入變數
+    ja: この値を変数に保存する後処理を追加します
+    fr: Ajoute une étape après réponse qui enregistre cette valeur dans une variable
+  extract_variable_unavailable:
+    en: "Only simple paths can be extracted, like $.data.token or $.items[0].id"
+    zh-CN: "只有简单路径能提取，例如 $.data.token 或 $.items[0].id"
+    zh-TW: "只有簡單路徑能擷取，例如 $.data.token 或 $.items[0].id"
+    ja: "抽出できるのは $.data.token や $.items[0].id のような単純なパスのみです"
+    fr: "Seuls les chemins simples peuvent être extraits, comme $.data.token ou $.items[0].id"
+  extract_title:
+    en: Extract as variable
+    zh-CN: 提取为变量
+    zh-TW: 擷取為變數
+    ja: 変数として抽出
+    fr: Extraire en variable
+  extract_name:
+    en: Variable name
+    zh-CN: 变量名
+    zh-TW: 變數名稱
+    ja: 変数名
+    fr: Nom de la variable
+  extract_ok:
+    en: Add
+    zh-CN: 添加
+    zh-TW: 新增
+    ja: 追加
+    fr: Ajouter
   idle_prefix:
     en: Enter a URL and click Send, or press
     zh-CN: 输入 URL 后点击发送，或按

@@ -38,6 +38,7 @@ use crate::state::collections;
 use crate::state::response::{
     CancelFlag, OpsReport, Prepared, ResponseState, ResponseView, SseLive, prepare_guarded,
 };
+use crate::state::response_filter::ResponseFilter;
 use crate::state::settings;
 use crate::state::store::store;
 use crate::state::variables;
@@ -382,6 +383,8 @@ pub struct RequestTab {
     pub response: ResponseState,
     /// 工具栏右侧的一行提示（保存结果、搜索不可用等）；重新发送时清空。
     pub notice: Option<Notice>,
+    /// Body 页的 JSONPath 过滤。
+    pub(crate) filter: ResponseFilter,
     pub generation: u64,
     /// 去抖中的草稿写入任务；每次改动替换（drop 即取消旧计时器）。
     draft_save: Option<Task<()>>,
@@ -494,10 +497,15 @@ impl RequestTab {
         for (_, editor) in &body_editors {
             subs.push(cx.subscribe_in(editor, window, Self::on_body_editor_event));
         }
+        let filter = ResponseFilter::new(window, cx);
+        subs.push(cx.subscribe_in(&filter.input, window, Self::on_filter_event));
         // 占位符驻留在 InputState 里，切换界面语言时要自己刷新
         subs.push(cx.observe_global_in::<Locale>(window, |this, window, cx| {
             this.url.update(cx, |state, cx| {
                 state.set_placeholder(tr!("url_bar.placeholder"), window, cx)
+            });
+            this.filter.input.update(cx, |state, cx| {
+                state.set_placeholder(tr!("response.filter_placeholder"), window, cx)
             });
         }));
         // body 编辑器内的 ⌘⏎ 由全局 SendRequest 动作处理（见 main.rs 的 bind_keys），不在此订阅
@@ -545,6 +553,7 @@ impl RequestTab {
             lines_selection: LinesSelection::new(window, cx),
             response: ResponseState::Idle,
             notice: None,
+            filter,
             generation: 0,
             draft_save: None,
             _subs: subs,
@@ -1245,6 +1254,7 @@ impl RequestTab {
                 .borrow_mut()
                 .push(entry);
         }
+        self.reset_filter_source(window, cx);
         cx.notify();
     }
 
@@ -1291,6 +1301,7 @@ impl RequestTab {
             editor.update(cx, |e, cx| e.set_value("", window, cx));
         }
         self.notice = None;
+        self.reset_filter_source(window, cx);
         // 未解析变量提示挂在这次响应上（发送时算的），响应被清空后一起清掉
         self.unresolved_vars.clear();
         // 「证书」页签在 Idle 下不再出现，停在那一页会落到空态分支
