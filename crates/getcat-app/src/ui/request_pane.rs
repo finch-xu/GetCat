@@ -7,7 +7,7 @@ use gpui_kit::component::{
     button::{Button, ButtonVariants},
     checkbox::Checkbox,
     h_flex,
-    input::Editor,
+    input::{Editor, EditorState},
     tab::{Tab, TabBar},
     tag::Tag,
     v_flex,
@@ -17,6 +17,7 @@ use gpui_kit::*;
 
 use crate::assets::ICON_WRAP_TEXT;
 use crate::i18n::tr;
+use crate::state::graphql::SchemaStatus;
 use crate::state::request_tab::{BodyMode, RequestSection, RequestTab};
 use crate::state::{collections, settings};
 use crate::ui::format_bytes;
@@ -346,7 +347,8 @@ impl RequestTab {
                                 // 标签缩短；发出的 Content-Type 仍是 application/x-www-form-urlencoded
                                 .child("urlencoded")
                                 .child("raw")
-                                .child("binary"),
+                                .child("binary")
+                                .child("graphql"),
                         ),
                     )
                     .when(mode == BodyMode::Raw, |v| {
@@ -463,7 +465,83 @@ impl RequestTab {
                     .child(self.form.clone())
                     .into_any_element(),
                 BodyMode::Binary => self.render_file_body(cx),
+                BodyMode::GraphQl => self.render_graphql_body(cx),
             })
+            .into_any_element()
+    }
+
+    fn render_graphql_body(&self, cx: &mut Context<Self>) -> AnyElement {
+        let muted = cx.theme().muted_foreground;
+        let (status, failed): (SharedString, bool) = match &self.gql_schema {
+            SchemaStatus::Idle => (tr!("request.graphql_schema_hint"), false),
+            SchemaStatus::Loading => (tr!("request.graphql_schema_loading"), false),
+            SchemaStatus::Ready { types } => (
+                tr!("request.graphql_schema_ready", types = types.to_string()),
+                false,
+            ),
+            SchemaStatus::Failed(e) => (
+                tr!("request.graphql_schema_failed", error = e.clone()),
+                true,
+            ),
+        };
+        let editor = |state: &Entity<EditorState>, aria: SharedString, cx: &App| {
+            div()
+                .flex_1()
+                .min_h_0()
+                .rounded(cx.theme().radius)
+                .border_1()
+                .border_color(cx.theme().border)
+                .overflow_hidden()
+                .child(
+                    Editor::new(state)
+                        .aria_label(aria)
+                        .font_family(cx.theme().mono_font_family.clone())
+                        .text_size(cx.theme().mono_font_size)
+                        .size_full(),
+                )
+        };
+        v_flex()
+            .flex_1()
+            .min_h_0()
+            .gap_2()
+            .child(
+                h_flex()
+                    .gap_2()
+                    .items_center()
+                    .child(
+                        Button::new("graphql-fetch-schema")
+                            .outline()
+                            .small()
+                            .label(tr!("request.graphql_fetch_schema"))
+                            .loading(matches!(self.gql_schema, SchemaStatus::Loading))
+                            .on_click(cx.listener(|this, _, _, cx| this.fetch_graphql_schema(cx))),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .text_xs()
+                            .text_color(if failed { cx.theme().danger } else { muted })
+                            .child(status),
+                    ),
+            )
+            .child(div().flex_1().min_h_0().flex().flex_col().child(editor(
+                &self.gql_query,
+                tr!("request.graphql_query_aria"),
+                cx,
+            )))
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(muted)
+                    .child(tr!("request.graphql_variables")),
+            )
+            .child(div().h(px(120.)).flex().flex_col().child(editor(
+                &self.gql_variables,
+                tr!("request.graphql_variables_aria"),
+                cx,
+            )))
             .into_any_element()
     }
 

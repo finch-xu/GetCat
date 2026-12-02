@@ -1175,6 +1175,60 @@ request:
     zh-TW: 此請求沒有 Body
     ja: このリクエストにはボディがありません
     fr: Cette requête n’a pas de corps
+  graphql_query_aria:
+    en: "GraphQL query editor"
+    zh-CN: "GraphQL 查询编辑器"
+    zh-TW: "GraphQL 查詢編輯器"
+    ja: "GraphQL クエリエディタ"
+    fr: "Éditeur de requête GraphQL"
+  graphql_variables:
+    en: "Variables (JSON)"
+    zh-CN: "变量（JSON）"
+    zh-TW: "變數（JSON）"
+    ja: "変数（JSON）"
+    fr: "Variables (JSON)"
+  graphql_variables_aria:
+    en: "GraphQL variables editor"
+    zh-CN: "GraphQL 变量编辑器"
+    zh-TW: "GraphQL 變數編輯器"
+    ja: "GraphQL 変数エディタ"
+    fr: "Éditeur de variables GraphQL"
+  graphql_fetch_schema:
+    en: "Fetch schema"
+    zh-CN: "获取 Schema"
+    zh-TW: "取得 Schema"
+    ja: "スキーマを取得"
+    fr: "Récupérer le schéma"
+  graphql_schema_hint:
+    en: "Fetch the schema to get field completions"
+    zh-CN: "获取 Schema 后可补全字段"
+    zh-TW: "取得 Schema 後可補全欄位"
+    ja: "スキーマを取得するとフィールドを補完できます"
+    fr: "Récupérez le schéma pour compléter les champs"
+  graphql_schema_loading:
+    en: "Fetching schema…"
+    zh-CN: "正在获取 Schema…"
+    zh-TW: "正在取得 Schema…"
+    ja: "スキーマを取得中…"
+    fr: "Récupération du schéma…"
+  graphql_schema_ready:
+    en: "Schema loaded · %{types} types"
+    zh-CN: "Schema 已加载 · %{types} 个类型"
+    zh-TW: "Schema 已載入 · %{types} 個型別"
+    ja: "スキーマ読み込み済み · %{types} 型"
+    fr: "Schéma chargé · %{types} types"
+  graphql_schema_failed:
+    en: "Couldn't fetch the schema: %{error}"
+    zh-CN: "无法获取 Schema：%{error}"
+    zh-TW: "無法取得 Schema：%{error}"
+    ja: "スキーマを取得できません：%{error}"
+    fr: "Impossible de récupérer le schéma : %{error}"
+  graphql_schema_too_large:
+    en: "the response is too large"
+    zh-CN: "响应过大"
+    zh-TW: "回應過大"
+    ja: "レスポンスが大きすぎます"
+    fr: "la réponse est trop volumineuse"
   body_editor_aria:
     en: Request body editor
     zh-CN: 请求 Body 编辑器

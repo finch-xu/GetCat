@@ -67,6 +67,8 @@ tokio-rustls = { version = "0.26.6", default-features = false }
 
 # dev
 wiremock = "0.6.5"
+# 编辑器补全的 LSP 数据结构（与 gpui-component 内部用的同一版本，GraphQL 补全）
+lsp-types = "0.97"
 # 命令行参数解析（getcat-cli）
 clap = { version = "4.5", default-features = false, features = ["std", "derive", "help", "usage", "error-context"] }
 flate2 = "1.1.11"

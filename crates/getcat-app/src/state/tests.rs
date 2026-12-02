@@ -1392,6 +1392,15 @@ fn load_draft_restores_every_body_kind_without_dirtying(cx: &mut TestAppContext)
             },
             ..Default::default()
         },
+        RequestDraft {
+            method: Method::Post,
+            url: "https://x.test/graphql".into(),
+            body: BodyKind::GraphQl {
+                query: "{ me { id } }".into(),
+                variables: "{\"a\": 1}".into(),
+            },
+            ..Default::default()
+        },
         RequestDraft::default(),
     ];
     for draft in drafts {
@@ -9183,4 +9192,78 @@ fn runner_persists_oauth_tokens_obtained_during_the_run(cx: &mut TestAppContext)
     assert!(store.flush());
     let file = std::fs::read_to_string(store.layout().oauth_tokens_path()).unwrap_or_default();
     assert!(file.contains("fresh-token"), "{file}");
+}
+
+/// 「获取 Schema」用当前请求的地址发 introspection，结果装进补全提供者共享的槽。
+#[gpui_kit::test]
+fn fetch_schema_populates_completions(cx: &mut TestAppContext) {
+    cx.executor().allow_parking();
+    let cx = init(cx);
+    let tab = new_tab(cx);
+    let url = fake_json_server(
+        r#"{"data":{"__schema":{"queryType":{"name":"Query"},"types":[
+            {"kind":"OBJECT","name":"Query","fields":[
+                {"name":"users","args":[],"type":{"kind":"LIST","ofType":{"kind":"OBJECT","name":"User"}}}
+            ]},
+            {"kind":"OBJECT","name":"User","fields":[{"name":"id","args":[],"type":{"kind":"SCALAR","name":"ID"}}]}
+        ]}}}"#,
+    );
+    change_url(&tab, &url, cx);
+    cx.update(|_, cx| tab.update(cx, |t, cx| t.fetch_graphql_schema(cx)));
+    assert!(matches!(
+        cx.read(|app| tab.read(app).gql_schema.clone()),
+        crate::state::graphql::SchemaStatus::Loading
+    ));
+    wait_until(cx, |cx| {
+        cx.read(|app| {
+            !matches!(
+                tab.read(app).gql_schema,
+                crate::state::graphql::SchemaStatus::Loading
+            )
+        })
+    });
+    cx.read(|app| {
+        let t = tab.read(app);
+        assert!(
+            matches!(
+                t.gql_schema,
+                crate::state::graphql::SchemaStatus::Ready { types: 2 }
+            ),
+            "{:?}",
+            t.gql_schema
+        );
+        let schema = t.graphql_schema().unwrap();
+        let rope = gpui_kit::component::input::Rope::from("{ users { i");
+        let items = crate::state::graphql::completion_items(&schema, &rope, rope.len());
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0].label, "id");
+        // 获取 Schema 不改动请求本身
+        assert_eq!(t.body_mode, crate::state::request_tab::BodyMode::None);
+    });
+}
+
+#[gpui_kit::test]
+fn fetch_schema_reports_errors(cx: &mut TestAppContext) {
+    cx.executor().allow_parking();
+    let cx = init(cx);
+    let tab = new_tab(cx);
+    change_url(
+        &tab,
+        &fake_json_server(r#"{"errors":[{"message":"introspection disabled"}]}"#),
+        cx,
+    );
+    cx.update(|_, cx| tab.update(cx, |t, cx| t.fetch_graphql_schema(cx)));
+    wait_until(cx, |cx| {
+        cx.read(|app| {
+            !matches!(
+                tab.read(app).gql_schema,
+                crate::state::graphql::SchemaStatus::Loading
+            )
+        })
+    });
+    let status = cx.read(|app| tab.read(app).gql_schema.clone());
+    let crate::state::graphql::SchemaStatus::Failed(e) = status else {
+        panic!("{status:?}")
+    };
+    assert!(e.contains("introspection disabled"), "{e}");
 }

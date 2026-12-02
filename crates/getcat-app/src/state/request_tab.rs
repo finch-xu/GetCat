@@ -1,7 +1,9 @@
 //! 一个请求 Tab 的全部状态：输入组件实体、响应状态、视图选择。
 
+use std::cell::RefCell;
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
@@ -9,6 +11,7 @@ use getcat_core::body::pretty::{is_valid_json, pretty_json};
 use getcat_core::body::tier::{ViewTier, mib_label};
 use getcat_core::detect::ContentKind;
 use getcat_core::folders::effective::EffectiveSources;
+use getcat_core::graphql;
 use getcat_core::http::{self, BodyStore, HttpResponse, RequestError, guess_content_type};
 use getcat_core::model::{
     BodyKind, HistoryEntry, HistoryResponse, HttpVersionPref, Method, PostOp, PreOp, RawFormat,
@@ -35,6 +38,7 @@ use tokio::sync::mpsc;
 use crate::bridge;
 use crate::i18n::{Locale, tr};
 use crate::state::collections;
+use crate::state::graphql::{GraphQlCompletions, SchemaSlot, SchemaStatus};
 use crate::state::response::{
     CancelFlag, OpsReport, Prepared, ResponseState, ResponseView, SseLive, prepare_guarded,
 };
@@ -164,15 +168,17 @@ pub enum BodyMode {
     FormUrlEncoded,
     Raw,
     Binary,
+    GraphQl,
 }
 
 impl BodyMode {
-    pub const ALL: [BodyMode; 5] = [
+    pub const ALL: [BodyMode; 6] = [
         BodyMode::None,
         BodyMode::FormData,
         BodyMode::FormUrlEncoded,
         BodyMode::Raw,
         BodyMode::Binary,
+        BodyMode::GraphQl,
     ];
     pub fn index(self) -> usize {
         Self::ALL.iter().position(|m| *m == self).unwrap_or(0)
@@ -360,6 +366,12 @@ pub struct RequestTab {
     pub file_size: Option<u64>,
     /// 非阻塞的 Body 提示：raw 模式下是文本过大提示，form-data 模式下是 Content-Type 冲突提示。
     pub body_hint: Option<BodyHint>,
+    /// GraphQL 模式的查询与变量编辑器；查询编辑器挂着按 schema 补全的提供者。
+    pub gql_query: Entity<EditorState>,
+    pub gql_variables: Entity<EditorState>,
+    pub gql_schema: SchemaStatus,
+    gql_slot: SchemaSlot,
+    gql_task: Option<Task<()>>,
     body_editors: Vec<(RawFormat, Entity<EditorState>)>,
     response_editors: Vec<(&'static str, Entity<EditorState>)>,
     /// 已套用到编辑器上的换行开关 `(请求体, 响应体)`。偏好是全局的，但 `set_soft_wrap`
@@ -443,6 +455,24 @@ impl RequestTab {
                 )
             })
             .collect();
+        let gql_slot: SchemaSlot = Rc::new(RefCell::new(None));
+        let gql_query = cx.new(|cx| {
+            EditorState::new(window, cx)
+                .language("text")
+                .line_number(true)
+                .soft_wrap(wrap.0)
+        });
+        gql_query.update(cx, |e, _| {
+            e.lsp_mut().completion_provider = Some(Rc::new(GraphQlCompletions {
+                schema: gql_slot.clone(),
+            }));
+        });
+        let gql_variables = cx.new(|cx| {
+            EditorState::new(window, cx)
+                .language("json")
+                .line_number(true)
+                .soft_wrap(wrap.0)
+        });
         let response_editors = RESPONSE_LANGUAGES
             .iter()
             .map(|lang| {
@@ -497,6 +527,15 @@ impl RequestTab {
         for (_, editor) in &body_editors {
             subs.push(cx.subscribe_in(editor, window, Self::on_body_editor_event));
         }
+        for editor in [&gql_query, &gql_variables] {
+            subs.push(
+                cx.subscribe_in(editor, window, |this, _, ev: &InputEvent, _, cx| {
+                    if matches!(ev, InputEvent::Change) {
+                        this.mark_dirty(cx);
+                    }
+                }),
+            );
+        }
         let filter = ResponseFilter::new(window, cx);
         subs.push(cx.subscribe_in(&filter.input, window, Self::on_filter_event));
         // 占位符驻留在 InputState 里，切换界面语言时要自己刷新
@@ -539,6 +578,11 @@ impl RequestTab {
             file_path: None,
             file_size: None,
             body_hint: None,
+            gql_query,
+            gql_variables,
+            gql_schema: SchemaStatus::Idle,
+            gql_slot,
+            gql_task: None,
             body_editors,
             response_editors,
             applied_wrap: wrap,
@@ -714,6 +758,10 @@ impl RequestTab {
             },
             BodyMode::FormUrlEncoded => BodyKind::FormUrlEncoded {
                 fields: self.form.read(cx).values(cx),
+            },
+            BodyMode::GraphQl => BodyKind::GraphQl {
+                query: self.gql_query.read(cx).text().to_string(),
+                variables: self.gql_variables.read(cx).text().to_string(),
             },
             BodyMode::Binary => BodyKind::Binary {
                 path: self.file_path.clone().unwrap_or_default(),
@@ -928,16 +976,12 @@ impl RequestTab {
                 self.form
                     .update(cx, |t, cx| t.set_values(fields, window, cx));
             }
-            // 临时：GraphQL 模式的编辑器在后续提交里加上，先按 JSON 原文显示
             BodyKind::GraphQl { query, variables } => {
-                self.body_mode = BodyMode::Raw;
-                self.raw_format = RawFormat::Json;
-                let text = http::graphql_payload(query, variables)
-                    .or_else(|_| http::graphql_payload(query, ""))
-                    .map(|b| String::from_utf8_lossy(&b).into_owned())
-                    .unwrap_or_default();
-                let editor = self.editor_for(RawFormat::Json).clone();
-                editor.update(cx, |e, cx| e.set_value(text, window, cx));
+                self.body_mode = BodyMode::GraphQl;
+                self.gql_query
+                    .update(cx, |e, cx| e.set_value(query.clone(), window, cx));
+                self.gql_variables
+                    .update(cx, |e, cx| e.set_value(variables.clone(), window, cx));
             }
             BodyKind::Binary { path, .. } => {
                 self.body_mode = BodyMode::Binary;
@@ -976,6 +1020,70 @@ impl RequestTab {
 }
 
 impl RequestTab {
+    /// 用当前请求的地址、请求头、鉴权（含文件夹继承与变量）发 introspection 查询，
+    /// 结果只放在本 Tab（会话内）。不执行任何前置 / 后置操作，也不写历史。
+    pub fn fetch_graphql_schema(&mut self, cx: &mut Context<Self>) {
+        if matches!(self.gql_schema, SchemaStatus::Loading) {
+            return;
+        }
+        let mut raw = self.draft(cx);
+        raw.method = Method::Post;
+        raw.body = BodyKind::GraphQl {
+            query: graphql::INTROSPECTION_QUERY.to_string(),
+            variables: String::new(),
+        };
+        let chain = collections::chain(cx, self.saved_folder);
+        let (mut effective, _) = collections::effective_draft(cx, self.saved_folder, raw);
+        effective.pre_ops.clear();
+        effective.post_ops.clear();
+        let prepared = variables::prepare_send(cx, &chain, effective);
+        let req = match http::prepare(&prepared.resolved.draft) {
+            Ok(req) => req,
+            Err(e) => {
+                self.gql_schema = SchemaStatus::Failed(e.to_string());
+                cx.notify();
+                return;
+            }
+        };
+        let (tx, mut rx) = mpsc::channel::<http::StreamEvent>(64);
+        let request = bridge::send(cx, req, self.http_version, tx);
+        self.gql_schema = SchemaStatus::Loading;
+        // 进度事件不需要，但接收端得活着直到请求结束（发送端随请求结束而关闭）
+        cx.background_spawn(async move { while rx.recv().await.is_some() {} })
+            .detach();
+        self.gql_task = Some(cx.spawn(async move |this, cx| {
+            let outcome = request.await;
+            let result = match outcome {
+                Ok(Ok(resp)) => match resp.body.memory() {
+                    Some(bytes) => graphql::schema_from_response(bytes).map_err(|e| e.to_string()),
+                    None => Err(tr!("request.graphql_schema_too_large").to_string()),
+                },
+                Ok(Err(e)) => Err(e.to_string()),
+                Err(e) => Err(e.to_string()),
+            };
+            let _ = this.update(cx, |this, cx| {
+                this.gql_task = None;
+                match result {
+                    Ok(schema) => {
+                        this.gql_schema = SchemaStatus::Ready {
+                            types: schema.type_count(),
+                        };
+                        *this.gql_slot.borrow_mut() = Some(Rc::new(schema));
+                    }
+                    Err(e) => this.gql_schema = SchemaStatus::Failed(e),
+                }
+                cx.notify();
+            });
+        }));
+        cx.notify();
+    }
+
+    /// 当前 Tab 已加载的 schema。
+    #[cfg(test)]
+    pub fn graphql_schema(&self) -> Option<Rc<getcat_core::graphql::Schema>> {
+        self.gql_slot.borrow().clone()
+    }
+
     pub fn send(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         // 在途请求期间按钮显示"取消"，此时 ⌘⏎ / Enter 不应重复发送。
         if self.response.is_in_flight() {
@@ -1438,6 +1546,9 @@ impl RequestTab {
             for (_, editor) in &self.body_editors {
                 editor.update(cx, |e, cx| e.set_soft_wrap(wanted.0, window, cx));
             }
+            for editor in [&self.gql_query, &self.gql_variables] {
+                editor.update(cx, |e, cx| e.set_soft_wrap(wanted.0, window, cx));
+            }
         }
         if wanted.1 != self.applied_wrap.1 {
             for (_, editor) in &self.response_editors {
@@ -1672,7 +1783,8 @@ mod tests {
                 BodyMode::FormData,
                 BodyMode::FormUrlEncoded,
                 BodyMode::Raw,
-                BodyMode::Binary
+                BodyMode::Binary,
+                BodyMode::GraphQl
             ]
         );
     }

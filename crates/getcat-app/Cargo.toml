@@ -26,6 +26,7 @@ tracing.workspace = true
 tracing-subscriber.workspace = true
 rust-i18n.workspace = true
 sys-locale.workspace = true
+lsp-types.workspace = true
 
 [dev-dependencies]
 # TestAppContext / #[gpui_kit::test] 需要 test-support；只在测试构建启用（官方 test 文档的写法）

@@ -18,6 +18,15 @@ pub enum SchemaError {
     Missing,
     #[error("the GraphQL server returned errors: {0}")]
     Errors(String),
+    #[error("the response is not JSON: {0}")]
+    NotJson(String),
+}
+
+/// 直接从响应体字节解析（app 不依赖 serde_json）。
+pub fn schema_from_response(bytes: &[u8]) -> Result<Schema, SchemaError> {
+    let doc: Value =
+        serde_json::from_slice(bytes).map_err(|e| SchemaError::NotJson(e.to_string()))?;
+    Schema::from_introspection(&doc)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

@@ -113,3 +113,18 @@ fn complete_mutation_root() {
     assert_eq!(names(&at("mutation { cr|")), ["createUser"]);
     assert!(at("subscription { |").items.is_empty());
 }
+
+#[test]
+fn schema_from_response_reports_non_json() {
+    assert!(matches!(
+        schema_from_response(b"<html>"),
+        Err(SchemaError::NotJson(_))
+    ));
+    let s = schema_from_response(br#"{"data":{"__schema":{"queryType":{"name":"Q"},"types":[]}}}"#)
+        .unwrap();
+    assert_eq!(s.query.as_deref(), Some("Q"));
+    assert_eq!(
+        schema_from_response(br#"{"errors":[{"message":"introspection disabled"}]}"#),
+        Err(SchemaError::Errors("introspection disabled".into()))
+    );
+}

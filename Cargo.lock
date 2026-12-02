@@ -2478,6 +2478,7 @@ dependencies = [
  "gpui-tokio",
  "gpui-updater-core",
  "image",
+ "lsp-types",
  "rcgen",
  "rust-i18n",
  "serde_json",
