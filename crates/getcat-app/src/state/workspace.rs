@@ -7,8 +7,10 @@ use std::cell::Cell;
 use std::collections::HashSet;
 use std::rc::Rc;
 
+use getcat_core::export::postman::{self as postman_export, PostmanExport};
 use getcat_core::folders::{Collections, Folder, normalize_folder_name};
-use getcat_core::import::bundle::ImportBundle;
+use getcat_core::import::bundle::{ImportBundle, ImportFormat};
+use getcat_core::import::openapi::sync::{self as spec_sync, DiffLine, ParamPlace, SyncPlan};
 use getcat_core::model::{
     HistoryEntry, MAX_HISTORY_ENTRIES, MAX_TAB_ROWS, Method, SavedRequest, SplitDirection,
     TabDraft, TabId, ThemePref, Ulid, WorkspaceState, now_ms,
@@ -2191,6 +2193,143 @@ pub enum FolderNameTarget {
 }
 
 /// 新成员在某个父级下的排序键：排在现有同级之后。
+/// 读规范文件；失败信息带上路径，用户才知道去哪找。
+pub(crate) fn read_spec(path: &str) -> Result<String, SharedString> {
+    std::fs::read_to_string(path).map_err(|e| {
+        tr!(
+            "dialog.resync.missing",
+            path = path.to_string(),
+            error = e.to_string()
+        )
+    })
+}
+
+/// 文件名里不安全的字符换成 `_`；全被换掉时用 collection。
+fn safe_file_stem(name: &str) -> String {
+    let stem: String = name
+        .chars()
+        .map(|c| {
+            if c.is_alphanumeric() || matches!(c, '-' | '_' | ' ' | '.') {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    let stem = stem.trim().trim_matches('.').to_string();
+    if stem.trim_matches('_').is_empty() {
+        "collection".into()
+    } else {
+        stem
+    }
+}
+
+/// 同步确认框的行：(是否小标题, 文本)。
+fn resync_lines(plan: &SyncPlan) -> Vec<(bool, SharedString)> {
+    let mut lines = Vec::new();
+    if let Some(base) = &plan.base_url {
+        lines.push((true, tr!("dialog.resync.base_url", url = base.clone())));
+    }
+    if !plan.added.is_empty() {
+        lines.push((true, tr!("dialog.resync.added", count = plan.added.len())));
+        for r in &plan.added {
+            lines.push((
+                false,
+                format!("{} {}", r.draft.method.as_str(), r.name).into(),
+            ));
+        }
+    }
+    if !plan.changed.is_empty() {
+        lines.push((
+            true,
+            tr!("dialog.resync.changed", count = plan.changed.len()),
+        ));
+        for c in &plan.changed {
+            let detail: Vec<String> = c.diff.iter().map(|d| diff_text(d).to_string()).collect();
+            lines.push((
+                false,
+                format!("{} — {}", c.merged.name, detail.join("; ")).into(),
+            ));
+        }
+    }
+    if !plan.removed.is_empty() {
+        lines.push((
+            true,
+            tr!("dialog.resync.removed", count = plan.removed.len()),
+        ));
+        for (_, name) in &plan.removed {
+            lines.push((false, name.clone().into()));
+        }
+    }
+    lines
+}
+
+fn diff_text(d: &DiffLine) -> SharedString {
+    match d {
+        DiffLine::Method { from, to } => {
+            tr!(
+                "dialog.resync.diff_method",
+                from = from.clone(),
+                to = to.clone()
+            )
+        }
+        DiffLine::Url { from, to } => {
+            tr!(
+                "dialog.resync.diff_url",
+                from = from.clone(),
+                to = to.clone()
+            )
+        }
+        DiffLine::ParamAdded { place, key } => {
+            let place = match place {
+                ParamPlace::Query => tr!("dialog.resync.place_query"),
+                ParamPlace::Header => tr!("dialog.resync.place_header"),
+                ParamPlace::Path => tr!("dialog.resync.place_path"),
+            };
+            tr!("dialog.resync.diff_param", place = place, key = key.clone())
+        }
+        DiffLine::Body { from, to } => {
+            tr!("dialog.resync.diff_body", from = *from, to = *to)
+        }
+    }
+}
+
+/// 只有「关闭」按钮的提示框。
+fn info_dialog(title: SharedString, lines: Vec<SharedString>, window: &mut Window, cx: &mut App) {
+    if window.has_active_dialog(cx) {
+        return;
+    }
+    window.open_dialog(cx, move |dialog, _, _| {
+        let lines = lines.clone();
+        dialog
+            .title(title.clone())
+            .content(move |content, _, cx| {
+                content.child(
+                    v_flex()
+                        .id("info-dialog-lines")
+                        .max_h(px(360.))
+                        .overflow_y_scroll()
+                        .gap_0p5()
+                        .children(lines.iter().map(|l| {
+                            div()
+                                .text_sm()
+                                .text_color(cx.theme().muted_foreground)
+                                .child(l.clone())
+                        })),
+                )
+            })
+            .footer(
+                DialogFooter::new().child(
+                    DialogClose::new().child(
+                        Button::new("info-dialog-close")
+                            .primary()
+                            .label(tr!("common.done")),
+                    ),
+                ),
+            )
+    });
+}
+
 fn next_order(tree: &Collections, parent: Option<Ulid>) -> i64 {
     tree.children(parent)
         .iter()
@@ -2447,6 +2586,215 @@ impl Workspace {
         self.persist_workspace(cx);
         cx.notify();
         root_id
+    }
+
+    /// 某个文件夹子树导出成 Postman 集合；文件夹不存在时 None。
+    pub fn postman_export(&self, id: Ulid, cx: &App) -> Option<PostmanExport> {
+        postman_export::render(
+            collections::collections(cx),
+            id,
+            &self.saved,
+            variables::variables(cx),
+        )
+    }
+
+    /// 右键「导出为 Postman 集合…」：选保存位置，后台写文件；有没导出的前后置操作时提示一次。
+    pub(crate) fn export_folder_postman(
+        &mut self,
+        id: Ulid,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(export) = self.postman_export(id, cx) else {
+            return;
+        };
+        let name = collections::collections(cx)
+            .get(id)
+            .map(|f| safe_file_stem(&f.name))
+            .unwrap_or_else(|| "collection".into());
+        let suggested = format!("{name}.postman_collection.json");
+        let dir = std::env::home_dir().unwrap_or_default();
+        let rx = cx.prompt_for_new_path(&dir, Some(suggested.as_str()));
+        cx.spawn_in(window, async move |this, cx| {
+            let Ok(Ok(Some(dest))) = rx.await else {
+                return;
+            };
+            let PostmanExport { json, ops_skipped } = export;
+            let written = cx
+                .background_spawn(async move { std::fs::write(&dest, json) })
+                .await;
+            let _ = this.update_in(cx, |_, window, cx| match written {
+                Err(e) => info_dialog(
+                    tr!("dialog.export.failed_title"),
+                    vec![tr!("dialog.export.failed", error = e.to_string())],
+                    window,
+                    cx,
+                ),
+                Ok(()) if !ops_skipped.is_empty() => {
+                    let mut lines = vec![tr!("dialog.export.ops_skipped")];
+                    lines.extend(ops_skipped.into_iter().map(SharedString::from));
+                    info_dialog(tr!("dialog.export.done_title"), lines, window, cx);
+                }
+                Ok(()) => {}
+            });
+        })
+        .detach();
+    }
+
+    /// 文件夹记录的 OpenAPI 规范路径；不是从规范导入的根文件夹时 None。
+    pub fn resync_spec_path(id: Ulid, cx: &App) -> Option<String> {
+        collections::collections(cx)
+            .get(id)?
+            .source
+            .as_ref()
+            .filter(|s| s.kind == getcat_core::model::SourceKind::OpenApi && !s.spec.is_empty())
+            .map(|s| s.spec.clone())
+    }
+
+    /// 用规范文本算同步计划。文本必须仍是 OpenAPI / Swagger。
+    pub fn resync_plan_from_text(
+        &self,
+        id: Ulid,
+        text: &str,
+        cx: &App,
+    ) -> Result<SyncPlan, SharedString> {
+        let spec = Self::resync_spec_path(id, cx);
+        let (format, fresh) = getcat_core::import::import_collection(text, spec.as_deref())
+            .map_err(|e| tr!("dialog.resync.parse_failed", error = e.to_string()))?;
+        if format == ImportFormat::Postman {
+            return Err(tr!("dialog.resync.not_openapi"));
+        }
+        Ok(spec_sync::plan(
+            id,
+            collections::collections(cx),
+            &self.saved,
+            &fresh,
+        ))
+    }
+
+    /// 应用同步计划：新文件夹、base URL、新增与变更的请求。规范里没有了的请求不动。
+    pub fn apply_sync_plan(&mut self, plan: SyncPlan, cx: &mut Context<Self>) {
+        let SyncPlan {
+            root,
+            base_url,
+            new_folders,
+            added,
+            changed,
+            ..
+        } = plan;
+        collections::update(cx, |c| {
+            if let Some(base) = base_url
+                && let Some(f) = c.get_mut(root)
+            {
+                f.config.base_url = base;
+            }
+            let start = c
+                .children(Some(root))
+                .iter()
+                .map(|f| f.order + 1)
+                .max()
+                .unwrap_or(0);
+            for (i, mut f) in new_folders.into_iter().enumerate() {
+                f.order = start + i as i64;
+                f.name = c.unique_name(Some(root), &f.name, f.id);
+                c.folders.push(f);
+            }
+        });
+        for request in added
+            .into_iter()
+            .chain(changed.into_iter().map(|c| c.merged))
+        {
+            self.upsert_saved(request, cx);
+        }
+        // 打开着的 Tab 若对应被改的请求，它们的草稿是用户的，不替换（Tab 仍显示旧内容直到重开）
+        cx.notify();
+    }
+
+    /// 右键「从规范重新同步…」：后台读规范文件，算出计划后弹确认框。
+    pub(crate) fn start_resync(&mut self, id: Ulid, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(path) = Self::resync_spec_path(id, cx) else {
+            return;
+        };
+        cx.spawn_in(window, async move |this, cx| {
+            let read_path = path.clone();
+            let text = cx
+                .background_spawn(async move { read_spec(&read_path) })
+                .await;
+            let _ = this.update_in(cx, |ws, window, cx| {
+                let plan = text.and_then(|t| ws.resync_plan_from_text(id, &t, cx));
+                match plan {
+                    Err(e) => info_dialog(tr!("dialog.resync.failed_title"), vec![e], window, cx),
+                    Ok(plan) if plan.is_empty() => info_dialog(
+                        tr!("dialog.resync.title"),
+                        vec![tr!("dialog.resync.up_to_date", path = path.clone())],
+                        window,
+                        cx,
+                    ),
+                    Ok(plan) => ws.confirm_resync(plan, window, cx),
+                }
+            });
+        })
+        .detach();
+    }
+
+    fn confirm_resync(&mut self, plan: SyncPlan, window: &mut Window, cx: &mut Context<Self>) {
+        if window.has_active_dialog(cx) {
+            return;
+        }
+        let name = collections::collections(cx)
+            .get(plan.root)
+            .map(|f| f.name.clone())
+            .unwrap_or_default();
+        let lines = resync_lines(&plan);
+        let weak = cx.entity().downgrade();
+        let plan = Rc::new(plan);
+        window.open_dialog(cx, move |dialog, _, _| {
+            let apply_ws = weak.clone();
+            let plan = plan.clone();
+            let lines = lines.clone();
+            dialog
+                .title(tr!("dialog.resync.title_named", name = name.clone()))
+                .content(move |content, _, cx| {
+                    content.child(
+                        v_flex()
+                            .id("resync-lines")
+                            .max_h(px(360.))
+                            .overflow_y_scroll()
+                            .gap_0p5()
+                            .children(lines.iter().map(|(strong, line)| {
+                                div()
+                                    .text_sm()
+                                    .when(*strong, |d| d.font_weight(FontWeight::MEDIUM))
+                                    .when(!*strong, |d| {
+                                        d.pl_3().text_color(cx.theme().muted_foreground)
+                                    })
+                                    .child(line.clone())
+                            })),
+                    )
+                })
+                .footer(
+                    DialogFooter::new()
+                        .child(
+                            DialogClose::new().child(
+                                Button::new("resync-cancel")
+                                    .outline()
+                                    .label(tr!("common.cancel")),
+                            ),
+                        )
+                        .child(
+                            Button::new("resync-apply")
+                                .primary()
+                                .label(tr!("dialog.resync.apply"))
+                                .on_click(move |_, window, cx| {
+                                    if let Some(ws) = apply_ws.upgrade() {
+                                        let plan = (*plan).clone();
+                                        ws.update(cx, |ws, cx| ws.apply_sync_plan(plan, cx));
+                                    }
+                                    window.close_dialog(cx);
+                                }),
+                        ),
+                )
+        });
     }
 
     /// 打开「Cookies」抽屉。builder 里只放实体，不碰 `self`（同变量抽屉）。

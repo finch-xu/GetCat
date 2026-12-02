@@ -764,6 +764,18 @@ sidebar:
       zh-TW: 資料夾變數…
       ja: フォルダの変数…
       fr: Variables du dossier…
+    menu_export_postman:
+      en: "Export as Postman Collection…"
+      zh-CN: "导出为 Postman 集合…"
+      zh-TW: "匯出為 Postman 集合…"
+      ja: "Postman コレクションとしてエクスポート…"
+      fr: "Exporter en collection Postman…"
+    menu_resync:
+      en: "Sync from Spec…"
+      zh-CN: "从规范重新同步…"
+      zh-TW: "從規範重新同步…"
+      ja: "仕様から再同期…"
+      fr: "Resynchroniser depuis la spécification…"
     menu_delete_folder:
       en: Delete Folder…
       zh-CN: 删除文件夹…
@@ -2492,6 +2504,146 @@ error:
       fr: Le délai de connexion a expiré
 
 dialog:
+  export:
+    done_title:
+      en: "Exported"
+      zh-CN: "已导出"
+      zh-TW: "已匯出"
+      ja: "エクスポートしました"
+      fr: "Exporté"
+    ops_skipped:
+      en: "Pre/post operations have no Postman equivalent and were left out:"
+      zh-CN: "前置 / 后置操作在 Postman 格式里没有对应物，未导出："
+      zh-TW: "前置 / 後置操作在 Postman 格式中沒有對應項，未匯出："
+      ja: "前処理 / 後処理は Postman 形式に対応するものがないため、エクスポートされませんでした："
+      fr: "Les opérations avant / après n'ont pas d'équivalent Postman et ont été omises :"
+    failed_title:
+      en: "Export failed"
+      zh-CN: "导出失败"
+      zh-TW: "匯出失敗"
+      ja: "エクスポートに失敗しました"
+      fr: "Échec de l'export"
+    failed:
+      en: "Could not write the file: %{error}"
+      zh-CN: "无法写入文件：%{error}"
+      zh-TW: "無法寫入檔案：%{error}"
+      ja: "ファイルを書き込めません：%{error}"
+      fr: "Impossible d'écrire le fichier : %{error}"
+  resync:
+    title:
+      en: "Sync from Spec"
+      zh-CN: "从规范重新同步"
+      zh-TW: "從規範重新同步"
+      ja: "仕様から再同期"
+      fr: "Resynchroniser depuis la spécification"
+    title_named:
+      en: "Sync “%{name}” from its spec"
+      zh-CN: "从规范重新同步「%{name}」"
+      zh-TW: "從規範重新同步「%{name}」"
+      ja: "「%{name}」を仕様から再同期"
+      fr: "Resynchroniser « %{name} » depuis sa spécification"
+    failed_title:
+      en: "Sync failed"
+      zh-CN: "同步失败"
+      zh-TW: "同步失敗"
+      ja: "同期に失敗しました"
+      fr: "Échec de la synchronisation"
+    missing:
+      en: "Cannot read the spec file %{path}: %{error}"
+      zh-CN: "无法读取规范文件 %{path}：%{error}"
+      zh-TW: "無法讀取規範檔案 %{path}：%{error}"
+      ja: "仕様ファイル %{path} を読み込めません：%{error}"
+      fr: "Impossible de lire la spécification %{path} : %{error}"
+    parse_failed:
+      en: "Could not parse the spec: %{error}"
+      zh-CN: "无法解析规范：%{error}"
+      zh-TW: "無法解析規範：%{error}"
+      ja: "仕様を解析できません：%{error}"
+      fr: "Impossible d'analyser la spécification : %{error}"
+    not_openapi:
+      en: "The file is not an OpenAPI / Swagger document"
+      zh-CN: "该文件不是 OpenAPI / Swagger 文档"
+      zh-TW: "該檔案不是 OpenAPI / Swagger 文件"
+      ja: "このファイルは OpenAPI / Swagger ドキュメントではありません"
+      fr: "Le fichier n'est pas un document OpenAPI / Swagger"
+    up_to_date:
+      en: "Already up to date with %{path}"
+      zh-CN: "已与 %{path} 保持一致"
+      zh-TW: "已與 %{path} 保持一致"
+      ja: "%{path} と同期済みです"
+      fr: "Déjà à jour avec %{path}"
+    base_url:
+      en: "Base URL → %{url}"
+      zh-CN: "Base URL → %{url}"
+      zh-TW: "Base URL → %{url}"
+      ja: "ベース URL → %{url}"
+      fr: "URL de base → %{url}"
+    added:
+      en: "New requests (%{count})"
+      zh-CN: "新增请求（%{count}）"
+      zh-TW: "新增請求（%{count}）"
+      ja: "新しいリクエスト（%{count}）"
+      fr: "Nouvelles requêtes (%{count})"
+    changed:
+      en: "Changed requests (%{count}) — your values are kept"
+      zh-CN: "变更的请求（%{count}）——保留你填写的值"
+      zh-TW: "變更的請求（%{count}）——保留你填寫的值"
+      ja: "変更されたリクエスト（%{count}）— 入力済みの値は保持されます"
+      fr: "Requêtes modifiées (%{count}) — vos valeurs sont conservées"
+    removed:
+      en: "No longer in the spec (%{count}) — kept, delete them yourself if needed"
+      zh-CN: "规范中已没有（%{count}）——保留，如需要请手动删除"
+      zh-TW: "規範中已沒有（%{count}）——保留，如需要請手動刪除"
+      ja: "仕様から削除済み（%{count}）— 保持されます。必要なら手動で削除してください"
+      fr: "Absentes de la spécification (%{count}) — conservées, supprimez-les si besoin"
+    apply:
+      en: "Apply"
+      zh-CN: "应用"
+      zh-TW: "套用"
+      ja: "適用"
+      fr: "Appliquer"
+    diff_method:
+      en: "%{from} → %{to}"
+      zh-CN: "%{from} → %{to}"
+      zh-TW: "%{from} → %{to}"
+      ja: "%{from} → %{to}"
+      fr: "%{from} → %{to}"
+    diff_url:
+      en: "URL %{from} → %{to}"
+      zh-CN: "URL %{from} → %{to}"
+      zh-TW: "URL %{from} → %{to}"
+      ja: "URL %{from} → %{to}"
+      fr: "URL %{from} → %{to}"
+    diff_param:
+      en: "+ %{place} %{key}"
+      zh-CN: "+ %{place} %{key}"
+      zh-TW: "+ %{place} %{key}"
+      ja: "+ %{place} %{key}"
+      fr: "+ %{place} %{key}"
+    diff_body:
+      en: "Body %{from} → %{to}"
+      zh-CN: "请求体 %{from} → %{to}"
+      zh-TW: "請求本文 %{from} → %{to}"
+      ja: "ボディ %{from} → %{to}"
+      fr: "Corps %{from} → %{to}"
+    place_query:
+      en: "query"
+      zh-CN: "查询参数"
+      zh-TW: "查詢參數"
+      ja: "クエリ"
+      fr: "paramètre"
+    place_header:
+      en: "header"
+      zh-CN: "请求头"
+      zh-TW: "請求標頭"
+      ja: "ヘッダー"
+      fr: "en-tête"
+    place_path:
+      en: "path"
+      zh-CN: "路径参数"
+      zh-TW: "路徑參數"
+      ja: "パス"
+      fr: "chemin"
   delete_saved:
     title:
       en: "Delete “%{name}”?"

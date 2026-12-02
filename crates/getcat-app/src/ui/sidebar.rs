@@ -671,6 +671,7 @@ fn render_folder_row(
     let hover_bg = cx.theme().list_hover;
     let muted = cx.theme().muted_foreground;
     let radius = cx.theme().radius;
+    let can_resync = Workspace::resync_spec_path(id, cx).is_some();
     let drop_bg = cx.theme().list_active;
     let toggle = weak.clone();
     let menu_ws = weak.clone();
@@ -760,6 +761,8 @@ fn render_folder_row(
                 )
                 .context_menu(move |menu, _, _| {
                     let new_ws = menu_ws.clone();
+                    let export_ws = menu_ws.clone();
+                    let resync_ws = menu_ws.clone();
                     let rename_ws = menu_ws.clone();
                     let move_ws = menu_ws.clone();
                     let vars_ws = menu_ws.clone();
@@ -829,6 +832,29 @@ fn render_folder_row(
                             },
                         ),
                     )
+                    .separator()
+                    .item(
+                        PopupMenuItem::new(tr!("sidebar.saved.menu_export_postman")).on_click(
+                            move |_, window, cx| {
+                                if let Some(ws) = export_ws.upgrade() {
+                                    ws.update(cx, |ws, cx| {
+                                        ws.export_folder_postman(id, window, cx)
+                                    });
+                                }
+                            },
+                        ),
+                    )
+                    .when(can_resync, |menu| {
+                        menu.item(
+                            PopupMenuItem::new(tr!("sidebar.saved.menu_resync")).on_click(
+                                move |_, window, cx| {
+                                    if let Some(ws) = resync_ws.upgrade() {
+                                        ws.update(cx, |ws, cx| ws.start_resync(id, window, cx));
+                                    }
+                                },
+                            ),
+                        )
+                    })
                     .separator()
                     .item(
                         PopupMenuItem::new(tr!("sidebar.saved.menu_delete_folder")).on_click(

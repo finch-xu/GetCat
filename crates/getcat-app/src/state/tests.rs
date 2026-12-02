@@ -7731,3 +7731,101 @@ fn import_sheet_previews_and_reports_errors(cx: &mut TestAppContext) {
         assert!(sheet.read(app).bundle().is_none(), "导入后清空");
     });
 }
+
+const PETSTORE_FIXTURE: &str = include_str!("../../../getcat-core/tests/fixtures/petstore.yaml");
+
+/// 导出文件夹为 Postman 集合：导出的 JSON 再导入回来结构一致。
+#[gpui_kit::test]
+fn export_folder_produces_postman_collection(cx: &mut TestAppContext) {
+    let (cx, _store, _dir) = init_with_store(cx);
+    let ws = cx.update(|window, cx| cx.new(|cx| Workspace::new(window, cx)));
+    let (_, bundle) = getcat_core::import::import_collection(POSTMAN_FIXTURE, None).unwrap();
+    let root = cx.update(|_, cx| ws.update(cx, |ws, cx| ws.apply_import(bundle, cx)));
+    let export = cx
+        .read(|app| ws.read(app).postman_export(root, app))
+        .unwrap();
+    assert!(export.ops_skipped.is_empty());
+    let (_, back) = getcat_core::import::import_collection(&export.json, None).unwrap();
+    assert_eq!(back.folders[0].name, "Sample API");
+    assert_eq!(back.requests.len(), 6);
+    assert!(
+        cx.read(|app| ws.read(app).postman_export(Ulid::generate(), app))
+            .is_none()
+    );
+}
+
+/// 从规范重新同步：新增的请求落进对应文件夹，变更的请求原地更新，base URL 跟着变。
+#[gpui_kit::test]
+fn resync_applies_plan(cx: &mut TestAppContext) {
+    let (cx, store, _dir) = init_with_store(cx);
+    let ws = cx.update(|window, cx| cx.new(|cx| Workspace::new(window, cx)));
+    let (_, bundle) =
+        getcat_core::import::import_collection(PETSTORE_FIXTURE, Some("/specs/petstore.yaml"))
+            .unwrap();
+    let root = cx.update(|_, cx| ws.update(cx, |ws, cx| ws.apply_import(bundle, cx)));
+    let next = PETSTORE_FIXTURE
+        .replace(
+            "https://{env}.petstore.example.com/v1",
+            "https://{env}.petstore.example.com/v2",
+        )
+        .replace(
+            "  /health:\n",
+            "  /stats:\n    get:\n      tags: [store]\n      operationId: stats\n      responses:\n        '200': { description: ok }\n  /health:\n",
+        )
+        .replace("      operationId: deletePet\n", "      operationId: deletePet\n      parameters:\n        - { name: force, in: query }\n");
+    let plan = cx
+        .read(|app| ws.read(app).resync_plan_from_text(root, &next, app))
+        .unwrap();
+    assert_eq!(plan.added.len(), 1);
+    assert_eq!(plan.changed.len(), 1);
+    assert!(plan.removed.is_empty());
+    cx.update(|_, cx| ws.update(cx, |ws, cx| ws.apply_sync_plan(plan, cx)));
+    cx.read(|app| {
+        let tree = collections::collections(app);
+        assert_eq!(
+            tree.get(root).unwrap().config.base_url,
+            "https://api.petstore.example.com/v2"
+        );
+        let saved = ws.read(app).saved();
+        assert_eq!(saved.len(), 8);
+        let stats = saved.iter().find(|r| r.name == "stats").unwrap();
+        assert_eq!(tree.get(stats.folder.unwrap()).unwrap().name, "store");
+        let delete = saved.iter().find(|r| r.name == "deletePet").unwrap();
+        assert!(delete.draft.params.iter().any(|p| p.key == "force"));
+    });
+    assert!(store.flush());
+    assert_eq!(store.load_all().requests.len(), 8);
+    // 不是 OpenAPI 的内容不能拿来同步
+    assert!(
+        cx.read(|app| ws
+            .read(app)
+            .resync_plan_from_text(root, POSTMAN_FIXTURE, app))
+            .is_err()
+    );
+}
+
+/// 规范文件不见了：给出带路径的错误，而不是静默什么都不做。
+#[gpui_kit::test]
+fn resync_missing_spec_reports_error(cx: &mut TestAppContext) {
+    let (cx, _store, _dir) = init_with_store(cx);
+    let ws = cx.update(|window, cx| cx.new(|cx| Workspace::new(window, cx)));
+    let (_, bundle) = getcat_core::import::import_collection(
+        PETSTORE_FIXTURE,
+        Some("/definitely/missing/petstore.yaml"),
+    )
+    .unwrap();
+    let root = cx.update(|_, cx| ws.update(cx, |ws, cx| ws.apply_import(bundle, cx)));
+    let path = cx
+        .read(|app| Workspace::resync_spec_path(root, app))
+        .unwrap();
+    let err = crate::state::workspace::read_spec(&path).unwrap_err();
+    assert!(err.contains("/definitely/missing/petstore.yaml"), "{err}");
+    // 非 OpenAPI 来源的文件夹没有可同步的规范
+    let plain = cx
+        .update(|_, cx| ws.update(cx, |ws, cx| ws.create_folder(None, "Plain", cx)))
+        .unwrap();
+    assert!(
+        cx.read(|app| Workspace::resync_spec_path(plain, app))
+            .is_none()
+    );
+}
