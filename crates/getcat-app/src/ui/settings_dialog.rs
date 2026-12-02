@@ -33,6 +33,7 @@ use crate::i18n::tr;
 use crate::state::settings;
 use crate::state::update::{self, InstallKind};
 use crate::state::workspace::Workspace;
+use crate::ui::client_certs_editor::ClientCertsEditor;
 use crate::ui::text::{language_label, theme_label, update_source_label};
 
 // 对话框尺寸按像素定：Dialog 的 `w()` 只收 Pixels，内容高度要和它配套，
@@ -326,6 +327,18 @@ fn request_page() -> SettingPage {
             ),
         )
         .group(proxy_group())
+        .group(
+            SettingGroup::new()
+                .title(tr!("settings.client_certs"))
+                .description(tr!("settings.client_certs_desc"))
+                .item(SettingItem::render(|_, window, cx| {
+                    window
+                        .use_keyed_state("client-certs-editor", cx, |window, cx| {
+                            ClientCertsEditor::new(window, cx)
+                        })
+                        .into_any_element()
+                })),
+        )
 }
 
 fn proxy_mode_key(mode: ProxyMode) -> SharedString {

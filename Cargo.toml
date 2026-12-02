@@ -54,6 +54,12 @@ x509-parser = "0.18.1"
 sha2 = "0.11.1"
 # Digest 鉴权的 MD5 / MD5-sess（RFC 7616 仍要求支持）
 md-5 = "0.11"
+# mTLS：读取 PKCS#12 客户端证书（reqwest 的 rustls 后端只认 PEM）
+p12-keystore = "0.4.1"
+# 测试：mTLS 用 rcgen 生成 CA 与证书，本地 rustls 服务器要求客户端证书
+rcgen = { version = "0.14.10", default-features = false, features = ["aws_lc_rs", "pem"] }
+rustls = { version = "0.23.46", default-features = false, features = ["aws_lc_rs", "std"] }
+tokio-rustls = { version = "0.26.6", default-features = false }
 
 # dev
 wiremock = "0.6.5"

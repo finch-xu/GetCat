@@ -1,9 +1,8 @@
 //! tokio ⇄ gpui 桥接。
 use std::path::PathBuf;
 
-use getcat_core::http::{
-    self, BodyStore, HttpClients, HttpRequest, HttpResponse, RequestError, StreamEvent,
-};
+use getcat_core::client_cert::ClientSet;
+use getcat_core::http::{self, BodyStore, HttpRequest, HttpResponse, RequestError, StreamEvent};
 use getcat_core::model::{HttpVersionPref, RequestSettings};
 use getcat_core::store::{copy_atomic_user, write_atomic_user};
 use getcat_core::vars;
@@ -14,7 +13,7 @@ use tokio::sync::mpsc;
 use crate::state::{cookies, oauth, variables};
 
 /// 全局共享的 reqwest Client 组；发送流程按 Tab 选的 HTTP 版本从这里取用。
-pub struct HttpClient(pub HttpClients);
+pub struct HttpClient(pub ClientSet);
 impl Global for HttpClient {}
 
 pub fn init(cx: &mut App) {
@@ -37,10 +36,7 @@ pub fn rebuild_client(cx: &mut App, settings: &RequestSettings) {
         resolver.resolve_in(&mut settings.proxy.no_proxy);
     }
     let jar = cookies::jar(cx);
-    cx.set_global(HttpClient(http::build_clients_with_jar(
-        &settings,
-        jar.as_ref(),
-    )));
+    cx.set_global(HttpClient(http::build_client_set(&settings, jar.as_ref())));
 }
 
 /// 代理设置是否引用了变量：是的话变量一变就得重建 client。
@@ -57,7 +53,11 @@ pub fn send(
 ) -> Task<anyhow::Result<Result<HttpResponse, RequestError>>> {
     // OAuth 2.0 令牌用全局缓存：取到 / 刷新的令牌留给后续请求
     req.tokens = oauth::tokens(cx);
-    let client = cx.global::<HttpClient>().0.get(version).clone();
+    // 按主机挑带客户端证书的 client；匹配到的证书读不出来时直接报错，不会不带证书发出
+    let client = match cx.global::<HttpClient>().0.select(&req.url) {
+        Ok(clients) => clients.get(version).clone(),
+        Err(err) => return Task::ready(Ok(Err(err))),
+    };
     Tokio::spawn_result(cx, async move {
         Ok(http::execute(&client, req, Some(progress)).await)
     })

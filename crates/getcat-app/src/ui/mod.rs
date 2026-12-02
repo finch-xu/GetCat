@@ -2,6 +2,7 @@
 
 pub mod auth_editor;
 pub mod body_view;
+pub mod client_certs_editor;
 pub mod code_sheet;
 pub mod cookies_sheet;
 pub mod curl_sheet;

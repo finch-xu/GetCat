@@ -429,6 +429,7 @@ impl AuthEditor {
         let client = cx
             .global::<bridge::HttpClient>()
             .0
+            .default_clients()
             .get(HttpVersionPref::Auto)
             .clone();
         self.oauth_message = None;

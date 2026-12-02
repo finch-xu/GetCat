@@ -21,6 +21,7 @@ use crate::auth::digest;
 use crate::auth::oauth2::{self, OAuth2Config, TokenStore};
 use crate::auth::sigv4::{self, SigV4Config};
 use crate::body::spill::{HEAD_BYTES, SpillFile};
+use crate::client_cert::{self, ClientSet};
 use crate::cookies::SharedJar;
 use crate::model::{
     ApiKeyLocation, AuthConfig, BodyKind, FormValue, HttpVersionPref, Method, ProxyMode,
@@ -311,7 +312,7 @@ pub fn build_client() -> Client {
 /// 按设置构建 reqwest client。设置改动后整个 client 要重建：超时、跳转策略与 TLS 校验
 /// 都是 builder 级别的选项。`timeout_secs == 0` 表示不设总超时（连接超时仍然固定 10 s）。
 pub fn build_client_with(settings: &RequestSettings) -> Client {
-    build_client_tuned(settings, None, |b| b)
+    build_client_tuned(settings, None, None, |b| b)
 }
 
 /// `build_client_with` 的可加料版本：`jar` 是共享 cookie 罐（None 表示不处理 cookie），
@@ -319,6 +320,7 @@ pub fn build_client_with(settings: &RequestSettings) -> Client {
 fn build_client_tuned(
     settings: &RequestSettings,
     jar: Option<&SharedJar>,
+    identity: Option<reqwest::Identity>,
     tune: impl FnOnce(reqwest::ClientBuilder) -> reqwest::ClientBuilder,
 ) -> Client {
     let redirect = if settings.follow_redirects {
@@ -365,6 +367,9 @@ fn build_client_tuned(
         // 这样切换开关不必等 client 重建也立刻生效
         jar.set_enabled(settings.cookies_enabled);
         builder = builder.cookie_provider(Arc::new(jar.clone()));
+    }
+    if let Some(identity) = identity {
+        builder = builder.identity(identity);
     }
     tune(builder).build().expect("reqwest client")
 }
@@ -427,13 +432,52 @@ pub fn build_clients_with(settings: &RequestSettings) -> HttpClients {
 
 /// 三个 client 共用同一个 cookie 罐：换 HTTP 版本不该丢登录态。
 pub fn build_clients_with_jar(settings: &RequestSettings, jar: Option<&SharedJar>) -> HttpClients {
+    build_clients_full(settings, jar, None)
+}
+
+fn build_clients_full(
+    settings: &RequestSettings,
+    jar: Option<&SharedJar>,
+    identity: Option<&reqwest::Identity>,
+) -> HttpClients {
     HttpClients {
-        auto: build_client_tuned(settings, jar, |b| b),
-        http1: build_client_tuned(settings, jar, |b| b.http1_only()),
+        auto: build_client_tuned(settings, jar, identity.cloned(), |b| b),
+        http1: build_client_tuned(settings, jar, identity.cloned(), |b| b.http1_only()),
         // 对 https 是「ALPN 只提供 h2」，对明文 http 则是 h2c prior knowledge——
         // 后者多数服务端不支持，属于用户显式选 HTTP/2 的代价
-        http2: build_client_tuned(settings, jar, |b| b.http2_prior_knowledge()),
+        http2: build_client_tuned(settings, jar, identity.cloned(), |b| {
+            b.http2_prior_knowledge()
+        }),
     }
+}
+
+/// 证书 + 私钥 PEM 能否被当作客户端身份（设置界面新增证书时的校验，与发送时同一道检查）。
+pub fn check_identity_pem(pem: &[u8]) -> Result<(), String> {
+    reqwest::Identity::from_pem(pem)
+        .map(|_| ())
+        .map_err(|e| e.to_string())
+}
+
+/// 默认 client 组 + 每条客户端证书一组带身份的 client。证书在这里读取；读不出来的记下错误，
+/// 匹配到它的请求在发送时报 [`RequestError::ClientCert`]。
+pub fn build_client_set(settings: &RequestSettings, jar: Option<&SharedJar>) -> ClientSet {
+    let default = build_clients_full(settings, jar, None);
+    let certs = settings
+        .client_certs
+        .iter()
+        .filter(|c| !c.host.trim().is_empty())
+        .map(|cert| {
+            let clients = client_cert::load_identity_pem(cert).and_then(|pem| {
+                let identity = reqwest::Identity::from_pem(&pem).map_err(|e| e.to_string())?;
+                Ok(build_clients_full(settings, jar, Some(&identity)))
+            });
+            if let Err(err) = &clients {
+                tracing::warn!(host = %cert.host, %err, "client certificate unavailable");
+            }
+            (cert.host.clone(), clients)
+        })
+        .collect();
+    ClientSet::new(default, certs)
 }
 
 /// 协商到的版本的展示名。`{:?}` 会把 h2 印成 "HTTP/2.0"，这里统一成通用叫法。

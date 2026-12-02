@@ -2,6 +2,7 @@
 
 pub mod auth;
 pub mod body;
+pub mod client_cert;
 pub mod codegen;
 pub mod cookies;
 pub mod detect;

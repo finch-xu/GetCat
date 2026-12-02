@@ -886,6 +886,47 @@ pub struct RequestSettings {
     /// 自动保存响应的 Set-Cookie 并在后续请求中带上（按环境隔离）。
     #[serde(default = "default_true")]
     pub cookies_enabled: bool,
+    /// mTLS 客户端证书，按主机匹配（见 [`crate::client_cert`]）。
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub client_certs: Vec<ClientCert>,
+}
+
+/// 一条客户端证书配置。
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct ClientCert {
+    /// 主机名，支持 `*.example.com` 通配。
+    #[serde(default)]
+    pub host: String,
+    #[serde(default)]
+    pub kind: ClientCertKind,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum ClientCertKind {
+    /// PEM 证书（可含中间证书链）+ PEM 私钥。
+    Pem {
+        #[serde(default)]
+        cert: PathBuf,
+        #[serde(default)]
+        key: PathBuf,
+    },
+    /// PKCS#12（.p12 / .pfx）。
+    Pkcs12 {
+        #[serde(default)]
+        path: PathBuf,
+        #[serde(default)]
+        password: String,
+    },
+}
+
+impl Default for ClientCertKind {
+    fn default() -> Self {
+        ClientCertKind::Pem {
+            cert: PathBuf::new(),
+            key: PathBuf::new(),
+        }
+    }
 }
 
 /// 代理模式。
@@ -984,6 +1025,7 @@ impl Default for RequestSettings {
             disabled_default_headers: Vec::new(),
             proxy: ProxySettings::default(),
             cookies_enabled: true,
+            client_certs: Vec::new(),
         }
     }
 }

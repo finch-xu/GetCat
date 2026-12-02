@@ -2284,6 +2284,12 @@ content:
 # 请求错误：kind 是短标签（状态行 / 标题），detail 只在种类本身没有附加信息时使用
 error:
   kind:
+    client_cert:
+      en: "Client certificate error"
+      zh-CN: "客户端证书错误"
+      zh-TW: "用戶端憑證錯誤"
+      ja: "クライアント証明書エラー"
+      fr: "Erreur de certificat client"
     oauth:
       en: OAuth 2.0 token error
       zh-CN: OAuth 2.0 令牌错误
@@ -2807,6 +2813,90 @@ settings:
     zh-TW: 儲存回應裡的 Cookie，並在之後的請求中自動帶上。每個環境各有一個 Cookie 罐，可在右側的 Cookies 抽屜裡管理。
     ja: レスポンスの Cookie を保存し、以降のリクエストで送信します。環境ごとに別々に保存され、右側の Cookie パネルで管理できます。
     fr: Conserve les cookies des réponses et les renvoie avec les requêtes suivantes. Chaque environnement a son propre stockage, géré dans le panneau Cookies à droite.
+  client_certs:
+    en: "Client certificates (mTLS)"
+    zh-CN: "客户端证书（mTLS）"
+    zh-TW: "用戶端憑證（mTLS）"
+    ja: "クライアント証明書（mTLS）"
+    fr: "Certificats client (mTLS)"
+  client_certs_desc:
+    en: "Present a certificate to hosts that require mutual TLS. Use *.example.com to match subdomains; an exact host wins over a wildcard."
+    zh-CN: "向要求双向 TLS 的主机出示证书。*.example.com 匹配子域名；精确主机优先于通配。"
+    zh-TW: "向要求雙向 TLS 的主機出示憑證。*.example.com 符合子網域；精確主機優先於萬用字元。"
+    ja: "相互 TLS を要求するホストに証明書を提示します。*.example.com でサブドメインに一致し、完全一致のホストがワイルドカードより優先されます。"
+    fr: "Présente un certificat aux hôtes qui exigent le TLS mutuel. *.example.com correspond aux sous-domaines ; un hôte exact l’emporte sur un joker."
+  client_cert_host:
+    en: "Host"
+    zh-CN: "主机"
+    zh-TW: "主機"
+    ja: "ホスト"
+    fr: "Hôte"
+  client_cert_host_placeholder:
+    en: "api.example.com or *.example.com"
+    zh-CN: "api.example.com 或 *.example.com"
+    zh-TW: "api.example.com 或 *.example.com"
+    ja: "api.example.com または *.example.com"
+    fr: "api.example.com ou *.example.com"
+  client_cert_password:
+    en: "PKCS#12 password"
+    zh-CN: "PKCS#12 密码"
+    zh-TW: "PKCS#12 密碼"
+    ja: "PKCS#12 パスワード"
+    fr: "Mot de passe PKCS#12"
+  client_cert_choose_cert:
+    en: "Certificate (PEM)…"
+    zh-CN: "证书（PEM）…"
+    zh-TW: "憑證（PEM）…"
+    ja: "証明書（PEM）…"
+    fr: "Certificat (PEM)…"
+  client_cert_choose_key:
+    en: "Private key (PEM)…"
+    zh-CN: "私钥（PEM）…"
+    zh-TW: "私密金鑰（PEM）…"
+    ja: "秘密鍵（PEM）…"
+    fr: "Clé privée (PEM)…"
+  client_cert_choose_p12:
+    en: ".p12 / .pfx file…"
+    zh-CN: ".p12 / .pfx 文件…"
+    zh-TW: ".p12 / .pfx 檔案…"
+    ja: ".p12 / .pfx ファイル…"
+    fr: "Fichier .p12 / .pfx…"
+  client_cert_no_file:
+    en: "No file selected"
+    zh-CN: "未选择文件"
+    zh-TW: "未選擇檔案"
+    ja: "ファイル未選択"
+    fr: "Aucun fichier"
+  client_cert_add:
+    en: "Add Certificate"
+    zh-CN: "添加证书"
+    zh-TW: "新增憑證"
+    ja: "証明書を追加"
+    fr: "Ajouter le certificat"
+  client_cert_empty:
+    en: "No client certificates."
+    zh-CN: "还没有客户端证书。"
+    zh-TW: "還沒有用戶端憑證。"
+    ja: "クライアント証明書はありません。"
+    fr: "Aucun certificat client."
+  client_cert_error_host:
+    en: "Enter a host."
+    zh-CN: "请填写主机。"
+    zh-TW: "請填寫主機。"
+    ja: "ホストを入力してください。"
+    fr: "Saisissez un hôte."
+  client_cert_error_load:
+    en: "Couldn’t load the certificate: %{error}"
+    zh-CN: "无法读取证书：%{error}"
+    zh-TW: "無法讀取憑證：%{error}"
+    ja: "証明書を読み込めません：%{error}"
+    fr: "Impossible de charger le certificat : %{error}"
+  client_cert_remove_aria:
+    en: "Remove certificate for %{host}"
+    zh-CN: "删除 %{host} 的证书"
+    zh-TW: "刪除 %{host} 的憑證"
+    ja: "%{host} の証明書を削除"
+    fr: "Supprimer le certificat de %{host}"
   proxy:
     en: Proxy
     zh-CN: 代理

@@ -7553,3 +7553,94 @@ fn oauth2_get_new_token_runs_the_browser_flow(cx: &mut TestAppContext) {
     assert!(store.flush());
     assert_eq!(store.load_all().oauth_tokens.unwrap().tokens.len(), 1);
 }
+
+/// 设置里的客户端证书：主机为空 / 文件读不出来时不加入并提示；有效 PEM 加入设置，删除后移除。
+#[gpui_kit::test]
+fn client_cert_editor_validates_before_adding(cx: &mut TestAppContext) {
+    let _locale = crate::i18n::locale_test_lock();
+    let (cx, store, dir) = init_with_store(cx);
+    cx.update(|_, app| settings::install(app, None));
+    let editor = cx.update(|window, cx| {
+        cx.new(|cx| crate::ui::client_certs_editor::ClientCertsEditor::new(window, cx))
+    });
+    let certs =
+        |cx: &mut VisualTestContext| cx.read(|app| settings::settings(app).request.client_certs);
+    let pem = |cert: &str, key: &str| getcat_core::model::ClientCertKind::Pem {
+        cert: dir.path().join(cert),
+        key: dir.path().join(key),
+    };
+
+    cx.update(|window, cx| {
+        editor.update(cx, |e, cx| {
+            e.set_form("", pem("c.pem", "k.pem"), window, cx);
+            e.add(window, cx);
+        })
+    });
+    assert!(cx.read(|app| editor.read(app).error()).is_some());
+    cx.update(|window, cx| {
+        editor.update(cx, |e, cx| {
+            e.set_form("api.test", pem("missing.pem", "missing.key"), window, cx);
+            e.add(window, cx);
+        })
+    });
+    let error = cx.read(|app| editor.read(app).error()).unwrap();
+    assert!(error.contains("missing.pem"), "{error}");
+    assert!(certs(cx).is_empty());
+
+    let key = rcgen::KeyPair::generate().unwrap();
+    let cert = rcgen::CertificateParams::new(vec!["client".to_string()])
+        .unwrap()
+        .self_signed(&key)
+        .unwrap();
+    std::fs::write(dir.path().join("c.pem"), cert.pem()).unwrap();
+    std::fs::write(dir.path().join("k.pem"), key.serialize_pem()).unwrap();
+    cx.update(|window, cx| {
+        editor.update(cx, |e, cx| {
+            e.set_form("*.api.test", pem("c.pem", "k.pem"), window, cx);
+            e.add(window, cx);
+        })
+    });
+    assert_eq!(cx.read(|app| editor.read(app).error()), None);
+    assert_eq!(certs(cx).len(), 1);
+    assert!(store.flush());
+    assert_eq!(
+        read_settings(&store).unwrap().request.client_certs[0].host,
+        "*.api.test"
+    );
+    cx.update(|_, cx| editor.update(cx, |e, cx| e.remove(0, cx)));
+    assert!(certs(cx).is_empty());
+}
+
+/// 匹配到的客户端证书读不出来：请求明确报错，而不是不带证书发出。
+#[gpui_kit::test]
+fn unreadable_client_cert_fails_the_request_explicitly(cx: &mut TestAppContext) {
+    let _locale = crate::i18n::locale_test_lock();
+    let (cx, _store, _dir) = init_with_store(cx);
+    let (base, rx) = echo_server("{}");
+    cx.update(|_, app| {
+        settings::install(app, None);
+        settings::update(app, |s| {
+            s.request.client_certs.push(getcat_core::model::ClientCert {
+                host: "127.0.0.1".into(),
+                kind: getcat_core::model::ClientCertKind::Pem {
+                    cert: "/missing/client.crt".into(),
+                    key: "/missing/client.key".into(),
+                },
+            })
+        });
+    });
+    let tab = new_tab(cx);
+    change_url(&tab, &format!("{base}/x"), cx);
+    cx.update(|window, cx| tab.update(cx, |t, cx| t.send(window, cx)));
+    wait_until(cx, |cx| {
+        cx.read(|app| !tab.read(app).response.is_in_flight())
+    });
+    let error = cx
+        .read(|app| tab.read(app).response.error().cloned())
+        .unwrap();
+    assert!(
+        matches!(&error, RequestError::ClientCert(m) if m.contains("client.crt")),
+        "{error:?}"
+    );
+    assert!(rx.try_recv().is_err(), "不能不带证书就发出去");
+}
