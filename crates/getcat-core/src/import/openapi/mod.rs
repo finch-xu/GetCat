@@ -6,6 +6,7 @@
 
 pub mod sample;
 pub mod swagger2;
+pub mod sync;
 
 use std::collections::BTreeMap;
 
@@ -212,6 +213,12 @@ impl<'a> Cx<'a> {
             ..Default::default()
         };
         self.parameters(&mut draft, shared, op.get("parameters"), &location);
+        // 规范没声明的 `{name}` 也补一行，免得占位符原样发出去
+        for name in crate::url::extract_path_params(path) {
+            if !draft.path_params.iter().any(|p| p.key == name) {
+                draft.path_params.push(KeyValue::new(name, ""));
+            }
+        }
         if let Some(body) = op.get("requestBody").and_then(|b| self.deref(b)) {
             draft.body = self.request_body(body, &mut draft.headers, &location);
         }
@@ -811,6 +818,13 @@ mod tests {
         let b = import(&d, None).unwrap();
         let r = &b.requests[0];
         assert_eq!(r.draft.path_params, vec![KeyValue::new("id", "op-level")]);
+        // 没声明的路径占位符补空行
+        let d = doc(json!({"/u/{uid}/x": {"get": {}}}));
+        let undeclared = import(&d, None).unwrap();
+        assert_eq!(
+            undeclared.requests[0].draft.path_params,
+            vec![KeyValue::new("uid", "")]
+        );
         assert_eq!(r.draft.params.len(), 1);
         // 与全局一致的 operation security 不重复写在请求上
         assert_eq!(r.draft.auth, AuthConfig::Inherit);
