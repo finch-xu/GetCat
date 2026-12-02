@@ -12,6 +12,7 @@ GetCat：Rust + GPUI 写的原生跨平台 HTTP 接口调试工具（Postman 替
 crates/
 ├─ getcat-core   # 无 UI：请求模型、发送（reqwest + tokio）、大响应分级与落盘、变量/前后置操作、curl 导入、代码生成、JSON 文件存储
 ├─ getcat-app    # GPUI 界面：Workspace / RequestTab 状态（src/state）、视图（src/ui）、i18n、应用内更新
+├─ getcat-cli    # 命令行集合运行器（二进制 getcat-cli）：只读数据目录，复用 core 的 runner / report
 └─ gpui-tokio    # tokio ⇄ gpui 桥接（移植自 zed）
 tools/testserver # 纯标准库的"难伺候"测试服务器：慢响应、大响应体、SSE、MCP、断连等
 scripts/         # 打包（bundle-macos.sh / package-linux.sh / package-windows.ps1）、发版、logo、第三方许可证
@@ -25,6 +26,7 @@ scripts/         # 打包（bundle-macos.sh / package-linux.sh / package-windows
 
 ```bash
 cargo run -p getcat-app                          # 运行
+cargo run -p getcat-cli -- run "API/Users"       # 命令行运行一个文件夹（--help 看全部参数）
 cargo test --workspace --locked                  # 全部测试（单元 + wiremock + gpui TestAppContext）
 cargo test -p getcat-core <名字过滤>              # 只跑 core 的部分测试
 cargo fmt --all
@@ -61,6 +63,7 @@ Rust ≥ 1.100（edition 2024）。Linux 构建依赖见 `.github/workflows/ci.y
 - 新字段必须让旧数据可读、坏数据可隔离（损坏文件改名隔离，不能让整个工作区加载失败）。
 - 写入一律经 `Store` 的写入线程（500 ms 合并 + 原子写）；不要在 UI 线程直接写文件。
 - 新增数据目录根文件时，同步加入 `store/location.rs` 的 `ROOT_FILES`，否则"迁移数据目录"会漏掉它。
+- `getcat-cli` 对数据目录**只读**：用 `disk::load_all_readonly` 与 `DataLocation::peek`，不隔离坏文件、不建目录、不写回变量 / cookie / 令牌。
 
 ### 界面与 i18n
 
