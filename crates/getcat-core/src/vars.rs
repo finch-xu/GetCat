@@ -267,6 +267,17 @@ pub fn resolve_draft(draft: RequestDraft, ctx: &VarContext) -> Resolved {
             r.resolve_in(key);
             r.resolve_in(value);
         }
+        AuthConfig::AwsSigV4 {
+            access_key,
+            secret_key,
+            session_token,
+            region,
+            service,
+        } => {
+            for field in [access_key, secret_key, session_token, region, service] {
+                r.resolve_in(field);
+            }
+        }
     }
     match &mut out.body {
         BodyKind::None => {}

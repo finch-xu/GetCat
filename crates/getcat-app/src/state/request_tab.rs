@@ -83,16 +83,18 @@ pub enum AuthMode {
     Basic,
     Digest,
     ApiKey,
+    AwsSigV4,
 }
 
 impl AuthMode {
-    pub const ALL: [AuthMode; 6] = [
+    pub const ALL: [AuthMode; 7] = [
         AuthMode::Inherit,
         AuthMode::None,
         AuthMode::Bearer,
         AuthMode::Basic,
         AuthMode::Digest,
         AuthMode::ApiKey,
+        AuthMode::AwsSigV4,
     ];
 }
 

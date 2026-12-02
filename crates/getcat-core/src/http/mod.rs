@@ -18,6 +18,7 @@ use url::Url;
 pub use error::RequestError;
 
 use crate::auth::digest;
+use crate::auth::sigv4::{self, SigV4Config};
 use crate::body::spill::{HEAD_BYTES, SpillFile};
 use crate::cookies::SharedJar;
 use crate::model::{
@@ -103,6 +104,8 @@ pub struct HttpRequest {
     pub body: OutboundBody,
     /// Digest 凭据：发送时遇到 401 challenge 才用得上（见 [`execute`]）。
     pub digest: Option<Credentials>,
+    /// AWS SigV4：发送前对最终请求签名。
+    pub sigv4: Option<SigV4Config>,
 }
 
 /// 用户名 + 密码。`Debug` 不打印密码，免得进日志。
@@ -462,6 +465,7 @@ pub fn prepare(draft: &RequestDraft) -> Result<HttpRequest, RequestError> {
         headers.iter().any(|(k, _)| k.eq_ignore_ascii_case(target))
     };
     let mut digest = None;
+    let mut sigv4 = None;
     match &draft.auth {
         // 继承应在合成有效请求时解析掉；漏到这里就按无鉴权处理
         AuthConfig::Inherit | AuthConfig::None => {}
@@ -490,6 +494,23 @@ pub fn prepare(draft: &RequestDraft) -> Result<HttpRequest, RequestError> {
                 digest = Some(Credentials {
                     username: username.clone(),
                     password: password.clone(),
+                });
+            }
+        }
+        AuthConfig::AwsSigV4 {
+            access_key,
+            secret_key,
+            session_token,
+            region,
+            service,
+        } => {
+            if !access_key.trim().is_empty() && !has_header(&headers, "authorization") {
+                sigv4 = Some(SigV4Config {
+                    access_key: access_key.trim().to_string(),
+                    secret_key: secret_key.trim().to_string(),
+                    session_token: session_token.trim().to_string(),
+                    region: region.trim().to_string(),
+                    service: service.trim().to_string(),
                 });
             }
         }
@@ -577,6 +598,7 @@ pub fn prepare(draft: &RequestDraft) -> Result<HttpRequest, RequestError> {
         headers,
         body,
         digest,
+        sigv4,
     })
 }
 
@@ -665,8 +687,11 @@ pub(crate) async fn execute_with_threshold(
 /// 是克隆，文件 / multipart 文件重新打开，所以流式请求体也能重放。
 async fn send_with_auth(
     client: &Client,
-    req: HttpRequest,
+    mut req: HttpRequest,
 ) -> Result<reqwest::Response, RequestError> {
+    if let Some(config) = req.sigv4.take() {
+        sign_sigv4(&mut req, &config).await?;
+    }
     let Some(credentials) = req.digest.clone() else {
         return send_once(client, req).await;
     };
@@ -702,6 +727,64 @@ async fn send_with_auth(
     retry.headers.push(("Authorization".to_string(), header));
     retry.digest = None;
     send_once(client, retry).await
+}
+
+/// SigV4 签名：先把会由发送阶段补上的 Content-Type 显式写进请求头（这样它也被签上），
+/// 再按最终的 URL、请求头与请求体哈希追加签名头。
+async fn sign_sigv4(req: &mut HttpRequest, config: &SigV4Config) -> Result<(), RequestError> {
+    let has_ct = req
+        .headers
+        .iter()
+        .any(|(k, _)| k.eq_ignore_ascii_case("content-type"));
+    let payload_hash = match &req.body {
+        OutboundBody::Empty => sigv4::sha256_hex(b""),
+        OutboundBody::Bytes { content_type, data } => {
+            if !has_ct {
+                req.headers
+                    .push(("Content-Type".to_string(), content_type.clone()));
+            }
+            sigv4::sha256_hex(data)
+        }
+        OutboundBody::File { path, content_type } => {
+            if !has_ct && let Some(ct) = content_type {
+                req.headers.push(("Content-Type".to_string(), ct.clone()));
+            }
+            hash_file(path).await.map_err(|e| file_err(path, e))?
+        }
+        // boundary 到 reqwest 构建时才生成，签不了请求体
+        OutboundBody::Multipart { .. } => sigv4::UNSIGNED_PAYLOAD.to_string(),
+    };
+    let method = to_reqwest_method(req.method);
+    sigv4::sign_headers(
+        config,
+        method.as_str(),
+        &req.url,
+        &mut req.headers,
+        &payload_hash,
+        &sigv4::amz_date_now(),
+    );
+    Ok(())
+}
+
+/// 流式计算文件的 SHA-256（十六进制），不把整个文件读进内存。
+async fn hash_file(path: &Path) -> std::io::Result<String> {
+    use sha2::{Digest as _, Sha256};
+    use tokio::io::AsyncReadExt;
+    let mut file = tokio::fs::File::open(path).await?;
+    let mut hasher = Sha256::new();
+    let mut buf = vec![0u8; 64 * 1024];
+    loop {
+        let n = file.read(&mut buf).await?;
+        if n == 0 {
+            break;
+        }
+        hasher.update(&buf[..n]);
+    }
+    Ok(hasher
+        .finalize()
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect())
 }
 
 /// 把 `HttpRequest` 变成 reqwest 请求并发出，只等到响应头。
@@ -1601,6 +1684,105 @@ mod tests {
         let received = server.received_requests().await.unwrap();
         assert_eq!(received.len(), 2);
         assert!(received.iter().all(|r| r.body == b"payload-bytes"));
+    }
+
+    /// SigV4：服务端收到的请求按 SignedHeaders 列出的头重算签名，必须与 Authorization 一致；
+    /// 请求体哈希、Content-Type 与 host 都在签名范围内。
+    #[tokio::test]
+    async fn sigv4_signs_the_request_as_sent() {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .respond_with(ResponseTemplate::new(200))
+            .mount(&server)
+            .await;
+        let mut d = draft(Method::Post, format!("{}/p/a b?z=1&a=2", server.uri()));
+        d.headers.push(KeyValue::new("X-Trace", "t1"));
+        d.body = BodyKind::Raw {
+            format: RawFormat::Json,
+            text: "{\"k\":1}".into(),
+        };
+        let config = SigV4Config {
+            access_key: "AK".into(),
+            secret_key: "SK".into(),
+            session_token: "ST".into(),
+            region: "eu-west-1".into(),
+            service: "execute-api".into(),
+        };
+        d.auth = AuthConfig::AwsSigV4 {
+            access_key: config.access_key.clone(),
+            secret_key: config.secret_key.clone(),
+            session_token: config.session_token.clone(),
+            region: config.region.clone(),
+            service: config.service.clone(),
+        };
+        assert_eq!(run(&d).await.unwrap().meta.status, 200);
+        let req = &server.received_requests().await.unwrap()[0];
+        let header = |n: &str| req.headers[n].to_str().unwrap().to_string();
+        let auth = header("authorization");
+        assert!(
+            auth.starts_with("AWS4-HMAC-SHA256 Credential=AK/"),
+            "{auth}"
+        );
+        assert_eq!(
+            header("x-amz-content-sha256"),
+            sigv4::sha256_hex(b"{\"k\":1}")
+        );
+        assert_eq!(header("x-amz-security-token"), "ST");
+        let signed = auth
+            .split("SignedHeaders=")
+            .nth(1)
+            .unwrap()
+            .split(',')
+            .next()
+            .unwrap()
+            .to_string();
+        for must in ["content-type", "host", "x-amz-date", "x-trace"] {
+            assert!(signed.split(';').any(|h| h == must), "{signed}");
+        }
+        let headers: Vec<(String, String)> = signed
+            .split(';')
+            .map(|n| (n.to_string(), header(n)))
+            .collect();
+        let expected = sigv4::authorization(
+            &config,
+            "POST",
+            &req.url,
+            &headers,
+            &header("x-amz-content-sha256"),
+            &header("x-amz-date"),
+        );
+        assert_eq!(auth, expected);
+    }
+
+    /// 文件请求体：哈希按文件内容算。
+    #[tokio::test]
+    async fn sigv4_hashes_a_file_body() {
+        let server = MockServer::start().await;
+        Mock::given(method("PUT"))
+            .respond_with(ResponseTemplate::new(200))
+            .mount(&server)
+            .await;
+        let mut file = tempfile::NamedTempFile::new().unwrap();
+        file.write_all(b"file-bytes").unwrap();
+        let mut d = draft(Method::Put, format!("{}/o", server.uri()));
+        d.body = BodyKind::Binary {
+            path: file.path().to_path_buf(),
+            content_type: None,
+        };
+        d.auth = AuthConfig::AwsSigV4 {
+            access_key: "AK".into(),
+            secret_key: "SK".into(),
+            session_token: String::new(),
+            region: "us-east-1".into(),
+            service: "s3".into(),
+        };
+        run(&d).await.unwrap();
+        let req = &server.received_requests().await.unwrap()[0];
+        assert_eq!(
+            req.headers["x-amz-content-sha256"].to_str().unwrap(),
+            sigv4::sha256_hex(b"file-bytes")
+        );
+        assert!(req.headers.get("x-amz-security-token").is_none());
     }
 
     /// 手写了 Authorization 头时不走 Digest。

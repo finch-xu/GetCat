@@ -552,6 +552,19 @@ pub enum AuthConfig {
         #[serde(default)]
         password: String,
     },
+    /// AWS Signature V4：发送前对最终请求签名。
+    AwsSigV4 {
+        #[serde(default)]
+        access_key: String,
+        #[serde(default)]
+        secret_key: String,
+        #[serde(default)]
+        session_token: String,
+        #[serde(default)]
+        region: String,
+        #[serde(default)]
+        service: String,
+    },
 }
 
 impl AuthConfig {

@@ -115,6 +115,9 @@ pub fn auth_header_name(auth: &AuthConfig) -> Option<String> {
             let key = key.trim();
             (*location == ApiKeyLocation::Header && !key.is_empty()).then(|| key.to_string())
         }
+        AuthConfig::AwsSigV4 { access_key, .. } => {
+            (!access_key.trim().is_empty()).then(|| "Authorization".to_string())
+        }
     }
 }
 

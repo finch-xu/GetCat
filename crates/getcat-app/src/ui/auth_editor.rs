@@ -1,4 +1,4 @@
-//! 鉴权编辑器：继承 / 无 / Bearer / Basic / Digest / API Key 的模式切换与字段。
+//! 鉴权编辑器：继承 / 无 / Bearer / Basic / Digest / API Key / AWS SigV4 的模式切换与字段。
 //!
 //! 请求 Tab 与文件夹设置面板共用。两处唯一的差别——「继承」模式下显示什么、手写请求头是否
 //! 会顶掉鉴权头——由持有者在构造时以闭包注入，编辑器本身不认识 Tab 或文件夹。
@@ -36,6 +36,11 @@ pub struct AuthEditor {
     pub apikey_key: Entity<InputState>,
     pub apikey_value: Entity<InputState>,
     pub apikey_location: ApiKeyLocation,
+    pub aws_access_key: Entity<InputState>,
+    pub aws_secret_key: Entity<InputState>,
+    pub aws_session_token: Entity<InputState>,
+    pub aws_region: Entity<InputState>,
+    pub aws_service: Entity<InputState>,
     /// 敏感字段（Token / Password / API Key Value）是否明文显示。
     pub reveal_secret: bool,
     inherit_note: InheritNote,
@@ -62,9 +67,25 @@ impl AuthEditor {
         let password = masked(tr!("request.auth_password_placeholder"), window, cx);
         let apikey_key = plain(tr!("request.auth_key_placeholder"), window, cx);
         let apikey_value = masked(tr!("request.auth_value_placeholder"), window, cx);
+        let aws_access_key = plain(tr!("request.aws_access_key_placeholder"), window, cx);
+        let aws_secret_key = masked(tr!("request.aws_secret_key_placeholder"), window, cx);
+        let aws_session_token = masked(tr!("request.aws_session_token_placeholder"), window, cx);
+        let aws_region = plain(tr!("request.aws_region_placeholder"), window, cx);
+        let aws_service = plain(tr!("request.aws_service_placeholder"), window, cx);
 
         let mut subs = Vec::new();
-        for input in [&bearer, &username, &password, &apikey_key, &apikey_value] {
+        for input in [
+            &bearer,
+            &username,
+            &password,
+            &apikey_key,
+            &apikey_value,
+            &aws_access_key,
+            &aws_secret_key,
+            &aws_session_token,
+            &aws_region,
+            &aws_service,
+        ] {
             subs.push(
                 cx.subscribe_in(input, window, |_, _, ev: &InputEvent, _, cx| {
                     if matches!(ev, InputEvent::Change) {
@@ -81,6 +102,14 @@ impl AuthEditor {
                 (&this.password, "request.auth_password_placeholder"),
                 (&this.apikey_key, "request.auth_key_placeholder"),
                 (&this.apikey_value, "request.auth_value_placeholder"),
+                (&this.aws_access_key, "request.aws_access_key_placeholder"),
+                (&this.aws_secret_key, "request.aws_secret_key_placeholder"),
+                (
+                    &this.aws_session_token,
+                    "request.aws_session_token_placeholder",
+                ),
+                (&this.aws_region, "request.aws_region_placeholder"),
+                (&this.aws_service, "request.aws_service_placeholder"),
             ] {
                 input.update(cx, |s, cx| s.set_placeholder(tr!(key), window, cx));
             }
@@ -94,6 +123,11 @@ impl AuthEditor {
             apikey_key,
             apikey_value,
             apikey_location: ApiKeyLocation::Header,
+            aws_access_key,
+            aws_secret_key,
+            aws_session_token,
+            aws_region,
+            aws_service,
             reveal_secret: false,
             inherit_note: Box::new(|_| tr!("request.auth_inherit_none")),
             header_written: Box::new(|_, _| false),
@@ -138,6 +172,13 @@ impl AuthEditor {
                 value: value(&self.apikey_value),
                 location: self.apikey_location,
             },
+            AuthMode::AwsSigV4 => AuthConfig::AwsSigV4 {
+                access_key: value(&self.aws_access_key),
+                secret_key: value(&self.aws_secret_key),
+                session_token: value(&self.aws_session_token),
+                region: value(&self.aws_region),
+                service: value(&self.aws_service),
+            },
         }
     }
 
@@ -173,6 +214,20 @@ impl AuthEditor {
                 set(&self.apikey_value, value);
                 self.apikey_location = *location;
             }
+            AuthConfig::AwsSigV4 {
+                access_key,
+                secret_key,
+                session_token,
+                region,
+                service,
+            } => {
+                self.mode = AuthMode::AwsSigV4;
+                set(&self.aws_access_key, access_key);
+                set(&self.aws_secret_key, secret_key);
+                set(&self.aws_session_token, session_token);
+                set(&self.aws_region, region);
+                set(&self.aws_service, service);
+            }
         }
         cx.notify();
     }
@@ -188,7 +243,13 @@ impl AuthEditor {
     pub fn toggle_secret(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.reveal_secret = !self.reveal_secret;
         let masked = !self.reveal_secret;
-        for field in [&self.bearer, &self.password, &self.apikey_value] {
+        for field in [
+            &self.bearer,
+            &self.password,
+            &self.apikey_value,
+            &self.aws_secret_key,
+            &self.aws_session_token,
+        ] {
             field.update(cx, |s, cx| s.set_masked(masked, window, cx));
         }
         cx.notify();
@@ -198,7 +259,7 @@ impl AuthEditor {
     pub fn target_header(&self, cx: &App) -> Option<String> {
         match self.mode {
             AuthMode::Inherit | AuthMode::None => None,
-            AuthMode::Bearer | AuthMode::Basic | AuthMode::Digest => {
+            AuthMode::Bearer | AuthMode::Basic | AuthMode::Digest | AuthMode::AwsSigV4 => {
                 Some("Authorization".to_string())
             }
             AuthMode::ApiKey => {
@@ -229,6 +290,7 @@ impl AuthMode {
             AuthMode::Basic => tr!("request.auth_basic"),
             AuthMode::Digest => tr!("request.auth_digest"),
             AuthMode::ApiKey => tr!("request.auth_api_key"),
+            AuthMode::AwsSigV4 => tr!("request.auth_aws_sigv4"),
         }
     }
 }
@@ -388,6 +450,47 @@ impl Render for AuthEditor {
                                         .child(tr!("request.auth_location_query")),
                                 ),
                             ),
+                    )
+                    .into_any_element(),
+                AuthMode::AwsSigV4 => v_flex()
+                    .gap_3()
+                    .max_w(px(560.))
+                    .child(field(
+                        tr!("request.aws_access_key"),
+                        Input::new(&self.aws_access_key),
+                        cx,
+                    ))
+                    .child(field(
+                        tr!("request.aws_secret_key"),
+                        Input::new(&self.aws_secret_key)
+                            .suffix(secret_toggle("auth-reveal-aws-secret", cx)),
+                        cx,
+                    ))
+                    .child(
+                        h_flex()
+                            .gap_3()
+                            .child(div().flex_1().child(field(
+                                tr!("request.aws_region"),
+                                Input::new(&self.aws_region),
+                                cx,
+                            )))
+                            .child(div().flex_1().child(field(
+                                tr!("request.aws_service"),
+                                Input::new(&self.aws_service),
+                                cx,
+                            ))),
+                    )
+                    .child(field(
+                        tr!("request.aws_session_token"),
+                        Input::new(&self.aws_session_token)
+                            .suffix(secret_toggle("auth-reveal-aws-token", cx)),
+                        cx,
+                    ))
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(muted)
+                            .child(tr!("request.aws_sigv4_hint")),
                     )
                     .into_any_element(),
             })

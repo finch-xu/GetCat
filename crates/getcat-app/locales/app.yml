@@ -1084,6 +1084,78 @@ request:
     zh-TW: "驗證類型：%{mode}"
     ja: "認証タイプ：%{mode}"
     fr: "Type d’authentification : %{mode}"
+  auth_aws_sigv4:
+    en: "AWS Signature V4"
+    zh-CN: "AWS 签名 V4"
+    zh-TW: "AWS 簽章 V4"
+    ja: "AWS 署名 V4"
+    fr: "Signature AWS V4"
+  aws_access_key:
+    en: "Access Key ID"
+    zh-CN: "访问密钥 ID"
+    zh-TW: "存取金鑰 ID"
+    ja: "アクセスキー ID"
+    fr: "ID de clé d’accès"
+  aws_access_key_placeholder:
+    en: "AKIA… or {{aws_key}}"
+    zh-CN: "AKIA… 或 {{aws_key}}"
+    zh-TW: "AKIA… 或 {{aws_key}}"
+    ja: "AKIA… または {{aws_key}}"
+    fr: "AKIA… ou {{aws_key}}"
+  aws_secret_key:
+    en: "Secret Access Key"
+    zh-CN: "私有访问密钥"
+    zh-TW: "私密存取金鑰"
+    ja: "シークレットアクセスキー"
+    fr: "Clé d’accès secrète"
+  aws_secret_key_placeholder:
+    en: "Secret key or {{aws_secret}}"
+    zh-CN: "密钥或 {{aws_secret}}"
+    zh-TW: "金鑰或 {{aws_secret}}"
+    ja: "シークレットキーまたは {{aws_secret}}"
+    fr: "Clé secrète ou {{aws_secret}}"
+  aws_session_token:
+    en: "Session Token (optional)"
+    zh-CN: "会话令牌（可选）"
+    zh-TW: "工作階段權杖（選填）"
+    ja: "セッショントークン（任意）"
+    fr: "Jeton de session (facultatif)"
+  aws_session_token_placeholder:
+    en: "Only for temporary credentials"
+    zh-CN: "仅临时凭证需要"
+    zh-TW: "僅臨時憑證需要"
+    ja: "一時的な認証情報のみ"
+    fr: "Uniquement pour des identifiants temporaires"
+  aws_region:
+    en: "Region"
+    zh-CN: "区域"
+    zh-TW: "區域"
+    ja: "リージョン"
+    fr: "Région"
+  aws_region_placeholder:
+    en: "us-east-1"
+    zh-CN: "us-east-1"
+    zh-TW: "us-east-1"
+    ja: "us-east-1"
+    fr: "us-east-1"
+  aws_service:
+    en: "Service"
+    zh-CN: "服务"
+    zh-TW: "服務"
+    ja: "サービス"
+    fr: "Service"
+  aws_service_placeholder:
+    en: "execute-api, s3, …"
+    zh-CN: "execute-api、s3 等"
+    zh-TW: "execute-api、s3 等"
+    ja: "execute-api、s3 など"
+    fr: "execute-api, s3, …"
+  aws_sigv4_hint:
+    en: "The request is signed right before sending: host, x-amz-* headers, Content-Type, your headers and the body hash are covered. Multipart bodies are sent as UNSIGNED-PAYLOAD."
+    zh-CN: "在发送前一刻签名：覆盖 host、x-amz-* 头、Content-Type、你填写的请求头以及请求体哈希。multipart 请求体按 UNSIGNED-PAYLOAD 发送。"
+    zh-TW: "在傳送前一刻簽章：涵蓋 host、x-amz-* 標頭、Content-Type、你填寫的請求標頭以及請求本文雜湊。multipart 請求本文以 UNSIGNED-PAYLOAD 傳送。"
+    ja: "送信直前に署名します。host、x-amz-* ヘッダー、Content-Type、入力したヘッダーとボディのハッシュが対象です。multipart ボディは UNSIGNED-PAYLOAD として送信されます。"
+    fr: "La requête est signée juste avant l’envoi : host, en-têtes x-amz-*, Content-Type, vos en-têtes et le hachage du corps. Les corps multipart sont envoyés en UNSIGNED-PAYLOAD."
   auth_api_key:
     en: API Key
     zh-CN: API Key

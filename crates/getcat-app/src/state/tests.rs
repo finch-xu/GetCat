@@ -6998,6 +6998,13 @@ fn auth_section_round_trips_masks_and_renders_all_modes(cx: &mut TestAppContext)
             username: "dig".into(),
             password: "est".into(),
         },
+        AuthConfig::AwsSigV4 {
+            access_key: "AK".into(),
+            secret_key: "SK".into(),
+            session_token: "ST".into(),
+            region: "eu-west-1".into(),
+            service: "s3".into(),
+        },
         AuthConfig::ApiKey {
             key: "X-API-Key".into(),
             value: "k-99".into(),
