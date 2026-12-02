@@ -645,6 +645,10 @@ pub fn prepare(draft: &RequestDraft) -> Result<HttpRequest, RequestError> {
                 content_type: content_type.clone(),
             }
         }
+        BodyKind::GraphQl { query, variables } => OutboundBody::Bytes {
+            content_type: "application/json".to_string(),
+            data: graphql_payload(query, variables)?,
+        },
     };
 
     Ok(HttpRequest {
@@ -657,6 +661,41 @@ pub fn prepare(draft: &RequestDraft) -> Result<HttpRequest, RequestError> {
         oauth2: oauth,
         tokens: None,
     })
+}
+
+/// GraphQL 请求体：`variables` 为空（或只有空白）时省略；否则必须是 JSON 对象（`null` 也接受，按省略处理）。
+pub fn graphql_payload(query: &str, variables: &str) -> Result<Vec<u8>, RequestError> {
+    let mut payload = serde_json::Map::new();
+    payload.insert("query".into(), serde_json::Value::String(query.to_string()));
+    if !variables.trim().is_empty() {
+        let value: serde_json::Value = serde_json::from_str(variables)
+            .map_err(|e| RequestError::InvalidGraphQlVariables(e.to_string()))?;
+        match value {
+            serde_json::Value::Object(_) => {
+                payload.insert("variables".into(), value);
+            }
+            serde_json::Value::Null => {}
+            other => {
+                return Err(RequestError::InvalidGraphQlVariables(format!(
+                    "got {}",
+                    json_kind(&other)
+                )));
+            }
+        }
+    }
+    // Map 只含字符串键，序列化不会失败
+    Ok(serde_json::to_vec(&payload).unwrap_or_default())
+}
+
+fn json_kind(v: &serde_json::Value) -> &'static str {
+    match v {
+        serde_json::Value::Null => "null",
+        serde_json::Value::Bool(_) => "a boolean",
+        serde_json::Value::Number(_) => "a number",
+        serde_json::Value::String(_) => "a string",
+        serde_json::Value::Array(_) => "an array",
+        serde_json::Value::Object(_) => "an object",
+    }
 }
 
 /// 按扩展名猜测文件 Body 的 Content-Type；未知类型用 application/octet-stream。
@@ -1316,6 +1355,50 @@ mod tests {
             ],
         };
         assert_eq!(run(&d).await.unwrap().meta.status, 200);
+    }
+
+    #[tokio::test]
+    async fn graphql_body_is_sent_as_json() {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(header("content-type", "application/json"))
+            .and(body_string(
+                r#"{"query":"{ me { id } }","variables":{"a":1}}"#,
+            ))
+            .respond_with(ResponseTemplate::new(200))
+            .expect(1)
+            .mount(&server)
+            .await;
+        let mut d = draft(Method::Post, server.uri());
+        d.body = BodyKind::GraphQl {
+            query: "{ me { id } }".into(),
+            variables: "{ \"a\": 1 }".into(),
+        };
+        assert_eq!(run(&d).await.unwrap().meta.status, 200);
+        // 变量为空：省略 variables 字段
+        d.body = BodyKind::GraphQl {
+            query: "{ x }".into(),
+            variables: "  ".into(),
+        };
+        let OutboundBody::Bytes { data, .. } = prepare(&d).unwrap().body else {
+            panic!("bytes body")
+        };
+        assert_eq!(data, br#"{"query":"{ x }"}"#);
+    }
+
+    #[test]
+    fn graphql_invalid_variables_fail_before_send() {
+        let mut d = draft(Method::Post, "http://x/graphql".into());
+        for bad in ["{ nope", "[1, 2]", "\"str\""] {
+            d.body = BodyKind::GraphQl {
+                query: "{ x }".into(),
+                variables: bad.into(),
+            };
+            assert!(
+                matches!(prepare(&d), Err(RequestError::InvalidGraphQlVariables(_))),
+                "{bad}"
+            );
+        }
     }
 
     #[tokio::test]

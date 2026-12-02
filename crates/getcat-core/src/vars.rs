@@ -313,6 +313,10 @@ pub fn resolve_draft(draft: RequestDraft, ctx: &VarContext) -> Resolved {
         }
         BodyKind::FormUrlEncoded { fields } => resolve_kvs(&mut r, fields, true),
         BodyKind::Binary { path, .. } => resolve_path(&mut r, path),
+        BodyKind::GraphQl { query, variables } => {
+            r.resolve_in(query);
+            r.resolve_in(variables);
+        }
     }
     for post in out.post_ops.iter_mut().filter(|o| o.enabled) {
         // Exists 不看期望值：不替换，也就不会因残留的 `{{x}}` 报未解析
@@ -659,6 +663,21 @@ mod tests {
                         ..KeyValue::new("{{k}}", "{{v}}")
                     },
                 ],
+            }
+        );
+        // GraphQL：query 与 variables 文本都替换
+        let gql = RequestDraft {
+            body: BodyKind::GraphQl {
+                query: "{ {{k}} }".into(),
+                variables: "{\"id\": \"{{v}}\"}".into(),
+            },
+            ..Default::default()
+        };
+        assert_eq!(
+            resolve_draft(gql, &ctx).draft.body,
+            BodyKind::GraphQl {
+                query: "{ K }".into(),
+                variables: "{\"id\": \"V\"}".into(),
             }
         );
     }

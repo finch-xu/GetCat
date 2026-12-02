@@ -284,6 +284,24 @@ mod tests {
     }
 
     #[test]
+    fn graphql_body_generates_the_json_payload() {
+        let mut draft = full_draft();
+        draft.headers.clear();
+        draft.body = BodyKind::GraphQl {
+            query: "{ me { id } }".into(),
+            variables: "{\"a\": 1}".into(),
+        };
+        let code = generate(&draft, &[], CodeTarget::Curl).unwrap();
+        assert!(code.contains("Content-Type: application/json"), "{code}");
+        assert!(
+            code.contains(r#"{"query":"{ me { id } }","variables":{"a":1}}"#),
+            "{code}"
+        );
+        let py = generate(&draft, &[], CodeTarget::PythonRequests).unwrap();
+        assert!(py.contains("query"), "{py}");
+    }
+
+    #[test]
     fn posix_curl_escapes_single_quotes() {
         let mut draft = full_draft();
         draft.headers = vec![KeyValue::new("X-Note", "it's fine")];

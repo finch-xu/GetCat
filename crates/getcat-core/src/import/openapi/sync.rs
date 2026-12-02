@@ -305,6 +305,7 @@ pub fn body_kind(body: &BodyKind) -> &'static str {
         BodyKind::FormData { .. } => "form_data",
         BodyKind::FormUrlEncoded { .. } => "urlencoded",
         BodyKind::Binary { .. } => "binary",
+        BodyKind::GraphQl { .. } => "graphql",
     }
 }
 

@@ -22,6 +22,8 @@ pub enum RequestError {
     Spill(String),
     #[error("Couldn't read file: {0}")]
     FileBody(String),
+    #[error("GraphQL variables must be a JSON object: {0}")]
+    InvalidGraphQlVariables(String),
     #[error("Cancelled")]
     Cancelled,
     #[error("Client certificate: {0}")]

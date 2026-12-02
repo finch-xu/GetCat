@@ -360,6 +360,12 @@ tools:
       zh-TW: 檔案請求主體
       ja: ファイルボディ
       fr: corps fichier
+    body_graphql:
+      en: GraphQL body
+      zh-CN: GraphQL 请求体
+      zh-TW: GraphQL 請求主體
+      ja: GraphQL ボディ
+      fr: corps GraphQL
     warnings:
       en: "Not carried over (%{count})"
       zh-CN: "没有搬过来的部分（%{count} 项）"
@@ -2609,6 +2615,12 @@ error:
       zh-TW: 檔案無法讀取
       ja: ファイルを読み取れません
       fr: Fichier illisible
+    graphql_variables:
+      en: Invalid GraphQL variables
+      zh-CN: GraphQL 变量无效
+      zh-TW: GraphQL 變數無效
+      ja: GraphQL 変数が不正です
+      fr: Variables GraphQL invalides
     cancelled:
       en: Cancelled
       zh-CN: 已取消

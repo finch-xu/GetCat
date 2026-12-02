@@ -246,6 +246,7 @@ fn body_label(body: &BodyKind) -> SharedString {
             tr!("tools.import_curl.body_urlencoded", count = fields.len())
         }
         BodyKind::Binary { .. } => tr!("tools.import_curl.body_binary"),
+        BodyKind::GraphQl { .. } => tr!("tools.import_curl.body_graphql"),
     }
 }
 

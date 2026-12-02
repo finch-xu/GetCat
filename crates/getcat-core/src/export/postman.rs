@@ -273,6 +273,10 @@ fn body_json(body: &BodyKind) -> Option<Value> {
             "mode": "file",
             "file": { "src": path.to_string_lossy() },
         }),
+        BodyKind::GraphQl { query, variables } => json!({
+            "mode": "graphql",
+            "graphql": { "query": query, "variables": variables },
+        }),
     })
 }
 
@@ -417,6 +421,18 @@ mod tests {
         }
         out.sort();
         out
+    }
+
+    #[test]
+    fn graphql_body_exports_as_graphql_mode() {
+        let v = body_json(&BodyKind::GraphQl {
+            query: "{ me { id } }".into(),
+            variables: "{\"a\":1}".into(),
+        })
+        .unwrap();
+        assert_eq!(v["mode"], "graphql");
+        assert_eq!(v["graphql"]["query"], "{ me { id } }");
+        assert_eq!(v["graphql"]["variables"], "{\"a\":1}");
     }
 
     #[test]

@@ -928,6 +928,17 @@ impl RequestTab {
                 self.form
                     .update(cx, |t, cx| t.set_values(fields, window, cx));
             }
+            // 临时：GraphQL 模式的编辑器在后续提交里加上，先按 JSON 原文显示
+            BodyKind::GraphQl { query, variables } => {
+                self.body_mode = BodyMode::Raw;
+                self.raw_format = RawFormat::Json;
+                let text = http::graphql_payload(query, variables)
+                    .or_else(|_| http::graphql_payload(query, ""))
+                    .map(|b| String::from_utf8_lossy(&b).into_owned())
+                    .unwrap_or_default();
+                let editor = self.editor_for(RawFormat::Json).clone();
+                editor.update(cx, |e, cx| e.set_value(text, window, cx));
+            }
             BodyKind::Binary { path, .. } => {
                 self.body_mode = BodyMode::Binary;
                 if !path.as_os_str().is_empty() {

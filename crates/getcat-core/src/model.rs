@@ -235,6 +235,15 @@ pub enum BodyKind {
         path: PathBuf,
         content_type: Option<String>,
     },
+    /// GraphQL：发送时编码成 `{"query": …, "variables": …}` 的 JSON。`variables` 存原文
+    /// （编辑器里的 JSON 文本，可空），发送前才解析，非法时报错而不是悄悄丢掉。
+    #[serde(rename = "graphql")]
+    GraphQl {
+        #[serde(default)]
+        query: String,
+        #[serde(default)]
+        variables: String,
+    },
 }
 
 /// 一个变量：全局 / 分类 / 环境三层共用这一个形状（spec「变量与替换」）。

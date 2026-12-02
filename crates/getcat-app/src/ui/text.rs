@@ -42,6 +42,7 @@ pub fn error_kind(error: &RequestError) -> SharedString {
         RequestError::Timeout => tr!("error.kind.timeout"),
         RequestError::Spill(_) => tr!("error.kind.spill"),
         RequestError::FileBody(_) => tr!("error.kind.file_body"),
+        RequestError::InvalidGraphQlVariables(_) => tr!("error.kind.graphql_variables"),
         RequestError::Cancelled => tr!("error.kind.cancelled"),
         RequestError::OAuth(_) => tr!("error.kind.oauth"),
         RequestError::ClientCert(_) => tr!("error.kind.client_cert"),
@@ -64,6 +65,7 @@ pub fn error_detail(error: &RequestError) -> SharedString {
         | RequestError::Tls(s)
         | RequestError::Spill(s)
         | RequestError::FileBody(s)
+        | RequestError::InvalidGraphQlVariables(s)
         | RequestError::ClientCert(s) => s.clone().into(),
         RequestError::Other(s) => s
             .strip_prefix(PREPARE_PANIC_PREFIX)

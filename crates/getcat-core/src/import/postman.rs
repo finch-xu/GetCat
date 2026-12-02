@@ -234,20 +234,17 @@ impl Cx {
             },
             "graphql" => {
                 let gql = body.get("graphql").cloned().unwrap_or(Value::Null);
+                // Postman 存的是 JSON 文本；个别导出器直接给对象
                 let variables = match gql.get("variables") {
-                    Some(Value::String(s)) if !s.trim().is_empty() => {
-                        serde_json::from_str(s).unwrap_or(Value::String(s.clone()))
+                    Some(Value::String(s)) => s.clone(),
+                    Some(v @ Value::Object(_)) => {
+                        serde_json::to_string_pretty(v).unwrap_or_default()
                     }
-                    Some(v @ Value::Object(_)) => v.clone(),
-                    _ => Value::Object(Default::default()),
+                    _ => String::new(),
                 };
-                let payload = serde_json::json!({
-                    "query": str_field(&gql, "query"),
-                    "variables": variables,
-                });
-                BodyKind::Raw {
-                    format: RawFormat::Json,
-                    text: serde_json::to_string_pretty(&payload).unwrap_or_default(),
+                BodyKind::GraphQl {
+                    query: str_field(&gql, "query"),
+                    variables,
                 }
             }
             other => {
@@ -668,13 +665,12 @@ mod tests {
                 content_type: None
             }
         );
-        let BodyKind::Raw { format, text } = body(5) else {
-            panic!()
+        let BodyKind::GraphQl { query, variables } = body(5) else {
+            panic!("{:?}", body(5))
         };
-        assert_eq!(*format, RawFormat::Json);
-        let v: Value = serde_json::from_str(text).unwrap();
-        assert_eq!(v["query"], "{ me { id } }");
-        assert_eq!(v["variables"]["a"], 1);
+        assert_eq!(query, "{ me { id } }");
+        let v: Value = serde_json::from_str(variables).unwrap();
+        assert_eq!(v["a"], 1);
         assert_eq!(*body(6), BodyKind::None);
     }
 
