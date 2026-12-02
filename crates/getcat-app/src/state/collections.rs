@@ -5,8 +5,9 @@
 //! listener 在 `Workspace::update` 内部更新 Tab，回读 Workspace 会重入 panic。
 
 use getcat_core::folders::Collections;
+use getcat_core::folders::effective::{self, EffectiveSources};
 use getcat_core::folders::migrate::{GroupMigration, migrate_groups};
-use getcat_core::model::Ulid;
+use getcat_core::model::{RequestDraft, Ulid};
 use getcat_core::store::codec::decode;
 use getcat_core::store::{Loaded, Store};
 use gpui_kit::{App, Global};
@@ -65,6 +66,15 @@ pub fn update(cx: &mut App, f: impl FnOnce(&mut Collections)) {
 /// 请求所在文件夹的祖先链（根 → 叶）；未归类或文件夹已不存在时为空。
 pub fn chain(cx: &App, folder: Option<Ulid>) -> Vec<Ulid> {
     collections(cx).chain(folder)
+}
+
+/// 合成发送 / 代码生成用的有效请求：按祖先链继承文件夹的 base URL、鉴权、请求头与前后置操作。
+pub fn effective_draft(
+    cx: &App,
+    folder: Option<Ulid>,
+    draft: RequestDraft,
+) -> (RequestDraft, EffectiveSources) {
+    effective::compose(draft, &collections(cx).config_chain(folder))
 }
 
 /// 把旧版分类迁移成文件夹（启动与重开窗口都调；幂等）。

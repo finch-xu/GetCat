@@ -1,7 +1,8 @@
 //! 请求面板：Params / Auth / Headers / Body / Ops 五段。
 
+use getcat_core::folders::effective;
 use getcat_core::http::{DEFAULT_HEADERS, default_header_enabled};
-use getcat_core::model::{ApiKeyLocation, RawFormat};
+use getcat_core::model::{ApiKeyLocation, AuthConfig, RawFormat};
 use gpui_kit::component::{
     ActiveTheme, Icon, IconName, Selectable, Sizable,
     alert::Alert,
@@ -19,7 +20,7 @@ use gpui_kit::*;
 use crate::assets::ICON_WRAP_TEXT;
 use crate::i18n::tr;
 use crate::state::request_tab::{AuthMode, BodyMode, RequestSection, RequestTab};
-use crate::state::settings;
+use crate::state::{collections, settings};
 use crate::ui::format_bytes;
 use crate::ui::kv_table::{DEFAULT_COLUMN_FRACTIONS, TABLE_SIZE};
 
@@ -73,7 +74,10 @@ impl RequestTab {
                     .child(Tab::new().label(label("Params", params_count)))
                     .child(Tab::new().label(label(
                         &tr!("request.section_auth"),
-                        usize::from(self.auth_mode != AuthMode::None),
+                        usize::from(!matches!(
+                            self.auth_mode,
+                            AuthMode::None | AuthMode::Inherit
+                        )),
                     )))
                     .child(Tab::new().label(label("Headers", headers_count)))
                     .child(
@@ -121,6 +125,27 @@ impl RequestTab {
             )
     }
 
+    /// 「继承」模式的只读说明：生效的鉴权来自哪个文件夹、是哪种；没有可继承的就说明会以无鉴权发送。
+    fn render_inherited_auth(&self, cx: &mut Context<Self>) -> AnyElement {
+        let tree = collections::collections(cx);
+        let chain = tree.config_chain(self.saved_folder);
+        let text = match effective::inherited_auth(&chain) {
+            Some((id, auth)) => tr!(
+                "request.auth_inherited_from",
+                folder = tree.path_label(id),
+                kind = auth_kind_label(auth)
+            ),
+            None => tr!("request.auth_inherit_none"),
+        };
+        div()
+            .id("auth-inherited")
+            .py_2()
+            .text_sm()
+            .text_color(cx.theme().muted_foreground)
+            .child(text)
+            .into_any_element()
+    }
+
     /// 鉴权面板：None / Bearer Token / Basic Auth / API Key（支持 Header 或 Query）。
     /// 所有字段都支持 `{{var}}`，敏感字段默认掩码并可一键切换明文。
     fn render_auth_section(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -161,6 +186,7 @@ impl RequestTab {
                                 this.mark_dirty(cx);
                             }
                         }))
+                        .child(tr!("request.auth_inherit"))
                         .child(tr!("request.auth_none"))
                         .child(tr!("request.auth_bearer"))
                         .child(tr!("request.auth_basic"))
@@ -177,6 +203,7 @@ impl RequestTab {
                 )
             })
             .child(match mode {
+                AuthMode::Inherit => self.render_inherited_auth(cx),
                 AuthMode::None => div()
                     .py_2()
                     .text_sm()
@@ -633,5 +660,16 @@ impl RequestTab {
                     .into_any_element(),
             })
             .into_any_element()
+    }
+}
+
+/// 鉴权类型的显示名（继承提示用）。
+pub(crate) fn auth_kind_label(auth: &AuthConfig) -> SharedString {
+    match auth {
+        AuthConfig::Inherit => tr!("request.auth_inherit"),
+        AuthConfig::None => tr!("request.auth_none"),
+        AuthConfig::Bearer { .. } => tr!("request.auth_bearer"),
+        AuthConfig::Basic { .. } => tr!("request.auth_basic"),
+        AuthConfig::ApiKey { .. } => tr!("request.auth_api_key"),
     }
 }

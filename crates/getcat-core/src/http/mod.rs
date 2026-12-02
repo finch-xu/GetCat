@@ -403,7 +403,8 @@ pub fn prepare(draft: &RequestDraft) -> Result<HttpRequest, RequestError> {
         headers.iter().any(|(k, _)| k.eq_ignore_ascii_case(target))
     };
     match &draft.auth {
-        AuthConfig::None => {}
+        // 继承应在合成有效请求时解析掉；漏到这里就按无鉴权处理
+        AuthConfig::Inherit | AuthConfig::None => {}
         AuthConfig::Bearer { token } => {
             let token = token.trim();
             if !token.is_empty() && !has_header(&headers, "authorization") {

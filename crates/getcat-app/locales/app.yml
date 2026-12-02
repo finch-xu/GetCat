@@ -1066,6 +1066,24 @@ request:
     zh-TW: API Key
     ja: API キー
     fr: Clé API
+  auth_inherit:
+    en: Inherit
+    zh-CN: 继承
+    zh-TW: 繼承
+    ja: 継承
+    fr: Hériter
+  auth_inherited_from:
+    en: "Inherited from folder “%{folder}”: %{kind}"
+    zh-CN: "继承自文件夹「%{folder}」：%{kind}"
+    zh-TW: "繼承自資料夾「%{folder}」：%{kind}"
+    ja: "フォルダ「%{folder}」から継承：%{kind}"
+    fr: "Hérité du dossier « %{folder} » : %{kind}"
+  auth_inherit_none:
+    en: No parent folder provides authentication, so this request is sent without it.
+    zh-CN: 没有上级文件夹提供鉴权，此请求将不带鉴权发送。
+    zh-TW: 沒有上層資料夾提供驗證，此請求將不帶驗證送出。
+    ja: 認証を提供する上位フォルダがないため、認証なしで送信されます。
+    fr: Aucun dossier parent ne fournit d’authentification ; la requête est envoyée sans.
   auth_none_desc:
     en: This request does not use dedicated authentication
     zh-CN: 此请求未配置独立鉴权（仍可在 Headers 中手写认证头）

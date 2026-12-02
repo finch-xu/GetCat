@@ -257,7 +257,7 @@ pub fn resolve_draft(draft: RequestDraft, ctx: &VarContext) -> Resolved {
     resolve_kvs(&mut r, &mut out.params, true);
     resolve_kvs(&mut r, &mut out.headers, true);
     match &mut out.auth {
-        AuthConfig::None => {}
+        AuthConfig::Inherit | AuthConfig::None => {}
         AuthConfig::Bearer { token } => r.resolve_in(token),
         AuthConfig::Basic { username, password } => {
             r.resolve_in(username);

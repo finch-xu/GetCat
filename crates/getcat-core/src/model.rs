@@ -522,7 +522,10 @@ impl ApiKeyLocation {
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum AuthConfig {
+    /// 沿文件夹祖先链继承最近一个非继承的鉴权；都没有则等同 `None`。新请求的默认值。
+    /// 序列化时省略（见 `RequestDraft.auth`），旧版本读到缺省字段按 `None` 处理，不会因未知变体隔离文件。
     #[default]
+    Inherit,
     None,
     Bearer {
         #[serde(default)]
@@ -545,6 +548,10 @@ pub enum AuthConfig {
 }
 
 impl AuthConfig {
+    pub fn is_inherit(&self) -> bool {
+        matches!(self, AuthConfig::Inherit)
+    }
+
     pub fn is_none(&self) -> bool {
         matches!(self, AuthConfig::None)
     }
@@ -561,8 +568,8 @@ pub struct RequestDraft {
     pub params: Vec<KeyValue>,
     #[serde(default)]
     pub headers: Vec<KeyValue>,
-    /// 鉴权配置；缺省或为 None 时不写进 JSON，保持老版本文件兼容。
-    #[serde(default, skip_serializing_if = "AuthConfig::is_none")]
+    /// 鉴权配置；缺省即「继承」且不写进 JSON。显式「无鉴权」写成 `{"kind":"none"}`（旧版本可读）。
+    #[serde(default, skip_serializing_if = "AuthConfig::is_inherit")]
     pub auth: AuthConfig,
     #[serde(default)]
     pub body: BodyKind,
@@ -1049,10 +1056,10 @@ mod tests {
         let back: RequestDraft = serde_json::from_str(&json).unwrap();
         assert_eq!(back, d);
 
-        // 旧版草稿没有 auth 字段时默认是 AuthConfig::None，且 None 不序列化进 JSON
+        // 旧版草稿没有 auth 字段时按「继承」读（无文件夹时等同无鉴权），且继承不序列化进 JSON
         let legacy: RequestDraft =
             serde_json::from_str(r#"{"method":"GET","url":"https://x"}"#).unwrap();
-        assert_eq!(legacy.auth, AuthConfig::None);
+        assert_eq!(legacy.auth, AuthConfig::Inherit);
         assert!(!serde_json::to_string(&legacy).unwrap().contains("\"auth\""));
     }
 

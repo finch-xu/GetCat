@@ -8,8 +8,9 @@ use std::collections::HashSet;
 
 use serde::{Deserialize, Serialize};
 
-use crate::model::Ulid;
+use crate::model::{AuthConfig, KeyValue, PostOp, PreOp, Ulid};
 
+pub mod effective;
 pub mod migrate;
 
 /// 文件夹名的字节上限（与变量名一致）。
@@ -26,6 +27,31 @@ pub struct Folder {
     /// 同级排序键，小的在前；相同时按名字（大小写不敏感）。
     #[serde(default)]
     pub order: i64,
+    /// 子请求继承的配置（base URL、鉴权、请求头、前后置操作），见 [`effective`]。
+    #[serde(default, skip_serializing_if = "FolderConfig::is_empty")]
+    pub config: FolderConfig,
+}
+
+/// 文件夹级配置：全部可选，空着就是「不提供」。
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct FolderConfig {
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub base_url: String,
+    /// `Inherit` 表示继续向上层找。
+    #[serde(default, skip_serializing_if = "AuthConfig::is_inherit")]
+    pub auth: AuthConfig,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub headers: Vec<KeyValue>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub pre_ops: Vec<PreOp>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub post_ops: Vec<PostOp>,
+}
+
+impl FolderConfig {
+    pub fn is_empty(&self) -> bool {
+        *self == FolderConfig::default()
+    }
 }
 
 impl Folder {
@@ -35,6 +61,7 @@ impl Folder {
             name: name.into(),
             parent,
             order: 0,
+            config: FolderConfig::default(),
         }
     }
 }
@@ -138,6 +165,14 @@ impl Collections {
     /// 把 `id` 挂到 `new_parent` 下是否会成环（含挂到自己下面）。
     pub fn would_cycle(&self, id: Ulid, new_parent: Option<Ulid>) -> bool {
         new_parent.is_some_and(|p| self.chain(Some(p)).contains(&id))
+    }
+
+    /// 祖先链上每层的配置（根 → 叶），供 [`effective::compose`] 用。
+    pub fn config_chain(&self, folder: Option<Ulid>) -> Vec<(Ulid, &FolderConfig)> {
+        self.chain(folder)
+            .into_iter()
+            .filter_map(|id| self.get(id).map(|f| (id, &f.config)))
+            .collect()
     }
 
     /// 能否把 `id` 移到 `new_parent` 下：两端都存在、不成环、目标层没有同名（原地不动也算可以）。
@@ -392,6 +427,51 @@ mod tests {
         assert_eq!(normalize_folder_name("   "), None);
         assert_eq!(normalize_folder_name(&"x".repeat(129)), None);
         assert!(normalize_folder_name(&"x".repeat(128)).is_some());
+    }
+
+    #[test]
+    fn auth_missing_reads_as_inherit_and_is_not_written() {
+        let r: RequestDraft = serde_json::from_str(r#"{"method":"GET","url":"u"}"#).unwrap();
+        assert_eq!(r.auth, crate::model::AuthConfig::Inherit);
+        let json = serde_json::to_string(&r).unwrap();
+        assert!(!json.contains("auth"), "{json}");
+    }
+
+    #[test]
+    fn explicit_none_auth_is_written() {
+        let r = RequestDraft {
+            auth: crate::model::AuthConfig::None,
+            ..RequestDraft::default()
+        };
+        let json = serde_json::to_string(&r).unwrap();
+        assert!(json.contains(r#""auth":{"kind":"none"}"#), "{json}");
+        let back: RequestDraft = serde_json::from_str(&json).unwrap();
+        assert_eq!(back.auth, crate::model::AuthConfig::None);
+    }
+
+    #[test]
+    fn folder_config_default_is_omitted() {
+        let f = Folder::new("A", None);
+        let json = serde_json::to_string(&f).unwrap();
+        assert!(!json.contains("config"), "{json}");
+        let back: Folder = serde_json::from_str(&json).unwrap();
+        assert!(back.config.is_empty());
+    }
+
+    #[test]
+    fn folder_config_roundtrip() {
+        use crate::model::{AuthConfig, KeyValue};
+        let mut f = Folder::new("A", None);
+        f.config = FolderConfig {
+            base_url: "https://api.test".into(),
+            auth: AuthConfig::Bearer { token: "t".into() },
+            headers: vec![KeyValue::new("X-A", "1")],
+            ..FolderConfig::default()
+        };
+        assert!(!f.config.is_empty());
+        let json = serde_json::to_string(&f).unwrap();
+        let back: Folder = serde_json::from_str(&json).unwrap();
+        assert_eq!(back, f);
     }
 
     #[test]

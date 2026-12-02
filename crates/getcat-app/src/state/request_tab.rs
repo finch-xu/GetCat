@@ -73,7 +73,9 @@ impl RequestSection {
 /// 鉴权模式；`ALL` 的顺序即分段控件顺序。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum AuthMode {
+    /// 沿文件夹祖先链继承（新请求默认）。
     #[default]
+    Inherit,
     None,
     Bearer,
     Basic,
@@ -81,7 +83,8 @@ pub enum AuthMode {
 }
 
 impl AuthMode {
-    pub const ALL: [AuthMode; 4] = [
+    pub const ALL: [AuthMode; 5] = [
+        AuthMode::Inherit,
         AuthMode::None,
         AuthMode::Bearer,
         AuthMode::Basic,
@@ -93,7 +96,7 @@ impl AuthMode {
     }
 
     pub fn from_index(ix: usize) -> Self {
-        Self::ALL.get(ix).copied().unwrap_or(AuthMode::None)
+        Self::ALL.get(ix).copied().unwrap_or_default()
     }
 }
 
@@ -540,7 +543,7 @@ impl RequestTab {
             sent_post_ops: Vec::new(),
             sent_draft: None,
             sent_at: None,
-            auth_mode: AuthMode::None,
+            auth_mode: AuthMode::Inherit,
             auth_bearer,
             auth_username,
             auth_password,
@@ -632,7 +635,7 @@ impl RequestTab {
     /// 返回该头名，供 Auth 面板展示非阻塞提示。
     pub fn auth_overridden_header(&self, cx: &App) -> Option<String> {
         let target = match self.auth_mode {
-            AuthMode::None => return None,
+            AuthMode::Inherit | AuthMode::None => return None,
             AuthMode::Bearer | AuthMode::Basic => "Authorization".to_string(),
             AuthMode::ApiKey => {
                 if self.auth_apikey_location != ApiKeyLocation::Header {
@@ -796,6 +799,7 @@ impl RequestTab {
             },
         };
         let auth = match self.auth_mode {
+            AuthMode::Inherit => AuthConfig::Inherit,
             AuthMode::None => AuthConfig::None,
             AuthMode::Bearer => AuthConfig::Bearer {
                 token: self.auth_bearer.read(cx).value().to_string(),
@@ -982,6 +986,7 @@ impl RequestTab {
         self.headers
             .update(cx, |t, cx| t.set_values(&draft.headers, window, cx));
         match &draft.auth {
+            AuthConfig::Inherit => self.auth_mode = AuthMode::Inherit,
             AuthConfig::None => self.auth_mode = AuthMode::None,
             AuthConfig::Bearer { token } => {
                 self.auth_mode = AuthMode::Bearer;
@@ -1074,7 +1079,9 @@ impl RequestTab {
         let raw_draft = self.draft(cx);
         // 前置操作在变量表副本上执行，再按副本替换
         let chain = collections::chain(cx, self.saved_folder);
-        let prepared = variables::prepare_send(cx, &chain, raw_draft.clone());
+        // 先按文件夹配置合成有效请求（继承鉴权 / 请求头 / base URL / 前后置操作），再走变量
+        let (effective, _) = collections::effective_draft(cx, self.saved_folder, raw_draft.clone());
+        let prepared = variables::prepare_send(cx, &chain, effective);
         self.unresolved_vars = prepared.resolved.unresolved;
         let mut draft = prepared.resolved.draft;
         let req = match http::prepare(&draft) {

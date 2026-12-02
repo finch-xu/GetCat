@@ -17,13 +17,13 @@ use std::{
 use getcat_core::body::spill::SpillFile;
 use getcat_core::body::tier::{EDITOR_MAX_LINES, ViewTier};
 use getcat_core::codegen::{CodeTarget, PLACEHOLDER_URL};
-use getcat_core::folders::Folder;
+use getcat_core::folders::{Folder, FolderConfig};
 use getcat_core::http::{BodyStore, RequestError};
 use getcat_core::model::{
-    AppSettings, AssertOp, BodyKind, Environment, FormField, FormValue, HttpVersionPref, KeyValue,
-    Method, PostOp, PostOpKind, PreOp, PreOpKind, RawFormat, RequestDraft, ResponseMeta,
-    ResponseSource, SavedRequest, SplitDirection, TabDraft, TabId, ThemePref, Ulid, VarScope,
-    Variable, WorkspaceState,
+    AppSettings, AssertOp, AuthConfig, BodyKind, Environment, FormField, FormValue,
+    HttpVersionPref, KeyValue, Method, PostOp, PostOpKind, PreOp, PreOpKind, RawFormat,
+    RequestDraft, ResponseMeta, ResponseSource, SavedRequest, SplitDirection, TabDraft, TabId,
+    ThemePref, Ulid, VarScope, Variable, WorkspaceState,
 };
 use getcat_core::ops::{OpFailure, OpOutcome, OpSkip};
 use getcat_core::store::{Store, codec::decode};
@@ -6516,6 +6516,88 @@ fn variables_persist_only_when_the_file_is_not_left_unreadable() {
         &path,
         &[err(&dir.path().join("settings.json"))]
     ));
+}
+
+/// 文件夹配置继承：请求只写相对路径、鉴权选「继承」，发出去的是拼好 base URL、带上文件夹鉴权与请求头的请求。
+#[gpui_kit::test]
+fn send_uses_folder_auth_base_url_and_headers(cx: &mut TestAppContext) {
+    let (cx, _store, _dir) = init_with_store(cx);
+    let (base, rx) = echo_server("{}");
+    let ws = cx.update(|window, cx| cx.new(|cx| Workspace::new(window, cx)));
+    let folder = cx
+        .update(|_, cx| ws.update(cx, |ws, cx| ws.create_folder(None, "api", cx)))
+        .unwrap();
+    cx.update(|_, cx| {
+        ws.update(cx, |ws, cx| {
+            ws.set_folder_config(
+                folder,
+                FolderConfig {
+                    base_url: base.clone(),
+                    auth: AuthConfig::Bearer {
+                        token: "folder-token".into(),
+                    },
+                    headers: vec![KeyValue::new("X-Team", "core")],
+                    ..FolderConfig::default()
+                },
+                cx,
+            )
+        })
+    });
+    let tab = cx.read(|app| ws.read(app).active_tab());
+    change_url(&tab, "/v1/ping", cx);
+    cx.update(|_, cx| {
+        ws.update(cx, |ws, cx| {
+            ws.finish_save(tab.clone(), "ping".into(), Some(folder), cx)
+        })
+    })
+    .unwrap();
+    cx.update(|window, cx| tab.update(cx, |t, cx| t.send(window, cx)));
+    let raw = rx.recv_timeout(Duration::from_secs(5)).unwrap();
+    assert!(raw.starts_with("GET /v1/ping "), "{raw}");
+    assert!(raw.contains("authorization: Bearer folder-token"), "{raw}");
+    assert!(raw.contains("x-team: core"), "{raw}");
+    // 草稿本身不被改写
+    cx.read(|app| {
+        let draft = tab.read(app).draft(app);
+        assert_eq!(draft.url, "/v1/ping");
+        assert_eq!(draft.auth, AuthConfig::Inherit);
+        assert!(draft.headers.iter().all(|h| h.key != "X-Team"));
+    });
+}
+
+/// 代码生成与实际发送用同一份合成结果。
+#[gpui_kit::test]
+fn code_sheet_uses_the_effective_request(cx: &mut TestAppContext) {
+    let cx = init(cx);
+    let ws = cx.update(|window, cx| cx.new(|cx| Workspace::new(window, cx)));
+    let folder = cx
+        .update(|_, cx| ws.update(cx, |ws, cx| ws.create_folder(None, "api", cx)))
+        .unwrap();
+    cx.update(|_, cx| {
+        ws.update(cx, |ws, cx| {
+            ws.set_folder_config(
+                folder,
+                FolderConfig {
+                    base_url: "https://api.test".into(),
+                    auth: AuthConfig::Bearer { token: "T".into() },
+                    ..FolderConfig::default()
+                },
+                cx,
+            )
+        })
+    });
+    let tab = cx.read(|app| ws.read(app).active_tab());
+    change_url(&tab, "/users", cx);
+    cx.update(|_, cx| {
+        ws.update(cx, |ws, cx| {
+            ws.finish_save(tab.clone(), "users".into(), Some(folder), cx)
+        })
+    })
+    .unwrap();
+    cx.update(|window, cx| ws.update(cx, |ws, cx| ws.refresh_code_sheet(window, cx)));
+    let code = cx.read(|app| ws.read(app).code_sheet.read(app).text().clone());
+    assert!(code.contains("'https://api.test/users'"), "{code}");
+    assert!(code.contains("Authorization: Bearer T"), "{code}");
 }
 
 /// 保存到文件夹的请求：后置提取到「文件夹」作用域，写进直接所在文件夹的变量表并落盘。

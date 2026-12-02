@@ -7,7 +7,7 @@ use std::cell::Cell;
 use std::collections::HashSet;
 use std::rc::Rc;
 
-use getcat_core::folders::{Collections, Folder, normalize_folder_name};
+use getcat_core::folders::{Collections, Folder, FolderConfig, normalize_folder_name};
 use getcat_core::model::{
     HistoryEntry, MAX_HISTORY_ENTRIES, MAX_TAB_ROWS, Method, SavedRequest, SplitDirection,
     TabDraft, TabId, ThemePref, Ulid, WorkspaceState, now_ms,
@@ -1199,6 +1199,16 @@ impl Workspace {
     }
 
     /// 在 `parent`（None = 根）下新建文件夹，返回新 id；新文件夹排在同级最后，父级自动展开。
+    /// 替换文件夹的继承配置（文件夹设置面板写回）；文件夹不存在时什么都不做。
+    pub fn set_folder_config(&mut self, id: Ulid, config: FolderConfig, cx: &mut Context<Self>) {
+        collections::update(cx, |c| {
+            if let Some(f) = c.get_mut(id) {
+                f.config = config;
+            }
+        });
+        cx.notify();
+    }
+
     /// 保存对话框的「新建文件夹…」：在根上新建；同名（忽略大小写）根文件夹已存在就直接用它。
     pub fn root_folder_for_save(
         &mut self,
@@ -2343,6 +2353,7 @@ impl Workspace {
         };
         // 生成的代码要等于真正发出去的请求：变量展开，但前置操作不在这里跑（它有副作用）
         let chain = collections::chain(cx, folder);
+        let (draft, _) = collections::effective_draft(cx, folder, draft);
         let draft = variables::resolve(cx, &chain, draft).draft;
         let disabled = settings::settings(cx).request.disabled_default_headers;
         self.code_sheet.update(cx, |sheet, cx| {
