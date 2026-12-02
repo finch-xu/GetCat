@@ -4,4 +4,5 @@
 //! 重定向、超时这些是 GetCat 的运行时设置，`codegen` 刻意不生成它们，
 //! 这里也刻意不读它们——读进来只会和用户在设置里的选择打架。
 
+pub mod bundle;
 pub mod curl;

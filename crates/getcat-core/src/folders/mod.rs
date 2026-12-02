@@ -8,7 +8,7 @@ use std::collections::HashSet;
 
 use serde::{Deserialize, Serialize};
 
-use crate::model::{AuthConfig, KeyValue, PostOp, PreOp, Ulid};
+use crate::model::{AuthConfig, KeyValue, PostOp, PreOp, Source, Ulid};
 
 pub mod effective;
 pub mod migrate;
@@ -30,6 +30,9 @@ pub struct Folder {
     /// 子请求继承的配置（base URL、鉴权、请求头、前后置操作），见 [`effective`]。
     #[serde(default, skip_serializing_if = "FolderConfig::is_empty")]
     pub config: FolderConfig,
+    /// 从 OpenAPI 规范导入的根文件夹记着规范来源，供「从规范重新同步」。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<Source>,
 }
 
 /// 文件夹级配置：全部可选，空着就是「不提供」。
@@ -62,6 +65,7 @@ impl Folder {
             parent,
             order: 0,
             config: FolderConfig::default(),
+            source: None,
         }
     }
 }
@@ -269,6 +273,22 @@ mod tests {
     use super::*;
     use crate::model::{RequestDraft, SavedRequest};
     use crate::store::codec;
+
+    #[test]
+    fn folder_source_round_trips_and_is_omitted_when_none() {
+        let plain = Folder::new("A", None);
+        let json = serde_json::to_string(&plain).unwrap();
+        assert!(!json.contains("source"), "{json}");
+        let mut imported = Folder::new("Petstore", None);
+        imported.source = Some(Source {
+            kind: crate::model::SourceKind::OpenApi,
+            spec: "/specs/petstore.yaml".into(),
+            operation_id: None,
+        });
+        let json = serde_json::to_string(&imported).unwrap();
+        let back: Folder = serde_json::from_str(&json).unwrap();
+        assert_eq!(back, imported);
+    }
 
     /// A ⊃ B ⊃ C
     fn abc() -> (Collections, Ulid, Ulid, Ulid) {
