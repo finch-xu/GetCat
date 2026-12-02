@@ -62,6 +62,9 @@ md-5 = "0.11"
 p12-keystore = "0.4.1"
 # 测试：mTLS 用 rcgen 生成 CA 与证书，本地 rustls 服务器要求客户端证书
 rcgen = { version = "0.14.10", default-features = false, features = ["aws_lc_rs", "pem"] }
+# WebSocket：与 reqwest 同一套 rustls（aws-lc-rs），根证书用平台校验器（与 reqwest 一致）
+tokio-tungstenite = { version = "0.30.0", default-features = false, features = ["connect", "__rustls-tls"] }
+rustls-platform-verifier = "0.7.1"
 rustls = { version = "0.23.46", default-features = false, features = ["aws_lc_rs", "std"] }
 tokio-rustls = { version = "0.26.6", default-features = false }
 

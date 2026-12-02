@@ -10,13 +10,13 @@ Linux、Windows 三个平台的依赖并集，已排除仅测试期使用的 dev
 > 依赖变化后请重新生成本文件：`python3 scripts/gen-third-party.py`
 
 
-共 **962** 个第三方依赖，分属 **33** 种许可证声明。
+共 **964** 个第三方依赖，分属 **33** 种许可证声明。
 
 ## 依赖清单
 
 ### Apache-2.0 OR MIT
 
-_573 个依赖_
+_574 个依赖_
 
 | 依赖 | 版本 | 来源 | 备注 |
 | --- | --- | --- | --- |
@@ -470,6 +470,7 @@ _573 个依赖_
 | `toml_writer` | 1.2.0+spec-1.1.0 | [github.com/toml-rs/toml](https://github.com/toml-rs/toml) |  |
 | `triomphe` | 0.1.17 | [github.com/Manishearth/triomphe](https://github.com/Manishearth/triomphe) |  |
 | `ttf-parser` | 0.25.1 | [github.com/harfbuzz/ttf-parser](https://github.com/harfbuzz/ttf-parser) |  |
+| `tungstenite` | 0.30.0 | [github.com/snapview/tungstenite-rs](https://github.com/snapview/tungstenite-rs) |  |
 | `typenum` | 1.20.1 | [github.com/paholg/typenum](https://github.com/paholg/typenum) |  |
 | `unarray` | 0.1.4 | [github.com/cameron1024/unarray](https://github.com/cameron1024/unarray) |  |
 | `unicase` | 2.10.0 | [github.com/seanmonstar/unicase](https://github.com/seanmonstar/unicase) |  |
@@ -596,7 +597,7 @@ _573 个依赖_
 
 ### MIT
 
-_207 个依赖_
+_208 个依赖_
 
 | 依赖 | 版本 | 来源 | 备注 |
 | --- | --- | --- | --- |
@@ -743,6 +744,7 @@ _207 个依赖_
 | `tokio` | 1.54.1 | [github.com/tokio-rs/tokio](https://github.com/tokio-rs/tokio) |  |
 | `tokio-macros` | 2.7.2 | [github.com/tokio-rs/tokio](https://github.com/tokio-rs/tokio) |  |
 | `tokio-socks` | 0.5.3 | [github.com/sticnarf/tokio-socks](https://github.com/sticnarf/tokio-socks) |  |
+| `tokio-tungstenite` | 0.30.0 | [github.com/snapview/tokio-tungstenite](https://github.com/snapview/tokio-tungstenite) |  |
 | `tokio-util` | 0.7.20 | [github.com/tokio-rs/tokio](https://github.com/tokio-rs/tokio) |  |
 | `tower` | 0.5.3 | [github.com/tower-rs/tower](https://github.com/tower-rs/tower) |  |
 | `tower-http` | 0.6.11 | [github.com/tower-rs/tower-http](https://github.com/tower-rs/tower-http) |  |
