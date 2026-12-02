@@ -185,9 +185,32 @@ impl DataLocation {
         for relative in paths {
             let path = self.system_root.join(&relative);
             ensure_regular(&path, false)?;
-            files.push((relative, fs::File::open(path)?));
+            files.push((relative, open_shared(&path)?));
         }
         Ok(MigrationSnapshot { source_root, files })
+    }
+}
+
+/// 以允许他人替换 / 删除的方式只读打开快照源文件。
+///
+/// Windows 默认共享模式不含 `FILE_SHARE_DELETE`：快照持有句柄期间，写入线程对同一文件的
+/// 原子替换（`MoveFileEx`）与删除都会报 `PermissionDenied`，即迁移途中用户保存失败。
+/// Unix 上打开的文件本来就可被 rename / unlink 替换，句柄继续指向旧内容。
+fn open_shared(path: &Path) -> io::Result<fs::File> {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        const FILE_SHARE_READ: u32 = 0x1;
+        const FILE_SHARE_WRITE: u32 = 0x2;
+        const FILE_SHARE_DELETE: u32 = 0x4;
+        fs::OpenOptions::new()
+            .read(true)
+            .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE)
+            .open(path)
+    }
+    #[cfg(not(windows))]
+    {
+        fs::File::open(path)
     }
 }
 

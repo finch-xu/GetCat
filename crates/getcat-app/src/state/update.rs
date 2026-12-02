@@ -214,6 +214,8 @@ pub enum InstallKind {
     /// `cargo run` / debug 构建 / macOS 上不在 `.app` 内：替换会指向错误的路径。
     DevBuild,
     /// macOS App Translocation：直接从 dmg 或 ~/Downloads 运行，系统把它挂在只读的随机路径下。
+    // 只有 macOS 的探测分支会构造它
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     Translocated,
 }
 
