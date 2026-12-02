@@ -649,6 +649,12 @@ sidebar:
       zh-TW: 移動資料夾…
       ja: フォルダを移動…
       fr: Déplacer le dossier…
+    menu_folder_settings:
+      en: Folder Settings…
+      zh-CN: 文件夹设置…
+      zh-TW: 資料夾設定…
+      ja: フォルダ設定…
+      fr: Paramètres du dossier…
     menu_folder_vars:
       en: Folder Variables…
       zh-CN: 文件夹变量…
@@ -836,6 +842,12 @@ env_switcher:
     fr: Gérer les variables…
 
 url_bar:
+  base_url_hint:
+    en: "Base URL: %{base}"
+    zh-CN: "Base URL：%{base}"
+    zh-TW: "Base URL：%{base}"
+    ja: "ベース URL：%{base}"
+    fr: "URL de base : %{base}"
   placeholder:
     en: "Enter a request URL, e.g. https://api.example.com/users/{id}"
     zh-CN: "输入请求 URL，例如 https://api.example.com/users/{id}"
@@ -1084,6 +1096,18 @@ request:
     zh-TW: 沒有上層資料夾提供驗證，此請求將不帶驗證送出。
     ja: 認証を提供する上位フォルダがないため、認証なしで送信されます。
     fr: Aucun dossier parent ne fournit d’authentification ; la requête est envoyée sans.
+  inherited_headers:
+    en: Inherited headers
+    zh-CN: 继承的请求头
+    zh-TW: 繼承的請求標頭
+    ja: 継承されたヘッダー
+    fr: En-têtes hérités
+  inherited_from_folder:
+    en: "from “%{folder}”"
+    zh-CN: "来自「%{folder}」"
+    zh-TW: "來自「%{folder}」"
+    ja: "「%{folder}」から"
+    fr: "de « %{folder} »"
   auth_none_desc:
     en: This request does not use dedicated authentication
     zh-CN: 此请求未配置独立鉴权（仍可在 Headers 中手写认证头）
@@ -2759,3 +2783,48 @@ settings:
     zh-TW: 請先把 GetCat 拖到「應用程式」資料夾，再進行更新
     ja: 更新の前に GetCat を「アプリケーション」フォルダへ移動してください
     fr: Déplacez GetCat dans le dossier Applications avant de mettre à jour
+
+# 「文件夹设置」抽屉：子请求继承的 base URL、鉴权、请求头、前后置操作
+folder_settings:
+  title:
+    en: Folder Settings
+    zh-CN: 文件夹设置
+    zh-TW: 資料夾設定
+    ja: フォルダ設定
+    fr: Paramètres du dossier
+  description:
+    en: Requests in this folder and its subfolders inherit these settings. A request's own headers and authentication take precedence.
+    zh-CN: 此文件夹及其子文件夹中的请求会继承这些设置；请求自己的请求头与鉴权优先。
+    zh-TW: 此資料夾及其子資料夾中的請求會繼承這些設定；請求自身的標頭與驗證優先。
+    ja: このフォルダとサブフォルダ内のリクエストはこれらの設定を継承します。リクエスト自身のヘッダーと認証が優先されます。
+    fr: Les requêtes de ce dossier et de ses sous-dossiers héritent de ces paramètres. Les en-têtes et l’authentification propres à une requête sont prioritaires.
+  base_url:
+    en: Base URL
+    zh-CN: Base URL
+    zh-TW: Base URL
+    ja: ベース URL
+    fr: URL de base
+  base_url_placeholder:
+    en: "https://api.example.com or {{host}}"
+    zh-CN: "https://api.example.com 或 {{host}}"
+    zh-TW: "https://api.example.com 或 {{host}}"
+    ja: "https://api.example.com または {{host}}"
+    fr: "https://api.example.com ou {{host}}"
+  base_url_hint:
+    en: Prepended to request URLs that are empty or start with “/”. The nearest folder's base URL wins.
+    zh-CN: 请求 URL 为空或以「/」开头时拼接在前面；以最近一层文件夹的为准。
+    zh-TW: 請求 URL 為空或以「/」開頭時拼接在前面；以最近一層資料夾的為準。
+    ja: 空、または「/」で始まるリクエスト URL の前に付加されます。最も近いフォルダの設定が優先されます。
+    fr: Ajoutée devant les URL vides ou commençant par « / ». L’URL de base du dossier le plus proche l’emporte.
+  headers:
+    en: Headers
+    zh-CN: 请求头
+    zh-TW: 請求標頭
+    ja: ヘッダー
+    fr: En-têtes
+  missing:
+    en: This folder no longer exists.
+    zh-CN: 该文件夹已不存在。
+    zh-TW: 該資料夾已不存在。
+    ja: このフォルダはもう存在しません。
+    fr: Ce dossier n’existe plus.

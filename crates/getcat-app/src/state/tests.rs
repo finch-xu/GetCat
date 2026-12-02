@@ -6565,6 +6565,125 @@ fn send_uses_folder_auth_base_url_and_headers(cx: &mut TestAppContext) {
     });
 }
 
+/// 新请求默认「继承」鉴权；显式「无鉴权」能存能读回；继承预览列出生效的文件夹请求头与 base URL 来源。
+#[gpui_kit::test]
+fn auth_inherit_roundtrips_and_preview_lists_inherited(cx: &mut TestAppContext) {
+    let cx = init(cx);
+    let ws = cx.update(|window, cx| cx.new(|cx| Workspace::new(window, cx)));
+    let folder = cx
+        .update(|_, cx| ws.update(cx, |ws, cx| ws.create_folder(None, "api", cx)))
+        .unwrap();
+    cx.update(|_, cx| {
+        ws.update(cx, |ws, cx| {
+            ws.set_folder_config(
+                folder,
+                FolderConfig {
+                    base_url: "https://api.test".into(),
+                    headers: vec![KeyValue::new("X-Team", "core"), KeyValue::new("X-Own", "f")],
+                    ..FolderConfig::default()
+                },
+                cx,
+            )
+        })
+    });
+    let tab = cx.read(|app| ws.read(app).active_tab());
+    cx.read(|app| assert_eq!(tab.read(app).draft(app).auth, AuthConfig::Inherit));
+    change_url(&tab, "/x", cx);
+    cx.update(|window, cx| {
+        tab.update(cx, |t, cx| {
+            t.headers.update(cx, |h, cx| {
+                h.set_values(&[KeyValue::new("x-own", "mine")], window, cx)
+            })
+        })
+    });
+    cx.update(|_, cx| {
+        ws.update(cx, |ws, cx| {
+            ws.finish_save(tab.clone(), "x".into(), Some(folder), cx)
+        })
+    })
+    .unwrap();
+    cx.read(|app| {
+        let preview = tab.read(app).inheritance_preview(app);
+        assert_eq!(preview.base_url_from, Some(folder));
+        let keys: Vec<_> = preview
+            .inherited_headers
+            .iter()
+            .map(|(_, h)| h.key.clone())
+            .collect();
+        assert_eq!(keys, ["X-Team"], "被请求自身同名头覆盖的不再列出");
+    });
+    let mut draft = cx.read(|app| tab.read(app).draft(app));
+    draft.auth = AuthConfig::None;
+    cx.update(|window, cx| tab.update(cx, |t, cx| t.load_draft(&draft, window, cx)));
+    cx.read(|app| {
+        let t = tab.read(app);
+        assert_eq!(
+            t.auth.read(app).mode,
+            crate::state::request_tab::AuthMode::None
+        );
+        assert_eq!(t.draft(app).auth, AuthConfig::None);
+    });
+}
+
+/// 文件夹设置抽屉：在真实 Root 窗口里打开并画帧（抽屉与鉴权编辑器回读宿主不能二次借用），
+/// 编辑即写回文件夹配置并落盘；文件夹被删后照常画帧、不再写回。
+#[gpui_kit::test]
+fn folder_settings_sheet_edits_persist(cx: &mut TestAppContext) {
+    let (ws, cx, store, _dir) = workspace_in_root_window(cx);
+    let folder = cx
+        .update(|_, cx| ws.update(cx, |ws, cx| ws.create_folder(None, "api", cx)))
+        .unwrap();
+    cx.update(|window, cx| ws.update(cx, |ws, cx| ws.open_folder_settings(folder, window, cx)));
+    draw_window(cx);
+    assert!(cx.update(|window, cx| window.has_active_sheet(cx)));
+    let sheet = cx.read(|app| ws.read(app).folder_settings_sheet.clone());
+    let (base_url, auth) = cx.read(|app| {
+        let s = sheet.read(app);
+        (s.base_url.clone(), s.auth.clone())
+    });
+    cx.update(|window, cx| {
+        base_url.update(cx, |s, cx| {
+            s.set_value("https://api.test", window, cx);
+            cx.emit(InputEvent::Change);
+        });
+        auth.update(cx, |a, cx| {
+            a.bearer.update(cx, |s, cx| s.set_value("T", window, cx));
+            a.set_mode(crate::state::request_tab::AuthMode::Bearer, cx);
+        });
+    });
+    cx.run_until_parked();
+    draw_window(cx);
+    let expected = cx.read(|app| {
+        let config = collections::collections(app)
+            .get(folder)
+            .unwrap()
+            .config
+            .clone();
+        assert_eq!(config.base_url, "https://api.test");
+        assert_eq!(config.auth, AuthConfig::Bearer { token: "T".into() });
+        config
+    });
+    assert!(store.flush());
+    let on_disk = store.load_all().collections.unwrap();
+    assert_eq!(on_disk.get(folder).unwrap().config, expected);
+
+    cx.update(|_, cx| {
+        ws.update(cx, |ws, cx| {
+            ws.delete_folder(folder, DeleteFolderMode::KeepContents, cx)
+        })
+    });
+    cx.run_until_parked();
+    draw_window(cx);
+    cx.update(|window, cx| {
+        base_url.update(cx, |s, cx| {
+            s.set_value("https://changed", window, cx);
+            cx.emit(InputEvent::Change);
+        })
+    });
+    cx.run_until_parked();
+    cx.read(|app| assert!(collections::collections(app).folders.is_empty()));
+}
+
 /// 代码生成与实际发送用同一份合成结果。
 #[gpui_kit::test]
 fn code_sheet_uses_the_effective_request(cx: &mut TestAppContext) {
@@ -6744,6 +6863,7 @@ fn auth_section_round_trips_masks_and_renders_all_modes(cx: &mut TestAppContext)
     let tab = new_tab(cx);
 
     let cases = [
+        AuthConfig::Inherit,
         AuthConfig::None,
         AuthConfig::Bearer {
             token: "{{api_token}}".into(),
@@ -6775,9 +6895,17 @@ fn auth_section_round_trips_masks_and_renders_all_modes(cx: &mut TestAppContext)
                 t.load_draft(&expected, window, cx);
                 t.request_section = RequestSection::Auth;
                 assert_eq!(t.draft(cx).auth, auth);
-                // 未手动设置同名 Header 时不报覆盖
-                assert!(t.auth_overridden_header(cx).is_none());
             });
+        });
+        // 未手动设置同名 Header 时不报覆盖（检查要回读 Tab，必须在 Tab 的 update 之外）
+        cx.read(|app| {
+            assert!(
+                tab.read(app)
+                    .auth
+                    .read(app)
+                    .overridden_header(app)
+                    .is_none()
+            )
         });
         cx.draw(
             gpui_kit::point(gpui_kit::px(0.), gpui_kit::px(0.)),
@@ -6787,23 +6915,27 @@ fn auth_section_round_trips_masks_and_renders_all_modes(cx: &mut TestAppContext)
     }
 
     // 敏感字段默认掩码，切换后变为明文；在 Headers 中加同名头后能识别覆盖
+    let auth = cx.read(|app| tab.read(app).auth.clone());
     cx.update(|window, cx| {
+        auth.update(cx, |a, cx| {
+            a.set_mode(AuthMode::Bearer, cx);
+            assert!(!a.reveal_secret);
+            assert!(a.bearer.read(cx).presentation().is_masked());
+            a.toggle_secret(window, cx);
+            assert!(a.reveal_secret);
+            assert!(!a.bearer.read(cx).presentation().is_masked());
+        });
         tab.update(cx, |t, cx| {
-            t.auth_mode = AuthMode::Bearer;
-            assert!(!t.auth_reveal_secret);
-            assert!(t.auth_bearer.read(cx).presentation().is_masked());
-            t.toggle_auth_secret(window, cx);
-            assert!(t.auth_reveal_secret);
-            assert!(!t.auth_bearer.read(cx).presentation().is_masked());
-
             t.headers.update(cx, |h, cx| {
                 h.set_values(&[KeyValue::new("Authorization", "Manual")], window, cx);
             });
-            assert_eq!(
-                t.auth_overridden_header(cx).as_deref(),
-                Some("Authorization")
-            );
         });
+    });
+    cx.read(|app| {
+        assert_eq!(
+            auth.read(app).overridden_header(app).as_deref(),
+            Some("Authorization")
+        );
     });
 }
 

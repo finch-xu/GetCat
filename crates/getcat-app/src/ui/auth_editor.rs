@@ -1,0 +1,350 @@
+//! 鉴权编辑器：继承 / 无 / Bearer / Basic / API Key 的模式切换与字段。
+//!
+//! 请求 Tab 与文件夹设置面板共用。两处唯一的差别——「继承」模式下显示什么、手写请求头是否
+//! 会顶掉鉴权头——由持有者在构造时以闭包注入，编辑器本身不认识 Tab 或文件夹。
+
+use getcat_core::model::{ApiKeyLocation, AuthConfig};
+use gpui_kit::component::{
+    ActiveTheme, IconName, Sizable,
+    alert::Alert,
+    button::{Button, ButtonVariants},
+    h_flex,
+    input::{Input, InputEvent, InputState},
+    tab::TabBar,
+    v_flex,
+};
+use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::*;
+
+use crate::i18n::{Locale, tr};
+use crate::state::request_tab::AuthMode;
+
+/// 模式、字段或 API Key 位置被用户改动。
+pub enum AuthEditorEvent {
+    Changed,
+}
+
+type InheritNote = Box<dyn Fn(&App) -> SharedString>;
+type HeaderWritten = Box<dyn Fn(&str, &App) -> bool>;
+
+pub struct AuthEditor {
+    pub mode: AuthMode,
+    pub bearer: Entity<InputState>,
+    pub username: Entity<InputState>,
+    pub password: Entity<InputState>,
+    pub apikey_key: Entity<InputState>,
+    pub apikey_value: Entity<InputState>,
+    pub apikey_location: ApiKeyLocation,
+    /// 敏感字段（Token / Password / API Key Value）是否明文显示。
+    pub reveal_secret: bool,
+    inherit_note: InheritNote,
+    header_written: HeaderWritten,
+    _subscriptions: Vec<Subscription>,
+}
+
+impl EventEmitter<AuthEditorEvent> for AuthEditor {}
+
+impl AuthEditor {
+    pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let masked = |placeholder: SharedString, window: &mut Window, cx: &mut Context<Self>| {
+            cx.new(|cx| {
+                InputState::new(window, cx)
+                    .placeholder(placeholder)
+                    .masked(true)
+            })
+        };
+        let plain = |placeholder: SharedString, window: &mut Window, cx: &mut Context<Self>| {
+            cx.new(|cx| InputState::new(window, cx).placeholder(placeholder))
+        };
+        let bearer = masked(tr!("request.auth_token_placeholder"), window, cx);
+        let username = plain(tr!("request.auth_username_placeholder"), window, cx);
+        let password = masked(tr!("request.auth_password_placeholder"), window, cx);
+        let apikey_key = plain(tr!("request.auth_key_placeholder"), window, cx);
+        let apikey_value = masked(tr!("request.auth_value_placeholder"), window, cx);
+
+        let mut subs = Vec::new();
+        for input in [&bearer, &username, &password, &apikey_key, &apikey_value] {
+            subs.push(
+                cx.subscribe_in(input, window, |_, _, ev: &InputEvent, _, cx| {
+                    if matches!(ev, InputEvent::Change) {
+                        cx.emit(AuthEditorEvent::Changed);
+                    }
+                }),
+            );
+        }
+        // 占位符驻留在 InputState 里，切换界面语言时要自己刷新
+        subs.push(cx.observe_global_in::<Locale>(window, |this, window, cx| {
+            for (input, key) in [
+                (&this.bearer, "request.auth_token_placeholder"),
+                (&this.username, "request.auth_username_placeholder"),
+                (&this.password, "request.auth_password_placeholder"),
+                (&this.apikey_key, "request.auth_key_placeholder"),
+                (&this.apikey_value, "request.auth_value_placeholder"),
+            ] {
+                input.update(cx, |s, cx| s.set_placeholder(tr!(key), window, cx));
+            }
+        }));
+
+        Self {
+            mode: AuthMode::Inherit,
+            bearer,
+            username,
+            password,
+            apikey_key,
+            apikey_value,
+            apikey_location: ApiKeyLocation::Header,
+            reveal_secret: false,
+            inherit_note: Box::new(|_| tr!("request.auth_inherit_none")),
+            header_written: Box::new(|_, _| false),
+            _subscriptions: subs,
+        }
+    }
+
+    /// 「继承」模式下的说明文字（来源文件夹、生效的鉴权类型）。
+    pub fn inherit_note(mut self, f: impl Fn(&App) -> SharedString + 'static) -> Self {
+        self.inherit_note = Box::new(f);
+        self
+    }
+
+    /// 持有者的请求头里是否已手写了某个（启用的）头：是的话鉴权不会注入同名头，要给出提示。
+    pub fn header_written(mut self, f: impl Fn(&str, &App) -> bool + 'static) -> Self {
+        self.header_written = Box::new(f);
+        self
+    }
+
+    pub fn config(&self, cx: &App) -> AuthConfig {
+        let value = |input: &Entity<InputState>| input.read(cx).value().to_string();
+        match self.mode {
+            AuthMode::Inherit => AuthConfig::Inherit,
+            AuthMode::None => AuthConfig::None,
+            AuthMode::Bearer => AuthConfig::Bearer {
+                token: value(&self.bearer),
+            },
+            AuthMode::Basic => AuthConfig::Basic {
+                username: value(&self.username),
+                password: value(&self.password),
+            },
+            AuthMode::ApiKey => AuthConfig::ApiKey {
+                key: value(&self.apikey_key),
+                value: value(&self.apikey_value),
+                location: self.apikey_location,
+            },
+        }
+    }
+
+    /// 载入配置；不发 Changed（是程序设置，不是用户编辑）。
+    pub fn set_config(&mut self, auth: &AuthConfig, window: &mut Window, cx: &mut Context<Self>) {
+        let mut set = |input: &Entity<InputState>, v: &str| {
+            input.update(cx, |s, cx| s.set_value(v.to_string(), window, cx));
+        };
+        match auth {
+            AuthConfig::Inherit => self.mode = AuthMode::Inherit,
+            AuthConfig::None => self.mode = AuthMode::None,
+            AuthConfig::Bearer { token } => {
+                self.mode = AuthMode::Bearer;
+                set(&self.bearer, token);
+            }
+            AuthConfig::Basic { username, password } => {
+                self.mode = AuthMode::Basic;
+                set(&self.username, username);
+                set(&self.password, password);
+            }
+            AuthConfig::ApiKey {
+                key,
+                value,
+                location,
+            } => {
+                self.mode = AuthMode::ApiKey;
+                set(&self.apikey_key, key);
+                set(&self.apikey_value, value);
+                self.apikey_location = *location;
+            }
+        }
+        cx.notify();
+    }
+
+    pub fn set_mode(&mut self, mode: AuthMode, cx: &mut Context<Self>) {
+        if self.mode != mode {
+            self.mode = mode;
+            cx.emit(AuthEditorEvent::Changed);
+            cx.notify();
+        }
+    }
+
+    pub fn toggle_secret(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.reveal_secret = !self.reveal_secret;
+        let masked = !self.reveal_secret;
+        for field in [&self.bearer, &self.password, &self.apikey_value] {
+            field.update(cx, |s, cx| s.set_masked(masked, window, cx));
+        }
+        cx.notify();
+    }
+
+    /// 当前鉴权会注入的请求头名（Authorization 或 API Key 的 Header 名）；不注入头时为 None。
+    pub fn target_header(&self, cx: &App) -> Option<String> {
+        match self.mode {
+            AuthMode::Inherit | AuthMode::None => None,
+            AuthMode::Bearer | AuthMode::Basic => Some("Authorization".to_string()),
+            AuthMode::ApiKey => {
+                let key = self.apikey_key.read(cx).value().trim().to_string();
+                (self.apikey_location == ApiKeyLocation::Header && !key.is_empty()).then_some(key)
+            }
+        }
+    }
+
+    /// 若手写的请求头已有与鉴权同名的头，返回该头名（鉴权按「不覆盖手写头」不会生效）。
+    pub fn overridden_header(&self, cx: &App) -> Option<String> {
+        self.target_header(cx)
+            .filter(|target| (self.header_written)(target, cx))
+    }
+
+    /// 模式是否提供了具体鉴权（Tab 标签上的计数用）。
+    pub fn is_configured(&self) -> bool {
+        !matches!(self.mode, AuthMode::Inherit | AuthMode::None)
+    }
+}
+
+fn section_label(text: SharedString, cx: &App) -> impl IntoElement {
+    div()
+        .text_xs()
+        .font_weight(FontWeight::SEMIBOLD)
+        .text_color(cx.theme().muted_foreground)
+        .child(text)
+}
+
+impl Render for AuthEditor {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let mode = self.mode;
+        let reveal = self.reveal_secret;
+        let overridden = self.overridden_header(cx);
+        let muted = cx.theme().muted_foreground;
+        let secret_toggle = |id: &'static str, cx: &mut Context<Self>| {
+            let label = if reveal {
+                tr!("request.auth_hide_secret")
+            } else {
+                tr!("request.auth_show_secret")
+            };
+            Button::new(id)
+                .ghost()
+                .xsmall()
+                .icon(if reveal {
+                    IconName::EyeOff
+                } else {
+                    IconName::Eye
+                })
+                .accessibility_label(label.clone())
+                .tooltip(label)
+                .on_click(cx.listener(|this, _, window, cx| this.toggle_secret(window, cx)))
+        };
+        let field = |label: SharedString, input: Input, cx: &App| {
+            v_flex()
+                .gap_1p5()
+                .child(section_label(label.clone(), cx))
+                .child(input.small().aria_label(label))
+        };
+
+        v_flex()
+            .gap_3()
+            .child(
+                h_flex().child(
+                    TabBar::new("auth-mode")
+                        .segmented()
+                        .small()
+                        .selected_index(mode.index())
+                        .on_click(cx.listener(|this, ix: &usize, _, cx| {
+                            this.set_mode(AuthMode::from_index(*ix), cx)
+                        }))
+                        .child(tr!("request.auth_inherit"))
+                        .child(tr!("request.auth_none"))
+                        .child(tr!("request.auth_bearer"))
+                        .child(tr!("request.auth_basic"))
+                        .child(tr!("request.auth_api_key")),
+                ),
+            )
+            .when_some(overridden, |v, header| {
+                v.child(
+                    Alert::warning(
+                        "auth-overridden",
+                        tr!("request.auth_overridden_hint", header = header),
+                    )
+                    .xsmall(),
+                )
+            })
+            .child(match mode {
+                AuthMode::Inherit => div()
+                    .id("auth-inherited")
+                    .py_2()
+                    .text_sm()
+                    .text_color(muted)
+                    .child((self.inherit_note)(cx))
+                    .into_any_element(),
+                AuthMode::None => div()
+                    .py_2()
+                    .text_sm()
+                    .text_color(muted)
+                    .child(tr!("request.auth_none_desc"))
+                    .into_any_element(),
+                AuthMode::Bearer => v_flex()
+                    .max_w(px(560.))
+                    .child(field(
+                        tr!("request.auth_token_label"),
+                        Input::new(&self.bearer).suffix(secret_toggle("auth-reveal-bearer", cx)),
+                        cx,
+                    ))
+                    .into_any_element(),
+                AuthMode::Basic => v_flex()
+                    .gap_3()
+                    .max_w(px(560.))
+                    .child(field(
+                        tr!("request.auth_username_label"),
+                        Input::new(&self.username),
+                        cx,
+                    ))
+                    .child(field(
+                        tr!("request.auth_password_label"),
+                        Input::new(&self.password)
+                            .suffix(secret_toggle("auth-reveal-password", cx)),
+                        cx,
+                    ))
+                    .into_any_element(),
+                AuthMode::ApiKey => v_flex()
+                    .gap_3()
+                    .max_w(px(560.))
+                    .child(field(
+                        tr!("request.auth_key_label"),
+                        Input::new(&self.apikey_key),
+                        cx,
+                    ))
+                    .child(field(
+                        tr!("request.auth_value_label"),
+                        Input::new(&self.apikey_value)
+                            .suffix(secret_toggle("auth-reveal-apikey", cx)),
+                        cx,
+                    ))
+                    .child(
+                        v_flex()
+                            .gap_1p5()
+                            .child(section_label(tr!("request.auth_add_to_label"), cx))
+                            .child(
+                                h_flex().child(
+                                    TabBar::new("auth-apikey-location")
+                                        .segmented()
+                                        .small()
+                                        .selected_index(self.apikey_location.index())
+                                        .on_click(cx.listener(|this, ix: &usize, _, cx| {
+                                            let next = ApiKeyLocation::from_index(*ix);
+                                            if this.apikey_location != next {
+                                                this.apikey_location = next;
+                                                cx.emit(AuthEditorEvent::Changed);
+                                                cx.notify();
+                                            }
+                                        }))
+                                        .child(tr!("request.auth_location_header"))
+                                        .child(tr!("request.auth_location_query")),
+                                ),
+                            ),
+                    )
+                    .into_any_element(),
+            })
+    }
+}

@@ -1,9 +1,11 @@
 //! UI 公共小工具：颜色映射与数字格式化。
 
+pub mod auth_editor;
 pub mod body_view;
 pub mod code_sheet;
 pub mod curl_sheet;
 pub mod data_directory;
+pub mod folder_settings_sheet;
 pub mod kv_table;
 pub mod ops_table;
 pub mod request_pane;

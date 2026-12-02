@@ -7,7 +7,7 @@ use std::cell::Cell;
 use std::collections::HashSet;
 use std::rc::Rc;
 
-use getcat_core::folders::{Collections, Folder, FolderConfig, normalize_folder_name};
+use getcat_core::folders::{Collections, Folder, normalize_folder_name};
 use getcat_core::model::{
     HistoryEntry, MAX_HISTORY_ENTRIES, MAX_TAB_ROWS, Method, SavedRequest, SplitDirection,
     TabDraft, TabId, ThemePref, Ulid, WorkspaceState, now_ms,
@@ -48,6 +48,7 @@ use crate::templates;
 use crate::ui::card_gap_resizable;
 use crate::ui::code_sheet::{CODE_SHEET_WIDTH, CodeSheet};
 use crate::ui::curl_sheet::{CURL_SHEET_WIDTH, CurlSheet, import_button};
+use crate::ui::folder_settings_sheet::{FOLDER_SETTINGS_SHEET_WIDTH, FolderSettingsSheet};
 use crate::ui::settings_dialog::{SettingsPage, open_settings, open_settings_page};
 use crate::ui::tab_strip::{TabDragState, next_tab_rows, page_count, tabs_per_page};
 use crate::ui::variables_sheet::{SheetScope, VARIABLES_SHEET_WIDTH, VariablesSheet};
@@ -94,6 +95,8 @@ pub enum ToolSection {
     CodeGen,
     ImportCurl,
     Variables,
+    /// 文件夹设置抽屉：从侧栏右键打开，不在图标栏上（不在 `ALL` 里）。
+    FolderSettings,
 }
 
 impl ToolSection {
@@ -157,6 +160,7 @@ pub struct Workspace {
     pub(crate) curl_sheet: Entity<CurlSheet>,
     /// 「变量」抽屉的正文。同上：必须是独立实体。
     pub(crate) variables_sheet: Entity<VariablesSheet>,
+    pub(crate) folder_settings_sheet: Entity<FolderSettingsSheet>,
     /// 当前打开着的是哪个抽屉。`Sheet` 是窗口级单例，只靠 `has_active_sheet`
     /// 分不清「点的是同一个（该收起）」还是「点的是另一个（该换内容）」。
     open_tool: Option<ToolSection>,
@@ -222,6 +226,7 @@ impl Workspace {
             code_sheet: cx.new(|cx| CodeSheet::new(window, cx)),
             curl_sheet: cx.new(|cx| CurlSheet::new(window, cx)),
             variables_sheet: cx.new(|cx| VariablesSheet::new(window, cx)),
+            folder_settings_sheet: cx.new(|cx| FolderSettingsSheet::new(window, cx)),
             open_tool: None,
             title_editor: cx.new(|cx| InputState::new(window, cx)),
             editing_title: None,
@@ -1199,8 +1204,15 @@ impl Workspace {
     }
 
     /// 在 `parent`（None = 根）下新建文件夹，返回新 id；新文件夹排在同级最后，父级自动展开。
-    /// 替换文件夹的继承配置（文件夹设置面板写回）；文件夹不存在时什么都不做。
-    pub fn set_folder_config(&mut self, id: Ulid, config: FolderConfig, cx: &mut Context<Self>) {
+    /// 替换文件夹的继承配置；文件夹不存在时什么都不做。界面上由文件夹设置抽屉直接写全局树，
+    /// 这里给测试搭场景用。
+    #[cfg(test)]
+    pub fn set_folder_config(
+        &mut self,
+        id: Ulid,
+        config: getcat_core::folders::FolderConfig,
+        cx: &mut Context<Self>,
+    ) {
         collections::update(cx, |c| {
             if let Some(f) = c.get_mut(id) {
                 f.config = config;
@@ -2228,6 +2240,12 @@ impl Workspace {
             ToolSection::Variables => {
                 self.open_variables_sheet(SheetScope::Global, None, window, cx)
             }
+            // 不在图标栏上，只从侧栏右键带着文件夹 id 打开
+            ToolSection::FolderSettings => {
+                if let Some(id) = self.folder_settings_sheet.read(cx).folder() {
+                    self.open_folder_settings(id, window, cx);
+                }
+            }
         }
     }
 
@@ -2313,6 +2331,23 @@ impl Workspace {
         window.open_sheet(cx, move |sh, _, _| {
             sh.size(px(VARIABLES_SHEET_WIDTH))
                 .title(div().child(tr!("tools.variables.title")))
+                .child(sheet.clone())
+        });
+        cx.notify();
+    }
+
+    /// 打开某个文件夹的「文件夹设置」抽屉。builder 里只放实体，不碰 `self`（同变量抽屉）。
+    pub fn open_folder_settings(&mut self, id: Ulid, window: &mut Window, cx: &mut Context<Self>) {
+        if collections::collections(cx).get(id).is_none() {
+            return;
+        }
+        self.folder_settings_sheet
+            .update(cx, |s, cx| s.load(id, window, cx));
+        self.open_tool = Some(ToolSection::FolderSettings);
+        let sheet = self.folder_settings_sheet.clone();
+        window.open_sheet(cx, move |sh, _, _| {
+            sh.size(px(FOLDER_SETTINGS_SHEET_WIDTH))
+                .title(div().child(tr!("folder_settings.title")))
                 .child(sheet.clone())
         });
         cx.notify();

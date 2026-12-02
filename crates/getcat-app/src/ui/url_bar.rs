@@ -68,6 +68,11 @@ impl RequestTab {
             .saved_folder
             .filter(|id| collections::collections(cx).get(*id).is_some())
             .map(|id| collections::collections(cx).path_label(id));
+        let base_url = self.inheritance_preview(cx).base_url_from.and_then(|id| {
+            collections::collections(cx)
+                .get(id)
+                .map(|f| f.config.base_url.trim().to_string())
+        });
         h_flex()
             .h_7()
             .px_1()
@@ -94,6 +99,19 @@ impl RequestTab {
                 )
             })
             .child(title)
+            .when_some(base_url, |h, base| {
+                // 相对路径会拼上文件夹的 base URL：标题行写明实际前缀
+                h.child(
+                    div()
+                        .id("base-url-hint")
+                        .flex_shrink(1.)
+                        .min_w_0()
+                        .truncate()
+                        .text_xs()
+                        .text_color(muted)
+                        .child(tr!("url_bar.base_url_hint", base = base)),
+                )
+            })
             .when(self.dirty, |h| {
                 h.child(
                     div()

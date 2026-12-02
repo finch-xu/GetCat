@@ -34,6 +34,7 @@ impl ToolSection {
             ToolSection::CodeGen => tr!("tools.code.title"),
             ToolSection::ImportCurl => tr!("tools.import_curl.title"),
             ToolSection::Variables => tr!("tools.variables.title"),
+            ToolSection::FolderSettings => tr!("folder_settings.title"),
         }
     }
 
@@ -43,6 +44,7 @@ impl ToolSection {
             // 内置图标集里没有合适的「导入」图形，用补进 AppAssets 的那枚
             ToolSection::ImportCurl => Icon::empty().path(ICON_FILE_INPUT),
             ToolSection::Variables => Icon::empty().path(ICON_BRACES),
+            ToolSection::FolderSettings => Icon::new(IconName::Settings),
         }
     }
 }

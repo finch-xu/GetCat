@@ -8,10 +8,11 @@ use std::time::{Duration, Instant};
 use getcat_core::body::pretty::{is_valid_json, pretty_json};
 use getcat_core::body::tier::{ViewTier, mib_label};
 use getcat_core::detect::ContentKind;
+use getcat_core::folders::effective::EffectiveSources;
 use getcat_core::http::{self, HttpResponse, RequestError, guess_content_type};
 use getcat_core::model::{
-    ApiKeyLocation, AuthConfig, BodyKind, HistoryEntry, HttpVersionPref, Method, PostOp, PreOp,
-    RawFormat, RequestDraft, SplitDirection, TabDraft, TabId, Ulid, now_ms,
+    BodyKind, HistoryEntry, HttpVersionPref, Method, PostOp, PreOp, RawFormat, RequestDraft,
+    SplitDirection, TabDraft, TabId, Ulid, now_ms,
 };
 use getcat_core::ops::{self, OpOutcome};
 use getcat_core::url::extract_path_params;
@@ -40,6 +41,7 @@ use crate::state::response::{
 use crate::state::settings;
 use crate::state::store::store;
 use crate::state::variables;
+use crate::ui::auth_editor::{AuthEditor, AuthEditorEvent};
 use crate::ui::kv_table::{KvPlaceholder, KvTable, KvTableEvent};
 use crate::ui::ops_table::{OpsMode, OpsTable, OpsTableEvent};
 use crate::ui::selectable_lines::LinesSelection;
@@ -342,15 +344,8 @@ pub struct RequestTab {
     /// 供 `apply_outcome` 组装历史记录。
     sent_draft: Option<RequestDraft>,
     sent_at: Option<Instant>,
-    pub auth_mode: AuthMode,
-    pub auth_bearer: Entity<InputState>,
-    pub auth_username: Entity<InputState>,
-    pub auth_password: Entity<InputState>,
-    pub auth_apikey_key: Entity<InputState>,
-    pub auth_apikey_value: Entity<InputState>,
-    pub auth_apikey_location: ApiKeyLocation,
-    /// 是否明文显示 Auth 敏感输入框（Token / Password / API Key Value）。默认掩码隐藏。
-    pub auth_reveal_secret: bool,
+    /// 鉴权编辑器（与文件夹设置面板共用）。
+    pub auth: Entity<AuthEditor>,
     pub path_params: Entity<KvTable>,
     pub params: Entity<KvTable>,
     pub headers: Entity<KvTable>,
@@ -409,25 +404,25 @@ impl RequestTab {
             cx.new(|cx| KvTable::new(KvPlaceholder::Field, window, cx).file_capable(true));
         let pre_ops = cx.new(|cx| OpsTable::new(OpsMode::Pre, window, cx));
         let post_ops = cx.new(|cx| OpsTable::new(OpsMode::Post, window, cx));
-        let auth_bearer = cx.new(|cx| {
-            InputState::new(window, cx)
-                .placeholder(tr!("request.auth_token_placeholder"))
-                .masked(true)
-        });
-        let auth_username = cx.new(|cx| {
-            InputState::new(window, cx).placeholder(tr!("request.auth_username_placeholder"))
-        });
-        let auth_password = cx.new(|cx| {
-            InputState::new(window, cx)
-                .placeholder(tr!("request.auth_password_placeholder"))
-                .masked(true)
-        });
-        let auth_apikey_key = cx
-            .new(|cx| InputState::new(window, cx).placeholder(tr!("request.auth_key_placeholder")));
-        let auth_apikey_value = cx.new(|cx| {
-            InputState::new(window, cx)
-                .placeholder(tr!("request.auth_value_placeholder"))
-                .masked(true)
+        // 「继承」说明与「手写头顶掉鉴权」都要读本 Tab 的状态：闭包里拿弱引用回读
+        let me = cx.entity().downgrade();
+        let me_for_headers = me.clone();
+        let auth = cx.new(|cx| {
+            AuthEditor::new(window, cx)
+                .inherit_note(move |cx| {
+                    let folder = me.upgrade().and_then(|t| t.read(cx).saved_folder);
+                    inherited_auth_note(folder, cx)
+                })
+                .header_written(move |name, cx| {
+                    me_for_headers.upgrade().is_some_and(|t| {
+                        t.read(cx)
+                            .headers
+                            .read(cx)
+                            .values(cx)
+                            .iter()
+                            .any(|h| h.enabled && h.key.trim().eq_ignore_ascii_case(name))
+                    })
+                })
         });
 
         // 换行是全局偏好：新建的 Tab 直接按当前设置建，不必等第一次 render 去纠正
@@ -494,11 +489,9 @@ impl RequestTab {
             cx.subscribe_in(&post_ops, window, |this, _, _: &OpsTableEvent, _, cx| {
                 this.mark_dirty(cx)
             }),
-            cx.subscribe_in(&auth_bearer, window, Self::on_auth_input_event),
-            cx.subscribe_in(&auth_username, window, Self::on_auth_input_event),
-            cx.subscribe_in(&auth_password, window, Self::on_auth_input_event),
-            cx.subscribe_in(&auth_apikey_key, window, Self::on_auth_input_event),
-            cx.subscribe_in(&auth_apikey_value, window, Self::on_auth_input_event),
+            cx.subscribe_in(&auth, window, |this, _, _: &AuthEditorEvent, _, cx| {
+                this.mark_dirty(cx)
+            }),
         ];
         for (_, editor) in &body_editors {
             subs.push(cx.subscribe_in(editor, window, Self::on_body_editor_event));
@@ -507,21 +500,6 @@ impl RequestTab {
         subs.push(cx.observe_global_in::<Locale>(window, |this, window, cx| {
             this.url.update(cx, |state, cx| {
                 state.set_placeholder(tr!("url_bar.placeholder"), window, cx)
-            });
-            this.auth_bearer.update(cx, |state, cx| {
-                state.set_placeholder(tr!("request.auth_token_placeholder"), window, cx)
-            });
-            this.auth_username.update(cx, |state, cx| {
-                state.set_placeholder(tr!("request.auth_username_placeholder"), window, cx)
-            });
-            this.auth_password.update(cx, |state, cx| {
-                state.set_placeholder(tr!("request.auth_password_placeholder"), window, cx)
-            });
-            this.auth_apikey_key.update(cx, |state, cx| {
-                state.set_placeholder(tr!("request.auth_key_placeholder"), window, cx)
-            });
-            this.auth_apikey_value.update(cx, |state, cx| {
-                state.set_placeholder(tr!("request.auth_value_placeholder"), window, cx)
             });
         }));
         // body 编辑器内的 ⌘⏎ 由全局 SendRequest 动作处理（见 main.rs 的 bind_keys），不在此订阅
@@ -543,14 +521,7 @@ impl RequestTab {
             sent_post_ops: Vec::new(),
             sent_draft: None,
             sent_at: None,
-            auth_mode: AuthMode::Inherit,
-            auth_bearer,
-            auth_username,
-            auth_password,
-            auth_apikey_key,
-            auth_apikey_value,
-            auth_apikey_location: ApiKeyLocation::Header,
-            auth_reveal_secret: false,
+            auth,
             path_params,
             params,
             headers,
@@ -602,59 +573,6 @@ impl RequestTab {
             InputEvent::PressEnter { .. } => self.send(window, cx),
             _ => {}
         }
-    }
-
-    /// Auth 输入框变化：只响应 Change，按回车不误触发送。
-    fn on_auth_input_event(
-        &mut self,
-        _: &Entity<InputState>,
-        ev: &InputEvent,
-        _window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if matches!(ev, InputEvent::Change) {
-            self.mark_dirty(cx);
-        }
-    }
-
-    /// 切换 Auth 敏感字段（Token / Password / API Key Value）的明文 / 掩码显示。
-    pub fn toggle_auth_secret(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.auth_reveal_secret = !self.auth_reveal_secret;
-        let masked = !self.auth_reveal_secret;
-        for field in [
-            &self.auth_bearer,
-            &self.auth_password,
-            &self.auth_apikey_value,
-        ] {
-            field.update(cx, |s, cx| s.set_masked(masked, window, cx));
-        }
-        cx.notify();
-    }
-
-    /// 若 Headers 中已手写与当前 Auth 同名的启用头（Authorization 或 API Key Header），
-    /// 返回该头名，供 Auth 面板展示非阻塞提示。
-    pub fn auth_overridden_header(&self, cx: &App) -> Option<String> {
-        let target = match self.auth_mode {
-            AuthMode::Inherit | AuthMode::None => return None,
-            AuthMode::Bearer | AuthMode::Basic => "Authorization".to_string(),
-            AuthMode::ApiKey => {
-                if self.auth_apikey_location != ApiKeyLocation::Header {
-                    return None;
-                }
-                let key = self.auth_apikey_key.read(cx).value().trim().to_string();
-                if key.is_empty() {
-                    return None;
-                }
-                key
-            }
-        };
-        let overridden = self
-            .headers
-            .read(cx)
-            .values(cx)
-            .iter()
-            .any(|h| h.enabled && h.key.trim().eq_ignore_ascii_case(&target));
-        overridden.then_some(target)
     }
 
     /// 文本 Body 编辑器内容变化：按 rope 的字节数（O(1)）判断是否提示改用文件 Body。
@@ -798,22 +716,7 @@ impl RequestTab {
                     .map(|p| guess_content_type(p).to_string()),
             },
         };
-        let auth = match self.auth_mode {
-            AuthMode::Inherit => AuthConfig::Inherit,
-            AuthMode::None => AuthConfig::None,
-            AuthMode::Bearer => AuthConfig::Bearer {
-                token: self.auth_bearer.read(cx).value().to_string(),
-            },
-            AuthMode::Basic => AuthConfig::Basic {
-                username: self.auth_username.read(cx).value().to_string(),
-                password: self.auth_password.read(cx).value().to_string(),
-            },
-            AuthMode::ApiKey => AuthConfig::ApiKey {
-                key: self.auth_apikey_key.read(cx).value().to_string(),
-                value: self.auth_apikey_value.read(cx).value().to_string(),
-                location: self.auth_apikey_location,
-            },
-        };
+        let auth = self.auth.read(cx).config(cx);
         RequestDraft {
             method: self.current_method(cx),
             url: self.url.read(cx).value().to_string(),
@@ -825,6 +728,16 @@ impl RequestTab {
             pre_ops: self.pre_ops.read(cx).pre_ops(cx),
             post_ops: self.post_ops.read(cx).post_ops(cx),
         }
+    }
+
+    /// 当前编辑内容会从文件夹继承什么（只看 URL 与请求头，不读正文，渲染路径上调用也便宜）。
+    pub fn inheritance_preview(&self, cx: &App) -> EffectiveSources {
+        let draft = RequestDraft {
+            url: self.url.read(cx).value().to_string(),
+            headers: self.headers.read(cx).values(cx),
+            ..RequestDraft::default()
+        };
+        collections::effective_draft(cx, self.saved_folder, draft).1
     }
 
     /// Tab 标题：已保存请求名优先，其次是未保存时起的名字，否则取 URL 末段（spec §7.1）。
@@ -985,34 +898,8 @@ impl RequestTab {
             .update(cx, |t, cx| t.set_values(&draft.params, window, cx));
         self.headers
             .update(cx, |t, cx| t.set_values(&draft.headers, window, cx));
-        match &draft.auth {
-            AuthConfig::Inherit => self.auth_mode = AuthMode::Inherit,
-            AuthConfig::None => self.auth_mode = AuthMode::None,
-            AuthConfig::Bearer { token } => {
-                self.auth_mode = AuthMode::Bearer;
-                self.auth_bearer
-                    .update(cx, |s, cx| s.set_value(token.clone(), window, cx));
-            }
-            AuthConfig::Basic { username, password } => {
-                self.auth_mode = AuthMode::Basic;
-                self.auth_username
-                    .update(cx, |s, cx| s.set_value(username.clone(), window, cx));
-                self.auth_password
-                    .update(cx, |s, cx| s.set_value(password.clone(), window, cx));
-            }
-            AuthConfig::ApiKey {
-                key,
-                value,
-                location,
-            } => {
-                self.auth_mode = AuthMode::ApiKey;
-                self.auth_apikey_key
-                    .update(cx, |s, cx| s.set_value(key.clone(), window, cx));
-                self.auth_apikey_value
-                    .update(cx, |s, cx| s.set_value(value.clone(), window, cx));
-                self.auth_apikey_location = *location;
-            }
-        }
+        self.auth
+            .update(cx, |a, cx| a.set_config(&draft.auth, window, cx));
         self.file_path = None;
         self.file_size = None;
         match &draft.body {
@@ -1680,6 +1567,20 @@ pub fn tab_title(url: &str) -> SharedString {
         Some(ix) if ix + 1 < without_scheme.len() => without_scheme[ix..].to_string().into(),
         Some(ix) => without_scheme[..ix].to_string().into(),
         None => without_scheme.to_string().into(),
+    }
+}
+
+/// 「继承」模式的说明：生效的鉴权来自哪个文件夹、是哪种；没有可继承的就说明会以无鉴权发送。
+pub(crate) fn inherited_auth_note(folder: Option<Ulid>, cx: &App) -> SharedString {
+    let tree = collections::collections(cx);
+    let chain = tree.config_chain(folder);
+    match getcat_core::folders::effective::inherited_auth(&chain) {
+        Some((id, auth)) => tr!(
+            "request.auth_inherited_from",
+            folder = tree.path_label(id),
+            kind = crate::ui::request_pane::auth_kind_label(auth)
+        ),
+        None => tr!("request.auth_inherit_none"),
     }
 }
 
