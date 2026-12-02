@@ -12,6 +12,7 @@ pub mod fuzzy;
 pub mod history;
 pub mod http;
 pub mod import;
+pub mod jsonpath;
 pub mod model;
 pub mod ops;
 pub mod postman_env;

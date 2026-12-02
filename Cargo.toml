@@ -27,6 +27,8 @@ tokio = { version = "1.54.1", features = ["rt-multi-thread", "macros", "sync", "
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
 serde_yaml_ng = "0.10.0"
+serde_json_path = "0.7.2"
+similar = "3.2.1"
 url = "2.5.9"
 # Cookie 罐：与 reqwest `cookies` feature 用的是同一份 cookie_store；time 用来换算过期时间
 cookie_store = "0.22.1"
