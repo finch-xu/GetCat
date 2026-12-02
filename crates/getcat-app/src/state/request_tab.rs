@@ -72,7 +72,7 @@ impl RequestSection {
     }
 }
 
-/// 鉴权模式；`ALL` 的顺序即分段控件顺序。
+/// 鉴权模式；`ALL` 的顺序即下拉菜单里的顺序。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum AuthMode {
     /// 沿文件夹祖先链继承（新请求默认）。
@@ -81,25 +81,19 @@ pub enum AuthMode {
     None,
     Bearer,
     Basic,
+    Digest,
     ApiKey,
 }
 
 impl AuthMode {
-    pub const ALL: [AuthMode; 5] = [
+    pub const ALL: [AuthMode; 6] = [
         AuthMode::Inherit,
         AuthMode::None,
         AuthMode::Bearer,
         AuthMode::Basic,
+        AuthMode::Digest,
         AuthMode::ApiKey,
     ];
-
-    pub fn index(self) -> usize {
-        Self::ALL.iter().position(|m| *m == self).unwrap_or(0)
-    }
-
-    pub fn from_index(ix: usize) -> Self {
-        Self::ALL.get(ix).copied().unwrap_or_default()
-    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

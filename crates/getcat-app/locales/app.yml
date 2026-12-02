@@ -1072,6 +1072,18 @@ request:
     zh-TW: Basic 驗證
     ja: Basic 認証
     fr: Auth Basic
+  auth_digest:
+    en: Digest Auth
+    zh-CN: Digest 认证
+    zh-TW: Digest 驗證
+    ja: Digest 認証
+    fr: Auth Digest
+  auth_mode_aria:
+    en: "Authentication type: %{mode}"
+    zh-CN: "鉴权类型：%{mode}"
+    zh-TW: "驗證類型：%{mode}"
+    ja: "認証タイプ：%{mode}"
+    fr: "Type d’authentification : %{mode}"
   auth_api_key:
     en: API Key
     zh-CN: API Key

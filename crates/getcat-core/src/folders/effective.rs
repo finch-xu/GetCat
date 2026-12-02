@@ -108,7 +108,7 @@ pub fn auth_header_name(auth: &AuthConfig) -> Option<String> {
         AuthConfig::Bearer { token } => {
             (!token.trim().is_empty()).then(|| "Authorization".to_string())
         }
-        AuthConfig::Basic { username, password } => {
+        AuthConfig::Basic { username, password } | AuthConfig::Digest { username, password } => {
             (!username.is_empty() || !password.is_empty()).then(|| "Authorization".to_string())
         }
         AuthConfig::ApiKey { key, location, .. } => {

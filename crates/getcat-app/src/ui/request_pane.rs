@@ -531,6 +531,7 @@ pub(crate) fn auth_kind_label(auth: &AuthConfig) -> SharedString {
         AuthConfig::None => tr!("request.auth_none"),
         AuthConfig::Bearer { .. } => tr!("request.auth_bearer"),
         AuthConfig::Basic { .. } => tr!("request.auth_basic"),
+        AuthConfig::Digest { .. } => tr!("request.auth_digest"),
         AuthConfig::ApiKey { .. } => tr!("request.auth_api_key"),
     }
 }

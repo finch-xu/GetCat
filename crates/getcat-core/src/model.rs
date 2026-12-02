@@ -545,6 +545,13 @@ pub enum AuthConfig {
         #[serde(default)]
         location: ApiKeyLocation,
     },
+    /// HTTP Digest（RFC 7616）：先不带凭据发出，收到 401 challenge 后算出应答重发一次。
+    Digest {
+        #[serde(default)]
+        username: String,
+        #[serde(default)]
+        password: String,
+    },
 }
 
 impl AuthConfig {

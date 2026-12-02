@@ -1,4 +1,4 @@
-//! 鉴权编辑器：继承 / 无 / Bearer / Basic / API Key 的模式切换与字段。
+//! 鉴权编辑器：继承 / 无 / Bearer / Basic / Digest / API Key 的模式切换与字段。
 //!
 //! 请求 Tab 与文件夹设置面板共用。两处唯一的差别——「继承」模式下显示什么、手写请求头是否
 //! 会顶掉鉴权头——由持有者在构造时以闭包注入，编辑器本身不认识 Tab 或文件夹。
@@ -10,6 +10,7 @@ use gpui_kit::component::{
     button::{Button, ButtonVariants},
     h_flex,
     input::{Input, InputEvent, InputState},
+    menu::{DropdownMenu as _, PopupMenuItem},
     tab::TabBar,
     v_flex,
 };
@@ -128,6 +129,10 @@ impl AuthEditor {
                 username: value(&self.username),
                 password: value(&self.password),
             },
+            AuthMode::Digest => AuthConfig::Digest {
+                username: value(&self.username),
+                password: value(&self.password),
+            },
             AuthMode::ApiKey => AuthConfig::ApiKey {
                 key: value(&self.apikey_key),
                 value: value(&self.apikey_value),
@@ -150,6 +155,11 @@ impl AuthEditor {
             }
             AuthConfig::Basic { username, password } => {
                 self.mode = AuthMode::Basic;
+                set(&self.username, username);
+                set(&self.password, password);
+            }
+            AuthConfig::Digest { username, password } => {
+                self.mode = AuthMode::Digest;
                 set(&self.username, username);
                 set(&self.password, password);
             }
@@ -188,7 +198,9 @@ impl AuthEditor {
     pub fn target_header(&self, cx: &App) -> Option<String> {
         match self.mode {
             AuthMode::Inherit | AuthMode::None => None,
-            AuthMode::Bearer | AuthMode::Basic => Some("Authorization".to_string()),
+            AuthMode::Bearer | AuthMode::Basic | AuthMode::Digest => {
+                Some("Authorization".to_string())
+            }
             AuthMode::ApiKey => {
                 let key = self.apikey_key.read(cx).value().trim().to_string();
                 (self.apikey_location == ApiKeyLocation::Header && !key.is_empty()).then_some(key)
@@ -205,6 +217,50 @@ impl AuthEditor {
     /// 模式是否提供了具体鉴权（Tab 标签上的计数用）。
     pub fn is_configured(&self) -> bool {
         !matches!(self.mode, AuthMode::Inherit | AuthMode::None)
+    }
+}
+
+impl AuthMode {
+    pub fn label(self) -> SharedString {
+        match self {
+            AuthMode::Inherit => tr!("request.auth_inherit"),
+            AuthMode::None => tr!("request.auth_none"),
+            AuthMode::Bearer => tr!("request.auth_bearer"),
+            AuthMode::Basic => tr!("request.auth_basic"),
+            AuthMode::Digest => tr!("request.auth_digest"),
+            AuthMode::ApiKey => tr!("request.auth_api_key"),
+        }
+    }
+}
+
+impl AuthEditor {
+    /// 模式选择：下拉菜单。类型多了（Digest、签名、OAuth）分段控件放不下。
+    /// builder 是 `Fn`、每帧可能在本实体 render 内求值，只握弱引用。
+    fn render_mode_picker(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let me = cx.entity().downgrade();
+        let current = self.mode;
+        let label = current.label();
+        Button::new("auth-mode")
+            .outline()
+            .small()
+            .label(label.clone())
+            .dropdown_caret(true)
+            .accessibility_label(tr!("request.auth_mode_aria", mode = label))
+            .dropdown_menu(move |mut menu, _, _| {
+                for mode in AuthMode::ALL {
+                    let me = me.clone();
+                    menu = menu.item(
+                        PopupMenuItem::new(mode.label())
+                            .checked(mode == current)
+                            .on_click(move |_, _, cx| {
+                                if let Some(me) = me.upgrade() {
+                                    me.update(cx, |this, cx| this.set_mode(mode, cx));
+                                }
+                            }),
+                    );
+                }
+                menu
+            })
     }
 }
 
@@ -249,22 +305,7 @@ impl Render for AuthEditor {
 
         v_flex()
             .gap_3()
-            .child(
-                h_flex().child(
-                    TabBar::new("auth-mode")
-                        .segmented()
-                        .small()
-                        .selected_index(mode.index())
-                        .on_click(cx.listener(|this, ix: &usize, _, cx| {
-                            this.set_mode(AuthMode::from_index(*ix), cx)
-                        }))
-                        .child(tr!("request.auth_inherit"))
-                        .child(tr!("request.auth_none"))
-                        .child(tr!("request.auth_bearer"))
-                        .child(tr!("request.auth_basic"))
-                        .child(tr!("request.auth_api_key")),
-                ),
-            )
+            .child(h_flex().child(self.render_mode_picker(cx)))
             .when_some(overridden, |v, header| {
                 v.child(
                     Alert::warning(
@@ -296,7 +337,7 @@ impl Render for AuthEditor {
                         cx,
                     ))
                     .into_any_element(),
-                AuthMode::Basic => v_flex()
+                AuthMode::Basic | AuthMode::Digest => v_flex()
                     .gap_3()
                     .max_w(px(560.))
                     .child(field(

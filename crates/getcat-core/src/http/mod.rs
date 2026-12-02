@@ -17,6 +17,7 @@ use url::Url;
 
 pub use error::RequestError;
 
+use crate::auth::digest;
 use crate::body::spill::{HEAD_BYTES, SpillFile};
 use crate::cookies::SharedJar;
 use crate::model::{
@@ -100,6 +101,24 @@ pub struct HttpRequest {
     pub url: Url,
     pub headers: Vec<(String, String)>,
     pub body: OutboundBody,
+    /// Digest 凭据：发送时遇到 401 challenge 才用得上（见 [`execute`]）。
+    pub digest: Option<Credentials>,
+}
+
+/// 用户名 + 密码。`Debug` 不打印密码，免得进日志。
+#[derive(Clone, PartialEq, Eq)]
+pub struct Credentials {
+    pub username: String,
+    pub password: String,
+}
+
+impl std::fmt::Debug for Credentials {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Credentials")
+            .field("username", &self.username)
+            .field("password", &"***")
+            .finish()
+    }
 }
 
 /// 响应体存储。
@@ -442,6 +461,7 @@ pub fn prepare(draft: &RequestDraft) -> Result<HttpRequest, RequestError> {
     let has_header = |headers: &[(String, String)], target: &str| {
         headers.iter().any(|(k, _)| k.eq_ignore_ascii_case(target))
     };
+    let mut digest = None;
     match &draft.auth {
         // 继承应在合成有效请求时解析掉；漏到这里就按无鉴权处理
         AuthConfig::Inherit | AuthConfig::None => {}
@@ -461,6 +481,16 @@ pub fn prepare(draft: &RequestDraft) -> Result<HttpRequest, RequestError> {
                 let raw = format!("{username}:{password}");
                 let encoded = crate::import::curl::base64(raw.as_bytes());
                 headers.push(("Authorization".to_string(), format!("Basic {encoded}")));
+            }
+        }
+        AuthConfig::Digest { username, password } => {
+            if (!username.is_empty() || !password.is_empty())
+                && !has_header(&headers, "authorization")
+            {
+                digest = Some(Credentials {
+                    username: username.clone(),
+                    password: password.clone(),
+                });
             }
         }
         AuthConfig::ApiKey {
@@ -546,6 +576,7 @@ pub fn prepare(draft: &RequestDraft) -> Result<HttpRequest, RequestError> {
         url,
         headers,
         body,
+        digest,
     })
 }
 
@@ -623,6 +654,58 @@ pub(crate) async fn execute_with_threshold(
     spill_threshold: u64,
 ) -> Result<HttpResponse, RequestError> {
     let started = Instant::now();
+    let resp = send_with_auth(client, req).await?;
+    receive(resp, started, progress, spill_threshold).await
+}
+
+/// 发出请求；配置了 Digest 时处理一次 challenge-应答。
+///
+/// 只在「401 + 能用的 Digest challenge」时重发，且只重发一次——第二次还是 401 就原样
+/// 交给用户（密码错了），不会循环。重发前从保留的 `HttpRequest` 重建请求：内存 body
+/// 是克隆，文件 / multipart 文件重新打开，所以流式请求体也能重放。
+async fn send_with_auth(
+    client: &Client,
+    req: HttpRequest,
+) -> Result<reqwest::Response, RequestError> {
+    let Some(credentials) = req.digest.clone() else {
+        return send_once(client, req).await;
+    };
+    let mut retry = req.clone();
+    let resp = send_once(client, req).await?;
+    if resp.status() != reqwest::StatusCode::UNAUTHORIZED {
+        return Ok(resp);
+    }
+    let challenges: Vec<String> = resp
+        .headers()
+        .get_all(reqwest::header::WWW_AUTHENTICATE)
+        .iter()
+        .filter_map(|v| v.to_str().ok().map(str::to_string))
+        .collect();
+    let Some(challenge) = digest::pick_challenge(challenges.iter().map(String::as_str)) else {
+        return Ok(resp);
+    };
+    let uri = match retry.url.query() {
+        Some(q) => format!("{}?{q}", retry.url.path()),
+        None => retry.url.path().to_string(),
+    };
+    let Some(header) = digest::authorization(
+        &challenge,
+        &credentials.username,
+        &credentials.password,
+        to_reqwest_method(retry.method).as_str(),
+        &uri,
+        &digest::new_cnonce(),
+    ) else {
+        return Ok(resp);
+    };
+    drop(resp);
+    retry.headers.push(("Authorization".to_string(), header));
+    retry.digest = None;
+    send_once(client, retry).await
+}
+
+/// 把 `HttpRequest` 变成 reqwest 请求并发出，只等到响应头。
+async fn send_once(client: &Client, req: HttpRequest) -> Result<reqwest::Response, RequestError> {
     let mut builder = client.request(to_reqwest_method(req.method), req.url.clone());
 
     // multipart 的 Content-Type 含 boundary，只能由 reqwest 生成；reqwest 的 header() 是 append 语义，
@@ -708,7 +791,16 @@ pub(crate) async fn execute_with_threshold(
         }
     }
 
-    let resp = builder.send().await?;
+    Ok(builder.send().await?)
+}
+
+/// 读完响应：头、证书、按阈值落盘的 body、进度。
+async fn receive(
+    resp: reqwest::Response,
+    started: Instant,
+    progress: Option<mpsc::Sender<StreamEvent>>,
+    spill_threshold: u64,
+) -> Result<HttpResponse, RequestError> {
     let status = resp.status();
     let headers: Vec<(String, String)> = resp
         .headers()
@@ -1368,6 +1460,160 @@ mod tests {
         let resp = execute(&client, req, None).await.unwrap();
         assert_eq!(resp.meta.status, 204, "直连到了 mock 服务器");
         assert!(rx.try_recv().is_err(), "代理不该收到请求");
+    }
+
+    const DIGEST_CHALLENGE: &str =
+        r#"Digest realm="api", nonce="abc123", qop="auth", algorithm=MD5, opaque="op""#;
+
+    fn digest_draft(server: &MockServer, url_path: &str) -> RequestDraft {
+        let mut d = draft(Method::Get, format!("{}{url_path}", server.uri()));
+        d.auth = AuthConfig::Digest {
+            username: "Mufasa".into(),
+            password: "Circle of Life".into(),
+        };
+        d
+    }
+
+    fn param<'a>(header: &'a str, name: &str) -> &'a str {
+        let quoted = format!("{name}=\"");
+        if let Some(start) = header.find(&quoted) {
+            let rest = &header[start + quoted.len()..];
+            return &rest[..rest.find('"').unwrap()];
+        }
+        let bare = format!("{name}=");
+        let start = header.find(&bare).unwrap() + bare.len();
+        let rest = &header[start..];
+        &rest[..rest.find(',').unwrap_or(rest.len())]
+    }
+
+    /// 401 + Digest challenge → 带正确应答重发一次；应答按服务端的参数重算后一致。
+    #[tokio::test]
+    async fn digest_retries_once_with_a_valid_response() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/d"))
+            .and(header_regex("authorization", "^Digest "))
+            .respond_with(ResponseTemplate::new(200).set_body_string("ok"))
+            .with_priority(1)
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/d"))
+            .respond_with(
+                ResponseTemplate::new(401).insert_header("www-authenticate", DIGEST_CHALLENGE),
+            )
+            .mount(&server)
+            .await;
+        let resp = run(&digest_draft(&server, "/d?x=1")).await.unwrap();
+        assert_eq!(resp.meta.status, 200);
+        let received = server.received_requests().await.unwrap();
+        assert_eq!(received.len(), 2);
+        assert!(
+            received[0].headers.get("authorization").is_none(),
+            "首次不带凭据"
+        );
+        let auth = received[1].headers["authorization"]
+            .to_str()
+            .unwrap()
+            .to_string();
+        assert_eq!(param(&auth, "uri"), "/d?x=1");
+        assert_eq!(param(&auth, "opaque"), "op");
+        let challenge = digest::pick_challenge([DIGEST_CHALLENGE]).unwrap();
+        let expected = digest::authorization(
+            &challenge,
+            "Mufasa",
+            "Circle of Life",
+            "GET",
+            "/d?x=1",
+            param(&auth, "cnonce"),
+        )
+        .unwrap();
+        assert_eq!(auth, expected);
+    }
+
+    /// 重发后还是 401（密码错）：原样返回，不再重试。
+    #[tokio::test]
+    async fn digest_gives_up_after_one_retry() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .respond_with(
+                ResponseTemplate::new(401).insert_header("www-authenticate", DIGEST_CHALLENGE),
+            )
+            .mount(&server)
+            .await;
+        let resp = run(&digest_draft(&server, "/d")).await.unwrap();
+        assert_eq!(resp.meta.status, 401);
+        assert_eq!(server.received_requests().await.unwrap().len(), 2);
+    }
+
+    /// 401 但不是 Digest challenge：不重试；非 401 更不会。
+    #[tokio::test]
+    async fn digest_needs_a_digest_challenge_to_retry() {
+        let server = MockServer::start().await;
+        Mock::given(path("/basic"))
+            .respond_with(
+                ResponseTemplate::new(401).insert_header("www-authenticate", r#"Basic realm="x""#),
+            )
+            .mount(&server)
+            .await;
+        Mock::given(path("/ok"))
+            .respond_with(ResponseTemplate::new(200))
+            .mount(&server)
+            .await;
+        assert_eq!(
+            run(&digest_draft(&server, "/basic"))
+                .await
+                .unwrap()
+                .meta
+                .status,
+            401
+        );
+        assert_eq!(
+            run(&digest_draft(&server, "/ok"))
+                .await
+                .unwrap()
+                .meta
+                .status,
+            200
+        );
+        assert_eq!(server.received_requests().await.unwrap().len(), 2);
+    }
+
+    /// 文件请求体在重发时重新打开：两次都发出完整内容。
+    #[tokio::test]
+    async fn digest_replays_a_file_body() {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .respond_with(
+                ResponseTemplate::new(401).insert_header("www-authenticate", DIGEST_CHALLENGE),
+            )
+            .mount(&server)
+            .await;
+        let mut file = tempfile::NamedTempFile::new().unwrap();
+        file.write_all(b"payload-bytes").unwrap();
+        let mut d = digest_draft(&server, "/upload");
+        d.method = Method::Post;
+        d.body = BodyKind::Binary {
+            path: file.path().to_path_buf(),
+            content_type: None,
+        };
+        run(&d).await.unwrap();
+        let received = server.received_requests().await.unwrap();
+        assert_eq!(received.len(), 2);
+        assert!(received.iter().all(|r| r.body == b"payload-bytes"));
+    }
+
+    /// 手写了 Authorization 头时不走 Digest。
+    #[test]
+    fn explicit_authorization_header_disables_digest() {
+        let mut d = draft(Method::Get, "http://h/".into());
+        d.auth = AuthConfig::Digest {
+            username: "u".into(),
+            password: "p".into(),
+        };
+        assert!(prepare(&d).unwrap().digest.is_some());
+        d.headers.push(KeyValue::new("Authorization", "Token x"));
+        assert!(prepare(&d).unwrap().digest.is_none());
     }
 
     #[test]

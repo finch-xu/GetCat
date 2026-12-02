@@ -259,7 +259,7 @@ pub fn resolve_draft(draft: RequestDraft, ctx: &VarContext) -> Resolved {
     match &mut out.auth {
         AuthConfig::Inherit | AuthConfig::None => {}
         AuthConfig::Bearer { token } => r.resolve_in(token),
-        AuthConfig::Basic { username, password } => {
+        AuthConfig::Basic { username, password } | AuthConfig::Digest { username, password } => {
             r.resolve_in(username);
             r.resolve_in(password);
         }

@@ -6994,6 +6994,10 @@ fn auth_section_round_trips_masks_and_renders_all_modes(cx: &mut TestAppContext)
             username: "cat".into(),
             password: "secret".into(),
         },
+        AuthConfig::Digest {
+            username: "dig".into(),
+            password: "est".into(),
+        },
         AuthConfig::ApiKey {
             key: "X-API-Key".into(),
             value: "k-99".into(),

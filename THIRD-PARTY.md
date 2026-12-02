@@ -10,13 +10,13 @@ Linux、Windows 三个平台的依赖并集，已排除仅测试期使用的 dev
 > 依赖变化后请重新生成本文件：`python3 scripts/gen-third-party.py`
 
 
-共 **917** 个第三方依赖，分属 **33** 种许可证声明。
+共 **918** 个第三方依赖，分属 **33** 种许可证声明。
 
 ## 依赖清单
 
 ### Apache-2.0 OR MIT
 
-_539 个依赖_
+_540 个依赖_
 
 | 依赖 | 版本 | 来源 | 备注 |
 | --- | --- | --- | --- |
@@ -250,6 +250,7 @@ _539 个依赖_
 | `markup5ever` | 0.12.1 | [github.com/servo/html5ever](https://github.com/servo/html5ever) |  |
 | `markup5ever_rcdom` | 0.3.0 | [github.com/servo/html5ever](https://github.com/servo/html5ever) |  |
 | `md-5` | 0.10.6 | [github.com/RustCrypto/hashes](https://github.com/RustCrypto/hashes) |  |
+| `md-5` | 0.11.0 | [github.com/RustCrypto/hashes](https://github.com/RustCrypto/hashes) |  |
 | `memmap2` | 0.9.12 | [github.com/RazrFalcon/memmap2-rs](https://github.com/RazrFalcon/memmap2-rs) |  |
 | `mime` | 0.3.18 | [github.com/hyperium/mime](https://github.com/hyperium/mime) |  |
 | `minimal-lexical` | 0.2.1 | [github.com/Alexhuszagh/minimal-lexical](https://github.com/Alexhuszagh/minimal-lexical) |  |
