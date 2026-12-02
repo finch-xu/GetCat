@@ -7908,3 +7908,118 @@ fn resync_refreshes_clean_tabs_and_leaves_dirty_ones(cx: &mut TestAppContext) {
         assert!(!list_tab.read(app).dirty, "刷新后的标签仍是干净的");
     });
 }
+
+fn history_fixture(
+    method: Method,
+    url: &str,
+    status: Option<u16>,
+) -> getcat_core::model::HistoryEntry {
+    getcat_core::model::HistoryEntry {
+        id: Ulid::generate(),
+        timestamp: getcat_core::model::now_ms(),
+        draft: RequestDraft {
+            method,
+            url: url.into(),
+            ..Default::default()
+        },
+        status,
+        duration_ms: 5,
+        body_len: None,
+        error: None,
+        folder: None,
+    }
+}
+
+/// 历史搜索框：输入即过滤（URL 词 / 方法 / 状态），清空恢复全量；新记录进来时过滤结果同步更新。
+#[gpui_kit::test]
+fn history_filter_narrows_rows(cx: &mut TestAppContext) {
+    let (cx, _store, _dir) = init_with_store(cx);
+    let ws = cx.update(|window, cx| cx.new(|cx| Workspace::new(window, cx)));
+    let users = history_fixture(Method::Get, "https://api.test/users", Some(200));
+    let orders = history_fixture(Method::Post, "https://api.test/orders", Some(500));
+    cx.update(|window, cx| {
+        ws.update(cx, |ws, cx| {
+            ws.record_history(users.clone(), cx);
+            ws.record_history(orders.clone(), cx);
+            ws.open_sidebar_section(SidebarSection::History, cx);
+            ws.set_history_filter("users", window, cx);
+        });
+    });
+    let ids = |cx: &mut gpui_kit::VisualTestContext| {
+        cx.read(|app| {
+            ws.read(app)
+                .visible_history()
+                .iter()
+                .map(|h| h.id)
+                .collect::<Vec<_>>()
+        })
+    };
+    assert_eq!(ids(cx), vec![users.id]);
+    cx.update(|window, cx| ws.update(cx, |ws, cx| ws.set_history_filter("5xx", window, cx)));
+    assert_eq!(ids(cx), vec![orders.id]);
+    // 新记录：命中的进来，不命中的不进来
+    let more = history_fixture(Method::Get, "https://api.test/x", Some(503));
+    let ok = history_fixture(Method::Get, "https://api.test/y", Some(200));
+    cx.update(|_, cx| {
+        ws.update(cx, |ws, cx| {
+            ws.record_history(more.clone(), cx);
+            ws.record_history(ok.clone(), cx);
+        })
+    });
+    assert_eq!(ids(cx), vec![more.id, orders.id]);
+    // 删除同步
+    cx.update(|_, cx| ws.update(cx, |ws, cx| ws.delete_history_entry(more.id, cx)));
+    assert_eq!(ids(cx), vec![orders.id]);
+    // 无结果时渲染空态不崩
+    cx.update(|window, cx| {
+        ws.update(cx, |ws, cx| {
+            ws.set_history_filter("nothing-here", window, cx)
+        })
+    });
+    assert!(ids(cx).is_empty());
+    cx.draw(
+        gpui_kit::point(gpui_kit::px(0.), gpui_kit::px(0.)),
+        gpui_kit::size(gpui_kit::px(1200.), gpui_kit::px(760.)),
+        |_, _| ws.clone().into_any_element(),
+    );
+    cx.update(|window, cx| ws.update(cx, |ws, cx| ws.set_history_filter("  ", window, cx)));
+    assert_eq!(ids(cx).len(), 3);
+}
+
+/// 历史行「保存到集合」：开成新标签后存进指定文件夹，历史本身不变。
+#[gpui_kit::test]
+fn save_history_entry_to_collection(cx: &mut TestAppContext) {
+    let (cx, store, _dir) = init_with_store(cx);
+    let ws = cx.update(|window, cx| cx.new(|cx| Workspace::new(window, cx)));
+    let entry = history_fixture(Method::Delete, "https://api.test/items/{{id}}", Some(204));
+    let saved = cx
+        .update(|window, cx| {
+            ws.update(cx, |ws, cx| {
+                let folder = ws.create_folder(None, "Items", cx).unwrap();
+                ws.record_history(entry.clone(), cx);
+                let tab = ws.open_history_for_save(entry.id, window, cx).unwrap();
+                ws.finish_save(tab, "Delete item".into(), Some(folder), cx)
+            })
+        })
+        .unwrap();
+    cx.read(|app| {
+        let ws = ws.read(app);
+        let req = ws.saved().iter().find(|r| r.id == saved).unwrap();
+        assert_eq!(req.draft.url, "https://api.test/items/{{id}}");
+        assert_eq!(req.draft.method, Method::Delete);
+        assert!(req.folder.is_some());
+        assert_eq!(ws.history().len(), 1);
+        assert_eq!(ws.active_tab().read(app).saved_id, Some(saved));
+    });
+    assert!(store.flush());
+    assert!(store.load_all().requests.iter().any(|r| r.id == saved));
+    // 不存在的条目
+    cx.update(|window, cx| {
+        ws.update(cx, |ws, cx| {
+            assert!(
+                ws.open_history_for_save(Ulid::generate(), window, cx)
+                    .is_none()
+            )
+        })
+    });
+}

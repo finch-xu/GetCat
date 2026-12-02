@@ -649,6 +649,36 @@ sidebar:
       zh-TW: 在新 Tab 中開啟
       ja: 新しいタブで開く
       fr: Ouvrir dans un nouvel onglet
+    menu_save:
+      en: Save to collection…
+      zh-CN: 保存到集合…
+      zh-TW: 儲存到集合…
+      ja: コレクションに保存…
+      fr: Enregistrer dans la collection…
+    search_placeholder:
+      en: Filter history
+      zh-CN: 筛选历史
+      zh-TW: 篩選歷史
+      ja: 履歴を絞り込む
+      fr: Filtrer l’historique
+    search_aria:
+      en: Filter history (URL words, method, status like 4xx, failed, time like 1h)
+      zh-CN: 筛选历史（URL 关键词、方法、状态如 4xx、failed、时间如 1h）
+      zh-TW: 篩選歷史（URL 關鍵字、方法、狀態如 4xx、failed、時間如 1h）
+      ja: 履歴を絞り込む（URL の語、メソッド、4xx などのステータス、failed、1h などの期間）
+      fr: Filtrer l’historique (mots de l’URL, méthode, statut comme 4xx, failed, durée comme 1h)
+    no_match:
+      en: No matching requests
+      zh-CN: 没有匹配的请求
+      zh-TW: 沒有符合的請求
+      ja: 一致するリクエストはありません
+      fr: Aucune requête correspondante
+    search_hint:
+      en: "Try words from the URL, GET, 4xx, failed or 1h"
+      zh-CN: "可以搜 URL 里的词、GET、4xx、failed 或 1h"
+      zh-TW: "可以搜尋 URL 裡的字詞、GET、4xx、failed 或 1h"
+      ja: "URL の語、GET、4xx、failed、1h などで検索できます"
+      fr: "Essayez des mots de l’URL, GET, 4xx, failed ou 1h"
   saved:
     title:
       en: Saved requests

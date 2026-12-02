@@ -9,6 +9,7 @@ use std::rc::Rc;
 
 use getcat_core::export::postman::{self as postman_export, PostmanExport};
 use getcat_core::folders::{Collections, Folder, normalize_folder_name};
+use getcat_core::history::HistoryQuery;
 use getcat_core::import::bundle::{ImportBundle, ImportFormat};
 use getcat_core::import::openapi::sync::{self as spec_sync, DiffLine, ParamPlace, SyncPlan};
 use getcat_core::model::{
@@ -148,6 +149,12 @@ pub struct Workspace {
     history: Rc<Vec<HistoryEntry>>,
     /// 历史列表的虚拟滚动句柄。
     history_scroll: UniformListScrollHandle,
+    /// 历史面板顶部的搜索框；内容只是会话状态，不落盘。
+    pub(crate) history_search: Entity<InputState>,
+    history_query: HistoryQuery,
+    /// 按 `history_query` 过滤后的列表；查询为空时与 `history` 共用同一个 Rc。
+    /// 只在历史或查询变化时重算，侧栏每帧（光标闪烁也算）只 clone 指针。
+    visible_history: Rc<Vec<HistoryEntry>>,
     /// 标签栏的横向滚动句柄：单行模式下左右箭头与「激活项滚入视口」都靠它。
     tab_scroll: ScrollHandle,
     /// 标签栏行数：1 = 单行横向滚动，`MAX_TAB_ROWS` = 多行分页。写入 workspace.json。
@@ -230,8 +237,13 @@ impl Workspace {
             saved: Rc::new(saved),
             saved_scroll: UniformListScrollHandle::new(),
             expanded_folders: state.expanded_folders.iter().copied().collect(),
+            visible_history: Rc::new(Vec::new()),
             history: Rc::new(history),
             history_scroll: UniformListScrollHandle::new(),
+            history_search: cx.new(|cx| {
+                InputState::new(window, cx).placeholder(tr!("sidebar.history.search_placeholder"))
+            }),
+            history_query: HistoryQuery::default(),
             tab_scroll: ScrollHandle::new(),
             tab_rows: state.tab_rows.clamp(1, MAX_TAB_ROWS),
             tab_page: 0,
@@ -259,6 +271,19 @@ impl Workspace {
             |this, _, event: &InputEvent, _, cx| {
                 if matches!(event, InputEvent::PressEnter { .. } | InputEvent::Blur) {
                     this.commit_title_edit(cx);
+                }
+            },
+        ));
+
+        ws.refilter_history();
+        let history_search = ws.history_search.clone();
+        ws._subs.push(cx.subscribe_in(
+            &history_search,
+            window,
+            |this, input, event: &InputEvent, _, cx| {
+                if matches!(event, InputEvent::Change) {
+                    let text = input.read(cx).value().to_string();
+                    this.apply_history_filter(&text, cx);
                 }
             },
         ));
@@ -913,13 +938,45 @@ impl Workspace {
         &self.history
     }
 
-    /// 渲染闭包用：每帧只 clone 一个 Rc。
-    pub(crate) fn history_rc(&self) -> Rc<Vec<HistoryEntry>> {
-        self.history.clone()
-    }
-
     pub(crate) fn history_scroll(&self) -> &UniformListScrollHandle {
         &self.history_scroll
+    }
+
+    /// 侧栏实际显示的历史（经搜索框过滤）。
+    pub(crate) fn visible_history(&self) -> Rc<Vec<HistoryEntry>> {
+        self.visible_history.clone()
+    }
+
+    /// 以代码方式设置搜索框内容（`set_value` 不发 Change 事件，所以这里直接重算）。
+    #[cfg(test)]
+    pub fn set_history_filter(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.history_search
+            .update(cx, |s, cx| s.set_value(text.to_string(), window, cx));
+        self.apply_history_filter(text, cx);
+    }
+
+    fn apply_history_filter(&mut self, text: &str, cx: &mut Context<Self>) {
+        let query = HistoryQuery::parse(text);
+        if query != self.history_query {
+            self.history_query = query;
+            self.refilter_history();
+            cx.notify();
+        }
+    }
+
+    fn refilter_history(&mut self) {
+        self.visible_history = if self.history_query.is_empty() {
+            self.history.clone()
+        } else {
+            let now = now_ms();
+            Rc::new(
+                self.history
+                    .iter()
+                    .filter(|h| self.history_query.matches(h, now))
+                    .cloned()
+                    .collect(),
+            )
+        };
     }
 
     /// 把一条刚完成的请求记录插入历史最前，超出上限时淘汰最旧的条目并异步落盘。
@@ -933,6 +990,7 @@ impl Workspace {
                 .cloned(),
         );
         self.history = Rc::new(next);
+        self.refilter_history();
         if let Some(store) = store(cx) {
             store.write_history((*self.history).clone());
         }
@@ -960,6 +1018,27 @@ impl Workspace {
         cx.notify();
     }
 
+    /// 「保存到集合」的第一步：把历史条目开成新标签，返回这个标签（条目不存在时 None）。
+    pub(crate) fn open_history_for_save(
+        &mut self,
+        id: Ulid,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<Entity<RequestTab>> {
+        if !self.history.iter().any(|h| h.id == id) {
+            return None;
+        }
+        self.open_history_entry(id, window, cx);
+        Some(self.active_tab())
+    }
+
+    /// 历史行右键「保存到集合…」：开新标签并直接弹保存对话框。
+    pub fn save_history_entry(&mut self, id: Ulid, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(tab) = self.open_history_for_save(id, window, cx) {
+            self.prompt_save_name(tab, window, cx);
+        }
+    }
+
     /// 删除单条历史记录。
     pub fn delete_history_entry(&mut self, id: Ulid, cx: &mut Context<Self>) {
         let before = self.history.len();
@@ -973,6 +1052,7 @@ impl Workspace {
             return;
         }
         self.history = Rc::new(next);
+        self.refilter_history();
         if let Some(store) = store(cx) {
             store.write_history((*self.history).clone());
         }
@@ -985,6 +1065,7 @@ impl Workspace {
             return;
         }
         self.history = Rc::new(Vec::new());
+        self.refilter_history();
         if let Some(store) = store(cx) {
             store.write_history(Vec::new());
         }

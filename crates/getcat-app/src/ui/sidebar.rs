@@ -15,6 +15,7 @@ use gpui_kit::component::{
     ActiveTheme, Icon, IconName, Selectable, Sizable,
     button::{Button, ButtonVariants},
     h_flex,
+    input::Input,
     kbd::Kbd,
     menu::{ContextMenuExt as _, PopupMenuItem},
     scroll::Scrollbar,
@@ -277,7 +278,38 @@ impl Workspace {
                 .child(div().text_xs().child(tr!("sidebar.history.empty_hint")))
                 .into_any_element();
         }
-        let history = self.history_rc();
+        let search = h_flex().flex_none().px_2().pb_2().child(
+            Input::new(&self.history_search)
+                .small()
+                .cleanable(true)
+                .prefix(
+                    Icon::new(IconName::Search)
+                        .size_4()
+                        .text_color(cx.theme().muted_foreground),
+                )
+                .aria_label(tr!("sidebar.history.search_aria")),
+        );
+        let history = self.visible_history();
+        if history.is_empty() {
+            return v_flex()
+                .flex_1()
+                .min_h_0()
+                .child(search)
+                .child(
+                    v_flex()
+                        .flex_1()
+                        .items_center()
+                        .justify_center()
+                        .gap_1()
+                        .px_4()
+                        .text_sm()
+                        .text_center()
+                        .text_color(cx.theme().muted_foreground)
+                        .child(tr!("sidebar.history.no_match"))
+                        .child(div().text_xs().child(tr!("sidebar.history.search_hint"))),
+                )
+                .into_any_element();
+        }
         let weak = cx.entity().downgrade();
         let list = uniform_list("history-list", history.len(), move |range, _window, cx| {
             let hover_bg = cx.theme().list_hover;
@@ -357,6 +389,7 @@ impl Workspace {
                                     .ghost()
                                     .xsmall()
                                     .icon(IconName::Close)
+                                    .accessibility_label(tr!("sidebar.history.delete"))
                                     .tooltip(tr!("sidebar.history.delete"))
                                     .on_click(move |_, _, cx| {
                                         cx.stop_propagation();
@@ -367,6 +400,7 @@ impl Workspace {
                             )
                             .context_menu(move |menu, _, _| {
                                 let open = menu_ws.clone();
+                                let save = menu_ws.clone();
                                 let delete = menu_ws.clone();
                                 menu.item(
                                     PopupMenuItem::new(tr!("sidebar.history.menu_open")).on_click(
@@ -374,6 +408,17 @@ impl Workspace {
                                             if let Some(ws) = open.upgrade() {
                                                 ws.update(cx, |ws, cx| {
                                                     ws.open_history_entry(id, window, cx)
+                                                });
+                                            }
+                                        },
+                                    ),
+                                )
+                                .item(
+                                    PopupMenuItem::new(tr!("sidebar.history.menu_save")).on_click(
+                                        move |_, window, cx| {
+                                            if let Some(ws) = save.upgrade() {
+                                                ws.update(cx, |ws, cx| {
+                                                    ws.save_history_entry(id, window, cx)
                                                 });
                                             }
                                         },
@@ -399,14 +444,20 @@ impl Workspace {
         .size_full()
         .track_scroll(self.history_scroll());
 
-        div()
-            .relative()
+        v_flex()
             .flex_1()
             .min_h_0()
-            .px_2()
-            .pb_2()
-            .child(list)
-            .child(Scrollbar::vertical(self.history_scroll()))
+            .child(search)
+            .child(
+                div()
+                    .relative()
+                    .flex_1()
+                    .min_h_0()
+                    .px_2()
+                    .pb_2()
+                    .child(list)
+                    .child(Scrollbar::vertical(self.history_scroll())),
+            )
             .into_any_element()
     }
 
