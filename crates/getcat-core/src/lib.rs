@@ -10,6 +10,7 @@ pub mod diff;
 pub mod export;
 pub mod folders;
 pub mod fuzzy;
+pub mod graphql;
 pub mod history;
 pub mod http;
 pub mod import;
