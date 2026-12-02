@@ -5,6 +5,7 @@
 //! 一条请求。URL 用规范里的相对路径，`{param}` 与 GetCat 的路径参数占位符同形。
 
 pub mod sample;
+pub mod swagger2;
 
 use std::collections::BTreeMap;
 

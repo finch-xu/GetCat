@@ -8,3 +8,56 @@ pub mod bundle;
 pub mod curl;
 pub mod openapi;
 pub mod postman;
+
+use bundle::{ImportBundle, ImportError, ImportFormat};
+
+/// 识别格式并导入一个集合 / 规范文件。`spec_path` 记进请求与根文件夹的来源（OpenAPI 重新同步要用）。
+pub fn import_collection(
+    text: &str,
+    spec_path: Option<&str>,
+) -> Result<(ImportFormat, ImportBundle), ImportError> {
+    let (format, value) = bundle::detect(text)?;
+    let bundle = match format {
+        ImportFormat::Postman => postman::import(&value, spec_path)?,
+        ImportFormat::OpenApi3 => openapi::import(&value, spec_path)?,
+        ImportFormat::Swagger2 => {
+            openapi::import(&openapi::swagger2::to_openapi3(&value), spec_path)?
+        }
+    };
+    Ok((format, bundle))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn import_collection_dispatches_by_format() {
+        let cases = [
+            (
+                include_str!("../../tests/fixtures/postman_sample.json"),
+                ImportFormat::Postman,
+                6,
+            ),
+            (
+                include_str!("../../tests/fixtures/petstore.yaml"),
+                ImportFormat::OpenApi3,
+                7,
+            ),
+            (
+                include_str!("../../tests/fixtures/petstore_swagger2.yaml"),
+                ImportFormat::Swagger2,
+                4,
+            ),
+        ];
+        for (text, format, count) in cases {
+            let (got, bundle) = import_collection(text, None).unwrap();
+            assert_eq!(got, format);
+            assert_eq!(bundle.requests.len(), count);
+        }
+        assert_eq!(
+            import_collection(r#"{"a":1}"#, None).unwrap_err(),
+            ImportError::UnknownFormat
+        );
+    }
+}

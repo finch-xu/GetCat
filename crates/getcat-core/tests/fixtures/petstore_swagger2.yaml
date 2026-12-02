@@ -1,0 +1,107 @@
+# Hand-written Swagger 2.0 fixture shaped like the classic Petstore example.
+swagger: '2.0'
+info:
+  title: Swagger Petstore
+  version: 1.0.0
+host: petstore.example.com
+basePath: /v2
+schemes: [https, http]
+consumes: [application/json]
+tags:
+  - name: pet
+security:
+  - api_key: []
+parameters:
+  TraceHeader:
+    name: X-Trace
+    in: header
+    type: string
+paths:
+  /pet:
+    post:
+      tags: [pet]
+      operationId: addPet
+      security:
+        - petstore_auth: ['write:pets']
+      parameters:
+        - in: body
+          name: body
+          required: true
+          schema: { $ref: '#/definitions/Pet' }
+      responses:
+        '200': { description: ok }
+  /pet/findByStatus:
+    get:
+      tags: [pet]
+      operationId: findPets
+      parameters:
+        - name: status
+          in: query
+          type: string
+          enum: [available, pending, sold]
+          x-example: pending
+        - $ref: '#/parameters/TraceHeader'
+      responses:
+        '200': { description: ok }
+  /pet/{petId}:
+    post:
+      tags: [pet]
+      operationId: updatePetWithForm
+      consumes: [application/x-www-form-urlencoded]
+      parameters:
+        - name: petId
+          in: path
+          required: true
+          type: integer
+        - name: name
+          in: formData
+          type: string
+          x-example: rex
+        - name: status
+          in: formData
+          type: string
+      responses:
+        '200': { description: ok }
+  /pet/{petId}/uploadImage:
+    parameters:
+      - name: petId
+        in: path
+        required: true
+        type: integer
+    post:
+      tags: [pet]
+      operationId: uploadFile
+      security:
+        - basic: []
+      parameters:
+        - name: additionalMetadata
+          in: formData
+          type: string
+        - name: file
+          in: formData
+          type: file
+      responses:
+        '200': { description: ok }
+definitions:
+  Category:
+    type: object
+    properties:
+      id: { type: integer }
+  Pet:
+    type: object
+    properties:
+      name: { type: string, example: doggie }
+      category: { $ref: '#/definitions/Category' }
+securityDefinitions:
+  api_key:
+    type: apiKey
+    name: api_key
+    in: header
+  basic:
+    type: basic
+  petstore_auth:
+    type: oauth2
+    flow: application
+    tokenUrl: https://petstore.example.com/oauth/token
+    scopes:
+      'write:pets': modify pets
