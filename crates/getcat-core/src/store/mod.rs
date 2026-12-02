@@ -419,7 +419,6 @@ mod tests {
         assert_eq!(store.load_all().history, vec![entry]);
     }
 
-    #[cfg(unix)]
     #[test]
     fn history_bodies_write_read_delete_and_prune() {
         let (dir, store) = open(Duration::from_millis(10));
@@ -448,6 +447,7 @@ mod tests {
         assert!(store.read_history_body(keep).is_err());
     }
 
+    #[cfg(unix)]
     #[test]
     fn unwritable_root_fails_to_open() {
         use std::os::unix::fs::PermissionsExt;
