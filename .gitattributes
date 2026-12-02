@@ -1,0 +1,2 @@
+# 测试夹具按字节比较 / 做字符串替换：Windows 检出时不能被改成 CRLF
+crates/getcat-core/tests/fixtures/** text eol=lf
