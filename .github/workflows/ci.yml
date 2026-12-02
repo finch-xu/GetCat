@@ -226,6 +226,43 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+      # 命令行运行器：单个二进制打包成 getcat-cli-<os>-<arch>.tar.gz / .zip，单独作为 artifact。
+      # 不进 release.yml（签名 / 公证流程无法在不打 tag 的情况下验证），由维护者决定何时接入。
+      - name: Build & package CLI (macOS / Linux)
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo build --release --locked -p getcat-cli
+          mkdir -p dist-cli
+          tar -C target/release -czf "dist-cli/getcat-cli-${{ matrix.os }}-${{ matrix.arch }}.tar.gz" getcat-cli
+          tar -tzf "dist-cli/getcat-cli-${{ matrix.os }}-${{ matrix.arch }}.tar.gz"
+
+      - name: Build & package CLI (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          cargo build --release --locked -p getcat-cli
+          if ($LASTEXITCODE -ne 0) { throw "getcat-cli 构建失败（exit $LASTEXITCODE）" }
+          New-Item -ItemType Directory -Force dist-cli | Out-Null
+          Compress-Archive -Path target/release/getcat-cli.exe -DestinationPath "dist-cli/getcat-cli-${{ matrix.os }}-${{ matrix.arch }}.zip" -Force
+
+      - name: Smoke-test CLI
+        shell: bash
+        run: |
+          set -euo pipefail
+          bin=target/release/getcat-cli
+          [ -f "$bin.exe" ] && bin="$bin.exe"
+          "$bin" --version
+          "$bin" run --help > /dev/null
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: getcat-cli-${{ matrix.os }}-${{ matrix.arch }}-${{ github.sha }}
+          path: dist-cli/getcat-cli-*
+          if-no-files-found: error
+          retention-days: 7
+
   licenses:
     name: Licenses
     if: inputs.licenses
