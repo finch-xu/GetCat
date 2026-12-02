@@ -10,6 +10,7 @@ use serde::de::DeserializeOwned;
 use tempfile::NamedTempFile;
 use tracing::warn;
 
+use crate::folders::Collections;
 use crate::model::{
     AppSettings, HistoryEntry, HistoryLog, SavedRequest, TabDraft, TabId, Ulid, VariableSets,
     WorkspaceState, now_ms,
@@ -20,6 +21,7 @@ pub const WORKSPACE_FILE: &str = "workspace.json";
 pub const SETTINGS_FILE: &str = "settings.json";
 pub const VARIABLES_FILE: &str = "variables.json";
 pub const HISTORY_FILE: &str = "history.json";
+pub const COLLECTIONS_FILE: &str = "collections.json";
 pub const REQUESTS_DIR: &str = "requests";
 pub const DRAFTS_DIR: &str = "drafts";
 
@@ -52,6 +54,10 @@ impl Layout {
 
     pub fn history_path(&self) -> PathBuf {
         self.root.join(HISTORY_FILE)
+    }
+
+    pub fn collections_path(&self) -> PathBuf {
+        self.root.join(COLLECTIONS_FILE)
     }
 
     pub fn requests_dir(&self) -> PathBuf {
@@ -203,6 +209,8 @@ pub struct Loaded {
     pub workspace: Option<WorkspaceState>,
     pub settings: Option<AppSettings>,
     pub variables: Option<VariableSets>,
+    /// 文件夹树；已 [`Collections::repair`]。文件不存在或损坏时为 None。
+    pub collections: Option<Collections>,
     pub history: Vec<HistoryEntry>,
     pub drafts: Vec<TabDraft>,
     pub requests: Vec<SavedRequest>,
@@ -215,6 +223,11 @@ pub fn load_all(layout: &Layout) -> Loaded {
     let workspace = load_file(&layout.workspace_path(), &mut errors);
     let settings = load_file(&layout.settings_path(), &mut errors);
     let variables = load_file(&layout.variables_path(), &mut errors);
+    let collections =
+        load_file::<Collections>(&layout.collections_path(), &mut errors).map(|mut c| {
+            c.repair();
+            c
+        });
     let history = load_file::<HistoryLog>(&layout.history_path(), &mut errors)
         .map(|log| log.entries)
         .unwrap_or_default();
@@ -226,6 +239,7 @@ pub fn load_all(layout: &Layout) -> Loaded {
         workspace,
         settings,
         variables,
+        collections,
         history,
         drafts,
         requests,

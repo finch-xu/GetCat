@@ -10,7 +10,7 @@ use std::collections::BTreeSet;
 use serde_json::Value;
 
 use crate::model::{
-    AssertOp, PostOp, PostOpKind, PreOp, PreOpKind, ResponseMeta, ResponseSource, VarScope,
+    AssertOp, PostOp, PostOpKind, PreOp, PreOpKind, ResponseMeta, ResponseSource, Ulid, VarScope,
     VariableSets,
 };
 use crate::vars::{self, Resolver};
@@ -22,7 +22,7 @@ pub const OPS_JSON_MAX_BYTES: usize = 8 * 1024 * 1024;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum OpSkip {
     NoActiveEnvironment,
-    NoGroup,
+    NoFolder,
     /// 请求没拿到响应（网络错误、后台处理异常），后置操作没有执行。见 [`skip_all`]。
     RequestFailed,
 }
@@ -94,7 +94,7 @@ impl PostReport {
 fn skip_reason(scope: VarScope) -> OpSkip {
     match scope {
         VarScope::Environment => OpSkip::NoActiveEnvironment,
-        VarScope::Group => OpSkip::NoGroup,
+        VarScope::Folder => OpSkip::NoFolder,
         VarScope::Global => unreachable!("全局作用域总是可写"),
     }
 }
@@ -121,7 +121,9 @@ pub struct PreReport {
 }
 
 /// 前置操作：逐条替换值并写入；每条都按**当时**的变量表替换，所以后一条能引用前一条。
-pub fn run_pre_ops(ops: &[PreOp], sets: &mut VariableSets, group: Option<&str>) -> PreReport {
+/// `chain` 是请求所在文件夹的祖先链（根 → 叶，见 `Collections::chain`）；文件夹作用域写入链尾。
+pub fn run_pre_ops(ops: &[PreOp], sets: &mut VariableSets, chain: &[Ulid]) -> PreReport {
+    let folder = chain.last().copied();
     let mut report = PreReport::default();
     for op in ops.iter().filter(|o| o.enabled) {
         let outcome = match &op.kind {
@@ -129,13 +131,13 @@ pub fn run_pre_ops(ops: &[PreOp], sets: &mut VariableSets, group: Option<&str>) 
                 Err(f) => OpOutcome::Failed(f),
                 Ok(key) => {
                     let value = {
-                        let ctx = sets.context(group);
+                        let ctx = sets.context(chain);
                         let mut resolver = Resolver::new(&ctx);
                         let value = resolver.resolve(value).into_owned();
                         report.unresolved.extend(resolver.finish());
                         value
                     };
-                    if sets.set_var(*scope, group, key, &value) {
+                    if sets.set_var(*scope, folder, key, &value) {
                         OpOutcome::Passed
                     } else {
                         OpOutcome::Skipped(skip_reason(*scope))
@@ -166,10 +168,11 @@ pub fn skip_all(ops: &[PostOp]) -> PostReport {
 /// [`run_post_ops`] 在后台线程执行、看不到变量表，提取一律先记为 Passed。这里逐条
 /// `set_var`：作用域不可用（没激活环境 / 请求未分类）的那条，把 `results` 里对应的行
 /// 改写为 `Skipped`，并从 `extracted` 移除——调用后 `extracted` 只剩真正写入的。
-pub fn apply_extracted(report: &mut PostReport, sets: &mut VariableSets, group: Option<&str>) {
+pub fn apply_extracted(report: &mut PostReport, sets: &mut VariableSets, chain: &[Ulid]) {
+    let folder = chain.last().copied();
     let results = &mut report.results;
     report.extracted.retain(|e| {
-        if sets.set_var(e.scope, group, &e.key, &e.value) {
+        if sets.set_var(e.scope, folder, &e.key, &e.value) {
             return true;
         }
         if let Some((_, outcome)) = results.get_mut(e.index) {
@@ -479,10 +482,10 @@ mod tests {
                 ..set_variable(VarScope::Global, "never", "x")
             },
             set_variable(VarScope::Environment, "e", "x"),
-            set_variable(VarScope::Group, "g", "x"),
+            set_variable(VarScope::Folder, "g", "x"),
             set_variable(VarScope::Global, "  ", "x"),
         ];
-        let report = run_pre_ops(&ops, &mut sets, None);
+        let report = run_pre_ops(&ops, &mut sets, &[]);
         assert!(report.unresolved.is_empty(), "{:?}", report.unresolved);
         let results = report.results;
         assert_eq!(results.len(), 5, "禁用的不出现在结果里");
@@ -492,7 +495,7 @@ mod tests {
             results[2].1,
             OpOutcome::Skipped(OpSkip::NoActiveEnvironment)
         );
-        assert_eq!(results[3].1, OpOutcome::Skipped(OpSkip::NoGroup));
+        assert_eq!(results[3].1, OpOutcome::Skipped(OpSkip::NoFolder));
         assert_eq!(results[4].1, OpOutcome::Failed(OpFailure::EmptyKey));
         let get = |k: &str| {
             sets.globals
@@ -508,10 +511,16 @@ mod tests {
         let env = Environment::new("dev");
         sets.active_environment = Some(env.id);
         sets.environments.push(env);
-        let results = run_pre_ops(&ops[3..5], &mut sets, Some("grp")).results;
+        let (parent, grp) = (Ulid::generate(), Ulid::generate());
+        let results = run_pre_ops(&ops[3..5], &mut sets, &[parent, grp]).results;
         assert!(results.iter().all(|(_, o)| *o == OpOutcome::Passed));
         assert_eq!(sets.active_env().unwrap().variables[0].key, "e");
-        assert_eq!(sets.group_vars(Some("grp"))[0].key, "g");
+        assert_eq!(
+            sets.folder_vars(grp)[0].key,
+            "g",
+            "文件夹作用域写进直接文件夹"
+        );
+        assert!(sets.folder_vars(parent).is_empty());
     }
 
     /// 前置值里的未定义变量要报出来；停用的、key 非法的不参与替换。
@@ -529,7 +538,7 @@ mod tests {
             set_variable(VarScope::Global, "$bad", "{{bad_key_ref}}"),
             set_variable(VarScope::Global, "c", "{{ other }}"),
         ];
-        let report = run_pre_ops(&ops, &mut sets, None);
+        let report = run_pre_ops(&ops, &mut sets, &[]);
         assert_eq!(
             report.unresolved.into_iter().collect::<Vec<_>>(),
             vec!["missing".to_string(), "other".to_string()]
@@ -575,7 +584,7 @@ mod tests {
         let ops = vec![
             extract(VarScope::Global, "token", json("$.data.token")),
             extract(VarScope::Environment, "req", header("x-req")),
-            extract(VarScope::Group, "code", ResponseSource::Status),
+            extract(VarScope::Folder, "code", ResponseSource::Status),
             extract(VarScope::Global, "", json("$.data.token")),
             extract(VarScope::Global, "nope", json("$.data.nope")),
             extract(VarScope::Global, "h", header("X-Missing")),
@@ -646,7 +655,7 @@ mod tests {
                 },
                 Extracted {
                     index: 2,
-                    scope: VarScope::Group,
+                    scope: VarScope::Folder,
                     key: "code".into(),
                     value: "200".into()
                 },
@@ -662,7 +671,7 @@ mod tests {
             assert_op(ResponseSource::Status, AssertOp::Equals, "200"),
             extract(VarScope::Global, "k", ResponseSource::Status),
             extract(VarScope::Global, "k", header("x-a")),
-            extract(VarScope::Group, "g", ResponseSource::Status),
+            extract(VarScope::Folder, "g", ResponseSource::Status),
         ];
         let mut report = run_post_ops(&ops, &m, None);
         // 同名 key 的两条提取各自指向自己的结果行
@@ -677,7 +686,7 @@ mod tests {
 
         // 没激活环境、请求未分类：这两条改写为跳过，并从 extracted 移除；全局照常写入
         let mut sets = VariableSets::default();
-        apply_extracted(&mut report, &mut sets, None);
+        apply_extracted(&mut report, &mut sets, &[]);
         assert_eq!(
             report.results[0].1,
             OpOutcome::Skipped(OpSkip::NoActiveEnvironment)
@@ -685,7 +694,7 @@ mod tests {
         assert_eq!(report.results[1].1, OpOutcome::Passed);
         assert_eq!(report.results[2].1, OpOutcome::Passed);
         assert_eq!(report.results[3].1, OpOutcome::Passed);
-        assert_eq!(report.results[4].1, OpOutcome::Skipped(OpSkip::NoGroup));
+        assert_eq!(report.results[4].1, OpOutcome::Skipped(OpSkip::NoFolder));
         assert_eq!(report.passed(), 3);
         assert_eq!(
             report.extracted,
@@ -706,18 +715,40 @@ mod tests {
         );
         // 按顺序写入，后一条覆盖前一条
         assert_eq!(sets.globals, vec![Variable::new("k", "1")]);
-        assert!(sets.environments.is_empty() && sets.groups.is_empty());
+        assert!(sets.environments.is_empty() && sets.folders.is_empty());
 
         // 作用域都可用时全部写入，结果不变
         let env = Environment::new("dev");
         sets.active_environment = Some(env.id);
         sets.environments.push(env);
         let mut report = run_post_ops(&ops, &m, None);
-        apply_extracted(&mut report, &mut sets, Some("grp"));
+        let grp = Ulid::generate();
+        apply_extracted(&mut report, &mut sets, &[grp]);
         assert_eq!(report.passed(), 5);
         assert_eq!(report.extracted.len(), 4);
         assert_eq!(sets.active_env().unwrap().variables[0].key, "token");
-        assert_eq!(sets.group_vars(Some("grp"))[0].value, "200");
+        assert_eq!(sets.folder_vars(grp)[0].value, "200");
+    }
+
+    #[test]
+    fn extract_to_folder_scope_writes_nearest_folder() {
+        let ops = vec![extract(VarScope::Folder, "code", ResponseSource::Status)];
+        let mut report = run_post_ops(&ops, &meta(201, &[]), None);
+        let mut sets = VariableSets::default();
+        let (root, leaf) = (Ulid::generate(), Ulid::generate());
+        apply_extracted(&mut report, &mut sets, &[root, leaf]);
+        assert_eq!(sets.folder_vars(leaf), [Variable::new("code", "201")]);
+        assert!(sets.folder_vars(root).is_empty());
+    }
+
+    #[test]
+    fn extract_to_folder_scope_without_folder_is_skipped() {
+        let ops = vec![extract(VarScope::Folder, "code", ResponseSource::Status)];
+        let mut report = run_post_ops(&ops, &meta(201, &[]), None);
+        let mut sets = VariableSets::default();
+        apply_extracted(&mut report, &mut sets, &[]);
+        assert_eq!(report.results[0].1, OpOutcome::Skipped(OpSkip::NoFolder));
+        assert_eq!(sets, VariableSets::default());
     }
 
     #[test]
@@ -758,7 +789,7 @@ mod tests {
                 set_variable(VarScope::Global, "ok", "x"),
             ],
             &mut sets,
-            None,
+            &[],
         )
         .results;
         let outcomes: Vec<&OpOutcome> = results.iter().map(|(_, o)| o).collect();

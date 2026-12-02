@@ -22,20 +22,21 @@ pub const MAX_DEPTH: usize = 8;
 /// 变量名长度上限（按 UTF-8 字节计）。
 pub const MAX_NAME_LEN: usize = 128;
 
-/// 三层变量，低 → 高：`[全局, 分类, 环境]`。
+/// 分层变量，低 → 高：`[全局, 文件夹（根 → 叶）…, 环境]`。
 pub struct VarContext<'a> {
-    layers: [&'a [Variable]; 3],
+    layers: Vec<&'a [Variable]>,
 }
 
 impl<'a> VarContext<'a> {
-    pub const EMPTY: VarContext<'static> = VarContext {
-        layers: [&[], &[], &[]],
-    };
+    pub const EMPTY: VarContext<'static> = VarContext { layers: Vec::new() };
 
-    pub fn new(globals: &'a [Variable], group: &'a [Variable], env: &'a [Variable]) -> Self {
-        Self {
-            layers: [globals, group, env],
-        }
+    /// `folders` 按根 → 叶排列：越靠近请求的文件夹优先级越高。
+    pub fn new(globals: &'a [Variable], folders: &[&'a [Variable]], env: &'a [Variable]) -> Self {
+        let mut layers = Vec::with_capacity(folders.len() + 2);
+        layers.push(globals);
+        layers.extend_from_slice(folders);
+        layers.push(env);
+        Self { layers }
     }
 
     /// 高层优先；同层取第一条启用的。
@@ -329,10 +330,25 @@ mod tests {
             Variable::new("c", "env1"),
             Variable::new("c", "env2"),
         ];
-        let ctx = VarContext::new(&globals, &group, &env);
+        let ctx = VarContext::new(&globals, &[&group], &env);
         let mut r = Resolver::new(&ctx);
         assert_eq!(r.resolve("{{a}}/{{b}}/{{c}}"), "g/grp/env1");
         assert!(r.finish().is_empty());
+    }
+
+    #[test]
+    fn nearer_folder_wins_and_env_beats_all() {
+        let globals = vars(&[("x", "g")]);
+        let a = vars(&[("x", "a")]);
+        let mut b = vars(&[("x", "b")]);
+        let resolve = |env: &[Variable], b: &[Variable]| {
+            let ctx = VarContext::new(&globals, &[&a, b], env);
+            Resolver::new(&ctx).resolve("{{x}}").into_owned()
+        };
+        assert_eq!(resolve(&[], &b), "b");
+        assert_eq!(resolve(&vars(&[("x", "e")]), &b), "e");
+        b[0].enabled = false;
+        assert_eq!(resolve(&[], &b), "a");
     }
 
     #[test]

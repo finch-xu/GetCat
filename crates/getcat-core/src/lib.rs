@@ -3,6 +3,7 @@
 pub mod body;
 pub mod codegen;
 pub mod detect;
+pub mod folders;
 pub mod http;
 pub mod import;
 pub mod model;

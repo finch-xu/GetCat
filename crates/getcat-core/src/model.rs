@@ -282,11 +282,13 @@ impl Environment {
 pub enum VarScope {
     Global,
     Environment,
-    Group,
+    /// 请求所在的（直接）文件夹。落盘名沿用旧版的 `"group"`：旧版本读到它不会报错隔离整个请求文件。
+    #[serde(rename = "group")]
+    Folder,
 }
 
 impl VarScope {
-    pub const ALL: [VarScope; 3] = [VarScope::Global, VarScope::Environment, VarScope::Group];
+    pub const ALL: [VarScope; 3] = [VarScope::Global, VarScope::Environment, VarScope::Folder];
 
     pub fn index(self) -> usize {
         Self::ALL.iter().position(|s| *s == self).unwrap_or(0)
@@ -297,10 +299,9 @@ impl VarScope {
     }
 }
 
-/// 全部变量（`variables.json`）：全局一层、若干环境、按分类名挂的分类变量。
+/// 全部变量（`variables.json`）：全局一层、若干环境、按文件夹 id 挂的文件夹变量。
 ///
-/// 分类目前没有实体（由已保存请求的 `group` 反推），所以这里按名字挂；
-/// 分类改名 / 解散时由 app 层调 [`Self::rename_group`] / [`Self::remove_group`] 联动。
+/// 文件夹本身在 `collections.json`；删除文件夹时由 app 层调 [`Self::remove_folder`] 联动。
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct VariableSets {
     #[serde(default)]
@@ -309,7 +310,10 @@ pub struct VariableSets {
     pub environments: Vec<Environment>,
     #[serde(default)]
     pub active_environment: Option<Ulid>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub folders: BTreeMap<Ulid, Vec<Variable>>,
+    /// 旧版按分类名挂的变量：只读，启动迁移（[`crate::folders::migrate`]）后清空，不再写出。
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub groups: BTreeMap<String, Vec<Variable>>,
 }
 
@@ -324,33 +328,32 @@ impl VariableSets {
         self.environments.iter_mut().find(|e| e.id == id)
     }
 
-    /// 某个分类的变量；未分类 / 分类没有变量时是空切片。
-    pub fn group_vars(&self, group: Option<&str>) -> &[Variable] {
-        group
-            .and_then(|g| self.groups.get(g))
-            .map(Vec::as_slice)
-            .unwrap_or(&[])
+    /// 某个文件夹自己的变量（不含祖先）；没有时是空切片。
+    pub fn folder_vars(&self, id: Ulid) -> &[Variable] {
+        self.folders.get(&id).map(Vec::as_slice).unwrap_or(&[])
     }
 
-    /// 替换用的三层上下文：全局 + 该分类 + 激活环境（没激活时环境层为空）。
-    pub fn context(&self, group: Option<&str>) -> VarContext<'_> {
+    /// 替换用的分层上下文：全局 + `chain`（根 → 叶）上每个文件夹 + 激活环境。
+    pub fn context(&self, chain: &[Ulid]) -> VarContext<'_> {
         let env = self
             .active_env()
             .map(|e| e.variables.as_slice())
             .unwrap_or(&[]);
-        VarContext::new(&self.globals, self.group_vars(group), env)
+        let folders: Vec<&[Variable]> = chain.iter().map(|id| self.folder_vars(*id)).collect();
+        VarContext::new(&self.globals, &folders, env)
     }
 
-    /// 某个作用域的可写变量表；作用域不可用（没激活环境 / 请求未分类）时为 None。
+    /// 某个作用域的可写变量表；作用域不可用（没激活环境 / 请求未归类）时为 None。
+    /// `folder` 是请求的直接文件夹。
     pub fn scope_vars_mut(
         &mut self,
         scope: VarScope,
-        group: Option<&str>,
+        folder: Option<Ulid>,
     ) -> Option<&mut Vec<Variable>> {
         match scope {
             VarScope::Global => Some(&mut self.globals),
             VarScope::Environment => self.active_env_mut().map(|e| &mut e.variables),
-            VarScope::Group => group.map(|g| self.groups.entry(g.to_string()).or_default()),
+            VarScope::Folder => folder.map(|id| self.folders.entry(id).or_default()),
         }
     }
 
@@ -363,11 +366,11 @@ impl VariableSets {
     pub fn set_var(
         &mut self,
         scope: VarScope,
-        group: Option<&str>,
+        folder: Option<Ulid>,
         key: &str,
         value: &str,
     ) -> bool {
-        let Some(vars) = self.scope_vars_mut(scope, group) else {
+        let Some(vars) = self.scope_vars_mut(scope, folder) else {
             return false;
         };
         let target = vars
@@ -385,24 +388,9 @@ impl VariableSets {
         true
     }
 
-    /// 分类改名：变量跟着搬；目标已有变量时按 key 合并，目标优先。
-    pub fn rename_group(&mut self, from: &str, to: &str) {
-        if from == to {
-            return;
-        }
-        let Some(moved) = self.groups.remove(from) else {
-            return;
-        };
-        let target = self.groups.entry(to.to_string()).or_default();
-        for v in moved {
-            if !target.iter().any(|t| t.key == v.key) {
-                target.push(v);
-            }
-        }
-    }
-
-    pub fn remove_group(&mut self, name: &str) {
-        self.groups.remove(name);
+    /// 删除文件夹时一并删掉它的变量。
+    pub fn remove_folder(&mut self, id: Ulid) {
+        self.folders.remove(&id);
     }
 
     /// 不与现有环境重名的名字：`base`、`base 2`、`base 3` …
@@ -642,8 +630,11 @@ pub struct SavedRequest {
     pub id: Ulid,
     pub name: String,
     pub draft: RequestDraft,
-    /// 分类名；侧栏按它分组展示（trim 后非空才生效），`None` = 未分类。v1 只保留字段。
-    #[serde(default)]
+    /// 所属文件夹（[`crate::folders::Collections`]）；`None` 或指向不存在的文件夹 = 未归类。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub folder: Option<Ulid>,
+    /// 旧版单层分类名：只读，启动时由 [`crate::folders::migrate`] 迁移成文件夹后清空，不再写出。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub group: Option<String>,
     /// v2 导入溯源；v1 只保留字段。
     #[serde(default)]
@@ -660,6 +651,7 @@ impl SavedRequest {
             id: Ulid::generate(),
             name: name.into(),
             draft,
+            folder: None,
             group: None,
             source: None,
             created_at: now,
@@ -1136,7 +1128,7 @@ mod tests {
             PreOp {
                 enabled: true,
                 kind: PreOpKind::SetVariable {
-                    scope: VarScope::Group,
+                    scope: VarScope::Folder,
                     key: "k".into(),
                     value: String::new(),
                 },
@@ -1147,7 +1139,8 @@ mod tests {
     }
 
     #[test]
-    fn context_stacks_globals_group_and_active_environment() {
+    fn context_stacks_globals_folders_and_active_environment() {
+        let grp = Ulid::generate();
         let env = Environment {
             variables: vec![Variable::new("a", "env")],
             ..Environment::new("dev")
@@ -1160,20 +1153,21 @@ mod tests {
             globals: vec![Variable::new("a", "g"), Variable::new("b", "g")],
             environments: vec![inactive, env.clone()],
             active_environment: None,
-            groups: BTreeMap::from([("grp".to_string(), vec![Variable::new("b", "grp")])]),
+            folders: BTreeMap::from([(grp, vec![Variable::new("b", "grp")])]),
+            groups: BTreeMap::new(),
         };
-        let resolve = |sets: &VariableSets, group: Option<&str>| {
-            let ctx = sets.context(group);
+        let resolve = |sets: &VariableSets, chain: &[Ulid]| {
+            let ctx = sets.context(chain);
             crate::vars::Resolver::new(&ctx)
                 .resolve("{{a}}/{{b}}")
                 .into_owned()
         };
         // 没激活环境：环境层为空，未激活的环境不参与
-        assert_eq!(resolve(&sets, None), "g/g");
-        assert_eq!(resolve(&sets, Some("grp")), "g/grp");
+        assert_eq!(resolve(&sets, &[]), "g/g");
+        assert_eq!(resolve(&sets, &[grp]), "g/grp");
         sets.active_environment = Some(env.id);
-        assert_eq!(resolve(&sets, Some("grp")), "env/grp");
-        assert_eq!(resolve(&sets, Some("other")), "env/g");
+        assert_eq!(resolve(&sets, &[grp]), "env/grp");
+        assert_eq!(resolve(&sets, &[Ulid::generate()]), "env/g");
     }
 
     #[test]
@@ -1492,15 +1486,17 @@ mod tests {
         sets.active_environment = Some(env.id);
         sets.environments.push(env);
         sets.globals.push(Variable::new("host", "h"));
-        sets.groups
-            .insert("订单".into(), vec![Variable::new("code", "418")]);
+        let folder = Ulid::generate();
+        sets.folders
+            .insert(folder, vec![Variable::new("code", "418")]);
         let back: VariableSets =
             serde_json::from_str(&serde_json::to_string(&sets).unwrap()).unwrap();
         assert_eq!(back, sets);
         assert_eq!(back.active_env().map(|e| e.name.as_str()), Some("dev"));
-        assert_eq!(back.group_vars(Some("订单")).len(), 1);
-        assert!(back.group_vars(Some("nope")).is_empty());
-        assert!(back.group_vars(None).is_empty());
+        assert_eq!(back.folder_vars(folder).len(), 1);
+        assert!(back.folder_vars(Ulid::generate()).is_empty());
+        // 旧的 groups 为空时不写出
+        assert!(!serde_json::to_string(&sets).unwrap().contains("\"groups\""));
     }
 
     #[test]
@@ -1508,7 +1504,7 @@ mod tests {
         let mut sets = VariableSets::default();
         // 没有激活环境 / 没有分类：写不进去
         assert!(!sets.set_var(VarScope::Environment, None, "k", "v"));
-        assert!(!sets.set_var(VarScope::Group, None, "k", "v"));
+        assert!(!sets.set_var(VarScope::Folder, None, "k", "v"));
         assert!(sets.set_var(VarScope::Global, None, "k", "v"));
         assert_eq!(sets.globals, vec![Variable::new("k", "v")]);
         // 已有的 key：只改值，secret / description 保留
@@ -1519,9 +1515,10 @@ mod tests {
         assert_eq!(sets.globals[0].value, "v2");
         assert!(sets.globals[0].secret);
         assert_eq!(sets.globals[0].description, "d");
-        // 分类：按名字建条目
-        assert!(sets.set_var(VarScope::Group, Some("g"), "code", "1"));
-        assert_eq!(sets.group_vars(Some("g"))[0].value, "1");
+        // 文件夹：按 id 建条目
+        let g = Ulid::generate();
+        assert!(sets.set_var(VarScope::Folder, Some(g), "code", "1"));
+        assert_eq!(sets.folder_vars(g)[0].value, "1");
         // 环境：写进激活的那个
         let env = Environment::new("dev");
         sets.active_environment = Some(env.id);
@@ -1547,7 +1544,7 @@ mod tests {
             sets.globals,
             vec![off("k", "old-off"), Variable::new("k", "new")]
         );
-        let ctx = sets.context(None);
+        let ctx = sets.context(&[]);
         assert_eq!(crate::vars::Resolver::new(&ctx).resolve("{{k}}"), "new");
 
         // 只有禁用行：改第一条并重新启用，secret / description 保留
@@ -1574,7 +1571,7 @@ mod tests {
                 off("k", "b"),
             ]
         );
-        let ctx = sets.context(None);
+        let ctx = sets.context(&[]);
         assert_eq!(crate::vars::Resolver::new(&ctx).resolve("{{k}}"), "new");
     }
 
@@ -1598,25 +1595,26 @@ mod tests {
     }
 
     #[test]
-    fn rename_group_moves_and_merges_target_wins() {
-        let mut sets = VariableSets::default();
-        sets.groups.insert(
-            "a".into(),
-            vec![Variable::new("x", "from-a"), Variable::new("only_a", "1")],
+    fn var_scope_folder_keeps_legacy_wire_name() {
+        assert_eq!(
+            serde_json::from_str::<VarScope>("\"group\"").unwrap(),
+            VarScope::Folder
         );
-        sets.groups
-            .insert("b".into(), vec![Variable::new("x", "from-b")]);
-        sets.rename_group("a", "b");
-        assert!(!sets.groups.contains_key("a"));
-        let b = sets.group_vars(Some("b"));
-        assert_eq!(b.len(), 2);
-        assert_eq!(b.iter().find(|v| v.key == "x").unwrap().value, "from-b");
-        assert!(b.iter().any(|v| v.key == "only_a"));
-        // 目标不存在：整体搬过去
-        sets.rename_group("b", "c");
-        assert_eq!(sets.group_vars(Some("c")).len(), 2);
-        sets.remove_group("c");
-        assert!(sets.groups.is_empty());
+        assert_eq!(
+            serde_json::to_string(&VarScope::Folder).unwrap(),
+            "\"group\""
+        );
+    }
+
+    #[test]
+    fn remove_folder_drops_its_variables() {
+        let mut sets = VariableSets::default();
+        let (a, b) = (Ulid::generate(), Ulid::generate());
+        sets.folders.insert(a, vec![Variable::new("x", "1")]);
+        sets.folders.insert(b, vec![Variable::new("y", "2")]);
+        sets.remove_folder(a);
+        assert!(sets.folder_vars(a).is_empty());
+        assert_eq!(sets.folder_vars(b).len(), 1);
     }
 
     #[test]

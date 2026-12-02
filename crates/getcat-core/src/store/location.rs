@@ -1,8 +1,8 @@
 //! 数据目录的独立引导配置与显式复制；不会把位置设置写进可切换的 settings.json。
 
 use super::{
-    DRAFTS_DIR, HISTORY_FILE, Layout, REQUESTS_DIR, SETTINGS_FILE, StoreError, VARIABLES_FILE,
-    WORKSPACE_FILE, write_atomic,
+    COLLECTIONS_FILE, DRAFTS_DIR, HISTORY_FILE, Layout, REQUESTS_DIR, SETTINGS_FILE, StoreError,
+    VARIABLES_FILE, WORKSPACE_FILE, write_atomic,
 };
 use serde::{Deserialize, Serialize};
 use std::{
@@ -14,7 +14,13 @@ const CONFIG_FILE: &str = "storage-location.json";
 const PORTABLE_CONFIG_FILE: &str = "getcat-storage.json";
 const PORTABLE_DATA_DIR: &str = "GetCatData";
 const MIGRATION_MARKER: &str = ".getcat-migration-in-progress";
-const ROOT_FILES: [&str; 4] = [WORKSPACE_FILE, SETTINGS_FILE, VARIABLES_FILE, HISTORY_FILE];
+const ROOT_FILES: [&str; 5] = [
+    WORKSPACE_FILE,
+    SETTINGS_FILE,
+    VARIABLES_FILE,
+    HISTORY_FILE,
+    COLLECTIONS_FILE,
+];
 
 #[derive(Debug, thiserror::Error)]
 pub enum LocationError {
@@ -394,6 +400,16 @@ mod tests {
         let path = root.join(file);
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         fs::write(path, bytes).unwrap();
+    }
+
+    #[test]
+    fn migration_copies_collections_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let loc = location(dir.path(), false);
+        data(&loc.system_root, "collections.json", b"tree");
+        let target = loc.select(&dir.path().join("target")).unwrap();
+        assert_eq!(loc.migrate_from_system(&target).unwrap(), 1);
+        assert_eq!(fs::read(target.join("collections.json")).unwrap(), b"tree");
     }
 
     #[test]

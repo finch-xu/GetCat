@@ -1,0 +1,280 @@
+//! 文件夹树（`collections.json`）：已保存请求的多级分类。
+//!
+//! 文件夹是实体，请求通过 `SavedRequest.folder` 指向它；磁盘上请求文件仍平铺在 `requests/`，
+//! 重命名 / 移动文件夹只改这一个文件。文件可能被手改或半途写坏，所以所有遍历都对环安全，
+//! 加载后先 [`Collections::repair`] 成一棵合法的树。
+
+use std::collections::HashSet;
+
+use serde::{Deserialize, Serialize};
+
+use crate::model::Ulid;
+
+pub mod migrate;
+
+/// 文件夹名的字节上限（与变量名一致）。
+pub const MAX_FOLDER_NAME_LEN: usize = 128;
+
+/// 一个文件夹；`parent = None` 表示挂在根上。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Folder {
+    pub id: Ulid,
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub parent: Option<Ulid>,
+    /// 同级排序键，小的在前；相同时按名字（大小写不敏感）。
+    #[serde(default)]
+    pub order: i64,
+}
+
+impl Folder {
+    pub fn new(name: impl Into<String>, parent: Option<Ulid>) -> Folder {
+        Folder {
+            id: Ulid::generate(),
+            name: name.into(),
+            parent,
+            order: 0,
+        }
+    }
+}
+
+/// `collections.json` 的顶层对象。
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct Collections {
+    #[serde(default)]
+    pub folders: Vec<Folder>,
+}
+
+/// 文件夹名归一化：trim 后非空、不超过 [`MAX_FOLDER_NAME_LEN`] 字节。
+pub fn normalize_folder_name(name: &str) -> Option<String> {
+    let name = name.trim();
+    (!name.is_empty() && name.len() <= MAX_FOLDER_NAME_LEN).then(|| name.to_string())
+}
+
+impl Collections {
+    pub fn get(&self, id: Ulid) -> Option<&Folder> {
+        self.folders.iter().find(|f| f.id == id)
+    }
+
+    pub fn get_mut(&mut self, id: Ulid) -> Option<&mut Folder> {
+        self.folders.iter_mut().find(|f| f.id == id)
+    }
+
+    /// 某个父级下的直接子文件夹，按 `order`、再按名字（大小写不敏感）排序。
+    pub fn children(&self, parent: Option<Ulid>) -> Vec<&Folder> {
+        let mut out: Vec<&Folder> = self.folders.iter().filter(|f| f.parent == parent).collect();
+        out.sort_by(|a, b| {
+            a.order
+                .cmp(&b.order)
+                .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
+        });
+        out
+    }
+
+    /// 从根到 `id` 的祖先链（含自身）；`None` 或不存在的 id 返回空。遇环截断。
+    pub fn chain(&self, id: Option<Ulid>) -> Vec<Ulid> {
+        let mut out = Vec::new();
+        let mut seen = HashSet::new();
+        let mut cursor = id;
+        while let Some(id) = cursor {
+            let Some(folder) = self.get(id) else { break };
+            if !seen.insert(id) {
+                break;
+            }
+            out.push(id);
+            cursor = folder.parent;
+        }
+        out.reverse();
+        out
+    }
+
+    /// 界面上显示的路径：`A / B / C`。
+    pub fn path_label(&self, id: Ulid) -> String {
+        self.chain(Some(id))
+            .into_iter()
+            .filter_map(|id| self.get(id).map(|f| f.name.as_str()))
+            .collect::<Vec<_>>()
+            .join(" / ")
+    }
+
+    /// 全部子孙（不含自身），先序。
+    pub fn descendants(&self, id: Ulid) -> Vec<Ulid> {
+        let mut out = Vec::new();
+        let mut seen = HashSet::from([id]);
+        let mut stack: Vec<Ulid> = self.children(Some(id)).iter().rev().map(|f| f.id).collect();
+        while let Some(next) = stack.pop() {
+            if !seen.insert(next) {
+                continue;
+            }
+            out.push(next);
+            stack.extend(self.children(Some(next)).iter().rev().map(|f| f.id));
+        }
+        out
+    }
+
+    /// 把 `id` 挂到 `new_parent` 下是否会成环（含挂到自己下面）。
+    pub fn would_cycle(&self, id: Ulid, new_parent: Option<Ulid>) -> bool {
+        new_parent.is_some_and(|p| self.chain(Some(p)).contains(&id))
+    }
+
+    /// 同一父级下是否已有同名文件夹（大小写不敏感），`except` 排除自身（重命名时）。
+    pub fn sibling_name_taken(
+        &self,
+        parent: Option<Ulid>,
+        name: &str,
+        except: Option<Ulid>,
+    ) -> bool {
+        let name = name.trim().to_lowercase();
+        self.folders.iter().any(|f| {
+            f.parent == parent && Some(f.id) != except && f.name.trim().to_lowercase() == name
+        })
+    }
+
+    /// 修成合法的树：重复 id 只留第一个；父级不存在或处在环上的节点挂到根。返回是否有改动。
+    pub fn repair(&mut self) -> bool {
+        let mut changed = false;
+        let mut ids = HashSet::new();
+        let before = self.folders.len();
+        self.folders.retain(|f| ids.insert(f.id));
+        changed |= self.folders.len() != before;
+        for ix in 0..self.folders.len() {
+            let Some(parent) = self.folders[ix].parent else {
+                continue;
+            };
+            // 父级不存在，或沿父链走回自己（在环上）→ 挂到根；逐个处理，环被第一个节点打断
+            let id = self.folders[ix].id;
+            let dangling = !ids.contains(&parent);
+            if dangling
+                || self.chain(Some(parent)).contains(&id)
+                || self.chain(Some(parent)).is_empty()
+            {
+                self.folders[ix].parent = None;
+                changed = true;
+            }
+        }
+        changed
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::{RequestDraft, SavedRequest};
+    use crate::store::codec;
+
+    /// A ⊃ B ⊃ C
+    fn abc() -> (Collections, Ulid, Ulid, Ulid) {
+        let a = Folder::new("A", None);
+        let b = Folder::new("B", Some(a.id));
+        let c = Folder::new("C", Some(b.id));
+        let ids = (a.id, b.id, c.id);
+        (
+            Collections {
+                folders: vec![c, a, b],
+            },
+            ids.0,
+            ids.1,
+            ids.2,
+        )
+    }
+
+    #[test]
+    fn chain_is_root_to_leaf() {
+        let (c, a, b, leaf) = abc();
+        assert_eq!(c.chain(Some(leaf)), vec![a, b, leaf]);
+        assert_eq!(c.chain(Some(a)), vec![a]);
+        assert!(c.chain(None).is_empty());
+        assert!(c.chain(Some(Ulid::generate())).is_empty());
+        assert_eq!(c.path_label(leaf), "A / B / C");
+    }
+
+    #[test]
+    fn would_cycle_rejects_self_and_descendants() {
+        let (c, a, b, leaf) = abc();
+        assert!(c.would_cycle(a, Some(a)));
+        assert!(c.would_cycle(a, Some(leaf)));
+        assert!(c.would_cycle(b, Some(leaf)));
+        assert!(!c.would_cycle(leaf, None));
+        assert!(!c.would_cycle(leaf, Some(a)));
+        assert_eq!(c.descendants(a), vec![b, leaf]);
+    }
+
+    #[test]
+    fn children_sort_by_order_then_name() {
+        let mut z = Folder::new("z", None);
+        z.order = -1;
+        let b = Folder::new("b", None);
+        let a = Folder::new("A", None);
+        let c = Collections {
+            folders: vec![b.clone(), a.clone(), z.clone()],
+        };
+        let names: Vec<_> = c.children(None).iter().map(|f| f.name.clone()).collect();
+        assert_eq!(names, ["z", "A", "b"]);
+    }
+
+    #[test]
+    fn repair_breaks_cycles_and_dangling_parents() {
+        let mut x = Folder::new("X", None);
+        let mut y = Folder::new("Y", None);
+        x.parent = Some(y.id);
+        y.parent = Some(x.id);
+        let z = Folder::new("Z", Some(Ulid::generate()));
+        let (xid, yid, zid) = (x.id, y.id, z.id);
+        let mut c = Collections {
+            folders: vec![x, y, z],
+        };
+        assert!(c.repair());
+        assert!(c.get(zid).unwrap().parent.is_none());
+        assert!(c.get(xid).unwrap().parent.is_none() || c.get(yid).unwrap().parent.is_none());
+        for id in [xid, yid, zid] {
+            let chain = c.chain(Some(id));
+            assert!(!chain.is_empty() && chain.len() <= 2);
+            assert_eq!(*chain.last().unwrap(), id);
+        }
+        assert!(!c.repair(), "修好后再修不应有改动");
+    }
+
+    #[test]
+    fn repair_dedupes_ids_keeping_first() {
+        let a = Folder::new("first", None);
+        let mut dup = a.clone();
+        dup.name = "second".into();
+        let mut c = Collections {
+            folders: vec![a.clone(), dup],
+        };
+        assert!(c.repair());
+        assert_eq!(c.folders.len(), 1);
+        assert_eq!(c.folders[0].name, "first");
+    }
+
+    #[test]
+    fn sibling_names_are_case_insensitive() {
+        let orders = Folder::new("Orders", None);
+        let sub = Folder::new("x", Some(orders.id));
+        let oid = orders.id;
+        let c = Collections {
+            folders: vec![orders, sub.clone()],
+        };
+        assert!(c.sibling_name_taken(None, "orders", None));
+        assert!(!c.sibling_name_taken(None, "orders", Some(oid)));
+        assert!(!c.sibling_name_taken(Some(sub.id), "orders", None));
+        assert!(c.sibling_name_taken(Some(oid), "X", None));
+    }
+
+    #[test]
+    fn normalize_folder_name_trims_and_limits() {
+        assert_eq!(normalize_folder_name("  a ").as_deref(), Some("a"));
+        assert_eq!(normalize_folder_name("   "), None);
+        assert_eq!(normalize_folder_name(&"x".repeat(129)), None);
+        assert!(normalize_folder_name(&"x".repeat(128)).is_some());
+    }
+
+    #[test]
+    fn saved_request_without_folder_omits_field() {
+        let r = SavedRequest::new("r", RequestDraft::default());
+        let json = String::from_utf8(codec::encode(&r).unwrap()).unwrap();
+        assert!(!json.contains("\"folder\""), "{json}");
+        assert!(!json.contains("\"group\""), "{json}");
+    }
+}

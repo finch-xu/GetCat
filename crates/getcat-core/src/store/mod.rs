@@ -13,12 +13,13 @@ use std::{
 
 pub use codec::{FORMAT_VERSION, StoreError};
 pub use disk::{
-    DRAFTS_DIR, HISTORY_FILE, Layout, LoadError, Loaded, REQUESTS_DIR, SETTINGS_FILE,
-    VARIABLES_FILE, WORKSPACE_FILE, copy_atomic, copy_atomic_user, load_all, write_atomic,
-    write_atomic_user,
+    COLLECTIONS_FILE, DRAFTS_DIR, HISTORY_FILE, Layout, LoadError, Loaded, REQUESTS_DIR,
+    SETTINGS_FILE, VARIABLES_FILE, WORKSPACE_FILE, copy_atomic, copy_atomic_user, load_all,
+    write_atomic, write_atomic_user,
 };
 pub use writer::{COALESCE_WINDOW, FLUSH_TIMEOUT, StoreWriter};
 
+use crate::folders::Collections;
 use crate::model::{
     AppSettings, HistoryEntry, HistoryLog, SavedRequest, TabDraft, TabId, Ulid, VariableSets,
     WorkspaceState,
@@ -88,6 +89,11 @@ impl Store {
     pub fn write_variables(&self, sets: VariableSets) {
         let path = self.layout.variables_path();
         self.writer.write(path, move || codec::encode(&sets));
+    }
+
+    pub fn write_collections(&self, collections: Collections) {
+        let path = self.layout.collections_path();
+        self.writer.write(path, move || codec::encode(&collections));
     }
 
     pub fn write_history(&self, entries: Vec<HistoryEntry>) {
@@ -231,6 +237,46 @@ mod tests {
         store.write_variables(sets.clone());
         assert!(store.flush());
         assert_eq!(store.load_all().variables, Some(sets));
+    }
+
+    #[test]
+    fn write_collections_round_trips() {
+        let (_dir, store) = open(Duration::ZERO);
+        let root = crate::folders::Folder::new("A", None);
+        let child = crate::folders::Folder::new("B", Some(root.id));
+        let collections = crate::folders::Collections {
+            folders: vec![root, child],
+        };
+        store.write_collections(collections.clone());
+        assert!(store.flush());
+        assert_eq!(store.load_all().collections, Some(collections));
+    }
+
+    #[test]
+    fn corrupt_collections_is_quarantined_and_reported() {
+        let (dir, store) = open(Duration::ZERO);
+        let path = dir.path().join(COLLECTIONS_FILE);
+        std::fs::write(&path, br#"{"version":1,"folders":5}"#).unwrap();
+        let loaded = store.load_all();
+        assert_eq!(loaded.collections, None);
+        assert!(loaded.errors.iter().any(|e| e.path == path));
+        assert!(!path.exists(), "损坏文件应被改名隔离");
+    }
+
+    #[test]
+    fn loading_collections_repairs_cycles() {
+        let (dir, store) = open(Duration::ZERO);
+        let mut x = crate::folders::Folder::new("X", None);
+        let mut y = crate::folders::Folder::new("Y", None);
+        x.parent = Some(y.id);
+        y.parent = Some(x.id);
+        let bytes = codec::encode(&crate::folders::Collections {
+            folders: vec![x, y],
+        })
+        .unwrap();
+        std::fs::write(dir.path().join(COLLECTIONS_FILE), bytes).unwrap();
+        let loaded = store.load_all().collections.unwrap();
+        assert!(loaded.folders.iter().any(|f| f.parent.is_none()));
     }
 
     #[test]
