@@ -9070,3 +9070,117 @@ fn folder_menu_opens_runner_with_folder(cx: &mut TestAppContext) {
         assert_eq!(runner.rows[0].item.name, "ping");
     });
 }
+
+/// 回 `Set-Cookie: sid=<value>` 的服务（一直应答）。
+fn set_cookie_server(value: &'static str) -> String {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    std::thread::spawn(move || {
+        for mut stream in listener.incoming().flatten() {
+            let mut buf = [0u8; 4096];
+            let mut got = Vec::new();
+            while let Ok(n) = stream.read(&mut buf) {
+                if n == 0 {
+                    break;
+                }
+                got.extend_from_slice(&buf[..n]);
+                if got.windows(4).any(|w| w == b"\r\n\r\n") {
+                    break;
+                }
+            }
+            let head = format!(
+                "HTTP/1.1 200 OK\r\nSet-Cookie: sid={value}; Path=/\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+            );
+            let _ = stream.write_all(head.as_bytes());
+            let _ = stream.flush();
+        }
+    });
+    format!("http://{addr}")
+}
+
+/// 运行中收到的 cookie 落在开始运行时那个环境的罐里（中途切环境不影响），并且会落盘。
+#[gpui_kit::test]
+fn runner_cookies_stay_in_the_starting_environment_and_persist(cx: &mut TestAppContext) {
+    let (cx, store, _dir) = init_with_store(cx);
+    let base = set_cookie_server("abc");
+    let (folder, saved) = runner_fixture(cx, &[("login", format!("{base}/login"))]);
+    let dev = Environment {
+        id: Ulid::generate(),
+        name: "dev".into(),
+        variables: vec![],
+    };
+    let prod = Environment {
+        id: Ulid::generate(),
+        name: "prod".into(),
+        variables: vec![],
+    };
+    let (dev_id, prod_id) = (dev.id, prod.id);
+    cx.update(|_, cx| {
+        variables::install(
+            cx,
+            Some(getcat_core::model::VariableSets {
+                environments: vec![dev, prod],
+                active_environment: Some(dev_id),
+                ..Default::default()
+            }),
+            true,
+        );
+        crate::state::cookies::load(cx, None, true);
+    });
+    let runner = new_runner(cx);
+    cx.update(|_, cx| {
+        runner.update(cx, |r, cx| {
+            r.select_folder(folder, &saved, cx);
+            r.start(&saved, cx);
+        });
+        // 运行刚开始就切到 prod
+        variables::set_active_environment(cx, Some(prod_id));
+    });
+    wait_runner_done(&runner, cx);
+    cx.run_until_parked();
+    let (in_dev, in_prod) = cx.read(|app| {
+        let jar = crate::state::cookies::jar(app).unwrap();
+        (
+            jar.list(&dev_id.to_string()),
+            jar.list(&prod_id.to_string()),
+        )
+    });
+    assert_eq!(in_dev.len(), 1, "{in_dev:?}");
+    assert_eq!(in_dev[0].value, "abc");
+    assert!(in_prod.is_empty(), "{in_prod:?}");
+    assert!(store.flush());
+    let file = std::fs::read_to_string(store.layout().cookies_path()).unwrap();
+    assert!(file.contains("\"abc\""), "{file}");
+}
+
+/// 运行中取到 / 刷新的 OAuth 令牌在运行结束时落盘（运行器的请求不经过单请求的完成回调）。
+#[gpui_kit::test]
+fn runner_persists_oauth_tokens_obtained_during_the_run(cx: &mut TestAppContext) {
+    let (cx, store, _dir) = init_with_store(cx);
+    let (base, _) = recording_json_server("{}");
+    let (folder, saved) = runner_fixture(cx, &[("x", format!("{base}/x"))]);
+    cx.update(|_, cx| crate::state::oauth::load(cx, None, true));
+    let runner = new_runner(cx);
+    cx.update(|_, cx| {
+        runner.update(cx, |r, cx| {
+            r.select_folder(folder, &saved, cx);
+            r.start(&saved, cx);
+        });
+        // 模拟运行中某个请求刷新了令牌（tokio 线程直接写共享缓存）
+        crate::state::oauth::tokens(cx).unwrap().put(
+            "fp",
+            getcat_core::auth::oauth2::StoredToken {
+                access_token: "fresh-token".into(),
+                refresh_token: None,
+                expires_at_ms: None,
+                token_type: "Bearer".into(),
+                scope: String::new(),
+            },
+        );
+    });
+    wait_runner_done(&runner, cx);
+    cx.run_until_parked();
+    assert!(store.flush());
+    let file = std::fs::read_to_string(store.layout().oauth_tokens_path()).unwrap_or_default();
+    assert!(file.contains("fresh-token"), "{file}");
+}

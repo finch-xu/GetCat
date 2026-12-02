@@ -11,7 +11,7 @@ use serde_json::Value;
 
 use crate::model::{
     AssertOp, PostOp, PostOpKind, PreOp, PreOpKind, ResponseMeta, ResponseSource, Ulid, VarScope,
-    VariableSets,
+    Variable, VariableSets,
 };
 use crate::vars::{self, Resolver};
 
@@ -123,6 +123,17 @@ pub struct PreReport {
 /// 前置操作：逐条替换值并写入；每条都按**当时**的变量表替换，所以后一条能引用前一条。
 /// `chain` 是请求所在文件夹的祖先链（根 → 叶，见 `Collections::chain`）；文件夹作用域写入链尾。
 pub fn run_pre_ops(ops: &[PreOp], sets: &mut VariableSets, chain: &[Ulid]) -> PreReport {
+    run_pre_ops_with(ops, sets, chain, &[])
+}
+
+/// 同 [`run_pre_ops`]，值替换时再叠一层最高优先级的 `overlay`（运行器的数据行）。
+/// overlay 只参与读取，不会被写进变量表。
+pub fn run_pre_ops_with(
+    ops: &[PreOp],
+    sets: &mut VariableSets,
+    chain: &[Ulid],
+    overlay: &[Variable],
+) -> PreReport {
     let folder = chain.last().copied();
     let mut report = PreReport::default();
     for op in ops.iter().filter(|o| o.enabled) {
@@ -131,7 +142,7 @@ pub fn run_pre_ops(ops: &[PreOp], sets: &mut VariableSets, chain: &[Ulid]) -> Pr
                 Err(f) => OpOutcome::Failed(f),
                 Ok(key) => {
                     let value = {
-                        let ctx = sets.context(chain);
+                        let ctx = sets.context(chain).with_overlay(overlay);
                         let mut resolver = Resolver::new(&ctx);
                         let value = resolver.resolve(value).into_owned();
                         report.unresolved.extend(resolver.finish());

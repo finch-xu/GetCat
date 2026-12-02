@@ -2,8 +2,9 @@
 use std::path::PathBuf;
 
 use getcat_core::client_cert::ClientSet;
+use getcat_core::cookies::SharedJar;
 use getcat_core::http::{self, BodyStore, HttpRequest, HttpResponse, RequestError, StreamEvent};
-use getcat_core::model::{HttpVersionPref, RequestSettings};
+use getcat_core::model::{HttpVersionPref, RequestSettings, VariableSets};
 use getcat_core::store::{copy_atomic_user, write_atomic_user};
 use getcat_core::vars;
 use gpui_kit::{App, Global, Task};
@@ -27,16 +28,26 @@ pub fn init(cx: &mut App) {
 /// 按请求设置重建全局 client（设置改动后调用）。正在进行的请求继续用旧 client 直到结束。
 /// 代理地址与例外列表里的 `{{var}}` 按全局变量 + 当前环境展开（client 级设置，不看文件夹）。
 pub fn rebuild_client(cx: &mut App, settings: &RequestSettings) {
+    let jar = cookies::jar(cx);
+    let clients = build_clients(settings, variables::variables(cx), jar.as_ref());
+    cx.set_global(HttpClient(clients));
+}
+
+/// 按请求设置与给定变量表（展开代理里的 `{{var}}`）建一组 client，挂上 `jar`。
+/// 集合运行器用它建一组挂着自己罐的 client（作用域固定在开始运行时的环境）。
+pub fn build_clients(
+    settings: &RequestSettings,
+    sets: &VariableSets,
+    jar: Option<&SharedJar>,
+) -> ClientSet {
     let mut settings = settings.clone();
     if proxy_uses_variables(&settings) {
-        let sets = variables::variables(cx);
         let ctx = sets.context(&[]);
         let mut resolver = vars::Resolver::new(&ctx);
         resolver.resolve_in(&mut settings.proxy.url);
         resolver.resolve_in(&mut settings.proxy.no_proxy);
     }
-    let jar = cookies::jar(cx);
-    cx.set_global(HttpClient(http::build_client_set(&settings, jar.as_ref())));
+    http::build_client_set(&settings, jar)
 }
 
 /// 代理设置是否引用了变量：是的话变量一变就得重建 client。

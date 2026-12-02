@@ -9,8 +9,10 @@ use crate::client_cert::ClientSet;
 use crate::folders::Collections;
 use crate::folders::effective::compose;
 use crate::http::{self, HttpResponse};
-use crate::model::{HttpVersionPref, Method, PostOp, PreOp, Ulid, Variable, VariableSets};
-use crate::ops::{self, OpOutcome, PostReport};
+use crate::model::{
+    HttpVersionPref, Method, PostOp, PostOpKind, PreOp, PreOpKind, Ulid, Variable, VariableSets,
+};
+use crate::ops::{self, OpFailure, OpOutcome, PostReport};
 use crate::pipeline;
 use crate::runner::RunItem;
 
@@ -149,7 +151,14 @@ pub async fn run(
                 break 'outer;
             }
             on_event(RunEvent::Started { iteration, index });
-            let result = run_one(item, iteration, row, opts.http_version, env).await;
+            // 发送前后各取一次：前置 / 提取可能改了某个 secret 变量的值
+            let mut secrets = secret_values(&env.sets, &env.collections.chain(item.folder));
+            let mut result = run_one(item, iteration, row, opts.http_version, env).await;
+            secrets.extend(secret_values(
+                &env.sets,
+                &env.collections.chain(item.folder),
+            ));
+            mask_result(&mut result, secrets);
             let failed = !result.passed();
             summary.results.push(result.clone());
             on_event(RunEvent::Finished(result));
@@ -161,6 +170,67 @@ pub async fn run(
     }
     summary.duration_ms = started.elapsed().as_millis() as u64;
     summary
+}
+
+/// 当前生效的、标了 secret 的变量值（全局、文件夹链、激活环境）。
+fn secret_values(sets: &VariableSets, chain: &[Ulid]) -> Vec<String> {
+    let folders = chain.iter().flat_map(|id| sets.folder_vars(*id));
+    let env = sets
+        .active_env()
+        .map(|e| e.variables.as_slice())
+        .unwrap_or(&[]);
+    sets.globals
+        .iter()
+        .chain(folders)
+        .chain(env)
+        .filter(|v| v.enabled && v.secret && !v.value.is_empty())
+        .map(|v| v.value.clone())
+        .collect()
+}
+
+const MASK: &str = "***";
+
+/// 结果会进 CLI 输出、JSON / JUnit 报告（通常是 CI 日志与产物），把 secret 变量的值换成 `***`。
+fn mask_result(result: &mut RequestResult, mut secrets: Vec<String>) {
+    if secrets.is_empty() {
+        return;
+    }
+    // 长的先换：一个 secret 是另一个的子串时不会只换掉一半
+    secrets.sort_by_key(|s| std::cmp::Reverse(s.len()));
+    secrets.dedup();
+    let mask = |text: &mut String| {
+        for secret in &secrets {
+            if text.contains(secret.as_str()) {
+                *text = text.replace(secret.as_str(), MASK);
+            }
+        }
+    };
+    mask(&mut result.url);
+    if let Some(error) = &mut result.error {
+        mask(error);
+    }
+    for (op, outcome) in &mut result.post {
+        if let PostOpKind::Assert { expected, .. } = &mut op.kind {
+            mask(expected);
+        }
+        if let OpOutcome::Failed(failure) = outcome {
+            match failure {
+                OpFailure::Mismatch { actual, expected } => {
+                    mask(actual);
+                    mask(expected);
+                }
+                OpFailure::Unexpected { actual } => mask(actual),
+                OpFailure::InvalidKey(text)
+                | OpFailure::PathNotFound(text)
+                | OpFailure::HeaderNotFound(text) => mask(text),
+                _ => {}
+            }
+        }
+    }
+    for (op, _) in &mut result.pre {
+        let PreOpKind::SetVariable { value, .. } = &mut op.kind;
+        mask(value);
+    }
 }
 
 async fn run_one(
@@ -327,6 +397,50 @@ mod tests {
                 .iter()
                 .any(|v| v.key == "token" && v.value == "abc")
         );
+    }
+
+    /// 标了 secret 的变量值不能出现在结果里（CLI 输出与报告会进 CI 日志 / 产物）。
+    #[tokio::test]
+    async fn secret_values_are_masked_in_results() {
+        let server = MockServer::start().await;
+        Mock::given(path("/x"))
+            .respond_with(ResponseTemplate::new(200).insert_header("x-echo", "s3cr3t-key"))
+            .mount(&server)
+            .await;
+        let mut env = env();
+        env.sets.globals.push(Variable {
+            secret: true,
+            ..Variable::new("apiKey", "s3cr3t-key")
+        });
+        let mut ok = item("ok", format!("{}/x?key={{{{apiKey}}}}", server.uri()));
+        ok.draft.post_ops.push(PostOp {
+            enabled: true,
+            kind: PostOpKind::Assert {
+                subject: ResponseSource::Header {
+                    name: "x-echo".into(),
+                },
+                op: AssertOp::Equals,
+                expected: "{{apiKey}}-nope".into(),
+            },
+        });
+        let bad = item("bad", "ht!tp://{{apiKey}}".into());
+        let summary = run(
+            &[ok, bad],
+            &RunOptions::default(),
+            &mut env,
+            &AtomicBool::new(false),
+            |_| {},
+        )
+        .await;
+        let dump = format!("{:?}", summary.results);
+        assert!(!dump.contains("s3cr3t"), "{dump}");
+        assert!(
+            summary.results[0].url.contains("key=***"),
+            "{}",
+            summary.results[0].url
+        );
+        assert!(!crate::runner::report::to_json(&summary).contains("s3cr3t"));
+        assert!(!crate::runner::report::to_junit(&summary, "s").contains("s3cr3t"));
     }
 
     #[tokio::test]

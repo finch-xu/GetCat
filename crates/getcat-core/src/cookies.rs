@@ -240,6 +240,27 @@ impl SharedJar {
     }
 }
 
+/// 把某个作用域里 `after` 相对 `base` 的变化（新增、改值、删除）应用到 `target`。
+/// 集合运行器用：运行有自己的罐（作用域固定在开始时的环境），收到的 cookie 按条合并回应用的罐，
+/// 运行期间用户在应用里对其它 cookie 的编辑不受影响。
+pub fn apply_scope_changes(
+    target: &SharedJar,
+    scope: &str,
+    base: &[CookieRecord],
+    after: &[CookieRecord],
+) {
+    for record in after.iter().filter(|r| !base.contains(r)) {
+        // 记录来自另一只罐，已经规范化过；插不进去（不该发生）就跳过这一条
+        let _ = target.upsert(scope, record.clone(), None);
+    }
+    for gone in base
+        .iter()
+        .filter(|b| !after.iter().any(|a| a.key() == b.key()))
+    {
+        target.remove(scope, &gone.key());
+    }
+}
+
 impl reqwest::cookie::CookieStore for SharedJar {
     fn set_cookies(&self, cookie_headers: &mut dyn Iterator<Item = &HeaderValue>, url: &Url) {
         let mut state = self.lock();
@@ -470,6 +491,33 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(check.status(), 404, "关闭时不发");
+    }
+
+    #[test]
+    fn apply_scope_changes_merges_adds_updates_and_removals() {
+        let record = |name: &str, value: &str| CookieRecord {
+            name: name.into(),
+            value: value.into(),
+            domain: "example.com".into(),
+            path: "/".into(),
+            host_only: false,
+            secure: false,
+            http_only: false,
+            expires_ms: None,
+        };
+        let target = SharedJar::default();
+        target.upsert("s", record("keep", "1"), None).unwrap();
+        target.upsert("s", record("old", "1"), None).unwrap();
+        target.upsert("s", record("gone", "1"), None).unwrap();
+        let base = vec![record("gone", "1"), record("old", "1")];
+        let after = vec![record("new", "1"), record("old", "2")];
+        apply_scope_changes(&target, "s", &base, &after);
+        let names: Vec<_> = target
+            .list("s")
+            .into_iter()
+            .map(|r| format!("{}={}", r.name, r.value))
+            .collect();
+        assert_eq!(names, ["keep=1", "new=1", "old=2"]);
     }
 
     #[test]

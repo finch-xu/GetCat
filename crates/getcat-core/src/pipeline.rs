@@ -34,7 +34,7 @@ pub fn prepare_send(
         };
     }
     let mut next = sets.clone();
-    let pre = ops::run_pre_ops(&draft.pre_ops, &mut next, chain);
+    let pre = ops::run_pre_ops_with(&draft.pre_ops, &mut next, chain, overlay);
     let mut resolved = vars::resolve_draft(draft, &next.context(chain).with_overlay(overlay));
     resolved.unresolved.extend(pre.unresolved);
     PreparedSend {
@@ -68,6 +68,28 @@ mod tests {
             url: url.into(),
             ..Default::default()
         }
+    }
+
+    /// 数据行变量在前置操作的值里也要能用（用行里的账号拼出鉴权值是常见写法）。
+    #[test]
+    fn pre_ops_see_the_overlay() {
+        let mut d = draft("https://h/{{basic}}");
+        d.pre_ops.push(PreOp {
+            enabled: true,
+            kind: PreOpKind::SetVariable {
+                scope: VarScope::Global,
+                key: "basic".into(),
+                value: "{{user}}:{{pass}}".into(),
+            },
+        });
+        let row = [Variable::new("user", "u"), Variable::new("pass", "p")];
+        let p = prepare_send(d, &sets(), &[], &row);
+        assert_eq!(p.resolved.draft.url, "https://h/u:p");
+        assert!(
+            p.resolved.unresolved.is_empty(),
+            "{:?}",
+            p.resolved.unresolved
+        );
     }
 
     #[test]

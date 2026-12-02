@@ -6,6 +6,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
+use getcat_core::cookies::{self as core_cookies, CookieRecord, GLOBAL_SCOPE, SharedJar};
 use getcat_core::model::{HttpVersionPref, SavedRequest, Ulid, Variable, VariableSets};
 use getcat_core::runner::{
     self, RequestResult, RunEnv, RunEvent, RunItem, RunOptions, RunSummary, merge_variable_changes,
@@ -14,8 +15,8 @@ use gpui_kit::{Context, EventEmitter, Task};
 use gpui_tokio::Tokio;
 use tokio::sync::mpsc;
 
-use crate::bridge::HttpClient;
-use crate::state::{collections, oauth, variables};
+use crate::bridge;
+use crate::state::{collections, cookies, oauth, settings, variables};
 
 /// 数据文件上限：再大就不是"测试数据"了，读进内存、逐行建变量表也不划算。
 pub const DATA_FILE_MAX_BYTES: u64 = 10 * 1024 * 1024;
@@ -52,6 +53,14 @@ impl DataFile {
     }
 }
 
+/// 运行自己的 cookie 罐：作用域固定在开始运行时的环境，中途切环境不影响这次运行。
+/// `synced` 是上次合并回应用罐时的内容，用来算增量。
+struct RunCookies {
+    jar: SharedJar,
+    scope: String,
+    synced: Vec<CookieRecord>,
+}
+
 /// 运行结束（正常结束、取消或出错）时发出，界面据此刷新或提示。
 #[derive(Debug, Clone)]
 pub struct RunFinished;
@@ -75,6 +84,7 @@ pub struct RunnerState {
     started: Option<Instant>,
     cancel: Arc<AtomicBool>,
     task: Option<Task<()>>,
+    cookies: Option<RunCookies>,
 }
 
 impl EventEmitter<RunFinished> for RunnerState {}
@@ -98,6 +108,7 @@ impl Default for RunnerState {
             started: None,
             cancel: Arc::new(AtomicBool::new(false)),
             task: None,
+            cookies: None,
         }
     }
 }
@@ -249,9 +260,18 @@ impl RunnerState {
         }
         let opts = self.options();
         let base = variables::variables(cx).clone();
-        let Some(clients) = cx.try_global::<HttpClient>().map(|c| c.0.clone()) else {
-            return;
-        };
+        let scope = base
+            .active_environment
+            .map(|id| id.to_string())
+            .unwrap_or_else(|| GLOBAL_SCOPE.to_string());
+        let jar = SharedJar::new(cookies::jar(cx).map(|j| j.snapshot()).unwrap_or_default());
+        jar.set_scope(&scope);
+        let clients = bridge::build_clients(&settings::settings(cx).request, &base, Some(&jar));
+        self.cookies = Some(RunCookies {
+            synced: jar.list(&scope),
+            jar,
+            scope,
+        });
         let mut env = RunEnv {
             collections: collections::collections(cx).clone(),
             sets: base.clone(),
@@ -283,6 +303,7 @@ impl RunnerState {
         self.task = Some(cx.spawn(async move |this, cx| {
             while let Some(result) = rx.recv().await {
                 let alive = this.update(cx, |s, cx| {
+                    s.sync_session_state(cx);
                     s.results.push(result);
                     if let RunPhase::Running { done, .. } = &mut s.phase {
                         *done += 1;
@@ -297,6 +318,22 @@ impl RunnerState {
             let _ = this.update(cx, |s, cx| s.finish(outcome, &base, cx));
         }));
         cx.notify();
+    }
+
+    /// 把运行中收到的 cookie 合并回应用的罐，并把罐与令牌缓存的变化落盘
+    /// （单请求发送由完成回调落盘，运行器的请求不经过那里）。
+    fn sync_session_state(&mut self, cx: &mut Context<Self>) {
+        if let Some(run) = &mut self.cookies {
+            let after = run.jar.list(&run.scope);
+            if after != run.synced
+                && let Some(app_jar) = cookies::jar(cx)
+            {
+                core_cookies::apply_scope_changes(&app_jar, &run.scope, &run.synced, &after);
+                run.synced = after;
+            }
+        }
+        cookies::persist_if_changed(cx);
+        oauth::persist_if_changed(cx);
     }
 
     fn finish(
@@ -319,6 +356,8 @@ impl RunnerState {
                 self.summary = Some(self.partial_summary(false));
             }
         }
+        self.sync_session_state(cx);
+        self.cookies = None;
         self.phase = RunPhase::Done;
         self.task = None;
         cx.emit(RunFinished);
@@ -345,6 +384,9 @@ impl RunnerState {
         }
         self.cancel.store(true, Ordering::Relaxed);
         self.task = None;
+        // cookie / 令牌是服务端给的真实状态，停下也要保留（变量不写回）
+        self.sync_session_state(cx);
+        self.cookies = None;
         self.summary = Some(self.partial_summary(true));
         self.phase = RunPhase::Done;
         cx.emit(RunFinished);
