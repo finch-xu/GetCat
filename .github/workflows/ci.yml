@@ -1,9 +1,32 @@
 name: CI
 
+# 按需触发，不再随 push / PR 自动跑，省 Actions 额度。
+# 用法：GitHub 网页 Actions → CI → Run workflow，或命令行
+#   gh workflow run ci.yml                                  # 三平台测试（默认）
+#   gh workflow run ci.yml -f platforms=windows             # 只测 Windows
+#   gh workflow run ci.yml -f test=false -f package=true    # 只打测试包
+#   gh workflow run ci.yml --ref <branch>                   # 测某个分支
+# 正式发版仍由 release.yml 在推 v* tag 时触发。
 on:
-  push:
-    branches: [main]
-  pull_request:
+  workflow_dispatch:
+    inputs:
+      platforms:
+        description: 要跑的平台
+        type: choice
+        default: all
+        options: [all, macos, linux, windows]
+      test:
+        description: 运行 fmt / clippy / build / test
+        type: boolean
+        default: true
+      package:
+        description: 打未签名测试包（上传为 workflow artifact，保留 7 天）
+        type: boolean
+        default: false
+      licenses:
+        description: 依赖许可证检查（cargo-deny）
+        type: boolean
+        default: false
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -19,12 +42,36 @@ env:
   RUST_BACKTRACE: 1
 
 jobs:
+  # 把 platforms 输入翻译成 test / package 两个矩阵
+  plan:
+    name: Plan
+    runs-on: ubuntu-latest
+    outputs:
+      test: ${{ steps.plan.outputs.test }}
+      package: ${{ steps.plan.outputs.package }}
+    steps:
+      - id: plan
+        env:
+          PLATFORMS: ${{ inputs.platforms }}
+        run: |
+          case "$PLATFORMS" in
+            macos)   test='["macos-latest"]'   package='[{"os":"macos","arch":"arm64","runner":"macos-latest"}]' ;;
+            linux)   test='["ubuntu-latest"]'  package='[{"os":"linux","arch":"x64","runner":"ubuntu-22.04"}]' ;;
+            windows) test='["windows-latest"]' package='[{"os":"windows","arch":"x64","runner":"windows-latest"}]' ;;
+            *)       test='["macos-latest","ubuntu-latest","windows-latest"]'
+                     package='[{"os":"macos","arch":"arm64","runner":"macos-latest"},{"os":"linux","arch":"x64","runner":"ubuntu-22.04"},{"os":"windows","arch":"x64","runner":"windows-latest"}]' ;;
+          esac
+          echo "test=$test" >> "$GITHUB_OUTPUT"
+          echo "package=$package" >> "$GITHUB_OUTPUT"
+
   test:
     name: ${{ matrix.os }}
+    needs: plan
+    if: inputs.test
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-latest, ubuntu-latest, windows-latest]
+        os: ${{ fromJSON(needs.plan.outputs.test) }}
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -110,8 +157,78 @@ jobs:
       - name: Test
         run: cargo test --workspace --locked
 
+  # 未签名测试包：macOS 用 ad-hoc 签名，下载后需 `xattr -dr com.apple.quarantine GetCat.app`
+  # 才能打开；不进 release、不签 minisign，应用内更新器不会拿到它们。
+  package:
+    name: Package ${{ matrix.os }}-${{ matrix.arch }}
+    needs: plan
+    if: inputs.package
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.plan.outputs.package) }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: package-${{ matrix.os }}-${{ matrix.arch }}
+
+      - name: Install Linux dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y gcc g++ clang libfontconfig-dev libwayland-dev \
+            libxkbcommon-x11-dev libx11-xcb-dev libssl-dev libzstd-dev \
+            libvulkan1 vulkan-validationlayers
+
+      - name: Install WiX
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          dotnet tool install --global wix --version 6.*
+          if ($LASTEXITCODE -ne 0) { throw "wix 安装失败（exit $LASTEXITCODE）" }
+          wix extension add -g WixToolset.Util.wixext/6.0.0
+          if ($LASTEXITCODE -ne 0) { throw "wix 扩展安装失败（exit $LASTEXITCODE）" }
+
+      - name: Build & package (macOS)
+        if: runner.os == 'macOS'
+        env:
+          TARGET: aarch64-apple-darwin
+          ARCH_LABEL: ${{ matrix.arch }}
+        run: scripts/bundle-macos.sh
+
+      - name: Build & package (Linux)
+        if: runner.os == 'Linux'
+        env:
+          ARCH_LABEL: ${{ matrix.arch }}
+        run: scripts/package-linux.sh
+
+      - name: Build & package (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        env:
+          ARCH_LABEL: ${{ matrix.arch }}
+        run: scripts/package-windows.ps1
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: GetCat-${{ matrix.os }}-${{ matrix.arch }}-${{ github.sha }}
+          path: |
+            dist/GetCat-*.dmg
+            dist/GetCat-*.tar.gz
+            dist/GetCat-*.exe
+            dist/GetCat-*.msi
+          if-no-files-found: error
+          retention-days: 7
+
   licenses:
     name: Licenses
+    if: inputs.licenses
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
