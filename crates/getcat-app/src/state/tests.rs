@@ -8271,3 +8271,123 @@ fn extract_filter_as_variable_adds_post_op(cx: &mut TestAppContext) {
         );
     });
 }
+
+fn compare_status_text(
+    ws: &Entity<Workspace>,
+    cx: &mut VisualTestContext,
+) -> Result<(usize, usize), String> {
+    use crate::ui::compare_sheet::CompareStatus;
+    wait_until(cx, |cx| {
+        cx.read(|app| {
+            !matches!(
+                ws.read(app).compare_sheet.read(app).status,
+                CompareStatus::Loading | CompareStatus::Idle
+            )
+        })
+    });
+    cx.read(|app| match &ws.read(app).compare_sheet.read(app).status {
+        CompareStatus::Ready {
+            deleted, inserted, ..
+        } => Ok((*deleted, *inserted)),
+        CompareStatus::Failed(e) => Err(e.to_string()),
+        _ => unreachable!(),
+    })
+}
+
+/// 历史条目（保存了正文）与当前标签的响应对比：JSON 美化后逐行比。
+#[gpui_kit::test]
+fn compare_history_with_current_response(cx: &mut TestAppContext) {
+    use crate::state::workspace::CompareSource;
+    let (cx, _store, _dir) = init_with_store(cx);
+    let ws = cx.update(|window, cx| cx.new(|cx| Workspace::new(window, cx)));
+    cx.update(|_, cx| settings::update(cx, |s| s.history.save_responses = true));
+    send_from_workspace(&ws, &fake_json_server(r#"{"a":1,"b":2}"#), cx);
+    let old = cx.read(|app| ws.read(app).history()[0].id);
+    send_from_workspace(&ws, &fake_json_server(r#"{"a":1,"b":3}"#), cx);
+    cx.update(|_, cx| {
+        ws.update(cx, |ws, cx| {
+            ws.start_compare(CompareSource::History(old), CompareSource::Current, cx)
+        })
+    });
+    assert_eq!(compare_status_text(&ws, cx), Ok((1, 1)));
+    cx.read(|app| {
+        let sheet = ws.read(app).compare_sheet.read(app);
+        assert!(sheet.left.contains("GET"));
+        assert!(sheet.right.contains("200"));
+    });
+    // 渲染抽屉内容不崩
+    let sheet = cx.read(|app| ws.read(app).compare_sheet.clone());
+    cx.draw(
+        gpui_kit::point(gpui_kit::px(0.), gpui_kit::px(0.)),
+        gpui_kit::size(gpui_kit::px(760.), gpui_kit::px(600.)),
+        |_, _| sheet.clone().into_any_element(),
+    );
+}
+
+/// 标记一条，再与另一条对比：较早的放左边；相同内容报「完全相同」。
+#[gpui_kit::test]
+fn compare_two_history_entries(cx: &mut TestAppContext) {
+    use crate::state::workspace::CompareSource;
+    let (cx, _store, _dir) = init_with_store(cx);
+    let ws = cx.update(|window, cx| cx.new(|cx| Workspace::new(window, cx)));
+    cx.update(|_, cx| settings::update(cx, |s| s.history.save_responses = true));
+    send_from_workspace(&ws, &fake_json_server("line1\nline2\n"), cx);
+    send_from_workspace(&ws, &fake_json_server("line1\nline2\nline3\n"), cx);
+    let (newer, older) = cx.read(|app| {
+        let h = ws.read(app).history();
+        (h[0].id, h[1].id)
+    });
+    cx.update(|_, cx| {
+        ws.update(cx, |ws, cx| {
+            ws.mark_history_for_compare(older, cx);
+            ws.start_compare(
+                CompareSource::History(older),
+                CompareSource::History(newer),
+                cx,
+            )
+        })
+    });
+    assert_eq!(compare_status_text(&ws, cx), Ok((0, 1)));
+    cx.update(|_, cx| {
+        ws.update(cx, |ws, cx| {
+            ws.start_compare(
+                CompareSource::History(newer),
+                CompareSource::History(newer),
+                cx,
+            )
+        })
+    });
+    assert_eq!(compare_status_text(&ws, cx), Ok((0, 0)));
+    cx.read(|app| assert_eq!(ws.read(app).compare_mark, Some(older)));
+}
+
+/// 没保存正文的历史条目、没有响应的当前标签：直接报原因。
+#[gpui_kit::test]
+fn compare_requires_saved_body(cx: &mut TestAppContext) {
+    use crate::state::workspace::CompareSource;
+    let (cx, _store, _dir) = init_with_store(cx);
+    let ws = cx.update(|window, cx| cx.new(|cx| Workspace::new(window, cx)));
+    let bare = history_fixture(Method::Get, "https://a", Some(200));
+    cx.update(|_, cx| {
+        ws.update(cx, |ws, cx| {
+            ws.record_history(bare.clone(), cx);
+            ws.start_compare(CompareSource::History(bare.id), CompareSource::Current, cx)
+        })
+    });
+    let err = compare_status_text(&ws, cx).unwrap_err();
+    assert!(
+        err.contains("Save responses") || err.contains("保存响应"),
+        "{err}"
+    );
+    // 历史有正文但当前标签没有响应
+    cx.update(|_, cx| settings::update(cx, |s| s.history.save_responses = true));
+    send_from_workspace(&ws, &fake_json_server(r#"{"a":1}"#), cx);
+    let saved = cx.read(|app| ws.read(app).history()[0].id);
+    cx.update(|window, cx| {
+        ws.update(cx, |ws, cx| {
+            ws.new_tab(window, cx);
+            ws.start_compare(CompareSource::History(saved), CompareSource::Current, cx)
+        })
+    });
+    assert!(compare_status_text(&ws, cx).is_err());
+}

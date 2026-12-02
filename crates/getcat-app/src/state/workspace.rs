@@ -46,6 +46,7 @@ use crate::state::cookies;
 use crate::state::folder_tree::{self, TreeRow};
 use crate::state::oauth;
 use crate::state::request_tab::{CompletedRequest, RequestTab, SendPulse};
+use crate::state::response::ResponseState;
 use crate::state::settings;
 use crate::state::store::{banner, store};
 use crate::state::update;
@@ -53,6 +54,7 @@ use crate::state::variables;
 use crate::templates;
 use crate::ui::card_gap_resizable;
 use crate::ui::code_sheet::{CODE_SHEET_WIDTH, CodeSheet};
+use crate::ui::compare_sheet::{self, COMPARE_SHEET_WIDTH, CompareSheet};
 use crate::ui::cookies_sheet::{COOKIES_SHEET_WIDTH, CookiesSheet};
 use crate::ui::curl_sheet::{CURL_SHEET_WIDTH, CurlSheet, import_button};
 use crate::ui::folder_settings_sheet::{FOLDER_SETTINGS_SHEET_WIDTH, FolderSettingsSheet};
@@ -107,6 +109,8 @@ pub enum ToolSection {
     Cookies,
     /// 文件夹设置抽屉：从侧栏右键打开，不在图标栏上（不在 `ALL` 里）。
     FolderSettings,
+    /// 对比响应抽屉：从历史行右键打开，同样不在图标栏上。
+    Compare,
 }
 
 impl ToolSection {
@@ -181,6 +185,9 @@ pub struct Workspace {
     pub(crate) variables_sheet: Entity<VariablesSheet>,
     pub(crate) folder_settings_sheet: Entity<FolderSettingsSheet>,
     pub(crate) cookies_sheet: Entity<CookiesSheet>,
+    pub(crate) compare_sheet: Entity<CompareSheet>,
+    /// 历史行「标记以对比」记下的条目；会话状态，不落盘。
+    pub(crate) compare_mark: Option<Ulid>,
     /// 当前打开着的是哪个抽屉。`Sheet` 是窗口级单例，只靠 `has_active_sheet`
     /// 分不清「点的是同一个（该收起）」还是「点的是另一个（该换内容）」。
     open_tool: Option<ToolSection>,
@@ -257,6 +264,8 @@ impl Workspace {
             variables_sheet: cx.new(|cx| VariablesSheet::new(window, cx)),
             folder_settings_sheet: cx.new(|cx| FolderSettingsSheet::new(window, cx)),
             cookies_sheet: cx.new(|cx| CookiesSheet::new(window, cx)),
+            compare_sheet: cx.new(|_| CompareSheet::new()),
+            compare_mark: None,
             open_tool: None,
             title_editor: cx.new(|cx| InputState::new(window, cx)),
             editing_title: None,
@@ -1076,6 +1085,153 @@ impl Workspace {
         if let Some(tab) = self.open_history_for_save(id, window, cx) {
             self.prompt_save_name(tab, window, cx);
         }
+    }
+
+    /// 历史行「与当前响应对比」：左边历史条目，右边当前标签的响应。
+    pub fn compare_history_with_current(
+        &mut self,
+        id: Ulid,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.start_compare(CompareSource::History(id), CompareSource::Current, cx);
+        self.open_compare_sheet(window, cx);
+    }
+
+    /// 历史行「标记以对比」。
+    pub fn mark_history_for_compare(&mut self, id: Ulid, cx: &mut Context<Self>) {
+        self.compare_mark = Some(id);
+        cx.notify();
+    }
+
+    /// 历史行「与已标记对比」：较早的一条放左边。
+    pub fn compare_history_with_marked(
+        &mut self,
+        id: Ulid,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(mark) = self.compare_mark else {
+            return;
+        };
+        let time = |id: Ulid| {
+            self.history
+                .iter()
+                .find(|h| h.id == id)
+                .map(|h| h.timestamp)
+        };
+        let (left, right) = if time(mark) <= time(id) {
+            (mark, id)
+        } else {
+            (id, mark)
+        };
+        self.start_compare(
+            CompareSource::History(left),
+            CompareSource::History(right),
+            cx,
+        );
+        self.open_compare_sheet(window, cx);
+    }
+
+    /// 两侧取正文（历史正文在后台读）→ 后台 diff → 结果交给抽屉。不碰窗口，测试直接调。
+    pub(crate) fn start_compare(
+        &mut self,
+        left: CompareSource,
+        right: CompareSource,
+        cx: &mut Context<Self>,
+    ) {
+        let sides = [self.compare_side(left, cx), self.compare_side(right, cx)];
+        let sheet = self.compare_sheet.clone();
+        let [l, r] = sides;
+        let (l, r) = match (l, r) {
+            (Ok(l), Ok(r)) => (l, r),
+            (Err(e), _) | (_, Err(e)) => {
+                sheet.update(cx, |s, cx| s.fail(e, cx));
+                return;
+            }
+        };
+        let generation = sheet.update(cx, |s, cx| s.begin(l.0, r.0, cx));
+        let store = store(cx).cloned();
+        let task = cx.background_spawn(async move {
+            let read = |side: SideText| match side {
+                SideText::Ready(text) => Ok(text),
+                SideText::History(id) => store
+                    .as_ref()
+                    .ok_or_else(|| tr!("compare.no_body"))
+                    .and_then(|s| s.read_history_body(id).map_err(|_| tr!("compare.no_body")))
+                    .map(|bytes| String::from_utf8_lossy(&bytes).into_owned()),
+            };
+            compare_sheet::compute(read(l.1), read(r.1))
+        });
+        cx.spawn(async move |_, cx| {
+            let result = task.await;
+            sheet.update(cx, |s, cx| s.finish(generation, result, cx));
+        })
+        .detach();
+    }
+
+    fn compare_side(
+        &self,
+        source: CompareSource,
+        cx: &App,
+    ) -> Result<(SharedString, SideText), SharedString> {
+        match source {
+            CompareSource::History(id) => {
+                let entry = self
+                    .history
+                    .iter()
+                    .find(|h| h.id == id)
+                    .ok_or_else(|| tr!("compare.no_body"))?;
+                if !entry.response.as_ref().is_some_and(|r| r.body_file) {
+                    return Err(tr!("compare.no_body"));
+                }
+                let status = entry.status.map(|s| s.to_string()).unwrap_or_default();
+                let title = tr!(
+                    "compare.history_title",
+                    method = entry.draft.method.as_str(),
+                    url = entry.draft.url.clone(),
+                    status = status
+                );
+                Ok((title, SideText::History(id)))
+            }
+            CompareSource::Current => {
+                let tab = self.active_tab().read(cx);
+                let ResponseState::Done { body, view, .. } = &tab.response else {
+                    return Err(tr!("compare.no_current"));
+                };
+                if view.raw.is_none() {
+                    return Err(tr!("compare.no_current"));
+                }
+                let Some(bytes) = body.memory() else {
+                    return Err(tr!(
+                        "compare.too_large",
+                        limit = crate::ui::format_bytes(getcat_core::diff::MAX_DIFF_BYTES as u64)
+                    ));
+                };
+                let draft = tab.draft(cx);
+                let title = tr!(
+                    "compare.current_title",
+                    method = draft.method.as_str(),
+                    url = draft.url,
+                    status = view.meta.status.to_string()
+                );
+                Ok((
+                    title,
+                    SideText::Ready(String::from_utf8_lossy(bytes).into_owned()),
+                ))
+            }
+        }
+    }
+
+    pub(crate) fn open_compare_sheet(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.open_tool = Some(ToolSection::Compare);
+        let sheet = self.compare_sheet.clone();
+        window.open_sheet(cx, move |sh, _, _| {
+            sh.size(px(COMPARE_SHEET_WIDTH))
+                .title(div().child(tr!("compare.title")))
+                .child(sheet.clone())
+        });
+        cx.notify();
     }
 
     /// 删除单条历史记录。
@@ -2543,6 +2699,11 @@ impl Workspace {
                     self.open_folder_settings(id, window, cx);
                 }
             }
+            ToolSection::Compare => {
+                if self.compare_sheet.read(cx).has_content() {
+                    self.open_compare_sheet(window, cx);
+                }
+            }
         }
     }
 
@@ -3175,6 +3336,20 @@ impl Render for Workspace {
                     .child(self.render_tool_rail(cx)),
             )
     }
+}
+
+/// 对比的一侧从哪来。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CompareSource {
+    History(Ulid),
+    /// 当前标签的响应。
+    Current,
+}
+
+/// 已解析好的一侧正文：当前响应在主线程就拿到了，历史正文要去后台读。
+enum SideText {
+    Ready(String),
+    History(Ulid),
 }
 
 /// 当前设置下的历史保留条数。

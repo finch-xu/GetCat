@@ -649,6 +649,24 @@ sidebar:
       zh-TW: 在新 Tab 中開啟
       ja: 新しいタブで開く
       fr: Ouvrir dans un nouvel onglet
+    compare_current:
+      en: Compare with current response
+      zh-CN: 与当前响应对比
+      zh-TW: 與目前回應比對
+      ja: 現在のレスポンスと比較
+      fr: Comparer avec la réponse actuelle
+    compare_mark:
+      en: Mark for comparison
+      zh-CN: 标记以对比
+      zh-TW: 標記以比對
+      ja: 比較用にマーク
+      fr: Marquer pour comparer
+    compare_marked:
+      en: Compare with marked
+      zh-CN: 与已标记的对比
+      zh-TW: 與已標記的比對
+      ja: マークしたものと比較
+      fr: Comparer avec l’élément marqué
     menu_save:
       en: Save to collection…
       zh-CN: 保存到集合…
@@ -3812,3 +3830,65 @@ cookies:
     zh-TW: "Cookie 無效：%{detail}"
     ja: "無効な Cookie：%{detail}"
     fr: "Cookie invalide : %{detail}"
+
+compare:
+  title:
+    en: Compare responses
+    zh-CN: 对比响应
+    zh-TW: 比對回應
+    ja: レスポンスを比較
+    fr: Comparer les réponses
+  loading:
+    en: Comparing…
+    zh-CN: 正在对比…
+    zh-TW: 正在比對…
+    ja: 比較中…
+    fr: Comparaison…
+  identical:
+    en: The two responses are identical
+    zh-CN: 两次响应完全相同
+    zh-TW: 兩次回應完全相同
+    ja: 2 つのレスポンスは同一です
+    fr: Les deux réponses sont identiques
+  summary:
+    en: "%{deleted} line(s) removed, %{inserted} line(s) added"
+    zh-CN: "删除 %{deleted} 行，新增 %{inserted} 行"
+    zh-TW: "刪除 %{deleted} 行，新增 %{inserted} 行"
+    ja: "%{deleted} 行削除、%{inserted} 行追加"
+    fr: "%{deleted} ligne(s) supprimée(s), %{inserted} ligne(s) ajoutée(s)"
+  aria:
+    en: Line-by-line differences
+    zh-CN: 逐行差异
+    zh-TW: 逐行差異
+    ja: 行ごとの差分
+    fr: Différences ligne par ligne
+  no_body:
+    en: This history entry has no saved response. Turn on “Save responses” in Settings › Data.
+    zh-CN: 这条历史没有保存响应。可在 设置 › 数据 里打开「保存响应」。
+    zh-TW: 這筆歷史沒有儲存回應。可在 設定 › 資料 裡開啟「儲存回應」。
+    ja: この履歴にはレスポンスが保存されていません。設定 › データ で「レスポンスを保存」をオンにしてください。
+    fr: Cette entrée n’a pas de réponse enregistrée. Activez « Enregistrer les réponses » dans Réglages › Données.
+  no_current:
+    en: The current tab has no text response to compare
+    zh-CN: 当前标签没有可对比的文本响应
+    zh-TW: 目前分頁沒有可比對的文字回應
+    ja: 現在のタブに比較できるテキストレスポンスがありません
+    fr: L’onglet actuel n’a pas de réponse texte à comparer
+  too_large:
+    en: "Responses larger than %{limit} can't be compared"
+    zh-CN: "超过 %{limit} 的响应无法对比"
+    zh-TW: "超過 %{limit} 的回應無法比對"
+    ja: "%{limit} を超えるレスポンスは比較できません"
+    fr: "Les réponses de plus de %{limit} ne peuvent pas être comparées"
+  history_title:
+    en: "History: %{method} %{url} (%{status})"
+    zh-CN: "历史：%{method} %{url}（%{status}）"
+    zh-TW: "歷史：%{method} %{url}（%{status}）"
+    ja: "履歴: %{method} %{url}（%{status}）"
+    fr: "Historique : %{method} %{url} (%{status})"
+  current_title:
+    en: "Current: %{method} %{url} (%{status})"
+    zh-CN: "当前：%{method} %{url}（%{status}）"
+    zh-TW: "目前：%{method} %{url}（%{status}）"
+    ja: "現在: %{method} %{url}（%{status}）"
+    fr: "Actuelle : %{method} %{url} (%{status})"

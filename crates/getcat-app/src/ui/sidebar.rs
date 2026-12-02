@@ -311,6 +311,7 @@ impl Workspace {
                 .into_any_element();
         }
         let weak = cx.entity().downgrade();
+        let mark = self.compare_mark;
         let list = uniform_list("history-list", history.len(), move |range, _window, cx| {
             let hover_bg = cx.theme().list_hover;
             let muted = cx.theme().muted_foreground;
@@ -333,6 +334,7 @@ impl Workspace {
                     let open = weak.clone();
                     let delete = weak.clone();
                     let menu_ws = weak.clone();
+                    let has_body = entry.response.as_ref().is_some_and(|r| r.body_file);
 
                     div().h_11().w_full().py_0p5().child(
                         h_flex()
@@ -402,6 +404,10 @@ impl Workspace {
                                 let open = menu_ws.clone();
                                 let save = menu_ws.clone();
                                 let delete = menu_ws.clone();
+                                let with_current = menu_ws.clone();
+                                let mark_ws = menu_ws.clone();
+                                let with_marked = menu_ws.clone();
+                                let can_pair = has_body && mark.is_some_and(|m| m != id);
                                 menu.item(
                                     PopupMenuItem::new(tr!("sidebar.history.menu_open")).on_click(
                                         move |_, window, cx| {
@@ -423,6 +429,40 @@ impl Workspace {
                                             }
                                         },
                                     ),
+                                )
+                                .separator()
+                                .item(
+                                    PopupMenuItem::new(tr!("sidebar.history.compare_current"))
+                                        .disabled(!has_body)
+                                        .on_click(move |_, window, cx| {
+                                            if let Some(ws) = with_current.upgrade() {
+                                                ws.update(cx, |ws, cx| {
+                                                    ws.compare_history_with_current(id, window, cx)
+                                                });
+                                            }
+                                        }),
+                                )
+                                .item(
+                                    PopupMenuItem::new(tr!("sidebar.history.compare_mark"))
+                                        .disabled(!has_body)
+                                        .on_click(move |_, _, cx| {
+                                            if let Some(ws) = mark_ws.upgrade() {
+                                                ws.update(cx, |ws, cx| {
+                                                    ws.mark_history_for_compare(id, cx)
+                                                });
+                                            }
+                                        }),
+                                )
+                                .item(
+                                    PopupMenuItem::new(tr!("sidebar.history.compare_marked"))
+                                        .disabled(!can_pair)
+                                        .on_click(move |_, window, cx| {
+                                            if let Some(ws) = with_marked.upgrade() {
+                                                ws.update(cx, |ws, cx| {
+                                                    ws.compare_history_with_marked(id, window, cx)
+                                                });
+                                            }
+                                        }),
                                 )
                                 .separator()
                                 .item(

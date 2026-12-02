@@ -37,6 +37,7 @@ impl ToolSection {
             ToolSection::Variables => tr!("tools.variables.title"),
             ToolSection::Cookies => tr!("cookies.title"),
             ToolSection::FolderSettings => tr!("folder_settings.title"),
+            ToolSection::Compare => tr!("compare.title"),
         }
     }
 
@@ -49,6 +50,7 @@ impl ToolSection {
             ToolSection::Variables => Icon::empty().path(ICON_BRACES),
             ToolSection::Cookies => Icon::empty().path(ICON_COOKIE),
             ToolSection::FolderSettings => Icon::new(IconName::Settings),
+            ToolSection::Compare => Icon::new(IconName::Copy),
         }
     }
 }
