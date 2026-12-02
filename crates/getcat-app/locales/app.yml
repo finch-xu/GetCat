@@ -3880,6 +3880,12 @@ compare:
     zh-TW: "超過 %{limit} 的回應無法比對"
     ja: "%{limit} を超えるレスポンスは比較できません"
     fr: "Les réponses de plus de %{limit} ne peuvent pas être comparées"
+  truncated_note:
+    en: The saved body was cut at the size limit, so its end shows up as a difference
+    zh-CN: 保存时正文超过上限被截断，结尾部分会显示为差异
+    zh-TW: 儲存時內文超過上限被截斷，結尾部分會顯示為差異
+    ja: 保存時に本文が上限で切り詰められたため、末尾が差分として表示されます
+    fr: Le corps enregistré a été tronqué à la limite ; sa fin apparaît comme une différence
   history_title:
     en: "History: %{method} %{url} (%{status})"
     zh-CN: "历史：%{method} %{url}（%{status}）"

@@ -33,8 +33,8 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyElement, App, AppContext, Axis, Context, Entity, FocusHandle, FontWeight,
     InteractiveElement, IntoElement, ParentElement, Render, Role, ScrollHandle, SharedString,
-    StatefulInteractiveElement, Styled, Subscription, UniformListScrollHandle, WeakEntity, Window,
-    div, point, px,
+    StatefulInteractiveElement, Styled, Subscription, Task, UniformListScrollHandle, WeakEntity,
+    Window, div, point, px,
 };
 
 use gpui_updater_core::UpdateStatus;
@@ -161,6 +161,8 @@ pub struct Workspace {
     /// 按 `history_query` 过滤后的列表；查询为空时与 `history` 共用同一个 Rc。
     /// 只在历史或查询变化时重算，侧栏每帧（光标闪烁也算）只 clone 指针。
     visible_history: Rc<Vec<HistoryEntry>>,
+    /// 去抖中的「按新上限截断」；设置再变就替换（drop 即取消）。
+    history_limit_task: Option<Task<()>>,
     /// 标签栏的横向滚动句柄：单行模式下左右箭头与「激活项滚入视口」都靠它。
     tab_scroll: ScrollHandle,
     /// 标签栏行数：1 = 单行横向滚动，`MAX_TAB_ROWS` = 多行分页。写入 workspace.json。
@@ -234,7 +236,14 @@ impl Workspace {
         } = loaded;
         let mut saved = requests;
         sort_saved(&mut saved);
-        history.truncate(settings::settings(cx).history.clamped().max_entries);
+        // 截断要写回：否则启动清理按截断后的列表删了正文，history.json 里却还留着那些条目
+        let history_limit = settings::settings(cx).history.clamped().max_entries;
+        if history.len() > history_limit {
+            history.truncate(history_limit);
+            if let Some(store) = store(cx) {
+                store.write_history(history.clone());
+            }
+        }
         let state = state.unwrap_or_default();
         let mut ws = Self {
             tabs: Vec::new(),
@@ -256,6 +265,7 @@ impl Workspace {
                 InputState::new(window, cx).placeholder(tr!("sidebar.history.search_placeholder"))
             }),
             history_query: HistoryQuery::default(),
+            history_limit_task: None,
             tab_scroll: ScrollHandle::new(),
             tab_rows: state.tab_rows.clamp(1, MAX_TAB_ROWS),
             tab_page: 0,
@@ -305,12 +315,12 @@ impl Workspace {
                 PaletteEvent::Dismiss => this.close_palette(window, cx),
             },
         ));
-        // 「保留条数」调小时立刻生效
-        ws._subs.push(
-            cx.observe_global::<settings::SettingsHandle>(|this, cx| {
-                this.enforce_history_limit(cx)
-            }),
-        );
+        // 「保留条数」调小后生效。要去抖：数字框每按一个键就写一次设置（输入 500 时会先经过
+        // 被夹到 10 的「5」），立刻截断会把历史永久删掉
+        ws._subs
+            .push(cx.observe_global::<settings::SettingsHandle>(|this, cx| {
+                this.schedule_history_limit(cx)
+            }));
         let history_search = ws.history_search.clone();
         ws._subs.push(cx.subscribe_in(
             &history_search,
@@ -1022,6 +1032,22 @@ impl Workspace {
         self.replace_history(next, cx);
     }
 
+    /// 设置变化后：超出上限就在停手 [`HISTORY_LIMIT_DEBOUNCE`] 后截断（到时重新读设置）；
+    /// 没超出就取消已排上的截断。
+    fn schedule_history_limit(&mut self, cx: &mut Context<Self>) {
+        if self.history.len() <= history_limit(cx) {
+            self.history_limit_task = None;
+            return;
+        }
+        self.history_limit_task = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(HISTORY_LIMIT_DEBOUNCE).await;
+            let _ = this.update(cx, |this, cx| {
+                this.history_limit_task = None;
+                this.enforce_history_limit(cx);
+            });
+        }));
+    }
+
     /// 设置里的「保留条数」变小后截断。
     fn enforce_history_limit(&mut self, cx: &mut Context<Self>) {
         if self.history.len() > history_limit(cx) {
@@ -1324,7 +1350,7 @@ impl Workspace {
                 return;
             }
         };
-        let generation = sheet.update(cx, |s, cx| s.begin(l.0, r.0, cx));
+        let generation = sheet.update(cx, |s, cx| s.begin((l.0, l.1), (r.0, r.1), cx));
         let store = store(cx).cloned();
         let task = cx.background_spawn(async move {
             let read = |side: SideText| match side {
@@ -1335,7 +1361,7 @@ impl Workspace {
                     .and_then(|s| s.read_history_body(id).map_err(|_| tr!("compare.no_body")))
                     .map(|bytes| String::from_utf8_lossy(&bytes).into_owned()),
             };
-            compare_sheet::compute(read(l.1), read(r.1))
+            compare_sheet::compute(read(l.2), read(r.2))
         });
         cx.spawn(async move |_, cx| {
             let result = task.await;
@@ -1348,7 +1374,7 @@ impl Workspace {
         &self,
         source: CompareSource,
         cx: &App,
-    ) -> Result<(SharedString, SideText), SharedString> {
+    ) -> Result<(SharedString, Option<SharedString>, SideText), SharedString> {
         match source {
             CompareSource::History(id) => {
                 let entry = self
@@ -1366,7 +1392,12 @@ impl Workspace {
                     url = entry.draft.url.clone(),
                     status = status
                 );
-                Ok((title, SideText::History(id)))
+                let note = entry
+                    .response
+                    .as_ref()
+                    .is_some_and(|r| r.truncated)
+                    .then(|| tr!("compare.truncated_note"));
+                Ok((title, note, SideText::History(id)))
             }
             CompareSource::Current => {
                 let tab = self.active_tab().read(cx);
@@ -1391,6 +1422,7 @@ impl Workspace {
                 );
                 Ok((
                     title,
+                    None,
                     SideText::Ready(String::from_utf8_lossy(bytes).into_owned()),
                 ))
             }
@@ -3528,6 +3560,9 @@ enum SideText {
     Ready(String),
     History(Ulid),
 }
+
+/// 改「保留条数」后多久才真正截断。
+const HISTORY_LIMIT_DEBOUNCE: std::time::Duration = std::time::Duration::from_millis(1200);
 
 /// 当前设置下的历史保留条数。
 fn history_limit(cx: &App) -> usize {

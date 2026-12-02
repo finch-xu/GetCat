@@ -29,6 +29,9 @@ pub enum CompareStatus {
 pub struct CompareSheet {
     pub left: SharedString,
     pub right: SharedString,
+    /// 两侧的附加说明（例如历史正文保存时被截断）。
+    pub left_note: Option<SharedString>,
+    pub right_note: Option<SharedString>,
     pub status: CompareStatus,
     /// 每次发起对比加一；晚到的旧结果对不上就丢掉。
     generation: u64,
@@ -40,6 +43,8 @@ impl CompareSheet {
         Self {
             left: SharedString::default(),
             right: SharedString::default(),
+            left_note: None,
+            right_note: None,
             status: CompareStatus::Idle,
             generation: 0,
             scroll: UniformListScrollHandle::new(),
@@ -53,13 +58,13 @@ impl CompareSheet {
     /// 开始一次对比，返回本次的代号；`finish` 时带回来。
     pub fn begin(
         &mut self,
-        left: SharedString,
-        right: SharedString,
+        left: (SharedString, Option<SharedString>),
+        right: (SharedString, Option<SharedString>),
         cx: &mut Context<Self>,
     ) -> u64 {
         self.generation += 1;
-        self.left = left;
-        self.right = right;
+        (self.left, self.left_note) = left;
+        (self.right, self.right_note) = right;
         self.status = CompareStatus::Loading;
         cx.notify();
         self.generation
@@ -129,12 +134,18 @@ impl Render for CompareSheet {
                     .child(div().flex_none().text_color(cx.theme().danger).child("−"))
                     .child(div().min_w_0().truncate().child(self.left.clone())),
             )
+            .when_some(self.left_note.clone(), |v, note| {
+                v.child(div().pl_4().text_color(cx.theme().warning).child(note))
+            })
             .child(
                 h_flex()
                     .gap_2()
                     .child(div().flex_none().text_color(cx.theme().success).child("+"))
                     .child(div().min_w_0().truncate().child(self.right.clone())),
-            );
+            )
+            .when_some(self.right_note.clone(), |v, note| {
+                v.child(div().pl_4().text_color(cx.theme().warning).child(note))
+            });
         let body: AnyElement = match &self.status {
             CompareStatus::Idle => div().into_any_element(),
             CompareStatus::Loading => div()

@@ -8062,8 +8062,9 @@ fn history_respects_max_entries_setting(cx: &mut TestAppContext) {
         "被淘汰的正文要删"
     );
     assert!(store.read_history_body(entries[3].id).is_ok());
-    // 调小：立刻截断并落盘
+    // 调小：停手后（去抖）截断并落盘
     cx.update(|_, cx| settings::update(cx, |s| s.history.max_entries = 10));
+    cx.executor().advance_clock(Duration::from_secs(2));
     cx.run_until_parked();
     cx.read(|app| assert_eq!(ws.read(app).history().len(), 10));
     assert!(store.flush());
@@ -8605,4 +8606,90 @@ fn palette_keyboard_navigation(cx: &mut TestAppContext) {
         gpui_kit::size(gpui_kit::px(560.), gpui_kit::px(500.)),
         move |_, _| p2.clone().into_any_element(),
     );
+}
+
+/// 评审修复：在「保留条数」里逐键输入（200 → 5 被夹到 10 → 50 → 500）不能在中途删历史；
+/// 只有停手后的最终值才生效。
+#[gpui_kit::test]
+fn typing_history_limit_does_not_drop_entries_midway(cx: &mut TestAppContext) {
+    let (cx, store, _dir) = init_with_store(cx);
+    let ws = cx.update(|window, cx| cx.new(|cx| Workspace::new(window, cx)));
+    cx.update(|_, cx| {
+        ws.update(cx, |ws, cx| {
+            for i in 0..15 {
+                ws.record_history(
+                    history_fixture(Method::Get, &format!("https://a/{i}"), Some(200)),
+                    cx,
+                );
+            }
+        })
+    });
+    for v in [5, 50, 500] {
+        cx.update(|_, cx| {
+            settings::update(cx, |s| {
+                s.history.max_entries = v;
+                s.history = s.history.clamped();
+            })
+        });
+        cx.run_until_parked();
+        cx.executor().advance_clock(Duration::from_millis(200));
+        cx.run_until_parked();
+    }
+    cx.executor().advance_clock(Duration::from_secs(2));
+    cx.run_until_parked();
+    cx.read(|app| assert_eq!(ws.read(app).history().len(), 15));
+    assert!(store.flush());
+    assert_eq!(store.load_all().history.len(), 15);
+}
+
+/// 评审修复：启动时按上限截断的结果要写回 history.json（否则被启动清理删掉正文的条目会在
+/// 调大上限后带着「有正文」的标记回来）。
+#[gpui_kit::test]
+fn startup_truncation_is_persisted(cx: &mut TestAppContext) {
+    let (cx, store, _dir) = init_with_store(cx);
+    cx.update(|_, cx| settings::update(cx, |s| s.history.max_entries = 10));
+    let history: Vec<_> = (0..14)
+        .map(|i| history_fixture(Method::Get, &format!("https://a/{i}"), Some(200)))
+        .collect();
+    let loaded = getcat_core::store::Loaded {
+        history,
+        ..Default::default()
+    };
+    let ws = cx.update(|window, cx| cx.new(|cx| Workspace::restore(loaded, window, cx)));
+    cx.run_until_parked();
+    cx.read(|app| assert_eq!(ws.read(app).history().len(), 10));
+    assert!(store.flush());
+    assert_eq!(store.load_all().history.len(), 10);
+}
+
+/// 评审修复：单条正文上限不超过对比上限；截断的一侧在对比标题里标出来。
+#[gpui_kit::test]
+fn compare_marks_truncated_side(cx: &mut TestAppContext) {
+    use crate::state::workspace::CompareSource;
+    assert!(
+        *getcat_core::model::HISTORY_BODY_KB_RANGE.end() as usize * 1024
+            <= getcat_core::diff::MAX_DIFF_BYTES
+    );
+    let (cx, _store, _dir) = init_with_store(cx);
+    let ws = cx.update(|window, cx| cx.new(|cx| Workspace::new(window, cx)));
+    cx.update(|_, cx| {
+        settings::update(cx, |s| {
+            s.history.save_responses = true;
+            s.history.max_body_kb = 16;
+        })
+    });
+    let big: &'static str = Box::leak(format!("\"{}\"", "q".repeat(20 * 1024)).into_boxed_str());
+    send_from_workspace(&ws, &fake_json_server(big), cx);
+    let id = cx.read(|app| ws.read(app).history()[0].id);
+    cx.update(|_, cx| {
+        ws.update(cx, |ws, cx| {
+            ws.start_compare(CompareSource::History(id), CompareSource::Current, cx)
+        })
+    });
+    let _ = compare_status_text(&ws, cx);
+    cx.read(|app| {
+        let sheet = ws.read(app).compare_sheet.read(app);
+        assert!(sheet.left_note.is_some(), "截断的一侧要有说明");
+        assert!(sheet.right_note.is_none());
+    });
 }

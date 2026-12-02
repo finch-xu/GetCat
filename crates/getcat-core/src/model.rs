@@ -647,8 +647,9 @@ pub struct RequestDraft {
 pub const MAX_HISTORY_ENTRIES: usize = 200;
 /// 「保留条数」的可选范围。
 pub const HISTORY_ENTRIES_RANGE: std::ops::RangeInclusive<usize> = 10..=5000;
-/// 单条历史保存的响应体上限（KB）的可选范围。
-pub const HISTORY_BODY_KB_RANGE: std::ops::RangeInclusive<u32> = 16..=10_240;
+/// 单条历史保存的响应体上限（KB）的可选范围。上限与响应对比的上限（`diff::MAX_DIFF_BYTES`）
+/// 对齐：存得再多也比不了。
+pub const HISTORY_BODY_KB_RANGE: std::ops::RangeInclusive<u32> = 16..=2048;
 
 /// 历史记录的设置（`settings.json` 的 `history` 段）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -1257,7 +1258,7 @@ mod tests {
         }
         .clamped();
         assert_eq!(wild.max_entries, 10);
-        assert_eq!(wild.max_body_kb, 10_240);
+        assert_eq!(wild.max_body_kb, 2048);
         assert_eq!(HistorySettings::default().max_body_bytes(), 1024 * 1024);
         // 旧历史条目没有 response 字段；新条目没有响应时也不写这个字段
         let entry: HistoryEntry = serde_json::from_str(
