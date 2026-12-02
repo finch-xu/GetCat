@@ -8,6 +8,7 @@ pub mod cookies;
 pub mod detect;
 pub mod export;
 pub mod folders;
+pub mod fuzzy;
 pub mod history;
 pub mod http;
 pub mod import;
