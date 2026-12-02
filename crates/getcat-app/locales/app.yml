@@ -2103,25 +2103,25 @@ dialog:
       zh-TW: 請求名稱
       ja: リクエスト名
       fr: Nom de la requête
-    group_label:
+    folder_label:
       en: Folder
       zh-CN: 文件夹
       zh-TW: 資料夾
       ja: フォルダ
       fr: Dossier
-    no_group:
+    no_folder:
       en: Not in a folder
       zh-CN: 不放入文件夹
       zh-TW: 不放入資料夾
       ja: フォルダに入れない
       fr: Hors dossier
-    new_group:
+    new_folder:
       en: New folder…
       zh-CN: 新建文件夹…
       zh-TW: 新增資料夾…
       ja: 新しいフォルダ…
       fr: Nouveau dossier…
-    new_group_name:
+    new_folder_name:
       en: Folder name
       zh-CN: 文件夹名称
       zh-TW: 資料夾名稱
@@ -2166,11 +2166,11 @@ dialog:
       ja: "フォルダ「%{name}」を削除しますか？"
       fr: "Supprimer le dossier « %{name} » ?"
     delete_body:
-      en: "It contains %{count} requests. Keep contents moves its subfolders and requests up one level; Delete all also deletes them. Folder variables are deleted either way."
-      zh-CN: "其中有 %{count} 条请求。「保留内容」会把子文件夹和请求移到上一层；「全部删除」会一并删除它们。两种方式都会删除该文件夹的变量。"
-      zh-TW: "其中有 %{count} 個請求。「保留內容」會把子資料夾和請求移到上一層；「全部刪除」會一併刪除它們。兩種方式都會刪除該資料夾的變數。"
-      ja: "リクエストが %{count} 件含まれています。「中身を残す」はサブフォルダとリクエストを 1 つ上の階層へ移動し、「すべて削除」はそれらも削除します。どちらでもフォルダの変数は削除されます。"
-      fr: "Il contient %{count} requêtes. « Conserver le contenu » remonte ses sous-dossiers et requêtes d’un niveau ; « Tout supprimer » les supprime aussi. Les variables du dossier sont supprimées dans les deux cas."
+      en: "It contains %{folders} subfolders and %{count} requests. Keep contents moves them up one level; Delete all deletes them too, along with their folder variables. This folder's own variables are deleted either way."
+      zh-CN: "其中有 %{folders} 个子文件夹、%{count} 条请求。「保留内容」会把它们移到上一层；「全部删除」会连同它们的文件夹变量一并删除。无论哪种方式，本文件夹的变量都会被删除。"
+      zh-TW: "其中有 %{folders} 個子資料夾、%{count} 個請求。「保留內容」會把它們移到上一層；「全部刪除」會連同它們的資料夾變數一併刪除。無論哪種方式，本資料夾的變數都會被刪除。"
+      ja: "サブフォルダ %{folders} 個とリクエスト %{count} 件が含まれています。「中身を残す」はそれらを 1 つ上の階層へ移動し、「すべて削除」はそれらのフォルダ変数も含めて削除します。どちらでもこのフォルダ自身の変数は削除されます。"
+      fr: "Il contient %{folders} sous-dossiers et %{count} requêtes. « Conserver le contenu » les remonte d’un niveau ; « Tout supprimer » les supprime aussi, avec leurs variables de dossier. Les variables de ce dossier sont supprimées dans les deux cas."
     delete_empty_body:
       en: This folder is empty. Its folder variables will be deleted.
       zh-CN: 这是一个空文件夹，它的文件夹变量会被删除。
@@ -2231,6 +2231,12 @@ dialog:
       zh-TW: 名稱不能為空。
       ja: 名前を入力してください。
       fr: Le nom ne peut pas être vide.
+    error_too_long:
+      en: Name is too long (128 bytes at most).
+      zh-CN: 名称过长（最多 128 字节）。
+      zh-TW: 名稱過長（最多 128 位元組）。
+      ja: 名前が長すぎます（最大 128 バイト）。
+      fr: Le nom est trop long (128 octets au maximum).
     error_taken:
       en: A folder with this name already exists here.
       zh-CN: 这里已有同名文件夹。

@@ -7,7 +7,8 @@
 use getcat_core::folders::Collections;
 use getcat_core::folders::migrate::{GroupMigration, migrate_groups};
 use getcat_core::model::Ulid;
-use getcat_core::store::Loaded;
+use getcat_core::store::codec::decode;
+use getcat_core::store::{Loaded, Store};
 use gpui_kit::{App, Global};
 
 use crate::state::{store::store, variables};
@@ -71,6 +72,9 @@ pub fn chain(cx: &App, folder: Option<Ulid>) -> Vec<Ulid> {
 /// 要求文件夹树与变量都已安装。任一方不可落盘（文件在但读不出来）时跳过：迁移会新建文件夹、
 /// 改写请求，而读不出来的那份文件里可能已经有迁移结果，贸然再做会产生重复文件夹。
 /// 落盘顺序 collections → variables → 请求：中途崩溃时重跑能复用已写下的文件夹（见 `migrate_groups`）。
+///
+/// 请求文件一旦写回就不再带旧分类名，所以写请求之前先确认 `collections.json` 真的落了盘
+/// （在写入队列里读回校验）；写失败就保持请求原样，旧分类留到下次启动再迁移。
 pub fn migrate_loaded(cx: &mut App, loaded: &mut Loaded) -> GroupMigration {
     let vars_persist = variables::persists(cx);
     if !persist(cx) || !vars_persist {
@@ -78,17 +82,24 @@ pub fn migrate_loaded(cx: &mut App, loaded: &mut Loaded) -> GroupMigration {
     }
     let mut tree = collections(cx).clone();
     let mut sets = variables::variables(cx).clone();
-    let out = migrate_groups(&mut tree, &mut loaded.requests, &mut sets);
+    let original = loaded.requests.clone();
+    let mut out = migrate_groups(&mut tree, &mut loaded.requests, &mut sets);
     if out.is_noop() {
         return out;
     }
     if out.collections_changed {
-        update(cx, |c| *c = tree);
+        update(cx, |c| *c = tree.clone());
     }
     if out.variables_changed {
         variables::update(cx, |s| *s = sets);
     }
     if let Some(store) = store(cx) {
+        if out.collections_changed && !persisted(store, &tree) {
+            tracing::warn!("collections.json was not written; legacy categories stay on requests");
+            loaded.requests = original;
+            out.requests_changed.clear();
+            return out;
+        }
         for request in loaded
             .requests
             .iter()
@@ -98,4 +109,15 @@ pub fn migrate_loaded(cx: &mut App, loaded: &mut Loaded) -> GroupMigration {
         }
     }
     out
+}
+
+/// 写入队列里读回 `collections.json`，确认迁移新建的文件夹都已落盘。
+fn persisted(store: &Store, expected: &Collections) -> bool {
+    let path = store.layout().collections_path();
+    let on_disk = store.read_snapshot(move || {
+        std::fs::read(&path)
+            .ok()
+            .and_then(|bytes| decode::<Collections>(&bytes).ok())
+    });
+    matches!(on_disk, Ok(Some(disk)) if expected.folders.iter().all(|f| disk.get(f.id).is_some()))
 }

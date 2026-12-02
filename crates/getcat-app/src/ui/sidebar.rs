@@ -613,11 +613,11 @@ impl TreeDrag {
         }
     }
 
-    /// 能否放进 `target`（None = 根）：文件夹不能放进自己或子孙。
+    /// 能否放进 `target`（None = 根）：文件夹不能放进自己或子孙，也不能和目标层的文件夹重名。
     fn can_drop_into(&self, target: Option<Ulid>, cx: &App) -> bool {
         match self {
             TreeDrag::Request { .. } => true,
-            TreeDrag::Folder { id, .. } => !collections::collections(cx).would_cycle(*id, target),
+            TreeDrag::Folder { id, .. } => collections::collections(cx).can_move(*id, target),
         }
     }
 }

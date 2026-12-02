@@ -1199,13 +1199,33 @@ impl Workspace {
     }
 
     /// 在 `parent`（None = 根）下新建文件夹，返回新 id；新文件夹排在同级最后，父级自动展开。
+    /// 保存对话框的「新建文件夹…」：在根上新建；同名（忽略大小写）根文件夹已存在就直接用它。
+    pub fn root_folder_for_save(
+        &mut self,
+        name: &str,
+        cx: &mut Context<Self>,
+    ) -> Result<Ulid, FolderError> {
+        match self.create_folder(None, name, cx) {
+            Err(FolderError::NameTaken) => {
+                let wanted = name.trim().to_lowercase();
+                collections::collections(cx)
+                    .children(None)
+                    .into_iter()
+                    .find(|f| f.name.to_lowercase() == wanted)
+                    .map(|f| f.id)
+                    .ok_or(FolderError::NotFound)
+            }
+            other => other,
+        }
+    }
+
     pub fn create_folder(
         &mut self,
         parent: Option<Ulid>,
         name: &str,
         cx: &mut Context<Self>,
     ) -> Result<Ulid, FolderError> {
-        let name = normalize_folder_name(name).ok_or(FolderError::EmptyName)?;
+        let name = checked_folder_name(name)?;
         let tree = collections::collections(cx);
         if parent.is_some_and(|p| tree.get(p).is_none()) {
             return Err(FolderError::NotFound);
@@ -1233,7 +1253,7 @@ impl Workspace {
         name: &str,
         cx: &mut Context<Self>,
     ) -> Result<(), FolderError> {
-        let name = normalize_folder_name(name).ok_or(FolderError::EmptyName)?;
+        let name = checked_folder_name(name)?;
         let tree = collections::collections(cx);
         let parent = tree.get(id).ok_or(FolderError::NotFound)?.parent;
         if tree.sibling_name_taken(parent, &name, Some(id)) {
@@ -1311,7 +1331,7 @@ impl Workspace {
                         .collect();
                     for child in children {
                         let name = c.get(child).map(|f| f.name.clone()).unwrap_or_default();
-                        let unique = unique_sibling_name(c, parent, &name, child);
+                        let unique = c.unique_name(parent, &name, child);
                         if let Some(f) = c.get_mut(child) {
                             f.parent = parent;
                             f.name = unique;
@@ -1589,7 +1609,11 @@ impl Workspace {
             let body = if empty {
                 tr!("dialog.folder.delete_empty_body")
             } else {
-                tr!("dialog.folder.delete_body", count = requests)
+                tr!(
+                    "dialog.folder.delete_body",
+                    folders = ids.len() - 1,
+                    count = requests
+                )
             };
             let mut footer = DialogFooter::new().child(
                 DialogClose::new().child(
@@ -1895,23 +1919,26 @@ impl Workspace {
             .into_iter()
             .map(|(id, _)| id)
             .collect();
-        let mut options: Vec<String> = vec![tr!("dialog.save_request.no_group").to_string()];
+        let mut options: Vec<String> = vec![tr!("dialog.save_request.no_folder").to_string()];
         options.extend(
             folder_tree::folder_options(collections::collections(cx))
                 .into_iter()
                 .map(|(_, label)| label),
         );
-        options.push(tr!("dialog.save_request.new_group").to_string());
+        options.push(tr!("dialog.save_request.new_folder").to_string());
         let new_group_row = options.len() - 1;
         let select = cx.new(|cx| SelectState::new(options, Some(IndexPath::new(0)), window, cx));
         let new_group_input = cx.new(|cx| {
-            InputState::new(window, cx).placeholder(tr!("dialog.save_request.new_group_name"))
+            InputState::new(window, cx).placeholder(tr!("dialog.save_request.new_folder_name"))
         });
+        let error: Entity<Option<SharedString>> = cx.new(|_| None);
         let weak = cx.entity().downgrade();
         let input_for_focus = input.clone();
         window.open_dialog(cx, move |dialog, _, _| {
             let input_for_content = input.clone();
             let input_for_ok = input.clone();
+            let error_for_content = error.clone();
+            let error_for_ok = error.clone();
             let select_for_content = select.clone();
             let select_for_ok = select.clone();
             let new_group_for_content = new_group_input.clone();
@@ -1935,14 +1962,19 @@ impl Workspace {
                         .child(
                             div()
                                 .id("save-request-group")
-                                .aria_label(tr!("dialog.save_request.group_label"))
+                                .aria_label(tr!("dialog.save_request.folder_label"))
                                 .child(Select::new(&select_for_content)),
                         )
                         .when(is_new, |c| {
                             c.child(
                                 Input::new(&new_group_for_content)
-                                    .aria_label(tr!("dialog.save_request.new_group_name")),
+                                    .aria_label(tr!("dialog.save_request.new_folder_name")),
                             )
+                        })
+                        .when(is_new, |c| {
+                            c.when_some(error_for_content.read(cx).clone(), |c, msg| {
+                                c.child(div().text_xs().text_color(cx.theme().danger).child(msg))
+                            })
                         })
                 })
                 // `button_props` 的 ok_text/cancel_text 只被 AlertDialog 的自动 footer 消费；
@@ -1971,30 +2003,29 @@ impl Workspace {
                     let Some(ws) = weak.upgrade() else {
                         return true;
                     };
-                    ws.update(cx, |ws, cx| {
+                    let result = ws.update(cx, |ws, cx| {
                         let folder = if row == 0 {
                             None
                         } else if row == new_group_row {
-                            // 新建文件夹失败（空名）就当未归类保存；重名时直接用已有的同名根文件夹
                             let new_name = new_group_for_ok.read(cx).value().to_string();
-                            match ws.create_folder(None, &new_name, cx) {
-                                Ok(id) => Some(id),
-                                Err(FolderError::NameTaken) => {
-                                    let tree = collections::collections(cx);
-                                    let wanted = new_name.trim().to_lowercase();
-                                    tree.children(None)
-                                        .into_iter()
-                                        .find(|f| f.name.to_lowercase() == wanted)
-                                        .map(|f| f.id)
-                                }
-                                Err(_) => None,
-                            }
+                            Some(ws.root_folder_for_save(&new_name, cx)?)
                         } else {
                             folders.get(row - 1).copied()
                         };
                         ws.finish_save(tab.clone(), name, folder, cx);
+                        Ok(())
                     });
-                    true
+                    match result {
+                        Ok(()) => true,
+                        // 新文件夹名不合法：留在对话框里提示，而不是悄悄存成未归类
+                        Err(e) => {
+                            error_for_ok.update(cx, |msg, cx| {
+                                *msg = Some(folder_error_text(e));
+                                cx.notify();
+                            });
+                            false
+                        }
+                    }
                 })
         });
         // Dialog 打开时会聚焦自身；把焦点交给名称输入框
@@ -2060,14 +2091,25 @@ impl Workspace {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FolderError {
     EmptyName,
+    TooLong,
     NameTaken,
     Cycle,
     NotFound,
 }
 
+/// 用户输入的文件夹名：去首尾空白后不能为空、不超过 `MAX_FOLDER_NAME_LEN` 字节；超长时报错而不是静默截断。
+fn checked_folder_name(name: &str) -> Result<String, FolderError> {
+    normalize_folder_name(name).ok_or(if name.trim().is_empty() {
+        FolderError::EmptyName
+    } else {
+        FolderError::TooLong
+    })
+}
+
 fn folder_error_text(e: FolderError) -> SharedString {
     match e {
         FolderError::EmptyName => tr!("dialog.folder.error_empty"),
+        FolderError::TooLong => tr!("dialog.folder.error_too_long"),
         FolderError::NameTaken => tr!("dialog.folder.error_taken"),
         FolderError::Cycle => tr!("dialog.folder.error_cycle"),
         FolderError::NotFound => tr!("dialog.folder.error_missing"),
@@ -2097,22 +2139,6 @@ fn next_order(tree: &Collections, parent: Option<Ulid>) -> i64 {
         .map(|f| f.order + 1)
         .max()
         .unwrap_or(0)
-}
-
-/// 同级不重名的名字：`name`、`name (2)`、`name (3)` …（`except` 是正在挪的那个自己）。
-fn unique_sibling_name(
-    tree: &Collections,
-    parent: Option<Ulid>,
-    name: &str,
-    except: Ulid,
-) -> String {
-    if !tree.sibling_name_taken(parent, name, Some(except)) {
-        return name.to_string();
-    }
-    (2..)
-        .map(|i| format!("{name} ({i})"))
-        .find(|n| !tree.sibling_name_taken(parent, n, Some(except)))
-        .expect("unbounded counter")
 }
 
 pub(crate) fn active_after_close(active: usize, closing: usize, len: usize) -> usize {

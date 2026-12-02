@@ -7,7 +7,7 @@ use std::collections::BTreeSet;
 
 use crate::model::{SavedRequest, Ulid, VariableSets};
 
-use super::{Collections, Folder, MAX_FOLDER_NAME_LEN, normalize_folder_name};
+use super::{Collections, Folder, MAX_FOLDER_NAME_LEN, normalize_folder_name, truncate_name};
 
 /// 一次迁移改了什么；调用方只需写回有改动的部分。
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -71,23 +71,18 @@ pub fn migrate_groups(
 /// 否则请求会变成未归类、分类变量会随 `groups` 清空而永久丢失。
 /// 只有空白名（旧版本身不会产生）才映射为未归类。
 fn legacy_folder_name(group: &str) -> Option<String> {
-    let mut name = group.trim();
-    if name.len() > MAX_FOLDER_NAME_LEN {
-        let mut end = MAX_FOLDER_NAME_LEN;
-        while !name.is_char_boundary(end) {
-            end -= 1;
-        }
-        name = name[..end].trim_end();
-    }
-    normalize_folder_name(name)
+    normalize_folder_name(truncate_name(group.trim(), MAX_FOLDER_NAME_LEN))
 }
 
-/// 根级同名（精确匹配）文件夹的 id；没有就新建，排在现有根文件夹之后。
+/// 根级同名文件夹的 id；没有就新建，排在现有根文件夹之后。
+/// 先找精确同名，再找忽略大小写同名：文件夹在同级内不区分大小写唯一，
+/// 旧分类 "API" / "api" 只能落进同一个文件夹，否则会出现无法再移动的冲突兄弟。
 fn root_folder(collections: &mut Collections, name: &str, out: &mut GroupMigration) -> Ulid {
-    if let Some(f) = collections
-        .folders
-        .iter()
-        .find(|f| f.parent.is_none() && f.name == name)
+    let roots = || collections.folders.iter().filter(|f| f.parent.is_none());
+    let lower = name.to_lowercase();
+    if let Some(f) = roots()
+        .find(|f| f.name == name)
+        .or_else(|| roots().find(|f| f.name.to_lowercase() == lower))
     {
         return f.id;
     }
@@ -268,5 +263,30 @@ mod tests {
         // 再跑一次不多建文件夹
         let again = migrate_groups(&mut c, &mut reqs, &mut vars);
         assert!(again.is_noop());
+    }
+
+    #[test]
+    fn groups_differing_only_in_case_share_one_folder() {
+        // 文件夹在同级内不区分大小写地唯一；旧分类 "API" / "api" 不能变成两个冲突的同名文件夹
+        let mut c = Collections::default();
+        let existing = Folder::new("Orders", None);
+        let orders = existing.id;
+        c.folders.push(existing);
+        let mut reqs = vec![
+            req("a", Some("API")),
+            req("b", Some("api")),
+            req("c", Some("orders")),
+        ];
+        let mut vars = VariableSets::default();
+        vars.groups
+            .insert("Api".into(), vec![Variable::new("k", "v")]);
+        migrate_groups(&mut c, &mut reqs, &mut vars);
+        assert_eq!(c.folders.len(), 2);
+        assert_eq!(reqs[0].folder, reqs[1].folder);
+        assert_eq!(reqs[2].folder, Some(orders));
+        assert_eq!(
+            vars.folder_vars(reqs[0].folder.unwrap()),
+            [Variable::new("k", "v")]
+        );
     }
 }

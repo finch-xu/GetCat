@@ -52,6 +52,28 @@ pub fn normalize_folder_name(name: &str) -> Option<String> {
     (!name.is_empty() && name.len() <= MAX_FOLDER_NAME_LEN).then(|| name.to_string())
 }
 
+/// 手改 JSON 产生的空白名修复后用的名字（数据层不做 i18n）。
+pub const UNTITLED_FOLDER: &str = "Untitled";
+
+/// 按字符边界截到不超过 `max` 字节，并去掉截断处留下的尾部空白。
+pub fn truncate_name(name: &str, max: usize) -> &str {
+    if name.len() <= max {
+        return name;
+    }
+    let mut end = max;
+    while !name.is_char_boundary(end) {
+        end -= 1;
+    }
+    name[..end].trim_end()
+}
+
+/// `name (i)`，必要时截短 `name` 使总长不超过 [`MAX_FOLDER_NAME_LEN`]。
+fn with_suffix(name: &str, i: u64) -> String {
+    let suffix = format!(" ({i})");
+    let base = truncate_name(name, MAX_FOLDER_NAME_LEN - suffix.len());
+    format!("{base}{suffix}")
+}
+
 impl Collections {
     pub fn get(&self, id: Ulid) -> Option<&Folder> {
         self.folders.iter().find(|f| f.id == id)
@@ -118,6 +140,20 @@ impl Collections {
         new_parent.is_some_and(|p| self.chain(Some(p)).contains(&id))
     }
 
+    /// 能否把 `id` 移到 `new_parent` 下：两端都存在、不成环、目标层没有同名（原地不动也算可以）。
+    /// 侧栏拖放的高亮与实际移动用同一套判断，免得「亮了却放不进去」。
+    pub fn can_move(&self, id: Ulid, new_parent: Option<Ulid>) -> bool {
+        let Some(folder) = self.get(id) else {
+            return false;
+        };
+        if folder.parent == new_parent {
+            return true;
+        }
+        new_parent.is_none_or(|p| self.get(p).is_some())
+            && !self.would_cycle(id, new_parent)
+            && !self.sibling_name_taken(new_parent, &folder.name, Some(id))
+    }
+
     /// 同一父级下是否已有同名文件夹（大小写不敏感），`except` 排除自身（重命名时）。
     pub fn sibling_name_taken(
         &self,
@@ -153,7 +189,43 @@ impl Collections {
                 changed = true;
             }
         }
+        // 名字：空白 → Untitled，超长截断，同级重名（忽略大小写）加 " (n)" 后缀；保留先出现的那个
+        let mut used: HashSet<(Option<Ulid>, String)> = HashSet::new();
+        for f in &mut self.folders {
+            let trimmed = truncate_name(f.name.trim(), MAX_FOLDER_NAME_LEN);
+            let base = if trimmed.is_empty() {
+                UNTITLED_FOLDER
+            } else {
+                trimmed
+            };
+            let free = |n: &str| !used.contains(&(f.parent, n.to_lowercase()));
+            let name = if free(base) {
+                base.to_string()
+            } else {
+                (2u64..)
+                    .map(|i| with_suffix(base, i))
+                    .find(|n| free(n))
+                    .expect("计数器无上限，总能找到空位")
+            };
+            used.insert((f.parent, name.to_lowercase()));
+            if f.name != name {
+                f.name = name;
+                changed = true;
+            }
+        }
         changed
+    }
+
+    /// `parent` 下与其他文件夹（排除 `except`）不冲突的名字：冲突时加 " (2)"、" (3)"…，
+    /// 并截短前半部分使总长不超过 [`MAX_FOLDER_NAME_LEN`]。
+    pub fn unique_name(&self, parent: Option<Ulid>, name: &str, except: Ulid) -> String {
+        if !self.sibling_name_taken(parent, name, Some(except)) {
+            return name.to_string();
+        }
+        (2u64..)
+            .map(|i| with_suffix(name, i))
+            .find(|n| !self.sibling_name_taken(parent, n, Some(except)))
+            .expect("计数器无上限，总能找到空位")
     }
 }
 
@@ -187,6 +259,58 @@ mod tests {
         assert!(c.chain(None).is_empty());
         assert!(c.chain(Some(Ulid::generate())).is_empty());
         assert_eq!(c.path_label(leaf), "A / B / C");
+    }
+
+    #[test]
+    fn can_move_rejects_cycles_and_name_clashes() {
+        let (mut c, a, b, leaf) = abc();
+        assert!(c.can_move(leaf, None));
+        assert!(c.can_move(leaf, Some(a)));
+        assert!(!c.can_move(a, Some(leaf)), "不能放进子孙");
+        assert!(!c.can_move(Ulid::generate(), None), "文件夹不存在");
+        assert!(!c.can_move(leaf, Some(Ulid::generate())), "目标不存在");
+        assert!(c.can_move(leaf, Some(b)), "原地不动不算冲突");
+        c.folders.push(Folder::new("c", None));
+        assert!(!c.can_move(leaf, None), "根上已有同名（忽略大小写）");
+    }
+
+    #[test]
+    fn unique_name_adds_suffix_within_length_limit() {
+        let long = "x".repeat(MAX_FOLDER_NAME_LEN);
+        let taken = Folder::new(long.clone(), None);
+        let c = Collections {
+            folders: vec![taken, Folder::new("Z", None)],
+        };
+        let other = Ulid::generate();
+        assert_eq!(c.unique_name(None, "new", other), "new");
+        assert_eq!(c.unique_name(None, "z", other), "z (2)");
+        let renamed = c.unique_name(None, &long, other);
+        assert!(renamed.len() <= MAX_FOLDER_NAME_LEN, "{}", renamed.len());
+        assert!(renamed.ends_with(" (2)"));
+        // 多字节字符按字符边界截
+        let wide = "订".repeat(42); // 126 字节
+        let c = Collections {
+            folders: vec![Folder::new(wide.clone(), None)],
+        };
+        let renamed = c.unique_name(None, &wide, other);
+        assert!(renamed.len() <= MAX_FOLDER_NAME_LEN && renamed.ends_with(" (2)"));
+    }
+
+    #[test]
+    fn repair_fixes_blank_overlong_and_clashing_names() {
+        let a = Folder::new("  ", None);
+        let b = Folder::new("x".repeat(300), None);
+        let c1 = Folder::new("Dup", None);
+        let c2 = Folder::new("dup ", None);
+        let (aid, bid, c2id) = (a.id, b.id, c2.id);
+        let mut c = Collections {
+            folders: vec![a, b, c1, c2],
+        };
+        assert!(c.repair());
+        assert_eq!(c.get(aid).unwrap().name, UNTITLED_FOLDER);
+        assert_eq!(c.get(bid).unwrap().name.len(), MAX_FOLDER_NAME_LEN);
+        assert_eq!(c.get(c2id).unwrap().name, "dup (2)");
+        assert!(!c.repair(), "修过之后幂等");
     }
 
     #[test]

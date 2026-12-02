@@ -5511,6 +5511,71 @@ fn legacy_groups_are_migrated_on_startup(cx: &mut TestAppContext) {
     assert_eq!(on_disk.collections.unwrap().folders.len(), 1);
 }
 
+/// collections.json 写不进去时，请求文件不能先丢掉旧分类：否则重启后文件夹不在、分类名也没了。
+#[gpui_kit::test]
+fn migration_keeps_legacy_group_when_collections_write_fails(cx: &mut TestAppContext) {
+    let (cx, store, _dir) = init_with_store(cx);
+    let mut request = SavedRequest::new("old", RequestDraft::default());
+    request.group = Some("订单".into());
+    store.write_request(request.clone());
+    assert!(store.flush());
+    let mut loaded = store.load_all();
+    // 目标路径是目录：原子替换必然失败
+    std::fs::create_dir_all(store.layout().collections_path()).unwrap();
+    cx.update(|_, cx| {
+        variables::install(cx, loaded.variables.take(), true);
+        collections::install(cx, None, true);
+        collections::migrate_loaded(cx, &mut loaded);
+    });
+    assert!(store.flush());
+    assert_eq!(loaded.requests[0].group.as_deref(), Some("订单"));
+    assert_eq!(loaded.requests[0].folder, None);
+    let on_disk = read_request(&store, request.id).unwrap();
+    assert_eq!(on_disk.group.as_deref(), Some("订单"));
+}
+
+/// 保存对话框「新建文件夹…」：重名复用已有根文件夹；空名 / 超长报错（对话框据此提示，不再静默存为未归类）。
+#[gpui_kit::test]
+fn save_dialog_new_folder_reuses_or_rejects(cx: &mut TestAppContext) {
+    let cx = init(cx);
+    let ws = cx.update(|window, cx| cx.new(|cx| Workspace::new(window, cx)));
+    let first = cx
+        .update(|_, cx| ws.update(cx, |ws, cx| ws.root_folder_for_save("订单", cx)))
+        .unwrap();
+    let again = cx
+        .update(|_, cx| ws.update(cx, |ws, cx| ws.root_folder_for_save(" 订单 ", cx)))
+        .unwrap();
+    assert_eq!(first, again);
+    let empty = cx.update(|_, cx| ws.update(cx, |ws, cx| ws.root_folder_for_save("  ", cx)));
+    assert_eq!(empty, Err(FolderError::EmptyName));
+    let long = "x".repeat(200);
+    let too_long = cx.update(|_, cx| ws.update(cx, |ws, cx| ws.root_folder_for_save(&long, cx)));
+    assert_eq!(too_long, Err(FolderError::TooLong));
+    cx.read(|app| assert_eq!(collections::collections(app).folders.len(), 1));
+}
+
+/// collections.json / variables.json 在但读不出来（不可落盘）时跳过迁移：
+/// 读不出来的那份里可能已有迁移结果，再迁一次会出重复文件夹。
+#[gpui_kit::test]
+fn migration_is_skipped_when_tree_or_variables_cannot_persist(cx: &mut TestAppContext) {
+    let (cx, store, _dir) = init_with_store(cx);
+    let mut request = SavedRequest::new("old", RequestDraft::default());
+    request.group = Some("订单".into());
+    store.write_request(request);
+    assert!(store.flush());
+    for (tree_ok, vars_ok) in [(false, true), (true, false)] {
+        let mut loaded = store.load_all();
+        let out = cx.update(|_, cx| {
+            variables::install(cx, None, vars_ok);
+            collections::install(cx, None, tree_ok);
+            collections::migrate_loaded(cx, &mut loaded)
+        });
+        assert!(out.is_noop(), "tree_ok={tree_ok} vars_ok={vars_ok}");
+        assert_eq!(loaded.requests[0].group.as_deref(), Some("订单"));
+        cx.read(|app| assert!(collections::collections(app).folders.is_empty()));
+    }
+}
+
 /// 展开状态写进 workspace.json，重启后保持。
 #[gpui_kit::test]
 fn expanded_state_survives_restart(cx: &mut TestAppContext) {
