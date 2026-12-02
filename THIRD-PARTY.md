@@ -10,7 +10,7 @@ Linux、Windows 三个平台的依赖并集，已排除仅测试期使用的 dev
 > 依赖变化后请重新生成本文件：`python3 scripts/gen-third-party.py`
 
 
-共 **952** 个第三方依赖，分属 **33** 种许可证声明。
+共 **954** 个第三方依赖，分属 **33** 种许可证声明。
 
 ## 依赖清单
 
@@ -595,7 +595,7 @@ _572 个依赖_
 
 ### MIT
 
-_201 个依赖_
+_203 个依赖_
 
 | 依赖 | 版本 | 来源 | 备注 |
 | --- | --- | --- | --- |
@@ -719,6 +719,7 @@ _201 个依赖_
 | `schemars` | 1.2.3 | [github.com/GREsau/schemars](https://github.com/GREsau/schemars) |  |
 | `schemars_derive` | 1.2.3 | [github.com/GREsau/schemars](https://github.com/GREsau/schemars) |  |
 | `seahash` | 4.1.0 | [gitlab.redox-os.org/redox-os/seahash](https://gitlab.redox-os.org/redox-os/seahash) |  |
+| `serde_yaml_ng` | 0.10.0 | [github.com/acatton/serde-yaml-ng](https://github.com/acatton/serde-yaml-ng) |  |
 | `sharded-slab` | 0.1.7 | [github.com/hawkw/sharded-slab](https://github.com/hawkw/sharded-slab) |  |
 | `simd-adler32` | 0.3.10 | [github.com/mcountryman/simd-adler32](https://github.com/mcountryman/simd-adler32) |  |
 | `simd_helpers` | 0.1.0 | [github.com/lu-zero/simd_helpers](https://github.com/lu-zero/simd_helpers) |  |
@@ -756,6 +757,7 @@ _201 个依赖_
 | `try-lock` | 0.2.5 | [github.com/seanmonstar/try-lock](https://github.com/seanmonstar/try-lock) |  |
 | `uds_windows` | 1.2.1 | [github.com/haraldh/rust_uds_windows](https://github.com/haraldh/rust_uds_windows) |  |
 | `ulid` | 3.0.0 | [github.com/dylanhart/ulid-rs](https://github.com/dylanhart/ulid-rs) |  |
+| `unsafe-libyaml` | 0.2.11 | [github.com/dtolnay/unsafe-libyaml](https://github.com/dtolnay/unsafe-libyaml) |  |
 | `valuable` | 0.1.1 | [github.com/tokio-rs/valuable](https://github.com/tokio-rs/valuable) |  |
 | `vswhom` | 0.1.0 | [github.com/nabijaczleweli/vswhom.rs](https://github.com/nabijaczleweli/vswhom.rs) |  |
 | `vswhom-sys` | 0.1.3 | [github.com/nabijaczleweli/vswhom-sys.rs](https://github.com/nabijaczleweli/vswhom-sys.rs) |  |
