@@ -61,17 +61,17 @@ log "cargo update --workspace --offline"
 cargo update --workspace --offline
 
 log "自检 Cargo.lock 的改动"
-# 预期恰好 4 行：getcat-core 与 getcat-app 各一增一删。多出任何一行都说明有依赖被动了。
+# 预期恰好 6 行：getcat-core、getcat-app 与 getcat-cli 各一增一删。多出任何一行都说明有依赖被动了。
 lock_diff="$(git diff -U0 -- Cargo.lock | grep -E '^[+-][^+-]' || true)"
 lock_lines="$(printf '%s\n' "$lock_diff" | grep -c . || true)"
-[ "$lock_lines" -eq 4 ] || die "Cargo.lock 的改动不是预期的 4 行，而是 $lock_lines 行：
+[ "$lock_lines" -eq 6 ] || die "Cargo.lock 的改动不是预期的 6 行，而是 $lock_lines 行：
 $lock_diff"
 non_version="$(printf '%s\n' "$lock_diff" | grep -cv '^[+-]version = "' || true)"
 [ "$non_version" -eq 0 ] || die "Cargo.lock 除版本号外还有别的改动，多半是 git 依赖被滚动了：
 $lock_diff"
 
-# lock 里两个 crate 的版本必须真的等于新版本 —— 这正是 release.yml 的 verify-version 会卡的地方
-for crate in getcat-core getcat-app; do
+# lock 里共享工作区版本号的三个 crate 必须真的等于新版本 —— 这正是 release.yml 的 verify-version 会卡的地方
+for crate in getcat-core getcat-app getcat-cli; do
   have="$(grep -A1 -Fx "name = \"$crate\"" Cargo.lock | sed -n 's/^version = "\(.*\)"/\1/p' || true)"
   [ "$have" = "$new_version" ] ||
     die "Cargo.lock 里 $crate 是 ${have:-<缺失>}，不是 $new_version"

@@ -34,9 +34,9 @@ env:
   RELEASE_TAG: ${{ github.ref_name }}
 
 jobs:
-  # 版本号单一来源是根 Cargo.toml 的 [workspace.package].version（两个 crate 都 version.workspace = true，
-  # 二进制里的 CARGO_PKG_VERSION 与 Info.plist 都从它来）。tag 与它不一致就拦死，免得发出
-  # "文件名声称 0.2.0、装上去还是 0.1.0" 的包。
+  # 版本号单一来源是根 Cargo.toml 的 [workspace.package].version（getcat-core / getcat-app / getcat-cli
+  # 均采用 version.workspace = true，二进制里的 CARGO_PKG_VERSION 与 Info.plist 都从它来）。tag 与它不一致就拦死，
+  # 免得发出 "文件名声称 0.2.0、装上去还是 0.1.0" 的包。
   verify-version:
     name: Verify version consistency
     runs-on: ubuntu-latest
@@ -65,7 +65,7 @@ jobs:
           set -euo pipefail
           want="${GITHUB_REF_NAME#v}"
           bad=0
-          for crate in getcat-core getcat-app; do
+          for crate in getcat-core getcat-app getcat-cli; do
             # lock 的 [[package]] 块里 version 紧跟在 name 后一行；找不到就留空走下面的报错分支
             have=$(grep -A1 -Fx "name = \"$crate\"" Cargo.lock \
                    | sed -n 's/^version = "\(.*\)"/\1/p' || true)
