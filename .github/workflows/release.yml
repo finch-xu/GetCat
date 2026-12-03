@@ -79,6 +79,8 @@ jobs:
 
   # 单独建一次草稿：四个构建 job 并行往同一 tag 上传，让它们各自"没有就创建"会出现
   # 两个 job 同时发现"没有"然后各建一份草稿（GitHub 草稿不按 tag 去重）。
+  # 同时从 release-notes/<X.Y.Z>/ 拼装多语种更新说明（英文默认展开，其余语言默认折叠）并写入正文；
+  # 若未提供多语说明且 CHANGELOG 也没有对应章节，回退到 GitHub 自动生成的提交列表。
   create-draft:
     name: Create draft release
     needs: [verify-version]
@@ -87,15 +89,40 @@ jobs:
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       GH_REPO: ${{ github.repository }}
     steps:
-      - name: Create draft if missing
+      - uses: actions/checkout@v4
+        with:
+          # 拉取全部 tag，供 render-release-notes.py 推导上一版本并生成 Full Changelog 对比链接
+          fetch-depth: 0
+
+      - name: Render multilingual release notes
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 scripts/ci/render-release-notes.py \
+            --tag "$RELEASE_TAG" \
+            --repo "$GH_REPO" \
+            --allow-missing \
+            --out release-notes.md
+
+      - name: Create or update draft release
         shell: bash
         run: |
           set -euo pipefail
           if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
-            echo "release $RELEASE_TAG 已存在，跳过创建"
+            if [ -s release-notes.md ]; then
+              gh release edit "$RELEASE_TAG" --notes-file release-notes.md
+              echo "release $RELEASE_TAG 已存在，已刷新多语更新说明"
+            else
+              echo "release $RELEASE_TAG 已存在，跳过创建"
+            fi
           else
-            gh release create "$RELEASE_TAG" --draft --generate-notes --title "$RELEASE_TAG"
-            echo "已创建草稿 release $RELEASE_TAG"
+            if [ -s release-notes.md ]; then
+              gh release create "$RELEASE_TAG" --draft --title "$RELEASE_TAG" --notes-file release-notes.md
+              echo "已创建草稿 release $RELEASE_TAG（多语更新说明）"
+            else
+              gh release create "$RELEASE_TAG" --draft --generate-notes --title "$RELEASE_TAG"
+              echo "已创建草稿 release $RELEASE_TAG（自动生成提交列表）"
+            fi
           fi
 
   # macos-latest 是 Apple Silicon runner；x86_64 靠 rustup 交叉目标编译（Xcode 的 clang 能出两种架构）。
@@ -444,13 +471,19 @@ jobs:
             --pattern 'GetCat-*' --pattern 'SHA256SUMS*'
           ls -la assets
 
-      # 生成到 assets/ 之外：下面按目录批量传资产，manifest 单独最后传
+      # 生成到 assets/ 之外：下面按目录批量传资产，manifest 单独最后传。
+      # 从已发布的 GitHub Release 拉取最终正文写入 latest.json 的 notes 字段，
+      # 使大陆镜像源与 GitHub 源在应用内展示完全一致的多语种更新说明。
       - name: Generate latest.json
         shell: bash
         run: |
+          set -euo pipefail
+          gh release view "$RELEASE_TAG" --json body --jq '.body // ""' > release-notes.md
           python3 scripts/ci/gen-oss-manifest.py \
             --tag "$RELEASE_TAG" --assets-dir assets \
-            --base-url "$MIRROR_BASE" --out latest.json
+            --base-url "$MIRROR_BASE" \
+            --notes-file release-notes.md \
+            --out latest.json
           cat latest.json
 
       - name: Upload to OSS (manifest last)

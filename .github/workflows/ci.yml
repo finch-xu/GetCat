@@ -105,7 +105,8 @@ jobs:
         run: |
           bash -n scripts/*.sh scripts/ci/*.sh
           shellcheck -S warning scripts/*.sh scripts/ci/*.sh
-          python3 -m py_compile scripts/*.py
+          python3 -m py_compile scripts/*.py scripts/ci/*.py
+          python3 -m unittest discover -s scripts/ci -p 'test_*.py' -v
 
       # 同上，但 PowerShell 与 WiX 只有 Windows runner 上齐全。
       # MSI 用占位 payload 编译：要验的是 .wxs 语法、util 扩展可用、.ico 是合法图标，

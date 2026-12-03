@@ -4709,6 +4709,99 @@ async fn update_check_up_to_date_has_no_hint(cx: &mut TestAppContext) {
     let status = cx.update(|_, cx| ws.read(cx).update_status().clone());
     assert_eq!(update::hint_version(&status), None);
     assert!(!cx.update(|_, cx| update::can_install(cx)));
+    assert_eq!(cx.update(|_, cx| update::available_release_notes(cx)), None);
+    assert_eq!(
+        cx.update(|_, cx| update::release_page_url(cx)).as_ref(),
+        update::RELEASES_URL
+    );
+}
+
+#[gpui_kit::test]
+async fn update_release_notes_follow_ui_locale_and_release_url(cx: &mut TestAppContext) {
+    let _locale_guard = crate::i18n::locale_test_lock();
+    let cx = init(cx);
+    let notes = "\
+<!-- getcat-notes:en -->
+## English notes
+- Feature A
+<!-- /getcat-notes:en -->
+<details><summary>简体中文</summary>
+<!-- getcat-notes:zh-CN -->
+## 中文更新说明
+- 功能 A
+<!-- /getcat-notes:zh-CN -->
+</details>";
+    let tag_url = "https://github.com/finch-xu/GetCat/releases/tag/v99.0.0";
+    install_fake_updater(cx, InstallKind::Installed, move || {
+        Ok(fake_release(v(99))
+            .with_notes(notes)
+            .with_release_url(tag_url))
+    });
+
+    cx.update(|_, cx| update::check(cx));
+    cx.run_until_parked();
+
+    // 默认测试 locale 是 en
+    assert_eq!(
+        cx.update(|_, cx| update::available_release_notes(cx)),
+        Some((v(99), "## English notes\n- Feature A".to_string()))
+    );
+    assert_eq!(
+        cx.update(|_, cx| update::release_page_url(cx)).as_ref(),
+        tag_url
+    );
+
+    // 切到简体中文后，无需重新请求网络，直接读出中文块
+    cx.update(|_, cx| {
+        crate::state::settings::update(cx, |s| {
+            s.language = getcat_core::model::LanguagePref::Chinese
+        });
+    });
+    assert_eq!(
+        cx.update(|_, cx| update::available_release_notes(cx)),
+        Some((v(99), "## 中文更新说明\n- 功能 A".to_string()))
+    );
+
+    // 切到未包含的语种（ja）时回退到英文
+    cx.update(|_, cx| {
+        crate::state::settings::update(cx, |s| {
+            s.language = getcat_core::model::LanguagePref::Japanese
+        });
+    });
+    assert_eq!(
+        cx.update(|_, cx| update::available_release_notes(cx)),
+        Some((v(99), "## English notes\n- Feature A".to_string()))
+    );
+
+    // 浅色与深色主题下「检查更新」行（含 Markdown 更新内容卡片）均能正常绘制
+    // TextView::markdown 在渲染期会读 window.current_view()，需放在真实视图实体内绘制（与设置对话框一致）
+    struct UpdateRowHost;
+    impl gpui_kit::Render for UpdateRowHost {
+        fn render(
+            &mut self,
+            _window: &mut gpui_kit::Window,
+            cx: &mut gpui_kit::Context<Self>,
+        ) -> impl IntoElement {
+            crate::ui::settings_dialog::render_update_row(cx)
+        }
+    }
+    let ws = cx.update(|window, cx| cx.new(|cx| Workspace::new(window, cx)));
+    let host = cx.update(|_, cx| cx.new(|_| UpdateRowHost));
+    cx.update(|window, cx| window.blur(cx));
+    for theme in [ThemePref::Light, ThemePref::Dark] {
+        cx.update(|_, cx| ws.update(cx, |ws, cx| ws.set_theme_global(theme, cx)));
+        let host = host.clone();
+        cx.draw(point(px(0.), px(0.)), size(px(720.), px(420.)), |_, _| {
+            host.into_any_element()
+        });
+    }
+
+    // 恢复 en，避免影响后续测试
+    cx.update(|_, cx| {
+        crate::state::settings::update(cx, |s| {
+            s.language = getcat_core::model::LanguagePref::English
+        });
+    });
 }
 
 #[gpui_kit::test]

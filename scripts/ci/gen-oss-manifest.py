@@ -58,6 +58,7 @@ def main() -> int:
     ap.add_argument("--tag", required=True, help="发布 tag，如 v0.2.0")
     ap.add_argument("--assets-dir", required=True, type=Path)
     ap.add_argument("--base-url", required=True, help="镜像域名下资产所在目录，不带末尾斜杠")
+    ap.add_argument("--notes-file", type=Path, default=None, help="可选：多语种 Release Notes Markdown 文件")
     ap.add_argument("--out", required=True, type=Path)
     args = ap.parse_args()
 
@@ -104,14 +105,20 @@ def main() -> int:
             print(f"错误：{e}", file=sys.stderr)
         return 1
 
-    manifest = {
+    release_url = f"https://github.com/finch-xu/GetCat/releases/tag/{args.tag}"
+    manifest: dict[str, object] = {
         "schema_version": 1,
         "app_id": "top.catonthe.getcat",
         "version": args.tag,
-        "notes_url": f"https://github.com/finch-xu/GetCat/releases/tag/{args.tag}",
+        "release_url": release_url,
+        "notes_url": release_url,
         "assets": entries,
     }
-    args.out.write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + "\n")
+    if args.notes_file is not None and args.notes_file.is_file():
+        notes_text = args.notes_file.read_text(encoding="utf-8").strip()
+        if notes_text:
+            manifest["notes"] = notes_text
+    args.out.write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     print(f"已生成 {args.out}（{len(entries)} 个资产）")
     return 0
 

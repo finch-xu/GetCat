@@ -108,6 +108,13 @@ fi
 log "cargo test --workspace --locked"
 cargo test --workspace --locked
 
+if [ -d "release-notes/$new_version" ]; then
+  log "校验多语更新说明 release-notes/$new_version"
+  python3 scripts/gen-release-notes.py --check "$new_version"
+else
+  log "提示：尚未找到 release-notes/$new_version（可选：跑 python3 scripts/gen-release-notes.py $new_version 生成多语更新说明）"
+fi
+
 trap - ERR
 
 cat <<EOF

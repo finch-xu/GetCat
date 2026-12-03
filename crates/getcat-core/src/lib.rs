@@ -21,6 +21,7 @@ pub mod model;
 pub mod ops;
 pub mod pipeline;
 pub mod postman_env;
+pub mod release_notes;
 pub mod runner;
 pub mod sse;
 pub mod store;

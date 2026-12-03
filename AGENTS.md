@@ -49,6 +49,7 @@ Rust ≥ 1.100（edition 2024）。Linux 构建依赖见 `.github/workflows/ci.y
 - `release.yml` 由推送 `v*` tag 触发，负责签名、公证、minisign、发布与镜像。**不要**自行打 tag、发 release 或手动上传/改名 release 资产。
 - 版本号策略：持续发布 `1.x.x` 版本，暂无 `2.0.0` 发布计划。
 - 改版本号只用 `scripts/release.sh <X.Y.Z>`（同时同步 Cargo.toml 与 Cargo.lock）。
+- 多语更新说明放在 `release-notes/<X.Y.Z>/`（`en.md` 必填，可选 `zh-CN.md` / `zh-TW.md` / `ja.md` / `fr.md`），可用 `python3 scripts/gen-release-notes.py <X.Y.Z>` 生成草稿并 `--check` 校验；发版时 `release.yml` 自动拼装（英文默认展开，其余语言折叠）并同步写入 GitHub Release 与 OSS 镜像 `latest.json`。
 - 资产命名 `GetCat-<os>-<arch>.<ext>` 与应用内更新器（`crates/getcat-app/src/state/update.rs`）耦合，改名必须两边同步。
 - 新增依赖：不得引入 copyleft 许可证（`deny.toml`，cargo-deny 检查）；依赖变化后运行 `python3 scripts/gen-third-party.py` 更新 `THIRD-PARTY.md`。
 

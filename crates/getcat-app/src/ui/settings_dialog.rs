@@ -19,12 +19,13 @@ use gpui_kit::component::{
         NumberFieldOptions, SelectIndex, SettingField, SettingGroup, SettingItem, SettingPage,
         Settings,
     },
+    text::TextView,
     v_flex,
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyElement, App, Entity, FontWeight, InteractiveElement, IntoElement, ParentElement,
-    SharedString, Styled, WeakEntity, Window, div, img, px, rems,
+    SharedString, StatefulInteractiveElement as _, Styled, WeakEntity, Window, div, img, px, rems,
 };
 use gpui_updater_core::UpdateStatus;
 
@@ -695,9 +696,11 @@ fn download_link() -> Link {
 }
 
 /// 「更新」组的状态行：左侧一句话状态，右侧按当前状态给出动作；下载中在下方画进度条。
-fn render_update_row(cx: &App) -> AnyElement {
+pub(crate) fn render_update_row(cx: &App) -> AnyElement {
     let muted = cx.theme().muted_foreground;
     let danger = cx.theme().danger;
+
+    let releases_href = update::release_page_url(cx);
 
     if !update::supported(cx) {
         return h_flex()
@@ -711,7 +714,7 @@ fn render_update_row(cx: &App) -> AnyElement {
                     .text_color(muted)
                     .child(tr!("settings.update_unsupported")),
             )
-            .child(releases_button("open-releases"))
+            .child(releases_button("open-releases", releases_href))
             .into_any_element();
     }
 
@@ -736,7 +739,7 @@ fn render_update_row(cx: &App) -> AnyElement {
                 } else {
                     install.outline().disabled(true)
                 })
-                .child(releases_button("open-releases"));
+                .child(releases_button("open-releases", releases_href.clone()));
         }
         UpdateStatus::Downloading { .. } | UpdateStatus::Installing => {}
         UpdateStatus::Staged(_) => {
@@ -757,7 +760,7 @@ fn render_update_row(cx: &App) -> AnyElement {
                         .label(tr!("settings.retry"))
                         .on_click(|_, _, cx| update::check(cx)),
                 )
-                .child(releases_button("open-releases"));
+                .child(releases_button("open-releases", releases_href.clone()));
         }
         _ => {}
     }
@@ -776,6 +779,8 @@ fn render_update_row(cx: &App) -> AnyElement {
         status,
         UpdateStatus::Downloading { total: None, .. } | UpdateStatus::Installing
     );
+
+    let release_notes = update::available_release_notes(cx);
 
     v_flex()
         .w_full()
@@ -808,6 +813,57 @@ fn render_update_row(cx: &App) -> AnyElement {
         .when(indeterminate, |v| {
             v.child(Progress::new("update-progress").loading(true))
         })
+        .when_some(release_notes, |v, (version, notes)| {
+            v.child(render_release_notes_card(&version, notes, cx))
+        })
+        .into_any_element()
+}
+
+/// 新版本更新说明卡片：按当前界面语言展示提取出的 Markdown，独立滚动以免挤压设置页。
+fn render_release_notes_card(
+    version: &gpui_updater_core::Version,
+    notes: String,
+    cx: &App,
+) -> AnyElement {
+    let locale = crate::i18n::current(cx);
+    // id 同时包含版本号与语言：用户在设置里切换语言时强制重新解析 Markdown，不复用旧语种缓存
+    let markdown_id = SharedString::from(format!("update-release-notes-{version}-{locale}"));
+
+    v_flex()
+        .w_full()
+        .mt_1()
+        .rounded(cx.theme().radius)
+        .border_1()
+        .border_color(cx.theme().border)
+        .bg(cx.theme().secondary)
+        .overflow_hidden()
+        .child(
+            h_flex()
+                .w_full()
+                .px_3()
+                .py_2()
+                .border_b_1()
+                .border_color(cx.theme().border)
+                .items_center()
+                .justify_between()
+                .child(
+                    div()
+                        .text_xs()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(cx.theme().foreground)
+                        .child(tr!("settings.whats_new", version = version)),
+                ),
+        )
+        .child(
+            div()
+                .id("update-release-notes-scroll")
+                .w_full()
+                .max_h(px(220.))
+                .overflow_y_scroll()
+                .p_3()
+                .text_xs()
+                .child(TextView::markdown(markdown_id, notes).selectable(true)),
+        )
         .into_any_element()
 }
 
@@ -821,8 +877,8 @@ fn check_button(checking: bool) -> Button {
 }
 
 /// 发布页是外部网页：按设计指南用 `Link`（手型光标、下划线），不是 Button。
-fn releases_button(id: &'static str) -> Link {
-    Link::new(id).href(update::RELEASES_URL).text_sm().child(
+fn releases_button(id: &'static str, href: SharedString) -> Link {
+    Link::new(id).href(href).text_sm().child(
         h_flex()
             .gap_1()
             .items_center()

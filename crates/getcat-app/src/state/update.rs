@@ -63,6 +63,10 @@ impl Updater {
         &self.status
     }
 
+    pub fn available_release(&self) -> Option<&Release> {
+        self.available.as_ref()
+    }
+
     fn set_status(&mut self, status: UpdateStatus, cx: &mut Context<Self>) {
         self.status = status;
         cx.notify();
@@ -87,7 +91,10 @@ impl Updater {
                         this.available = Some(release);
                         this.set_status(UpdateStatus::Available(version), cx);
                     }
-                    Ok(None) => this.set_status(UpdateStatus::UpToDate, cx),
+                    Ok(None) => {
+                        this.available = None;
+                        this.set_status(UpdateStatus::UpToDate, cx);
+                    }
                     Err(e) => this.set_status(UpdateStatus::Errored(UpdateError::from(e)), cx),
                 }
             })
@@ -508,6 +515,35 @@ pub fn supported(cx: &App) -> bool {
 pub fn can_install(cx: &App) -> bool {
     install_kind_of(cx) == InstallKind::Installed
         && matches!(status(cx), UpdateStatus::Available(_))
+}
+
+/// 若当前已检出新版本（含下载、安装、待重启阶段）且包含可展示的更新说明，
+/// 按当前界面语言提取对应的 Markdown（精确匹配 → 英文 → 首个可用语种）。
+pub fn available_release_notes(cx: &App) -> Option<(Version, String)> {
+    let updater = updater(cx)?;
+    let u = updater.read(cx);
+    if !matches!(
+        u.status(),
+        UpdateStatus::Available(_)
+            | UpdateStatus::Downloading { .. }
+            | UpdateStatus::Installing
+            | UpdateStatus::Staged(_)
+    ) {
+        return None;
+    }
+    let release = u.available_release()?;
+    let raw = release.notes.as_deref()?;
+    let locale = crate::i18n::current(cx);
+    let body = getcat_core::release_notes::extract_for_locale(raw, locale)?;
+    Some((release.version.clone(), body))
+}
+
+/// 指向当前待更新版本的发布页链接；未检出新版本或源未提供时回退到仓库 Releases 列表页。
+pub fn release_page_url(cx: &App) -> SharedString {
+    updater(cx)
+        .and_then(|u| u.read(cx).available_release()?.release_url.clone())
+        .map(SharedString::from)
+        .unwrap_or_else(|| RELEASES_URL.into())
 }
 
 // ---------------------------------------------------------------------------

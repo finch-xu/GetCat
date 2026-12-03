@@ -3752,6 +3752,12 @@ settings:
     zh-TW: 發布頁面
     ja: リリースページ
     fr: Versions
+  whats_new:
+    en: "What’s new in v%{version}"
+    zh-CN: "v%{version} 更新内容"
+    zh-TW: "v%{version} 更新內容"
+    ja: "v%{version} の更新内容"
+    fr: "Nouveautés de la v%{version}"
   update_dev_build:
     en: Development builds can’t update in place; download from the releases page
     zh-CN: 开发构建无法就地更新，请从发布页下载
