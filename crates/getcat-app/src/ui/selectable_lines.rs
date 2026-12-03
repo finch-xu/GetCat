@@ -375,14 +375,6 @@ impl LineText {
     }
 }
 
-impl IntoElement for LineText {
-    type Element = Self;
-
-    fn into_element(self) -> Self::Element {
-        self
-    }
-}
-
 impl Element for LineText {
     type RequestLayoutState = ();
     type PrepaintState = ();

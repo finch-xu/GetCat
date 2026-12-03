@@ -229,7 +229,7 @@ fn current_workspace(cx: &App) -> Option<Entity<Workspace>> {
 /// 得不到时 gpui 回退到服务端装饰、TitleBar 自动不画控制按钮。
 fn window_options(cx: &App) -> WindowOptions {
     WindowOptions {
-        window_bounds: Some(WindowBounds::centered(size(px(1280.), px(820.)), cx)),
+        window_bounds: Some(WindowBounds::centered(None, size(px(1280.), px(820.)), cx)),
         window_min_size: Some(size(px(800.), px(520.))),
         #[cfg(target_os = "linux")]
         window_background: WindowBackgroundAppearance::Transparent,

@@ -15,7 +15,7 @@ getcat-core = { path = "crates/getcat-core" }
 # 它替我们锁定配套的 gpui（gpui-pre 系列）、gpui-base、gpui-component 与默认图标。
 # 代码里 `use gpui_kit::*` 就是 gpui，组件在 `gpui_kit::component`，平台层在 `gpui_kit::platform`，
 # 图标在 `gpui_kit::assets`。tree-sitter 语言与 inspector 等 feature 名与 gpui-component 一致。
-gpui-kit = { version = "0.10.0", features = ["tree-sitter", "tree-sitter-html", "tree-sitter-bash", "tree-sitter-python"] }
+gpui-kit = { version = "0.12.0", features = ["tree-sitter", "tree-sitter-html", "tree-sitter-bash", "tree-sitter-python"] }
 # tokio ⇄ gpui 桥接：Kit 没有对应的包（全线 smol），移植自 zed 的 gpui_tokio，见 crates/gpui-tokio
 gpui-tokio = { path = "crates/gpui-tokio" }
 # 应用内更新核心引擎（GitHub Releases + 静态 manifest + SHA-256 + minisign，零 UI 依赖）。
@@ -29,7 +29,7 @@ serde_json = "1.0.154"
 serde_yaml_ng = "0.10.0"
 serde_json_path = "0.7.2"
 similar = "3.2.1"
-csv = "1.3"
+csv = "1.4.0"
 url = "2.5.9"
 # Cookie 罐：与 reqwest `cookies` feature 用的是同一份 cookie_store；time 用来换算过期时间
 cookie_store = "0.22.1"
@@ -42,7 +42,7 @@ thiserror = "2.0.21"
 # i18n：与 gpui-component 共用同一个 rust-i18n（set_locale 是跨 crate 的全局），sys-locale 读系统首选语言
 rust-i18n = "4.2.4"
 sys-locale = "0.3.2"
-anyhow = "1.0.104"
+anyhow = "1.0.105"
 tracing = "0.1.44"
 tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
 
@@ -55,9 +55,9 @@ uuid = { version = "1.29.3", features = ["v4"] }
 
 # TLS 证书体检：解析对端叶子证书（纯 Rust，无 C 依赖）；sha2 只用来算指纹
 x509-parser = "0.18.1"
-sha2 = "0.11.1"
+sha2 = "0.11.3"
 # Digest 鉴权的 MD5 / MD5-sess（RFC 7616 仍要求支持）
-md-5 = "0.11"
+md-5 = "0.11.0"
 # mTLS：读取 PKCS#12 客户端证书（reqwest 的 rustls 后端只认 PEM）
 p12-keystore = "0.4.1"
 # 测试：mTLS 用 rcgen 生成 CA 与证书，本地 rustls 服务器要求客户端证书
@@ -65,7 +65,7 @@ rcgen = { version = "0.14.10", default-features = false, features = ["aws_lc_rs"
 # WebSocket：与 reqwest 同一套 rustls（aws-lc-rs），根证书用平台校验器（与 reqwest 一致）
 tokio-tungstenite = { version = "0.30.0", default-features = false, features = ["connect", "__rustls-tls"] }
 rustls-platform-verifier = "0.7.1"
-rustls = { version = "0.23.46", default-features = false, features = ["aws_lc_rs", "std", "tls12"] }
+rustls = { version = "0.23.47", default-features = false, features = ["aws_lc_rs", "std", "tls12"] }
 # reqwest 连接器层（connector_layer）的 trait；与 reqwest 依赖的版本一致
 tower-layer = "0.3.3"
 # 连接安全检测：与 reqwest 同源的代理匹配（判断请求是否直连），及 http::Uri
@@ -85,9 +85,9 @@ http-body-util = "0.1.5"
 # dev
 wiremock = "0.6.5"
 # 编辑器补全的 LSP 数据结构（与 gpui-component 内部用的同一版本，GraphQL 补全）
-lsp-types = "0.97"
+lsp-types = "0.97.0"
 # 命令行参数解析（getcat-cli）
-clap = { version = "4.5", default-features = false, features = ["std", "derive", "help", "usage", "error-context"] }
+clap = { version = "4.6.10", default-features = false, features = ["std", "derive", "help", "usage", "error-context"] }
 flate2 = "1.1.11"
 
 [profile.dev]
@@ -106,7 +106,7 @@ gpui-base = { opt-level = 3 }
 tree-sitter = { opt-level = 3 }
 ropey = { opt-level = 3 }
 resvg = { opt-level = 3 }
-rustybuzz = { opt-level = 3 }
+harfrust = { opt-level = 3 }
 taffy = { opt-level = 3 }
 ttf-parser = { opt-level = 3 }
 smol = { opt-level = 3 }
