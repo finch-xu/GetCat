@@ -1,87 +1,91 @@
 # AGENTS.md
 
-给在本仓库工作的 AI 编码代理（Claude Code、Codex、Cursor 等）看的项目说明。人类贡献者也适用。
-本文件公开提交；**不要在这里写密钥、私有地址、个人信息或未公开的计划**——那些放 `CLAUDE.local.md`（已忽略）。
+Project instructions for AI coding agents (Claude Code, Codex, Cursor, Antigravity, etc.) working in this repository. Human contributors should follow the same conventions.
+This file is publicly committed; **never put secrets, private URLs, personal information, or unreleased plans here** — put those in `CLAUDE.local.md` (gitignored).
 
-## 项目概况
+## Project Overview
 
-GetCat：Rust + GPUI 写的原生跨平台 HTTP 接口调试工具（Postman 替代品），macOS / Linux / Windows。
-没有 Electron / WebView，没有账号，数据全部是本地 JSON 文件。
+GetCat: a native, cross-platform HTTP API client (Postman alternative) built with Rust + GPUI for macOS, Linux, and Windows.
+No Electron, no WebView, no account — all data is stored as local JSON files.
 
 ```
 crates/
-├─ getcat-core   # 无 UI：请求模型、发送（reqwest + tokio）、大响应分级与落盘、变量/前后置操作、curl 导入、代码生成、JSON 文件存储、
-│                #        GraphQL（introspection / 补全）、WebSocket（ws）、MCP 客户端（mcp）、LLM 指标（llm）
-├─ getcat-app    # GPUI 界面：Workspace / RequestTab 状态（src/state）、视图（src/ui）、i18n、应用内更新
-├─ getcat-cli    # 命令行集合运行器（二进制 getcat-cli）：只读数据目录，复用 core 的 runner / report
-└─ gpui-tokio    # tokio ⇄ gpui 桥接（移植自 zed）
-tools/testserver # 纯标准库的"难伺候"测试服务器：慢响应、大响应体、SSE、MCP、断连等
-scripts/         # 打包（bundle-macos.sh / package-linux.sh / package-windows.ps1）、发版、logo、第三方许可证
+├─ getcat-core   # Headless core: request model, HTTP sending (reqwest + tokio), large-response tiering & spill-to-disk,
+│                #                variables & pre/post ops, curl import, codegen, JSON file storage,
+│                #                GraphQL (introspection / completion), WebSocket (ws), MCP client (mcp), LLM metrics (llm)
+├─ getcat-app    # GPUI desktop UI: Workspace / RequestTab state (src/state), views (src/ui), i18n, in-app updater
+├─ getcat-cli    # CLI collection runner (binary: getcat-cli): read-only access to the data directory, reusing core runner/report
+└─ gpui-tokio    # tokio ⇄ gpui bridge (ported from Zed)
+tools/testserver # Pure stdlib "hostile" test server: slow responses, huge bodies, SSE, MCP, disconnects, etc.
+scripts/         # Packaging (bundle-macos.sh / package-linux.sh / package-windows.ps1), releases, logo, third-party licenses
 ```
 
-- UI 只依赖 crates.io 的 `gpui-kit`（锁定配套 gpui）：`use gpui_kit::*` 即 gpui，组件在 `gpui_kit::component`。
-- 网络在 tokio 运行时上跑，结果经 channel 回 GPUI 主线程；后台处理包 `catch_unwind`，panic 只表现为"后台处理错误"。
-- 业务逻辑优先放 `getcat-core`（可脱离 UI 测试），`getcat-app` 只做状态编排和渲染。
+- The UI depends only on `gpui-kit` from crates.io (pinning the matching `gpui`): `use gpui_kit::*` gives `gpui`, and UI components live in `gpui_kit::component`.
+- Networking runs on the tokio runtime and sends results back to the GPUI main thread over channels; background work is wrapped in `catch_unwind` so panics surface as background processing errors rather than crashing the app.
+- Keep business logic in `getcat-core` (testable without UI); `getcat-app` should focus on state orchestration and rendering.
 
-## 常用命令
+## Common Commands
 
 ```bash
-cargo run -p getcat-app                          # 运行
-cargo run -p getcat-cli -- run "API/Users"       # 命令行运行一个文件夹（--help 看全部参数）
-cargo test --workspace --locked                  # 全部测试（单元 + wiremock + gpui TestAppContext）
-cargo test -p getcat-core <名字过滤>              # 只跑 core 的部分测试
+cargo run -p getcat-app                          # Run the desktop app
+cargo run -p getcat-cli -- run "API/Users"       # Run a folder from the CLI (--help for all flags)
+cargo test --workspace --locked                  # Full test suite (unit + wiremock + gpui TestAppContext)
+cargo test -p getcat-core <name-filter>          # Run a subset of core tests
 cargo fmt --all
 cargo clippy --workspace --all-targets --locked -- -D warnings
 RUST_LOG=debug cargo run -p getcat-app
-cargo run -p getcat-app --features inspector     # 元素检查器
-python3 tools/testserver/server.py               # 本地测试接口 127.0.0.1:8765
+cargo run -p getcat-app --features inspector     # Element inspector
+python3 tools/testserver/server.py               # Local test server at 127.0.0.1:8765
 ```
 
-Rust ≥ 1.100（edition 2024）。Linux 构建依赖见 `.github/workflows/ci.yml` 的 "Install Linux dependencies"。
+Rust ≥ 1.100 (edition 2024). For Linux build dependencies, see "Install Linux dependencies" in `.github/workflows/ci.yml`.
 
-**提交前必须**：`cargo fmt --all`、clippy（`-D warnings`）、`cargo test --workspace --locked` 全部通过。
+**Required before every commit**: `cargo fmt --all`, `cargo clippy --workspace --all-targets --locked -- -D warnings`, and `cargo test --workspace --locked` must all pass.
 
-## CI 与发版
+## CI & Releases
 
-- `ci.yml` **只能手动触发**（不随 push / PR 自动跑，节省 Actions 额度）：
-  `gh workflow run ci.yml [-f platforms=all|macos|linux|windows] [-f test=true|false] [-f package=true] [-f licenses=true] [--ref 分支]`。
-  `package=true` 产出未签名测试包（workflow artifact，保留 7 天）。
-- `release.yml` 由推送 `v*` tag 触发，负责签名、公证、minisign、发布与镜像。**不要**自行打 tag、发 release 或手动上传/改名 release 资产。
-- 版本号策略：持续发布 `1.x.x` 版本，暂无 `2.0.0` 发布计划。
-- 改版本号只用 `scripts/release.sh <X.Y.Z>`（同时同步 Cargo.toml 与 Cargo.lock）。
-- 多语更新说明放在 `release-notes/<X.Y.Z>/`（`en.md` 必填，可选 `zh-CN.md` / `zh-TW.md` / `ja.md` / `fr.md`），可用 `python3 scripts/gen-release-notes.py <X.Y.Z>` 生成草稿并 `--check` 校验；发版时 `release.yml` 自动拼装（英文默认展开，其余语言折叠）并同步写入 GitHub Release 与 OSS 镜像 `latest.json`。
-- 资产命名 `GetCat-<os>-<arch>.<ext>` 与应用内更新器（`crates/getcat-app/src/state/update.rs`）耦合，改名必须两边同步。
-- 新增依赖：不得引入 copyleft 许可证（`deny.toml`，cargo-deny 检查）；依赖变化后运行 `python3 scripts/gen-third-party.py` 更新 `THIRD-PARTY.md`。
+- `ci.yml` is **manual-only** (not triggered automatically on push/PR to conserve Actions minutes):
+  `gh workflow run ci.yml [-f platforms=all|macos|linux|windows] [-f test=true|false] [-f package=true] [-f licenses=true] [--ref <branch>]`.
+  `package=true` produces unsigned test bundles as workflow artifacts (retained for 7 days).
+- `release.yml` is triggered by pushing a `v*` tag and handles signing, notarization, minisign, publishing, and OSS mirroring. **Never** create/push tags, create GitHub Releases, or manually upload/rename release assets yourself.
+- Version policy: continue releasing `1.x.x` versions; there is currently no plan to release `2.0.0`.
+- Bump versions exclusively via `scripts/release.sh <X.Y.Z>` (keeps `Cargo.toml` and `Cargo.lock` in sync).
+- Multilingual release notes live under `release-notes/<X.Y.Z>/` (`en.md` required; optional `zh-CN.md` / `zh-TW.md` / `ja.md` / `fr.md`). Use `python3 scripts/gen-release-notes.py <X.Y.Z>` to generate drafts and `--check` to validate. During release, `release.yml` assembles them automatically (English expanded by default, other locales collapsed) and publishes them to both GitHub Releases and the OSS mirror `latest.json`.
+- The full release preparation workflow is documented as a repository skill in [`.agents/skills/release/SKILL.md`](.agents/skills/release/SKILL.md); follow it whenever preparing a release.
+- Asset naming `GetCat-<os>-<arch>.<ext>` is coupled to the in-app updater (`crates/getcat-app/src/state/update.rs`); any rename must update both places together.
+- Adding dependencies: never introduce copyleft licenses (`deny.toml`, checked by `cargo-deny`); after dependency changes, run `python3 scripts/gen-third-party.py` to update `THIRD-PARTY.md`.
 
-## 代码约定
+## Coding Conventions
 
-- **注释与提交信息用中文**；标识符英文。注释写"为什么"，不复述代码。
-- 提交信息格式：`type(scope): 中文描述`，type ∈ feat / fix / refactor / style / docs / test / chore / release，scope 如 ui、store、i18n、core。
-- 错误用 `thiserror`；不要在非测试代码里 `unwrap()` 可能失败的 IO / 解析。
-- 跨平台：路径、文件替换、文件句柄在 Windows 上行为不同（例如打开中的文件不能被原子替换，除非以 `FILE_SHARE_DELETE` 打开）。涉及文件系统的改动要考虑三个平台。
+- **Code comments, identifiers, and Git commit messages must all be in English**; comments should explain *why*, not restate the code.
+- **Git commit messages must be in English with a clear, appropriate body description**:
+  - Subject format: `type(scope): concise English summary` (imperative mood), where `type` ∈ `feat` / `fix` / `refactor` / `perf` / `style` / `docs` / `test` / `chore` / `release`, and `scope` is e.g. `ui`, `store`, `i18n`, `core`, `cli`, `release`.
+  - Body: leave a blank line after the subject and concisely explain the motivation, key changes, or impact in English (may be omitted only for trivial one-line fixes).
+- Use `thiserror` for errors; never `unwrap()` fallible I/O or parsing in non-test code.
+- Cross-platform: paths, file replacement, and file handles behave differently on Windows (e.g., an open file cannot be atomically replaced unless opened with `FILE_SHARE_DELETE`). Consider all three platforms for any filesystem change.
 
-### 持久化（`getcat-core/src/store`）
+### Persistence (`getcat-core/src/store`)
 
-- 所有落盘文件走 `store::codec::encode/decode`：美化 JSON、顶层带 `"version"`。字段增删靠 `#[serde(default)]`；结构性变更才递增 `FORMAT_VERSION` 并写迁移。
-- 新字段必须让旧数据可读、坏数据可隔离（损坏文件改名隔离，不能让整个工作区加载失败）。
-- 写入一律经 `Store` 的写入线程（500 ms 合并 + 原子写）；不要在 UI 线程直接写文件。
-- 新增数据目录根文件时，同步加入 `store/location.rs` 的 `ROOT_FILES`，否则"迁移数据目录"会漏掉它。
-- `getcat-cli` 对数据目录**只读**：用 `disk::load_all_readonly` 与 `DataLocation::peek`，不隔离坏文件、不建目录、不写回变量 / cookie / 令牌。
+- All on-disk files go through `store::codec::encode/decode`: pretty-printed JSON with a top-level `"version"` field. Add/remove fields using `#[serde(default)]`; bump `FORMAT_VERSION` and write a migration only for structural changes.
+- New fields must keep old data readable and corrupt data isolatable (corrupt files are renamed and quarantined so they never break workspace loading).
+- All writes must go through `Store`'s writer thread (500 ms coalescing + atomic write); never write files directly on the UI thread.
+- When adding a new root file to the data directory, also add it to `ROOT_FILES` in `store/location.rs`, otherwise data-directory migration will miss it.
+- `getcat-cli` is **read-only** with respect to the data directory: use `disk::load_all_readonly` and `DataLocation::peek` — never quarantine corrupt files, create directories, or write back variables / cookies / tokens.
 
-### 界面与 i18n
+### UI & i18n
 
-- 所有用户可见文案放 `crates/getcat-app/locales/app.yml`，**每个 key 必须同时有 `en` / `zh-CN` / `zh-TW` / `ja` / `fr` 五种**；代码里用 `tr!("key")`。
-- 每个可交互控件都要有可访问名称（aria label）。
-- 深色 / 浅色两套主题都要检查。
+- All user-visible strings belong in `crates/getcat-app/locales/app.yml`; **every key must have all 5 locales (`en` / `zh-CN` / `zh-TW` / `ja` / `fr`)** and be referenced in code via `tr!("key")`.
+- Every interactive control must have an accessible name (aria label).
+- Verify both dark and light themes.
 
-### 测试
+### Testing
 
-- 新功能与修 bug 先写失败的测试（TDD）。纯逻辑测在 `getcat-core`；状态流转用 `#[gpui_kit::test]` + `TestAppContext`，放在 `crates/getcat-app/src/state/tests.rs`。
-- 会触发真实 tokio 任务（发请求、写文件）的 gpui 测试，开头必须 `cx.executor().allow_parking()`。
-- gpui 测试时钟是虚拟的：用 `advance_clock` 推进时间，不要真的 sleep。
-- HTTP 行为用 `wiremock` 模拟，不访问外网。
+- Follow TDD for new features and bug fixes (write a failing test first). Test pure logic in `getcat-core`; test state transitions with `#[gpui_kit::test]` + `TestAppContext` in `crates/getcat-app/src/state/tests.rs`.
+- Any GPUI test that triggers real tokio tasks (sending requests, writing files) must call `cx.executor().allow_parking()` at the start.
+- The GPUI test clock is virtual: use `advance_clock` instead of real sleeps.
+- Mock HTTP behavior with `wiremock`; never hit external networks in tests.
 
-## 本地文件约定
+## Local Files
 
-- `docs/`（设计文档与实施计划）、`.superpowers/`、`.claude/`、`mydata/`、`CLAUDE.local.md` 只在本地，不提交。代码注释里出现的 "spec §x" 指本地设计文档，可能不在你的工作区。
-- 不要提交 `target/`、`dist/` 等构建产物。
+- `docs/` (design docs and implementation plans), `.superpowers/`, `.claude/`, `mydata/`, and `CLAUDE.local.md` are local-only and gitignored. References like "spec §x" in code comments point to local design docs that may not exist in your checkout.
+- Never commit build outputs such as `target/` or `dist/`.
