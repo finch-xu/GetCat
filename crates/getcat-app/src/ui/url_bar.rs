@@ -7,7 +7,6 @@ use gpui_kit::component::{
     h_flex,
     input::Input,
     menu::{DropdownMenu as _, PopupMenuItem},
-    select::Select,
     spinner::Spinner,
     v_flex,
 };
@@ -16,12 +15,13 @@ use gpui_kit::*;
 
 use crate::i18n::tr;
 use crate::state::collections;
-use crate::state::request_tab::RequestTab;
+use crate::state::request_tab::{RequestTab, UrlKindHint};
 use crate::state::response::ResponseState;
 use crate::ui::request_options::render_request_options;
 use crate::ui::text::{prepare_error_line, unresolved_vars_line};
-use crate::ui::{format_duration, method_color};
+use crate::ui::{badge_color, format_duration};
 use crate::{DuplicateTab, SaveRequest};
+use getcat_core::model::RequestKind;
 
 /// 发送快捷键的显示文字，与 `main.rs` 里 `primary("enter")` 的绑定一致。
 /// 是按键符号不是文案，不走 i18n。
@@ -109,7 +109,6 @@ impl RequestTab {
     }
 
     pub fn render_url_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let method = self.current_method(cx);
         let this = cx.entity().downgrade();
         let options_owner = this.clone();
         let options = self.options;
@@ -185,9 +184,12 @@ impl RequestTab {
                                     .w_32()
                                     .flex_none()
                                     .child(
-                                        Select::new(&self.method)
-                                            .appearance(false)
-                                            .text_color(method_color(method, cx)),
+                                        div()
+                                            .px_3()
+                                            .text_sm()
+                                            .font_weight(FontWeight::SEMIBOLD)
+                                            .text_color(badge_color(self.badge(cx), cx))
+                                            .child(self.badge(cx).label()),
                                     ),
                             )
                             // 1 px 细线是物理分隔
@@ -268,6 +270,9 @@ impl RequestTab {
                         .child(prepare_error_line(err)),
                 )
             })
+            .when_some(self.url_kind_hint(cx), |v, hint| {
+                v.child(self.render_url_kind_hint(hint, cx))
+            })
             .when(!self.unresolved_vars.is_empty(), |v| {
                 v.child(
                     div()
@@ -276,5 +281,55 @@ impl RequestTab {
                         .child(unresolved_vars_line(&self.unresolved_vars)),
                 )
             })
+    }
+
+    /// The URL does not fit the request kind: say so and offer the fix, never switch silently.
+    fn render_url_kind_hint(&self, hint: UrlKindHint, cx: &mut Context<Self>) -> AnyElement {
+        let (text, action) = match hint {
+            UrlKindHint::WsUrlInHttp => (
+                tr!(
+                    "url_bar.hint_ws_url",
+                    method = self.current_method(cx).as_str()
+                ),
+                tr!("url_bar.hint_switch_ws"),
+            ),
+            UrlKindHint::HttpUrlInWs => (
+                tr!("url_bar.hint_http_in_ws"),
+                tr!("url_bar.hint_fix_scheme"),
+            ),
+        };
+        h_flex()
+            .id("url-kind-hint")
+            .gap_2()
+            .items_center()
+            .px_3()
+            .py_1p5()
+            .rounded(cx.theme().radius)
+            .border_1()
+            .border_color(cx.theme().info.opacity(0.4))
+            .bg(cx.theme().info.opacity(0.08))
+            .child(div().flex_1().min_w_0().text_xs().child(text))
+            .child(
+                Button::new("url-kind-hint-action")
+                    .primary()
+                    .xsmall()
+                    .label(action.clone())
+                    .accessibility_label(action)
+                    .on_click(cx.listener(move |this, _, window, cx| match hint {
+                        UrlKindHint::WsUrlInHttp => {
+                            this.set_kind(RequestKind::WebSocket, window, cx)
+                        }
+                        UrlKindHint::HttpUrlInWs => this.fix_ws_scheme(window, cx),
+                    })),
+            )
+            .child(
+                Button::new("url-kind-hint-dismiss")
+                    .ghost()
+                    .xsmall()
+                    .icon(Icon::new(IconName::Close))
+                    .accessibility_label(tr!("url_bar.hint_dismiss_aria"))
+                    .on_click(cx.listener(|this, _, _, cx| this.dismiss_url_hint(cx))),
+            )
+            .into_any_element()
     }
 }

@@ -14,18 +14,18 @@ use getcat_core::folders::effective::EffectiveSources;
 use getcat_core::graphql;
 use getcat_core::http::{self, BodyStore, HttpResponse, RequestError, guess_content_type};
 use getcat_core::model::{
-    BodyKind, HistoryEntry, HistoryResponse, Method, PostOp, PreOp, RawFormat, RequestBadge,
-    RequestDraft, RequestOptions, SplitDirection, TabDraft, TabId, Ulid, WsTemplate, now_ms,
+    BodyKind, HistoryEntry, HistoryResponse, KeyValue, McpSettings, Method, PostOp, PreOp,
+    RawFormat, RequestBadge, RequestDraft, RequestKind, RequestOptions, SplitDirection, TabDraft,
+    TabId, Ulid, WsTemplate, now_ms,
 };
 use getcat_core::ops::{self, OpOutcome};
 use getcat_core::url::extract_path_params;
+use getcat_core::ws;
 // 显式导入而非 `use gpui_kit::*`：本文件内 `#[cfg(test)] mod tests { use super::*; #[test] .. }`
 // 若通过通配符引入 `gpui_kit::test`（gpui 重导出的 `#[proc_macro_attribute]`），会与标准库的
 // `#[test]` 属性同名冲突，导致该属性宏对自身生成的 `#[test]` 反复展开直至递归上限溢出。
-use gpui_kit::component::IndexPath;
 use gpui_kit::component::input::{EditorState, InputEvent, InputState, Search};
 use gpui_kit::component::resizable::resizable_panel;
-use gpui_kit::component::select::{SelectEvent, SelectState};
 use gpui_kit::component::v_flex;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
@@ -54,6 +54,21 @@ use crate::ui::kv_table::{KvPlaceholder, KvTable, KvTableEvent};
 use crate::ui::ops_table::{OpsMode, OpsTable, OpsTableEvent};
 use crate::ui::selectable_lines::LinesSelection;
 use crate::ui::{card, card_gap_resizable};
+
+/// The URL scheme does not fit the request kind (shown under the URL bar, never auto-switched).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum UrlKindHint {
+    /// An HTTP request whose URL is ws:// or wss://.
+    WsUrlInHttp,
+    /// A WebSocket request whose URL is http:// or https://.
+    HttpUrlInWs,
+}
+
+fn is_http_url(url: &str) -> bool {
+    let head: String = url.trim_start().chars().take(8).collect();
+    let lower = head.to_ascii_lowercase();
+    lower.starts_with("http://") || lower.starts_with("https://")
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RequestSection {
@@ -343,7 +358,15 @@ pub struct RequestTab {
     pub saved_folder: Option<Ulid>,
     /// 自上次保存以来是否有改动；Tab 标题前显示圆点。
     pub dirty: bool,
-    pub method: Entity<SelectState<Vec<&'static str>>>,
+    /// HTTP method; also used for the WebSocket handshake (always GET on the wire).
+    pub method: Method,
+    /// Which session UI this tab shows (HTTP, WebSocket or MCP).
+    pub kind: RequestKind,
+    /// MCP connection settings, saved with the request.
+    pub mcp_settings: McpSettings,
+    /// URL text at the moment the user dismissed the URL/kind mismatch hint; the hint stays
+    /// hidden until the URL changes.
+    url_hint_dismissed: Option<String>,
     pub url: Entity<InputState>,
     /// 发送前校验失败的错误（URL 非法 / Header 非法 / 未选文件），显示在 URL 栏下方（spec §11）；
     /// 存错误本身，渲染时按当前语言翻译。
@@ -436,8 +459,6 @@ pub struct RequestTab {
 
 impl RequestTab {
     pub fn new(id: TabId, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let methods: Vec<&'static str> = Method::ALL.iter().map(|m| m.as_str()).collect();
-        let method = cx.new(|cx| SelectState::new(methods, Some(IndexPath::default()), window, cx));
         let url = cx.new(|cx| InputState::new(window, cx).placeholder(tr!("url_bar.placeholder")));
         let path_params =
             cx.new(|cx| KvTable::new(KvPlaceholder::Param, window, cx).locked_keys(true));
@@ -532,11 +553,6 @@ impl RequestTab {
         // 任何会改变 draft() 的用户操作都经 mark_dirty（置脏 + 去抖写草稿）
         let mut subs = vec![
             cx.subscribe_in(&url, window, Self::on_url_event),
-            cx.subscribe_in(
-                &method,
-                window,
-                |this, _, _: &SelectEvent<Vec<&'static str>>, _, cx| this.mark_dirty(cx),
-            ),
             cx.subscribe_in(&path_params, window, |this, _, _: &KvTableEvent, _, cx| {
                 this.mark_dirty(cx)
             }),
@@ -610,7 +626,10 @@ impl RequestTab {
             pending_name: None,
             saved_folder: None,
             dirty: false,
-            method,
+            method: Method::Get,
+            kind: RequestKind::Http,
+            mcp_settings: McpSettings::default(),
+            url_hint_dismissed: None,
             url,
             prepare_error: None,
             unresolved_vars: BTreeSet::new(),
@@ -689,6 +708,7 @@ impl RequestTab {
             }
             // URL 栏回车只负责连接；消息由消息编辑器的 ⌘⏎ / 发送按钮发出
             InputEvent::PressEnter { .. } if self.is_websocket(cx) => self.ws_connect(cx),
+            InputEvent::PressEnter { .. } if self.is_mcp() => self.mcp_primary(window, cx),
             InputEvent::PressEnter { .. } => self.send(window, cx),
             _ => {}
         }
@@ -829,16 +849,128 @@ impl RequestTab {
     }
 
     /// The badge shown for this tab in the tab strip.
-    pub fn badge(&self, cx: &App) -> RequestBadge {
-        self.draft(cx).badge()
+    pub fn badge(&self, _cx: &App) -> RequestBadge {
+        match self.kind {
+            RequestKind::Http => RequestBadge::Method(self.method),
+            RequestKind::WebSocket => RequestBadge::WebSocket,
+            RequestKind::Mcp => RequestBadge::Mcp,
+        }
     }
 
-    pub fn current_method(&self, cx: &App) -> Method {
+    pub fn is_mcp(&self) -> bool {
+        self.kind == RequestKind::Mcp
+    }
+
+    /// Picks an HTTP method; doing so always makes the tab an HTTP request.
+    #[allow(dead_code)] // Called from the kind menu (next change).
+    pub fn set_method(&mut self, method: Method, cx: &mut Context<Self>) {
+        let changed = self.method != method || self.kind != RequestKind::Http;
+        self.method = method;
+        if self.kind != RequestKind::Http {
+            self.leave_kind();
+            self.kind = RequestKind::Http;
+        }
+        if changed {
+            self.mark_dirty(cx);
+        }
+    }
+
+    /// Switches the session UI. Body, params and headers stay in the request untouched, so
+    /// switching back restores them; a live WebSocket or MCP session ends first.
+    pub fn set_kind(&mut self, kind: RequestKind, _window: &mut Window, cx: &mut Context<Self>) {
+        if self.kind == kind {
+            return;
+        }
+        self.leave_kind();
+        self.kind = kind;
+        if kind != RequestKind::Http
+            && matches!(
+                self.request_section,
+                RequestSection::Body | RequestSection::Ops
+            )
+        {
+            self.request_section = RequestSection::Headers;
+        }
+        self.prepare_error = None;
+        self.mark_dirty(cx);
+    }
+
+    /// Ends the session that belongs to the current kind.
+    fn leave_kind(&mut self) {
+        match self.kind {
+            RequestKind::WebSocket => {
+                self.ws_on_url_changed();
+                self.ws.messages.clear();
+                self.ws.dropped = 0;
+                self.ws.selected = None;
+            }
+            RequestKind::Mcp => self.mcp_reset(),
+            RequestKind::Http => {}
+        }
+    }
+
+    /// Ends the MCP session (filled in once MCP tabs exist).
+    pub(crate) fn mcp_reset(&mut self) {}
+
+    /// ⌘⏎ / Enter on an MCP tab (filled in once MCP tabs exist).
+    pub(crate) fn mcp_primary(&mut self, _window: &mut Window, _cx: &mut Context<Self>) {}
+
+    /// The SSE entry of the kind menu: a GET that asks for an event stream. It stays an HTTP
+    /// request; the response view already switches to the stream view by Content-Type.
+    #[allow(dead_code)] // Called from the kind menu (next change).
+    pub fn apply_sse_preset(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.set_kind(RequestKind::Http, window, cx);
+        self.set_method(Method::Get, cx);
+        let mut headers = self.headers.read(cx).values(cx);
+        let has_accept = headers
+            .iter()
+            .any(|h| h.enabled && h.key.trim().eq_ignore_ascii_case("accept"));
+        if !has_accept {
+            headers.push(KeyValue::new("Accept", "text/event-stream"));
+            self.headers
+                .update(cx, |t, cx| t.set_values(&headers, window, cx));
+            self.mark_dirty(cx);
+        }
+    }
+
+    /// A hint shown under the URL bar when the URL scheme does not fit the request kind.
+    pub fn url_kind_hint(&self, cx: &App) -> Option<UrlKindHint> {
+        let url = self.url.read(cx).value();
+        if self.url_hint_dismissed.as_deref() == Some(url.as_ref()) {
+            return None;
+        }
+        match self.kind {
+            RequestKind::Http if ws::is_websocket_url(&url) => Some(UrlKindHint::WsUrlInHttp),
+            RequestKind::WebSocket if is_http_url(&url) => Some(UrlKindHint::HttpUrlInWs),
+            _ => None,
+        }
+    }
+
+    pub fn dismiss_url_hint(&mut self, cx: &mut Context<Self>) {
+        self.url_hint_dismissed = Some(self.url.read(cx).value().to_string());
+        cx.notify();
+    }
+
+    /// Rewrites http:// to ws:// and https:// to wss:// (the "Use wss://" hint action).
+    pub fn fix_ws_scheme(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let url = self.url.read(cx).value().to_string();
+        let trimmed = url.trim_start();
+        let lower = trimmed.to_ascii_lowercase();
+        let fixed = if lower.starts_with("https://") {
+            format!("wss://{}", &trimmed["https://".len()..])
+        } else if lower.starts_with("http://") {
+            format!("ws://{}", &trimmed["http://".len()..])
+        } else {
+            return;
+        };
+        self.url.update(cx, |u, cx| u.set_value(fixed, window, cx));
+        self.prepare_error = None;
+        self.ws_on_url_changed();
+        self.mark_dirty(cx);
+    }
+
+    pub fn current_method(&self, _cx: &App) -> Method {
         self.method
-            .read(cx)
-            .selected_value()
-            .and_then(|s| Method::parse(s))
-            .unwrap_or(Method::Get)
     }
 
     pub fn editor_for(&self, format: RawFormat) -> &Entity<EditorState> {
@@ -900,8 +1032,8 @@ impl RequestTab {
             body,
             pre_ops: self.pre_ops.read(cx).pre_ops(cx),
             post_ops: self.post_ops.read(cx).post_ops(cx),
-            kind: Default::default(),
-            mcp: Default::default(),
+            kind: self.kind,
+            mcp: self.mcp_settings,
             ws_messages: self.ws_templates.clone(),
             options: self.options,
         }
@@ -1135,9 +1267,10 @@ impl RequestTab {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.method.update(cx, |s, cx| {
-            s.set_selected_value(&draft.method.as_str(), window, cx)
-        });
+        self.method = draft.method;
+        self.kind = draft.resolved_kind();
+        self.mcp_settings = draft.mcp;
+        self.url_hint_dismissed = None;
         self.url
             .update(cx, |u, cx| u.set_value(draft.url.clone(), window, cx));
         self.path_params
@@ -1290,6 +1423,10 @@ impl RequestTab {
             } else {
                 self.ws_connect(cx);
             }
+            return;
+        }
+        if self.is_mcp() {
+            self.mcp_primary(window, cx);
             return;
         }
         // 时间轴的起点：前置操作与变量替换也算进「准备」阶段

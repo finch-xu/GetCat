@@ -22,8 +22,8 @@ use getcat_core::http::{BodyStore, RequestError};
 use getcat_core::model::{
     AppSettings, AssertOp, AuthConfig, BodyKind, Environment, FormField, FormValue,
     HttpVersionPref, KeyValue, Method, PostOp, PostOpKind, PreOp, PreOpKind, RawFormat,
-    RequestDraft, ResponseMeta, ResponseSource, SavedRequest, SplitDirection, TabDraft, TabId,
-    ThemePref, Ulid, VarScope, Variable, WorkspaceState,
+    RequestDraft, RequestKind, ResponseMeta, ResponseSource, SavedRequest, SplitDirection,
+    TabDraft, TabId, ThemePref, Ulid, VarScope, Variable, WorkspaceState,
 };
 use getcat_core::ops::{OpFailure, OpOutcome, OpSkip};
 use getcat_core::store::{Store, codec::decode};
@@ -9632,6 +9632,7 @@ fn ws_connect_tab(
 ) -> (Entity<RequestTab>, std::sync::mpsc::Receiver<()>) {
     let tab = new_tab(cx);
     let (url, closed) = ws_echo_server();
+    set_kind(&tab, RequestKind::WebSocket, cx);
     change_url(&tab, &url, cx);
     assert!(cx.read(|app| tab.read(app).is_websocket(app)));
     cx.update(|window, cx| tab.update(cx, |t, cx| t.send(window, cx)));
@@ -9644,6 +9645,154 @@ fn ws_connect_tab(
         })
     });
     (tab, closed)
+}
+
+fn set_kind(tab: &Entity<RequestTab>, kind: RequestKind, cx: &mut VisualTestContext) {
+    cx.update(|window, cx| tab.update(cx, |t, cx| t.set_kind(kind, window, cx)));
+}
+
+#[gpui_kit::test]
+fn legacy_ws_draft_loads_as_websocket_and_saves_kind(cx: &mut TestAppContext) {
+    let cx = init(cx);
+    let tab = new_tab(cx);
+    let draft = RequestDraft {
+        url: "wss://h/x".into(),
+        ..Default::default()
+    };
+    cx.update(|window, cx| tab.update(cx, |t, cx| t.load_draft(&draft, window, cx)));
+    cx.read(|app| {
+        let t = tab.read(app);
+        assert_eq!(t.kind, RequestKind::WebSocket);
+        assert!(t.is_websocket(app));
+        assert_eq!(t.draft(app).kind, RequestKind::WebSocket);
+    });
+}
+
+#[gpui_kit::test]
+fn switching_kind_keeps_body_and_marks_dirty(cx: &mut TestAppContext) {
+    let cx = init(cx);
+    let tab = new_tab(cx);
+    let draft = RequestDraft {
+        method: Method::Post,
+        url: "https://h/orders".into(),
+        body: BodyKind::Raw {
+            format: RawFormat::Json,
+            text: "{\"sku\":1}".into(),
+        },
+        ..Default::default()
+    };
+    cx.update(|window, cx| tab.update(cx, |t, cx| t.load_draft(&draft, window, cx)));
+    set_kind(&tab, RequestKind::WebSocket, cx);
+    cx.read(|app| assert!(tab.read(app).dirty));
+    set_kind(&tab, RequestKind::Http, cx);
+    cx.read(|app| {
+        let d = tab.read(app).draft(app);
+        assert_eq!(d.kind, RequestKind::Http);
+        assert_eq!(d.method, Method::Post);
+        assert_eq!(d.body, draft.body);
+    });
+}
+
+#[gpui_kit::test]
+fn switching_kind_while_ws_connected_disconnects(cx: &mut TestAppContext) {
+    cx.executor().allow_parking();
+    let cx = init(cx);
+    let (tab, closed) = ws_connect_tab(cx);
+    set_kind(&tab, RequestKind::Http, cx);
+    cx.read(|app| assert!(!tab.read(app).ws.is_active()));
+    wait_until(cx, |cx| {
+        cx.run_until_parked();
+        closed.try_recv().is_ok()
+    });
+    cx.read(|app| assert!(tab.read(app).ws.messages.is_empty()));
+}
+
+#[gpui_kit::test]
+fn primary_action_dispatches_by_kind(cx: &mut TestAppContext) {
+    cx.executor().allow_parking();
+    let cx = init(cx);
+    // An HTTP tab with a ws:// URL must not open a WebSocket: the URL is invalid for HTTP.
+    let tab = new_tab(cx);
+    change_url(&tab, "ws://127.0.0.1:1/live", cx);
+    cx.update(|window, cx| tab.update(cx, |t, cx| t.send(window, cx)));
+    cx.read(|app| {
+        let t = tab.read(app);
+        assert!(!t.ws.is_active());
+        assert!(t.prepare_error.is_some());
+    });
+    // The same URL on a WebSocket tab connects.
+    set_kind(&tab, RequestKind::WebSocket, cx);
+    cx.update(|window, cx| tab.update(cx, |t, cx| t.send(window, cx)));
+    cx.read(|app| assert!(tab.read(app).ws.is_active()));
+}
+
+#[gpui_kit::test]
+fn url_kind_hint_and_dismiss(cx: &mut TestAppContext) {
+    use crate::state::request_tab::UrlKindHint;
+    let cx = init(cx);
+    let tab = new_tab(cx);
+    change_url(&tab, "wss://h", cx);
+    cx.read(|app| {
+        assert_eq!(
+            tab.read(app).url_kind_hint(app),
+            Some(UrlKindHint::WsUrlInHttp)
+        )
+    });
+    cx.update(|_, cx| tab.update(cx, |t, cx| t.dismiss_url_hint(cx)));
+    cx.read(|app| assert_eq!(tab.read(app).url_kind_hint(app), None));
+    change_url(&tab, "wss://h/other", cx);
+    cx.read(|app| {
+        assert_eq!(
+            tab.read(app).url_kind_hint(app),
+            Some(UrlKindHint::WsUrlInHttp)
+        )
+    });
+
+    set_kind(&tab, RequestKind::WebSocket, cx);
+    cx.read(|app| assert_eq!(tab.read(app).url_kind_hint(app), None));
+    change_url(&tab, "https://h", cx);
+    cx.read(|app| {
+        assert_eq!(
+            tab.read(app).url_kind_hint(app),
+            Some(UrlKindHint::HttpUrlInWs)
+        )
+    });
+    cx.update(|window, cx| tab.update(cx, |t, cx| t.fix_ws_scheme(window, cx)));
+    cx.read(|app| {
+        let t = tab.read(app);
+        assert_eq!(t.url.read(app).value().to_string(), "wss://h");
+        assert_eq!(t.url_kind_hint(app), None);
+    });
+    // MCP never hints.
+    set_kind(&tab, RequestKind::Mcp, cx);
+    change_url(&tab, "wss://h", cx);
+    cx.read(|app| assert_eq!(tab.read(app).url_kind_hint(app), None));
+}
+
+#[gpui_kit::test]
+fn sse_preset_sets_get_and_accept_once(cx: &mut TestAppContext) {
+    let cx = init(cx);
+    let tab = new_tab(cx);
+    set_kind(&tab, RequestKind::Mcp, cx);
+    cx.update(|window, cx| {
+        tab.update(cx, |t, cx| {
+            t.set_method(Method::Post, cx);
+            t.apply_sse_preset(window, cx);
+            t.apply_sse_preset(window, cx);
+        })
+    });
+    cx.read(|app| {
+        let d = tab.read(app).draft(app);
+        assert_eq!(d.kind, RequestKind::Http);
+        assert_eq!(d.method, Method::Get);
+        let accepts: Vec<_> = d
+            .headers
+            .iter()
+            .filter(|h| h.enabled && h.key.eq_ignore_ascii_case("accept"))
+            .collect();
+        assert_eq!(accepts.len(), 1);
+        assert_eq!(accepts[0].value, "text/event-stream");
+    });
 }
 
 #[gpui_kit::test]
