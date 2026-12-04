@@ -3656,6 +3656,12 @@ settings:
     zh-TW: 授權條款
     ja: ライセンス
     fr: Licence
+  website:
+    en: Website
+    zh-CN: 官网
+    zh-TW: 官網
+    ja: 公式サイト
+    fr: Site officiel
   repository:
     en: Repository
     zh-CN: 项目主页
@@ -3669,11 +3675,29 @@ settings:
     ja: アップデート
     fr: Mises à jour
   check_on_launch:
-    en: Check for updates on launch
-    zh-CN: 启动时检查更新
-    zh-TW: 啟動時檢查更新
-    ja: 起動時に更新を確認する
-    fr: Rechercher les mises à jour au démarrage
+    en: Check for updates automatically
+    zh-CN: 自动检查更新
+    zh-TW: 自動檢查更新
+    ja: 自動で更新を確認する
+    fr: Rechercher automatiquement les mises à jour
+  check_on_launch_desc:
+    en: Checks shortly after launch, then once a day while GetCat stays open
+    zh-CN: 启动后检查一次，之后在应用运行期间每天检查一次
+    zh-TW: 啟動後檢查一次，之後在應用程式執行期間每天檢查一次
+    ja: 起動直後に確認し、その後は起動している間 1 日に 1 回確認します
+    fr: Vérifie peu après le démarrage, puis une fois par jour tant que GetCat reste ouvert
+  update_trouble:
+    en: If updating doesn’t work, download the latest installer from the official website
+    zh-CN: 如果更新遇到问题，可前往官网下载最新安装包
+    zh-TW: 如果更新遇到問題，可前往官網下載最新安裝檔
+    ja: 更新がうまくいかない場合は、公式サイトから最新のインストーラーをダウンロードしてください
+    fr: Si la mise à jour échoue, téléchargez le dernier installateur depuis le site officiel
+  official_download:
+    en: Download from website
+    zh-CN: 官网下载
+    zh-TW: 官網下載
+    ja: 公式サイトからダウンロード
+    fr: Télécharger depuis le site
   update_source:
     en: Update source
     zh-CN: 更新源

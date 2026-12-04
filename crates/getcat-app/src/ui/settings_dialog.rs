@@ -515,14 +515,17 @@ fn updates_page() -> SettingPage {
         .icon(IconName::ArrowDown)
         .group(
             SettingGroup::new()
-                .item(SettingItem::new(
-                    tr!("settings.check_on_launch"),
-                    SettingField::switch(
-                        |cx| settings::settings(cx).check_updates_on_launch,
-                        |value, cx| settings::update(cx, |s| s.check_updates_on_launch = value),
+                .item(
+                    SettingItem::new(
+                        tr!("settings.check_on_launch"),
+                        SettingField::switch(
+                            |cx| settings::settings(cx).check_updates_on_launch,
+                            |value, cx| settings::update(cx, |s| s.check_updates_on_launch = value),
+                        )
+                        .default_value(true),
                     )
-                    .default_value(true),
-                ))
+                    .description(tr!("settings.check_on_launch_desc")),
+                )
                 .item(
                     SettingItem::new(
                         tr!("settings.update_source"),
@@ -545,7 +548,24 @@ fn updates_page() -> SettingPage {
                     )
                     .description(tr!("settings.update_source_desc")),
                 )
-                .item(SettingItem::render(|_, _, cx| render_update_row(cx))),
+                .item(SettingItem::render(|_, _, cx| render_update_row(cx)))
+                // 应用内更新失败（网络、权限、签名校验…）时的退路：官网下载页始终可达，
+                // 不依赖 GitHub，常驻显示而不是只在出错时出现
+                .item(SettingItem::render(|_, _, cx| {
+                    h_flex()
+                        .w_full()
+                        .gap_3()
+                        .items_center()
+                        .justify_between()
+                        .child(
+                            div()
+                                .min_w_0()
+                                .text_xs()
+                                .text_color(cx.theme().muted_foreground)
+                                .child(tr!("settings.update_trouble")),
+                        )
+                        .child(download_link())
+                })),
         )
 }
 
@@ -613,6 +633,7 @@ fn about_page() -> SettingPage {
                                         .gap_3()
                                         .items_center()
                                         .child(star_button())
+                                        .child(website_link())
                                         .child(repo_link()),
                                 ),
                         )
@@ -641,6 +662,35 @@ fn repo_link() -> Link {
                 .items_center()
                 .child(Icon::new(IconName::Github).size_3p5())
                 .child(tr!("settings.repository")),
+        )
+}
+
+/// 官网链接：与项目主页链接同形（前置图标），放在它前面。
+fn website_link() -> Link {
+    Link::new("website-link")
+        .href(brand::WEBSITE_URL)
+        .text_sm()
+        .child(
+            h_flex()
+                .gap_1()
+                .items_center()
+                .child(Icon::new(IconName::Globe).size_3p5())
+                .child(tr!("settings.website")),
+        )
+}
+
+/// 官网下载页链接：与发布页链接同形（后置外链图标）。
+fn download_link() -> Link {
+    Link::new("official-download")
+        .href(brand::DOWNLOAD_URL)
+        .text_sm()
+        .flex_shrink_0()
+        .child(
+            h_flex()
+                .gap_1()
+                .items_center()
+                .child(tr!("settings.official_download"))
+                .child(Icon::new(IconName::ExternalLink).size_3p5()),
         )
 }
 

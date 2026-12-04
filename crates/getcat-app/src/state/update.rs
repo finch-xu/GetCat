@@ -201,6 +201,8 @@ pub const RELEASES_URL: &str = "https://github.com/finch-xu/GetCat/releases";
 pub const MIRROR_MANIFEST_URL: &str = "https://d.mirror.catonthe.top/GetCat/latest.json";
 /// 启动后多久做第一次检查：先让首帧与数据加载完成，再去碰网络。
 pub const LAUNCH_CHECK_DELAY: Duration = Duration::from_secs(5);
+/// 启动检查之后的定时检查间隔：长时间不关的窗口也能发现新版本，又不至于频繁打 GitHub API。
+pub const PERIODIC_CHECK_INTERVAL: Duration = Duration::from_secs(24 * 60 * 60);
 
 /// 仓库根目录的 `minisign.pub`（编译期嵌入）。CI 的 sign job 用对应私钥给每个资产出 `.minisig`，
 /// 这里的公钥是客户端唯一信任的根——换密钥要同时换这个文件与 `MINISIGN_SECRET_KEY` secret。
@@ -540,18 +542,43 @@ pub fn launch_check_enabled(settings: &AppSettings, kind: InstallKind, force: bo
     settings.check_updates_on_launch && (kind == InstallKind::Installed || force)
 }
 
-/// 启动后延迟 [`LAUNCH_CHECK_DELAY`] 检查一次；不轮询。
+/// 定时检查是否该进行：只在状态「落定」时查。检查 / 下载 / 安装中，或已有待装、待重启的版本时
+/// 再查一次只会打断用户眼前的按钮。
+pub fn periodic_check_due(status: &UpdateStatus) -> bool {
+    matches!(
+        status,
+        UpdateStatus::Idle | UpdateStatus::UpToDate | UpdateStatus::Errored(_)
+    )
+}
+
+/// 启动后延迟 [`LAUNCH_CHECK_DELAY`] 检查一次，之后每 [`PERIODIC_CHECK_INTERVAL`] 再查。
+///
+/// 开关在每次到点时读取（而不是只在启动时读一次）：运行中关掉立即停、打开立即恢复。
+/// 安装形态在启动时就确定，开发构建（未设 `GETCAT_UPDATE_CHECK`）根本不起这个循环。
 pub fn schedule_launch_check(cx: &mut App) {
     if !supported(cx) {
         return;
     }
     let force = std::env::var_os("GETCAT_UPDATE_CHECK").is_some();
-    if !launch_check_enabled(&settings::settings(cx), install_kind_of(cx), force) {
+    let kind = install_kind_of(cx);
+    if kind != InstallKind::Installed && !force {
         return;
     }
+    let enabled = move |cx: &App| launch_check_enabled(&settings::settings(cx), kind, force);
     cx.spawn(async move |cx| {
         cx.background_executor().timer(LAUNCH_CHECK_DELAY).await;
-        cx.update(check);
+        if cx.update(|cx| enabled(cx)) {
+            cx.update(check);
+        }
+        // 不设退出条件：应用退出时执行器连同这个任务一起丢弃
+        loop {
+            cx.background_executor()
+                .timer(PERIODIC_CHECK_INTERVAL)
+                .await;
+            if cx.update(|cx| enabled(cx) && periodic_check_due(&status(cx))) {
+                cx.update(check);
+            }
+        }
     })
     .detach();
 }
@@ -944,6 +971,29 @@ mod tests {
         assert!(launch_check_enabled(&on, InstallKind::DevBuild, true));
         assert!(!launch_check_enabled(&off, InstallKind::Installed, false));
         assert!(!launch_check_enabled(&off, InstallKind::DevBuild, true));
+    }
+
+    /// 定时检查只在「空闲 / 已是最新 / 上次出错」时进行：正在检查、下载、安装，或者已经有
+    /// 待装 / 待重启的版本时再查一次，只会把用户眼前的按钮状态打断。
+    #[test]
+    fn periodic_check_only_when_settled() {
+        assert!(periodic_check_due(&UpdateStatus::Idle));
+        assert!(periodic_check_due(&UpdateStatus::UpToDate));
+        assert!(periodic_check_due(&UpdateStatus::Errored(
+            UpdateError::from(gpui_updater_core::Error::Http("offline".into()))
+        )));
+        assert!(!periodic_check_due(&UpdateStatus::Checking));
+        assert!(!periodic_check_due(&UpdateStatus::Available(Version::new(
+            9, 0, 0
+        ))));
+        assert!(!periodic_check_due(&UpdateStatus::Downloading {
+            downloaded: 1,
+            total: None
+        }));
+        assert!(!periodic_check_due(&UpdateStatus::Installing));
+        assert!(!periodic_check_due(&UpdateStatus::Staged(Version::new(
+            9, 0, 0
+        ))));
     }
 
     #[test]

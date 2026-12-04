@@ -34,5 +34,11 @@ pub const PUBLISHER: &str = "finch-xu";
 /// 项目主页；「关于」页的链接指向这里（发布页在 `update::RELEASES_URL`）。
 pub const REPO_URL: &str = "https://github.com/finch-xu/GetCat";
 
+/// 官网；「关于」页展示。
+pub const WEBSITE_URL: &str = "https://getcat.io";
+
+/// 官网下载区：应用内更新出问题时给用户的退路（与 [`crate::state::update::RELEASES_URL`] 并列）。
+pub const DOWNLOAD_URL: &str = "https://getcat.io/#download";
+
 /// 开源协议，与仓库根的 `LICENSE` 一致。
 pub const LICENSE: &str = "Apache-2.0";

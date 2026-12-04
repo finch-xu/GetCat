@@ -4697,6 +4697,79 @@ async fn launch_check_respects_setting(cx: &mut TestAppContext) {
     );
 }
 
+/// 长时间不关的窗口也要能发现新版本：启动检查之后每隔 [`update::PERIODIC_CHECK_INTERVAL`] 再查一次；
+/// 开关在每次到点时读取，运行中关掉立即停止、打开立即恢复，不必重启。
+#[gpui_kit::test]
+async fn periodic_check_repeats_and_follows_setting(cx: &mut TestAppContext) {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let _locale = crate::i18n::locale_test_lock();
+    let cx = init(cx);
+    let calls = Arc::new(AtomicUsize::new(0));
+    let counter = calls.clone();
+    install_fake_updater(cx, InstallKind::Installed, move || {
+        counter.fetch_add(1, Ordering::SeqCst);
+        Ok(fake_release(v(0)))
+    });
+    cx.update(|_, cx| {
+        settings::install(
+            cx,
+            Some(AppSettings {
+                check_updates_on_launch: false,
+                ..Default::default()
+            }),
+        )
+    });
+    let tick = |cx: &mut VisualTestContext, d: Duration| {
+        cx.executor().advance_clock(d + Duration::from_secs(1));
+        cx.run_until_parked();
+    };
+
+    cx.update(|_, cx| update::schedule_launch_check(cx));
+    tick(cx, update::LAUNCH_CHECK_DELAY);
+    assert_eq!(calls.load(Ordering::SeqCst), 0, "开关关着：启动不检查");
+
+    // 运行中打开开关：下一个周期就开始检查
+    cx.update(|_, cx| settings::update(cx, |s| s.check_updates_on_launch = true));
+    tick(cx, update::PERIODIC_CHECK_INTERVAL);
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+    tick(cx, update::PERIODIC_CHECK_INTERVAL);
+    assert_eq!(calls.load(Ordering::SeqCst), 2);
+
+    // 再关掉：不再检查
+    cx.update(|_, cx| settings::update(cx, |s| s.check_updates_on_launch = false));
+    tick(cx, update::PERIODIC_CHECK_INTERVAL);
+    assert_eq!(calls.load(Ordering::SeqCst), 2);
+}
+
+/// 已经发现新版本后，定时检查不再打扰（不会把「安装」按钮刷回「检查中」）。
+#[gpui_kit::test]
+async fn periodic_check_skips_when_update_available(cx: &mut TestAppContext) {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let _locale = crate::i18n::locale_test_lock();
+    let cx = init(cx);
+    let calls = Arc::new(AtomicUsize::new(0));
+    let counter = calls.clone();
+    install_fake_updater(cx, InstallKind::Installed, move || {
+        counter.fetch_add(1, Ordering::SeqCst);
+        Ok(fake_release(v(99)))
+    });
+    cx.update(|_, cx| settings::install(cx, Some(AppSettings::default())));
+
+    cx.update(|_, cx| update::schedule_launch_check(cx));
+    cx.executor()
+        .advance_clock(update::LAUNCH_CHECK_DELAY + Duration::from_secs(1));
+    cx.run_until_parked();
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+    cx.executor()
+        .advance_clock(update::PERIODIC_CHECK_INTERVAL + Duration::from_secs(1));
+    cx.run_until_parked();
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+    assert_eq!(
+        cx.update(|_, cx| update::status(cx)),
+        gpui_updater_core::UpdateStatus::Available(v(99))
+    );
+}
+
 #[gpui_kit::test]
 async fn dev_builds_can_check_but_not_install(cx: &mut TestAppContext) {
     let cx = init(cx);
