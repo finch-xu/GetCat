@@ -514,5 +514,37 @@ fn extract_result(messages: Vec<Value>, id: u64) -> Result<Value, McpError> {
         .ok_or_else(|| McpError::InvalidResponse("response has neither result nor error".into()))
 }
 
+/// Where and how to connect an MCP client, derived from a (merged, variable-resolved) draft.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct McpTarget {
+    pub url: String,
+    pub headers: Vec<(String, String)>,
+    pub version: McpVersion,
+}
+
+/// Builds the MCP target the same way an HTTP send would: query and path params, headers and
+/// auth headers follow the HTTP rules, while the body is ignored. Content headers are dropped
+/// because [`McpClient`] sets its own for every JSON-RPC call.
+pub fn target_from_draft(
+    draft: &crate::model::RequestDraft,
+) -> Result<McpTarget, crate::http::RequestError> {
+    let mut draft = draft.clone();
+    draft.method = crate::model::Method::Post;
+    draft.body = crate::model::BodyKind::None;
+    let prepared = crate::http::prepare(&draft)?;
+    let headers = prepared
+        .headers
+        .into_iter()
+        .filter(|(k, _)| {
+            !k.eq_ignore_ascii_case("content-type") && !k.eq_ignore_ascii_case("content-length")
+        })
+        .collect();
+    Ok(McpTarget {
+        url: prepared.url.to_string(),
+        headers,
+        version: draft.mcp.version,
+    })
+}
+
 #[cfg(test)]
 mod tests;

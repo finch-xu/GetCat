@@ -361,3 +361,46 @@ async fn client_from_set_parses_endpoint() {
     .unwrap();
     assert!(c.list_tools().await.unwrap().is_empty());
 }
+
+#[test]
+fn target_from_draft_applies_params_headers_and_bearer_auth() {
+    use crate::model::{AuthConfig, KeyValue, McpSettings, RequestDraft, RequestKind};
+    let d = RequestDraft {
+        kind: RequestKind::Mcp,
+        url: "https://h/mcp".into(),
+        params: vec![KeyValue::new("tenant", "a")],
+        headers: vec![KeyValue::new("X-Trace", "1")],
+        auth: AuthConfig::Bearer {
+            token: "t0k".into(),
+        },
+        mcp: McpSettings {
+            version: McpVersion::Session2025,
+        },
+        ..Default::default()
+    };
+    let t = target_from_draft(&d).unwrap();
+    assert_eq!(t.url, "https://h/mcp?tenant=a");
+    assert!(t.headers.contains(&("X-Trace".into(), "1".into())));
+    assert!(
+        t.headers
+            .iter()
+            .any(|(k, v)| k.eq_ignore_ascii_case("authorization") && v == "Bearer t0k")
+    );
+    assert!(
+        !t.headers
+            .iter()
+            .any(|(k, _)| k.eq_ignore_ascii_case("content-type"))
+    );
+    assert_eq!(t.version, McpVersion::Session2025);
+}
+
+#[test]
+fn target_from_draft_rejects_non_http_url() {
+    use crate::model::{RequestDraft, RequestKind};
+    let d = RequestDraft {
+        kind: RequestKind::Mcp,
+        url: "ftp://h".into(),
+        ..Default::default()
+    };
+    assert!(target_from_draft(&d).is_err());
+}
