@@ -9796,6 +9796,41 @@ fn sse_preset_sets_get_and_accept_once(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn kind_menu_actions_update_tab(cx: &mut TestAppContext) {
+    use crate::ui::kind_menu::KindPick;
+    let cx = init(cx);
+    let tab = new_tab(cx);
+    let pick = |p: KindPick, cx: &mut VisualTestContext| {
+        cx.update(|window, cx| tab.update(cx, |t, cx| t.apply_kind_pick(p, window, cx)))
+    };
+    pick(KindPick::Mcp, cx);
+    cx.read(|app| assert_eq!(tab.read(app).kind, RequestKind::Mcp));
+    pick(KindPick::Method(Method::Put), cx);
+    cx.read(|app| {
+        let t = tab.read(app);
+        assert_eq!(t.kind, RequestKind::Http);
+        assert_eq!(t.method, Method::Put);
+    });
+    pick(KindPick::WebSocket, cx);
+    cx.read(|app| assert!(tab.read(app).is_websocket(app)));
+    pick(KindPick::Sse, cx);
+    cx.read(|app| {
+        let d = tab.read(app).draft(app);
+        assert_eq!((d.kind, d.method), (RequestKind::Http, Method::Get));
+        assert!(
+            d.headers
+                .iter()
+                .any(|h| h.key == "Accept" && h.value == "text/event-stream")
+        );
+    });
+    // The URL bar with the kind button draws for every kind.
+    for kind in [RequestKind::Http, RequestKind::WebSocket, RequestKind::Mcp] {
+        set_kind(&tab, kind, cx);
+        draw_tab(&tab, cx);
+    }
+}
+
+#[gpui_kit::test]
 fn ws_tab_connects_sends_and_receives(cx: &mut TestAppContext) {
     cx.executor().allow_parking();
     let cx = init(cx);
