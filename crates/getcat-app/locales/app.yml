@@ -4635,12 +4635,84 @@ runner:
 
 # WebSocket 模式（URL 为 ws:// / wss://）
 ws:
-  section_message:
-    en: "Message"
-    zh-CN: "消息"
-    zh-TW: "訊息"
-    ja: "Message"
-    fr: "Message"
+  stats_line:
+    en: "↑ %{sent} · %{sent_bytes}   ↓ %{received} · %{received_bytes}"
+    zh-CN: "↑ %{sent} 条 · %{sent_bytes}   ↓ %{received} 条 · %{received_bytes}"
+    zh-TW: "↑ %{sent} 則 · %{sent_bytes}   ↓ %{received} 則 · %{received_bytes}"
+    ja: "↑ %{sent} 件 · %{sent_bytes}   ↓ %{received} 件 · %{received_bytes}"
+    fr: "↑ %{sent} · %{sent_bytes}   ↓ %{received} · %{received_bytes}"
+  handshake_headers:
+    en: "Handshake headers"
+    zh-CN: "握手请求头"
+    zh-TW: "握手請求標頭"
+    ja: "ハンドシェイクヘッダー"
+    fr: "En-têtes de handshake"
+  handshake_params:
+    en: "Params"
+    zh-CN: "参数"
+    zh-TW: "參數"
+    ja: "パラメーター"
+    fr: "Paramètres"
+  handshake_hint:
+    en: "Sent with the handshake; reconnect to apply changes."
+    zh-CN: "握手时发送；连接后修改需重新连接。"
+    zh-TW: "握手時送出；連線後修改需重新連線。"
+    ja: "ハンドシェイク時に送信されます。変更は再接続後に反映されます。"
+    fr: "Envoyés lors du handshake ; reconnectez-vous pour appliquer les modifications."
+  templates_empty:
+    en: "Save a message from the composer to reuse it here."
+    zh-CN: "在下方编辑器里点「存为模板」，常用消息会出现在这里。"
+    zh-TW: "在下方編輯器點「存為範本」，常用訊息會出現在這裡。"
+    ja: "下のエディタで「テンプレートとして保存」すると、ここに表示されます。"
+    fr: "Enregistrez un message depuis l’éditeur pour le réutiliser ici."
+  filter_all:
+    en: "All"
+    zh-CN: "全部"
+    zh-TW: "全部"
+    ja: "すべて"
+    fr: "Tous"
+  filter_sent:
+    en: "↑ Sent"
+    zh-CN: "↑ 发送"
+    zh-TW: "↑ 傳送"
+    ja: "↑ 送信"
+    fr: "↑ Envoyés"
+  filter_received:
+    en: "↓ Received"
+    zh-CN: "↓ 接收"
+    zh-TW: "↓ 接收"
+    ja: "↓ 受信"
+    fr: "↓ Reçus"
+  filter_placeholder:
+    en: "Filter messages…"
+    zh-CN: "筛选内容…"
+    zh-TW: "篩選內容…"
+    ja: "メッセージを絞り込む…"
+    fr: "Filtrer les messages…"
+  filter_aria:
+    en: "Filter messages"
+    zh-CN: "筛选消息"
+    zh-TW: "篩選訊息"
+    ja: "メッセージを絞り込む"
+    fr: "Filtrer les messages"
+  filter_no_match:
+    en: "No messages match the filter"
+    zh-CN: "没有符合筛选条件的消息"
+    zh-TW: "沒有符合篩選條件的訊息"
+    ja: "条件に一致するメッセージはありません"
+    fr: "Aucun message ne correspond au filtre"
+  empty_title:
+    en: "Connect to a WebSocket server"
+    zh-CN: "连接一个 WebSocket 服务器"
+    zh-TW: "連線到 WebSocket 伺服器"
+    ja: "WebSocket サーバーに接続"
+    fr: "Se connecter à un serveur WebSocket"
+  empty_body:
+    en: "Enter a ws:// or wss:// URL and connect. Messages you send and receive show up here."
+    zh-CN: "填入 ws:// 或 wss:// 地址后点「连接」，收发的消息会显示在这里。"
+    zh-TW: "填入 ws:// 或 wss:// 位址後點「連線」，收發的訊息會顯示在這裡。"
+    ja: "ws:// または wss:// の URL を入力して接続すると、送受信したメッセージがここに表示されます。"
+    fr: "Saisissez une URL ws:// ou wss:// puis connectez-vous. Les messages envoyés et reçus s’affichent ici."
   connect:
     en: "Connect"
     zh-CN: "连接"

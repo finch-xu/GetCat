@@ -421,6 +421,8 @@ pub struct RequestTab {
     pub ws: WsConn,
     /// WebSocket 消息编辑器
     pub ws_composer: Entity<EditorState>,
+    /// Search box above the WebSocket timeline (session only).
+    pub ws_filter_input: Entity<InputState>,
     /// WebSocket 消息模板（随请求落盘）
     pub ws_templates: Vec<WsTemplate>,
     body_editors: Vec<(RawFormat, Entity<EditorState>)>,
@@ -534,6 +536,8 @@ impl RequestTab {
                 .line_number(true)
                 .soft_wrap(wrap.0)
         });
+        let ws_filter_input =
+            cx.new(|cx| InputState::new(window, cx).placeholder(tr!("ws.filter_placeholder")));
         let response_editors = RESPONSE_LANGUAGES
             .iter()
             .map(|lang| {
@@ -559,6 +563,16 @@ impl RequestTab {
             cx.subscribe_in(&params, window, |this, _, _: &KvTableEvent, _, cx| {
                 this.mark_dirty(cx)
             }),
+            cx.subscribe_in(
+                &ws_filter_input,
+                window,
+                |this, _, ev: &InputEvent, _, cx| {
+                    if matches!(ev, InputEvent::Change) {
+                        this.ws.selected = None;
+                        cx.notify();
+                    }
+                },
+            ),
             // Headers 改动可能新增 / 删除 Content-Type，form-data 的冲突提示要跟着重算
             cx.subscribe_in(&headers, window, |this, _, _: &KvTableEvent, _, cx| {
                 this.refresh_body_hint(cx);
@@ -664,6 +678,7 @@ impl RequestTab {
             gql_task: None,
             ws: WsConn::default(),
             ws_composer,
+            ws_filter_input,
             ws_templates: Vec::new(),
             body_editors,
             response_editors,
@@ -2060,43 +2075,49 @@ impl Render for RequestTab {
             // 左右紧贴两侧的图标栏（它们自带留白），下面留出与卡片间同宽的缝
             .pb_3()
             .child(self.render_url_bar(cx))
-            .child(
-                div().flex_1().min_h_0().min_w_0().child(
-                    group
-                        .child(
-                            half().child(
-                                first_gap(div().size_full())
-                                    .child(card(cx).child(self.render_request_pane(cx))),
-                            ),
-                        )
-                        .child(
-                            half().child(
-                                second_gap(div().size_full()).child(
-                                    card(cx)
-                                        .relative()
-                                        .child(if self.is_websocket(cx) {
-                                            self.render_ws_timeline(cx)
-                                        } else {
-                                            self.render_response_pane(window, cx).into_any_element()
-                                        })
-                                        // 常用 Headers 浮层弹在相邻面板（左右分栏时在请求区右侧、
-                                        // 上下分栏时在请求区下方），完全不遮挡左侧/上方现有的 Headers 表。
-                                        .when(
-                                            self.header_presets_open
-                                                && self.request_section == RequestSection::Headers,
-                                            |c| {
-                                                c.child(
-                                                    self.render_header_presets_panel(
+            .when(self.is_websocket(cx), |v| {
+                v.child(
+                    div()
+                        .flex_1()
+                        .min_h_0()
+                        .min_w_0()
+                        .child(card(cx).child(self.render_ws_session(cx))),
+                )
+            })
+            .when(!self.is_websocket(cx), |v| {
+                v.child(
+                    div().flex_1().min_h_0().min_w_0().child(
+                        group
+                            .child(
+                                half().child(
+                                    first_gap(div().size_full())
+                                        .child(card(cx).child(self.render_request_pane(cx))),
+                                ),
+                            )
+                            .child(
+                                half().child(
+                                    second_gap(div().size_full()).child(
+                                        card(cx)
+                                            .relative()
+                                            .child(self.render_response_pane(window, cx))
+                                            // 常用 Headers 浮层弹在相邻面板（左右分栏时在请求区右侧、
+                                            // 上下分栏时在请求区下方），完全不遮挡左侧/上方现有的 Headers 表。
+                                            .when(
+                                                self.header_presets_open
+                                                    && self.request_section
+                                                        == RequestSection::Headers,
+                                                |c| {
+                                                    c.child(self.render_header_presets_panel(
                                                         horizontal, cx,
-                                                    ),
-                                                )
-                                            },
-                                        ),
+                                                    ))
+                                                },
+                                            ),
+                                    ),
                                 ),
                             ),
-                        ),
-                ),
-            )
+                    ),
+                )
+            })
     }
 }
 

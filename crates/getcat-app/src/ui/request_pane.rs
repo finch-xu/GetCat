@@ -56,7 +56,6 @@ impl RequestTab {
         let params_count = self.params.read(cx).count(cx) + self.path_params.read(cx).count(cx);
         let headers_count = self.headers.read(cx).count(cx);
         let section = self.request_section;
-        let is_ws = self.is_websocket(cx);
         let label = |name: &str, n: usize| -> SharedString {
             if n > 0 {
                 format!("{name} ({n})").into()
@@ -87,11 +86,10 @@ impl RequestTab {
                         usize::from(self.auth.read(cx).is_configured()),
                     )))
                     .child(Tab::new().label(label("Headers", headers_count)))
-                    .child(Tab::new().label(if is_ws {
-                        label(&tr!("ws.section_message"), self.ws_templates.len())
-                    } else {
-                        label("Body", usize::from(self.body_mode != BodyMode::None))
-                    }))
+                    .child(
+                        Tab::new()
+                            .label(label("Body", usize::from(self.body_mode != BodyMode::None))),
+                    )
                     .child(Tab::new().label(label(
                         &tr!("request.section_ops"),
                         self.pre_ops.read(cx).count(cx) + self.post_ops.read(cx).count(cx),
@@ -106,55 +104,9 @@ impl RequestTab {
                     .py_3()
                     .when(section != RequestSection::Body, |d| d.overflow_y_scroll())
                     .child(match section {
-                        RequestSection::Params => v_flex()
-                            .gap_3()
-                            .when(self.has_path_params(cx), |v| {
-                                v.child(section_label(tr!("request.path_params"), cx))
-                                    .child(self.path_params.clone())
-                            })
-                            .child(section_label(tr!("request.query_params"), cx))
-                            .child(self.params.clone())
-                            .into_any_element(),
-                        RequestSection::Auth => self.auth.clone().into_any_element(),
-                        RequestSection::Headers => v_flex()
-                            .id("request-headers-region")
-                            .debug_selector(|| "request-headers-region".into())
-                            .gap_3()
-                            .child(self.render_default_headers(cx))
-                            .children(self.render_inherited_headers(cx))
-                            .child(
-                                v_flex()
-                                    .gap_2()
-                                    .child(
-                                        h_flex()
-                                            .items_center()
-                                            .justify_between()
-                                            .gap_2()
-                                            .child(section_label(
-                                                tr!("headers_presets.section_title"),
-                                                cx,
-                                            ))
-                                            .child(
-                                                Button::new("toggle-header-presets")
-                                                    .outline()
-                                                    .xsmall()
-                                                    .selected(self.header_presets_open)
-                                                    .icon(IconName::Plus)
-                                                    .label(tr!("headers_presets.button"))
-                                                    .accessibility_label(tr!(
-                                                        "headers_presets.button"
-                                                    ))
-                                                    .on_click(cx.listener(
-                                                        |this, _, window, cx| {
-                                                            this.toggle_header_presets(window, cx)
-                                                        },
-                                                    )),
-                                            ),
-                                    )
-                                    .child(self.headers.clone()),
-                            )
-                            .into_any_element(),
-                        RequestSection::Body if is_ws => self.render_ws_composer(cx),
+                        RequestSection::Params | RequestSection::Auth | RequestSection::Headers => {
+                            self.render_basic_section(section, true, cx)
+                        }
                         RequestSection::Body => self.render_body_section(cx),
                         RequestSection::Ops => v_flex()
                             .gap_3()
@@ -165,6 +117,66 @@ impl RequestTab {
                             .into_any_element(),
                     }),
             )
+    }
+
+    /// Params / Auth / Headers content, shared by the HTTP request pane and the WebSocket and
+    /// MCP session layouts. `with_presets` offers the common-headers picker, whose panel only
+    /// exists in the HTTP split layout.
+    pub(crate) fn render_basic_section(
+        &self,
+        section: RequestSection,
+        with_presets: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        match section {
+            RequestSection::Params => v_flex()
+                .gap_3()
+                .when(self.has_path_params(cx), |v| {
+                    v.child(section_label(tr!("request.path_params"), cx))
+                        .child(self.path_params.clone())
+                })
+                .child(section_label(tr!("request.query_params"), cx))
+                .child(self.params.clone())
+                .into_any_element(),
+            RequestSection::Auth => self.auth.clone().into_any_element(),
+            RequestSection::Headers => v_flex()
+                .id("request-headers-region")
+                .debug_selector(|| "request-headers-region".into())
+                .gap_3()
+                .child(self.render_default_headers(cx))
+                .children(self.render_inherited_headers(cx))
+                .child(
+                    v_flex()
+                        .gap_2()
+                        .when(with_presets, |v| {
+                            v.child(
+                                h_flex()
+                                    .items_center()
+                                    .justify_between()
+                                    .gap_2()
+                                    .child(section_label(tr!("headers_presets.section_title"), cx))
+                                    .child(
+                                        Button::new("toggle-header-presets")
+                                            .outline()
+                                            .xsmall()
+                                            .selected(self.header_presets_open)
+                                            .icon(IconName::Plus)
+                                            .label(tr!("headers_presets.button"))
+                                            .accessibility_label(tr!("headers_presets.button"))
+                                            .on_click(cx.listener(|this, _, window, cx| {
+                                                this.toggle_header_presets(window, cx)
+                                            })),
+                                    ),
+                            )
+                        })
+                        .when(!with_presets, |v| {
+                            v.child(section_label(tr!("headers_presets.section_title"), cx))
+                        })
+                        .child(self.headers.clone()),
+                )
+                .into_any_element(),
+            RequestSection::Body | RequestSection::Ops => div().into_any_element(),
+        }
     }
 
     /// 从文件夹继承、且没被本请求同名头覆盖的请求头：只读列出，注明来源文件夹。
