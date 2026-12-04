@@ -10121,16 +10121,19 @@ fn mcp_fake_server() -> String {
     format!("http://{addr}/mcp")
 }
 
-fn mcp_connected_sheet(cx: &mut VisualTestContext) -> Entity<crate::ui::mcp_sheet::McpSheet> {
-    use crate::ui::mcp_sheet::{McpPhase, McpSheet};
+fn mcp_target(url: &str) -> getcat_core::mcp::McpTarget {
+    getcat_core::mcp::McpTarget {
+        url: url.to_string(),
+        headers: vec![],
+        version: getcat_core::mcp::McpVersion::Stateless2026,
+    }
+}
+
+fn mcp_connected_sheet(cx: &mut VisualTestContext) -> Entity<crate::state::mcp::McpSession> {
+    use crate::state::mcp::{McpPhase, McpSession};
     let url = mcp_fake_server();
-    let sheet = cx.update(|window, cx| cx.new(|cx| McpSheet::new(window, cx)));
-    cx.update(|window, cx| {
-        sheet.update(cx, |s, cx| {
-            s.url.update(cx, |u, cx| u.set_value(url, window, cx));
-            s.connect(cx);
-        })
-    });
+    let sheet = cx.update(|window, cx| cx.new(|cx| McpSession::new(window, cx)));
+    cx.update(|_, cx| sheet.update(cx, |s, cx| s.connect(mcp_target(&url), cx)));
     wait_until(cx, |cx| {
         cx.read(|app| !matches!(sheet.read(app).phase, McpPhase::Connecting))
     });
@@ -10139,7 +10142,7 @@ fn mcp_connected_sheet(cx: &mut VisualTestContext) -> Entity<crate::ui::mcp_shee
 
 #[gpui_kit::test]
 fn mcp_sheet_connects_and_lists_tools(cx: &mut TestAppContext) {
-    use crate::ui::mcp_sheet::{ListSlot, McpPhase, McpTab};
+    use crate::state::mcp::{ListSlot, McpPhase, McpTab};
     cx.executor().allow_parking();
     let cx = init(cx);
     let sheet = mcp_connected_sheet(cx);
@@ -10172,7 +10175,7 @@ fn mcp_sheet_connects_and_lists_tools(cx: &mut TestAppContext) {
         cx.read(|app| {
             matches!(
                 sheet.read(app).call,
-                crate::ui::mcp_sheet::CallState::Done { .. }
+                crate::state::mcp::CallState::Done { .. }
             )
         })
     });
@@ -10185,7 +10188,7 @@ fn mcp_sheet_connects_and_lists_tools(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn mcp_tool_form_calls_with_arguments(cx: &mut TestAppContext) {
-    use crate::ui::mcp_sheet::CallState;
+    use crate::state::mcp::CallState;
     cx.executor().allow_parking();
     let cx = init(cx);
     let sheet = mcp_connected_sheet(cx);
@@ -10241,7 +10244,7 @@ fn mcp_tool_form_calls_with_arguments(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn mcp_error_is_shown(cx: &mut TestAppContext) {
-    use crate::ui::mcp_sheet::{CallState, McpPhase, McpSheet};
+    use crate::state::mcp::{CallState, McpPhase, McpSession};
     cx.executor().allow_parking();
     let cx = init(cx);
     let sheet = mcp_connected_sheet(cx);
@@ -10261,19 +10264,65 @@ fn mcp_error_is_shown(cx: &mut TestAppContext) {
         assert!(e.contains("boom"), "{e}");
     });
     // 连不上的地址：连接失败
-    let other = cx.update(|window, cx| cx.new(|cx| McpSheet::new(window, cx)));
-    cx.update(|window, cx| {
+    let other = cx.update(|window, cx| cx.new(|cx| McpSession::new(window, cx)));
+    cx.update(|_, cx| {
         other.update(cx, |s, cx| {
-            s.url.update(cx, |u, cx| {
-                u.set_value("http://127.0.0.1:1/mcp", window, cx)
-            });
-            s.connect(cx);
+            s.connect(mcp_target("http://127.0.0.1:1/mcp"), cx)
         })
     });
     wait_until(cx, |cx| {
         cx.read(|app| !matches!(other.read(app).phase, McpPhase::Connecting))
     });
     cx.read(|app| assert!(matches!(other.read(app).phase, McpPhase::Failed(_))));
+}
+
+#[gpui_kit::test]
+fn mcp_reset_discards_late_results(cx: &mut TestAppContext) {
+    use crate::state::mcp::{ListSlot, McpPhase, McpSession};
+    cx.executor().allow_parking();
+    let cx = init(cx);
+    let url = mcp_fake_server();
+    let session = cx.update(|window, cx| cx.new(|cx| McpSession::new(window, cx)));
+    cx.update(|_, cx| {
+        session.update(cx, |s, cx| {
+            s.connect(mcp_target(&url), cx);
+            s.reset(cx);
+        })
+    });
+    for _ in 0..20 {
+        cx.run_until_parked();
+        cx.executor().advance_clock(Duration::from_millis(10));
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    cx.read(|app| {
+        let s = session.read(app);
+        assert_eq!(s.phase, McpPhase::Idle);
+        assert!(matches!(s.tools, ListSlot::Empty));
+        assert!(!s.is_connected());
+    });
+}
+
+#[gpui_kit::test]
+fn mcp_visible_items_filters_by_name_and_description(cx: &mut TestAppContext) {
+    cx.executor().allow_parking();
+    let cx = init(cx);
+    let session = mcp_connected_sheet(cx);
+    cx.read(|app| assert_eq!(session.read(app).visible_items(app), vec![0, 1]));
+    cx.update(|window, cx| {
+        session.update(cx, |s, cx| {
+            s.list_filter
+                .update(cx, |i, cx| i.set_value("ADD NUM", window, cx))
+        })
+    });
+    // "add" by name; the description "Add numbers" also matches the full phrase.
+    cx.read(|app| assert_eq!(session.read(app).visible_items(app), vec![0]));
+    cx.update(|window, cx| {
+        session.update(cx, |s, cx| {
+            s.list_filter
+                .update(cx, |i, cx| i.set_value("zzz", window, cx))
+        })
+    });
+    cx.read(|app| assert!(session.read(app).visible_items(app).is_empty()));
 }
 
 #[gpui_kit::test]

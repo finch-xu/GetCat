@@ -4878,6 +4878,18 @@ ws:
 
 # MCP 抽屉
 mcp:
+  search_placeholder:
+    en: "Search…"
+    zh-CN: "搜索…"
+    zh-TW: "搜尋…"
+    ja: "検索…"
+    fr: "Rechercher…"
+  search_aria:
+    en: "Search tools, resources and prompts"
+    zh-CN: "搜索工具、资源和提示"
+    zh-TW: "搜尋工具、資源和提示"
+    ja: "ツール・リソース・プロンプトを検索"
+    fr: "Rechercher des outils, ressources et prompts"
   title:
     en: "MCP"
     zh-CN: "MCP"
