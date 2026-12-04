@@ -421,6 +421,7 @@ pub struct RequestTab {
     pub headers_scroll: ScrollHandle,
     /// 高级信息页面的整页滚动句柄；新响应到达 / 清空时回到顶部。
     pub advanced_scroll: ScrollHandle,
+    pub(crate) diagnostics_expanded: bool,
     /// B/C 档行视图的文本选择参与者（窗口级选择引擎的稳定句柄）
     pub lines_selection: LinesSelection,
     pub response: ResponseState,
@@ -658,6 +659,7 @@ impl RequestTab {
             sse_live_scroll: ScrollHandle::new(),
             headers_scroll: ScrollHandle::new(),
             advanced_scroll: ScrollHandle::new(),
+            diagnostics_expanded: false,
             lines_selection: LinesSelection::new(window, cx),
             response: ResponseState::Idle,
             notice: None,

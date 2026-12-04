@@ -10615,3 +10615,67 @@ fn advanced_tab_supports_drag_selection_and_final_url(cx: &mut TestAppContext) {
         );
     });
 }
+
+#[gpui_kit::test]
+fn response_diagnostics_disclosure_works_in_both_themes(cx: &mut TestAppContext) {
+    use getcat_core::http::{HstsInfo, HstsStatus, ResponseDiagnostics};
+    use getcat_core::model::ConnectionInfo;
+    use gpui_kit::component::ThemeMode;
+    use gpui_kit::test::TestWindowExt;
+
+    let (tab, cx) = tab_in_root_window(cx);
+    let body = BodyStore::in_memory(b"ok".to_vec());
+    let mut m = meta("text/plain", body.len());
+    m.connection = Some(Box::new(ConnectionInfo {
+        final_url: "https://example.test/final".into(),
+        ..Default::default()
+    }));
+    m.diagnostics = Some(Box::new(ResponseDiagnostics {
+        hsts: HstsInfo {
+            status: HstsStatus::Declared {
+                max_age: 31536000,
+                include_subdomains: true,
+                preload: true,
+            },
+            raw: Some("max-age=31536000; includeSubDomains; preload".into()),
+            multiple_headers: false,
+        },
+        headers: vec![("Cache-Status", "edge; hit".into())],
+        tls_verification_disabled: false,
+    }));
+    let view = ResponseView::prepare(m, &body);
+    cx.update(|window, cx| {
+        tab.update(cx, |t, cx| {
+            let generation = t.generation;
+            t.apply_outcome(generation, Ok((body, view, None)), window, cx);
+            t.response_section = ResponseSection::Advanced;
+            cx.notify();
+        });
+
+        for mode in [ThemeMode::Light, ThemeMode::Dark] {
+            Theme::change(mode, None, cx);
+            window.render_frame(cx);
+            let mut diagnostics = window.within("response-diagnostics");
+            let trigger = ("trigger", 0usize);
+            let closed = diagnostics.find(trigger);
+            assert!(closed.label().is_some_and(|label| !label.is_empty()));
+            assert_eq!(closed.expanded(), Some(false));
+            diagnostics.click(trigger, cx);
+            assert_eq!(
+                window
+                    .within("response-diagnostics")
+                    .find(trigger)
+                    .expanded(),
+                Some(true)
+            );
+            window.press("enter", cx);
+            assert_eq!(
+                window
+                    .within("response-diagnostics")
+                    .find(trigger)
+                    .expanded(),
+                Some(false)
+            );
+        }
+    });
+}
