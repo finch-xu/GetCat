@@ -9,6 +9,7 @@ mod assets;
 /// [`crate::state::update`]，那是更新器的配置而不是展示文案。
 mod brand;
 mod bridge;
+mod header_presets;
 mod i18n;
 mod state;
 mod templates;

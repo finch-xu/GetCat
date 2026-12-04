@@ -10241,3 +10241,161 @@ fn enable_probe_now_turns_the_option_on(cx: &mut TestAppContext) {
         );
     });
 }
+
+#[gpui_kit::test]
+fn header_presets_panel_opens_right_of_headers_and_upserts(cx: &mut TestAppContext) {
+    use crate::header_presets::{self, HeaderCategory};
+
+    let (ws, cx, _store, _dir) = workspace_in_root_window(cx);
+    let tab = cx.read(|app| ws.read(app).active_tab());
+
+    // 切到 Headers 页签并打开常用请求头浮层（默认左右分栏）
+    cx.update(|window, cx| {
+        tab.update(cx, |t, cx| {
+            assert_eq!(t.split, SplitDirection::Horizontal);
+            t.request_section = RequestSection::Headers;
+            t.toggle_header_presets(window, cx);
+        })
+    });
+    cx.update(|window, cx| window.blur(cx));
+    draw_window(cx);
+    // 推进过 140 ms 滑出动画，并再次 blur（上一帧的 on_next_frame 会聚焦搜索框）
+    cx.executor().advance_clock(Duration::from_millis(200));
+    cx.update(|window, cx| window.blur(cx));
+    draw_window(cx);
+
+    let headers_bounds = cx
+        .debug_bounds("request-headers-region")
+        .expect("Headers 编辑区应当已渲染");
+    let panel_bounds = cx
+        .debug_bounds("header-presets-panel")
+        .expect("常用请求头浮层面板应当已渲染");
+    assert!(headers_bounds.size.width > px(0.));
+    assert!(panel_bounds.size.width > px(0.));
+    assert!(
+        panel_bounds.left() >= headers_bounds.right() - px(0.5),
+        "左右分栏下浮层面板（left={:?}）必须弹出在 Headers 区右侧（right={:?}），不能遮挡现有 Headers",
+        panel_bounds.left(),
+        headers_bounds.right(),
+    );
+
+    // 点选预设写入 Headers 表，同时面板保持打开方便连选
+    let sse = header_presets::all()
+        .iter()
+        .find(|p| p.id == "accept-sse")
+        .unwrap();
+    let json = header_presets::all()
+        .iter()
+        .find(|p| p.id == "accept-json")
+        .unwrap();
+    let req_id = header_presets::all()
+        .iter()
+        .find(|p| p.id == "x-request-id")
+        .unwrap();
+
+    cx.update(|window, cx| {
+        tab.update(cx, |t, cx| t.apply_header_preset(sse, window, cx));
+    });
+    cx.read(|app| {
+        let t = tab.read(app);
+        assert!(t.header_presets_open, "点选后浮层保持打开以便连续添加");
+        assert!(t.dirty, "写入预设头后 Tab 应标记为已修改");
+        let rows = t.headers.read(app).values(app);
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].key, "Accept");
+        assert_eq!(rows[0].value, "text/event-stream");
+        assert!(rows[0].enabled);
+    });
+
+    // 同名头再次点选其他预设值：原地替换值，不产生重复行
+    cx.update(|window, cx| {
+        tab.update(cx, |t, cx| t.apply_header_preset(json, window, cx));
+    });
+    cx.read(|app| {
+        let rows = tab.read(app).headers.read(app).values(app);
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].key, "Accept");
+        assert_eq!(rows[0].value, "application/json");
+        assert!(rows[0].enabled);
+    });
+
+    // 同名头被用户取消勾选后再点选：重新启用并更新值
+    cx.update(|window, cx| {
+        tab.update(cx, |t, cx| {
+            t.headers.update(cx, |table, cx| {
+                table.set_values(
+                    &[getcat_core::model::KeyValue {
+                        key: "accept".into(),
+                        value: "old".into(),
+                        description: String::new(),
+                        enabled: false,
+                    }],
+                    window,
+                    cx,
+                );
+            });
+            t.apply_header_preset(sse, window, cx);
+        });
+    });
+    cx.read(|app| {
+        let rows = tab.read(app).headers.read(app).values(app);
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].value, "text/event-stream");
+        assert!(rows[0].enabled);
+    });
+
+    // 再点一个不同名的预设：追加为第二行
+    cx.update(|window, cx| {
+        tab.update(cx, |t, cx| t.apply_header_preset(req_id, window, cx));
+    });
+    cx.read(|app| {
+        let rows = tab.read(app).headers.read(app).values(app);
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[1].key, "X-Request-ID");
+        assert_eq!(rows[1].value, "{{$randomUUID}}");
+    });
+
+    // 切换分类与搜索词后绘制无异常
+    cx.update(|window, cx| {
+        tab.update(cx, |t, cx| {
+            t.select_header_preset_category(Some(HeaderCategory::Streaming), cx);
+            t.header_preset_search
+                .update(cx, |s, cx| s.set_value("sse", window, cx));
+        });
+        window.blur(cx);
+    });
+    draw_window(cx);
+    assert!(cx.debug_bounds("header-presets-panel").is_some());
+
+    // 切到上下分栏：浮层改在下方弹出，同样不遮挡上方的 Headers 区
+    cx.update(|window, cx| {
+        ws.update(cx, |ws, cx| {
+            ws.set_split(SplitDirection::Vertical, cx);
+        });
+        window.blur(cx);
+    });
+    draw_window(cx);
+    cx.executor().advance_clock(Duration::from_millis(200));
+    cx.update(|window, cx| window.blur(cx));
+    draw_window(cx);
+    let v_headers = cx
+        .debug_bounds("request-headers-region")
+        .expect("上下分栏下 Headers 区仍应渲染");
+    let v_panel = cx
+        .debug_bounds("header-presets-panel")
+        .expect("上下分栏下浮层面板仍应渲染");
+    assert!(
+        v_panel.top() >= v_headers.bottom() - px(0.5),
+        "上下分栏下浮层面板（top={:?}）应在 Headers 区下方（bottom={:?}）",
+        v_panel.top(),
+        v_headers.bottom(),
+    );
+
+    // 关闭后浮层卸载
+    cx.update(|window, cx| {
+        tab.update(cx, |t, cx| t.close_header_presets(cx));
+        window.blur(cx);
+    });
+    draw_window(cx);
+    assert!(cx.debug_bounds("header-presets-panel").is_none());
+}

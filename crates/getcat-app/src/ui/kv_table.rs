@@ -327,6 +327,51 @@ impl KvTable {
             .count()
     }
 
+    /// 按 key（不区分大小写）写入或更新一行：
+    /// - 已有同名行时直接更新它的值并重新勾选启用（不重复追加同名头）；
+    /// - 否则填入末尾空行并补出新的末尾空行。
+    ///
+    /// 属于用户交互动作，会发 `Changed` 事件（触发置脏与草稿去抖落盘）。
+    pub fn upsert_row(
+        &mut self,
+        key: &str,
+        value: &str,
+        description: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(ix) = self
+            .rows
+            .iter()
+            .position(|r| r.key.read(cx).value().trim().eq_ignore_ascii_case(key))
+        {
+            let row = &mut self.rows[ix];
+            row.enabled = true;
+            row.value
+                .update(cx, |s, cx| s.set_value(value.to_string(), window, cx));
+            if !description.is_empty() && row.description.read(cx).value().trim().is_empty() {
+                row.description
+                    .update(cx, |s, cx| s.set_value(description.to_string(), window, cx));
+            }
+        } else if self.rows.last().is_some_and(|r| self.row_is_empty(r, cx)) {
+            let row = self.rows.last_mut().expect("checked above");
+            row.enabled = true;
+            row.key
+                .update(cx, |s, cx| s.set_value(key.to_string(), window, cx));
+            row.value
+                .update(cx, |s, cx| s.set_value(value.to_string(), window, cx));
+            if !description.is_empty() {
+                row.description
+                    .update(cx, |s, cx| s.set_value(description.to_string(), window, cx));
+            }
+        } else {
+            self.push_row(key, value, description, true, false, window, cx);
+        }
+        self.ensure_trailing_empty_row(window, cx);
+        cx.emit(KvTableEvent::Changed);
+        cx.notify();
+    }
+
     /// 用给定键值整体替换所有行（程序化载入，**不发** `Changed` 事件）；非锁定表末尾补一个空行用于新增。
     pub fn set_values(&mut self, values: &[KeyValue], window: &mut Window, cx: &mut Context<Self>) {
         self.rows.clear();

@@ -1,13 +1,17 @@
 //! 请求面板：Params / Auth / Headers / Body / Ops 五段。
 
+use std::time::Duration;
+
 use getcat_core::http::{DEFAULT_HEADERS, default_header_enabled};
 use getcat_core::model::{AuthConfig, RawFormat};
+use gpui_kit::base::{actions::Cancel, animation};
 use gpui_kit::component::{
-    ActiveTheme, Icon, Selectable, Sizable,
+    ActiveTheme, Icon, IconName, Selectable, Sizable,
     button::{Button, ButtonVariants},
     checkbox::Checkbox,
     h_flex,
-    input::{Editor, EditorState},
+    input::{Editor, EditorState, Escape, Input},
+    scroll::Scrollbar,
     tab::{Tab, TabBar},
     tag::Tag,
     v_flex,
@@ -16,12 +20,15 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use crate::assets::ICON_WRAP_TEXT;
+use crate::header_presets::{self, HeaderCategory};
 use crate::i18n::tr;
 use crate::state::graphql::SchemaStatus;
 use crate::state::request_tab::{BodyMode, RequestSection, RequestTab};
 use crate::state::{collections, settings};
 use crate::ui::format_bytes;
 use crate::ui::kv_table::{DEFAULT_COLUMN_FRACTIONS, TABLE_SIZE};
+
+const HEADER_PRESETS_SLIDE_DURATION: Duration = Duration::from_millis(140);
 
 fn section_label(text: SharedString, cx: &App) -> impl IntoElement {
     div()
@@ -69,6 +76,9 @@ impl RequestTab {
                     .selected_index(section.index())
                     .on_click(cx.listener(|this, ix: &usize, _, cx| {
                         this.request_section = RequestSection::from_index(*ix);
+                        if this.request_section != RequestSection::Headers {
+                            this.header_presets_open = false;
+                        }
                         cx.notify();
                     }))
                     .child(Tab::new().label(label("Params", params_count)))
@@ -107,10 +117,42 @@ impl RequestTab {
                             .into_any_element(),
                         RequestSection::Auth => self.auth.clone().into_any_element(),
                         RequestSection::Headers => v_flex()
+                            .id("request-headers-region")
+                            .debug_selector(|| "request-headers-region".into())
                             .gap_3()
                             .child(self.render_default_headers(cx))
                             .children(self.render_inherited_headers(cx))
-                            .child(self.headers.clone())
+                            .child(
+                                v_flex()
+                                    .gap_2()
+                                    .child(
+                                        h_flex()
+                                            .items_center()
+                                            .justify_between()
+                                            .gap_2()
+                                            .child(section_label(
+                                                tr!("headers_presets.section_title"),
+                                                cx,
+                                            ))
+                                            .child(
+                                                Button::new("toggle-header-presets")
+                                                    .outline()
+                                                    .xsmall()
+                                                    .selected(self.header_presets_open)
+                                                    .icon(IconName::Plus)
+                                                    .label(tr!("headers_presets.button"))
+                                                    .accessibility_label(tr!(
+                                                        "headers_presets.button"
+                                                    ))
+                                                    .on_click(cx.listener(
+                                                        |this, _, window, cx| {
+                                                            this.toggle_header_presets(window, cx)
+                                                        },
+                                                    )),
+                                            ),
+                                    )
+                                    .child(self.headers.clone()),
+                            )
                             .into_any_element(),
                         RequestSection::Body if is_ws => self.render_ws_composer(cx),
                         RequestSection::Body => self.render_body_section(cx),
@@ -602,6 +644,341 @@ impl RequestTab {
                     .into_any_element(),
             })
             .into_any_element()
+    }
+
+    /// 常用 HTTP 请求头浮层面板：
+    /// - 左右分栏时贴着请求区右边缘向右滑出（盖在右侧响应卡片上），完全不遮挡左侧的 Headers 表格；
+    /// - 上下分栏时从响应卡片右上角向下滑出，同样让上方现有的 Headers 表格保持完整可见。
+    pub fn render_header_presets_panel(
+        &self,
+        horizontal: bool,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let query = self.header_preset_search.read(cx).value().to_string();
+        let presets = header_presets::filter(self.header_preset_category, &query);
+        let existing: Vec<(String, String)> = self
+            .headers
+            .read(cx)
+            .values(cx)
+            .into_iter()
+            .filter(|kv| kv.enabled && !kv.key.trim().is_empty())
+            .map(|kv| {
+                (
+                    kv.key.trim().to_ascii_lowercase(),
+                    kv.value.trim().to_string(),
+                )
+            })
+            .collect();
+
+        let muted = cx.theme().muted_foreground;
+        let border = cx.theme().border;
+        let hover_bg = cx.theme().list_hover;
+        let added_bg = cx.theme().secondary.opacity(0.45);
+        let primary = cx.theme().primary;
+        let mono = cx.theme().mono_font_family.clone();
+        let radius = cx.theme().radius;
+
+        let render_row = |preset: &'static header_presets::HeaderPreset| -> AnyElement {
+            let key_lower = preset.name.to_ascii_lowercase();
+            let preset_val = preset.value.trim();
+            let mut has_key = false;
+            let mut exact_match = false;
+            for (k, v) in &existing {
+                if k == &key_lower {
+                    has_key = true;
+                    if v == preset_val {
+                        exact_match = true;
+                        break;
+                    }
+                }
+            }
+
+            let status_badge: AnyElement = if exact_match {
+                Tag::secondary()
+                    .xsmall()
+                    .child(
+                        h_flex()
+                            .items_center()
+                            .gap_1()
+                            .child(Icon::new(IconName::Check).xsmall().text_color(primary))
+                            .child(tr!("headers_presets.added")),
+                    )
+                    .into_any_element()
+            } else if has_key {
+                Tag::secondary()
+                    .xsmall()
+                    .child(tr!("headers_presets.replace"))
+                    .into_any_element()
+            } else {
+                Icon::new(IconName::Plus)
+                    .xsmall()
+                    .text_color(muted)
+                    .into_any_element()
+            };
+
+            div()
+                .id(SharedString::from(format!("header-preset-{}", preset.id)))
+                .role(Role::Button)
+                .aria_label(tr!(
+                    "headers_presets.add_aria",
+                    name = preset.name,
+                    value = preset.value
+                ))
+                .w_full()
+                .cursor_pointer()
+                .rounded(radius)
+                .px_2p5()
+                .py_2()
+                .border_1()
+                .border_color(if exact_match {
+                    primary.opacity(0.35)
+                } else {
+                    border.opacity(0.6)
+                })
+                .when(exact_match, |d| d.bg(added_bg))
+                .hover(move |s| s.bg(hover_bg))
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.apply_header_preset(preset, window, cx);
+                }))
+                .child(
+                    v_flex()
+                        .gap_1()
+                        .child(
+                            h_flex()
+                                .items_center()
+                                .justify_between()
+                                .gap_2()
+                                .child(
+                                    h_flex()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .items_baseline()
+                                        .gap_1p5()
+                                        .overflow_hidden()
+                                        .child(
+                                            div()
+                                                .flex_none()
+                                                .font_family(mono.clone())
+                                                .text_xs()
+                                                .font_weight(FontWeight::MEDIUM)
+                                                .child(preset.name),
+                                        )
+                                        .child(
+                                            div()
+                                                .flex_1()
+                                                .min_w_0()
+                                                .truncate()
+                                                .font_family(mono.clone())
+                                                .text_xs()
+                                                .text_color(muted)
+                                                .child(preset.value),
+                                        ),
+                                )
+                                .child(div().flex_none().child(status_badge)),
+                        )
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(muted)
+                                .child(preset.description()),
+                        ),
+                )
+                .into_any_element()
+        };
+
+        // 选「全部」时按分类小节分组展示，方便按场景扫一眼；选定单个分类时直接平铺条目。
+        let list_content: AnyElement = if presets.is_empty() {
+            v_flex()
+                .flex_1()
+                .items_center()
+                .justify_center()
+                .py_8()
+                .text_sm()
+                .text_color(muted)
+                .child(tr!("headers_presets.empty"))
+                .into_any_element()
+        } else if self.header_preset_category.is_none() {
+            let mut groups: Vec<AnyElement> = Vec::new();
+            for cat in HeaderCategory::ALL {
+                let items: Vec<&'static header_presets::HeaderPreset> = presets
+                    .iter()
+                    .copied()
+                    .filter(|p| p.category == cat)
+                    .collect();
+                if items.is_empty() {
+                    continue;
+                }
+                groups.push(
+                    v_flex()
+                        .gap_1p5()
+                        .child(section_label(cat.label(), cx))
+                        .children(items.into_iter().map(&render_row))
+                        .into_any_element(),
+                );
+            }
+            v_flex().gap_3().children(groups).into_any_element()
+        } else {
+            v_flex()
+                .gap_1p5()
+                .children(presets.into_iter().map(&render_row))
+                .into_any_element()
+        };
+
+        let cat_chip = |id: (&'static str, usize),
+                        label: SharedString,
+                        selected: bool,
+                        target: Option<HeaderCategory>| {
+            Button::new(id)
+                .xsmall()
+                .when(selected, |b| b.primary())
+                .when(!selected, |b| b.ghost())
+                .label(label.clone())
+                .accessibility_label(label)
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.select_header_preset_category(target, cx);
+                }))
+        };
+
+        let mut categories = h_flex().flex_wrap().gap_1().child(cat_chip(
+            ("header-preset-cat", 0),
+            tr!("headers_presets.cat_all"),
+            self.header_preset_category.is_none(),
+            None,
+        ));
+        for (ix, cat) in HeaderCategory::ALL.into_iter().enumerate() {
+            categories = categories.child(cat_chip(
+                ("header-preset-cat", ix + 1),
+                cat.label(),
+                self.header_preset_category == Some(cat),
+                Some(cat),
+            ));
+        }
+
+        let surface = v_flex()
+            .id("header-presets-panel")
+            .debug_selector(|| "header-presets-panel".into())
+            .role(Role::Dialog)
+            .aria_label(tr!("headers_presets.panel_aria"))
+            .absolute()
+            .top_0()
+            .bottom_0()
+            .when(horizontal, |d| {
+                d.left_0().w(px(420.)).max_w_full().border_r_1()
+            })
+            .when(!horizontal, |d| {
+                d.right_0().w(px(520.)).max_w_full().border_l_1()
+            })
+            .occlude()
+            .bg(cx.theme().background)
+            .border_color(border)
+            .shadow_xl()
+            .key_context("Sheet")
+            .on_action(cx.listener(|this, _: &Cancel, _, cx| {
+                this.close_header_presets(cx);
+            }))
+            .on_action(cx.listener(|this, _: &Escape, _, cx| {
+                this.close_header_presets(cx);
+            }))
+            .child(
+                h_flex()
+                    .flex_none()
+                    .items_center()
+                    .justify_between()
+                    .pl_3()
+                    .pr_2()
+                    .py_2()
+                    .border_b_1()
+                    .border_color(border)
+                    .child(
+                        div()
+                            .text_sm()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(tr!("headers_presets.panel_title")),
+                    )
+                    .child(
+                        Button::new("header-presets-close")
+                            .xsmall()
+                            .ghost()
+                            .icon(IconName::Close)
+                            .accessibility_label(tr!("common.close"))
+                            .tooltip(tr!("common.close"))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.close_header_presets(cx);
+                            })),
+                    ),
+            )
+            .child(
+                v_flex()
+                    .flex_none()
+                    .gap_2()
+                    .px_3()
+                    .py_2()
+                    .border_b_1()
+                    .border_color(border)
+                    .child(
+                        Input::new(&self.header_preset_search)
+                            .small()
+                            .cleanable(true)
+                            .prefix(Icon::new(IconName::Search).size_4().text_color(muted))
+                            .aria_label(tr!("headers_presets.search_aria")),
+                    )
+                    .child(categories),
+            )
+            .child(
+                div()
+                    .relative()
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_hidden()
+                    .child(
+                        div()
+                            .id("header-presets-list")
+                            .size_full()
+                            .overflow_y_scroll()
+                            .track_scroll(&self.header_preset_scroll)
+                            .px_3()
+                            .py_2p5()
+                            .child(list_content),
+                    )
+                    .child(Scrollbar::vertical(&self.header_preset_scroll)),
+            );
+
+        let surface: AnyElement = if cx.reduce_motion() {
+            surface.into_any_element()
+        } else {
+            surface
+                .with_animation(
+                    ("header-presets-slide", self.header_presets_seq as usize),
+                    Animation::new(HEADER_PRESETS_SLIDE_DURATION)
+                        .with_easing(animation::ease_out_cubic),
+                    move |this, delta| {
+                        if horizontal {
+                            this.left(px(-64.) + delta * px(64.))
+                        } else {
+                            this.top(px(-40.) + delta * px(40.))
+                        }
+                    },
+                )
+                .into_any_element()
+        };
+
+        div()
+            .id("header-presets-layer")
+            .absolute()
+            .inset_0()
+            .child(
+                div()
+                    .id("header-presets-overlay")
+                    .absolute()
+                    .inset_0()
+                    .occlude()
+                    .bg(cx.theme().overlay)
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|this, _, _, cx| this.close_header_presets(cx)),
+                    ),
+            )
+            .child(surface)
     }
 }
 

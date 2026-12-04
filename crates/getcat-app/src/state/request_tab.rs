@@ -27,6 +27,7 @@ use gpui_kit::component::input::{EditorState, InputEvent, InputState, Search};
 use gpui_kit::component::resizable::resizable_panel;
 use gpui_kit::component::select::{SelectEvent, SelectState};
 use gpui_kit::component::v_flex;
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     App, AppContext, Axis, Context, Div, Entity, Global, IntoElement, ListAlignment, ListState,
     ParentElement, PathPromptOptions, Render, ScrollHandle, ScrollStrategy, SharedString, Styled,
@@ -36,6 +37,7 @@ use gpui_kit::{
 use tokio::sync::mpsc;
 
 use crate::bridge;
+use crate::header_presets::{HeaderCategory, HeaderPreset};
 use crate::i18n::{Locale, tr};
 use crate::state::collections;
 use crate::state::graphql::{GraphQlCompletions, SchemaSlot, SchemaStatus};
@@ -375,6 +377,12 @@ pub struct RequestTab {
     pub path_params: Entity<KvTable>,
     pub params: Entity<KvTable>,
     pub headers: Entity<KvTable>,
+    /// 常用 HTTP 请求头浮层面板开关与检索状态（会话态，不落盘）。
+    pub header_presets_open: bool,
+    pub header_preset_category: Option<HeaderCategory>,
+    pub header_preset_search: Entity<InputState>,
+    pub header_preset_scroll: ScrollHandle,
+    pub(crate) header_presets_seq: u64,
     pub form: Entity<KvTable>,
     pub form_data: Entity<KvTable>,
     pub body_mode: BodyMode,
@@ -444,6 +452,9 @@ impl RequestTab {
             cx.new(|cx| KvTable::new(KvPlaceholder::Param, window, cx).locked_keys(true));
         let params = cx.new(|cx| KvTable::new(KvPlaceholder::Param, window, cx));
         let headers = cx.new(|cx| KvTable::new(KvPlaceholder::Header, window, cx));
+        let header_preset_search = cx.new(|cx| {
+            InputState::new(window, cx).placeholder(tr!("headers_presets.search_placeholder"))
+        });
         let form = cx.new(|cx| KvTable::new(KvPlaceholder::Field, window, cx));
         let form_data =
             cx.new(|cx| KvTable::new(KvPlaceholder::Field, window, cx).file_capable(true));
@@ -577,6 +588,16 @@ impl RequestTab {
         }
         let filter = ResponseFilter::new(window, cx);
         subs.push(cx.subscribe_in(&filter.input, window, Self::on_filter_event));
+        subs.push(cx.subscribe_in(
+            &header_preset_search,
+            window,
+            |this, _, ev: &InputEvent, _, cx| {
+                if matches!(ev, InputEvent::Change) {
+                    this.header_preset_scroll.set_offset(point(px(0.), px(0.)));
+                    cx.notify();
+                }
+            },
+        ));
         // 占位符驻留在 InputState 里，切换界面语言时要自己刷新
         subs.push(cx.observe_global_in::<Locale>(window, |this, window, cx| {
             this.url.update(cx, |state, cx| {
@@ -584,6 +605,9 @@ impl RequestTab {
             });
             this.filter.input.update(cx, |state, cx| {
                 state.set_placeholder(tr!("response.filter_placeholder"), window, cx)
+            });
+            this.header_preset_search.update(cx, |state, cx| {
+                state.set_placeholder(tr!("headers_presets.search_placeholder"), window, cx)
             });
         }));
         // body 编辑器内的 ⌘⏎ 由全局 SendRequest 动作处理（见 main.rs 的 bind_keys），不在此订阅
@@ -609,6 +633,11 @@ impl RequestTab {
             path_params,
             params,
             headers,
+            header_presets_open: false,
+            header_preset_category: None,
+            header_preset_search,
+            header_preset_scroll: ScrollHandle::new(),
+            header_presets_seq: 0,
             form,
             form_data,
             body_mode: BodyMode::None,
@@ -719,6 +748,51 @@ impl RequestTab {
             .values(cx)
             .iter()
             .any(|h| h.enabled && h.key.trim().eq_ignore_ascii_case("content-type"))
+    }
+
+    /// 打开或收起常用 HTTP 请求头浮层面板。打开时聚焦搜索框，方便直接键入筛选。
+    pub fn toggle_header_presets(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.header_presets_open = !self.header_presets_open;
+        if self.header_presets_open {
+            self.header_presets_seq += 1;
+            self.header_preset_scroll.set_offset(point(px(0.), px(0.)));
+            let search = self.header_preset_search.clone();
+            window.on_next_frame(move |window, cx| {
+                search.update(cx, |s, cx| s.focus(window, cx));
+            });
+        }
+        cx.notify();
+    }
+
+    pub fn close_header_presets(&mut self, cx: &mut Context<Self>) {
+        if self.header_presets_open {
+            self.header_presets_open = false;
+            cx.notify();
+        }
+    }
+
+    pub fn select_header_preset_category(
+        &mut self,
+        category: Option<HeaderCategory>,
+        cx: &mut Context<Self>,
+    ) {
+        if self.header_preset_category != category {
+            self.header_preset_category = category;
+            self.header_preset_scroll.set_offset(point(px(0.), px(0.)));
+            cx.notify();
+        }
+    }
+
+    /// 点选一条预设头：若当前表里已有同名头则更新其值并启用，否则追加一行；面板保持打开方便连选。
+    pub fn apply_header_preset(
+        &mut self,
+        preset: &'static HeaderPreset,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.headers.update(cx, |t, cx| {
+            t.upsert_row(preset.name, preset.value, "", window, cx)
+        });
     }
 
     /// "选择文件"：系统打开对话框 → 后台读 metadata → 切到 file 模式。
@@ -1868,13 +1942,30 @@ impl Render for RequestTab {
                             ),
                         )
                         .child(
-                            half().child(second_gap(div().size_full()).child(card(cx).child(
-                                if self.is_websocket(cx) {
-                                    self.render_ws_timeline(cx)
-                                } else {
-                                    self.render_response_pane(window, cx).into_any_element()
-                                },
-                            ))),
+                            half().child(
+                                second_gap(div().size_full()).child(
+                                    card(cx)
+                                        .relative()
+                                        .child(if self.is_websocket(cx) {
+                                            self.render_ws_timeline(cx)
+                                        } else {
+                                            self.render_response_pane(window, cx).into_any_element()
+                                        })
+                                        // 常用 Headers 浮层弹在相邻面板（左右分栏时在请求区右侧、
+                                        // 上下分栏时在请求区下方），完全不遮挡左侧/上方现有的 Headers 表。
+                                        .when(
+                                            self.header_presets_open
+                                                && self.request_section == RequestSection::Headers,
+                                            |c| {
+                                                c.child(
+                                                    self.render_header_presets_panel(
+                                                        horizontal, cx,
+                                                    ),
+                                                )
+                                            },
+                                        ),
+                                ),
+                            ),
                         ),
                 ),
             )
