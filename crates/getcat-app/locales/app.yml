@@ -8,6 +8,12 @@ common:
     zh-TW: 取消
     ja: キャンセル
     fr: Annuler
+  close:
+    en: Close
+    zh-CN: 关闭
+    zh-TW: 關閉
+    ja: 閉じる
+    fr: Fermer
   save:
     en: Save
     zh-CN: 保存

@@ -1,4 +1,4 @@
-//! 右侧固定图标栏：与左侧的功能栏对称，点图标从右侧滑出抽屉。
+//! 右侧固定图标栏与侧滑工具抽屉：与左侧的功能栏对称，点图标从右侧栏的左侧边滑出抽屉。
 //!
 //! 结构照 [`crate::ui::sidebar`] 的图标栏来（窗口底色、不画分隔线——两边的卡片
 //! 自己就是边界），区别是没有 logo（那是左上角的品牌位），也更窄：栏宽就是按钮宽（32 px），
@@ -7,14 +7,21 @@
 //! 底部放两样原本在底部状态栏里的东西：有新版本时的更新按钮，以及请求 / 响应的分栏切换。
 //! 状态栏里只剩这两样，挪到这里就能把整条状态栏删掉，窗口少一行；它们和右侧工具一样是
 //! 「对当前工作区」的动作，放在右栏底部比放在左栏（主题 / 设置是应用级偏好）更贴切。
-//! 用弹性空白与上面的三个工具隔开，读起来是两组。
+//! 用弹性空白与上面的工具按钮隔开，读起来是两组。
 //!
-//! 图标不做选中高亮：抽屉是覆盖式的（`Sheet` 绝对定位在 `right_0`），打开时正好压住
-//! 这条栏，高亮了也看不见。
+//! 抽屉挂在右侧栏左侧的容器里，贴着右侧栏的左边沿弹出：右侧栏始终可见且可点击，
+//! 当前打开的功能图标按 [`Selectable::selected`] 保持选中高亮，再点同一图标收起、
+//! 点其他图标直接切换。
 
+use std::time::Duration;
+
+use gpui_kit::base::{actions::Cancel, animation};
 use gpui_kit::component::{
-    ActiveTheme, Icon, IconName, ThemeStyled as _,
+    ActiveTheme, Icon, IconName, Selectable, Sizable, ThemeStyled as _,
     button::{Button, ButtonVariants},
+    h_flex,
+    input::Escape,
+    scroll::ScrollableElement as _,
     v_flex,
 };
 use gpui_kit::prelude::FluentBuilder as _;
@@ -28,7 +35,20 @@ use crate::assets::{
 use crate::i18n::tr;
 use crate::state::update;
 use crate::state::workspace::{ToolSection, Workspace};
+use crate::ui::code_sheet::CODE_SHEET_WIDTH;
+use crate::ui::compare_sheet::COMPARE_SHEET_WIDTH;
+use crate::ui::cookies_sheet::COOKIES_SHEET_WIDTH;
+use crate::ui::curl_sheet::{CURL_SHEET_WIDTH, import_button};
+use crate::ui::folder_settings_sheet::FOLDER_SETTINGS_SHEET_WIDTH;
+use crate::ui::import_sheet::{IMPORT_SHEET_WIDTH, collection_import_button};
+use crate::ui::mcp_sheet::MCP_SHEET_WIDTH;
+use crate::ui::model_compare_sheet::MODEL_COMPARE_SHEET_WIDTH;
+use crate::ui::runner_sheet::RUNNER_SHEET_WIDTH;
 use crate::ui::settings_dialog::SettingsPage;
+use crate::ui::variables_sheet::VARIABLES_SHEET_WIDTH;
+
+/// 抽屉滑出的动效时长（与 gpui-component `Sheet` 一致）。
+const DRAWER_SLIDE_DURATION: Duration = Duration::from_millis(150);
 
 impl ToolSection {
     pub fn title(self) -> SharedString {
@@ -43,6 +63,21 @@ impl ToolSection {
             ToolSection::ModelCompare => tr!("model_compare.title"),
             ToolSection::FolderSettings => tr!("folder_settings.title"),
             ToolSection::Compare => tr!("compare.title"),
+        }
+    }
+
+    pub fn width(self) -> f32 {
+        match self {
+            ToolSection::CodeGen => CODE_SHEET_WIDTH,
+            ToolSection::ImportCurl => CURL_SHEET_WIDTH,
+            ToolSection::ImportCollection => IMPORT_SHEET_WIDTH,
+            ToolSection::Variables => VARIABLES_SHEET_WIDTH,
+            ToolSection::Cookies => COOKIES_SHEET_WIDTH,
+            ToolSection::Runner => RUNNER_SHEET_WIDTH,
+            ToolSection::Mcp => MCP_SHEET_WIDTH,
+            ToolSection::ModelCompare => MODEL_COMPARE_SHEET_WIDTH,
+            ToolSection::FolderSettings => FOLDER_SETTINGS_SHEET_WIDTH,
+            ToolSection::Compare => COMPARE_SHEET_WIDTH,
         }
     }
 
@@ -69,8 +104,10 @@ impl Workspace {
         // 离线启动得到的错误也不在这里冒出来
         let update_hint = update::hint_version(self.update_status())
             .map(|(version, staged)| (version.to_string(), staged));
+        let active_tool = self.open_tool();
         v_flex()
             .id("tool-rail")
+            .debug_selector(|| "tool-rail".into())
             .role(Role::Group)
             .aria_label(tr!("tools.rail_aria"))
             // 比左侧图标栏（48 px）窄：这边只有一列图标，没有 logo 撑宽度；
@@ -86,6 +123,7 @@ impl Workspace {
                 let section = *section;
                 Button::new(("rail-tool", section as usize))
                     .ghost()
+                    .selected(active_tool == Some(section))
                     .icon(section.icon().size_4())
                     // 纯图标按钮：gpui-component 的可访问名称取 accessibility_label.or(label)，
                     // 不会退回 tooltip，必须显式给一份，否则屏幕阅读器读不到名字。
@@ -100,6 +138,154 @@ impl Workspace {
                 rail.child(self.render_update_button(version, staged, cx))
             })
             .child(self.render_split_toggle(cx))
+    }
+
+    /// 紧贴右侧图标栏左侧边弹出的工具抽屉（半透明遮罩 + 右对齐抽屉面）。
+    ///
+    /// 挂在右侧栏左侧的 `.relative().overflow_hidden()` 容器内，因此：
+    /// - 遮罩与抽屉本体都不会覆盖 `#tool-rail`，右侧栏始终可见、可随时切换或收起；
+    /// - 滑入动画从 `right(-100px)` 到 `right(0)` 时，超出容器右边界的部分被裁掉，
+    ///   视觉上严格从右侧栏的左侧边滑出；
+    /// - 窗口级 `Dialog` / 通知 / 下拉菜单仍由 `Root` 托管在更高层，抽屉里弹确认框不会被压住。
+    pub fn render_tool_drawer(
+        &self,
+        section: ToolSection,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let body: AnyElement = match section {
+            ToolSection::CodeGen => self.code_sheet.clone().into_any_element(),
+            ToolSection::ImportCurl => self.curl_sheet.clone().into_any_element(),
+            ToolSection::ImportCollection => self.import_sheet.clone().into_any_element(),
+            ToolSection::Variables => self.variables_sheet.clone().into_any_element(),
+            ToolSection::Cookies => self.cookies_sheet.clone().into_any_element(),
+            ToolSection::Runner => self.runner_sheet.clone().into_any_element(),
+            ToolSection::Mcp => self.mcp_sheet.clone().into_any_element(),
+            ToolSection::ModelCompare => self.model_compare_sheet.clone().into_any_element(),
+            ToolSection::FolderSettings => self.folder_settings_sheet.clone().into_any_element(),
+            ToolSection::Compare => self.compare_sheet.clone().into_any_element(),
+        };
+        let footer: Option<AnyElement> = match section {
+            ToolSection::ImportCurl => {
+                let ready = self.curl_sheet.read(cx).draft().is_some();
+                Some(
+                    import_button(
+                        ready,
+                        cx.listener(|this, _, window, cx| this.import_curl(window, cx)),
+                    )
+                    .into_any_element(),
+                )
+            }
+            ToolSection::ImportCollection => {
+                let ready = self.import_sheet.read(cx).bundle().is_some();
+                Some(
+                    collection_import_button(
+                        ready,
+                        cx.listener(|this, _, window, cx| this.import_collection(window, cx)),
+                    )
+                    .into_any_element(),
+                )
+            }
+            _ => None,
+        };
+
+        let surface = v_flex()
+            .id("tool-drawer")
+            .debug_selector(|| "tool-drawer".into())
+            .role(Role::Dialog)
+            .aria_label(section.title())
+            .absolute()
+            .top_0()
+            .bottom_0()
+            .right_0()
+            .w(px(section.width()))
+            .max_w_full()
+            .occlude()
+            .bg(cx.theme().background)
+            .border_l_1()
+            .border_r_1()
+            .border_color(cx.theme().border)
+            .shadow_xl()
+            .key_context("Sheet")
+            .track_focus(&self.tool_drawer_focus)
+            .on_action(cx.listener(|this, _: &Cancel, window, cx| {
+                this.close_tool_sheet(window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &Escape, window, cx| {
+                this.close_tool_sheet(window, cx);
+            }))
+            .child(
+                h_flex()
+                    .flex_none()
+                    .justify_between()
+                    .items_center()
+                    .pl_4()
+                    .pr_3()
+                    .py_2()
+                    .w_full()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(div().flex_1().min_w_0().truncate().child(section.title()))
+                    .child(
+                        Button::new("tool-drawer-close")
+                            .small()
+                            .ghost()
+                            .icon(IconName::Close)
+                            .accessibility_label(tr!("common.close"))
+                            .tooltip(tr!("common.close"))
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.close_tool_sheet(window, cx);
+                            })),
+                    ),
+            )
+            .child(
+                div().flex_1().min_h_0().overflow_hidden().child(
+                    v_flex()
+                        .size_full()
+                        .overflow_y_scrollbar()
+                        .px_4()
+                        .child(body),
+                ),
+            )
+            .when_some(footer, |this, footer| {
+                this.child(
+                    h_flex()
+                        .flex_none()
+                        .justify_between()
+                        .px_4()
+                        .py_3()
+                        .w_full()
+                        .child(footer),
+                )
+            });
+
+        let surface: AnyElement = if cx.reduce_motion() {
+            surface.into_any_element()
+        } else {
+            surface
+                .with_animation(
+                    ("tool-drawer-slide", self.drawer_open_seq as usize),
+                    Animation::new(DRAWER_SLIDE_DURATION).with_easing(animation::ease_out_cubic),
+                    |this, delta| this.right(px(-100.) + delta * px(100.)),
+                )
+                .into_any_element()
+        };
+
+        div()
+            .id("tool-drawer-layer")
+            .absolute()
+            .inset_0()
+            .child(
+                div()
+                    .id("tool-drawer-overlay")
+                    .absolute()
+                    .inset_0()
+                    .occlude()
+                    .bg(cx.theme().overlay)
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|this, _, window, cx| this.close_tool_sheet(window, cx)),
+                    ),
+            )
+            .child(surface)
     }
 
     /// 更新按钮：图标 + 右上角一个主色小圆点。名字带版本号；已装好待重启时点了就重启，

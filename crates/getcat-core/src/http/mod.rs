@@ -20,7 +20,9 @@ use std::{
 
 use bytes::{Bytes, BytesMut};
 use futures::StreamExt;
-use reqwest::header::{CONTENT_LENGTH, CONTENT_TYPE, HeaderMap, HeaderName, HeaderValue};
+use reqwest::header::{
+    ACCEPT_ENCODING, CONTENT_LENGTH, CONTENT_TYPE, HeaderMap, HeaderName, HeaderValue,
+};
 use tokio::io::AsyncWriteExt;
 use tokio::sync::mpsc;
 use url::Url;
@@ -1149,6 +1151,31 @@ async fn hash_file(path: &Path) -> std::io::Result<String> {
         .collect())
 }
 
+/// 请求是否预期 SSE 流式响应：
+/// - 显式声明了 `Accept: ...text/event-stream...`（SSE 规范与 MCP Streamable HTTP）；
+/// - 或请求体是 JSON 且顶层带 `"stream": true`（OpenAI / Anthropic / 兼容大模型流式接口）。
+///
+/// 命中且用户未显式指定 `Accept-Encoding` 时，发送 `Accept-Encoding: identity`：
+/// 许多反向代理（Nginx / Cloudflare）与 Web 框架的压缩中间件看到 `Accept-Encoding: gzip, br, zstd`
+/// 会对 `text/event-stream` 启用压缩并按块（常见 4–64 KB）缓冲，导致客户端在关流前收不到任何分片。
+fn expects_sse(req: &HttpRequest) -> bool {
+    let accepts_sse = req.headers.iter().any(|(k, v)| {
+        k.eq_ignore_ascii_case("accept") && v.to_ascii_lowercase().contains("text/event-stream")
+    });
+    if accepts_sse {
+        return true;
+    }
+    const MAX_SNIFF_BODY: usize = 1024 * 1024;
+    if let OutboundBody::Bytes { data, .. } = &req.body
+        && data.len() <= MAX_SNIFF_BODY
+        && data.windows(8).any(|w| w == b"\"stream\"")
+        && let Ok(val) = serde_json::from_slice::<serde_json::Value>(data)
+    {
+        return val.get("stream").and_then(|s| s.as_bool()) == Some(true);
+    }
+    false
+}
+
 /// 把 `HttpRequest` 变成 reqwest 请求并发出，只等到响应头。选了 HTTP/3 的 client
 /// 同样用 reqwest 的 builder 组装请求（头、multipart、文件流），最后一步交给 quinn + h3。
 async fn send_once(client: &Client, req: HttpRequest) -> Result<Incoming, RequestError> {
@@ -1157,13 +1184,18 @@ async fn send_once(client: &Client, req: HttpRequest) -> Result<Incoming, Reques
     // multipart 的 Content-Type 含 boundary，只能由 reqwest 生成；reqwest 的 header() 是 append 语义，
     // 不剔除用户自设的 Content-Type 会发出两个。
     let is_multipart = matches!(req.body, OutboundBody::Multipart { .. });
+    let prefer_uncompressed = expects_sse(&req);
     let mut has_content_type = false;
+    let mut has_accept_encoding = false;
     for (k, v) in &req.headers {
         if k.eq_ignore_ascii_case("content-type") {
             if is_multipart {
                 continue;
             }
             has_content_type = true;
+        }
+        if k.eq_ignore_ascii_case("accept-encoding") {
+            has_accept_encoding = true;
         }
         // Content-Length / Transfer-Encoding / Host 由 reqwest/hyper 根据实际 body 与连接
         // 自行计算和设置；透传用户在这些头上填的值会导致长度不匹配或被 hyper 拒绝，因此丢弃。
@@ -1174,6 +1206,9 @@ async fn send_once(client: &Client, req: HttpRequest) -> Result<Incoming, Reques
             continue;
         }
         builder = builder.header(k.as_str(), v.as_str());
+    }
+    if prefer_uncompressed && !has_accept_encoding {
+        builder = builder.header(ACCEPT_ENCODING, "identity");
     }
     match req.body {
         OutboundBody::Empty => {}
@@ -1811,6 +1846,149 @@ mod tests {
         assert!(saw_head);
         assert_eq!(chunks, body.as_bytes(), "chunks must reassemble the body");
         assert_eq!(resp.body.memory().unwrap(), body.as_bytes());
+    }
+
+    /// 声明 `Accept: text/event-stream` 或 JSON 体带 `"stream": true` 时，自动发
+    /// `Accept-Encoding: identity` 以免代理 / 压缩中间件把事件流攒到结束才吐；
+    /// 用户显式填写了 `Accept-Encoding` 时仍尊重用户值，普通请求照常带默认压缩头。
+    #[tokio::test]
+    async fn sse_requests_send_identity_accept_encoding_unless_overridden() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .respond_with(ResponseTemplate::new(200))
+            .mount(&server)
+            .await;
+        Mock::given(method("POST"))
+            .respond_with(ResponseTemplate::new(200))
+            .mount(&server)
+            .await;
+
+        let client = build_client();
+
+        // 1. Accept 含 text/event-stream → Accept-Encoding: identity
+        let mut d1 = draft(Method::Get, server.uri());
+        d1.headers = vec![KeyValue::new(
+            "Accept",
+            "application/json, text/event-stream",
+        )];
+        execute(&client, prepare(&d1).unwrap(), None).await.unwrap();
+
+        // 2. JSON 请求体带 "stream": true → Accept-Encoding: identity
+        let mut d2 = draft(Method::Post, server.uri());
+        d2.body = BodyKind::Raw {
+            format: RawFormat::Json,
+            text: r#"{"model":"gpt","stream":true}"#.into(),
+        };
+        execute(&client, prepare(&d2).unwrap(), None).await.unwrap();
+
+        // 3. 用户显式指定了 Accept-Encoding → 尊重用户设置
+        let mut d3 = draft(Method::Get, server.uri());
+        d3.headers = vec![
+            KeyValue::new("Accept", "text/event-stream"),
+            KeyValue::new("Accept-Encoding", "gzip"),
+        ];
+        execute(&client, prepare(&d3).unwrap(), None).await.unwrap();
+
+        // 4. 非流式请求（"stream": false）→ 保留默认的 gzip, br, zstd
+        let mut d4 = draft(Method::Post, server.uri());
+        d4.body = BodyKind::Raw {
+            format: RawFormat::Json,
+            text: r#"{"model":"gpt","stream":false}"#.into(),
+        };
+        execute(&client, prepare(&d4).unwrap(), None).await.unwrap();
+
+        let reqs = server.received_requests().await.unwrap();
+        assert_eq!(reqs.len(), 4);
+        assert_eq!(reqs[0].headers["accept-encoding"], "identity");
+        assert_eq!(reqs[1].headers["accept-encoding"], "identity");
+        assert_eq!(reqs[2].headers["accept-encoding"], "gzip");
+        assert_eq!(reqs[3].headers["accept-encoding"], "gzip, br, zstd");
+    }
+
+    /// 即便服务端忽略 `Accept-Encoding: identity` 强行返回 `Content-Encoding: gzip`，
+    /// 只要服务端按事件 sync flush，reqwest 解压流也必须在关流前实时吐出分片。
+    #[tokio::test]
+    async fn gzip_flushed_sse_stream_forwards_chunks_before_eof() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let (gate_tx, gate_rx) = tokio::sync::oneshot::channel::<()>();
+
+        let server = tokio::spawn(async move {
+            let (mut sock, _) = listener.accept().await.unwrap();
+            let mut buf = [0u8; 4096];
+            let mut got = Vec::new();
+            while let Ok(n) = sock.read(&mut buf).await {
+                if n == 0 {
+                    break;
+                }
+                got.extend_from_slice(&buf[..n]);
+                if got.windows(4).any(|w| w == b"\r\n\r\n") {
+                    break;
+                }
+            }
+            let head = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Encoding: gzip\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n";
+            sock.write_all(head.as_bytes()).await.unwrap();
+
+            let mut gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+            gz.write_all(b"data: first\n\n").unwrap();
+            gz.flush().unwrap();
+            let part1 = std::mem::take(gz.get_mut());
+            let frame1 = format!("{:x}\r\n", part1.len());
+            sock.write_all(frame1.as_bytes()).await.unwrap();
+            sock.write_all(&part1).await.unwrap();
+            sock.write_all(b"\r\n").await.unwrap();
+            sock.flush().await.unwrap();
+
+            // 等客户端确认在途已收到第一块，再放行第二块与结束帧
+            let _ = gate_rx.await;
+
+            gz.write_all(b"data: second\n\n").unwrap();
+            let part2 = gz.finish().unwrap();
+            let frame2 = format!("{:x}\r\n", part2.len());
+            sock.write_all(frame2.as_bytes()).await.unwrap();
+            sock.write_all(&part2).await.unwrap();
+            sock.write_all(b"\r\n0\r\n\r\n").await.unwrap();
+            sock.flush().await.unwrap();
+        });
+
+        let (tx, mut rx) = tokio::sync::mpsc::channel(64);
+        let client = build_client();
+        let url = format!("http://{addr}/sse");
+        let exec = tokio::spawn(async move {
+            execute(
+                &client,
+                prepare(&draft(Method::Get, url)).unwrap(),
+                Some(tx),
+            )
+            .await
+        });
+
+        let mut received_before_eof = Vec::new();
+        tokio::time::timeout(Duration::from_secs(3), async {
+            while let Some(ev) = rx.recv().await {
+                if let StreamEvent::Chunk(chunk) = ev {
+                    received_before_eof.extend_from_slice(&chunk);
+                    if received_before_eof
+                        .windows(b"data: first\n\n".len())
+                        .any(|w| w == b"data: first\n\n")
+                    {
+                        break;
+                    }
+                }
+            }
+        })
+        .await
+        .expect("第一块 gzip SSE 分片必须在关流前到达");
+
+        gate_tx.send(()).unwrap();
+        let resp = exec.await.unwrap().unwrap();
+        server.await.unwrap();
+        assert_eq!(
+            resp.body.memory().unwrap(),
+            b"data: first\n\ndata: second\n\n"
+        );
     }
 
     async fn run_with_threshold(d: &RequestDraft, threshold: u64) -> HttpResponse {

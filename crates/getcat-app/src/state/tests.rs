@@ -494,15 +494,32 @@ fn sse_stream_displays_incrementally_and_builds_view(cx: &mut TestAppContext) {
     });
     cx.read(|app| {
         let t = tab.read(app);
-        let ResponseState::InFlight { live: Some(l), .. } = &t.response else {
+        let ResponseState::InFlight {
+            received,
+            live: Some(l),
+            ..
+        } = &t.response
+        else {
             panic!("expected live SSE state");
         };
         assert_eq!(l.display_text().as_ref(), "Hel");
         assert_eq!(l.event_count, 1);
+        assert!(
+            *received >= first.len() as u64,
+            "首块到达即应更新已收字节数"
+        );
         assert!(l.first_delta.is_some(), "TTFT 在第一个 delta 时就该定格");
     });
-    // 真实渲染一帧：实时视图（render_sse_live）panic / 布局错会当场暴露
+    // 真实渲染一帧：实时视图（render_sse_live）必须有可见尺寸且不 panic
     draw_tab(&tab, cx);
+    let live_bounds = cx
+        .debug_bounds("sse-live-body")
+        .expect("在途 SSE 正文区域应当画了出来");
+    assert!(
+        live_bounds.size.width > px(0.) && live_bounds.size.height > px(0.),
+        "在途 SSE 正文区域尺寸不能塌陷：{:?}",
+        live_bounds.size
+    );
 
     // 放行剩余事件并等待完成
     release.send(()).unwrap();
@@ -2889,7 +2906,7 @@ fn variables_sheet_and_delete_dialog_draw_over_the_workspace(cx: &mut TestAppCon
         })
     });
     draw(cx);
-    assert!(cx.update(|window, cx| window.has_active_sheet(cx)));
+    cx.read(|app| assert_eq!(ws.read(app).open_tool(), Some(ToolSection::Variables)));
 
     let sheet = cx.read(|app| ws.read(app).variables_sheet.clone());
     cx.update(|window, cx| {
@@ -2901,8 +2918,9 @@ fn variables_sheet_and_delete_dialog_draw_over_the_workspace(cx: &mut TestAppCon
     draw(cx);
     cx.update(|window, cx| {
         assert!(window.has_active_dialog(cx));
-        assert!(
-            window.has_active_sheet(cx),
+        assert_eq!(
+            ws.read(cx).open_tool(),
+            Some(ToolSection::Variables),
             "确认框叠在抽屉上，不该把抽屉关掉"
         );
     });
@@ -2932,7 +2950,66 @@ fn variables_sheet_and_delete_dialog_draw_over_the_workspace(cx: &mut TestAppCon
         })
     });
     draw(cx);
-    assert!(!cx.update(|window, cx| window.has_active_sheet(cx)));
+    cx.read(|app| assert_eq!(ws.read(app).open_tool(), None));
+}
+
+/// 右侧工具抽屉必须从右侧图标栏（#tool-rail）的左侧边弹出，绝不压住右侧栏；
+/// 打开期间右侧栏始终可见可点（直接切工具、再点同图标收起），点左侧遮罩与按 Esc 也能收起并同步清除选中态。
+#[gpui_kit::test]
+fn tool_drawer_opens_left_of_tool_rail_and_keeps_rail_clickable(cx: &mut TestAppContext) {
+    let (ws, cx, _store, _dir) = workspace_in_root_window(cx);
+    draw_window(cx);
+
+    cx.update(|window, cx| {
+        ws.update(cx, |ws, cx| {
+            ws.open_tool_section(ToolSection::CodeGen, window, cx)
+        })
+    });
+    draw_window(cx);
+    // 推进过 150 ms 滑入动画，断言最终落位紧贴右侧栏左侧边
+    cx.executor().advance_clock(Duration::from_millis(200));
+    draw_window(cx);
+
+    cx.read(|app| assert_eq!(ws.read(app).open_tool(), Some(ToolSection::CodeGen)));
+    let rail = cx
+        .debug_bounds("tool-rail")
+        .expect("抽屉打开时右侧栏仍须渲染");
+    let drawer = cx
+        .debug_bounds("tool-drawer")
+        .expect("工具抽屉应当画了出来");
+    assert!(rail.size.width > px(0.), "右侧栏宽度不能为 0");
+    assert!(drawer.size.width > px(0.), "抽屉宽度不能为 0");
+    assert!(
+        (drawer.right() - rail.left()).abs() <= px(0.5),
+        "抽屉右沿（{:?}）必须紧贴在右侧栏左沿（{:?}），不能盖住右侧栏",
+        drawer.right(),
+        rail.left()
+    );
+
+    // 抽屉打开期间点右侧栏第二个图标（ImportCurl），直接切换而不被遮罩挡住
+    let second_tool_pt = point(rail.center().x, rail.top() + px(8. + 32. + 4. + 16.));
+    cx.simulate_click(second_tool_pt, Modifiers::none());
+    draw_window(cx);
+    cx.read(|app| assert_eq!(ws.read(app).open_tool(), Some(ToolSection::ImportCurl)));
+
+    // 再点同一个图标：收起抽屉并取消选中
+    cx.simulate_click(second_tool_pt, Modifiers::none());
+    draw_window(cx);
+    cx.read(|app| assert_eq!(ws.read(app).open_tool(), None));
+    assert!(cx.debug_bounds("tool-drawer").is_none());
+
+    // 重新打开后点击抽屉左侧的遮罩区域：关闭抽屉并同步清空 open_tool
+    cx.update(|window, cx| {
+        ws.update(cx, |ws, cx| {
+            ws.open_tool_section(ToolSection::Cookies, window, cx)
+        })
+    });
+    draw_window(cx);
+    let drawer = cx.debug_bounds("tool-drawer").unwrap();
+    let overlay_pt = point(drawer.left() - px(40.), drawer.center().y);
+    cx.simulate_click(overlay_pt, Modifiers::none());
+    draw_window(cx);
+    cx.read(|app| assert_eq!(ws.read(app).open_tool(), None));
 }
 
 /// 抽屉正文与 CodeSheet 同一条约束：自己就是 `Render`，三个作用域页都能单独画出来。
@@ -6736,7 +6813,7 @@ fn folder_settings_sheet_edits_persist(cx: &mut TestAppContext) {
         .unwrap();
     cx.update(|window, cx| ws.update(cx, |ws, cx| ws.open_folder_settings(folder, window, cx)));
     draw_window(cx);
-    assert!(cx.update(|window, cx| window.has_active_sheet(cx)));
+    cx.read(|app| assert_eq!(ws.read(app).open_tool(), Some(ToolSection::FolderSettings)));
     let sheet = cx.read(|app| ws.read(app).folder_settings_sheet.clone());
     let (base_url, auth) = cx.read(|app| {
         let s = sheet.read(app);

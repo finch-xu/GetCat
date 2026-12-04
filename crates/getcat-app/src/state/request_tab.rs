@@ -29,8 +29,8 @@ use gpui_kit::component::select::{SelectEvent, SelectState};
 use gpui_kit::component::v_flex;
 use gpui_kit::{
     App, AppContext, Axis, Context, Div, Entity, Global, IntoElement, ListAlignment, ListState,
-    ParentElement, PathPromptOptions, Render, ScrollStrategy, SharedString, Styled, Subscription,
-    Task, UniformListScrollHandle, Window, div, px,
+    ParentElement, PathPromptOptions, Render, ScrollHandle, ScrollStrategy, SharedString, Styled,
+    Subscription, Task, UniformListScrollHandle, Window, div, point, px,
 };
 
 use tokio::sync::mpsc;
@@ -417,6 +417,8 @@ pub struct RequestTab {
     pub split: SplitDirection,
     /// B/C 档行视图的滚动位置；新响应到达时回到顶部。
     pub body_scroll: UniformListScrollHandle,
+    /// SSE 实时流式视图的滚动句柄；新分片到达时在贴底状态下自动跟随滚动。
+    pub sse_live_scroll: ScrollHandle,
     /// Headers 列表的状态（gpui `list`：值可换行、行高不等）；
     /// 行数随响应变，新响应到达 / 清空时必须 `reset`（顺带回到顶部）。
     pub headers_list: ListState,
@@ -634,6 +636,7 @@ impl RequestTab {
             sse_mode: SseBodyMode::Text,
             split: SplitDirection::Vertical,
             body_scroll: UniformListScrollHandle::new(),
+            sse_live_scroll: ScrollHandle::new(),
             // 行数在响应到达时 reset；overdraw 预渲染视口外一小段，滚动不闪
             headers_list: ListState::new(0, ListAlignment::Top, px(256.)),
             lines_selection: LinesSelection::new(window, cx),
@@ -1260,6 +1263,7 @@ impl RequestTab {
         self.sent_at = Some(Instant::now());
         self.prepare_error = None;
         self.notice = None;
+        self.sse_live_scroll.set_offset(point(px(0.), px(0.)));
         self.generation += 1;
         let generation = self.generation;
         cx.default_global::<SendPulse>().0 += 1;
@@ -1291,12 +1295,20 @@ impl RequestTab {
                             http::StreamEvent::Head { content_type, .. } => {
                                 if getcat_core::sse::is_sse(content_type.as_deref()) {
                                     *live = Some(SseLive::default());
+                                    cx.notify();
                                 }
                             }
                             http::StreamEvent::Chunk(chunk) => {
                                 if let Some(live) = live {
                                     let elapsed = started.elapsed();
+                                    *received = received.saturating_add(chunk.len() as u64);
                                     live.push(&chunk, elapsed);
+                                    // 用户停在底部附近时自动跟随新到达的流式内容；手动往上翻看则不打断
+                                    let offset = this.sse_live_scroll.offset();
+                                    let max = this.sse_live_scroll.max_offset();
+                                    if max.y <= px(0.) || (-offset.y + px(24.)) >= max.y {
+                                        this.sse_live_scroll.scroll_to_bottom();
+                                    }
                                     cx.notify();
                                 }
                             }
@@ -1589,6 +1601,7 @@ impl RequestTab {
         // 「证书」页签在 Idle 下不再出现，停在那一页会落到空态分支
         self.response_section = ResponseSection::Body;
         self.body_scroll.scroll_to_item(0, ScrollStrategy::Top);
+        self.sse_live_scroll.set_offset(point(px(0.), px(0.)));
         self.headers_list.reset(0);
         cx.notify();
     }

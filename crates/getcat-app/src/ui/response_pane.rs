@@ -13,6 +13,7 @@ use gpui_kit::component::{
     h_flex,
     input::{Editor, SelectAll},
     kbd::Kbd,
+    scroll::Scrollbar,
     skeleton::Skeleton,
     tab::{Tab, TabBar},
     tag::Tag,
@@ -653,10 +654,14 @@ impl RequestTab {
 
     /// SSE 在途的实时视图：顶部一行接收状态，正文是逐 chunk 增长的拼装文本 / 原始流。
     fn render_sse_live(&self, live: &SseLive, cx: &mut Context<Self>) -> AnyElement {
+        let text = live.display_text();
+        let empty = text.is_empty();
         v_flex()
             .size_full()
+            .min_h_0()
             .child(
                 h_flex()
+                    .flex_none()
                     .px_3()
                     .py_1()
                     .border_b_1()
@@ -667,16 +672,30 @@ impl RequestTab {
             )
             .child(
                 div()
-                    .id("sse-live-body")
+                    .relative()
                     .flex_1()
                     .min_h_0()
-                    .overflow_y_scroll()
-                    .p_3()
-                    .role(Role::Group)
-                    .aria_label(tr!("response.sse_live_aria"))
-                    .font_family(cx.theme().mono_font_family.clone())
-                    .text_size(cx.theme().mono_font_size)
-                    .child(live.display_text()),
+                    .w_full()
+                    .child(
+                        div()
+                            .id("sse-live-body")
+                            .debug_selector(|| "sse-live-body".into())
+                            .size_full()
+                            .min_w_0()
+                            .overflow_y_scroll()
+                            .track_scroll(&self.sse_live_scroll)
+                            .p_3()
+                            .role(Role::Group)
+                            .aria_label(tr!("response.sse_live_aria"))
+                            .font_family(cx.theme().mono_font_family.clone())
+                            .text_size(cx.theme().mono_font_size)
+                            .when(empty, |d| {
+                                d.text_color(cx.theme().muted_foreground)
+                                    .child(tr!("response.waiting_first_byte"))
+                            })
+                            .when(!empty, |d| d.child(text)),
+                    )
+                    .child(Scrollbar::vertical(&self.sse_live_scroll)),
             )
             .into_any_element()
     }

@@ -34,7 +34,7 @@ use gpui_kit::{
     AnyElement, App, AppContext, Axis, Context, Entity, FocusHandle, FontWeight,
     InteractiveElement, IntoElement, ParentElement, Render, Role, ScrollHandle, SharedString,
     StatefulInteractiveElement, Styled, Subscription, Task, UniformListScrollHandle, WeakEntity,
-    Window, div, point, px,
+    WeakFocusHandle, Window, div, point, px,
 };
 
 use gpui_updater_core::UpdateStatus;
@@ -54,19 +54,19 @@ use crate::state::update;
 use crate::state::variables;
 use crate::templates;
 use crate::ui::card_gap_resizable;
-use crate::ui::code_sheet::{CODE_SHEET_WIDTH, CodeSheet};
+use crate::ui::code_sheet::CodeSheet;
 use crate::ui::command_palette::{CommandPalette, PALETTE_WIDTH, PaletteEvent};
-use crate::ui::compare_sheet::{self, COMPARE_SHEET_WIDTH, CompareSheet};
-use crate::ui::cookies_sheet::{COOKIES_SHEET_WIDTH, CookiesSheet};
-use crate::ui::curl_sheet::{CURL_SHEET_WIDTH, CurlSheet, import_button};
-use crate::ui::folder_settings_sheet::{FOLDER_SETTINGS_SHEET_WIDTH, FolderSettingsSheet};
-use crate::ui::import_sheet::{IMPORT_SHEET_WIDTH, ImportSheet, collection_import_button};
-use crate::ui::mcp_sheet::{MCP_SHEET_WIDTH, McpSheet};
-use crate::ui::model_compare_sheet::{MODEL_COMPARE_SHEET_WIDTH, ModelCompareSheet};
-use crate::ui::runner_sheet::{RUNNER_SHEET_WIDTH, RunnerSheet, RunnerSheetEvent};
+use crate::ui::compare_sheet::{self, CompareSheet};
+use crate::ui::cookies_sheet::CookiesSheet;
+use crate::ui::curl_sheet::CurlSheet;
+use crate::ui::folder_settings_sheet::FolderSettingsSheet;
+use crate::ui::import_sheet::ImportSheet;
+use crate::ui::mcp_sheet::McpSheet;
+use crate::ui::model_compare_sheet::ModelCompareSheet;
+use crate::ui::runner_sheet::{RunnerSheet, RunnerSheetEvent};
 use crate::ui::settings_dialog::{SettingsPage, open_settings, open_settings_page};
 use crate::ui::tab_strip::{TabDragState, next_tab_rows, page_count, tabs_per_page};
-use crate::ui::variables_sheet::{SheetScope, VARIABLES_SHEET_WIDTH, VariablesSheet};
+use crate::ui::variables_sheet::{SheetScope, VariablesSheet};
 use crate::{
     CloseTab, DuplicateTab, FindInResponse, NewTab, OpenCommandPalette, OpenSettings, SaveRequest,
     SendRequest, ToggleSidebar,
@@ -211,9 +211,14 @@ pub struct Workspace {
     palette_open: bool,
     /// 历史行「标记以对比」记下的条目；会话状态，不落盘。
     pub(crate) compare_mark: Option<Ulid>,
-    /// 当前打开着的是哪个抽屉。`Sheet` 是窗口级单例，只靠 `has_active_sheet`
-    /// 分不清「点的是同一个（该收起）」还是「点的是另一个（该换内容）」。
+    /// 当前打开着的是哪个抽屉。由 Workspace 自己渲染在右侧图标栏的左侧边，
+    /// 右侧栏始终可见并据此高亮当前打开的功能图标。
     open_tool: Option<ToolSection>,
+    /// 工具抽屉的焦点句柄（承接 Esc 关闭，打开时记下之前的焦点，关闭后还原）。
+    pub(crate) tool_drawer_focus: FocusHandle,
+    tool_drawer_prev_focus: Option<WeakFocusHandle>,
+    /// 每次从收起态打开抽屉时递增，用于驱动滑入动效（已打开时切换功能不重播滑入）。
+    pub(crate) drawer_open_seq: u64,
     /// 标题行原地改名用的输入框（窗口里同时只会编辑一个标题，全局一份）。
     pub(crate) title_editor: Entity<InputState>,
     /// 正在改名的是哪个 Tab；None = 标题行在展示状态。提交 / 取消都先清掉它，
@@ -303,6 +308,9 @@ impl Workspace {
             palette_open: false,
             compare_mark: None,
             open_tool: None,
+            tool_drawer_focus: cx.focus_handle(),
+            tool_drawer_prev_focus: None,
+            drawer_open_seq: 0,
             title_editor: cx.new(|cx| InputState::new(window, cx)),
             editing_title: None,
             _subs: Vec::new(),
@@ -331,6 +339,19 @@ impl Workspace {
                 RunnerSheetEvent::Start => this.start_runner(cx),
             },
         ));
+        // 导入 cURL / 导入集合的底部按钮由 Workspace 抽屉壳渲染，内容实体解析完成后需通知宿主刷新禁用态
+        let curl_sheet = ws.curl_sheet.clone();
+        ws._subs.push(cx.observe(&curl_sheet, |this, _, cx| {
+            if this.open_tool == Some(ToolSection::ImportCurl) {
+                cx.notify();
+            }
+        }));
+        let import_sheet = ws.import_sheet.clone();
+        ws._subs.push(cx.observe(&import_sheet, |this, _, cx| {
+            if this.open_tool == Some(ToolSection::ImportCollection) {
+                cx.notify();
+            }
+        }));
         let palette = ws.palette.clone();
         ws._subs.push(cx.subscribe_in(
             &palette,
@@ -1458,14 +1479,7 @@ impl Workspace {
     }
 
     pub(crate) fn open_compare_sheet(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.open_tool = Some(ToolSection::Compare);
-        let sheet = self.compare_sheet.clone();
-        window.open_sheet(cx, move |sh, _, _| {
-            sh.size(px(COMPARE_SHEET_WIDTH))
-                .title(div().child(tr!("compare.title")))
-                .child(sheet.clone())
-        });
-        cx.notify();
+        self.show_tool_drawer(ToolSection::Compare, window, cx);
     }
 
     /// 删除单条历史记录。
@@ -2948,78 +2962,62 @@ impl Workspace {
         }
     }
 
-    /// 收起当前抽屉。
-    ///
-    /// 用 `open_tool` 而不是 `window.has_active_sheet` 判断有没有抽屉开着：后者内部走
-    /// `Root::read`，窗口根不是 `gpui_kit::component::Root` 时直接 unwrap 一个 None
-    /// （`#[gpui_kit::test]` 的测试窗口就是这样）。`open_tool` 本来就完整记录了这件事。
-    fn close_tool_sheet(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    /// 打开或切换右侧工具抽屉：从未打开切入时记下原焦点并触发滑入动画，
+    /// 已打开时切到另一功能直接替换正文；若正在离开模型对比，先放弃其进行中的请求。
+    fn show_tool_drawer(
+        &mut self,
+        section: ToolSection,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.open_tool == Some(ToolSection::ModelCompare) && section != ToolSection::ModelCompare
+        {
+            self.model_compare_sheet.update(cx, |s, cx| s.stop(cx));
+        }
+        if self.open_tool.is_none() {
+            self.tool_drawer_prev_focus = window.focused(cx).map(|h| h.downgrade());
+            self.drawer_open_seq += 1;
+        }
+        self.open_tool = Some(section);
+        self.tool_drawer_focus.focus(window, cx);
+        cx.notify();
+    }
+
+    /// 收起当前抽屉：清理选中状态、必要时中止模型对比在途请求，并尽量还原打开前的焦点。
+    pub(crate) fn close_tool_sheet(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         // 模型对比的在途请求随抽屉关闭而放弃（不在后台继续烧 token）
         if self.open_tool == Some(ToolSection::ModelCompare) {
             self.model_compare_sheet.update(cx, |s, cx| s.stop(cx));
         }
         if self.open_tool.take().is_some() {
-            window.close_sheet(cx);
+            if let Some(prev) = self
+                .tool_drawer_prev_focus
+                .take()
+                .and_then(|weak| weak.upgrade())
+            {
+                prev.focus(window, cx);
+            }
+            cx.notify();
         }
-        cx.notify();
     }
 
     /// 打开（或收起）代码抽屉。再点一次同一个图标就收起，与左侧栏「点当前功能收起」同款手感。
-    ///
-    /// builder 里**只把 `Entity<CodeSheet>` 传进去**，不碰 `self`：这个闭包是 `Fn`，
-    /// 每帧在本实体的 `render` 内部执行，动一下 `self` 就会二次借用而 panic。
     pub fn open_code_sheet(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.refresh_code_sheet(window, cx);
-        self.open_tool = Some(ToolSection::CodeGen);
-
-        let code_sheet = self.code_sheet.clone();
-        window.open_sheet(cx, move |sheet, _, _| {
-            sheet
-                .size(px(CODE_SHEET_WIDTH))
-                .title(div().child(tr!("tools.code.title")))
-                .child(code_sheet.clone())
-        });
-        cx.notify();
+        self.show_tool_drawer(ToolSection::CodeGen, window, cx);
     }
 
     /// 打开「导入 cURL」抽屉。
-    ///
-    /// builder 里只放 `Entity<CurlSheet>` 与一个弱引用闭包，**绝不碰 `self`**：
-    /// 它是 `Fn`、每帧在本实体的 `render` 内部执行，动一下就二次借用 panic。
     pub fn open_curl_sheet(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.open_tool = Some(ToolSection::ImportCurl);
-        let curl_sheet = self.curl_sheet.clone();
-        let ws = cx.entity().downgrade();
-
-        window.open_sheet(cx, move |sheet, _, cx| {
-            let body = curl_sheet.clone();
-            let ws = ws.clone();
-            // 解析不出来就没得导，按钮置灰而不是点了没反应
-            let ready = curl_sheet.read(cx).draft().is_some();
-            sheet
-                .size(px(CURL_SHEET_WIDTH))
-                .title(div().child(tr!("tools.import_curl.title")))
-                .footer(import_button(ready, move |_, window, cx| {
-                    if let Some(ws) = ws.upgrade() {
-                        ws.update(cx, |ws, cx| ws.import_curl(window, cx));
-                    }
-                }))
-                .child(body)
-        });
-        // 聚焦必须等到 Sheet 挂上之后：`open_sheet` 自己会接管焦点
-        // （`Root` 会记下打开前的焦点以便关闭时还原），在它之前聚焦一定被盖掉。
-        // 这个抽屉的第一动作就是粘贴，光标不在输入框里等于每次都要先点一下。
+        self.show_tool_drawer(ToolSection::ImportCurl, window, cx);
+        // 这个抽屉的第一动作就是粘贴，等下一帧抽屉挂进树后再把光标放进输入框
         let sheet = self.curl_sheet.clone();
         window.on_next_frame(move |window, cx| {
             sheet.update(cx, |sheet, cx| sheet.focus(window, cx));
         });
-        cx.notify();
     }
 
     /// 打开「变量」抽屉，定位到某一页（`group` 只对分类页有意义，None 取第一个分类）。
-    ///
-    /// builder 里只放 `Entity<VariablesSheet>`，**绝不碰 `self`**：它是 `Fn`、每帧在本实体的
-    /// `render` 内部执行，动一下就二次借用 panic。抽屉的写入全部直接走全局变量句柄，不回调宿主。
     pub fn open_variables_sheet(
         &mut self,
         scope: SheetScope,
@@ -3029,34 +3027,12 @@ impl Workspace {
     ) {
         self.variables_sheet
             .update(cx, |s, cx| s.load(scope, folder, window, cx));
-        self.open_tool = Some(ToolSection::Variables);
-        let sheet = self.variables_sheet.clone();
-        window.open_sheet(cx, move |sh, _, _| {
-            sh.size(px(VARIABLES_SHEET_WIDTH))
-                .title(div().child(tr!("tools.variables.title")))
-                .child(sheet.clone())
-        });
-        cx.notify();
+        self.show_tool_drawer(ToolSection::Variables, window, cx);
     }
 
-    /// 打开「导入集合」抽屉。builder 里只放实体与弱引用（同 cURL 抽屉）。
+    /// 打开「导入集合」抽屉。
     pub fn open_import_sheet(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.open_tool = Some(ToolSection::ImportCollection);
-        let sheet = self.import_sheet.clone();
-        let ws = cx.entity().downgrade();
-        window.open_sheet(cx, move |sh, _, cx| {
-            let ready = sheet.read(cx).bundle().is_some();
-            let ws = ws.clone();
-            sh.size(px(IMPORT_SHEET_WIDTH))
-                .title(div().child(tr!("tools.import_collection.title")))
-                .footer(collection_import_button(ready, move |_, window, cx| {
-                    if let Some(ws) = ws.upgrade() {
-                        ws.update(cx, |ws, cx| ws.import_collection(window, cx));
-                    }
-                }))
-                .child(sheet.clone())
-        });
-        cx.notify();
+        self.show_tool_drawer(ToolSection::ImportCollection, window, cx);
     }
 
     /// 抽屉里解析好的集合落进侧栏，关掉抽屉。
@@ -3369,16 +3345,9 @@ impl Workspace {
         });
     }
 
-    /// 打开「Cookies」抽屉。builder 里只放实体，不碰 `self`（同变量抽屉）。
+    /// 打开「Cookies」抽屉。
     pub fn open_cookies_sheet(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.open_tool = Some(ToolSection::Cookies);
-        let sheet = self.cookies_sheet.clone();
-        window.open_sheet(cx, move |sh, _, _| {
-            sh.size(px(COOKIES_SHEET_WIDTH))
-                .title(div().child(tr!("cookies.title")))
-                .child(sheet.clone())
-        });
-        cx.notify();
+        self.show_tool_drawer(ToolSection::Cookies, window, cx);
     }
 
     /// 打开「运行集合」抽屉；`folder` 为 Some 时（文件夹右键）直接选中它。
@@ -3397,26 +3366,12 @@ impl Workspace {
         });
         self.runner_sheet
             .update(cx, |s, cx| s.refresh_folders(window, cx));
-        self.open_tool = Some(ToolSection::Runner);
-        let sheet = self.runner_sheet.clone();
-        window.open_sheet(cx, move |sh, _, _| {
-            sh.size(px(RUNNER_SHEET_WIDTH))
-                .title(div().child(tr!("runner.title")))
-                .child(sheet.clone())
-        });
-        cx.notify();
+        self.show_tool_drawer(ToolSection::Runner, window, cx);
     }
 
     /// 打开「MCP」抽屉。
     pub fn open_mcp_sheet(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.open_tool = Some(ToolSection::Mcp);
-        let sheet = self.mcp_sheet.clone();
-        window.open_sheet(cx, move |sh, _, _| {
-            sh.size(px(MCP_SHEET_WIDTH))
-                .title(div().child(tr!("mcp.title")))
-                .child(sheet.clone())
-        });
-        cx.notify();
+        self.show_tool_drawer(ToolSection::Mcp, window, cx);
     }
 
     /// 打开「模型对比」抽屉；候选列表与最新保存的请求对齐。
@@ -3424,35 +3379,10 @@ impl Workspace {
         let saved = self.saved.clone();
         self.model_compare_sheet
             .update(cx, |s, cx| s.refresh(&saved, window, cx));
-        self.open_tool = Some(ToolSection::ModelCompare);
-        let sheet = self.model_compare_sheet.clone();
-        let ws = cx.entity().downgrade();
-        window.open_sheet(cx, move |sh, _, _| {
-            let on_close_sheet = sheet.downgrade();
-            let ws = ws.clone();
-            sh.size(px(MODEL_COMPARE_SHEET_WIDTH))
-                .title(div().child(tr!("model_compare.title")))
-                // 点遮罩 / 按 Esc 关闭不经过 close_tool_sheet：在这里放弃在途请求并同步开合状态
-                .on_close(move |_, _, cx| {
-                    if let Some(sheet) = on_close_sheet.upgrade() {
-                        sheet.update(cx, |s, cx| s.stop(cx));
-                    }
-                    if let Some(ws) = ws.upgrade() {
-                        ws.update(cx, |ws, cx| {
-                            if ws.open_tool == Some(ToolSection::ModelCompare) {
-                                ws.open_tool = None;
-                                cx.notify();
-                            }
-                        });
-                    }
-                })
-                .child(sheet.clone())
-        });
-        cx.notify();
+        self.show_tool_drawer(ToolSection::ModelCompare, window, cx);
     }
 
-    #[cfg(test)]
-    pub(crate) fn open_tool(&self) -> Option<ToolSection> {
+    pub fn open_tool(&self) -> Option<ToolSection> {
         self.open_tool
     }
 
@@ -3468,21 +3398,14 @@ impl Workspace {
         runner.update(cx, |r, cx| r.start(&saved, cx));
     }
 
-    /// 打开某个文件夹的「文件夹设置」抽屉。builder 里只放实体，不碰 `self`（同变量抽屉）。
+    /// 打开某个文件夹的「文件夹设置」抽屉。
     pub fn open_folder_settings(&mut self, id: Ulid, window: &mut Window, cx: &mut Context<Self>) {
         if collections::collections(cx).get(id).is_none() {
             return;
         }
         self.folder_settings_sheet
             .update(cx, |s, cx| s.load(id, window, cx));
-        self.open_tool = Some(ToolSection::FolderSettings);
-        let sheet = self.folder_settings_sheet.clone();
-        window.open_sheet(cx, move |sh, _, _| {
-            sh.size(px(FOLDER_SETTINGS_SHEET_WIDTH))
-                .title(div().child(tr!("folder_settings.title")))
-                .child(sheet.clone())
-        });
-        cx.notify();
+        self.show_tool_drawer(ToolSection::FolderSettings, window, cx);
     }
 
     /// 把抽屉里解析好的草稿开成一个新 Tab。
@@ -3624,48 +3547,65 @@ impl Render for Workspace {
                     .min_h_0()
                     .w_full()
                     .items_stretch()
-                    // 图标栏固定在最左、从不移动；功能面板是可拖宽的分栏面板，
-                    // 收起时 visible(false) 整块让出（宽度照旧记在 sidebar_width）。
-                    .child(self.render_sidebar_rail(cx))
+                    // 右侧图标栏左侧的整块区域包成 `.relative().overflow_hidden()`：
+                    // 工具抽屉贴着这块区域的右边界（也就是 `#tool-rail` 的左侧边）滑出，
+                    // `#tool-rail` 本身始终裸露在外、可见且可点击切换。
                     .child(
-                        div().flex_1().min_w_0().h_full().child(
-                            card_gap_resizable("workspace", Axis::Horizontal)
-                                .with_state(&self.sidebar_state)
-                                .on_resize(cx.listener(
-                                    |this, state: &Entity<ResizableState>, _, cx| {
-                                        this.on_sidebar_resized(state, cx)
-                                    },
-                                ))
-                                .child(
-                                    resizable_panel()
-                                        .size(sidebar_width)
-                                        // spec §4.3：拖拽范围随两栏分类列改宽（老 workspace.json 里
-                                        // < 280 的 sidebar_width 由 panel 的 min_w 自然夹住，不迁移）。
-                                        .size_range(px(SIDEBAR_MIN_WIDTH)..px(SIDEBAR_MAX_WIDTH))
-                                        // 上游 `ResizablePanel` 内部无条件 `flex_grow_1`，且只在
-                                        // panel size 为 None 时自带 `flex_none`。首次展开的那一帧
-                                        // prepaint 会把占位的 `PANEL_MIN_SIZE` 覆写成 Some(实测宽)，
-                                        // 此后若不由调用方钉死 flex，侧栏就带着默认 flex_shrink:1
-                                        // 参与布局，下一次 render 被主区（basis=容器全宽）压掉约
-                                        // 60 px——即「展开几秒后自己变窄」。上游文档点名要求有尺寸
-                                        // 偏好的 panel 自行 `.flex_none()`；flex_basis 仍由内部的
-                                        // 尺寸管理驱动，拖拽不受影响。
-                                        .flex_none()
-                                        .visible(!self.sidebar_collapsed)
-                                        .child(self.render_sidebar(window, cx)),
-                                )
-                                .child(
-                                    resizable_panel().child(
-                                        v_flex()
-                                            .size_full()
-                                            .min_w_0()
-                                            .gap_3()
-                                            .child(self.render_tab_strip(cx))
-                                            .child(title_row)
-                                            .child(div().flex_1().min_h_0().child(active)),
-                                    ),
+                        h_flex()
+                            .flex_1()
+                            .min_w_0()
+                            .h_full()
+                            .relative()
+                            .overflow_hidden()
+                            .items_stretch()
+                            // 图标栏固定在最左、从不移动；功能面板是可拖宽的分栏面板，
+                            // 收起时 visible(false) 整块让出（宽度照旧记在 sidebar_width）。
+                            .child(self.render_sidebar_rail(cx))
+                            .child(
+                                div().flex_1().min_w_0().h_full().child(
+                                    card_gap_resizable("workspace", Axis::Horizontal)
+                                        .with_state(&self.sidebar_state)
+                                        .on_resize(cx.listener(
+                                            |this, state: &Entity<ResizableState>, _, cx| {
+                                                this.on_sidebar_resized(state, cx)
+                                            },
+                                        ))
+                                        .child(
+                                            resizable_panel()
+                                                .size(sidebar_width)
+                                                // spec §4.3：拖拽范围随两栏分类列改宽（老 workspace.json 里
+                                                // < 280 的 sidebar_width 由 panel 的 min_w 自然夹住，不迁移）。
+                                                .size_range(
+                                                    px(SIDEBAR_MIN_WIDTH)..px(SIDEBAR_MAX_WIDTH),
+                                                )
+                                                // 上游 `ResizablePanel` 内部无条件 `flex_grow_1`，且只在
+                                                // panel size 为 None 时自带 `flex_none`。首次展开的那一帧
+                                                // prepaint 会把占位的 `PANEL_MIN_SIZE` 覆写成 Some(实测宽)，
+                                                // 此后若不由调用方钉死 flex，侧栏就带着默认 flex_shrink:1
+                                                // 参与布局，下一次 render 被主区（basis=容器全宽）压掉约
+                                                // 60 px——即「展开几秒后自己变窄」。上游文档点名要求有尺寸
+                                                // 偏好的 panel 自行 `.flex_none()`；flex_basis 仍由内部的
+                                                // 尺寸管理驱动，拖拽不受影响。
+                                                .flex_none()
+                                                .visible(!self.sidebar_collapsed)
+                                                .child(self.render_sidebar(window, cx)),
+                                        )
+                                        .child(
+                                            resizable_panel().child(
+                                                v_flex()
+                                                    .size_full()
+                                                    .min_w_0()
+                                                    .gap_3()
+                                                    .child(self.render_tab_strip(cx))
+                                                    .child(title_row)
+                                                    .child(div().flex_1().min_h_0().child(active)),
+                                            ),
+                                        ),
                                 ),
-                        ),
+                            )
+                            .when_some(self.open_tool, |container, section| {
+                                container.child(self.render_tool_drawer(section, cx))
+                            }),
                     )
                     // 与最左的图标栏对称，固定在最右、从不移动
                     .child(self.render_tool_rail(cx)),
