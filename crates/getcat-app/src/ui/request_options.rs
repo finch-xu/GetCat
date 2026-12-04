@@ -1,0 +1,298 @@
+//! URL 栏里的「请求选项」面板：协议、TLS 版本、连接安全检测，以及只针对这一个请求的实验性开关。
+//!
+//! 勾选即生效（改的是 `RequestTab::options`，随请求保存）；面板不设「应用」按钮。
+//! 触发按钮平时显示协议（与旧的版本下拉同位置），有非默认选项时多一个小圆点提醒。
+
+use getcat_core::model::{HttpVersionPref, RequestOptions, TlsVersionPref};
+use gpui_kit::component::{
+    ActiveTheme, Disableable as _, Icon, Sizable as _,
+    button::{Button, ButtonVariants},
+    checkbox::Checkbox,
+    h_flex,
+    popover::Popover,
+    switch::Switch,
+    tab::{Tab, TabBar},
+    v_flex,
+};
+use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::*;
+
+use crate::i18n::tr;
+use crate::state::request_tab::RequestTab;
+
+/// 收起来显示在按钮上的短标签。协议名照写，只有 `Auto` 需要本地化。
+fn version_label(pref: HttpVersionPref) -> SharedString {
+    match pref {
+        HttpVersionPref::Auto => tr!("url_bar.http_version_auto"),
+        other => other.label().into(),
+    }
+}
+
+fn tls_label(pref: TlsVersionPref) -> SharedString {
+    match pref {
+        TlsVersionPref::Auto => tr!("url_bar.http_version_auto"),
+        other => other.label().into(),
+    }
+}
+
+/// 除协议外有没有改过别的（协议已经写在按钮上了，不再额外提醒）。
+fn has_extra(options: &RequestOptions) -> bool {
+    RequestOptions {
+        http_version: HttpVersionPref::Auto,
+        ..*options
+    } != RequestOptions::default()
+}
+
+fn update(tab: &WeakEntity<RequestTab>, cx: &mut App, f: impl FnOnce(&mut RequestOptions)) {
+    let Some(tab) = tab.upgrade() else {
+        return;
+    };
+    tab.update(cx, |t, cx| {
+        let mut options = t.options;
+        f(&mut options);
+        t.set_options(options, cx);
+    });
+}
+
+fn field_label(text: SharedString, cx: &App) -> Div {
+    div()
+        .text_xs()
+        .font_weight(FontWeight::MEDIUM)
+        .text_color(cx.theme().foreground)
+        .child(text)
+}
+
+fn field_hint(text: SharedString, cx: &App) -> Div {
+    div()
+        .text_xs()
+        .text_color(cx.theme().muted_foreground)
+        .child(text)
+}
+
+/// 面板正文。每次渲染都从 tab 读最新的选项（Popover 的 content 闭包会被反复调用）。
+fn render_content(tab: &WeakEntity<RequestTab>, cx: &App) -> AnyElement {
+    let Some(entity) = tab.upgrade() else {
+        return div().into_any_element();
+    };
+    let options = entity.read(cx).options;
+
+    let protocol = {
+        let tab = tab.clone();
+        div()
+            .id("request-options-protocol")
+            .role(Role::Group)
+            .aria_label(tr!("request_options.protocol"))
+            .child(
+                TabBar::new("request-options-protocol-tabs")
+                    .segmented()
+                    .xsmall()
+                    .selected_index(
+                        HttpVersionPref::ALL
+                            .iter()
+                            .position(|p| *p == options.http_version)
+                            .unwrap_or(0),
+                    )
+                    .on_click(move |ix: &usize, _, cx| {
+                        let Some(pref) = HttpVersionPref::ALL.get(*ix).copied() else {
+                            return;
+                        };
+                        update(&tab, cx, |o| o.http_version = pref);
+                    })
+                    .children(
+                        HttpVersionPref::ALL
+                            .iter()
+                            .map(|p| Tab::new().label(version_label(*p))),
+                    ),
+            )
+    };
+
+    let tls = {
+        let tab = tab.clone();
+        div()
+            .id("request-options-tls")
+            .role(Role::Group)
+            .aria_label(tr!("request_options.tls"))
+            .child(
+                TabBar::new("request-options-tls-tabs")
+                    .segmented()
+                    .xsmall()
+                    .selected_index(
+                        TlsVersionPref::ALL
+                            .iter()
+                            .position(|p| *p == options.tls_version)
+                            .unwrap_or(0),
+                    )
+                    .on_click(move |ix: &usize, _, cx| {
+                        let Some(pref) = TlsVersionPref::ALL.get(*ix).copied() else {
+                            return;
+                        };
+                        update(&tab, cx, |o| o.tls_version = pref);
+                    })
+                    .children(
+                        TlsVersionPref::ALL
+                            .iter()
+                            .map(|p| Tab::new().label(tls_label(*p))),
+                    ),
+            )
+    };
+
+    let probe = {
+        let tab = tab.clone();
+        h_flex()
+            .gap_3()
+            .items_start()
+            .justify_between()
+            .child(
+                v_flex()
+                    .flex_1()
+                    .min_w_0()
+                    .gap_0p5()
+                    .child(field_label(tr!("request_options.security_probe"), cx))
+                    .child(field_hint(tr!("request_options.security_probe_desc"), cx)),
+            )
+            .child(
+                Switch::new("request-options-probe")
+                    .small()
+                    .checked(options.security_probe)
+                    .accessibility_label(tr!("request_options.security_probe"))
+                    .on_click(move |checked: &bool, _, cx| {
+                        let checked = *checked;
+                        update(&tab, cx, |o| o.security_probe = checked);
+                    }),
+            )
+    };
+
+    let fresh = {
+        let tab = tab.clone();
+        v_flex()
+            .gap_0p5()
+            .child(
+                Checkbox::new("request-options-fresh")
+                    .small()
+                    .checked(options.fresh_connection)
+                    .label(tr!("request_options.fresh_connection"))
+                    .accessibility_label(tr!("request_options.fresh_connection"))
+                    .on_click(move |checked: &bool, _, cx| {
+                        let checked = *checked;
+                        update(&tab, cx, |o| o.fresh_connection = checked);
+                    }),
+            )
+            .child(field_hint(tr!("request_options.fresh_connection_desc"), cx).pl_6())
+    };
+
+    let no_pq = {
+        let tab = tab.clone();
+        v_flex()
+            .gap_0p5()
+            .child(
+                Checkbox::new("request-options-no-pq")
+                    .small()
+                    .checked(options.disable_post_quantum)
+                    .label(tr!("request_options.disable_pq"))
+                    .accessibility_label(tr!("request_options.disable_pq"))
+                    .on_click(move |checked: &bool, _, cx| {
+                        let checked = *checked;
+                        update(&tab, cx, |o| o.disable_post_quantum = checked);
+                    }),
+            )
+            .child(field_hint(tr!("request_options.disable_pq_desc"), cx).pl_6())
+    };
+
+    let reset = {
+        let tab = tab.clone();
+        Button::new("request-options-reset")
+            .ghost()
+            .xsmall()
+            .label(tr!("request_options.reset"))
+            .disabled(options.is_default())
+            .on_click(move |_, _, cx| update(&tab, cx, |o| *o = RequestOptions::default()))
+    };
+
+    v_flex()
+        .w(rems(20.))
+        .gap_3()
+        .child(
+            v_flex()
+                .gap_0p5()
+                .child(
+                    div()
+                        .text_sm()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child(tr!("request_options.title")),
+                )
+                .child(field_hint(tr!("request_options.subtitle"), cx)),
+        )
+        .child(
+            v_flex()
+                .gap_1()
+                .child(field_label(tr!("request_options.protocol"), cx))
+                .child(protocol)
+                .when(options.http_version == HttpVersionPref::Auto, |v| {
+                    v.child(field_hint(tr!("url_bar.http_version_auto_hint"), cx))
+                }),
+        )
+        .child(
+            v_flex()
+                .gap_1()
+                .child(field_label(tr!("request_options.tls"), cx))
+                .child(tls)
+                .child(field_hint(tr!("request_options.tls_desc"), cx)),
+        )
+        .child(div().h(px(1.)).bg(cx.theme().border))
+        .child(probe)
+        .child(div().h(px(1.)).bg(cx.theme().border))
+        .child(
+            v_flex()
+                .gap_2()
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(cx.theme().muted_foreground)
+                        .child(tr!("request_options.experimental")),
+                )
+                .child(fresh)
+                .child(no_pq),
+        )
+        .child(h_flex().justify_end().child(reset))
+        .into_any_element()
+}
+
+/// URL 输入框右侧的触发按钮 + 面板。
+pub fn render_request_options(
+    tab: WeakEntity<RequestTab>,
+    options: RequestOptions,
+    cx: &App,
+) -> impl IntoElement {
+    let dot = has_extra(&options);
+    let primary = cx.theme().primary;
+    Popover::new("request-options")
+        .anchor(Anchor::TopRight)
+        .trigger(
+            Button::new("request-options-trigger")
+                .ghost()
+                .xsmall()
+                .icon(Icon::new(gpui_kit::assets::IconName::SlidersHorizontal))
+                .label(version_label(options.http_version))
+                .dropdown_caret(true)
+                .tooltip(tr!("request_options.tooltip"))
+                .when(dot, |b| {
+                    b.child(div().size(px(6.)).rounded_full().bg(primary))
+                }),
+        )
+        .content(move |_, _, cx| render_content(&tab, cx))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{HttpVersionPref, RequestOptions, has_extra};
+
+    #[test]
+    fn dot_ignores_protocol_only_changes() {
+        let mut o = RequestOptions::default();
+        assert!(!has_extra(&o));
+        o.http_version = HttpVersionPref::Http2;
+        assert!(!has_extra(&o), "协议已写在按钮上");
+        o.fresh_connection = true;
+        assert!(has_extra(&o));
+    }
+}

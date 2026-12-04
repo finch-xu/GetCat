@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use getcat_core::cookies::{self as core_cookies, CookieRecord, GLOBAL_SCOPE, SharedJar};
-use getcat_core::model::{HttpVersionPref, SavedRequest, Ulid, Variable, VariableSets};
+use getcat_core::model::{SavedRequest, Ulid, Variable, VariableSets};
 use getcat_core::runner::{
     self, RequestResult, RunEnv, RunEvent, RunItem, RunOptions, RunSummary, merge_variable_changes,
 };
@@ -239,7 +239,6 @@ impl RunnerState {
                 .as_ref()
                 .map(|d| d.rows.clone())
                 .unwrap_or_default(),
-            http_version: HttpVersionPref::Auto,
         }
     }
 

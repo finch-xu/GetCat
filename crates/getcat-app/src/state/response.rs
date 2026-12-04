@@ -15,7 +15,7 @@ use getcat_core::body::spill::HEAD_BYTES;
 use getcat_core::body::text::{TextDoc, trim_partial_utf8};
 use getcat_core::body::tier::{ViewTier, select_tier};
 use getcat_core::detect::{ContentKind, SNIFF_LEN, detect};
-use getcat_core::http::{BodyStore, RequestError};
+use getcat_core::http::{BodyStore, RequestError, Timeline};
 use getcat_core::model::{PostOp, PreOp, ResponseMeta};
 use getcat_core::ops::{self, OpOutcome, PostReport};
 use getcat_core::sse::{self, LlmStream, SseParser, Usage};
@@ -397,6 +397,8 @@ pub enum ResponseState {
         total: Option<u64>,
         /// SSE 响应的实时解析状态；`Head` 事件确认是 SSE 后建立。
         live: Option<SseLive>,
+        /// 实时时间轴（每完成一个阶段更新一次）。
+        timeline: Option<Box<Timeline>>,
         /// 持有进度任务、计时任务与完成任务；状态被替换即 drop → 底层 tokio 任务 abort。
         _tasks: Vec<Task<()>>,
         /// 随状态一起 drop → 后台准备阶段在下一个检查点退出。
@@ -412,6 +414,8 @@ pub enum ResponseState {
     },
     Failed {
         error: RequestError,
+        /// 失败前最后一份时间轴：标出停在哪个阶段。取消时为 None。
+        timeline: Option<Box<Timeline>>,
         /// 请求失败（网络错误、后台处理异常）时仍保留的前置结果，后置操作逐条记为
         /// `Skipped(RequestFailed)`；两边都没有启用的操作、或是用户取消时为 None。
         ops: Option<OpsReport>,
@@ -421,6 +425,17 @@ pub enum ResponseState {
 impl ResponseState {
     pub fn is_in_flight(&self) -> bool {
         matches!(self, ResponseState::InFlight { .. })
+    }
+
+    /// 当前可展示的时间轴：进行中是实时快照，完成后在响应上，失败时是最后一份。
+    pub fn timeline(&self) -> Option<&Timeline> {
+        match self {
+            ResponseState::Idle => None,
+            ResponseState::InFlight { timeline, .. } | ResponseState::Failed { timeline, .. } => {
+                timeline.as_deref()
+            }
+            ResponseState::Done { view, .. } => view.meta.timeline.as_deref(),
+        }
     }
 
     #[cfg(test)]
@@ -456,6 +471,7 @@ mod tests {
             content_type: ct.map(str::to_string),
             http_version: None,
             certificate: None,
+            ..Default::default()
         }
     }
 

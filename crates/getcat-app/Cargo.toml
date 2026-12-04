@@ -17,6 +17,8 @@ inspector = ["gpui-kit/inspector"]
 
 [dependencies]
 getcat-core.workspace = true
+# 连接安全检测：把最终 URL 解析成探测目标
+url.workspace = true
 gpui-kit.workspace = true
 gpui-tokio.workspace = true
 gpui-updater-core.workspace = true
@@ -35,8 +37,6 @@ gpui-kit = { workspace = true, features = ["test-support"] }
 tempfile.workspace = true
 # 校验内置模板的请求体确实是合法 JSON
 serde_json.workspace = true
-# OAuth 回调测试里解析授权 URL
-url.workspace = true
 # 客户端证书设置的测试：生成一张能被 rustls 读的 PEM 证书
 rcgen.workspace = true
 # WebSocket 测试：同步回显服务器

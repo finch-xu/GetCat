@@ -65,7 +65,13 @@ rcgen = { version = "0.14.10", default-features = false, features = ["aws_lc_rs"
 # WebSocket：与 reqwest 同一套 rustls（aws-lc-rs），根证书用平台校验器（与 reqwest 一致）
 tokio-tungstenite = { version = "0.30.0", default-features = false, features = ["connect", "__rustls-tls"] }
 rustls-platform-verifier = "0.7.1"
-rustls = { version = "0.23.46", default-features = false, features = ["aws_lc_rs", "std"] }
+rustls = { version = "0.23.46", default-features = false, features = ["aws_lc_rs", "std", "tls12"] }
+# reqwest 连接器层（connector_layer）的 trait；与 reqwest 依赖的版本一致
+tower-layer = "0.3.3"
+# 连接安全检测：与 reqwest 同源的代理匹配（判断请求是否直连），及 http::Uri
+hyper-util = { version = "0.1.21", default-features = false, features = ["client-proxy", "client-proxy-system"] }
+http = "1.5.0"
+tower-service = "0.3.3"
 tokio-rustls = { version = "0.26.6", default-features = false }
 
 # dev

@@ -165,7 +165,8 @@ impl McpClient {
         let clients = set
             .select(&url)
             .map_err(|e| McpError::Transport(e.to_string()))?;
-        let http = clients.get(crate::model::HttpVersionPref::Auto).clone();
+        // MCP 是辅助请求，不需要追踪包装之外的东西：直接用里面的 reqwest client
+        let http = reqwest::Client::clone(&clients.get(crate::model::HttpVersionPref::Auto));
         Ok(Self::new(http, url.to_string(), headers, version))
     }
 

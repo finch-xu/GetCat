@@ -10,7 +10,7 @@ use std::time::Instant;
 
 use getcat_core::http::{self, HttpRequest, HttpResponse, RequestError, StreamEvent};
 use getcat_core::llm::{self, Metrics, MetricsBuilder};
-use getcat_core::model::{HttpVersionPref, SavedRequest, Ulid};
+use getcat_core::model::{RequestOptions, SavedRequest, Ulid};
 use gpui_kit::component::{
     ActiveTheme, Disableable, Sizable,
     button::{Button, ButtonVariants},
@@ -259,7 +259,7 @@ impl ModelCompareSheet {
                 }
             };
             let (tx, mut rx) = mpsc::channel::<StreamEvent>(64);
-            let request = bridge::send(cx, req, HttpVersionPref::Auto, tx);
+            let request = bridge::send(cx, req, RequestOptions::default(), tx);
             let progress = cx.spawn(async move |this, cx| {
                 while let Some(ev) = rx.recv().await {
                     if let StreamEvent::Chunk(chunk) = ev {

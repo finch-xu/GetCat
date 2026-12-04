@@ -19,7 +19,10 @@ use std::path::PathBuf;
 
 use percent_encoding::{NON_ALPHANUMERIC, utf8_percent_encode};
 
-use crate::model::{BodyKind, FormField, FormValue, KeyValue, Method, RawFormat, RequestDraft};
+use crate::model::{
+    BodyKind, FormField, FormValue, HttpVersionPref, KeyValue, Method, RawFormat, RequestDraft,
+    RequestOptions, TlsVersionPref,
+};
 use crate::url::extract_path_params;
 
 /// 解析结果：一份草稿，外加解析过程中没能原样搬过来的东西。
@@ -91,6 +94,8 @@ struct Collected {
     get_style: bool,
     /// `-I`：只要响应头。
     head_only: bool,
+    /// 协议 / TLS 版本：GetCat 有对应的请求级选项，直接搬进来
+    options: RequestOptions,
     warnings: Vec<CurlWarning>,
 }
 
@@ -183,6 +188,24 @@ fn from_argv(argv: Vec<String>) -> Result<CurlImport, CurlParseError> {
             }
             "-G" | "--get" => c.get_style = true,
             "-I" | "--head" => c.head_only = true,
+            "--http1.1" => c.options.http_version = HttpVersionPref::Http1,
+            "--http2" | "--http2-prior-knowledge" => {
+                c.options.http_version = HttpVersionPref::Http2
+            }
+            // curl 的 --tlsv1.x 是「最低版本」：1.2 起步与自动模式一致，1.3 起步就是只用 1.3
+            "--tlsv1.2" => {}
+            "--tlsv1.3" => c.options.tls_version = TlsVersionPref::Tls13,
+            "--tls-max" => {
+                let raw = take(&flag)?;
+                match raw.as_str() {
+                    "1.2" => c.options.tls_version = TlsVersionPref::Tls12,
+                    // 上限 1.3 等于不设上限
+                    "1.3" | "default" => {}
+                    _ => c
+                        .warnings
+                        .push(CurlWarning::Unsupported(format!("--tls-max {raw}"))),
+                }
+            }
             // 认识，但描述的是「怎么发」——归 GetCat 的全局设置管，不进草稿
             _ if is_runtime_flag(&flag) => {
                 if takes_value(&flag) && inline.is_none() {
@@ -254,6 +277,7 @@ impl Collected {
                 pre_ops: Vec::new(),
                 post_ops: Vec::new(),
                 ws_messages: Vec::new(),
+                options: self.options,
             },
             warnings: self.warnings,
         })
@@ -461,8 +485,6 @@ fn is_runtime_flag(flag: &str) -> bool {
         "--max-time",
         "--retry",
         "--max-redirs",
-        "--http1.1",
-        "--http2",
         "--http3",
         "--cacert",
         "--cert",
@@ -476,8 +498,6 @@ fn is_runtime_flag(flag: &str) -> bool {
         "--no-buffer",
         "--globoff",
         "-g",
-        "--tlsv1.2",
-        "--tlsv1.3",
         "--path-as-is",
     ];
     FLAGS.contains(&flag)
@@ -1101,6 +1121,33 @@ mod tests {
         // `{{var}}` 占位不编码，否则发送时认不出来
         let d = draft_of(r#"curl -G https://x.com --data-urlencode "q=a b $Q!""#);
         assert_eq!(d.params, vec![KeyValue::new("q", "a%20b%20{{Q}}%21")]);
+    }
+
+    #[test]
+    fn protocol_and_tls_flags_become_request_options() {
+        use crate::model::{HttpVersionPref, TlsVersionPref};
+        let r = parse("curl --http2 --tlsv1.3 https://x.com").unwrap();
+        assert_eq!(r.draft.options.http_version, HttpVersionPref::Http2);
+        assert_eq!(r.draft.options.tls_version, TlsVersionPref::Tls13);
+        assert!(r.warnings.is_empty(), "{:?}", r.warnings);
+
+        let r = parse("curl --http1.1 --tls-max 1.2 https://x.com").unwrap();
+        assert_eq!(r.draft.options.http_version, HttpVersionPref::Http1);
+        assert_eq!(r.draft.options.tls_version, TlsVersionPref::Tls12);
+        assert_eq!(r.draft.url, "https://x.com", "--tls-max 的值不能被当成 URL");
+
+        // --tlsv1.2 是「最低 1.2」，与自动模式一致；--http2-prior-knowledge 也是 h2
+        let r = parse("curl --tlsv1.2 --http2-prior-knowledge https://x.com").unwrap();
+        assert_eq!(r.draft.options.tls_version, TlsVersionPref::Auto);
+        assert_eq!(r.draft.options.http_version, HttpVersionPref::Http2);
+
+        // 1.2 以下没法满足：如实提醒，选项保持自动
+        let r = parse("curl --tls-max 1.1 https://x.com").unwrap();
+        assert_eq!(r.draft.options.tls_version, TlsVersionPref::Auto);
+        assert_eq!(
+            r.warnings,
+            vec![CurlWarning::Unsupported("--tls-max 1.1".into())]
+        );
     }
 
     #[test]

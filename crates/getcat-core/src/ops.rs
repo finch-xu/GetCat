@@ -387,6 +387,7 @@ mod tests {
             content_type: None,
             http_version: None,
             certificate: None,
+            ..Default::default()
         }
     }
 
