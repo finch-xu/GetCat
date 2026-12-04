@@ -9,7 +9,7 @@ use std::sync::Arc;
 use getcat_core::body::pretty::pretty_json;
 use getcat_core::mcp::schema::{self, FieldKind, FormFieldSpec};
 use getcat_core::mcp::{
-    McpClient, McpError, McpOutcome, McpPrompt, McpResource, McpTarget, McpTool,
+    self, McpClient, McpError, McpOutcome, McpPrompt, McpResource, McpTarget, McpTool, McpVersion,
 };
 use gpui_kit::component::input::InputState;
 use gpui_kit::{App, AppContext, Context, Entity, EventEmitter, SharedString, Task, Window};
@@ -18,6 +18,8 @@ use tokio::sync::Mutex;
 
 use crate::bridge::HttpClient;
 use crate::i18n::tr;
+use crate::state::request_tab::RequestTab;
+use crate::state::{collections, variables};
 
 /// 结果 JSON 展示的字节上限（更大的截断）
 pub(crate) const RESULT_JSON_LIMIT: usize = 64 * 1024;
@@ -69,6 +71,23 @@ pub enum CallState {
     Failed(SharedString),
 }
 
+/// Which view of the last call result the console shows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum McpResultView {
+    #[default]
+    Result,
+    Raw,
+    Notifications,
+}
+
+impl McpResultView {
+    pub const ALL: [McpResultView; 3] = [
+        McpResultView::Result,
+        McpResultView::Raw,
+        McpResultView::Notifications,
+    ];
+}
+
 pub struct FormRow {
     pub spec: FormFieldSpec,
     pub input: Entity<InputState>,
@@ -86,6 +105,7 @@ pub struct McpSession {
     pub form: Vec<FormRow>,
     pub form_error: Option<SharedString>,
     pub call: CallState,
+    pub result_view: McpResultView,
     /// Search box over the capability list.
     pub list_filter: Entity<InputState>,
     client: Option<Arc<Mutex<McpClient>>>,
@@ -137,6 +157,7 @@ impl McpSession {
             form: Vec::new(),
             form_error: None,
             call: CallState::Idle,
+            result_view: McpResultView::Result,
             list_filter,
             client: None,
             generation: 0,
@@ -145,17 +166,20 @@ impl McpSession {
         }
     }
 
+    pub fn set_result_view(&mut self, view: McpResultView, cx: &mut Context<Self>) {
+        self.result_view = view;
+        cx.notify();
+    }
+
     pub fn has_client(&self) -> bool {
         self.client.is_some()
     }
 
-    #[allow(dead_code)] // Used by MCP request tabs (next change).
     pub fn is_connected(&self) -> bool {
         matches!(self.phase, McpPhase::Connected { .. })
     }
 
     /// Drops the client and any in-flight work; late results are ignored via `generation`.
-    #[allow(dead_code)] // Used by MCP request tabs (next change).
     pub fn reset(&mut self, cx: &mut Context<Self>) {
         self.generation += 1;
         self.client = None;
@@ -446,6 +470,66 @@ fn result_text(result: &getcat_core::mcp::JsonValue) -> SharedString {
         json.push_str("\n…");
     }
     json.into()
+}
+
+impl RequestTab {
+    /// Connects with the merged request (folder inheritance, variables, auth). Pre/post ops do
+    /// not run, and nothing goes to history.
+    pub fn mcp_connect(&mut self, cx: &mut Context<Self>) {
+        let raw = self.draft(cx);
+        let chain = collections::chain(cx, self.saved_folder);
+        let (mut effective, _) = collections::effective_draft(cx, self.saved_folder, raw);
+        effective.pre_ops.clear();
+        effective.post_ops.clear();
+        let prepared = variables::prepare_send(cx, &chain, effective);
+        self.unresolved_vars = prepared.resolved.unresolved;
+        match mcp::target_from_draft(&prepared.resolved.draft) {
+            Ok(target) => {
+                self.prepare_error = None;
+                self.mcp.update(cx, |s, cx| s.connect(target, cx));
+            }
+            Err(e) => {
+                self.mcp.update(cx, |s, cx| s.reset(cx));
+                self.prepare_error = Some(e);
+            }
+        }
+        cx.notify();
+    }
+
+    /// ⌘⏎ / Enter / the URL bar button: connect when not connected, otherwise call the
+    /// selected tool / resource / prompt.
+    pub(crate) fn mcp_primary(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
+        let (connected, connecting, selected) = {
+            let s = self.mcp.read(cx);
+            (
+                s.is_connected(),
+                matches!(s.phase, McpPhase::Connecting),
+                s.selected.is_some(),
+            )
+        };
+        if connecting {
+            return;
+        }
+        if !connected {
+            self.mcp_connect(cx);
+        } else if selected {
+            self.mcp.update(cx, |s, cx| s.invoke(cx));
+        }
+    }
+
+    /// Ends the MCP session (URL, version or kind changed).
+    pub(crate) fn mcp_reset(&mut self, cx: &mut Context<Self>) {
+        self.mcp.update(cx, |s, cx| s.reset(cx));
+    }
+
+    pub fn set_mcp_version(&mut self, version: McpVersion, cx: &mut Context<Self>) {
+        if self.mcp_settings.version == version {
+            return;
+        }
+        self.mcp_settings.version = version;
+        self.mcp_reset(cx);
+        self.mark_dirty(cx);
+    }
 }
 
 #[cfg(test)]

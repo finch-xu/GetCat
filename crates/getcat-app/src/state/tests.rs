@@ -10037,6 +10037,11 @@ fn ws_session_layout_draws_idle_and_filtered(cx: &mut TestAppContext) {
 /// 极简 MCP 服务器（无状态版）：按 JSON-RPC method 应答，支持 keep-alive 的多次请求。
 /// `tools/call` 回显 `arguments` 的 JSON 文本；`fail` 工具回 JSON-RPC 错误。
 fn mcp_fake_server() -> String {
+    mcp_fake_server_logged().0
+}
+
+/// Same server; also records each request's lower-cased head (request line + headers).
+fn mcp_fake_server_logged() -> (String, std::sync::Arc<std::sync::Mutex<Vec<String>>>) {
     fn handle(body: &serde_json::Value) -> (u16, serde_json::Value) {
         let id = body["id"].clone();
         let ok = |result: serde_json::Value| {
@@ -10073,10 +10078,13 @@ fn mcp_fake_server() -> String {
             ),
         }
     }
+    let log = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let server_log = log.clone();
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let addr = listener.local_addr().unwrap();
     std::thread::spawn(move || {
         while let Ok((mut stream, _)) = listener.accept() {
+            let log = server_log.clone();
             std::thread::spawn(move || {
                 let mut buf = Vec::new();
                 let mut chunk = [0u8; 4096];
@@ -10090,6 +10098,7 @@ fn mcp_fake_server() -> String {
                         continue;
                     };
                     let head = String::from_utf8_lossy(&buf[..head_end]).to_lowercase();
+                    log.lock().unwrap().push(head.clone());
                     let len: usize = head
                         .lines()
                         .find_map(|l| l.strip_prefix("content-length:"))
@@ -10118,7 +10127,7 @@ fn mcp_fake_server() -> String {
             });
         }
     });
-    format!("http://{addr}/mcp")
+    (format!("http://{addr}/mcp"), log)
 }
 
 fn mcp_target(url: &str) -> getcat_core::mcp::McpTarget {
@@ -10323,6 +10332,170 @@ fn mcp_visible_items_filters_by_name_and_description(cx: &mut TestAppContext) {
         })
     });
     cx.read(|app| assert!(session.read(app).visible_items(app).is_empty()));
+}
+
+fn wait_mcp_settled(tab: &Entity<RequestTab>, cx: &mut VisualTestContext) {
+    use crate::state::mcp::McpPhase;
+    wait_until(cx, |cx| {
+        cx.read(|app| {
+            !matches!(
+                tab.read(app).mcp.read(app).phase,
+                McpPhase::Connecting | McpPhase::Idle
+            )
+        })
+    });
+}
+
+#[gpui_kit::test]
+fn mcp_tab_connects_with_folder_auth_and_vars(cx: &mut TestAppContext) {
+    use crate::state::mcp::McpPhase;
+    let (cx, _store, _dir) = init_with_store(cx);
+    let (url, log) = mcp_fake_server_logged();
+    cx.update(|_, app| {
+        variables::update(app, |s| {
+            let mut env = Environment::new("dev");
+            env.variables.push(Variable::new("tok", "abc"));
+            s.active_environment = Some(env.id);
+            s.environments.push(env);
+        });
+    });
+    let ws = cx.update(|window, cx| cx.new(|cx| Workspace::new(window, cx)));
+    let folder = cx
+        .update(|_, cx| ws.update(cx, |ws, cx| ws.create_folder(None, "mcp", cx)))
+        .unwrap();
+    cx.update(|_, cx| {
+        ws.update(cx, |ws, cx| {
+            ws.set_folder_config(
+                folder,
+                FolderConfig {
+                    auth: AuthConfig::Bearer {
+                        token: "{{tok}}".into(),
+                    },
+                    ..FolderConfig::default()
+                },
+                cx,
+            )
+        })
+    });
+    let tab = cx.read(|app| ws.read(app).active_tab());
+    set_kind(&tab, RequestKind::Mcp, cx);
+    change_url(&tab, &url, cx);
+    cx.update(|_, cx| {
+        ws.update(cx, |ws, cx| {
+            ws.finish_save(tab.clone(), "fs".into(), Some(folder), cx)
+        })
+    })
+    .unwrap();
+    cx.update(|window, cx| tab.update(cx, |t, cx| t.send(window, cx)));
+    wait_mcp_settled(&tab, cx);
+    cx.read(|app| {
+        let phase = tab.read(app).mcp.read(app).phase.clone();
+        assert!(matches!(phase, McpPhase::Connected { .. }), "{phase:?}");
+    });
+    let heads = log.lock().unwrap().clone();
+    assert!(!heads.is_empty());
+    assert!(
+        heads
+            .iter()
+            .all(|h| h.contains("authorization: bearer abc")),
+        "{heads:?}"
+    );
+}
+
+#[gpui_kit::test]
+fn mcp_primary_connects_then_invokes(cx: &mut TestAppContext) {
+    use crate::state::mcp::CallState;
+    cx.executor().allow_parking();
+    let cx = init(cx);
+    let url = mcp_fake_server();
+    let tab = new_tab(cx);
+    set_kind(&tab, RequestKind::Mcp, cx);
+    change_url(&tab, &url, cx);
+    cx.update(|window, cx| tab.update(cx, |t, cx| t.send(window, cx)));
+    wait_mcp_settled(&tab, cx);
+    // Select "add" and fill the required fields, then ⌘⏎ calls it.
+    cx.update(|window, cx| {
+        tab.update(cx, |t, cx| {
+            t.mcp.update(cx, |s, cx| {
+                s.select(0, window, cx);
+                s.form[0]
+                    .input
+                    .update(cx, |i, cx| i.set_value("1", window, cx));
+                s.form[1]
+                    .input
+                    .update(cx, |i, cx| i.set_value("2", window, cx));
+            })
+        })
+    });
+    cx.update(|window, cx| tab.update(cx, |t, cx| t.send(window, cx)));
+    cx.read(|app| {
+        assert!(matches!(
+            tab.read(app).mcp.read(app).call,
+            CallState::Running
+        ))
+    });
+    wait_until(cx, |cx| {
+        cx.read(|app| matches!(tab.read(app).mcp.read(app).call, CallState::Done { .. }))
+    });
+    // The console draws in every state: each result view, and with the settings band open.
+    draw_tab(&tab, cx);
+    for view in crate::state::mcp::McpResultView::ALL {
+        cx.update(|_, cx| {
+            tab.update(cx, |t, cx| {
+                t.mcp_settings_open = true;
+                t.mcp.update(cx, |s, cx| s.set_result_view(view, cx));
+            })
+        });
+        draw_tab(&tab, cx);
+    }
+}
+
+#[gpui_kit::test]
+fn mcp_url_or_version_change_resets_session(cx: &mut TestAppContext) {
+    use crate::state::mcp::McpPhase;
+    cx.executor().allow_parking();
+    let cx = init(cx);
+    let url = mcp_fake_server();
+    let tab = new_tab(cx);
+    set_kind(&tab, RequestKind::Mcp, cx);
+    draw_tab(&tab, cx);
+    change_url(&tab, &url, cx);
+    cx.update(|window, cx| tab.update(cx, |t, cx| t.send(window, cx)));
+    wait_mcp_settled(&tab, cx);
+    change_url(&tab, &format!("{url}/"), cx);
+    cx.read(|app| assert_eq!(tab.read(app).mcp.read(app).phase, McpPhase::Idle));
+    change_url(&tab, &url, cx);
+    cx.update(|window, cx| tab.update(cx, |t, cx| t.send(window, cx)));
+    wait_mcp_settled(&tab, cx);
+    cx.update(|_, cx| {
+        tab.update(cx, |t, cx| {
+            t.set_mcp_version(getcat_core::mcp::McpVersion::Session2025, cx)
+        })
+    });
+    cx.read(|app| assert_eq!(tab.read(app).mcp.read(app).phase, McpPhase::Idle));
+    // Leaving the MCP kind ends the session too.
+    cx.update(|window, cx| tab.update(cx, |t, cx| t.send(window, cx)));
+    set_kind(&tab, RequestKind::Http, cx);
+    cx.read(|app| assert_eq!(tab.read(app).mcp.read(app).phase, McpPhase::Idle));
+}
+
+#[gpui_kit::test]
+fn mcp_kind_round_trips_version_in_draft(cx: &mut TestAppContext) {
+    use getcat_core::mcp::McpVersion;
+    let cx = init(cx);
+    let tab = new_tab(cx);
+    set_kind(&tab, RequestKind::Mcp, cx);
+    cx.update(|_, cx| tab.update(cx, |t, cx| t.set_mcp_version(McpVersion::Session2025, cx)));
+    let draft = cx.read(|app| tab.read(app).draft(app));
+    assert_eq!(draft.kind, RequestKind::Mcp);
+    assert_eq!(draft.mcp.version, McpVersion::Session2025);
+    let other = new_tab(cx);
+    cx.update(|window, cx| other.update(cx, |t, cx| t.load_draft(&draft, window, cx)));
+    cx.read(|app| {
+        let t = other.read(app);
+        assert!(t.is_mcp());
+        assert_eq!(t.mcp_settings.version, McpVersion::Session2025);
+    });
 }
 
 #[gpui_kit::test]
