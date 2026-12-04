@@ -29,9 +29,7 @@ use gpui_kit::*;
 
 use getcat_core::model::SplitDirection;
 
-use crate::assets::{
-    ICON_BRACES, ICON_COLUMNS, ICON_COOKIE, ICON_FILE_INPUT, ICON_FOLDER_INPUT, ICON_PLUG,
-};
+use crate::assets::{ICON_BRACES, ICON_COLUMNS, ICON_COOKIE, ICON_FILE_INPUT, ICON_FOLDER_INPUT};
 use crate::i18n::tr;
 use crate::state::update;
 use crate::state::workspace::{ToolSection, Workspace};
@@ -41,7 +39,6 @@ use crate::ui::cookies_sheet::COOKIES_SHEET_WIDTH;
 use crate::ui::curl_sheet::{CURL_SHEET_WIDTH, import_button};
 use crate::ui::folder_settings_sheet::FOLDER_SETTINGS_SHEET_WIDTH;
 use crate::ui::import_sheet::{IMPORT_SHEET_WIDTH, collection_import_button};
-use crate::ui::mcp_sheet::MCP_SHEET_WIDTH;
 use crate::ui::model_compare_sheet::MODEL_COMPARE_SHEET_WIDTH;
 use crate::ui::runner_sheet::RUNNER_SHEET_WIDTH;
 use crate::ui::settings_dialog::SettingsPage;
@@ -59,7 +56,6 @@ impl ToolSection {
             ToolSection::Variables => tr!("tools.variables.title"),
             ToolSection::Cookies => tr!("cookies.title"),
             ToolSection::Runner => tr!("runner.title"),
-            ToolSection::Mcp => tr!("mcp.title"),
             ToolSection::ModelCompare => tr!("model_compare.title"),
             ToolSection::FolderSettings => tr!("folder_settings.title"),
             ToolSection::Compare => tr!("compare.title"),
@@ -74,7 +70,6 @@ impl ToolSection {
             ToolSection::Variables => VARIABLES_SHEET_WIDTH,
             ToolSection::Cookies => COOKIES_SHEET_WIDTH,
             ToolSection::Runner => RUNNER_SHEET_WIDTH,
-            ToolSection::Mcp => MCP_SHEET_WIDTH,
             ToolSection::ModelCompare => MODEL_COMPARE_SHEET_WIDTH,
             ToolSection::FolderSettings => FOLDER_SETTINGS_SHEET_WIDTH,
             ToolSection::Compare => COMPARE_SHEET_WIDTH,
@@ -90,7 +85,6 @@ impl ToolSection {
             ToolSection::Variables => Icon::empty().path(ICON_BRACES),
             ToolSection::Cookies => Icon::empty().path(ICON_COOKIE),
             ToolSection::Runner => Icon::new(IconName::Play),
-            ToolSection::Mcp => Icon::empty().path(ICON_PLUG),
             ToolSection::ModelCompare => Icon::empty().path(ICON_COLUMNS),
             ToolSection::FolderSettings => Icon::new(IconName::Settings),
             ToolSection::Compare => Icon::new(IconName::Copy),
@@ -159,7 +153,6 @@ impl Workspace {
             ToolSection::Variables => self.variables_sheet.clone().into_any_element(),
             ToolSection::Cookies => self.cookies_sheet.clone().into_any_element(),
             ToolSection::Runner => self.runner_sheet.clone().into_any_element(),
-            ToolSection::Mcp => self.mcp_sheet.clone().into_any_element(),
             ToolSection::ModelCompare => self.model_compare_sheet.clone().into_any_element(),
             ToolSection::FolderSettings => self.folder_settings_sheet.clone().into_any_element(),
             ToolSection::Compare => self.compare_sheet.clone().into_any_element(),
