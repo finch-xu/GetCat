@@ -277,6 +277,8 @@ impl Collected {
                 body,
                 pre_ops: Vec::new(),
                 post_ops: Vec::new(),
+                kind: crate::model::RequestKind::Http,
+                mcp: crate::model::McpSettings::default(),
                 ws_messages: Vec::new(),
                 options: self.options,
             },

@@ -895,6 +895,8 @@ impl RequestTab {
             body,
             pre_ops: self.pre_ops.read(cx).pre_ops(cx),
             post_ops: self.post_ops.read(cx).post_ops(cx),
+            kind: Default::default(),
+            mcp: Default::default(),
             ws_messages: self.ws_templates.clone(),
             options: self.options,
         }

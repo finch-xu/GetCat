@@ -1401,6 +1401,8 @@ fn load_draft_restores_every_body_kind_without_dirtying(cx: &mut TestAppContext)
             },
             pre_ops: Vec::new(),
             post_ops: Vec::new(),
+            kind: Default::default(),
+            mcp: Default::default(),
             ws_messages: vec![getcat_core::model::WsTemplate {
                 name: "hi".into(),
                 text: "hello".into(),
