@@ -105,9 +105,9 @@ fn template_name(text: &str, ix: usize) -> String {
 }
 
 impl RequestTab {
-    /// URL 原文是否 ws:// / wss://（不展开变量）
-    pub fn is_websocket(&self, cx: &App) -> bool {
-        ws::is_websocket_url(&self.url.read(cx).value())
+    /// Whether this tab is a WebSocket request (an explicit kind, not inferred from the URL).
+    pub fn is_websocket(&self, _cx: &App) -> bool {
+        self.kind == getcat_core::model::RequestKind::WebSocket
     }
 
     /// URL 栏按钮：未连接则连接，否则断开

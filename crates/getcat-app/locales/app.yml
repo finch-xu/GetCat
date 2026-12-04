@@ -1023,6 +1023,36 @@ env_switcher:
     fr: Gérer les variables…
 
 url_bar:
+  hint_ws_url:
+    en: "This is a WebSocket URL; a %{method} request can't connect to it."
+    zh-CN: "这是 WebSocket 地址，%{method} 请求无法连接。"
+    zh-TW: "這是 WebSocket 位址，%{method} 請求無法連線。"
+    ja: "これは WebSocket の URL です。%{method} リクエストでは接続できません。"
+    fr: "Ceci est une URL WebSocket ; une requête %{method} ne peut pas s’y connecter."
+  hint_switch_ws:
+    en: "Switch to WebSocket"
+    zh-CN: "切换到 WebSocket"
+    zh-TW: "切換到 WebSocket"
+    ja: "WebSocket に切り替え"
+    fr: "Passer en WebSocket"
+  hint_http_in_ws:
+    en: "WebSocket needs a ws:// or wss:// URL."
+    zh-CN: "WebSocket 需要 ws:// 或 wss:// 地址。"
+    zh-TW: "WebSocket 需要 ws:// 或 wss:// 位址。"
+    ja: "WebSocket には ws:// または wss:// の URL が必要です。"
+    fr: "WebSocket nécessite une URL ws:// ou wss://."
+  hint_fix_scheme:
+    en: "Use ws:// / wss://"
+    zh-CN: "改成 ws:// / wss://"
+    zh-TW: "改成 ws:// / wss://"
+    ja: "ws:// / wss:// に変更"
+    fr: "Utiliser ws:// / wss://"
+  hint_dismiss_aria:
+    en: "Dismiss hint"
+    zh-CN: "关闭提示"
+    zh-TW: "關閉提示"
+    ja: "ヒントを閉じる"
+    fr: "Fermer l’indication"
   base_url_hint:
     en: "Base URL: %{base}"
     zh-CN: "Base URL：%{base}"
