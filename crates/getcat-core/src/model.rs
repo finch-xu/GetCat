@@ -650,12 +650,93 @@ pub struct RequestDraft {
     /// 后置操作（响应完成后执行）。
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub post_ops: Vec<PostOp>,
+    /// Which session UI the request uses; omitted from JSON when it is plain HTTP.
+    #[serde(default, skip_serializing_if = "RequestKind::is_http")]
+    pub kind: RequestKind,
+    /// MCP connection settings (only meaningful when `kind` is `Mcp`).
+    #[serde(default, skip_serializing_if = "McpSettings::is_default")]
+    pub mcp: McpSettings,
     /// WebSocket 消息模板（URL 为 ws:// / wss:// 时使用）；空时不写进 JSON。
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub ws_messages: Vec<WsTemplate>,
     /// 请求选项（协议 / TLS / 连接安全 / 实验性）；全默认时不写进 JSON。
     #[serde(default, skip_serializing_if = "RequestOptions::is_default")]
     pub options: RequestOptions,
+}
+
+/// What kind of session a request opens. HTTP methods live in [`Method`]; WebSocket and MCP
+/// replace the whole request/response area with their own session UI.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RequestKind {
+    #[default]
+    Http,
+    WebSocket,
+    Mcp,
+}
+
+impl RequestKind {
+    pub fn is_http(&self) -> bool {
+        matches!(self, RequestKind::Http)
+    }
+}
+
+/// Per-request MCP settings.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct McpSettings {
+    #[serde(default)]
+    pub version: crate::mcp::McpVersion,
+}
+
+impl McpSettings {
+    pub fn is_default(&self) -> bool {
+        *self == McpSettings::default()
+    }
+}
+
+/// The short label shown for a request in tabs, the sidebar, the palette and the runner.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum RequestBadge {
+    Method(Method),
+    WebSocket,
+    Mcp,
+}
+
+impl RequestBadge {
+    pub fn label(self) -> &'static str {
+        match self {
+            RequestBadge::Method(m) => m.as_str(),
+            RequestBadge::WebSocket => "WS",
+            RequestBadge::Mcp => "MCP",
+        }
+    }
+
+    pub fn short(self) -> &'static str {
+        match self {
+            RequestBadge::Method(m) => m.short(),
+            other => other.label(),
+        }
+    }
+}
+
+impl RequestDraft {
+    /// The kind to open this request as. Files written before `kind` existed marked WebSocket
+    /// requests only by their ws:// / wss:// URL, so an HTTP kind with such a URL reads as
+    /// WebSocket.
+    pub fn resolved_kind(&self) -> RequestKind {
+        match self.kind {
+            RequestKind::Http if crate::ws::is_websocket_url(&self.url) => RequestKind::WebSocket,
+            kind => kind,
+        }
+    }
+
+    pub fn badge(&self) -> RequestBadge {
+        match self.resolved_kind() {
+            RequestKind::Http => RequestBadge::Method(self.method),
+            RequestKind::WebSocket => RequestBadge::WebSocket,
+            RequestKind::Mcp => RequestBadge::Mcp,
+        }
+    }
 }
 
 /// 已保存的 WebSocket 消息模板：名字 + 原文（发送时展开 `{{var}}`）。
@@ -1387,6 +1468,7 @@ pub struct ConnectionInfo {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::mcp::McpVersion;
 
     #[test]
     fn history_settings_default_and_old_files() {
@@ -1491,6 +1573,8 @@ mod tests {
             },
             pre_ops: Vec::new(),
             post_ops: Vec::new(),
+            kind: RequestKind::Http,
+            mcp: McpSettings::default(),
             ws_messages: vec![WsTemplate {
                 name: "ping".into(),
                 text: r#"{"op":"ping"}"#.into(),
@@ -2109,5 +2193,50 @@ mod tests {
         assert_eq!(sets.unique_env_name("dev"), "dev 2");
         sets.environments.push(Environment::new("dev 2"));
         assert_eq!(sets.unique_env_name("dev"), "dev 3");
+    }
+
+    #[test]
+    fn kind_defaults_to_http_and_is_omitted_from_json() {
+        let d = RequestDraft::default();
+        assert_eq!(d.kind, RequestKind::Http);
+        let json = serde_json::to_value(&d).unwrap();
+        assert!(json.get("kind").is_none());
+        assert!(json.get("mcp").is_none());
+    }
+
+    #[test]
+    fn kind_and_mcp_version_round_trip() {
+        let d = RequestDraft {
+            kind: RequestKind::Mcp,
+            mcp: McpSettings {
+                version: McpVersion::Session2025,
+            },
+            ..Default::default()
+        };
+        let json = serde_json::to_value(&d).unwrap();
+        assert_eq!(json["kind"], "mcp");
+        assert_eq!(json["mcp"]["version"], "session2025");
+        assert_eq!(serde_json::from_value::<RequestDraft>(json).unwrap(), d);
+    }
+
+    #[test]
+    fn legacy_ws_url_without_kind_resolves_to_websocket() {
+        let d: RequestDraft =
+            serde_json::from_str(r#"{"method":"GET","url":"wss://x/y"}"#).unwrap();
+        assert_eq!(d.kind, RequestKind::Http);
+        assert_eq!(d.resolved_kind(), RequestKind::WebSocket);
+        assert_eq!(d.badge(), RequestBadge::WebSocket);
+    }
+
+    #[test]
+    fn explicit_mcp_kind_wins_and_badges_label() {
+        let d = RequestDraft {
+            kind: RequestKind::Mcp,
+            url: "https://h/mcp".into(),
+            ..Default::default()
+        };
+        assert_eq!(d.badge().label(), "MCP");
+        assert_eq!(RequestBadge::Method(Method::Delete).short(), "DEL");
+        assert_eq!(RequestBadge::Method(Method::Post).label(), "POST");
     }
 }

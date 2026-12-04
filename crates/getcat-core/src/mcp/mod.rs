@@ -25,7 +25,10 @@ const MAX_PAGES: usize = 50;
 /// 非 JSON 错误响应在报错里保留的字节数
 const ERROR_BODY_LIMIT: usize = 2048;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, Hash, Default, serde::Serialize, serde::Deserialize,
+)]
+#[serde(rename_all = "snake_case")]
 pub enum McpVersion {
     #[default]
     Stateless2026,
