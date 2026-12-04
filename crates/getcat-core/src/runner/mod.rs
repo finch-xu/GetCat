@@ -4,7 +4,7 @@ pub mod data;
 pub mod plan;
 
 pub use data::DataError;
-pub use plan::{RunItem, find_folder_by_path, plan_folder};
+pub use plan::{RunItem, find_folder_by_path, plan_folder, skipped_non_http};
 pub mod merge;
 pub mod report;
 pub mod run;

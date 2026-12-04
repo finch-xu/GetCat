@@ -270,7 +270,16 @@ impl RunnerSheet {
                     ),
             );
         }
-        list
+        let skipped = state.skipped_non_http;
+        list.when(skipped > 0, |l| {
+            l.child(
+                div()
+                    .pt_1()
+                    .text_xs()
+                    .text_color(muted)
+                    .child(tr!("runner.skipped_non_http", count = skipped.to_string())),
+            )
+        })
     }
 
     fn render_options(&self, cx: &mut Context<Self>) -> impl IntoElement {

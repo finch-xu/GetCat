@@ -4300,6 +4300,12 @@ palette:
 
 # 集合运行器抽屉
 runner:
+  skipped_non_http:
+    en: "%{count} WebSocket/MCP request(s) are not run by the collection runner"
+    zh-CN: "有 %{count} 个 WebSocket / MCP 请求不会被运行"
+    zh-TW: "有 %{count} 個 WebSocket / MCP 請求不會被執行"
+    ja: "WebSocket / MCP リクエスト %{count} 件は実行されません"
+    fr: "%{count} requête(s) WebSocket/MCP ne sont pas exécutées par le lanceur"
   title:
     en: "Run Collection"
     zh-CN: "运行集合"

@@ -9122,6 +9122,25 @@ fn runner_runs_folder_and_collects_results(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn runner_lists_only_http_and_counts_skipped(cx: &mut TestAppContext) {
+    let cx = init(cx);
+    let (folder, saved) = runner_fixture(
+        cx,
+        &[
+            ("http", "http://127.0.0.1:1/a".to_string()),
+            ("feed", "wss://127.0.0.1:1/feed".to_string()),
+        ],
+    );
+    let runner = new_runner(cx);
+    cx.update(|_, cx| runner.update(cx, |r, cx| r.select_folder(folder, &saved, cx)));
+    cx.read(|app| {
+        let r = runner.read(app);
+        assert_eq!(r.rows.len(), 1);
+        assert_eq!(r.skipped_non_http, 1);
+    });
+}
+
+#[gpui_kit::test]
 fn runner_reorder_and_skip(cx: &mut TestAppContext) {
     cx.executor().allow_parking();
     let cx = init(cx);

@@ -68,6 +68,8 @@ pub struct RunFinished;
 pub struct RunnerState {
     pub folder: Option<Ulid>,
     pub rows: Vec<RunnerRow>,
+    /// WebSocket / MCP requests in the folder that the runner leaves out.
+    pub skipped_non_http: usize,
     pub iterations: u32,
     pub delay_ms: u64,
     pub stop_on_failure: bool,
@@ -94,6 +96,7 @@ impl Default for RunnerState {
         Self {
             folder: None,
             rows: Vec::new(),
+            skipped_non_http: 0,
             iterations: 1,
             delay_ms: 0,
             stop_on_failure: false,
@@ -146,6 +149,8 @@ impl RunnerState {
             return;
         }
         let mut fresh = runner::plan_folder(collections::collections(cx), saved, folder);
+        self.skipped_non_http =
+            runner::skipped_non_http(collections::collections(cx), saved, folder);
         let mut rows = Vec::with_capacity(fresh.len());
         for row in &self.rows {
             if let Some(ix) = fresh.iter().position(|i| i.id == row.item.id) {
