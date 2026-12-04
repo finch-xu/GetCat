@@ -10,7 +10,7 @@ Linux、Windows 三个平台的依赖并集，已排除仅测试期使用的 dev
 > 依赖变化后请重新生成本文件：`python3 scripts/gen-third-party.py`
 
 
-共 **964** 个第三方依赖，分属 **33** 种许可证声明。
+共 **966** 个第三方依赖，分属 **33** 种许可证声明。
 
 ## 依赖清单
 
@@ -597,7 +597,7 @@ _574 个依赖_
 
 ### MIT
 
-_208 个依赖_
+_210 个依赖_
 
 | 依赖 | 版本 | 来源 | 备注 |
 | --- | --- | --- | --- |
@@ -643,6 +643,8 @@ _208 个依赖_
 | `generic-array` | 0.14.7 | [github.com/fizyk20/generic-array.git](https://github.com/fizyk20/generic-array.git) |  |
 | `globwalk` | 0.8.1 | [github.com/gilnaa/globwalk](https://github.com/gilnaa/globwalk) |  |
 | `h2` | 0.4.20 | [github.com/hyperium/h2](https://github.com/hyperium/h2) |  |
+| `h3` | 0.0.8 | [github.com/hyperium/h3](https://github.com/hyperium/h3) |  |
+| `h3-quinn` | 0.0.10 | [github.com/hyperium/h3](https://github.com/hyperium/h3) |  |
 | `harfrust` | 0.5.2 | [github.com/harfbuzz/harfrust](https://github.com/harfbuzz/harfrust) |  |
 | `http-body` | 1.1.0 | [github.com/hyperium/http-body](https://github.com/hyperium/http-body) |  |
 | `http-body-util` | 0.1.5 | [github.com/hyperium/http-body](https://github.com/hyperium/http-body) |  |

@@ -224,6 +224,18 @@ mod tests {
             ),
             "{code}"
         );
+        let h3 = RequestDraft {
+            options: RequestOptions {
+                http_version: HttpVersionPref::Http3,
+                ..Default::default()
+            },
+            ..draft.clone()
+        };
+        assert!(
+            generate(&h3, &[], CodeTarget::Curl)
+                .unwrap()
+                .contains("--http3-only")
+        );
         // 生成的命令再导入回来，选项不丢
         let back = crate::import::curl::parse(&code).unwrap().draft;
         assert_eq!(back.options.http_version, HttpVersionPref::Http2);

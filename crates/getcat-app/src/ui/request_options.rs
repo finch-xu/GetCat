@@ -229,6 +229,9 @@ fn render_content(tab: &WeakEntity<RequestTab>, cx: &App) -> AnyElement {
                 .child(protocol)
                 .when(options.http_version == HttpVersionPref::Auto, |v| {
                     v.child(field_hint(tr!("url_bar.http_version_auto_hint"), cx))
+                })
+                .when(options.http_version == HttpVersionPref::Http3, |v| {
+                    v.child(field_hint(tr!("request_options.http3_desc"), cx))
                 }),
         )
         .child(
@@ -236,7 +239,20 @@ fn render_content(tab: &WeakEntity<RequestTab>, cx: &App) -> AnyElement {
                 .gap_1()
                 .child(field_label(tr!("request_options.tls"), cx))
                 .child(tls)
-                .child(field_hint(tr!("request_options.tls_desc"), cx)),
+                .child(field_hint(tr!("request_options.tls_desc"), cx))
+                // QUIC 只有 TLS 1.3：组合不成立时当场说清楚，不等发出去才报错
+                .when(
+                    options.http_version == HttpVersionPref::Http3
+                        && options.tls_version == TlsVersionPref::Tls12,
+                    |v| {
+                        v.child(
+                            div()
+                                .text_xs()
+                                .text_color(cx.theme().warning)
+                                .child(tr!("request_options.http3_tls12_conflict")),
+                        )
+                    },
+                ),
         )
         .child(div().h(px(1.)).bg(cx.theme().border))
         .child(probe)

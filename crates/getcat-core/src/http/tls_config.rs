@@ -43,11 +43,72 @@ pub fn traced_provider(post_quantum: bool) -> Arc<CryptoProvider> {
     static WITH_PQ: OnceLock<Arc<CryptoProvider>> = OnceLock::new();
     static WITHOUT_PQ: OnceLock<Arc<CryptoProvider>> = OnceLock::new();
     let cell = if post_quantum { &WITH_PQ } else { &WITHOUT_PQ };
-    cell.get_or_init(|| Arc::new(build_provider(post_quantum)))
+    cell.get_or_init(|| Arc::new(build_provider(post_quantum, false)))
         .clone()
 }
 
-fn build_provider(post_quantum: bool) -> CryptoProvider {
+/// HTTP/3（QUIC）用的 provider：除了记进任务级追踪，还把密钥交换组与套件写进 [`QUIC_SINK`]。
+///
+/// quinn 在自己的连接驱动任务里跑 rustls 握手，那里拿不到发请求任务的追踪上下文；
+/// QUIC 也不走 TLS 记录层的 AEAD（包保护用 `quic::Algorithm`）。所以 QUIC 握手的参数
+/// 改由这个进程级的槽位转交，握手本身由调用方串行（见 [`QUIC_SINK`]）。
+pub(crate) fn quic_provider(post_quantum: bool) -> Arc<CryptoProvider> {
+    static WITH_PQ: OnceLock<Arc<CryptoProvider>> = OnceLock::new();
+    static WITHOUT_PQ: OnceLock<Arc<CryptoProvider>> = OnceLock::new();
+    let cell = if post_quantum { &WITH_PQ } else { &WITHOUT_PQ };
+    cell.get_or_init(|| Arc::new(build_provider(post_quantum, true)))
+        .clone()
+}
+
+/// QUIC 握手参数的转交槽。调用方持 [`QuicSink::handshake`] 的锁完成一次握手，
+/// 期间写进来的就是这次握手的参数。
+///
+/// 套件按「最后写入」取：初始密钥固定用 AES-128-GCM，其后的握手 / 1-RTT 密钥才是协商出的套件。
+/// 别的连接恰在此时做密钥更新也会写一次——那也是 QUIC 的 TLS 1.3 套件，最坏只是套件名不准。
+pub(crate) struct QuicSink {
+    pub(crate) handshake: tokio::sync::Mutex<()>,
+    group: std::sync::Mutex<Option<String>>,
+    suite: std::sync::Mutex<Option<String>>,
+}
+
+pub(crate) static QUIC_SINK: QuicSink = QuicSink {
+    handshake: tokio::sync::Mutex::const_new(()),
+    group: std::sync::Mutex::new(None),
+    suite: std::sync::Mutex::new(None),
+};
+
+impl QuicSink {
+    /// 清空（握手开始前，持锁调用）。
+    pub(crate) fn reset(&self) {
+        *self.group.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        *self.suite.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    }
+
+    /// 取出 (密钥交换组, 套件)。
+    pub(crate) fn take(&self) -> (Option<String>, Option<String>) {
+        (
+            self.group.lock().unwrap_or_else(|e| e.into_inner()).take(),
+            self.suite.lock().unwrap_or_else(|e| e.into_inner()).take(),
+        )
+    }
+
+    fn set_group(&self, name: String) {
+        *self.group.lock().unwrap_or_else(|e| e.into_inner()) = Some(name);
+    }
+
+    fn set_suite(&self, name: String) {
+        *self.suite.lock().unwrap_or_else(|e| e.into_inner()) = Some(name);
+    }
+}
+
+fn note_group(quic: bool, name: String) {
+    if quic {
+        QUIC_SINK.set_group(name.clone());
+    }
+    trace::key_exchange(name);
+}
+
+fn build_provider(post_quantum: bool, quic: bool) -> CryptoProvider {
     let base = rustls::crypto::aws_lc_rs::default_provider();
     // rustls 不开 `prefer-post-quantum` feature 时把 X25519MLKEM768 排在最后：ClientHello 只为
     // 首选组带 key share，服务器于是选 X25519，实际上从不走后量子。这里显式把它提到最前，
@@ -64,12 +125,12 @@ fn build_provider(post_quantum: bool) -> CryptoProvider {
     }
     let kx_groups = groups
         .into_iter()
-        .map(|g| &*Box::leak(Box::new(TracedKx(g))) as &'static dyn SupportedKxGroup)
+        .map(|g| &*Box::leak(Box::new(TracedKx(g, quic))) as &'static dyn SupportedKxGroup)
         .collect();
     let cipher_suites = base
         .cipher_suites
         .iter()
-        .map(|cs| trace_suite(*cs))
+        .map(|cs| trace_suite(*cs, quic))
         .collect();
     CryptoProvider {
         cipher_suites,
@@ -84,8 +145,18 @@ pub fn client_config(
     opts: &TlsOptions,
     identity_pem: Option<&[u8]>,
 ) -> Result<rustls::ClientConfig, String> {
-    let provider = traced_provider(opts.post_quantum);
+    let h3 = opts.http == HttpVersionPref::Http3;
+    let provider = if h3 {
+        quic_provider(opts.post_quantum)
+    } else {
+        traced_provider(opts.post_quantum)
+    };
     let versions: &[&'static SupportedProtocolVersion] = match opts.versions {
+        // QUIC 只有 TLS 1.3
+        _ if h3 && opts.versions == TlsVersionPref::Tls12 => {
+            return Err("HTTP/3 requires TLS 1.3".to_string());
+        }
+        _ if h3 => &[&rustls::version::TLS13],
         TlsVersionPref::Auto => &[&rustls::version::TLS13, &rustls::version::TLS12],
         TlsVersionPref::Tls12 => &[&rustls::version::TLS12],
         TlsVersionPref::Tls13 => &[&rustls::version::TLS13],
@@ -117,6 +188,7 @@ pub fn client_config(
         HttpVersionPref::Auto => vec![b"h2".to_vec(), b"http/1.1".to_vec()],
         HttpVersionPref::Http1 => vec![b"http/1.1".to_vec()],
         HttpVersionPref::Http2 => vec![b"h2".to_vec()],
+        HttpVersionPref::Http3 => vec![b"h3".to_vec()],
     };
     Ok(config)
 }
@@ -221,7 +293,7 @@ impl SecureRandom for TracedRandom {
 }
 
 #[derive(Debug)]
-struct TracedKx(&'static dyn SupportedKxGroup);
+struct TracedKx(&'static dyn SupportedKxGroup, bool);
 
 impl SupportedKxGroup for TracedKx {
     fn start(&self) -> Result<Box<dyn ActiveKeyExchange>, rustls::Error> {
@@ -230,6 +302,7 @@ impl SupportedKxGroup for TracedKx {
         Ok(Box::new(TracedActive {
             inner,
             name: self.0.name(),
+            quic: self.1,
         }))
     }
 
@@ -260,11 +333,12 @@ impl SupportedKxGroup for TracedKx {
 struct TracedActive {
     inner: Box<dyn ActiveKeyExchange>,
     name: NamedGroup,
+    quic: bool,
 }
 
 impl ActiveKeyExchange for TracedActive {
     fn complete(self: Box<Self>, peer_pub_key: &[u8]) -> Result<SharedSecret, rustls::Error> {
-        trace::key_exchange(group_name(self.name));
+        note_group(self.quic, group_name(self.name));
         self.inner.complete(peer_pub_key)
     }
 
@@ -273,7 +347,7 @@ impl ActiveKeyExchange for TracedActive {
         peer_pub_key: &[u8],
         tls_version: &SupportedProtocolVersion,
     ) -> Result<SharedSecret, rustls::Error> {
-        trace::key_exchange(group_name(self.name));
+        note_group(self.quic, group_name(self.name));
         self.inner
             .complete_for_tls_version(peer_pub_key, tls_version)
     }
@@ -288,7 +362,7 @@ impl ActiveKeyExchange for TracedActive {
         peer_pub_key: &[u8],
     ) -> Result<SharedSecret, rustls::Error> {
         if let Some((classical, _)) = self.inner.hybrid_component() {
-            trace::key_exchange(group_name(classical));
+            note_group(self.quic, group_name(classical));
         }
         self.inner.complete_hybrid_component(peer_pub_key)
     }
@@ -306,7 +380,7 @@ impl ActiveKeyExchange for TracedActive {
     }
 }
 
-fn trace_suite(cs: SupportedCipherSuite) -> SupportedCipherSuite {
+fn trace_suite(cs: SupportedCipherSuite, quic: bool) -> SupportedCipherSuite {
     match cs {
         SupportedCipherSuite::Tls13(s) => {
             let aead: &'static dyn Tls13AeadAlgorithm = Box::leak(Box::new(TracedAead13 {
@@ -317,7 +391,14 @@ fn trace_suite(cs: SupportedCipherSuite) -> SupportedCipherSuite {
                 common: common(&s.common),
                 hkdf_provider: s.hkdf_provider,
                 aead_alg: aead,
-                quic: s.quic,
+                // QUIC 的包保护走这里而不是上面的 AEAD：装载包密钥时记下套件
+                quic: match s.quic {
+                    Some(inner) if quic => Some(Box::leak(Box::new(TracedQuic {
+                        inner,
+                        suite: s.common.suite,
+                    }))),
+                    other => other,
+                },
             })))
         }
         SupportedCipherSuite::Tls12(s) => {
@@ -404,6 +485,31 @@ impl Tls12AeadAlgorithm for TracedAead12 {
         explicit: &[u8],
     ) -> Result<ConnectionTrafficSecrets, UnsupportedOperationError> {
         self.inner.extract_keys(key, iv, explicit)
+    }
+
+    fn fips(&self) -> bool {
+        self.inner.fips()
+    }
+}
+
+/// QUIC 包保护算法：装载包密钥时把套件写进 [`QUIC_SINK`]（最后一次写入的是协商出的套件）。
+struct TracedQuic {
+    inner: &'static dyn rustls::quic::Algorithm,
+    suite: CipherSuite,
+}
+
+impl rustls::quic::Algorithm for TracedQuic {
+    fn packet_key(&self, key: AeadKey, iv: Iv) -> Box<dyn rustls::quic::PacketKey> {
+        QUIC_SINK.set_suite(suite_name(self.suite));
+        self.inner.packet_key(key, iv)
+    }
+
+    fn header_protection_key(&self, key: AeadKey) -> Box<dyn rustls::quic::HeaderProtectionKey> {
+        self.inner.header_protection_key(key)
+    }
+
+    fn aead_key_len(&self) -> usize {
+        self.inner.aead_key_len()
     }
 
     fn fips(&self) -> bool {

@@ -192,6 +192,7 @@ fn from_argv(argv: Vec<String>) -> Result<CurlImport, CurlParseError> {
             "--http2" | "--http2-prior-knowledge" => {
                 c.options.http_version = HttpVersionPref::Http2
             }
+            "--http3" | "--http3-only" => c.options.http_version = HttpVersionPref::Http3,
             // curl 的 --tlsv1.x 是「最低版本」：1.2 起步与自动模式一致，1.3 起步就是只用 1.3
             "--tlsv1.2" => {}
             "--tlsv1.3" => c.options.tls_version = TlsVersionPref::Tls13,
@@ -485,7 +486,6 @@ fn is_runtime_flag(flag: &str) -> bool {
         "--max-time",
         "--retry",
         "--max-redirs",
-        "--http3",
         "--cacert",
         "--cert",
         "--key",
@@ -1140,6 +1140,9 @@ mod tests {
         let r = parse("curl --tlsv1.2 --http2-prior-knowledge https://x.com").unwrap();
         assert_eq!(r.draft.options.tls_version, TlsVersionPref::Auto);
         assert_eq!(r.draft.options.http_version, HttpVersionPref::Http2);
+
+        let r = parse("curl --http3-only https://x.com").unwrap();
+        assert_eq!(r.draft.options.http_version, HttpVersionPref::Http3);
 
         // 1.2 以下没法满足：如实提醒，选项保持自动
         let r = parse("curl --tls-max 1.1 https://x.com").unwrap();
