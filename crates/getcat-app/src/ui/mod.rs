@@ -36,7 +36,7 @@ pub mod ws_view;
 use std::rc::Rc;
 use std::time::Duration;
 
-use getcat_core::model::Method;
+use getcat_core::model::{Method, RequestBadge};
 use gpui_kit::base::{ResizablePanelGroup, ResizeHandleState};
 use gpui_kit::component::{ActiveTheme, resizable::resize_handle_appearance};
 use gpui_kit::{App, Axis, Div, ElementId, Hsla, Styled as _, div};
@@ -111,7 +111,22 @@ pub fn logo_wiggle_offset(delta: f32) -> f32 {
 
 /// HTTP 方法的语义色，取自产品 token 层（见 [`crate::theme::Palette`]）。
 pub fn method_color(method: Method, cx: &App) -> Hsla {
-    palette(cx).method(method)
+    badge_color(RequestBadge::Method(method), cx)
+}
+
+/// Text color of a request badge (method, WS or MCP).
+pub fn badge_color(badge: RequestBadge, cx: &App) -> Hsla {
+    palette(cx).badge(badge)
+}
+
+/// WS and MCP badges sit on a light tint of their own color so they read as a different kind
+/// of request; HTTP methods stay plain text.
+#[allow(dead_code)] // Used by the request kind menu (next change).
+pub fn badge_chip_bg(badge: RequestBadge, cx: &App) -> Option<Hsla> {
+    match badge {
+        RequestBadge::Method(_) => None,
+        other => Some(badge_color(other, cx).opacity(0.12)),
+    }
 }
 
 /// 状态码的语义色；范围外的状态码退回 muted。
@@ -243,6 +258,49 @@ mod tests {
                     ratio >= 1.08,
                     "{label}下选中标签与标签栏底色只差 {ratio:.3}:1，看不出哪个是当前标签"
                 );
+            }
+        });
+    }
+
+    #[gpui_kit::test]
+    fn badge_colors_cover_ws_and_mcp(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            Theme::change(ThemeMode::Light, None, cx);
+            assert_eq!(hex(badge_color(RequestBadge::WebSocket, cx)), 0x0b6b8f);
+            assert_eq!(hex(badge_color(RequestBadge::Mcp, cx)), 0x7a4fc4);
+            assert_eq!(
+                badge_color(RequestBadge::Method(Method::Post), cx),
+                method_color(Method::Post, cx)
+            );
+            assert!(badge_chip_bg(RequestBadge::Method(Method::Get), cx).is_none());
+            assert!(badge_chip_bg(RequestBadge::Mcp, cx).is_some());
+
+            Theme::change(ThemeMode::Dark, None, cx);
+            assert_eq!(hex(badge_color(RequestBadge::WebSocket, cx)), 0x5fb0d6);
+            assert_eq!(hex(badge_color(RequestBadge::Mcp, cx)), 0xc0a2f2);
+        });
+    }
+
+    /// WS / MCP badges sit on the same surfaces as method names (tabs, sidebar, URL bar).
+    #[gpui_kit::test]
+    fn ws_and_mcp_badges_stay_readable(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            crate::theme::install(cx);
+            for mode in [ThemeMode::Light, ThemeMode::Dark] {
+                Theme::change(mode, None, cx);
+                let surfaces: [Hsla; 3] = [
+                    *cx.theme().tokens.tab_active,
+                    cx.theme().background,
+                    cx.theme().sidebar,
+                ];
+                for badge in [RequestBadge::WebSocket, RequestBadge::Mcp] {
+                    for bg in surfaces {
+                        let ratio = contrast_ratio(badge_color(badge, cx), bg);
+                        assert!(ratio >= 4.8, "{mode:?} {} only {ratio:.2}:1", badge.label());
+                    }
+                }
             }
         });
     }

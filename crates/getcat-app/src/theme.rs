@@ -16,7 +16,7 @@
 //! `Theme::sync_system_appearance` 自动用这两套，跟随系统外观也不会退回
 //! gpui-component 的默认灰。
 
-use getcat_core::model::Method;
+use getcat_core::model::{Method, RequestBadge};
 use std::cell::OnceCell;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -47,6 +47,9 @@ pub struct Palette {
     method_patch: u32,
     method_delete: u32,
     method_other: u32,
+    /// WebSocket / MCP request badges; same contrast rule as the method colors.
+    ws: u32,
+    mcp: u32,
     status_2xx: u32,
     status_3xx: u32,
     status_4xx: u32,
@@ -60,6 +63,8 @@ const LIGHT_PALETTE: Palette = Palette {
     method_patch: 0x6d5ea6,
     method_delete: 0xb74131,
     method_other: 0x5e6a77,
+    ws: 0x0b6b8f,
+    mcp: 0x7a4fc4,
     status_2xx: 0x007460,
     status_3xx: 0x67599f,
     status_4xx: 0x8a5600,
@@ -73,6 +78,8 @@ const DARK_PALETTE: Palette = Palette {
     method_patch: 0xa596d8,
     method_delete: 0xe77968,
     method_other: 0x8f9aa3,
+    ws: 0x5fb0d6,
+    mcp: 0xc0a2f2,
     status_2xx: 0x6ccbb2,
     status_3xx: 0xb5a8e0,
     status_4xx: 0xe0ad50,
@@ -90,6 +97,14 @@ impl Palette {
             Method::Head | Method::Options => self.method_other,
         })
         .into()
+    }
+
+    pub fn badge(&self, badge: RequestBadge) -> Hsla {
+        match badge {
+            RequestBadge::Method(m) => self.method(m),
+            RequestBadge::WebSocket => rgb(self.ws).into(),
+            RequestBadge::Mcp => rgb(self.mcp).into(),
+        }
     }
 
     /// 范围外的状态码（如 HTTP/0.9 或异常值）不给语义色。

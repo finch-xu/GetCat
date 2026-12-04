@@ -41,14 +41,14 @@ use gpui_kit::{
     px,
 };
 
-use getcat_core::model::{MAX_TAB_ROWS, Method, TabId, Ulid};
+use getcat_core::model::{MAX_TAB_ROWS, RequestBadge, TabId, Ulid};
 
 use crate::NewTab;
 use crate::assets::ICON_ROWS_3;
 use crate::i18n::tr;
 use crate::state::variables;
 use crate::state::workspace::Workspace;
-use crate::ui::method_color;
+use crate::ui::badge_color;
 use crate::ui::variables_sheet::SheetScope;
 
 /// 标签宽度。单行模式下是上限（label 自己省略号截断），多行模式下是定值——
@@ -134,7 +134,7 @@ struct TabDrag {
     id: TabId,
     owner: WeakEntity<Workspace>,
     session: Rc<()>,
-    method: Method,
+    badge: RequestBadge,
     title: SharedString,
     dirty: bool,
 }
@@ -169,8 +169,8 @@ impl Render for TabDragPreview {
                     .whitespace_nowrap()
                     .text_xs()
                     .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(method_color(self.0.method, cx))
-                    .child(self.0.method.short()),
+                    .text_color(badge_color(self.0.badge, cx))
+                    .child(self.0.badge.short()),
             )
             .when(self.0.dirty, |d| {
                 d.child(
@@ -434,9 +434,9 @@ impl Workspace {
             .tabs_meta(cx)
             .into_iter()
             .enumerate()
-            .map(|(ix, (id, method, title, dirty))| TabMeta {
+            .map(|(ix, (id, badge, title, dirty))| TabMeta {
                 id,
-                method,
+                badge,
                 title,
                 dirty,
                 selected: ix == self.active_index(),
@@ -570,7 +570,7 @@ impl Workspace {
             id,
             owner: owner.clone(),
             session: Rc::new(()),
-            method: tab.method,
+            badge: tab.badge,
             title: tab.title.clone(),
             dirty: tab.dirty,
         };
@@ -646,8 +646,8 @@ impl Workspace {
                     .whitespace_nowrap()
                     .text_xs()
                     .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(method_color(tab.method, cx))
-                    .child(tab.method.short()),
+                    .text_color(badge_color(tab.badge, cx))
+                    .child(tab.badge.short()),
             )
             .when(tab.dirty, |d| {
                 // 未保存改动：标题前的圆点（spec §7.1）
@@ -1017,7 +1017,7 @@ fn tab_menu(menu: PopupMenu, id: TabId, owner: WeakEntity<Workspace>) -> PopupMe
 /// 渲染一个标签需要的全部信息，从各 Tab 实体里一次性读出来。
 struct TabMeta {
     id: TabId,
-    method: Method,
+    badge: RequestBadge,
     title: SharedString,
     dirty: bool,
     selected: bool,

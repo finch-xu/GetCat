@@ -24,7 +24,7 @@ use crate::i18n::tr;
 use crate::state::collections::{self, CollectionsHandle};
 use crate::state::folder_tree;
 use crate::state::runner::{MAX_DELAY_MS, MAX_ITERATIONS, RunFinished, RunPhase, RunnerState};
-use crate::ui::{format_duration, method_color, status_color};
+use crate::ui::{badge_color, format_duration, status_color};
 
 pub const RUNNER_SHEET_WIDTH: f32 = 620.;
 /// 结果列表一次最多画这么多行；再多的看导出报告。
@@ -234,8 +234,8 @@ impl RunnerSheet {
                             .flex_none()
                             .text_xs()
                             .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(method_color(row.item.draft.method, cx))
-                            .child(row.item.draft.method.as_str()),
+                            .text_color(badge_color(row.item.draft.badge(), cx))
+                            .child(row.item.draft.badge().label()),
                     )
                     .child(
                         v_flex()
