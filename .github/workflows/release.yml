@@ -431,7 +431,7 @@ jobs:
       # ossutil v2 直接从这两个环境变量读凭证，不需要 -i / -k
       OSS_ACCESS_KEY_ID: ${{ secrets.OSS_ACCESS_KEY_ID }}
       OSS_ACCESS_KEY_SECRET: ${{ secrets.OSS_ACCESS_KEY_SECRET }}
-      OSS_ENDPOINT: oss-cn-shanghai.aliyuncs.com
+      OSS_ENDPOINT: oss-accelerate.aliyuncs.com
       OSS_REGION: cn-shanghai
       OSS_DEST: oss://pidan-github-mirror/GetCat
       # 桶绑定的自定义域名；latest.json 里的下载链接以它开头，改域名要连
