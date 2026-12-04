@@ -130,7 +130,7 @@ Aucun des deux n’est encore signé, SmartScreen les bloque donc au premier lan
 3. Le panneau de réponse affiche le statut / la durée / la taille, bascule entre Pretty et Raw, recherche avec **⌘ F** et enregistre dans un fichier.
 4. **⌘ S** enregistre la requête dans la barre latérale — cliquez dessus plus tard pour la rouvrir. Choisissez un dossier à l’enregistrement ; un clic droit sur un dossier ouvre ses paramètres, l’exécute ou l’exporte.
 5. **⌘ K** ouvre la palette de commandes : accédez à n’importe quelle commande, requête enregistrée, dossier, environnement ou entrée d’historique.
-6. La barre de droite regroupe les outils : génération de code, import cURL et de collections, variables, cookies, exécuteur de collections, MCP et comparaison de modèles. Une URL commençant par `ws://` ou `wss://` fait passer l’onglet en mode WebSocket.
+6. La barre de droite regroupe les outils : génération de code, import cURL et de collections, variables, cookies, exécuteur de collections et comparaison de modèles. Le menu à gauche de l’URL choisit le type de requête : une méthode HTTP, WebSocket, un préréglage SSE ou MCP (une console pour les outils, ressources et prompts d’un serveur MCP).
 
 | Action | macOS | Windows / Linux |
 |---|---|---|

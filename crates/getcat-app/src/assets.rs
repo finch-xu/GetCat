@@ -61,7 +61,6 @@ pub const ICON_COOKIE: &str = "icons/cookie.svg";
 /// 右侧工具栏「导入集合」抽屉的图标。
 pub const ICON_FOLDER_INPUT: &str = "icons/folder-input.svg";
 /// 右侧工具栏「MCP」抽屉的图标。
-pub const ICON_PLUG: &str = "icons/plug.svg";
 /// 右侧工具栏「模型对比」抽屉的图标（并排的列）。
 pub const ICON_COLUMNS: &str = "icons/columns-3.svg";
 
@@ -101,7 +100,6 @@ const ASSETS: &[(&str, &[u8])] = &[
     (ICON_BRACES, include_bytes!("../assets/icons/braces.svg")),
     (ICON_HISTORY, include_bytes!("../assets/icons/history.svg")),
     (ICON_COOKIE, include_bytes!("../assets/icons/cookie.svg")),
-    (ICON_PLUG, include_bytes!("../assets/icons/plug.svg")),
     (
         ICON_COLUMNS,
         include_bytes!("../assets/icons/columns-3.svg"),
@@ -189,7 +187,6 @@ mod tests {
             ICON_HISTORY,
             ICON_COOKIE,
             ICON_FOLDER_INPUT,
-            ICON_PLUG,
             ICON_COLUMNS,
         ] {
             let bytes = AppAssets

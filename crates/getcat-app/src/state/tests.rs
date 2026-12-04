@@ -10498,31 +10498,10 @@ fn mcp_kind_round_trips_version_in_draft(cx: &mut TestAppContext) {
     });
 }
 
-#[gpui_kit::test]
-fn tool_rail_opens_and_toggles_mcp_sheet(cx: &mut TestAppContext) {
-    init_globals(cx);
-    let slot: Rc<RefCell<Option<Entity<Workspace>>>> = Rc::new(RefCell::new(None));
-    let slot_for_root = slot.clone();
-    let (_, cx) = cx.add_window_view(move |window, cx| {
-        let ws = cx.new(|cx| Workspace::new(window, cx));
-        *slot_for_root.borrow_mut() = Some(ws.clone());
-        Root::new(ws, window, cx)
-    });
-    let ws = slot.borrow_mut().take().unwrap();
-    cx.update(|window, cx| {
-        ws.update(cx, |ws, cx| {
-            ws.open_tool_section(ToolSection::Mcp, window, cx)
-        })
-    });
-    cx.run_until_parked();
-    cx.read(|app| assert_eq!(ws.read(app).open_tool(), Some(ToolSection::Mcp)));
-    cx.update(|window, cx| {
-        ws.update(cx, |ws, cx| {
-            ws.open_tool_section(ToolSection::Mcp, window, cx)
-        })
-    });
-    cx.run_until_parked();
-    cx.read(|app| assert_eq!(ws.read(app).open_tool(), None));
+/// MCP lives in the request kind menu only: the tool rail has no MCP drawer any more.
+#[test]
+fn tool_rail_has_no_mcp_entry() {
+    assert!(ToolSection::ALL.iter().all(|s| !s.title().contains("MCP")));
 }
 
 /// 只应答一次的 HTTP 服务器：返回给定的 Content-Type 与正文，并把收到的请求正文发回给测试

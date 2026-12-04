@@ -4876,7 +4876,7 @@ ws:
     ja: "サーバーがアップグレードを拒否しました（HTTP %{status}）"
     fr: "Le serveur a refusé la mise à niveau (HTTP %{status})"
 
-# MCP 抽屉
+# MCP request tab console
 mcp:
   search_placeholder:
     en: "Search…"
@@ -4890,30 +4890,12 @@ mcp:
     zh-TW: "搜尋工具、資源和提示"
     ja: "ツール・リソース・プロンプトを検索"
     fr: "Rechercher des outils, ressources et prompts"
-  title:
-    en: "MCP"
-    zh-CN: "MCP"
-    zh-TW: "MCP"
-    ja: "MCP"
-    fr: "MCP"
-  url_aria:
-    en: "MCP server URL"
-    zh-CN: "MCP 服务器地址"
-    zh-TW: "MCP 伺服器位址"
-    ja: "MCP サーバーの URL"
-    fr: "URL du serveur MCP"
   connect:
     en: "Connect"
     zh-CN: "连接"
     zh-TW: "連線"
     ja: "接続"
     fr: "Connecter"
-  version:
-    en: "Protocol"
-    zh-CN: "协议"
-    zh-TW: "協定"
-    ja: "プロトコル"
-    fr: "Protocole"
   version_stateless:
     en: "%{version} (stateless)"
     zh-CN: "%{version}（无状态）"
@@ -4926,12 +4908,6 @@ mcp:
     zh-TW: "%{version}（工作階段）"
     ja: "%{version}（セッション）"
     fr: "%{version} (session)"
-  headers:
-    en: "Headers ({{variables}} are expanded)"
-    zh-CN: "请求头（会展开 {{变量}}）"
-    zh-TW: "請求標頭（會展開 {{變數}}）"
-    ja: "ヘッダー（{{変数}} を展開）"
-    fr: "En-têtes ({{variables}} remplacées)"
   status_idle:
     en: "Not connected"
     zh-CN: "未连接"
@@ -5028,24 +5004,12 @@ mcp:
     zh-TW: "JSON"
     ja: "JSON"
     fr: "JSON"
-  duration:
-    en: "%{ms} ms"
-    zh-CN: "%{ms} 毫秒"
-    zh-TW: "%{ms} 毫秒"
-    ja: "%{ms} ミリ秒"
-    fr: "%{ms} ms"
   tool_error:
     en: "The tool reported an error"
     zh-CN: "工具报告了错误"
     zh-TW: "工具回報了錯誤"
     ja: "ツールがエラーを報告しました"
     fr: "L'outil a signalé une erreur"
-  raw_result:
-    en: "Raw result"
-    zh-CN: "原始结果"
-    zh-TW: "原始結果"
-    ja: "生の結果"
-    fr: "Résultat brut"
   notifications:
     en: "Notifications (%{count})"
     zh-CN: "通知（%{count}）"

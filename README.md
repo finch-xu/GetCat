@@ -130,7 +130,7 @@ Neither is code-signed yet, so SmartScreen will stop it the first time. For the 
 3. The response pane shows status / time / size, toggles between Pretty and Raw, searches with **⌘ F**, and saves to a file.
 4. **⌘ S** saves the request to the sidebar — click it later to load it back. Pick a folder when saving; right-click a folder for its settings, to run it, or to export it.
 5. **⌘ K** opens the command palette: jump to any command, saved request, folder, environment, or history entry.
-6. The right-hand rail holds the tools: code generation, cURL and collection import, variables, cookies, the collection runner, MCP, and model comparison. A URL starting with `ws://` or `wss://` switches the tab to WebSocket mode.
+6. The right-hand rail holds the tools: code generation, cURL and collection import, variables, cookies, the collection runner, and model comparison. The menu left of the URL picks the request kind: an HTTP method, WebSocket, an SSE preset, or MCP (a console for an MCP server's tools, resources and prompts).
 
 | Action | macOS | Windows / Linux |
 |---|---|---|

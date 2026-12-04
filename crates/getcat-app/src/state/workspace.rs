@@ -61,7 +61,6 @@ use crate::ui::cookies_sheet::CookiesSheet;
 use crate::ui::curl_sheet::CurlSheet;
 use crate::ui::folder_settings_sheet::FolderSettingsSheet;
 use crate::ui::import_sheet::ImportSheet;
-use crate::ui::mcp_sheet::McpSheet;
 use crate::ui::model_compare_sheet::ModelCompareSheet;
 use crate::ui::runner_sheet::{RunnerSheet, RunnerSheetEvent};
 use crate::ui::settings_dialog::{SettingsPage, open_settings, open_settings_page};
@@ -114,8 +113,6 @@ pub enum ToolSection {
     Cookies,
     /// 运行集合抽屉；也能从文件夹右键带着文件夹打开。
     Runner,
-    /// MCP 客户端抽屉（连接、列出 tools / resources / prompts、调用）。
-    Mcp,
     /// 模型对比抽屉：同一提示并行发给多个已保存的大模型请求。
     ModelCompare,
     /// 文件夹设置抽屉：从侧栏右键打开，不在图标栏上（不在 `ALL` 里）。
@@ -125,14 +122,13 @@ pub enum ToolSection {
 }
 
 impl ToolSection {
-    pub const ALL: [ToolSection; 8] = [
+    pub const ALL: [ToolSection; 7] = [
         ToolSection::CodeGen,
         ToolSection::ImportCurl,
         ToolSection::ImportCollection,
         ToolSection::Variables,
         ToolSection::Cookies,
         ToolSection::Runner,
-        ToolSection::Mcp,
         ToolSection::ModelCompare,
     ];
 }
@@ -203,8 +199,6 @@ pub struct Workspace {
     pub(crate) cookies_sheet: Entity<CookiesSheet>,
     pub(crate) compare_sheet: Entity<CompareSheet>,
     pub(crate) runner_sheet: Entity<RunnerSheet>,
-    /// MCP 抽屉：关掉再开连接仍在（会话内）
-    pub(crate) mcp_sheet: Entity<McpSheet>,
     pub(crate) model_compare_sheet: Entity<ModelCompareSheet>,
     pub(crate) palette: Entity<CommandPalette>,
     /// 命令面板是否开着（对话框没法从测试窗口里查询，自己记）。
@@ -302,7 +296,6 @@ impl Workspace {
             cookies_sheet: cx.new(|cx| CookiesSheet::new(window, cx)),
             compare_sheet: cx.new(|_| CompareSheet::new()),
             runner_sheet: cx.new(|cx| RunnerSheet::new(window, cx)),
-            mcp_sheet: cx.new(|cx| McpSheet::new(window, cx)),
             model_compare_sheet: cx.new(|cx| ModelCompareSheet::new(window, cx)),
             palette: cx.new(|cx| CommandPalette::new(window, cx)),
             palette_open: false,
@@ -2946,7 +2939,6 @@ impl Workspace {
             }
             ToolSection::Cookies => self.open_cookies_sheet(window, cx),
             ToolSection::Runner => self.open_runner(None, window, cx),
-            ToolSection::Mcp => self.open_mcp_sheet(window, cx),
             ToolSection::ModelCompare => self.open_model_compare(window, cx),
             // 不在图标栏上，只从侧栏右键带着文件夹 id 打开
             ToolSection::FolderSettings => {
@@ -3367,11 +3359,6 @@ impl Workspace {
         self.runner_sheet
             .update(cx, |s, cx| s.refresh_folders(window, cx));
         self.show_tool_drawer(ToolSection::Runner, window, cx);
-    }
-
-    /// 打开「MCP」抽屉。
-    pub fn open_mcp_sheet(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.show_tool_drawer(ToolSection::Mcp, window, cx);
     }
 
     /// 打开「模型对比」抽屉；候选列表与最新保存的请求对齐。
