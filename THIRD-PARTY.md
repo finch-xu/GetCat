@@ -114,7 +114,7 @@ _574 个依赖_
 | `const-oid` | 0.10.3 | [github.com/RustCrypto/formats](https://github.com/RustCrypto/formats) |  |
 | `const-random` | 0.1.18 | [github.com/tkaitchuck/constrandom](https://github.com/tkaitchuck/constrandom) |  |
 | `const-random-macro` | 0.1.16 | [github.com/tkaitchuck/constrandom](https://github.com/tkaitchuck/constrandom) |  |
-| `cookie` | 0.18.2 | [github.com/SergioBenitez/cookie-rs](https://github.com/SergioBenitez/cookie-rs) |  |
+| `cookie` | 0.18.3 | [github.com/SergioBenitez/cookie-rs](https://github.com/SergioBenitez/cookie-rs) |  |
 | `cookie_store` | 0.22.1 | [github.com/pfernie/cookie_store](https://github.com/pfernie/cookie_store) |  |
 | `core-foundation` | 0.9.4 | [github.com/servo/core-foundation-rs](https://github.com/servo/core-foundation-rs) |  |
 | `core-foundation` | 0.10.1 | [github.com/servo/core-foundation-rs](https://github.com/servo/core-foundation-rs) |  |
@@ -319,7 +319,7 @@ _574 个依赖_
 | `perf-event2` | 0.7.4 | [github.com/Phantomical/perf-event.git](https://github.com/Phantomical/perf-event.git) |  |
 | `pin-project` | 1.2.0 | [github.com/taiki-e/pin-project](https://github.com/taiki-e/pin-project) |  |
 | `pin-project-internal` | 1.2.0 | [github.com/taiki-e/pin-project](https://github.com/taiki-e/pin-project) |  |
-| `pin-project-lite` | 0.2.18 | [github.com/taiki-e/pin-project-lite](https://github.com/taiki-e/pin-project-lite) |  |
+| `pin-project-lite` | 0.2.19 | [github.com/taiki-e/pin-project-lite](https://github.com/taiki-e/pin-project-lite) |  |
 | `piper` | 0.2.5 | [github.com/smol-rs/piper](https://github.com/smol-rs/piper) |  |
 | `pkcs12` | 0.2.0-rc.0 | [github.com/RustCrypto/formats](https://github.com/RustCrypto/formats) |  |
 | `pkcs5` | 0.8.1 | [github.com/RustCrypto/formats](https://github.com/RustCrypto/formats) |  |
