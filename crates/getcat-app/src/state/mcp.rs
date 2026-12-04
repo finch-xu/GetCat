@@ -1,0 +1,466 @@
+//! MCP debugging session of a request tab: connect to an MCP server, list its tools /
+//! resources / prompts, build a form from a schema and call it.
+//!
+//! 连接与结果只在会话内有效，不落盘。网络在 tokio 上跑，客户端放在 `Arc<Mutex<…>>` 里
+//! 供后续调用复用（会话版的会话 id 存在客户端里）。
+
+use std::sync::Arc;
+
+use getcat_core::body::pretty::pretty_json;
+use getcat_core::mcp::schema::{self, FieldKind, FormFieldSpec};
+use getcat_core::mcp::{
+    McpClient, McpError, McpOutcome, McpPrompt, McpResource, McpTarget, McpTool,
+};
+use gpui_kit::component::input::InputState;
+use gpui_kit::{App, AppContext, Context, Entity, EventEmitter, SharedString, Task, Window};
+use gpui_tokio::Tokio;
+use tokio::sync::Mutex;
+
+use crate::bridge::HttpClient;
+use crate::i18n::tr;
+
+/// 结果 JSON 展示的字节上限（更大的截断）
+pub(crate) const RESULT_JSON_LIMIT: usize = 64 * 1024;
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum McpPhase {
+    Idle,
+    Connecting,
+    Connected { server: Option<String> },
+    Failed(SharedString),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum McpTab {
+    Tools,
+    Resources,
+    Prompts,
+}
+
+impl McpTab {
+    pub const ALL: [McpTab; 3] = [McpTab::Tools, McpTab::Resources, McpTab::Prompts];
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum ListSlot<T> {
+    Empty,
+    Ready(Vec<T>),
+    Failed(SharedString),
+}
+
+impl<T> ListSlot<T> {
+    pub fn items(&self) -> &[T] {
+        match self {
+            ListSlot::Ready(items) => items,
+            _ => &[],
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum CallState {
+    Idle,
+    Running,
+    Done {
+        outcome: McpOutcome,
+        /// 美化并截断后的原始结果：调用结束时算一次，渲染时直接用（大结果不在每帧重算）
+        pretty: SharedString,
+    },
+    Failed(SharedString),
+}
+
+pub struct FormRow {
+    pub spec: FormFieldSpec,
+    pub input: Entity<InputState>,
+}
+
+/// One MCP debugging session: connection, capability lists, the selected item's form and the
+/// last call. Lives on an MCP request tab; nothing here is saved to disk.
+pub struct McpSession {
+    pub phase: McpPhase,
+    pub tab: McpTab,
+    pub tools: ListSlot<McpTool>,
+    pub resources: ListSlot<McpResource>,
+    pub prompts: ListSlot<McpPrompt>,
+    pub selected: Option<usize>,
+    pub form: Vec<FormRow>,
+    pub form_error: Option<SharedString>,
+    pub call: CallState,
+    /// Search box over the capability list.
+    pub list_filter: Entity<InputState>,
+    client: Option<Arc<Mutex<McpClient>>>,
+    /// 每次连接自增；旧连接的结果回来时丢弃
+    generation: u64,
+    connect_task: Option<Task<()>>,
+    call_task: Option<Task<()>>,
+}
+
+/// Asks the owner (the request tab) to connect: only it can build the target from the
+/// request's URL, headers, auth and variables.
+pub struct McpConnectRequested;
+
+impl EventEmitter<McpConnectRequested> for McpSession {}
+
+pub fn mcp_error_text(e: &McpError) -> SharedString {
+    match e {
+        McpError::Transport(m) => m.clone().into(),
+        McpError::Http { status, body } => tr!(
+            "mcp.error_http",
+            status = status.to_string(),
+            body = body.trim()
+        ),
+        McpError::Rpc { code, message } => {
+            tr!("mcp.error_rpc", code = code.to_string(), message = message)
+        }
+        McpError::InvalidResponse(m) => tr!("mcp.error_invalid", detail = m),
+        McpError::NotInitialized => tr!("mcp.error_not_initialized"),
+        McpError::InvalidUrl(u) => tr!("mcp.error_invalid_url", url = u),
+    }
+}
+
+impl McpSession {
+    pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let list_filter =
+            cx.new(|cx| InputState::new(window, cx).placeholder(tr!("mcp.search_placeholder")));
+        cx.observe(&list_filter, |this, _, cx| {
+            this.selected = None;
+            cx.notify();
+        })
+        .detach();
+        Self {
+            phase: McpPhase::Idle,
+            tab: McpTab::Tools,
+            tools: ListSlot::Empty,
+            resources: ListSlot::Empty,
+            prompts: ListSlot::Empty,
+            selected: None,
+            form: Vec::new(),
+            form_error: None,
+            call: CallState::Idle,
+            list_filter,
+            client: None,
+            generation: 0,
+            connect_task: None,
+            call_task: None,
+        }
+    }
+
+    pub fn has_client(&self) -> bool {
+        self.client.is_some()
+    }
+
+    #[allow(dead_code)] // Used by MCP request tabs (next change).
+    pub fn is_connected(&self) -> bool {
+        matches!(self.phase, McpPhase::Connected { .. })
+    }
+
+    /// Drops the client and any in-flight work; late results are ignored via `generation`.
+    #[allow(dead_code)] // Used by MCP request tabs (next change).
+    pub fn reset(&mut self, cx: &mut Context<Self>) {
+        self.generation += 1;
+        self.client = None;
+        self.connect_task = None;
+        self.call_task = None;
+        self.phase = McpPhase::Idle;
+        self.reset_lists();
+        cx.notify();
+    }
+
+    /// Items of the current tab that match the search box (name, description or URI).
+    pub fn visible_items(&self, cx: &App) -> Vec<usize> {
+        let needle = self.list_filter.read(cx).value().trim().to_lowercase();
+        let hay: Vec<String> = match self.tab {
+            McpTab::Tools => self
+                .tools
+                .items()
+                .iter()
+                .map(|t| format!("{}\n{}", t.name, t.description))
+                .collect(),
+            McpTab::Resources => self
+                .resources
+                .items()
+                .iter()
+                .map(|r| format!("{}\n{}", r.name, r.uri))
+                .collect(),
+            McpTab::Prompts => self
+                .prompts
+                .items()
+                .iter()
+                .map(|p| format!("{}\n{}", p.name, p.description))
+                .collect(),
+        };
+        hay.iter()
+            .enumerate()
+            .filter(|(_, h)| needle.is_empty() || h.to_lowercase().contains(&needle))
+            .map(|(ix, _)| ix)
+            .collect()
+    }
+
+    /// 建客户端并依次：握手（会话版）→ 列出三类。握手失败即连接失败；某一类列表失败只记在那一页。
+    /// `target` comes from the request (URL, headers and auth already resolved).
+    pub fn connect(&mut self, target: McpTarget, cx: &mut Context<Self>) {
+        let client = match cx.try_global::<HttpClient>() {
+            Some(set) => McpClient::from_set(&set.0, &target.url, target.headers, target.version),
+            None => Err(McpError::Transport("HTTP client not initialized".into())),
+        };
+        self.generation += 1;
+        let generation = self.generation;
+        self.reset_lists();
+        self.call_task = None;
+        let client = match client {
+            Ok(c) => Arc::new(Mutex::new(c)),
+            Err(e) => {
+                self.client = None;
+                self.phase = McpPhase::Failed(mcp_error_text(&e));
+                cx.notify();
+                return;
+            }
+        };
+        self.client = Some(client.clone());
+        self.phase = McpPhase::Connecting;
+        let work = Tokio::spawn(cx, async move {
+            let mut c = client.lock().await;
+            let info = c.initialize().await?;
+            let tools = c.list_tools().await;
+            // 无状态版没有握手：第一个请求就是连通性探测。传输 / HTTP / 非 JSON 错误算连接失败，
+            // JSON-RPC 错误（如服务器不提供 tools）只记在那一页
+            let tools = match tools {
+                Err(e) if !matches!(e, McpError::Rpc { .. }) => return Err(e),
+                other => other,
+            };
+            let resources = c.list_resources().await;
+            let prompts = c.list_prompts().await;
+            Ok::<_, McpError>((info, tools, resources, prompts))
+        });
+        self.connect_task = Some(cx.spawn(async move |this, cx| {
+            let result = work.await;
+            let _ = this.update(cx, |this, cx| {
+                if this.generation != generation {
+                    return;
+                }
+                this.connect_task = None;
+                match result {
+                    Ok(Ok((info, tools, resources, prompts))) => {
+                        let server = info.and_then(|i| {
+                            let name = i["name"].as_str()?;
+                            let version = i["version"].as_str().unwrap_or("");
+                            Some(format!("{name} {version}").trim().to_string())
+                        });
+                        this.phase = McpPhase::Connected { server };
+                        this.tools = slot(tools);
+                        this.resources = slot(resources);
+                        this.prompts = slot(prompts);
+                    }
+                    Ok(Err(e)) => {
+                        this.client = None;
+                        this.phase = McpPhase::Failed(mcp_error_text(&e));
+                    }
+                    Err(e) => {
+                        this.client = None;
+                        this.phase = McpPhase::Failed(e.to_string().into());
+                    }
+                }
+                cx.notify();
+            });
+        }));
+        cx.notify();
+    }
+
+    fn reset_lists(&mut self) {
+        self.tools = ListSlot::Empty;
+        self.resources = ListSlot::Empty;
+        self.prompts = ListSlot::Empty;
+        self.selected = None;
+        self.form.clear();
+        self.form_error = None;
+        self.call = CallState::Idle;
+    }
+
+    pub fn select_tab(&mut self, tab: McpTab, cx: &mut Context<Self>) {
+        if self.tab != tab {
+            self.tab = tab;
+            self.selected = None;
+            self.form.clear();
+            self.form_error = None;
+            self.call = CallState::Idle;
+            self.call_task = None;
+        }
+        cx.notify();
+    }
+
+    fn current_len(&self) -> usize {
+        match self.tab {
+            McpTab::Tools => self.tools.items().len(),
+            McpTab::Resources => self.resources.items().len(),
+            McpTab::Prompts => self.prompts.items().len(),
+        }
+    }
+
+    /// 选中当前页的第 `ix` 项：工具按 inputSchema、提示按参数表生成表单
+    pub fn select(&mut self, ix: usize, window: &mut Window, cx: &mut Context<Self>) {
+        if ix >= self.current_len() {
+            return;
+        }
+        self.selected = Some(ix);
+        self.form_error = None;
+        self.call = CallState::Idle;
+        self.call_task = None;
+        let specs: Vec<FormFieldSpec> = match self.tab {
+            McpTab::Tools => schema::form_fields(&self.tools.items()[ix].input_schema),
+            McpTab::Resources => Vec::new(),
+            McpTab::Prompts => self.prompts.items()[ix]
+                .arguments
+                .iter()
+                .map(|a| FormFieldSpec {
+                    name: a.name.clone(),
+                    kind: FieldKind::String,
+                    required: a.required,
+                    description: a.description.clone(),
+                })
+                .collect(),
+        };
+        self.form = specs
+            .into_iter()
+            .map(|spec| {
+                let hint = placeholder(&spec.kind);
+                let input = cx.new(|cx| InputState::new(window, cx).placeholder(hint));
+                FormRow { spec, input }
+            })
+            .collect();
+        cx.notify();
+    }
+
+    /// 调用选中的工具 / 读取资源 / 获取提示
+    pub fn invoke(&mut self, cx: &mut Context<Self>) {
+        let (Some(ix), Some(client)) = (self.selected, self.client.clone()) else {
+            return;
+        };
+        if matches!(self.call, CallState::Running) {
+            return;
+        }
+        let values: Vec<(String, String)> = self
+            .form
+            .iter()
+            .map(|r| (r.spec.name.clone(), r.input.read(cx).value().to_string()))
+            .collect();
+        let specs: Vec<FormFieldSpec> = self.form.iter().map(|r| r.spec.clone()).collect();
+        enum Op {
+            Tool(String, getcat_core::mcp::JsonValue),
+            Resource(String),
+            Prompt(String, Vec<(String, String)>),
+        }
+        let op = match self.tab {
+            McpTab::Tools => match schema::build_arguments(&specs, &values) {
+                Ok(args) => Op::Tool(self.tools.items()[ix].name.clone(), args),
+                Err(e) => {
+                    self.form_error =
+                        Some(tr!("mcp.form_error", field = e.field, message = e.message));
+                    cx.notify();
+                    return;
+                }
+            },
+            McpTab::Resources => Op::Resource(self.resources.items()[ix].uri.clone()),
+            McpTab::Prompts => {
+                if let Some(missing) = specs
+                    .iter()
+                    .zip(&values)
+                    .find(|(s, (_, v))| s.required && v.is_empty())
+                {
+                    self.form_error = Some(tr!(
+                        "mcp.form_error",
+                        field = missing.0.name.clone(),
+                        message = "required"
+                    ));
+                    cx.notify();
+                    return;
+                }
+                let args = values.into_iter().filter(|(_, v)| !v.is_empty()).collect();
+                Op::Prompt(self.prompts.items()[ix].name.clone(), args)
+            }
+        };
+        self.form_error = None;
+        self.call = CallState::Running;
+        let generation = self.generation;
+        let work = Tokio::spawn(cx, async move {
+            let mut c = client.lock().await;
+            match op {
+                Op::Tool(name, args) => c.call_tool(&name, args).await,
+                Op::Resource(uri) => c.read_resource(&uri).await,
+                Op::Prompt(name, args) => c.get_prompt(&name, args).await,
+            }
+        });
+        self.call_task = Some(cx.spawn(async move |this, cx| {
+            let result = work.await;
+            let _ = this.update(cx, |this, cx| {
+                if this.generation != generation {
+                    return;
+                }
+                this.call = match result {
+                    Ok(Ok(out)) => CallState::Done {
+                        pretty: result_text(&out.result),
+                        outcome: out,
+                    },
+                    Ok(Err(e)) => CallState::Failed(mcp_error_text(&e)),
+                    Err(e) => CallState::Failed(e.to_string().into()),
+                };
+                cx.notify();
+            });
+        }));
+        cx.notify();
+    }
+}
+
+fn slot<T>(r: Result<Vec<T>, McpError>) -> ListSlot<T> {
+    match r {
+        Ok(items) => ListSlot::Ready(items),
+        Err(e) => ListSlot::Failed(mcp_error_text(&e)),
+    }
+}
+
+fn placeholder(kind: &FieldKind) -> SharedString {
+    match kind {
+        FieldKind::String => tr!("mcp.kind_string"),
+        FieldKind::Number => tr!("mcp.kind_number"),
+        FieldKind::Integer => tr!("mcp.kind_integer"),
+        FieldKind::Boolean => "true | false".into(),
+        FieldKind::Enum(options) => options
+            .iter()
+            .map(schema::enum_label)
+            .collect::<Vec<_>>()
+            .join(" | ")
+            .into(),
+        FieldKind::Json => tr!("mcp.kind_json"),
+    }
+}
+
+/// 结果 JSON 美化后截断到 [`RESULT_JSON_LIMIT`]（按字符边界）
+fn result_text(result: &getcat_core::mcp::JsonValue) -> SharedString {
+    let mut json =
+        String::from_utf8_lossy(&pretty_json(result.to_string().as_bytes())).into_owned();
+    if json.len() > RESULT_JSON_LIMIT {
+        let mut cut = RESULT_JSON_LIMIT;
+        while !json.is_char_boundary(cut) {
+            cut -= 1;
+        }
+        json.truncate(cut);
+        json.push_str("\n…");
+    }
+    json.into()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{RESULT_JSON_LIMIT, result_text};
+    use getcat_core::mcp::JsonValue;
+
+    #[test]
+    fn result_text_is_pretty_and_capped() {
+        let small: JsonValue = serde_json::json!({"a": 1});
+        assert_eq!(result_text(&small).as_ref(), "{\n  \"a\": 1\n}");
+        // 超大结果截断到上限（按字符边界），末尾标省略号
+        let big: JsonValue = serde_json::json!({"text": "文".repeat(RESULT_JSON_LIMIT)});
+        let text = result_text(&big);
+        assert!(text.len() <= RESULT_JSON_LIMIT + "\n…".len());
+        assert!(text.ends_with('…'));
+    }
+}

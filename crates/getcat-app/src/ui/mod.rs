@@ -14,6 +14,7 @@ pub mod import_sheet;
 pub mod kind_menu;
 pub mod kv_table;
 pub mod mcp_sheet;
+pub mod mcp_view;
 pub mod model_compare_sheet;
 pub mod ops_table;
 pub mod request_options;
