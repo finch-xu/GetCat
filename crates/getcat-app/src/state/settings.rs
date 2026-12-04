@@ -1,15 +1,14 @@
-//! 应用设置（全局）：内存里一份 [`AppSettings`]，改动后同步写 `settings.json`、
-//! 重建 HTTP client（请求段改了才重建）、把编辑器字号套到主题上、切换界面语言。
+//! Applies app-wide preferences and queues changes to `settings.json` through the store.
 
 use getcat_core::model::{AppSettings, EDITOR_FONT_SIZE_RANGE};
-use gpui_kit::component::Theme;
-use gpui_kit::{App, Global, px};
+use gpui_kit::{App, Global};
 
 use crate::bridge;
 use crate::i18n;
 use crate::state::store::store;
 use crate::state::update;
 use crate::state::variables::VariablesHandle;
+use crate::theme;
 
 pub struct SettingsHandle {
     settings: AppSettings,
@@ -54,9 +53,10 @@ pub fn update(cx: &mut App, f: impl FnOnce(&mut AppSettings)) {
     if next.request != before.request {
         bridge::rebuild_client(cx, &next.request);
     }
-    if next.editor_font_size != before.editor_font_size {
-        Theme::global_mut(cx).mono_font_size = px(next.editor_font_size as f32);
-        cx.refresh_windows();
+    if next.editor_font_family != before.editor_font_family
+        || next.editor_font_size != before.editor_font_size
+    {
+        apply_editor_font(&next, cx);
     }
     if next.language != before.language {
         i18n::apply(next.language, cx);
@@ -79,9 +79,17 @@ pub fn reset(cx: &mut App) {
     update(cx, |s| *s = AppSettings::default());
 }
 
-/// 把一份设置整体套到运行时（启动与恢复默认时用）。
+/// Apply the stored preferences before the first window renders.
 fn apply(settings: &AppSettings, cx: &mut App) {
     bridge::rebuild_client(cx, &settings.request);
-    Theme::global_mut(cx).mono_font_size = px(settings.editor_font_size as f32);
+    apply_editor_font(settings, cx);
     i18n::apply(settings.language, cx);
+}
+
+fn apply_editor_font(settings: &AppSettings, cx: &mut App) {
+    theme::apply_editor_font(
+        settings.editor_font_family.as_deref(),
+        settings.editor_font_size,
+        cx,
+    );
 }

@@ -1234,6 +1234,9 @@ pub struct AppSettings {
     /// 请求 / 响应编辑器的等宽字号（px）。
     #[serde(default = "default_editor_font_size")]
     pub editor_font_size: u32,
+    /// The selected monospace family, or the theme default.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub editor_font_family: Option<String>,
     /// 启动后自动向 GitHub Releases 查询一次新版本（只检查，不下载）。
     #[serde(default = "default_true")]
     pub check_updates_on_launch: bool,
@@ -1268,6 +1271,7 @@ impl Default for AppSettings {
         Self {
             request: RequestSettings::default(),
             editor_font_size: default_editor_font_size(),
+            editor_font_family: None,
             check_updates_on_launch: true,
             language: LanguagePref::System,
             update_source: UpdateSourcePref::Auto,

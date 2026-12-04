@@ -1,6 +1,6 @@
 //! 设置对话框：左侧分类（gpui-component `Settings` 自带的侧栏 + 搜索），右侧是具体设置项。
 //!
-//! 设置值的读写都走 [`crate::state::settings`]（请求段改了重建 HTTP client、字号直接套到主题），
+//! App preferences are read and written through [`crate::state::settings`].
 //! 主题偏好仍记在 [`Workspace`]（它属于布局状态，写进 `workspace.json`）。
 
 use getcat_core::model::{
@@ -8,13 +8,14 @@ use getcat_core::model::{
     ThemePref, UpdateSourcePref,
 };
 use gpui_kit::component::{
-    ActiveTheme, Disableable, Icon, IconName, Sizable, WindowExt,
+    ActiveTheme, Disableable, Icon, IconName, IndexPath, Sizable, WindowExt,
     button::{Button, ButtonVariants},
     description_list::DescriptionList,
     dialog::DialogFooter,
     h_flex,
     link::Link,
     progress::Progress,
+    select::{SearchableVec, Select, SelectEvent, SelectItem, SelectState},
     setting::{
         NumberFieldOptions, SelectIndex, SettingField, SettingGroup, SettingItem, SettingPage,
         Settings,
@@ -35,6 +36,7 @@ use crate::i18n::tr;
 use crate::state::settings;
 use crate::state::update::{self, InstallKind};
 use crate::state::workspace::Workspace;
+use crate::theme;
 use crate::ui::client_certs_editor::ClientCertsEditor;
 use crate::ui::text::{language_label, theme_label, update_source_label};
 
@@ -206,6 +208,13 @@ fn general_page(workspace: WeakEntity<Workspace>) -> SettingPage {
                 )
                 .item(
                     SettingItem::new(
+                        tr!("settings.editor_font_family"),
+                        SettingField::render(|_, window, cx| editor_font_picker(window, cx)),
+                    )
+                    .description(tr!("settings.editor_font_family_desc")),
+                )
+                .item(
+                    SettingItem::new(
                         tr!("settings.editor_font_size"),
                         SettingField::number_input(
                             NumberFieldOptions {
@@ -226,6 +235,85 @@ fn general_page(workspace: WeakEntity<Workspace>) -> SettingPage {
     #[cfg(target_os = "linux")]
     let page = page.group(linux_system_group());
     page
+}
+
+#[derive(Clone)]
+struct EditorFontChoice(Option<SharedString>);
+
+impl SelectItem for EditorFontChoice {
+    type Value = Option<SharedString>;
+
+    fn title(&self) -> SharedString {
+        self.0
+            .clone()
+            .unwrap_or_else(|| tr!("settings.editor_font_default"))
+    }
+
+    fn value(&self) -> &Self::Value {
+        &self.0
+    }
+}
+
+fn editor_font_picker(window: &mut Window, cx: &mut App) -> impl IntoElement + use<> {
+    let preferred = settings::settings(cx).editor_font_family;
+    let families = theme::editor_font_families(cx);
+    let selected_index = match preferred.as_deref() {
+        None => Some(IndexPath::default()),
+        Some(family) => families
+            .iter()
+            .position(|name| name == family)
+            .map(|index| IndexPath::default().row(index + 1)),
+    };
+    let state = window.use_keyed_state("editor-font-picker", cx, |window, cx| {
+        let items = std::iter::once(EditorFontChoice(None))
+            .chain(
+                theme::editor_font_families(cx)
+                    .iter()
+                    .map(|name| EditorFontChoice(Some(name.clone().into()))),
+            )
+            .collect::<Vec<_>>();
+        cx.subscribe_self(
+            |_, event: &SelectEvent<SearchableVec<EditorFontChoice>>, cx| {
+                if let SelectEvent::Confirm(Some(family)) = event {
+                    settings::update(cx, |settings| {
+                        settings.editor_font_family = family.as_ref().map(ToString::to_string);
+                    });
+                }
+            },
+        )
+        .detach();
+        SelectState::new(SearchableVec::from(items), selected_index, window, cx).searchable(true)
+    });
+
+    let selected_value = selected_index.map(|_| preferred.clone().map(SharedString::from));
+    if state.read(cx).selected_value() != selected_value.as_ref() {
+        state.update(cx, |state, cx| match &selected_value {
+            Some(value) => state.set_selected_value(value, window, cx),
+            None => state.set_selected_index(None, window, cx),
+        });
+    }
+
+    let unavailable = preferred.filter(|_| selected_index.is_none());
+    v_flex()
+        .w(px(192.))
+        .gap_1()
+        .child(
+            Select::new(&state)
+                .id("editor-font")
+                .w_full()
+                .menu_width(px(240.))
+                .accessibility_label(tr!("settings.editor_font_family"))
+                .placeholder(tr!("settings.editor_font_default"))
+                .search_placeholder(tr!("settings.editor_font_search")),
+        )
+        .when_some(unavailable, |field, font| {
+            field.child(
+                div()
+                    .text_xs()
+                    .text_color(cx.theme().muted_foreground)
+                    .child(tr!("settings.editor_font_unavailable", font = font)),
+            )
+        })
 }
 
 /// Linux 专属：「加入应用菜单」开关。真值是 .desktop 文件存不存在，不进 settings.json，

@@ -10,25 +10,39 @@ use gpui_kit::component::{
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    App, InteractiveElement, IntoElement, ListHorizontalSizingBehavior, ParentElement, Role,
-    SharedString, StatefulInteractiveElement, Styled, UniformListScrollHandle, Window, div, px,
-    uniform_list,
+    App, InteractiveElement, IntoElement, ListHorizontalSizingBehavior, ParentElement, Pixels,
+    Role, SharedString, StatefulInteractiveElement, Styled, UniformListScrollHandle, Window, div,
+    font, px, uniform_list,
 };
 
 use crate::i18n::tr;
 use crate::ui::format_bytes;
 use crate::ui::selectable_lines::{LinesSelection, participant_layer};
 
-/// 每行固定高度（uniform_list 要求等高；按第一项测量，所有行都用同一个 h()）。
-pub const LINE_HEIGHT_PX: f32 = 20.;
+pub(crate) const MIN_CODE_ROW_HEIGHT: Pixels = px(20.);
+
+/// Uniform lists need a single height even when visible rows use fallback fonts.
+pub(crate) fn code_row_height(cx: &App) -> Pixels {
+    let text = cx.text_system();
+    let theme = cx.theme();
+    let size = theme.mono_font_size;
+    let id = text.resolve_font(&font(theme.mono_font_family.clone()));
+    let font_height = text.ascent(id, size).abs() + text.descent(id, size).abs();
+    MIN_CODE_ROW_HEIGHT.max((font_height.max(size) + px(2.)).ceil())
+}
 
 fn digits(n: usize) -> usize {
     n.max(1).ilog10() as usize + 1
 }
 
-/// 行号栏宽度（px）：行文本从这个 x 偏移开始。选择引擎把鼠标 x 换算成列时也用它。
-pub fn gutter_px(line_count: usize) -> f32 {
-    16. + 8. * digits(line_count) as f32
+pub(crate) fn code_gutter_width(line_count: usize, cx: &App) -> Pixels {
+    let text = cx.text_system();
+    let theme = cx.theme();
+    let id = text.resolve_font(&font(theme.mono_font_family.clone()));
+    let digit_width = text
+        .advance(id, theme.mono_font_size, '0')
+        .map_or(px(8.), |advance| advance.width.ceil().max(px(8.)));
+    px(16.) + digit_width * digits(line_count)
 }
 
 /// 按行虚拟化渲染整份文档：行号 + 文本；超过 MAX_LINE_CHARS 的行截断并标注。
@@ -46,7 +60,9 @@ pub fn render_text_lines(
 ) -> impl IntoElement {
     let line_count = doc.line_count();
     let longest = doc.longest_line();
-    let gutter = px(gutter_px(line_count));
+    let gutter = code_gutter_width(line_count, cx);
+    let row_height = code_row_height(cx);
+    selection.set_row_height(row_height);
     let muted = cx.theme().muted_foreground;
     let warning = cx.theme().warning;
     let selection_color = cx.theme().selection;
@@ -57,7 +73,7 @@ pub fn render_text_lines(
             .map(|ix| {
                 let clipped = clip_line(doc.line(ix));
                 h_flex()
-                    .h(px(LINE_HEIGHT_PX))
+                    .h(row_height)
                     .items_center()
                     .whitespace_nowrap()
                     .child(
@@ -120,7 +136,8 @@ pub fn render_sse_events(
     let muted = cx.theme().muted_foreground;
     let accent = cx.theme().primary;
     let warning = cx.theme().warning;
-    let gutter = px(16. + 8. * digits(count) as f32);
+    let gutter = code_gutter_width(count, cx);
+    let row_height = code_row_height(cx);
     // 最长行给 with_width_from_item 量宽用。event 名列定宽，行宽只由 data 决定；
     // 按字节数近似字符数（len() 是 O(1)，整趟 O(行数)），并对齐 clip_line 的截断上限。
     let longest = rows
@@ -134,7 +151,7 @@ pub fn render_sse_events(
                 let (event, data) = &rows[ix];
                 let clipped = clip_line(data);
                 h_flex()
-                    .h(px(LINE_HEIGHT_PX))
+                    .h(row_height)
                     .items_center()
                     .whitespace_nowrap()
                     .child(

@@ -11,7 +11,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use crate::i18n::tr;
-use crate::ui::body_view::LINE_HEIGHT_PX;
+use crate::ui::body_view::{code_gutter_width, code_row_height};
 
 pub const COMPARE_SHEET_WIDTH: f32 = 760.;
 
@@ -171,6 +171,8 @@ impl Render for CompareSheet {
                     tr!("compare.summary", deleted = deleted, inserted = inserted)
                 };
                 let lines = lines.clone();
+                let row_height = code_row_height(cx);
+                let gutter = code_gutter_width(lines.len(), cx).max(px(40.));
                 let list = uniform_list("compare-lines", lines.len(), move |range, _, cx| {
                     let mono = cx.theme().mono_font_family.clone();
                     let size = cx.theme().mono_font_size;
@@ -189,7 +191,7 @@ impl Render for CompareSheet {
                             };
                             let num = |n: Option<usize>| {
                                 div()
-                                    .w(px(40.))
+                                    .w(gutter)
                                     .flex_none()
                                     .text_right()
                                     .pr_1()
@@ -197,7 +199,7 @@ impl Render for CompareSheet {
                                     .child(n.map(|n| n.to_string()).unwrap_or_default())
                             };
                             h_flex()
-                                .h(px(LINE_HEIGHT_PX))
+                                .h(row_height)
                                 .w_full()
                                 .font_family(mono.clone())
                                 .text_size(size)

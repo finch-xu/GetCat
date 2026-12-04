@@ -17,6 +17,7 @@
 //! gpui-component 的默认灰。
 
 use getcat_core::model::Method;
+use std::cell::OnceCell;
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -24,7 +25,7 @@ use gpui_kit::component::{
     ActiveTheme, Theme, ThemeConfig, ThemeRegistry, highlighter::HighlightTheme,
     scroll::ScrollbarMode,
 };
-use gpui_kit::{App, Hsla, rgb};
+use gpui_kit::{App, Global, Hsla, SharedString, font, px, rgb};
 
 const THEME_JSON: &str = include_str!("theme.json");
 const LIGHT: &str = "GetCat Light";
@@ -138,6 +139,57 @@ pub fn palette(cx: &App) -> &'static Palette {
     }
 }
 
+struct EditorFonts {
+    default_family: SharedString,
+    families: OnceCell<Vec<String>>,
+}
+
+impl Global for EditorFonts {}
+
+fn editor_fonts(cx: &mut App) -> &EditorFonts {
+    if !cx.has_global::<EditorFonts>() {
+        cx.set_global(EditorFonts {
+            default_family: cx.theme().mono_font_family.clone(),
+            families: OnceCell::new(),
+        });
+    }
+    cx.global::<EditorFonts>()
+}
+
+pub(crate) fn editor_font_families(cx: &mut App) -> &[String] {
+    let text = cx.text_system().clone();
+    editor_fonts(cx).families.get_or_init(|| {
+        let size = px(16.);
+        text.all_font_names()
+            .into_iter()
+            .filter(|family| {
+                let id = text.resolve_font(&font(family.clone()));
+                let Ok(space) = text.advance(id, size, ' ') else {
+                    return false;
+                };
+                // GPUI exposes family names and glyph metrics across platforms.
+                // Check characters with distinct widths in proportional fonts.
+                space.width > px(0.)
+                    && ['i', 'W', '0', '{', '}'].into_iter().all(|ch| {
+                        text.advance(id, size, ch)
+                            .is_ok_and(|advance| (advance.width - space.width).abs() < px(0.01))
+                    })
+            })
+            .collect()
+    })
+}
+
+pub(crate) fn apply_editor_font(family: Option<&str>, size: u32, cx: &mut App) {
+    let default_family = editor_fonts(cx).default_family.clone();
+    let family = family
+        .filter(|family| editor_font_families(cx).iter().any(|name| name == family))
+        .map_or(default_family, |family| family.to_owned().into());
+    Theme::update(cx, |theme| {
+        theme.mono_font_family = family;
+        theme.mono_font_size = px(size as f32);
+    });
+}
+
 /// 把 GetCat 的浅色 / 深色配色装成当前主题。
 ///
 /// 必须在 `gpui_kit::component::init` 之后调用。任何一步失败都只记日志：
@@ -179,6 +231,29 @@ mod tests {
     use super::*;
     use gpui_kit::component::{ActiveTheme, ThemeMode};
     use gpui_kit::{Hsla, TestAppContext};
+
+    #[gpui_kit::test]
+    fn editor_font_survives_theme_changes_and_can_be_reset(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            install(cx);
+            let default_family = cx.theme().mono_font_family.clone();
+            cx.set_global(EditorFonts {
+                default_family: default_family.clone(),
+                families: OnceCell::from(vec!["Example Mono".to_owned()]),
+            });
+
+            apply_editor_font(Some("Example Mono"), 17, cx);
+            for mode in [ThemeMode::Light, ThemeMode::Dark, ThemeMode::Light] {
+                Theme::change(mode, None, cx);
+                assert_eq!(cx.theme().mono_font_family, "Example Mono");
+                assert_eq!(cx.theme().mono_font_size, px(17.));
+            }
+            apply_editor_font(None, 13, cx);
+            assert_eq!(cx.theme().mono_font_family, default_family);
+            assert_eq!(cx.theme().mono_font_size, px(13.));
+        });
+    }
 
     fn hex(color: Hsla) -> u32 {
         let rgba = gpui_kit::Rgba::from(color);
