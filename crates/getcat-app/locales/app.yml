@@ -3194,6 +3194,36 @@ settings:
     zh-TW: 跟隨系統會按系統偏好語言選擇，沒有相符的語言時使用英文
     ja: 「システムに従う」はシステムの優先言語から選び、一致する言語がなければ英語になります
     fr: « Suivre le système » choisit parmi vos langues préférées et utilise l’anglais à défaut
+  editor_font_family:
+    en: Editor font
+    zh-CN: 编辑器字体
+    zh-TW: 編輯器字型
+    ja: エディタのフォント
+    fr: Police de l’éditeur
+  editor_font_family_desc:
+    en: Monospace font used for requests, responses, and other code text
+    zh-CN: 用于请求、响应及其他代码文本的等宽字体
+    zh-TW: 用於請求、回應及其他程式碼文字的等寬字型
+    ja: リクエスト、レスポンス、その他のコード表示に使う等幅フォント
+    fr: Police à chasse fixe utilisée pour les requêtes, les réponses et les autres textes de code
+  editor_font_default:
+    en: Default
+    zh-CN: 默认
+    zh-TW: 預設
+    ja: デフォルト
+    fr: Par défaut
+  editor_font_search:
+    en: Search fonts…
+    zh-CN: 搜索字体…
+    zh-TW: 搜尋字型…
+    ja: フォントを検索…
+    fr: Rechercher une police…
+  editor_font_unavailable:
+    en: "%{font} (unavailable, using default)"
+    zh-CN: "%{font}（不可用，正在使用默认字体）"
+    zh-TW: "%{font}（無法使用，已套用預設字型）"
+    ja: "%{font}（利用できないためデフォルトを使用）"
+    fr: "%{font} (indisponible, police par défaut utilisée)"
   editor_font_size:
     en: Editor font size
     zh-CN: 编辑器字号

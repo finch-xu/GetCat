@@ -390,6 +390,27 @@ mod tests {
     use crate::model::{RequestDraft, SavedRequest, ThemePref};
     use crate::store::codec::encode;
 
+    #[test]
+    fn settings_codec_preserves_an_editor_font_family() {
+        let settings: AppSettings =
+            decode(br#"{"version":1,"editor_font_family":"Example Mono","editor_font_size":17}"#)
+                .unwrap();
+        let encoded = encode(&settings).unwrap();
+        let json: serde_json::Value = serde_json::from_slice(&encoded).unwrap();
+        assert_eq!(json["editor_font_family"], "Example Mono");
+        assert_eq!(json["editor_font_size"], 17);
+    }
+
+    #[test]
+    fn settings_codec_keeps_the_default_for_older_files() {
+        let settings: AppSettings = decode(br#"{"version":1,"editor_font_size":17}"#).unwrap();
+        assert_eq!(settings.editor_font_family, None);
+        assert_eq!(settings.editor_font_size, 17);
+        let encoded = encode(&settings).unwrap();
+        let json: serde_json::Value = serde_json::from_slice(&encoded).unwrap();
+        assert!(json.get("editor_font_family").is_none());
+    }
+
     fn layout() -> (tempfile::TempDir, Layout) {
         let dir = tempfile::tempdir().unwrap();
         let layout = Layout::new(dir.path().to_path_buf());

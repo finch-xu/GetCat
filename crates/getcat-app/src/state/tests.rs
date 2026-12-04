@@ -30,7 +30,7 @@ use getcat_core::store::{Store, codec::decode};
 use getcat_core::tls::{CertWarning, CertificateInfo};
 use gpui_kit::base::TextSelection;
 use gpui_kit::component::{
-    ActiveTheme, IndexPath, Root, WindowExt,
+    ActiveTheme, IndexPath, Root, Theme, WindowExt,
     input::{InputEvent, InputState},
     select::{SelectEvent, SelectState},
 };
@@ -56,7 +56,7 @@ use crate::state::workspace::{
     DeleteFolderMode, FolderError, SIDEBAR_DEFAULT_WIDTH, SIDEBAR_MAX_WIDTH, SIDEBAR_MIN_WIDTH,
     SidebarSection, ToolSection, Workspace, save_dialog_default_name,
 };
-use crate::ui::body_view::{LINE_HEIGHT_PX, gutter_px};
+use crate::ui::body_view::{code_gutter_width, code_row_height};
 use crate::ui::kv_table::{KvPlaceholder, KvTable, RowKind};
 use crate::ui::ops_table::{OpsMode, OpsTable, OpsTableEvent, PostRowKind};
 use crate::ui::sidebar::SAVED_ROW_HEIGHT;
@@ -115,6 +115,10 @@ fn dragging_across_virtual_rows_selects_their_text(cx: &mut TestAppContext) {
         BodyStore::in_memory(text.into_bytes()),
         cx,
     );
+    drag_across_first_two_virtual_rows(&tab, cx);
+}
+
+fn drag_across_first_two_virtual_rows(tab: &Entity<RequestTab>, cx: &mut VisualTestContext) {
     cx.update(|window, cx| {
         let _ = window.draw(cx);
     });
@@ -122,14 +126,19 @@ fn dragging_across_virtual_rows_selects_their_text(cx: &mut TestAppContext) {
         .read_with(cx, |t, _| t.lines_selection.bounds())
         .expect("the lines region was painted");
     // 行文本从行号栏之后开始；从第 0 行文字左侧一点按下，拖到第 1 行行尾之外抬起
-    let gutter = px(gutter_px(EDITOR_MAX_LINES + 1));
+    let (gutter, row_height) = cx.read(|app| {
+        (
+            code_gutter_width(EDITOR_MAX_LINES + 1, app),
+            code_row_height(app),
+        )
+    });
     let start = point(
         bounds.left() + gutter - px(2.),
-        bounds.top() + px(LINE_HEIGHT_PX / 2.),
+        bounds.top() + row_height / 2.,
     );
     let end = point(
         bounds.left() + gutter + px(300.),
-        bounds.top() + px(LINE_HEIGHT_PX * 1.5),
+        bounds.top() + row_height * 1.5,
     );
     cx.simulate_mouse_down(start, MouseButton::Left, Modifiers::default());
     cx.simulate_mouse_move(end, Some(MouseButton::Left), Modifiers::default());
@@ -142,6 +151,26 @@ fn dragging_across_virtual_rows_selects_their_text(cx: &mut TestAppContext) {
             "两行被整行选中，复制文本按原文行尾拼接"
         );
     });
+}
+
+#[gpui_kit::test]
+fn large_editor_text_increases_virtual_response_row_height(cx: &mut TestAppContext) {
+    let (tab, cx) = tab_in_root_window(cx);
+    cx.update(|_, cx| Theme::update(cx, |theme| theme.mono_font_size = px(24.)));
+    install_done_with(
+        &tab,
+        "text/plain",
+        BodyStore::in_memory(virtual_tier_lines().into_bytes()),
+        cx,
+    );
+    draw_tab(&tab, cx);
+
+    cx.read(|app| {
+        let list = tab.read(app).body_scroll.0.borrow();
+        let layout = list.last_item_size.expect("body list was laid out");
+        assert!(layout.contents.height > px(24. * (EDITOR_MAX_LINES + 1) as f32));
+    });
+    drag_across_first_two_virtual_rows(&tab, cx);
 }
 
 #[gpui_kit::test]
@@ -718,7 +747,7 @@ fn large_text_body_renders_as_virtual_rows(cx: &mut TestAppContext) {
             .expect("body list was laid out");
         assert_eq!(
             body.contents.height,
-            px(LINE_HEIGHT_PX * (EDITOR_MAX_LINES + 1) as f32)
+            code_row_height(app) * (EDITOR_MAX_LINES + 1)
         );
         assert!(body.item.height < body.contents.height / 100.);
         if let ResponseState::Done { view, .. } = &t.response {
@@ -4365,6 +4394,29 @@ fn settings_update_persists_and_applies_font_size(cx: &mut TestAppContext) {
 
     cx.update(|_, cx| settings::reset(cx));
     cx.read(|app| assert_eq!(settings::settings(app), AppSettings::default()));
+}
+
+#[gpui_kit::test]
+fn settings_keep_an_unavailable_editor_font_preference(cx: &mut TestAppContext) {
+    let _locale = crate::i18n::locale_test_lock();
+    let (cx, store, _dir) = init_with_store(cx);
+    let missing = "GetCat Test Missing Font";
+    cx.update(|_, cx| {
+        let default_family = cx.theme().mono_font_family.clone();
+        settings::install(cx, None);
+        Theme::update(cx, |theme| theme.mono_font_family = "Previous Font".into());
+        settings::update(cx, |settings| {
+            settings.editor_font_family = Some(missing.into())
+        });
+        assert_eq!(cx.theme().mono_font_family, default_family);
+    });
+    assert!(store.flush());
+    let saved = read_settings(&store).expect("settings.json written");
+    assert_eq!(saved.editor_font_family.as_deref(), Some(missing));
+    cx.update(|_, cx| {
+        settings::reset(cx);
+        assert_eq!(settings::settings(cx).editor_font_family, None);
+    });
 }
 
 /// 更新源跟随设置即时切换：自动模式随界面语言变，显式选择压过语言；全程不重建 Updater 实体。

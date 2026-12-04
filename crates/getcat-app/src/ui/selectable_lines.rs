@@ -30,7 +30,7 @@ use gpui_kit::{
     transparent_black,
 };
 
-use crate::ui::body_view::LINE_HEIGHT_PX;
+use crate::ui::body_view::MIN_CODE_ROW_HEIGHT;
 
 /// 一份响应体作为选择参与者的稳定状态；随 `RequestTab` 存活。
 pub struct LinesSelection {
@@ -45,6 +45,7 @@ pub struct LinesSelection {
 #[derive(Default)]
 struct Shared {
     doc: RefCell<Option<Arc<TextDoc>>>,
+    row_height: Cell<Pixels>,
     /// 引擎最近一次发布的快照（端点是内容坐标，不随滚动变化）
     snapshot: Cell<Option<TextSelectionSnapshot>>,
     /// ⌘A 全选：引擎侧用 `set_local_selection` 标记，这里记一份给复制与绘制用
@@ -77,7 +78,8 @@ impl Shared {
         if count == 0 {
             return None;
         }
-        let ix = (f32::from(content.y) / LINE_HEIGHT_PX).floor().max(0.) as usize;
+        let height = self.row_height.get().max(MIN_CODE_ROW_HEIGHT);
+        let ix = (content.y / height).floor().max(0.) as usize;
         Some(ix.min(count - 1))
     }
 
@@ -192,6 +194,10 @@ impl Shared {
 }
 
 impl LinesSelection {
+    pub(crate) fn set_row_height(&self, height: Pixels) {
+        self.shared.row_height.set(height);
+    }
+
     pub fn new(window: &Window, cx: &mut App) -> Self {
         let handle = TextSelectionHandle::new("", cx);
         let shared = Rc::new(Shared::default());
