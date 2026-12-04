@@ -3,13 +3,11 @@
 use getcat_core::body::tier::ViewTier;
 use getcat_core::http::{BodyStore, RequestError};
 use getcat_core::model::HttpVersionPref;
-use getcat_core::tls::CertificateInfo;
 use gpui_kit::component::{
     ActiveTheme, Disableable, Icon, IconName, Selectable, Sizable,
     alert::Alert,
     button::{Button, ButtonVariants},
     clipboard::Clipboard,
-    description_list::DescriptionList,
     h_flex,
     input::{Editor, SelectAll},
     kbd::Kbd,
@@ -25,9 +23,9 @@ use gpui_kit::prelude::FluentBuilder as _;
 // `#[test]` 属性宏并与标准库同名冲突。编译器报"找不到 X"时把 X 加进这里，不要改回通配符。
 use gpui_kit::base::{Presence, Transition, animation};
 use gpui_kit::{
-    AnyElement, App, Context, Div, ElementId, FontWeight, InteractiveElement, IntoElement,
-    ParentElement, Role, SharedString, StatefulInteractiveElement, Styled, Window, div, px,
-    relative, rems,
+    AnyElement, App, Context, DefiniteLength, Div, ElementId, FontWeight, InteractiveElement,
+    IntoElement, ParentElement, Role, SharedString, StatefulInteractiveElement, Styled, Window,
+    div, px, relative, rems,
 };
 
 use crate::assets::ICON_WRAP_TEXT;
@@ -38,6 +36,7 @@ use crate::state::settings;
 use crate::state::variables;
 use crate::ui::body_view::{render_sse_events, render_text_lines};
 use crate::ui::ops_table::{PostRowKind, row_texts, scope_label};
+use crate::ui::response_info::{SelectableOrder, kv_row};
 use crate::ui::text::{
     cert_warning_label, content_kind_label, error_detail, error_kind, op_detail, op_outcome_label,
     tier_notice,
@@ -50,7 +49,7 @@ const STATUS_ARRIVAL_DURATION: std::time::Duration = std::time::Duration::from_m
 use getcat_core::model::{PreOpKind, Ulid, VarScope, VariableSets};
 use getcat_core::ops::OpOutcome;
 
-fn empty_state(text: impl Into<SharedString>, cx: &App) -> AnyElement {
+pub(crate) fn empty_state(text: impl Into<SharedString>, cx: &App) -> AnyElement {
     empty_state_frame(cx).child(text.into()).into_any_element()
 }
 
@@ -98,45 +97,6 @@ fn empty_state_frame(cx: &App) -> Div {
         .text_color(cx.theme().muted_foreground)
 }
 
-/// 「高级信息」里的证书一节：体检结论在前，证书原文字段在后。
-///
-/// 字段值一律原样展示（主体、颁发者、SAN 都是证书里的原文），只有体检结论
-/// 是我们下的判断、需要翻译——与 `ui::text` 的规则一致。
-pub(crate) fn render_certificate(info: &CertificateInfo) -> AnyElement {
-    let san = if info.san.is_empty() {
-        tr!("cert.san_empty").to_string()
-    } else {
-        info.san.join("\n")
-    };
-    let list = DescriptionList::new()
-        .columns(1)
-        .bordered(false)
-        .small()
-        .label_width(rems(7.))
-        .item(tr!("cert.subject"), info.subject.clone(), 1)
-        .item(tr!("cert.issuer"), info.issuer.clone(), 1)
-        .item(tr!("cert.not_before"), info.not_before.clone(), 1)
-        .item(tr!("cert.not_after"), info.not_after.clone(), 1)
-        .item(tr!("cert.san"), san, 1)
-        .item(tr!("cert.serial"), info.serial.clone(), 1)
-        .item(
-            tr!("cert.signature_algorithm"),
-            info.signature_algorithm.clone(),
-            1,
-        )
-        .item(tr!("cert.fingerprint"), info.sha256_fingerprint.clone(), 1);
-
-    v_flex()
-        .gap_3()
-        .children(
-            info.warnings.iter().enumerate().map(|(ix, w)| {
-                Alert::warning(("cert-warning", ix), cert_warning_label(*w)).xsmall()
-            }),
-        )
-        .child(list)
-        .into_any_element()
-}
-
 /// 档位提示：官方 `Alert` 的 banner 形态，底色 / 边框 / 图标全部来自主题。
 fn notice_bar(text: impl Into<SharedString>) -> AnyElement {
     Alert::warning("tier-notice", text.into())
@@ -150,7 +110,7 @@ fn notice_bar(text: impl Into<SharedString>) -> AnyElement {
 /// 长度必须降序：如果 secret A = "abc"、secret B = "abcXYZ" 同时存在，先换 A 会把 B 切掉
 /// 一角——"abcXYZ" 变成 "••••••XYZ"，"XYZ" 这部分本属于 B、却没被掩码，明文露了出来。
 /// 从最长的开始替换就不会有这个问题：位置上如果两个 secret 都能匹配，长的一定先被处理。
-pub(crate) fn secret_values(sets: &VariableSets) -> Vec<String> {
+fn secret_values(sets: &VariableSets) -> Vec<String> {
     // 用 BTreeSet 去重（`dedup()` 只去掉相邻重复，排序后长度相同的重复值不一定相邻）
     let unique: std::collections::BTreeSet<String> = sets
         .globals
@@ -168,7 +128,7 @@ pub(crate) fn secret_values(sets: &VariableSets) -> Vec<String> {
 /// 把 `secrets`（须已按 [`secret_values`] 的长度降序排列）里在 `text` 中出现的子串
 /// 依次换成掩码。断言失败详情里的载荷（如 `Mismatch` 的 actual/expected）可能夹带
 /// 发送时用 `{{secret_var}}` 替换出来的明文，渲染前统一在这里掩掉。
-pub(crate) fn mask_with(text: &str, secrets: &[String]) -> String {
+fn mask_with(text: &str, secrets: &[String]) -> String {
     let mut masked = text.to_string();
     for value in secrets {
         if masked.contains(value.as_str()) {
@@ -287,21 +247,20 @@ impl RequestTab {
     ) -> impl IntoElement {
         // 只取用得上的两样（一个 bool、一个 Copy 枚举），不整份 clone 证书——
         // 那是八个 String，每帧重绘都要重新分配一遍
-        let (is_done, has_pretty, sse_done, headers_count, banner, is_json) = match &self.response {
+        let (is_done, has_pretty, sse_done, banner, is_json) = match &self.response {
             ResponseState::Done { view, .. } => {
                 let cert = view.meta.certificate.as_deref();
                 (
                     true,
                     view.has_pretty(),
                     view.sse.is_some(),
-                    view.header_rows.len(),
                     // 证书没问题时不打扰，只有体检出结果才挂横幅
                     cert.filter(|info| !info.is_trustworthy())
                         .and_then(|info| info.warnings.first().copied()),
                     view.kind == getcat_core::detect::ContentKind::Json && view.sse.is_none(),
                 )
             }
-            _ => (false, false, false, 0, None, false),
+            _ => (false, false, false, None, false),
         };
         let section = self.response_section;
         let ops_report = self.ops_report();
@@ -445,11 +404,7 @@ impl RequestTab {
                             }))
                             .children(sections.iter().map(|s| match s {
                                 ResponseSection::Body => Tab::new().label("Body"),
-                                ResponseSection::Basic => Tab::new().label(if headers_count > 0 {
-                                    tr!("response.section_basic_count", count = headers_count)
-                                } else {
-                                    tr!("response.section_basic")
-                                }),
+                                ResponseSection::Headers => Tab::new().label("Headers"),
                                 ResponseSection::Advanced => {
                                     Tab::new().label(tr!("response.section_advanced"))
                                 }
@@ -641,7 +596,7 @@ impl RequestTab {
             }
             ResponseState::Done { body, view, ops } => match section {
                 ResponseSection::Body => self.render_body_view(body, view, cx),
-                ResponseSection::Basic => self.render_basic_info(view, cx),
+                ResponseSection::Headers => self.render_headers(view, cx),
                 ResponseSection::Advanced => self.render_advanced_info(view, cx),
                 ResponseSection::Ops => match ops {
                     Some(report) => render_ops_report(report, self.saved_folder, cx),
@@ -856,37 +811,53 @@ impl RequestTab {
         view: &ResponseView,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        // 标签 / 值成对的元数据用官方 DescriptionList：标签列宽、间距与字色都由组件定
-        let list = DescriptionList::new()
-            .columns(1)
-            .bordered(false)
-            .small()
-            .label_width(rems(4.5))
-            .item(
+        let label_w: DefiniteLength = rems(5.).into();
+        let mut order = SelectableOrder::new();
+        let type_label = view
+            .meta
+            .content_type
+            .clone()
+            .map(SharedString::from)
+            .unwrap_or_else(|| content_kind_label(view.kind));
+        let list = v_flex()
+            .gap_1()
+            .child(kv_row(
+                "preview-size",
+                label_w,
                 tr!("response.summary.size"),
                 format_bytes(view.meta.body_len),
-                1,
-            )
-            .item(
+                false,
+                &mut order,
+                cx,
+            ))
+            .child(kv_row(
+                "preview-type",
+                label_w,
                 tr!("response.summary.type"),
-                view.meta
-                    .content_type
-                    .clone()
-                    .map(SharedString::from)
-                    .unwrap_or_else(|| content_kind_label(view.kind)),
-                1,
-            )
-            .item(
+                type_label,
+                true,
+                &mut order,
+                cx,
+            ))
+            .child(kv_row(
+                "preview-duration",
+                label_w,
                 tr!("response.summary.duration"),
                 format_duration(view.meta.duration),
-                1,
-            )
-            .when_some(body.path(), |list, path| {
-                list.item(
+                false,
+                &mut order,
+                cx,
+            ))
+            .when_some(body.path(), |v, path| {
+                v.child(kv_row(
+                    "preview-temp-file",
+                    label_w,
                     tr!("response.summary.temp_file"),
                     path.display().to_string(),
-                    1,
-                )
+                    true,
+                    &mut order,
+                    cx,
+                ))
             });
         v_flex()
             .gap_2()

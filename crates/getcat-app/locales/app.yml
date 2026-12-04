@@ -2275,6 +2275,12 @@ response:
     zh-TW: 回應主體為空
     ja: レスポンスボディは空です
     fr: Corps de réponse vide
+  empty_headers:
+    en: No response headers
+    zh-CN: 无响应头
+    zh-TW: 無回應標頭
+    ja: レスポンスヘッダーはありません
+    fr: Aucun en-tête de réponse
   body_aria:
     en: Response body
     zh-CN: 响应 Body
@@ -2434,18 +2440,6 @@ response:
     zh-TW: "這次請求被強制使用 %{version}。如果伺服器不支援，把 URL 列裡的選擇器切回「自動」。"
     ja: "このリクエストは %{version} に固定されています。サーバーが対応していない場合は、URL バーのセレクタを「自動」に戻してください。"
     fr: "Cette requête a été forcée en %{version}. Si le serveur ne la prend pas en charge, remettez le sélecteur de la barre d’URL sur Auto."
-  section_basic:
-    en: "Info"
-    zh-CN: "基本信息"
-    zh-TW: "基本資訊"
-    ja: "基本情報"
-    fr: "Infos"
-  section_basic_count:
-    en: "Info (%{count})"
-    zh-CN: "基本信息 (%{count})"
-    zh-TW: "基本資訊 (%{count})"
-    ja: "基本情報 (%{count})"
-    fr: "Infos (%{count})"
   section_advanced:
     en: "Advanced"
     zh-CN: "高级信息"
@@ -4863,72 +4857,18 @@ model_compare:
     fr: "Prix par million de jetons : entrée · sortie"
 
 info:
-  status:
-    en: "Status"
-    zh-CN: "状态"
-    zh-TW: "狀態"
-    ja: "ステータス"
-    fr: "Statut"
-  duration:
-    en: "Time"
-    zh-CN: "耗时"
-    zh-TW: "耗時"
-    ja: "所要時間"
-    fr: "Durée"
-  size:
-    en: "Size"
-    zh-CN: "大小"
-    zh-TW: "大小"
-    ja: "サイズ"
-    fr: "Taille"
-  http_version:
-    en: "HTTP version"
-    zh-CN: "HTTP 版本"
-    zh-TW: "HTTP 版本"
-    ja: "HTTP バージョン"
-    fr: "Version HTTP"
-  content_type:
-    en: "Content-Type"
-    zh-CN: "Content-Type"
-    zh-TW: "Content-Type"
-    ja: "Content-Type"
-    fr: "Content-Type"
-  content_encoding:
-    en: "Content-Encoding"
-    zh-CN: "Content-Encoding"
-    zh-TW: "Content-Encoding"
-    ja: "Content-Encoding"
-    fr: "Content-Encoding"
   remote_addr:
     en: "Remote address"
     zh-CN: "远端地址"
     zh-TW: "遠端位址"
     ja: "接続先アドレス"
     fr: "Adresse distante"
-  redirects:
-    en: "Redirects"
-    zh-CN: "跳转次数"
-    zh-TW: "重新導向次數"
-    ja: "リダイレクト回数"
-    fr: "Redirections"
-  set_cookies:
-    en: "Set-Cookie"
-    zh-CN: "Set-Cookie"
-    zh-TW: "Set-Cookie"
-    ja: "Set-Cookie"
-    fr: "Set-Cookie"
   final_url:
     en: "Final URL"
     zh-CN: "最终 URL"
     zh-TW: "最終 URL"
     ja: "最終 URL"
     fr: "URL finale"
-  headers_title:
-    en: "Response headers (%{count})"
-    zh-CN: "响应头 (%{count})"
-    zh-TW: "回應標頭 (%{count})"
-    ja: "レスポンスヘッダー (%{count})"
-    fr: "En-têtes de réponse (%{count})"
   alt_svc_h3:
     en: "This server advertises HTTP/3 (Alt-Svc). Pick HTTP/3 in Request options to try it."
     zh-CN: "服务器通过 Alt-Svc 宣告支持 HTTP/3，可在「请求选项」里选择 HTTP/3 试试。"
@@ -5101,20 +5041,6 @@ security:
     zh-TW: "無法判斷"
     ja: "不明"
     fr: "Inconnu"
-
-sent:
-  title:
-    en: "Request as sent"
-    zh-CN: "实际发出的请求"
-    zh-TW: "實際送出的請求"
-    ja: "実際に送信したリクエスト"
-    fr: "Requête envoyée"
-  note:
-    en: "Variables are substituted; values of secret variables are masked. Headers added by the client (Host, Content-Length, compression) are not listed."
-    zh-CN: "变量已替换，secret 变量的值已掩码。客户端自动添加的头（Host、Content-Length、压缩相关）未列出。"
-    zh-TW: "變數已替換，secret 變數的值已遮罩。用戶端自動加入的標頭（Host、Content-Length、壓縮相關）未列出。"
-    ja: "変数は置換済みで、secret 変数の値はマスクされています。クライアントが自動で付けるヘッダー（Host、Content-Length、圧縮関連）は表示されません。"
-    fr: "Variables substituées ; les valeurs des variables secrètes sont masquées. Les en-têtes ajoutés par le client (Host, Content-Length, compression) ne sont pas listés."
 
 timeline:
   prepare:

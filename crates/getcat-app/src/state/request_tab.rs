@@ -29,9 +29,9 @@ use gpui_kit::component::select::{SelectEvent, SelectState};
 use gpui_kit::component::v_flex;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    App, AppContext, Axis, Context, Div, Entity, Global, IntoElement, ListAlignment, ListState,
-    ParentElement, PathPromptOptions, Render, ScrollHandle, ScrollStrategy, SharedString, Styled,
-    Subscription, Task, UniformListScrollHandle, Window, div, point, px,
+    App, AppContext, Axis, Context, Div, Entity, Global, IntoElement, ParentElement,
+    PathPromptOptions, Render, ScrollHandle, ScrollStrategy, SharedString, Styled, Subscription,
+    Task, UniformListScrollHandle, Window, div, point, px,
 };
 
 use tokio::sync::mpsc;
@@ -111,9 +111,9 @@ impl AuthMode {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ResponseSection {
     Body,
-    /// 基本信息：概要（状态、大小、类型、地址…）+ 响应头
-    Basic,
-    /// 高级信息：连接、连接安全、证书、实际发送的请求
+    /// 响应头
+    Headers,
+    /// 高级信息：连接、连接安全、证书
     Advanced,
     Ops,
 }
@@ -122,7 +122,7 @@ impl ResponseSection {
     /// 当前能看到的页签。「高级信息」只在有完成的响应时出现（连接与证书都挂在响应上）；
     /// 「操作」页签只在这次响应挂了前后置操作报告时出现（两边都没有启用的操作时不出现）。
     pub fn visible(has_advanced: bool, has_ops: bool) -> Vec<ResponseSection> {
-        let mut sections = vec![ResponseSection::Body, ResponseSection::Basic];
+        let mut sections = vec![ResponseSection::Body, ResponseSection::Headers];
         if has_advanced {
             sections.push(ResponseSection::Advanced);
         }
@@ -131,14 +131,6 @@ impl ResponseSection {
         }
         sections
     }
-}
-
-/// 实际发出的请求（变量替换、鉴权注入之后）。
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct SentRequest {
-    pub method: String,
-    pub url: String,
-    pub headers: Vec<(String, String)>,
 }
 
 /// 连接安全检测的状态。
@@ -389,8 +381,6 @@ pub struct RequestTab {
     pub raw_format: RawFormat,
     /// 请求选项（协议 / TLS / 连接安全 / 实验性），随请求保存（进 `draft()`）。
     pub options: RequestOptions,
-    /// 这次实际发出的请求（变量替换后；「高级信息」展示，掩码在渲染时做）。会话内，不落盘。
-    pub sent_request: Option<SentRequest>,
     /// 连接安全检测的结果（请求选项开启时，响应完成后在后台跑）。
     pub probe: ProbeState,
     /// binary Body：所选文件路径与大小（大小只用于显示）。
@@ -427,9 +417,10 @@ pub struct RequestTab {
     pub body_scroll: UniformListScrollHandle,
     /// SSE 实时流式视图的滚动句柄；新分片到达时在贴底状态下自动跟随滚动。
     pub sse_live_scroll: ScrollHandle,
-    /// Headers 列表的状态（gpui `list`：值可换行、行高不等）；
-    /// 行数随响应变，新响应到达 / 清空时必须 `reset`（顺带回到顶部）。
-    pub headers_list: ListState,
+    /// Headers 页面的整页滚动句柄；新响应到达 / 清空时回到顶部。
+    pub headers_scroll: ScrollHandle,
+    /// 高级信息页面的整页滚动句柄；新响应到达 / 清空时回到顶部。
+    pub advanced_scroll: ScrollHandle,
     /// B/C 档行视图的文本选择参与者（窗口级选择引擎的稳定句柄）
     pub lines_selection: LinesSelection,
     pub response: ResponseState,
@@ -643,7 +634,6 @@ impl RequestTab {
             body_mode: BodyMode::None,
             raw_format: RawFormat::Json,
             options: RequestOptions::default(),
-            sent_request: None,
             probe: ProbeState::Idle,
             file_path: None,
             file_size: None,
@@ -666,8 +656,8 @@ impl RequestTab {
             split: SplitDirection::Vertical,
             body_scroll: UniformListScrollHandle::new(),
             sse_live_scroll: ScrollHandle::new(),
-            // 行数在响应到达时 reset；overdraw 预渲染视口外一小段，滚动不闪
-            headers_list: ListState::new(0, ListAlignment::Top, px(256.)),
+            headers_scroll: ScrollHandle::new(),
+            advanced_scroll: ScrollHandle::new(),
             lines_selection: LinesSelection::new(window, cx),
             response: ResponseState::Idle,
             notice: None,
@@ -1319,11 +1309,6 @@ impl RequestTab {
                 return;
             }
         };
-        self.sent_request = Some(SentRequest {
-            method: req.method.as_str().to_string(),
-            url: req.url.to_string(),
-            headers: http::effective_headers(&req, &settings::settings(cx).request),
-        });
         self.probe = ProbeState::Idle;
         // 请求确定会发出：提交前置操作的写入（值没变时 update 不写盘）
         if let Some(next) = prepared.next {
@@ -1550,8 +1535,8 @@ impl RequestTab {
                     editor.update(cx, |e, cx| e.set_value(doc.shared_text(), window, cx));
                 }
                 self.body_scroll.scroll_to_item(0, ScrollStrategy::Top);
-                // reset 让列表按新响应的行数重建，滚动位置一并回到顶部
-                self.headers_list.reset(view.header_rows.len());
+                self.headers_scroll.set_offset(point(px(0.), px(0.)));
+                self.advanced_scroll.set_offset(point(px(0.), px(0.)));
                 let mut report = report;
                 if let Some(report) = report.as_mut() {
                     // generation 已在函数开头校验：过期回调不会走到这里，提取值也就不会写盘。
@@ -1676,7 +1661,8 @@ impl RequestTab {
         self.response_section = ResponseSection::Body;
         self.body_scroll.scroll_to_item(0, ScrollStrategy::Top);
         self.sse_live_scroll.set_offset(point(px(0.), px(0.)));
-        self.headers_list.reset(0);
+        self.headers_scroll.set_offset(point(px(0.), px(0.)));
+        self.advanced_scroll.set_offset(point(px(0.), px(0.)));
         cx.notify();
     }
 
@@ -1835,7 +1821,7 @@ impl RequestTab {
                     CopyTarget::Body
                 }
             }),
-            ResponseSection::Basic => Some(CopyTarget::Headers),
+            ResponseSection::Headers => Some(CopyTarget::Headers),
             ResponseSection::Advanced | ResponseSection::Ops => None,
         }
     }

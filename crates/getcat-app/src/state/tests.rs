@@ -45,7 +45,7 @@ use crate::state::collections;
 use crate::state::folder_tree::TreeRow;
 use crate::state::request_tab::{
     BODY_HINT_BYTES, BodyHint, BodyMode, DRAFT_DEBOUNCE, Notice, ProbeState, RequestSection,
-    RequestTab, ResponseSection, SentRequest, SseBodyMode,
+    RequestTab, ResponseSection, SseBodyMode,
 };
 use crate::state::response::{OpsReport, ResponseState, ResponseView};
 use crate::state::settings;
@@ -171,7 +171,7 @@ fn copy_target_follows_the_response_section(cx: &mut TestAppContext) {
             t.set_pretty(false, window, cx);
             assert_eq!(t.copy_target_text().as_deref(), Some(r#"{"a":1}"#));
             // Headers：一行一个 `Name: value`
-            t.response_section = ResponseSection::Basic;
+            t.response_section = ResponseSection::Headers;
             assert_eq!(
                 t.copy_target_text().as_deref(),
                 Some("content-type: application/json\nx-trace: abc")
@@ -690,12 +690,12 @@ fn large_text_body_renders_as_virtual_rows(cx: &mut TestAppContext) {
     });
 
     // 真正绘制整个 Tab（Body 页签 → B 档行视图，再切到 Headers 页签 → Headers 列表）。
-    // 渲染闭包只对可见区间切片，20 万行必须在瞬间完成（每帧 O(n) 的实现会慢上几个数量级）。
+    // Body 渲染闭包只对可见区间切片，20 万行必须在瞬间完成（每帧 O(n) 的实现会慢上几个数量级）。
     let started = Instant::now();
     draw_tab(&tab, cx);
     cx.update(|_, cx| {
         tab.update(cx, |t, cx| {
-            t.response_section = ResponseSection::Basic;
+            t.response_section = ResponseSection::Headers;
             cx.notify();
         })
     });
@@ -721,9 +721,11 @@ fn large_text_body_renders_as_virtual_rows(cx: &mut TestAppContext) {
             px(LINE_HEIGHT_PX * (EDITOR_MAX_LINES + 1) as f32)
         );
         assert!(body.item.height < body.contents.height / 100.);
-        // Headers 列表（gpui `list`，变高虚拟化）按响应行数 reset 过：
-        // 该响应只有一个 content-type 头
-        assert_eq!(t.headers_list.item_count(), 1);
+        if let ResponseState::Done { view, .. } = &t.response {
+            assert_eq!(view.header_rows.len(), 1);
+        } else {
+            panic!("expected Done response");
+        }
     });
 }
 
@@ -768,8 +770,8 @@ fn sse_events_view_scrolls_horizontally(cx: &mut TestAppContext) {
     });
 }
 
-/// Headers 的长值折行展示（不截断、不横滚）：变高列表布局后，
-/// 长值行的实际高度必须远高于短值行。
+/// Headers 的长值折行展示（不截断、不横滚）：整页滚动布局后，
+/// 长值行的实际高度必须远高于短值行，且不产生横向溢出。
 #[gpui_kit::test]
 fn long_header_values_wrap_instead_of_truncating(cx: &mut TestAppContext) {
     let cx = init(cx);
@@ -792,48 +794,40 @@ fn long_header_values_wrap_instead_of_truncating(cx: &mut TestAppContext) {
                 window,
                 cx,
             );
-            t.response_section = ResponseSection::Basic;
-            cx.notify();
-        })
-    });
-    draw_tab(&tab, cx);
-    let short = cx.read(|app| {
-        let t = tab.read(app);
-        assert_eq!(t.headers_list.item_count(), 3);
-        let short = t
-            .headers_list
-            .bounds_for_item(0)
-            .expect("short row laid out")
-            .size
-            .height;
-        let words = t
-            .headers_list
-            .bounds_for_item(1)
-            .expect("words row laid out")
-            .size
-            .height;
-        assert!(
-            words > short * 3.,
-            "带空格长值应折成多行：short={short:?} words={words:?}"
-        );
-        short
-    });
-    // 行 1 折行后很高，行 2 在首帧视口 + overdraw 之外没被测量：滚过去再绘一帧
-    cx.update(|_, cx| {
-        tab.update(cx, |t, cx| {
-            t.headers_list.scroll_to_reveal_item(2);
+            t.response_section = ResponseSection::Headers;
             cx.notify();
         })
     });
     draw_tab(&tab, cx);
     cx.read(|app| {
         let t = tab.read(app);
+        assert_eq!(
+            t.headers_scroll.max_offset().x,
+            px(0.),
+            "Headers 页不应横向溢出"
+        );
+        let short = t
+            .headers_scroll
+            .bounds_for_item(0)
+            .expect("short row laid out")
+            .size
+            .height;
+        let words = t
+            .headers_scroll
+            .bounds_for_item(1)
+            .expect("words row laid out")
+            .size
+            .height;
         let solid = t
-            .headers_list
+            .headers_scroll
             .bounds_for_item(2)
             .expect("solid row laid out")
             .size
             .height;
+        assert!(
+            words > short * 3.,
+            "带空格长值应折成多行：short={short:?} words={words:?}"
+        );
         assert!(
             solid > short * 3.,
             "无空格长值应按字符硬断折行：short={short:?} solid={solid:?}"
@@ -3231,7 +3225,7 @@ fn clear_response_resets_everything_including_the_editor(cx: &mut TestAppContext
     install_done(&tab, BodyStore::in_memory(&br#"{"a":1}"#[..]), cx);
     cx.update(|window, cx| {
         tab.update(cx, |t, cx| {
-            t.response_section = ResponseSection::Basic;
+            t.response_section = ResponseSection::Headers;
             t.notice = Some(Notice::NoResponse);
             t.unresolved_vars.insert("ghost".to_string());
             let before = t.generation;
@@ -3284,7 +3278,7 @@ fn find_in_response_focuses_the_editor_on_editor_tier(cx: &mut TestAppContext) {
     install_done(&tab, BodyStore::in_memory(&br#"{"a":1}"#[..]), cx);
     cx.update(|window, cx| {
         tab.update(cx, |t, cx| {
-            t.response_section = ResponseSection::Basic;
+            t.response_section = ResponseSection::Headers;
             t.find_in_response(window, cx);
             assert_eq!(t.response_section, ResponseSection::Body);
             assert!(
@@ -3350,11 +3344,11 @@ fn find_in_response_on_a_binary_body_notices(cx: &mut TestAppContext) {
     );
     cx.update(|window, cx| {
         tab.update(cx, |t, cx| {
-            t.response_section = ResponseSection::Basic;
+            t.response_section = ResponseSection::Headers;
             t.find_in_response(window, cx);
             assert_eq!(t.notice, Some(Notice::BinarySearch));
             // 提前返回：既不切回 Body，也不把焦点交给（二进制用的）text 编辑器
-            assert_eq!(t.response_section, ResponseSection::Basic);
+            assert_eq!(t.response_section, ResponseSection::Headers);
             assert!(
                 !t.response_editor_for("text")
                     .read(cx)
@@ -3544,13 +3538,13 @@ fn advanced_tab_draws_certificate_with_banner(cx: &mut TestAppContext) {
     // 纯函数部分：还没有完成的响应时没有「高级信息」
     assert_eq!(
         ResponseSection::visible(false, false),
-        vec![ResponseSection::Body, ResponseSection::Basic]
+        vec![ResponseSection::Body, ResponseSection::Headers]
     );
     assert_eq!(
         ResponseSection::visible(true, false),
         vec![
             ResponseSection::Body,
-            ResponseSection::Basic,
+            ResponseSection::Headers,
             ResponseSection::Advanced
         ]
     );
@@ -6692,13 +6686,13 @@ fn cancel_discards_the_ops_report(cx: &mut TestAppContext) {
 fn ops_section_only_appears_when_a_report_exists() {
     assert_eq!(
         ResponseSection::visible(false, false),
-        vec![ResponseSection::Body, ResponseSection::Basic]
+        vec![ResponseSection::Body, ResponseSection::Headers]
     );
     assert_eq!(
         ResponseSection::visible(true, true),
         vec![
             ResponseSection::Body,
-            ResponseSection::Basic,
+            ResponseSection::Headers,
             ResponseSection::Advanced,
             ResponseSection::Ops
         ]
@@ -10272,11 +10266,6 @@ fn diagnostics_pages_and_timeline_draw(cx: &mut TestAppContext) {
             t.generation += 1;
             let g = t.generation;
             t.apply_outcome(g, Ok((body, view, None)), window, cx);
-            t.sent_request = Some(SentRequest {
-                method: "GET".into(),
-                url: "https://a.test/old".into(),
-                headers: vec![("accept".into(), "*/*".into())],
-            });
             t.probe = ProbeState::Done(Ok(ProbeReport {
                 target: "a.test:443".into(),
                 tls12: ProbeOutcome::Supported("TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256".into()),
@@ -10300,7 +10289,7 @@ fn diagnostics_pages_and_timeline_draw(cx: &mut TestAppContext) {
             element.into_any_element()
         });
     };
-    draw(ResponseSection::Basic, cx);
+    draw(ResponseSection::Headers, cx);
     draw(ResponseSection::Advanced, cx);
 
     // 展开时间轴是全局偏好：切换一次就记住
@@ -10491,4 +10480,86 @@ fn header_presets_panel_opens_right_of_headers_and_upserts(cx: &mut TestAppConte
     });
     draw_window(cx);
     assert!(cx.debug_bounds("header-presets-panel").is_none());
+}
+
+#[gpui_kit::test]
+fn headers_tab_supports_drag_selection_and_copy(cx: &mut TestAppContext) {
+    let (tab, cx) = tab_in_root_window(cx);
+    let body = BodyStore::in_memory(b"ok".to_vec());
+    let mut m = meta("text/plain", body.len());
+    m.headers = vec![
+        ("x-trace".into(), "trace-123".into()),
+        ("x-server".into(), "getcat-edge".into()),
+    ];
+    let view = ResponseView::prepare(m, &body);
+    cx.update(|window, cx| {
+        tab.update(cx, |t, cx| {
+            let g = t.generation;
+            t.apply_outcome(g, Ok((body, view, None)), window, cx);
+            t.response_section = ResponseSection::Headers;
+            cx.notify();
+        });
+        let _ = window.draw(cx);
+    });
+    let bounds = tab.read_with(cx, |t, _| t.headers_scroll.bounds());
+    let start = point(bounds.left() + px(14.), bounds.top() + px(12.));
+    let end = point(bounds.left() + px(500.), bounds.top() + px(50.));
+    cx.simulate_mouse_down(start, MouseButton::Left, Modifiers::default());
+    cx.simulate_mouse_move(end, Some(MouseButton::Left), Modifiers::default());
+    cx.simulate_mouse_up(end, MouseButton::Left, Modifiers::default());
+    cx.update(|window, cx| {
+        let _ = window.draw(cx);
+        let selected = TextSelection::selected_text(window, cx);
+        assert!(
+            selected.contains("x-trace") && selected.contains("trace-123"),
+            "Headers 页拖选应选中名称与值：selected={selected:?}"
+        );
+    });
+}
+
+#[gpui_kit::test]
+fn advanced_tab_supports_drag_selection_and_final_url(cx: &mut TestAppContext) {
+    use getcat_core::http::TlsDetails;
+    use getcat_core::model::ConnectionInfo;
+
+    let (tab, cx) = tab_in_root_window(cx);
+    let body = BodyStore::in_memory(b"{}".to_vec());
+    let mut m = meta("application/json", body.len());
+    m.http_version = Some("HTTP/2".into());
+    m.connection = Some(Box::new(ConnectionInfo {
+        remote_addr: Some("127.0.0.1:443".into()),
+        final_url: "https://a.test/final".into(),
+        tls: Some(TlsDetails {
+            version: "TLS 1.3".into(),
+            cipher_suite: "TLS13_AES_128_GCM_SHA256".into(),
+            key_exchange: "X25519MLKEM768".into(),
+            post_quantum: true,
+            from_earlier_handshake: false,
+        }),
+    }));
+    m.certificate = Some(Box::new(cert_info(vec![])));
+    let view = ResponseView::prepare(m, &body);
+    cx.update(|window, cx| {
+        tab.update(cx, |t, cx| {
+            let g = t.generation;
+            t.apply_outcome(g, Ok((body, view, None)), window, cx);
+            t.response_section = ResponseSection::Advanced;
+            cx.notify();
+        });
+        let _ = window.draw(cx);
+    });
+    let bounds = tab.read_with(cx, |t, _| t.advanced_scroll.bounds());
+    let start = point(bounds.left() + px(14.), bounds.top() + px(12.));
+    let end = point(bounds.left() + px(600.), bounds.top() + px(160.));
+    cx.simulate_mouse_down(start, MouseButton::Left, Modifiers::default());
+    cx.simulate_mouse_move(end, Some(MouseButton::Left), Modifiers::default());
+    cx.simulate_mouse_up(end, MouseButton::Left, Modifiers::default());
+    cx.update(|window, cx| {
+        let _ = window.draw(cx);
+        let selected = TextSelection::selected_text(window, cx);
+        assert!(
+            selected.contains("127.0.0.1:443") && selected.contains("https://a.test/final"),
+            "高级信息页拖选应包含远端地址与最终 URL：selected={selected:?}"
+        );
+    });
 }

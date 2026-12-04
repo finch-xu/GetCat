@@ -1,43 +1,116 @@
-//! 响应区的「基本信息」「高级信息」两页，以及页签上方的时间轴条。
+//! 响应区的「Headers」「高级信息」两页，以及页签上方的时间轴条。
 //!
-//! 基本信息：一眼要看的摘要（状态、耗时、大小、编码、版本、远端、最终 URL、跳转、Cookie）+ 全部响应头。
-//! 高级信息：连接（新建/复用、跳转链）、连接安全（真实协商的 TLS 参数 + 主动检测）、证书、实际发出的请求。
+//! Headers：整页滚动的响应头 KV 列表（左键右值、支持拖选复制与单行/全部复制）。
+//! 高级信息：连接（新建/复用、远端、协议、最终 URL、跳转链、Alt-Svc 提示）、
+//! 连接安全（真实协商的 TLS 参数 + 主动检测）、证书。
 
 use getcat_core::http::{ProbeOutcome, ProbeReport, TlsDetails};
+use getcat_core::tls::CertificateInfo;
+use gpui_kit::base::SelectableText;
 use gpui_kit::component::{
-    ActiveTheme, Sizable, alert::Alert, button::Button, description_list::DescriptionList, h_flex,
-    tag::Tag, tooltip::Tooltip, v_flex,
+    ActiveTheme, Sizable, alert::Alert, button::Button, clipboard::Clipboard, h_flex,
+    scroll::Scrollbar, tag::Tag, tooltip::Tooltip, v_flex,
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AnyElement, App, Context, FontWeight, InteractiveElement, IntoElement, ParentElement,
-    SharedString, StatefulInteractiveElement, Styled, div, rems,
+    AnyElement, App, Context, DefiniteLength, FontWeight, InteractiveElement, IntoElement,
+    ParentElement, Role, SharedString, StatefulInteractiveElement, Styled, div, px, rems,
 };
 
 use crate::i18n::tr;
 use crate::state::request_tab::{ProbeState, RequestTab};
 use crate::state::response::{ResponseState, ResponseView};
-use crate::state::{settings, variables};
-use crate::ui::body_view::render_header_rows;
-use crate::ui::response_pane::{mask_with, render_certificate, secret_values};
+use crate::state::settings;
+use crate::ui::response_pane::empty_state;
+use crate::ui::text::cert_warning_label;
 use crate::ui::timeline_view::render_timeline;
-use crate::ui::{format_bytes, format_duration};
 
-/// 一节的小标题。
-fn section_title(text: impl Into<SharedString>, cx: &App) -> impl IntoElement {
+/// Headers 左侧名称列宽度（px）。
+const HEADER_NAME_WIDTH: f32 = 220.;
+/// 行内悬浮复制按钮靠 group hover 显示；gpui 的 group 边界按名字入栈，同名跨行也只匹配当前行。
+const HEADER_ROW_GROUP: &str = "response-header-row";
+
+/// 单调递增的 `document_order` 分配器：让同页内跨行/跨区块拖选按阅读顺序拼接。
+pub(crate) struct SelectableOrder(u64);
+
+impl SelectableOrder {
+    pub(crate) fn new() -> Self {
+        Self(0)
+    }
+
+    pub(crate) fn next(&mut self) -> u64 {
+        let cur = self.0;
+        self.0 += 1;
+        cur
+    }
+}
+
+/// 紧凑可选中 KV 行（自定义值元素版本）。
+///
+/// 字号统一跟随设置里的 `mono_font_size`，标签与值都走窗口级选择引擎；
+/// 行宽 `w_full()` + 值列 `flex_1().min_w_0()` 确保超长无空格字符串（URL、指纹、base64）
+/// 按字符边界折行而不是横向溢出。
+fn kv_row_custom(
+    id: &'static str,
+    label_width: DefiniteLength,
+    label: impl Into<SharedString>,
+    label_order: u64,
+    value: AnyElement,
+    cx: &App,
+) -> AnyElement {
+    h_flex()
+        .w_full()
+        .items_start()
+        .gap_3()
+        .text_size(cx.theme().mono_font_size)
+        .child(
+            div()
+                .w(label_width)
+                .flex_none()
+                .min_w_0()
+                .text_color(cx.theme().muted_foreground)
+                .child(SelectableText::new((id, 0usize), label).document_order(label_order)),
+        )
+        .child(div().flex_1().min_w_0().child(value))
+        .into_any_element()
+}
+
+/// 紧凑可选中 KV 行（纯文本值版本；`mono_value` 为 true 时值列使用等宽字体）。
+pub(crate) fn kv_row(
+    id: &'static str,
+    label_width: DefiniteLength,
+    label: impl Into<SharedString>,
+    value: impl Into<SharedString>,
+    mono_value: bool,
+    order: &mut SelectableOrder,
+    cx: &App,
+) -> AnyElement {
+    let label_order = order.next();
+    let value_order = order.next();
+    let value_el = div()
+        .w_full()
+        .min_w_0()
+        .when(mono_value, |d| {
+            d.font_family(cx.theme().mono_font_family.clone())
+        })
+        .child(SelectableText::new((id, 1usize), value).document_order(value_order))
+        .into_any_element();
+    kv_row_custom(id, label_width, label, label_order, value_el, cx)
+}
+
+/// 一节的小标题（支持拖选）。
+fn section_title(
+    id: &'static str,
+    text: impl Into<SharedString>,
+    order: &mut SelectableOrder,
+    cx: &App,
+) -> AnyElement {
     div()
         .text_xs()
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(cx.theme().muted_foreground)
-        .child(text.into())
-}
-
-fn list() -> DescriptionList {
-    DescriptionList::new()
-        .columns(1)
-        .bordered(false)
-        .small()
-        .label_width(rems(8.))
+        .child(SelectableText::new(id, text).document_order(order.next()))
+        .into_any_element()
 }
 
 fn header_value<'a>(view: &'a ResponseView, name: &str) -> Option<&'a str> {
@@ -63,12 +136,26 @@ fn dash() -> String {
 }
 
 /// TLS 参数三行 + 后量子标记。
-fn tls_rows(tls: &TlsDetails, cx: &App) -> DescriptionList {
+fn tls_rows(tls: &TlsDetails, order: &mut SelectableOrder, cx: &App) -> AnyElement {
+    let label_w: DefiniteLength = rems(8.).into();
     let success = cx.theme().success;
-    let kx: AnyElement = h_flex()
+    let kx_label_order = order.next();
+    let kx_val_order = order.next();
+    let kx_value: AnyElement = h_flex()
+        .w_full()
+        .min_w_0()
         .gap_2()
         .items_center()
-        .child(tls.key_exchange.clone())
+        .flex_wrap()
+        .child(
+            div()
+                .min_w_0()
+                .font_family(cx.theme().mono_font_family.clone())
+                .child(
+                    SelectableText::new("tls-kx-val", tls.key_exchange.clone())
+                        .document_order(kx_val_order),
+                ),
+        )
         .child(if tls.post_quantum {
             Tag::custom(success, success, success)
                 .outline()
@@ -76,20 +163,56 @@ fn tls_rows(tls: &TlsDetails, cx: &App) -> DescriptionList {
                 .child(tr!("security.pq_tag"))
                 .into_any_element()
         } else {
+            let classic_order = order.next();
             div()
                 .text_xs()
                 .text_color(cx.theme().muted_foreground)
-                .child(tr!("security.classic_tag"))
+                .child(
+                    SelectableText::new("tls-kx-classic", tr!("security.classic_tag"))
+                        .document_order(classic_order),
+                )
                 .into_any_element()
         })
         .into_any_element();
-    list()
-        .item(tr!("security.tls_version"), tls.version.clone(), 1)
-        .item(tr!("security.cipher_suite"), tls.cipher_suite.clone(), 1)
-        .item(tr!("security.key_exchange"), kx, 1)
+
+    v_flex()
+        .gap_1()
+        .child(kv_row(
+            "tls-version",
+            label_w,
+            tr!("security.tls_version"),
+            tls.version.clone(),
+            true,
+            order,
+            cx,
+        ))
+        .child(kv_row(
+            "tls-cipher",
+            label_w,
+            tr!("security.cipher_suite"),
+            tls.cipher_suite.clone(),
+            true,
+            order,
+            cx,
+        ))
+        .child(kv_row_custom(
+            "tls-kx",
+            label_w,
+            tr!("security.key_exchange"),
+            kx_label_order,
+            kx_value,
+            cx,
+        ))
+        .into_any_element()
 }
 
-fn probe_row(ix: usize, label: SharedString, outcome: &ProbeOutcome, cx: &App) -> impl IntoElement {
+fn probe_row(
+    ix: usize,
+    label: SharedString,
+    outcome: &ProbeOutcome,
+    order: &mut SelectableOrder,
+    cx: &App,
+) -> AnyElement {
     let (text, detail, color) = match outcome {
         ProbeOutcome::Supported(d) => (tr!("security.supported"), d.clone(), cx.theme().success),
         ProbeOutcome::Unsupported(d) => {
@@ -102,11 +225,15 @@ fn probe_row(ix: usize, label: SharedString, outcome: &ProbeOutcome, cx: &App) -
         ),
     };
     let tip: SharedString = detail.clone().into();
+    let label_order = order.next();
+    let status_order = order.next();
+    let detail_order = (outcome.is_supported() && !detail.is_empty()).then(|| order.next());
     h_flex()
         .id(("probe-row", ix))
-        .gap_2()
-        .items_center()
-        .text_sm()
+        .w_full()
+        .gap_3()
+        .items_start()
+        .text_size(cx.theme().mono_font_size)
         .when(!tip.is_empty(), |h| {
             h.tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
         })
@@ -114,41 +241,154 @@ fn probe_row(ix: usize, label: SharedString, outcome: &ProbeOutcome, cx: &App) -
             div()
                 .w(rems(8.))
                 .flex_none()
+                .min_w_0()
                 .text_color(cx.theme().muted_foreground)
-                .child(label),
+                .child(SelectableText::new(("probe-label", ix), label).document_order(label_order)),
         )
-        .child(div().flex_none().text_color(color).child(text))
+        .child(
+            div().flex_none().text_color(color).child(
+                SelectableText::new(("probe-status", ix), text).document_order(status_order),
+            ),
+        )
         // 支持时附上协商到的细节（套件 / 组 / ALPN）；不支持的原因放悬停提示，免得一长串错误挤满一行
-        .when(outcome.is_supported() && !detail.is_empty(), |h| {
+        .when_some(detail_order, |h, d_order| {
             h.child(
                 div()
+                    .flex_1()
                     .min_w_0()
-                    .truncate()
-                    .text_xs()
+                    .font_family(cx.theme().mono_font_family.clone())
                     .text_color(cx.theme().muted_foreground)
-                    .child(detail),
+                    .child(
+                        SelectableText::new(("probe-detail", ix), detail).document_order(d_order),
+                    ),
             )
         })
+        .into_any_element()
 }
 
-fn probe_report(report: &ProbeReport, cx: &App) -> impl IntoElement {
+fn probe_report(report: &ProbeReport, order: &mut SelectableOrder, cx: &App) -> AnyElement {
     v_flex()
         .gap_1()
-        .child(probe_row(0, "TLS 1.2".into(), &report.tls12, cx))
-        .child(probe_row(1, "TLS 1.3".into(), &report.tls13, cx))
+        .child(probe_row(0, "TLS 1.2".into(), &report.tls12, order, cx))
+        .child(probe_row(1, "TLS 1.3".into(), &report.tls13, order, cx))
         .child(probe_row(
             2,
             tr!("security.probe_pq"),
             &report.post_quantum,
+            order,
             cx,
         ))
-        .child(probe_row(3, "HTTP/2".into(), &report.http2, cx))
+        .child(probe_row(3, "HTTP/2".into(), &report.http2, order, cx))
         .child(
             div()
                 .text_xs()
                 .text_color(cx.theme().muted_foreground)
-                .child(tr!("security.probe_target", target = report.target.clone())),
+                .child(
+                    SelectableText::new(
+                        "probe-target",
+                        tr!("security.probe_target", target = report.target.clone()),
+                    )
+                    .document_order(order.next()),
+                ),
         )
+        .into_any_element()
+}
+
+/// 「高级信息」里的证书一节：体检结论在前，证书原文字段在后。
+///
+/// 字段值一律原样展示（主体、颁发者、SAN 都是证书里的原文），只有体检结论
+/// 是我们下的判断、需要翻译——与 `ui::text` 的规则一致。
+fn render_certificate(info: &CertificateInfo, order: &mut SelectableOrder, cx: &App) -> AnyElement {
+    let label_w: DefiniteLength = rems(8.).into();
+    let san = if info.san.is_empty() {
+        tr!("cert.san_empty").to_string()
+    } else {
+        info.san.join("\n")
+    };
+    let rows = v_flex()
+        .gap_1()
+        .child(kv_row(
+            "cert-subject",
+            label_w,
+            tr!("cert.subject"),
+            info.subject.clone(),
+            true,
+            order,
+            cx,
+        ))
+        .child(kv_row(
+            "cert-issuer",
+            label_w,
+            tr!("cert.issuer"),
+            info.issuer.clone(),
+            true,
+            order,
+            cx,
+        ))
+        .child(kv_row(
+            "cert-not-before",
+            label_w,
+            tr!("cert.not_before"),
+            info.not_before.clone(),
+            true,
+            order,
+            cx,
+        ))
+        .child(kv_row(
+            "cert-not-after",
+            label_w,
+            tr!("cert.not_after"),
+            info.not_after.clone(),
+            true,
+            order,
+            cx,
+        ))
+        .child(kv_row(
+            "cert-san",
+            label_w,
+            tr!("cert.san"),
+            san,
+            true,
+            order,
+            cx,
+        ))
+        .child(kv_row(
+            "cert-serial",
+            label_w,
+            tr!("cert.serial"),
+            info.serial.clone(),
+            true,
+            order,
+            cx,
+        ))
+        .child(kv_row(
+            "cert-sig-alg",
+            label_w,
+            tr!("cert.signature_algorithm"),
+            info.signature_algorithm.clone(),
+            true,
+            order,
+            cx,
+        ))
+        .child(kv_row(
+            "cert-fingerprint",
+            label_w,
+            tr!("cert.fingerprint"),
+            info.sha256_fingerprint.clone(),
+            true,
+            order,
+            cx,
+        ));
+
+    v_flex()
+        .gap_3()
+        .children(
+            info.warnings.iter().enumerate().map(|(ix, w)| {
+                Alert::warning(("cert-warning", ix), cert_warning_label(*w)).xsmall()
+            }),
+        )
+        .child(rows)
+        .into_any_element()
 }
 
 impl RequestTab {
@@ -179,97 +419,85 @@ impl RequestTab {
         ))
     }
 
-    /// 「基本信息」：摘要 + 响应头列表（列表虚拟化，占满剩余高度）。
-    pub(crate) fn render_basic_info(
-        &self,
-        view: &ResponseView,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let meta = &view.meta;
-        let conn = meta.connection.as_deref();
-        let redirects = meta
-            .timeline
-            .as_ref()
-            .map(|t| t.hops.len().saturating_sub(1))
-            .unwrap_or(0);
-        let cookies = meta
-            .headers
+    /// 「Headers」页：整页滚动的响应头 KV 列表（左键右值，支持拖选复制与单行复制）。
+    pub(crate) fn render_headers(&self, view: &ResponseView, cx: &mut Context<Self>) -> AnyElement {
+        if view.header_rows.is_empty() {
+            return empty_state(tr!("response.empty_headers"), cx);
+        }
+        let muted = cx.theme().muted_foreground;
+        let rows = view
+            .header_rows
             .iter()
-            .filter(|(k, _)| k.eq_ignore_ascii_case("set-cookie"))
-            .count();
-        let summary = list()
-            .columns(2)
-            .item(
-                tr!("info.status"),
-                format!("{} {}", meta.status, meta.status_text),
-                1,
-            )
-            .item(tr!("info.duration"), format_duration(meta.duration), 1)
-            .item(tr!("info.size"), format_bytes(meta.body_len), 1)
-            .item(
-                tr!("info.http_version"),
-                meta.http_version.clone().unwrap_or_else(dash),
-                1,
-            )
-            .item(
-                tr!("info.content_type"),
-                meta.content_type.clone().unwrap_or_else(dash),
-                1,
-            )
-            .item(
-                tr!("info.content_encoding"),
-                header_value(view, "content-encoding")
-                    .map(str::to_string)
-                    .unwrap_or_else(dash),
-                1,
-            )
-            .item(
-                tr!("info.remote_addr"),
-                conn.and_then(|c| c.remote_addr.clone())
-                    .unwrap_or_else(dash),
-                1,
-            )
-            .item(tr!("info.redirects"), redirects.to_string(), 1)
-            .item(tr!("info.set_cookies"), cookies.to_string(), 1)
-            .item(
-                tr!("info.final_url"),
-                conn.map(|c| c.final_url.clone()).unwrap_or_else(dash),
-                2,
-            );
-        v_flex()
+            .enumerate()
+            .map(|(ix, (name, value))| {
+                h_flex()
+                    .id(("response-header-row", ix))
+                    .relative()
+                    .w_full()
+                    .items_start()
+                    .gap_3()
+                    .py_0p5()
+                    .pr_8()
+                    .group(HEADER_ROW_GROUP)
+                    .child(
+                        div()
+                            .w(px(HEADER_NAME_WIDTH))
+                            .flex_none()
+                            .min_w_0()
+                            .text_color(muted)
+                            .child(
+                                SelectableText::new(("header-name", ix), name.clone())
+                                    .document_order(2 * ix as u64),
+                            ),
+                    )
+                    .child(
+                        div().flex_1().min_w_0().child(
+                            SelectableText::new(("header-value", ix), value.clone())
+                                .document_order(2 * ix as u64 + 1),
+                        ),
+                    )
+                    // 悬浮才出现的单行复制：`Name: value`
+                    .child(
+                        div()
+                            .absolute()
+                            .right_0()
+                            .top_0()
+                            .invisible()
+                            .group_hover(HEADER_ROW_GROUP, |s| s.visible())
+                            .child(
+                                Clipboard::new(("copy-header", ix))
+                                    .value(format!("{name}: {value}"))
+                                    .tooltip(tr!("response.copy_header")),
+                            ),
+                    )
+            });
+
+        div()
+            .id("response-headers-region")
+            .role(Role::Group)
+            .aria_label(tr!("response.headers_aria"))
+            .relative()
             .size_full()
             .min_h_0()
             .child(
                 v_flex()
-                    .flex_none()
+                    .id("response-headers-scroll")
+                    .size_full()
+                    .min_w_0()
+                    .overflow_y_scroll()
+                    .track_scroll(&self.headers_scroll)
                     .px_3()
-                    .pt_2()
-                    .pb_1()
-                    .gap_2()
-                    .child(summary)
-                    // 服务器通过 Alt-Svc 宣告了 HTTP/3，而这次没走：提示去请求选项里试
-                    .when(advertises_h3(view), |v| {
-                        v.child(
-                            div()
-                                .text_xs()
-                                .text_color(cx.theme().muted_foreground)
-                                .child(tr!("info.alt_svc_h3")),
-                        )
-                    })
-                    .child(section_title(
-                        tr!("info.headers_title", count = view.header_rows.len()),
-                        cx,
-                    )),
+                    .py_2()
+                    .gap_1()
+                    .font_family(cx.theme().mono_font_family.clone())
+                    .text_size(cx.theme().mono_font_size)
+                    .children(rows),
             )
-            .child(div().flex_1().min_h_0().child(render_header_rows(
-                view.header_rows.clone(),
-                &self.headers_list,
-                cx,
-            )))
+            .child(Scrollbar::vertical(&self.headers_scroll))
             .into_any_element()
     }
 
-    /// 「高级信息」：连接、连接安全、证书、实际发出的请求，整页滚动。
+    /// 「高级信息」：连接、连接安全、证书，整页滚动且全文字支持选中复制。
     pub(crate) fn render_advanced_info(
         &self,
         view: &ResponseView,
@@ -278,30 +506,60 @@ impl RequestTab {
         let meta = &view.meta;
         let conn = meta.connection.as_deref();
         let muted = cx.theme().muted_foreground;
+        let label_w: DefiniteLength = rems(8.).into();
+        let mut order = SelectableOrder::new();
 
         // —— 连接 ——
+        let conn_title = section_title(
+            "adv-conn-title",
+            tr!("adv.connection_title"),
+            &mut order,
+            cx,
+        );
         let reused = meta.timeline.as_ref().is_some_and(|t| t.reused());
-        let mut connection = list()
-            .item(
+        let mut connection = v_flex()
+            .gap_1()
+            .child(kv_row(
+                "adv-conn",
+                label_w,
                 tr!("adv.connection"),
                 if reused {
                     tr!("adv.connection_reused")
                 } else {
                     tr!("adv.connection_new")
                 },
-                1,
-            )
-            .item(
+                false,
+                &mut order,
+                cx,
+            ))
+            .child(kv_row(
+                "adv-remote",
+                label_w,
                 tr!("info.remote_addr"),
                 conn.and_then(|c| c.remote_addr.clone())
                     .unwrap_or_else(dash),
-                1,
-            )
-            .item(
+                true,
+                &mut order,
+                cx,
+            ))
+            .child(kv_row(
+                "adv-proto",
+                label_w,
                 tr!("adv.protocol"),
                 meta.http_version.clone().unwrap_or_else(dash),
-                1,
-            );
+                true,
+                &mut order,
+                cx,
+            ))
+            .child(kv_row(
+                "adv-final-url",
+                label_w,
+                tr!("info.final_url"),
+                conn.map(|c| c.final_url.clone()).unwrap_or_else(dash),
+                true,
+                &mut order,
+                cx,
+            ));
         if let Some(t) = meta.timeline.as_ref().filter(|t| t.hops.len() > 1) {
             let chain = t
                 .hops
@@ -312,112 +570,115 @@ impl RequestTab {
                 })
                 .collect::<Vec<_>>()
                 .join("\n");
-            connection = connection.item(tr!("adv.redirect_chain"), chain, 1);
+            connection = connection.child(kv_row(
+                "adv-redirects",
+                label_w,
+                tr!("adv.redirect_chain"),
+                chain,
+                true,
+                &mut order,
+                cx,
+            ));
+        }
+        // 服务器通过 Alt-Svc 宣告了 HTTP/3，而这次没走：提示去请求选项里试
+        if advertises_h3(view) {
+            connection = connection.child(
+                div().text_xs().text_color(muted).child(
+                    SelectableText::new("adv-alt-svc", tr!("info.alt_svc_h3"))
+                        .document_order(order.next()),
+                ),
+            );
         }
 
         // —— 连接安全 ——
+        let sec_title = section_title("adv-sec-title", tr!("security.title"), &mut order, cx);
         let is_https = conn.is_some_and(|c| c.final_url.starts_with("https://"));
         let tls = conn.and_then(|c| c.tls.as_ref());
+        let tls_block = tls.map(|tls| {
+            let rows = tls_rows(tls, &mut order, cx);
+            let earlier = tls.from_earlier_handshake.then(|| {
+                div().text_xs().text_color(muted).child(
+                    SelectableText::new("tls-earlier", tr!("security.earlier_handshake"))
+                        .document_order(order.next()),
+                )
+            });
+            v_flex()
+                .gap_2()
+                .child(rows)
+                .when_some(earlier, |v, el| v.child(el))
+        });
+        let probe_block = is_https.then(|| self.render_probe(&mut order, cx));
         let security = v_flex()
             .gap_2()
-            .when_some(tls, |v, tls| {
-                v.child(tls_rows(tls, cx))
-                    .when(tls.from_earlier_handshake, |v| {
-                        v.child(
-                            div()
-                                .text_xs()
-                                .text_color(muted)
-                                .child(tr!("security.earlier_handshake")),
-                        )
-                    })
-            })
+            .when_some(tls_block, |v, block| v.child(block))
             .when(tls.is_none() && !is_https, |v| {
                 v.child(Alert::warning("plaintext-http", tr!("security.plaintext")).xsmall())
             })
-            .when(is_https, |v| v.child(self.render_probe(cx)));
+            .when_some(probe_block, |v, block| v.child(block));
 
-        // —— 实际发出的请求（secret 变量的值掩码） ——
-        let sent = self.sent_request.as_ref().map(|req| {
-            let secrets = secret_values(variables::variables(cx));
-            let mut text = format!("{} {}\n", req.method, mask_with(&req.url, &secrets));
-            for (k, v) in &req.headers {
-                text.push_str(&format!("{k}: {}\n", mask_with(v, &secrets)));
-            }
-            div()
-                .id("sent-request")
-                .p_2()
-                .rounded_md()
-                .bg(cx.theme().muted)
-                .text_xs()
-                .font_family(cx.theme().mono_font_family.clone())
-                .whitespace_normal()
-                .child(text)
+        // —— 证书 ——
+        let cert_section = meta.certificate.as_deref().map(|info| {
+            let cert_title = section_title("adv-cert-title", tr!("cert.title"), &mut order, cx);
+            let cert_body = render_certificate(info, &mut order, cx);
+            v_flex().gap_2().child(cert_title).child(cert_body)
         });
 
-        v_flex()
-            .id("advanced-info")
+        div()
+            .relative()
             .size_full()
             .min_h_0()
-            .overflow_y_scroll()
-            .p_3()
-            .gap_4()
             .child(
                 v_flex()
-                    .gap_2()
-                    .child(section_title(tr!("adv.connection_title"), cx))
-                    .child(connection),
+                    .id("advanced-info")
+                    .role(Role::Group)
+                    .aria_label(tr!("response.section_advanced"))
+                    .size_full()
+                    .min_w_0()
+                    .overflow_y_scroll()
+                    .track_scroll(&self.advanced_scroll)
+                    .p_3()
+                    .gap_4()
+                    .child(v_flex().gap_2().child(conn_title).child(connection))
+                    .child(v_flex().gap_2().child(sec_title).child(security))
+                    .when_some(cert_section, |v, section| v.child(section)),
             )
-            .child(
-                v_flex()
-                    .gap_2()
-                    .child(section_title(tr!("security.title"), cx))
-                    .child(security),
-            )
-            .when_some(meta.certificate.as_deref(), |v, info| {
-                v.child(
-                    v_flex()
-                        .gap_2()
-                        .child(section_title(tr!("cert.title"), cx))
-                        .child(render_certificate(info)),
-                )
-            })
-            .when_some(sent, |v, sent| {
-                v.child(
-                    v_flex()
-                        .gap_2()
-                        .child(section_title(tr!("sent.title"), cx))
-                        .child(sent)
-                        .child(div().text_xs().text_color(muted).child(tr!("sent.note"))),
-                )
-            })
+            .child(Scrollbar::vertical(&self.advanced_scroll))
             .into_any_element()
     }
 
     /// 主动检测的结果；没开时给一句说明和「立即检测」。
-    fn render_probe(&self, cx: &mut Context<Self>) -> AnyElement {
+    fn render_probe(&self, order: &mut SelectableOrder, cx: &mut Context<Self>) -> AnyElement {
         let muted = cx.theme().muted_foreground;
+        let title_order = order.next();
         let body = match &self.probe {
-            ProbeState::Done(Ok(report)) => probe_report(report, cx).into_any_element(),
+            ProbeState::Done(Ok(report)) => probe_report(report, order, cx).into_any_element(),
             ProbeState::Done(Err(msg)) => div()
                 .text_xs()
                 .text_color(muted)
-                .child(tr!("security.probe_failed", reason = msg.clone()))
+                .child(
+                    SelectableText::new(
+                        "probe-failed",
+                        tr!("security.probe_failed", reason = msg.clone()),
+                    )
+                    .document_order(order.next()),
+                )
                 .into_any_element(),
             ProbeState::Running(_) => div()
                 .text_xs()
                 .text_color(muted)
-                .child(tr!("security.probe_running"))
+                .child(
+                    SelectableText::new("probe-running", tr!("security.probe_running"))
+                        .document_order(order.next()),
+                )
                 .into_any_element(),
             ProbeState::Idle => h_flex()
                 .gap_2()
                 .items_center()
                 .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .text_xs()
-                        .text_color(muted)
-                        .child(tr!("security.probe_hint")),
+                    div().flex_1().min_w_0().text_xs().text_color(muted).child(
+                        SelectableText::new("probe-hint", tr!("security.probe_hint"))
+                            .document_order(order.next()),
+                    ),
                 )
                 .child(
                     Button::new("probe-now")
@@ -432,10 +693,10 @@ impl RequestTab {
         v_flex()
             .gap_1()
             .child(
-                div()
-                    .text_xs()
-                    .font_weight(FontWeight::MEDIUM)
-                    .child(tr!("security.probe_title")),
+                div().text_xs().font_weight(FontWeight::MEDIUM).child(
+                    SelectableText::new("probe-title", tr!("security.probe_title"))
+                        .document_order(title_order),
+                ),
             )
             .child(body)
             .into_any_element()
