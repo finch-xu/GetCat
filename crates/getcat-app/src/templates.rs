@@ -118,8 +118,21 @@ const OPENAI_HEADERS: &[(&str, &str)] = &[
     ("Authorization", "Bearer YOUR_API_KEY"),
 ];
 
+const OPENAI_STREAM_HEADERS: &[(&str, &str)] = &[
+    ("Content-Type", "application/json"),
+    ("Accept", "text/event-stream"),
+    ("Authorization", "Bearer YOUR_API_KEY"),
+];
+
 const ANTHROPIC_HEADERS: &[(&str, &str)] = &[
     ("Content-Type", "application/json"),
+    ("x-api-key", "YOUR_API_KEY"),
+    ("anthropic-version", "2023-06-01"),
+];
+
+const ANTHROPIC_STREAM_HEADERS: &[(&str, &str)] = &[
+    ("Content-Type", "application/json"),
+    ("Accept", "text/event-stream"),
     ("x-api-key", "YOUR_API_KEY"),
     ("anthropic-version", "2023-06-01"),
 ];
@@ -197,7 +210,7 @@ static TEMPLATES: &[RequestTemplate] = &[
         variant: TemplateVariant::Stream,
         method: Method::Post,
         url: "https://api.openai.com/v1/chat/completions",
-        headers: OPENAI_HEADERS,
+        headers: OPENAI_STREAM_HEADERS,
         body: OPENAI_CHAT_STREAM,
     },
     RequestTemplate {
@@ -227,7 +240,7 @@ static TEMPLATES: &[RequestTemplate] = &[
         variant: TemplateVariant::Stream,
         method: Method::Post,
         url: "https://api.openai.com/v1/responses",
-        headers: OPENAI_HEADERS,
+        headers: OPENAI_STREAM_HEADERS,
         body: OPENAI_RESPONSES_STREAM,
     },
     RequestTemplate {
@@ -257,7 +270,7 @@ static TEMPLATES: &[RequestTemplate] = &[
         variant: TemplateVariant::Stream,
         method: Method::Post,
         url: "https://api.anthropic.com/v1/messages",
-        headers: ANTHROPIC_HEADERS,
+        headers: ANTHROPIC_STREAM_HEADERS,
         body: ANTHROPIC_MESSAGES_STREAM,
     },
     RequestTemplate {
@@ -652,6 +665,12 @@ mod tests {
                 body["stream"].as_bool(),
                 Some(true),
                 "流式模板 {} 缺 stream: true",
+                template.id
+            );
+            assert!(
+                header(template, "Accept")
+                    .is_some_and(|v| v.to_ascii_lowercase().contains("text/event-stream")),
+                "流式模板 {} 必须声明 Accept: text/event-stream",
                 template.id
             );
             if template.id == "openai-chat-stream" {
