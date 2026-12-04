@@ -34,9 +34,13 @@ p12-keystore.workspace = true
 tokio-tungstenite.workspace = true
 rustls.workspace = true
 rustls-platform-verifier.workspace = true
+tower-layer.workspace = true
+tower-service.workspace = true
+tokio-rustls.workspace = true
+hyper-util.workspace = true
+http.workspace = true
 
 [dev-dependencies]
 rcgen.workspace = true
-tokio-rustls.workspace = true
 wiremock.workspace = true
 flate2.workspace = true

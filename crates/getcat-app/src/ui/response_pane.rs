@@ -35,7 +35,7 @@ use crate::state::request_tab::{RequestTab, ResponseSection, SseBodyMode};
 use crate::state::response::{OpsReport, ResponseState, ResponseView, SseLive, SseView};
 use crate::state::settings;
 use crate::state::variables;
-use crate::ui::body_view::{render_header_rows, render_sse_events, render_text_lines};
+use crate::ui::body_view::{render_sse_events, render_text_lines};
 use crate::ui::ops_table::{PostRowKind, row_texts, scope_label};
 use crate::ui::text::{
     cert_warning_label, content_kind_label, error_detail, error_kind, op_detail, op_outcome_label,
@@ -97,11 +97,11 @@ fn empty_state_frame(cx: &App) -> Div {
         .text_color(cx.theme().muted_foreground)
 }
 
-/// 「证书」页签：体检结论在前，证书原文字段在后。
+/// 「高级信息」里的证书一节：体检结论在前，证书原文字段在后。
 ///
 /// 字段值一律原样展示（主体、颁发者、SAN 都是证书里的原文），只有体检结论
 /// 是我们下的判断、需要翻译——与 `ui::text` 的规则一致。
-fn render_certificate(info: &CertificateInfo) -> AnyElement {
+pub(crate) fn render_certificate(info: &CertificateInfo) -> AnyElement {
     let san = if info.san.is_empty() {
         tr!("cert.san_empty").to_string()
     } else {
@@ -126,11 +126,6 @@ fn render_certificate(info: &CertificateInfo) -> AnyElement {
         .item(tr!("cert.fingerprint"), info.sha256_fingerprint.clone(), 1);
 
     v_flex()
-        .id("certificate-section")
-        .size_full()
-        .min_h_0()
-        .overflow_y_scroll()
-        .p_3()
         .gap_3()
         .children(
             info.warnings.iter().enumerate().map(|(ix, w)| {
@@ -154,7 +149,7 @@ fn notice_bar(text: impl Into<SharedString>) -> AnyElement {
 /// 长度必须降序：如果 secret A = "abc"、secret B = "abcXYZ" 同时存在，先换 A 会把 B 切掉
 /// 一角——"abcXYZ" 变成 "••••••XYZ"，"XYZ" 这部分本属于 B、却没被掩码，明文露了出来。
 /// 从最长的开始替换就不会有这个问题：位置上如果两个 secret 都能匹配，长的一定先被处理。
-fn secret_values(sets: &VariableSets) -> Vec<String> {
+pub(crate) fn secret_values(sets: &VariableSets) -> Vec<String> {
     // 用 BTreeSet 去重（`dedup()` 只去掉相邻重复，排序后长度相同的重复值不一定相邻）
     let unique: std::collections::BTreeSet<String> = sets
         .globals
@@ -172,7 +167,7 @@ fn secret_values(sets: &VariableSets) -> Vec<String> {
 /// 把 `secrets`（须已按 [`secret_values`] 的长度降序排列）里在 `text` 中出现的子串
 /// 依次换成掩码。断言失败详情里的载荷（如 `Mismatch` 的 actual/expected）可能夹带
 /// 发送时用 `{{secret_var}}` 替换出来的明文，渲染前统一在这里掩掉。
-fn mask_with(text: &str, secrets: &[String]) -> String {
+pub(crate) fn mask_with(text: &str, secrets: &[String]) -> String {
     let mut masked = text.to_string();
     for value in secrets {
         if masked.contains(value.as_str()) {
@@ -291,28 +286,26 @@ impl RequestTab {
     ) -> impl IntoElement {
         // 只取用得上的两样（一个 bool、一个 Copy 枚举），不整份 clone 证书——
         // 那是八个 String，每帧重绘都要重新分配一遍
-        let (is_done, has_pretty, sse_done, headers_count, has_certificate, banner, is_json) =
-            match &self.response {
-                ResponseState::Done { view, .. } => {
-                    let cert = view.meta.certificate.as_deref();
-                    (
-                        true,
-                        view.has_pretty(),
-                        view.sse.is_some(),
-                        view.header_rows.len(),
-                        cert.is_some(),
-                        // 证书没问题时不打扰，只有体检出结果才挂横幅
-                        cert.filter(|info| !info.is_trustworthy())
-                            .and_then(|info| info.warnings.first().copied()),
-                        view.kind == getcat_core::detect::ContentKind::Json && view.sse.is_none(),
-                    )
-                }
-                _ => (false, false, false, 0, false, None, false),
-            };
+        let (is_done, has_pretty, sse_done, headers_count, banner, is_json) = match &self.response {
+            ResponseState::Done { view, .. } => {
+                let cert = view.meta.certificate.as_deref();
+                (
+                    true,
+                    view.has_pretty(),
+                    view.sse.is_some(),
+                    view.header_rows.len(),
+                    // 证书没问题时不打扰，只有体检出结果才挂横幅
+                    cert.filter(|info| !info.is_trustworthy())
+                        .and_then(|info| info.warnings.first().copied()),
+                    view.kind == getcat_core::detect::ContentKind::Json && view.sse.is_none(),
+                )
+            }
+            _ => (false, false, false, 0, None, false),
+        };
         let section = self.response_section;
         let ops_report = self.ops_report();
-        // 页签随响应变：http 请求没有证书、没有启用操作时那两页就不该出现
-        let sections = ResponseSection::visible(has_certificate, ops_report.is_some());
+        // 页签随响应变：没有完成的响应就没有「高级信息」，没有启用操作时没有「操作」
+        let sections = ResponseSection::visible(is_done, ops_report.is_some());
         let selected_section = sections.iter().position(|s| *s == section).unwrap_or(0);
         let clicked_sections = sections.clone();
         // Idle 下没东西可清；InFlight 归 URL 栏的取消按钮管，这里不掺和
@@ -427,6 +420,8 @@ impl RequestTab {
                             }),
                     ),
             )
+            // 时间轴：状态行之下、页签之上，DNS → 下载一眼看全；进行中实时增长，失败时标出停在哪
+            .when_some(self.render_timeline_strip(cx), |v, strip| v.child(strip))
             .child(
                 h_flex()
                     .h_9()
@@ -449,15 +444,13 @@ impl RequestTab {
                             }))
                             .children(sections.iter().map(|s| match s {
                                 ResponseSection::Body => Tab::new().label("Body"),
-                                ResponseSection::Headers => {
-                                    Tab::new().label(if headers_count > 0 {
-                                        format!("Headers ({headers_count})")
-                                    } else {
-                                        "Headers".to_string()
-                                    })
-                                }
-                                ResponseSection::Certificate => {
-                                    Tab::new().label(tr!("response.section_certificate"))
+                                ResponseSection::Basic => Tab::new().label(if headers_count > 0 {
+                                    tr!("response.section_basic_count", count = headers_count)
+                                } else {
+                                    tr!("response.section_basic")
+                                }),
+                                ResponseSection::Advanced => {
+                                    Tab::new().label(tr!("response.section_advanced"))
                                 }
                                 ResponseSection::Ops => Tab::new().label(match ops_report {
                                     Some(r) => tr!(
@@ -549,7 +542,7 @@ impl RequestTab {
                     .xsmall()
                     .label(tr!("response.cert_view"))
                     .on_click(cx.listener(|this, _, _, cx| {
-                        this.response_section = ResponseSection::Certificate;
+                        this.response_section = ResponseSection::Advanced;
                         cx.notify();
                     })),
             )
@@ -605,7 +598,7 @@ impl RequestTab {
                 error: RequestError::Cancelled,
                 ..
             } => empty_state(tr!("response.cancelled"), cx),
-            ResponseState::Failed { error, ops } => {
+            ResponseState::Failed { error, ops, .. } => {
                 // 「操作」页签且这次失败挂了报告：前置结果 + 后置「请求失败，未执行」照常可看
                 if section == ResponseSection::Ops
                     && let Some(report) = ops
@@ -632,14 +625,14 @@ impl RequestTab {
                     )
                     // 显式挑了版本又失败，多半是服务端不支持这一版——reqwest 的原话
                     // （"frame with invalid size" 之类）指不到这一点，补一句去处
-                    .when(self.http_version != HttpVersionPref::Auto, |v| {
+                    .when(self.options.http_version != HttpVersionPref::Auto, |v| {
                         v.child(
                             div()
                                 .text_xs()
                                 .text_color(cx.theme().muted_foreground)
                                 .child(tr!(
                                     "response.forced_version_hint",
-                                    version = self.http_version.label()
+                                    version = self.options.http_version.label()
                                 )),
                         )
                     })
@@ -647,15 +640,8 @@ impl RequestTab {
             }
             ResponseState::Done { body, view, ops } => match section {
                 ResponseSection::Body => self.render_body_view(body, view, cx),
-                ResponseSection::Headers => {
-                    render_header_rows(view.header_rows.clone(), &self.headers_list, cx)
-                        .into_any_element()
-                }
-                ResponseSection::Certificate => match &view.meta.certificate {
-                    Some(info) => render_certificate(info),
-                    // 上一条响应有证书、这一条没有：页签已经消失，内容跟着回落到 Body
-                    None => self.render_body_view(body, view, cx),
-                },
+                ResponseSection::Basic => self.render_basic_info(view, cx),
+                ResponseSection::Advanced => self.render_advanced_info(view, cx),
                 ResponseSection::Ops => match ops {
                     Some(report) => render_ops_report(report, self.saved_folder, cx),
                     // 没有报告时页签本就不出现，防御性地回落到 Body
@@ -952,58 +938,11 @@ impl RequestTab {
                     Transition::new(STATUS_ARRIVAL_DURATION).ease(animation::ease_out_cubic),
                 )
                 .sample(window, cx);
-                let total_ms = view.meta.duration.as_secs_f32().max(0.000_001);
-                let timing_detail = view.meta.ttfb.map(|ttfb| {
-                    let download = view.meta.duration.saturating_sub(ttfb);
-                    let ttfb_ratio = (ttfb.as_secs_f32() / total_ms).clamp(0.05, 1.0);
-                    let tip = tr!(
-                        "response.timing_tooltip",
-                        total = format_duration(view.meta.duration),
-                        ttfb = format_duration(ttfb),
-                        download = format_duration(download)
-                    );
-                    (ttfb, ttfb_ratio, tip)
-                });
-                let duration_view: AnyElement = if let Some((ttfb, ttfb_ratio, tip)) = timing_detail
-                {
-                    h_flex()
-                        .id("response-timing")
-                        .gap_1p5()
-                        .items_center()
-                        .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
-                        .child(
-                            div()
-                                .text_color(muted)
-                                .child(format_duration(view.meta.duration)),
-                        )
-                        // 紧凑双段比例条：主色段代表 TTFB（等待首字节），成功色段代表正文下载
-                        .child(
-                            h_flex()
-                                .w_8()
-                                .h_1p5()
-                                .rounded_full()
-                                .overflow_hidden()
-                                .bg(cx.theme().success.opacity(0.65))
-                                .child(
-                                    div()
-                                        .h_full()
-                                        .w(relative(ttfb_ratio))
-                                        .bg(cx.theme().primary.opacity(0.8)),
-                                ),
-                        )
-                        .child(
-                            div()
-                                .text_xs()
-                                .text_color(muted)
-                                .child(tr!("response.ttfb_short", ttfb = format_duration(ttfb))),
-                        )
-                        .into_any_element()
-                } else {
-                    div()
-                        .text_color(muted)
-                        .child(format_duration(view.meta.duration))
-                        .into_any_element()
-                };
+                // 耗时只写总数：分阶段的拆解在下方的时间轴里
+                let duration_view = div()
+                    .text_color(muted)
+                    .child(format_duration(view.meta.duration));
+                let tls = view.meta.connection.as_ref().and_then(|c| c.tls.clone());
                 h_flex()
                     .relative()
                     .top(px(4. * (1. - arrival.progress)))
@@ -1029,6 +968,37 @@ impl RequestTab {
                     // 选了 Auto 时，这是唯一能看出到底走了 h1 还是 h2 的地方
                     .when_some(view.meta.http_version.clone(), |h, version| {
                         h.child(div().text_color(muted).child(version))
+                    })
+                    // TLS 版本 + 后量子标记：连接安不安全，一眼就能看到
+                    .when_some(tls, |h, tls| {
+                        let pq = tls.post_quantum;
+                        let tip = tr!(
+                            "response.tls_badge_tooltip",
+                            version = tls.version.clone(),
+                            suite = tls.cipher_suite.clone(),
+                            group = tls.key_exchange.clone()
+                        );
+                        h.child(
+                            h_flex()
+                                .id("response-tls")
+                                .gap_1()
+                                .items_center()
+                                .text_color(muted)
+                                .tooltip(move |window, cx| {
+                                    Tooltip::new(tip.clone()).build(window, cx)
+                                })
+                                .child(Icon::new(gpui_kit::assets::IconName::Lock).xsmall())
+                                .child(tls.version.clone())
+                                .when(pq, |h| {
+                                    let success = cx.theme().success;
+                                    h.child(
+                                        Tag::custom(success, success, success)
+                                            .outline()
+                                            .xsmall()
+                                            .child(tr!("security.pq_short")),
+                                    )
+                                }),
+                        )
                     })
                     .into_any_element()
             }

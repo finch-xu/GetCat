@@ -1101,12 +1101,6 @@ url_bar:
     zh-TW: 複製分頁
     ja: タブを複製
     fr: Dupliquer l’onglet
-  http_version_tooltip:
-    en: HTTP version for this request
-    zh-CN: 这次请求走的 HTTP 版本
-    zh-TW: 這次請求使用的 HTTP 版本
-    ja: このリクエストで使う HTTP バージョン
-    fr: Version HTTP utilisée pour cette requête
   http_version_auto:
     en: Auto
     zh-CN: 自动
@@ -1119,12 +1113,6 @@ url_bar:
     zh-TW: 自動（由 ALPN 協商）
     ja: 自動（ALPN でネゴシエーション）
     fr: Auto (négociée via ALPN)
-  http3_unsupported:
-    en: HTTP/3 (not supported yet)
-    zh-CN: HTTP/3（暂不支持）
-    zh-TW: HTTP/3（暫不支援）
-    ja: HTTP/3（未対応）
-    fr: HTTP/3 (pas encore pris en charge)
   unresolved_vars:
     en: "Undefined variables: %{names}"
     zh-CN: "未定义变量：%{names}"
@@ -2215,18 +2203,6 @@ response:
     zh-TW: 請求失敗
     ja: リクエスト失敗
     fr: Échec de la requête
-  timing_tooltip:
-    en: "Total %{total} · TTFB %{ttfb} · Download %{download}"
-    zh-CN: "总耗时 %{total} · 首字节（TTFB）%{ttfb} · 下载 %{download}"
-    zh-TW: "總耗時 %{total} · 首字節（TTFB）%{ttfb} · 下載 %{download}"
-    ja: "合計 %{total} · TTFB %{ttfb} · ダウンロード %{download}"
-    fr: "Total %{total} · TTFB %{ttfb} · Téléchargement %{download}"
-  ttfb_short:
-    en: "TTFB %{ttfb}"
-    zh-CN: "TTFB %{ttfb}"
-    zh-TW: "TTFB %{ttfb}"
-    ja: "TTFB %{ttfb}"
-    fr: "TTFB %{ttfb}"
   find:
     en: Find in response
     zh-CN: 在响应中查找
@@ -2434,12 +2410,6 @@ response:
     zh-TW: 串流回應即時內容
     ja: ストリーミングレスポンスのライブ内容
     fr: Réponse en streaming en direct
-  section_certificate:
-    en: Certificate
-    zh-CN: 证书
-    zh-TW: 憑證
-    ja: 証明書
-    fr: Certificat
   cert_banner:
     en: "Certificate problem: %{issue}. The request still went through because TLS verification is off."
     zh-CN: "证书异常：%{issue}。TLS 校验已关闭，请求仍照常发出。"
@@ -2458,6 +2428,30 @@ response:
     zh-TW: "這次請求被強制使用 %{version}。如果伺服器不支援，把 URL 列裡的選擇器切回「自動」。"
     ja: "このリクエストは %{version} に固定されています。サーバーが対応していない場合は、URL バーのセレクタを「自動」に戻してください。"
     fr: "Cette requête a été forcée en %{version}. Si le serveur ne la prend pas en charge, remettez le sélecteur de la barre d’URL sur Auto."
+  section_basic:
+    en: "Info"
+    zh-CN: "基本信息"
+    zh-TW: "基本資訊"
+    ja: "基本情報"
+    fr: "Infos"
+  section_basic_count:
+    en: "Info (%{count})"
+    zh-CN: "基本信息 (%{count})"
+    zh-TW: "基本資訊 (%{count})"
+    ja: "基本情報 (%{count})"
+    fr: "Infos (%{count})"
+  section_advanced:
+    en: "Advanced"
+    zh-CN: "高级信息"
+    zh-TW: "進階資訊"
+    ja: "詳細情報"
+    fr: "Avancé"
+  tls_badge_tooltip:
+    en: "%{version} · %{suite} · Key exchange %{group}"
+    zh-CN: "%{version} · %{suite} · 密钥交换 %{group}"
+    zh-TW: "%{version} · %{suite} · 金鑰交換 %{group}"
+    ja: "%{version} · %{suite} · 鍵交換 %{group}"
+    fr: "%{version} · %{suite} · Échange de clés %{group}"
 
 # 证书页签的字段名与体检结论。字段值（主体、颁发者、SAN）是证书原文，不翻译。
 cert:
@@ -2540,6 +2534,12 @@ cert:
     zh-TW: SHA-256 指紋
     ja: SHA-256 フィンガープリント
     fr: SHA-256
+  title:
+    en: "Certificate"
+    zh-CN: "证书"
+    zh-TW: "憑證"
+    ja: "証明書"
+    fr: "Certificat"
 
 notice:
   virtual_search:
@@ -4849,3 +4849,447 @@ model_compare:
     zh-TW: "每百萬 token 單價：輸入 · 輸出"
     ja: "100 万トークンあたりの単価：入力 · 出力"
     fr: "Prix par million de jetons : entrée · sortie"
+
+info:
+  status:
+    en: "Status"
+    zh-CN: "状态"
+    zh-TW: "狀態"
+    ja: "ステータス"
+    fr: "Statut"
+  duration:
+    en: "Time"
+    zh-CN: "耗时"
+    zh-TW: "耗時"
+    ja: "所要時間"
+    fr: "Durée"
+  size:
+    en: "Size"
+    zh-CN: "大小"
+    zh-TW: "大小"
+    ja: "サイズ"
+    fr: "Taille"
+  http_version:
+    en: "HTTP version"
+    zh-CN: "HTTP 版本"
+    zh-TW: "HTTP 版本"
+    ja: "HTTP バージョン"
+    fr: "Version HTTP"
+  content_type:
+    en: "Content-Type"
+    zh-CN: "Content-Type"
+    zh-TW: "Content-Type"
+    ja: "Content-Type"
+    fr: "Content-Type"
+  content_encoding:
+    en: "Content-Encoding"
+    zh-CN: "Content-Encoding"
+    zh-TW: "Content-Encoding"
+    ja: "Content-Encoding"
+    fr: "Content-Encoding"
+  remote_addr:
+    en: "Remote address"
+    zh-CN: "远端地址"
+    zh-TW: "遠端位址"
+    ja: "接続先アドレス"
+    fr: "Adresse distante"
+  redirects:
+    en: "Redirects"
+    zh-CN: "跳转次数"
+    zh-TW: "重新導向次數"
+    ja: "リダイレクト回数"
+    fr: "Redirections"
+  set_cookies:
+    en: "Set-Cookie"
+    zh-CN: "Set-Cookie"
+    zh-TW: "Set-Cookie"
+    ja: "Set-Cookie"
+    fr: "Set-Cookie"
+  final_url:
+    en: "Final URL"
+    zh-CN: "最终 URL"
+    zh-TW: "最終 URL"
+    ja: "最終 URL"
+    fr: "URL finale"
+  headers_title:
+    en: "Response headers (%{count})"
+    zh-CN: "响应头 (%{count})"
+    zh-TW: "回應標頭 (%{count})"
+    ja: "レスポンスヘッダー (%{count})"
+    fr: "En-têtes de réponse (%{count})"
+
+adv:
+  connection_title:
+    en: "Connection"
+    zh-CN: "连接"
+    zh-TW: "連線"
+    ja: "接続"
+    fr: "Connexion"
+  connection:
+    en: "Connection"
+    zh-CN: "连接"
+    zh-TW: "連線"
+    ja: "接続"
+    fr: "Connexion"
+  connection_new:
+    en: "New connection"
+    zh-CN: "新建连接"
+    zh-TW: "新建連線"
+    ja: "新規接続"
+    fr: "Nouvelle connexion"
+  connection_reused:
+    en: "Reused an existing connection"
+    zh-CN: "复用已有连接"
+    zh-TW: "重複使用既有連線"
+    ja: "既存の接続を再利用"
+    fr: "Connexion existante réutilisée"
+  protocol:
+    en: "Protocol"
+    zh-CN: "协议"
+    zh-TW: "協定"
+    ja: "プロトコル"
+    fr: "Protocole"
+  redirect_chain:
+    en: "Redirect chain"
+    zh-CN: "跳转链"
+    zh-TW: "重新導向鏈"
+    ja: "リダイレクトの経路"
+    fr: "Chaîne de redirections"
+
+security:
+  title:
+    en: "Connection security"
+    zh-CN: "连接安全"
+    zh-TW: "連線安全"
+    ja: "接続のセキュリティ"
+    fr: "Sécurité de la connexion"
+  tls_version:
+    en: "TLS version"
+    zh-CN: "TLS 版本"
+    zh-TW: "TLS 版本"
+    ja: "TLS バージョン"
+    fr: "Version TLS"
+  cipher_suite:
+    en: "Cipher suite"
+    zh-CN: "加密套件"
+    zh-TW: "加密套件"
+    ja: "暗号スイート"
+    fr: "Suite de chiffrement"
+  key_exchange:
+    en: "Key exchange"
+    zh-CN: "密钥交换"
+    zh-TW: "金鑰交換"
+    ja: "鍵交換"
+    fr: "Échange de clés"
+  pq_tag:
+    en: "Post-quantum"
+    zh-CN: "后量子"
+    zh-TW: "後量子"
+    ja: "耐量子"
+    fr: "Post-quantique"
+  pq_short:
+    en: "PQ"
+    zh-CN: "PQ"
+    zh-TW: "PQ"
+    ja: "PQ"
+    fr: "PQ"
+  classic_tag:
+    en: "Classical (not post-quantum)"
+    zh-CN: "经典算法（非后量子）"
+    zh-TW: "傳統演算法（非後量子）"
+    ja: "従来方式（耐量子ではない）"
+    fr: "Classique (non post-quantique)"
+  earlier_handshake:
+    en: "This request reused a connection; the TLS parameters above come from the handshake that opened it."
+    zh-CN: "本次请求复用了已有连接，以上 TLS 参数来自建立该连接时的握手。"
+    zh-TW: "本次請求重複使用了既有連線，以上 TLS 參數來自建立該連線時的交握。"
+    ja: "このリクエストは既存の接続を再利用しました。上記の TLS パラメーターはその接続を確立したときのハンドシェイクのものです。"
+    fr: "Cette requête a réutilisé une connexion ; les paramètres TLS ci-dessus proviennent de la négociation qui l’a ouverte."
+  plaintext:
+    en: "Plain HTTP: this request was not encrypted."
+    zh-CN: "明文 HTTP：这次请求没有加密。"
+    zh-TW: "明文 HTTP：這次請求沒有加密。"
+    ja: "平文の HTTP：このリクエストは暗号化されていません。"
+    fr: "HTTP en clair : cette requête n’était pas chiffrée."
+  probe_title:
+    en: "Server capabilities"
+    zh-CN: "服务器支持情况"
+    zh-TW: "伺服器支援情況"
+    ja: "サーバーの対応状況"
+    fr: "Capacités du serveur"
+  probe_hint:
+    en: "Run extra handshakes to check which TLS versions, post-quantum key exchange and HTTP/2 this server supports."
+    zh-CN: "额外握手几次，检测服务器支持哪些 TLS 版本、后量子密钥交换与 HTTP/2。"
+    zh-TW: "額外交握幾次，檢測伺服器支援哪些 TLS 版本、後量子金鑰交換與 HTTP/2。"
+    ja: "追加のハンドシェイクを行い、サーバーが対応する TLS バージョン・耐量子鍵交換・HTTP/2 を調べます。"
+    fr: "Effectue quelques négociations supplémentaires pour vérifier les versions TLS, l’échange de clés post-quantique et HTTP/2 pris en charge par le serveur."
+  probe_now:
+    en: "Check now"
+    zh-CN: "立即检测"
+    zh-TW: "立即檢測"
+    ja: "今すぐ確認"
+    fr: "Vérifier"
+  probe_now_tooltip:
+    en: "Check now and keep checking after each response of this request"
+    zh-CN: "立即检测，并在这个请求之后的每次响应后自动检测"
+    zh-TW: "立即檢測，並在這個請求之後的每次回應後自動檢測"
+    ja: "今すぐ確認し、以後このリクエストの応答ごとに自動で確認します"
+    fr: "Vérifier maintenant puis après chaque réponse de cette requête"
+  probe_running:
+    en: "Checking…"
+    zh-CN: "检测中…"
+    zh-TW: "檢測中…"
+    ja: "確認中…"
+    fr: "Vérification…"
+  probe_failed:
+    en: "Could not check: %{reason}"
+    zh-CN: "无法检测：%{reason}"
+    zh-TW: "無法檢測：%{reason}"
+    ja: "確認できませんでした：%{reason}"
+    fr: "Vérification impossible : %{reason}"
+  probe_proxied:
+    en: "this request goes through a proxy, and a direct check would bypass it"
+    zh-CN: "这个请求走代理，直连检测会绕开代理"
+    zh-TW: "這個請求經過代理，直連檢測會繞過代理"
+    ja: "このリクエストはプロキシ経由のため、直接の確認はプロキシを迂回してしまいます"
+    fr: "cette requête passe par un proxy, et une vérification directe le contournerait"
+  probe_pq:
+    en: "Post-quantum"
+    zh-CN: "后量子"
+    zh-TW: "後量子"
+    ja: "耐量子"
+    fr: "Post-quantique"
+  probe_target:
+    en: "Checked %{target} directly; certificates are not verified during the check."
+    zh-CN: "已直连检测 %{target}；检测时不校验证书。"
+    zh-TW: "已直連檢測 %{target}；檢測時不驗證憑證。"
+    ja: "%{target} に直接接続して確認しました。確認中は証明書を検証しません。"
+    fr: "%{target} vérifié en direct ; les certificats ne sont pas validés pendant la vérification."
+  supported:
+    en: "Supported"
+    zh-CN: "支持"
+    zh-TW: "支援"
+    ja: "対応"
+    fr: "Pris en charge"
+  unsupported:
+    en: "Not supported"
+    zh-CN: "不支持"
+    zh-TW: "不支援"
+    ja: "非対応"
+    fr: "Non pris en charge"
+  unknown:
+    en: "Unknown"
+    zh-CN: "无法判断"
+    zh-TW: "無法判斷"
+    ja: "不明"
+    fr: "Inconnu"
+
+sent:
+  title:
+    en: "Request as sent"
+    zh-CN: "实际发出的请求"
+    zh-TW: "實際送出的請求"
+    ja: "実際に送信したリクエスト"
+    fr: "Requête envoyée"
+  note:
+    en: "Variables are substituted; values of secret variables are masked. Headers added by the client (Host, Content-Length, compression) are not listed."
+    zh-CN: "变量已替换，secret 变量的值已掩码。客户端自动添加的头（Host、Content-Length、压缩相关）未列出。"
+    zh-TW: "變數已替換，secret 變數的值已遮罩。用戶端自動加入的標頭（Host、Content-Length、壓縮相關）未列出。"
+    ja: "変数は置換済みで、secret 変数の値はマスクされています。クライアントが自動で付けるヘッダー（Host、Content-Length、圧縮関連）は表示されません。"
+    fr: "Variables substituées ; les valeurs des variables secrètes sont masquées. Les en-têtes ajoutés par le client (Host, Content-Length, compression) ne sont pas listés."
+
+timeline:
+  prepare:
+    en: "Prepare"
+    zh-CN: "准备"
+    zh-TW: "準備"
+    ja: "準備"
+    fr: "Préparation"
+  dns:
+    en: "DNS"
+    zh-CN: "DNS"
+    zh-TW: "DNS"
+    ja: "DNS"
+    fr: "DNS"
+  connect:
+    en: "TCP"
+    zh-CN: "TCP"
+    zh-TW: "TCP"
+    ja: "TCP"
+    fr: "TCP"
+  tls:
+    en: "TLS"
+    zh-CN: "TLS"
+    zh-TW: "TLS"
+    ja: "TLS"
+    fr: "TLS"
+  wait:
+    en: "Waiting"
+    zh-CN: "等待响应"
+    zh-TW: "等待回應"
+    ja: "応答待ち"
+    fr: "Attente"
+  download:
+    en: "Download"
+    zh-CN: "下载"
+    zh-TW: "下載"
+    ja: "ダウンロード"
+    fr: "Téléchargement"
+  prepare_hint:
+    en: "Variables, pre-request operations and auth signing before the request leaves"
+    zh-CN: "发出请求前的变量替换、前置操作与鉴权签名"
+    zh-TW: "送出請求前的變數替換、前置操作與驗證簽章"
+    ja: "送信前の変数置換・前処理・認証署名"
+    fr: "Variables, opérations préalables et signature avant l’envoi"
+  dns_hint:
+    en: "Resolving the host name to an IP address"
+    zh-CN: "把主机名解析成 IP 地址"
+    zh-TW: "把主機名稱解析為 IP 位址"
+    ja: "ホスト名を IP アドレスに解決"
+    fr: "Résolution du nom d’hôte en adresse IP"
+  connect_hint:
+    en: "Opening the TCP connection (through the proxy, if any)"
+    zh-CN: "建立 TCP 连接（有代理时连的是代理）"
+    zh-TW: "建立 TCP 連線（有代理時連的是代理）"
+    ja: "TCP 接続の確立（プロキシがあればプロキシへ）"
+    fr: "Ouverture de la connexion TCP (vers le proxy le cas échéant)"
+  tls_hint:
+    en: "TLS handshake: negotiating the version, cipher and keys, verifying the certificate"
+    zh-CN: "TLS 握手：协商版本、套件与密钥，校验证书"
+    zh-TW: "TLS 交握：協商版本、套件與金鑰，驗證憑證"
+    ja: "TLS ハンドシェイク：バージョン・暗号・鍵の交渉と証明書の検証"
+    fr: "Négociation TLS : version, chiffrement, clés et vérification du certificat"
+  wait_hint:
+    en: "From sending the request to the response headers arriving (server processing + network)"
+    zh-CN: "从发出请求到收到响应头（服务器处理 + 网络往返）"
+    zh-TW: "從送出請求到收到回應標頭（伺服器處理 + 網路往返）"
+    ja: "リクエスト送信からレスポンスヘッダー受信まで（サーバー処理 + 通信）"
+    fr: "De l’envoi de la requête à la réception des en-têtes (traitement serveur + réseau)"
+  download_hint:
+    en: "Receiving the response body"
+    zh-CN: "接收响应体"
+    zh-TW: "接收回應本文"
+    ja: "レスポンス本文の受信"
+    fr: "Réception du corps de la réponse"
+  collapse:
+    en: "Collapse timeline"
+    zh-CN: "收起时间轴"
+    zh-TW: "收合時間軸"
+    ja: "タイムラインを折りたたむ"
+    fr: "Réduire la chronologie"
+  expand:
+    en: "Expand timeline"
+    zh-CN: "展开时间轴"
+    zh-TW: "展開時間軸"
+    ja: "タイムラインを展開"
+    fr: "Développer la chronologie"
+  failed_at:
+    en: "Failed during %{phase}"
+    zh-CN: "失败于：%{phase}"
+    zh-TW: "失敗於：%{phase}"
+    ja: "%{phase} で失敗"
+    fr: "Échec pendant : %{phase}"
+  reused:
+    en: "Reused connection"
+    zh-CN: "复用连接"
+    zh-TW: "重複使用連線"
+    ja: "接続を再利用"
+    fr: "Connexion réutilisée"
+  new_connection:
+    en: "New connection"
+    zh-CN: "新建连接"
+    zh-TW: "新建連線"
+    ja: "新規接続"
+    fr: "Nouvelle connexion"
+  aria:
+    en: "Request timeline: %{summary}"
+    zh-CN: "请求时间轴：%{summary}"
+    zh-TW: "請求時間軸：%{summary}"
+    ja: "リクエストのタイムライン：%{summary}"
+    fr: "Chronologie de la requête : %{summary}"
+
+request_options:
+  tooltip:
+    en: "Request options"
+    zh-CN: "请求选项"
+    zh-TW: "請求選項"
+    ja: "リクエストオプション"
+    fr: "Options de la requête"
+  title:
+    en: "Request options"
+    zh-CN: "请求选项"
+    zh-TW: "請求選項"
+    ja: "リクエストオプション"
+    fr: "Options de la requête"
+  subtitle:
+    en: "Apply to this request only and are saved with it"
+    zh-CN: "只作用于这个请求，并随请求保存"
+    zh-TW: "只作用於這個請求，並隨請求儲存"
+    ja: "このリクエストにのみ適用され、一緒に保存されます"
+    fr: "S’appliquent uniquement à cette requête et sont enregistrées avec elle"
+  protocol:
+    en: "Protocol"
+    zh-CN: "协议"
+    zh-TW: "協定"
+    ja: "プロトコル"
+    fr: "Protocole"
+  tls:
+    en: "TLS version"
+    zh-CN: "TLS 版本"
+    zh-TW: "TLS 版本"
+    ja: "TLS バージョン"
+    fr: "Version TLS"
+  tls_desc:
+    en: "Auto prefers TLS 1.3 and falls back to 1.2. Versions older than 1.2 are not supported."
+    zh-CN: "自动：优先 TLS 1.3，可回落到 1.2。不支持 1.2 以下的版本。"
+    zh-TW: "自動：優先 TLS 1.3，可回落到 1.2。不支援 1.2 以下的版本。"
+    ja: "自動：TLS 1.3 を優先し 1.2 にフォールバックします。1.2 未満には対応していません。"
+    fr: "Auto privilégie TLS 1.3 et se replie sur 1.2. Les versions antérieures à 1.2 ne sont pas prises en charge."
+  security_probe:
+    en: "Check connection security"
+    zh-CN: "连接安全检测"
+    zh-TW: "連線安全檢測"
+    ja: "接続のセキュリティを確認"
+    fr: "Vérifier la sécurité de la connexion"
+  security_probe_desc:
+    en: "After each response, check which TLS versions, post-quantum key exchange and HTTP/2 the server supports. Results appear under Advanced."
+    zh-CN: "每次响应后检测服务器支持的 TLS 版本、后量子密钥交换与 HTTP/2，结果在「高级信息」中。"
+    zh-TW: "每次回應後檢測伺服器支援的 TLS 版本、後量子金鑰交換與 HTTP/2，結果在「進階資訊」中。"
+    ja: "応答のたびに、サーバーが対応する TLS バージョン・耐量子鍵交換・HTTP/2 を確認します。結果は「詳細情報」に表示されます。"
+    fr: "Après chaque réponse, vérifie les versions TLS, l’échange de clés post-quantique et HTTP/2 pris en charge. Résultats dans « Avancé »."
+  experimental:
+    en: "Experimental"
+    zh-CN: "实验性"
+    zh-TW: "實驗性"
+    ja: "実験的"
+    fr: "Expérimental"
+  fresh_connection:
+    en: "Don't reuse connections"
+    zh-CN: "不复用连接"
+    zh-TW: "不重複使用連線"
+    ja: "接続を再利用しない"
+    fr: "Ne pas réutiliser les connexions"
+  fresh_connection_desc:
+    en: "Open a new connection every time to measure the full DNS, TCP and TLS cost"
+    zh-CN: "每次新建连接，测出完整的 DNS、TCP 与 TLS 耗时"
+    zh-TW: "每次新建連線，測出完整的 DNS、TCP 與 TLS 耗時"
+    ja: "毎回新しく接続し、DNS・TCP・TLS の所要時間をすべて計測します"
+    fr: "Ouvre une nouvelle connexion à chaque fois pour mesurer DNS, TCP et TLS en entier"
+  disable_pq:
+    en: "Disable post-quantum key exchange"
+    zh-CN: "关闭后量子密钥交换"
+    zh-TW: "關閉後量子金鑰交換"
+    ja: "耐量子鍵交換を無効にする"
+    fr: "Désactiver l’échange de clés post-quantique"
+  disable_pq_desc:
+    en: "Offer only classical ECDHE groups, to troubleshoot middleboxes that choke on large handshakes"
+    zh-CN: "只提供经典 ECDHE 组，用于排查无法处理大握手包的中间设备"
+    zh-TW: "只提供傳統 ECDHE 群組，用於排查無法處理大型交握封包的中間設備"
+    ja: "従来の ECDHE グループのみを提示します。大きなハンドシェイクを扱えない中継機器の切り分けに"
+    fr: "N’offre que les groupes ECDHE classiques, pour diagnostiquer les équipements intermédiaires qui gèrent mal les grosses négociations"
+  reset:
+    en: "Reset to defaults"
+    zh-CN: "恢复默认"
+    zh-TW: "恢復預設"
+    ja: "既定に戻す"
+    fr: "Rétablir les valeurs par défaut"

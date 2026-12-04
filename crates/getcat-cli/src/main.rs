@@ -13,7 +13,6 @@ use getcat_core::auth::oauth2::TokenStore;
 use getcat_core::cookies::{GLOBAL_SCOPE, SharedJar};
 use getcat_core::folders::migrate::migrate_groups;
 use getcat_core::http;
-use getcat_core::model::HttpVersionPref;
 use getcat_core::runner::{self, RunEnv, RunEvent, RunOptions, RunSummary, report};
 use getcat_core::store::Layout;
 use getcat_core::store::Store;
@@ -179,7 +178,6 @@ fn run(args: RunArgs) -> Result<ExitCode, UsageError> {
         delay: Duration::from_millis(args.delay),
         stop_on_failure: args.bail,
         data,
-        http_version: HttpVersionPref::Auto,
     };
     let mut env = RunEnv {
         collections,

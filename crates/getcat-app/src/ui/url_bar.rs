@@ -1,4 +1,4 @@
-//! URL 栏：标题行（文件夹路径 › 请求名）+ 一整条胶囊（方法 | URL | HTTP 版本）+ 发送 / 取消 +
+//! URL 栏：标题行（文件夹路径 › 请求名）+ 一整条胶囊（方法 | URL | 请求选项）+ 发送 / 取消 +
 //! 保存，以及校验提示。
 
 use gpui_kit::component::{
@@ -14,31 +14,14 @@ use gpui_kit::component::{
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
-use getcat_core::model::HttpVersionPref;
-
 use crate::i18n::tr;
 use crate::state::collections;
 use crate::state::request_tab::RequestTab;
 use crate::state::response::ResponseState;
+use crate::ui::request_options::render_request_options;
 use crate::ui::text::{prepare_error_line, unresolved_vars_line};
 use crate::ui::{format_duration, method_color};
 use crate::{DuplicateTab, SaveRequest};
-
-/// 收起来显示在输入框里的短标签。协议名照写，只有 `Auto` 需要本地化。
-fn version_label(pref: HttpVersionPref) -> SharedString {
-    match pref {
-        HttpVersionPref::Auto => tr!("url_bar.http_version_auto"),
-        other => other.label().into(),
-    }
-}
-
-/// 菜单里的完整标签：`Auto` 多带一句它到底做了什么。
-fn version_menu_label(pref: HttpVersionPref) -> SharedString {
-    match pref {
-        HttpVersionPref::Auto => tr!("url_bar.http_version_auto_hint"),
-        other => other.label().into(),
-    }
-}
 
 /// 发送快捷键的显示文字，与 `main.rs` 里 `primary("enter")` 的绑定一致。
 /// 是按键符号不是文案，不走 i18n。
@@ -128,8 +111,8 @@ impl RequestTab {
     pub fn render_url_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let method = self.current_method(cx);
         let this = cx.entity().downgrade();
-        let version_owner = this.clone();
-        let http_version = self.http_version;
+        let options_owner = this.clone();
+        let options = self.options;
         // 取消请求不是破坏性提交：按设计指南用 outline，danger 只留给删除类动作
         //
         // 发送中按钮原位换成「转圈 + 取消 · 实时耗时」：一眼看出还在等、等了多久，点一下就停。
@@ -180,7 +163,7 @@ impl RequestTab {
                     .gap_2()
                     .items_center()
                     .child(
-                        // 方法 | URL | HTTP 版本 拼成一整条胶囊：边框与圆角画在这一层，
+                        // 方法 | URL | 请求选项 拼成一整条胶囊：边框与圆角画在这一层，
                         // 里面的 Select / Input 去掉各自的外观，读起来是一个输入而不是三个。
                         h_flex()
                             .flex_1()
@@ -215,49 +198,13 @@ impl RequestTab {
                                         .appearance(false)
                                         .cleanable(true)
                                         .aria_label(tr!("url_bar.url_aria"))
-                                        // 版本选择贴在输入框内的最右侧。Input 会把 cleanable
+                                        // 请求选项贴在输入框内的最右侧。Input 会把 cleanable
                                         // 的清除按钮和这个 suffix 放进同一个容器，互不挤占。
-                                        .suffix(
-                                            Button::new("http-version")
-                                                .ghost()
-                                                .xsmall()
-                                                .label(version_label(http_version))
-                                                .dropdown_caret(true)
-                                                .tooltip(tr!("url_bar.http_version_tooltip"))
-                                                .dropdown_menu(move |menu, _, _| {
-                                                    let owner = version_owner.clone();
-                                                    let mut menu = menu;
-                                                    for pref in HttpVersionPref::ALL {
-                                                        let owner = owner.clone();
-                                                        menu = menu.item(
-                                                            PopupMenuItem::new(version_menu_label(
-                                                                pref,
-                                                            ))
-                                                            .checked(pref == http_version)
-                                                            .on_click(move |_, _, cx| {
-                                                                let Some(tab) = owner.upgrade()
-                                                                else {
-                                                                    return;
-                                                                };
-                                                                // 只影响下一次发送，不进 draft，
-                                                                // 所以不置脏
-                                                                tab.update(cx, |t, cx| {
-                                                                    t.http_version = pref;
-                                                                    cx.notify();
-                                                                });
-                                                            }),
-                                                        );
-                                                    }
-                                                    // h3 需要 reqwest 的 unstable feature，
-                                                    // 列出来但点不动，免得让人以为漏做了
-                                                    menu.item(
-                                                        PopupMenuItem::new(tr!(
-                                                            "url_bar.http3_unsupported"
-                                                        ))
-                                                        .disabled(true),
-                                                    )
-                                                }),
-                                        ),
+                                        .suffix(render_request_options(
+                                            options_owner.clone(),
+                                            options,
+                                            cx,
+                                        )),
                                 ),
                             ),
                     )

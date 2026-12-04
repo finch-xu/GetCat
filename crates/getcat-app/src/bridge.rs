@@ -4,7 +4,7 @@ use std::path::PathBuf;
 use getcat_core::client_cert::ClientSet;
 use getcat_core::cookies::SharedJar;
 use getcat_core::http::{self, BodyStore, HttpRequest, HttpResponse, RequestError, StreamEvent};
-use getcat_core::model::{HttpVersionPref, RequestSettings, VariableSets};
+use getcat_core::model::{RequestOptions, RequestSettings, VariableSets};
 use getcat_core::store::{copy_atomic_user, write_atomic_user};
 use getcat_core::vars;
 use gpui_kit::{App, Global, Task};
@@ -50,27 +50,51 @@ pub fn build_clients(
     http::build_client_set(&settings, jar)
 }
 
+/// 当前生效的代理设置（`{{var}}` 已按全局变量 + 当前环境展开，与建 client 时一致）。
+pub fn resolved_proxy(cx: &App) -> getcat_core::model::ProxySettings {
+    let mut proxy = crate::state::settings::settings(cx).request.proxy;
+    if proxy.url.contains("{{") || proxy.no_proxy.contains("{{") {
+        let ctx = variables::variables(cx).context(&[]);
+        let mut resolver = vars::Resolver::new(&ctx);
+        resolver.resolve_in(&mut proxy.url);
+        resolver.resolve_in(&mut proxy.no_proxy);
+    }
+    proxy
+}
+
 /// 代理设置是否引用了变量：是的话变量一变就得重建 client。
 pub fn proxy_uses_variables(settings: &RequestSettings) -> bool {
     settings.proxy.url.contains("{{") || settings.proxy.no_proxy.contains("{{")
 }
 
 /// 在 tokio runtime 上执行请求；返回的 gpui Task 被 drop 时底层 tokio 任务自动 abort。
+/// `options` 决定用哪个 client（HTTP / TLS 版本、后量子、连接复用）。
 pub fn send(
     cx: &App,
-    mut req: HttpRequest,
-    version: HttpVersionPref,
+    req: HttpRequest,
+    options: RequestOptions,
     progress: mpsc::Sender<StreamEvent>,
+) -> Task<anyhow::Result<Result<HttpResponse, RequestError>>> {
+    send_since(cx, req, options, progress, std::time::Instant::now())
+}
+
+/// 同 [`send`]，时间轴从 `origin`（点下发送、执行前置操作之前）起算。
+pub fn send_since(
+    cx: &App,
+    mut req: HttpRequest,
+    options: RequestOptions,
+    progress: mpsc::Sender<StreamEvent>,
+    origin: std::time::Instant,
 ) -> Task<anyhow::Result<Result<HttpResponse, RequestError>>> {
     // OAuth 2.0 令牌用全局缓存：取到 / 刷新的令牌留给后续请求
     req.tokens = oauth::tokens(cx);
     // 按主机挑带客户端证书的 client；匹配到的证书读不出来时直接报错，不会不带证书发出
     let client = match cx.global::<HttpClient>().0.select(&req.url) {
-        Ok(clients) => clients.get(version).clone(),
+        Ok(clients) => clients.get(options.client_key()),
         Err(err) => return Task::ready(Ok(Err(err))),
     };
     Tokio::spawn_result(cx, async move {
-        Ok(http::execute(&client, req, Some(progress)).await)
+        Ok(http::execute_since(&client, req, Some(progress), origin).await)
     })
 }
 

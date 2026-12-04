@@ -44,8 +44,8 @@ use crate::i18n::Locale;
 use crate::state::collections;
 use crate::state::folder_tree::TreeRow;
 use crate::state::request_tab::{
-    BODY_HINT_BYTES, BodyHint, BodyMode, DRAFT_DEBOUNCE, Notice, RequestSection, RequestTab,
-    ResponseSection, SseBodyMode,
+    BODY_HINT_BYTES, BodyHint, BodyMode, DRAFT_DEBOUNCE, Notice, ProbeState, RequestSection,
+    RequestTab, ResponseSection, SentRequest, SseBodyMode,
 };
 use crate::state::response::{OpsReport, ResponseState, ResponseView};
 use crate::state::settings;
@@ -171,13 +171,13 @@ fn copy_target_follows_the_response_section(cx: &mut TestAppContext) {
             t.set_pretty(false, window, cx);
             assert_eq!(t.copy_target_text().as_deref(), Some(r#"{"a":1}"#));
             // Headers：一行一个 `Name: value`
-            t.response_section = ResponseSection::Headers;
+            t.response_section = ResponseSection::Basic;
             assert_eq!(
                 t.copy_target_text().as_deref(),
                 Some("content-type: application/json\nx-trace: abc")
             );
             // 证书页没有可复制的文本
-            t.response_section = ResponseSection::Certificate;
+            t.response_section = ResponseSection::Advanced;
             assert!(t.copy_target_text().is_none());
         })
     });
@@ -641,6 +641,7 @@ fn large_text_body_renders_as_virtual_rows(cx: &mut TestAppContext) {
         content_type: Some("text/plain".into()),
         http_version: None,
         certificate: None,
+        ..Default::default()
     };
     let view = ResponseView::prepare(meta, &body);
     cx.update(|window, cx| {
@@ -677,7 +678,7 @@ fn large_text_body_renders_as_virtual_rows(cx: &mut TestAppContext) {
     draw_tab(&tab, cx);
     cx.update(|_, cx| {
         tab.update(cx, |t, cx| {
-            t.response_section = ResponseSection::Headers;
+            t.response_section = ResponseSection::Basic;
             cx.notify();
         })
     });
@@ -774,7 +775,7 @@ fn long_header_values_wrap_instead_of_truncating(cx: &mut TestAppContext) {
                 window,
                 cx,
             );
-            t.response_section = ResponseSection::Headers;
+            t.response_section = ResponseSection::Basic;
             cx.notify();
         })
     });
@@ -841,6 +842,7 @@ pub(crate) fn meta(content_type: &str, body_len: u64) -> ResponseMeta {
         content_type: Some(content_type.into()),
         http_version: None,
         certificate: None,
+        ..Default::default()
     }
 }
 
@@ -1363,6 +1365,12 @@ fn load_draft_restores_every_body_kind_without_dirtying(cx: &mut TestAppContext)
                 name: "hi".into(),
                 text: "hello".into(),
             }],
+            // 请求选项随草稿恢复（同样不置脏）
+            options: getcat_core::model::RequestOptions {
+                tls_version: getcat_core::model::TlsVersionPref::Tls13,
+                fresh_connection: true,
+                ..Default::default()
+            },
         },
         RequestDraft {
             method: Method::Put,
@@ -3146,7 +3154,7 @@ fn clear_response_resets_everything_including_the_editor(cx: &mut TestAppContext
     install_done(&tab, BodyStore::in_memory(&br#"{"a":1}"#[..]), cx);
     cx.update(|window, cx| {
         tab.update(cx, |t, cx| {
-            t.response_section = ResponseSection::Headers;
+            t.response_section = ResponseSection::Basic;
             t.notice = Some(Notice::NoResponse);
             t.unresolved_vars.insert("ghost".to_string());
             let before = t.generation;
@@ -3199,7 +3207,7 @@ fn find_in_response_focuses_the_editor_on_editor_tier(cx: &mut TestAppContext) {
     install_done(&tab, BodyStore::in_memory(&br#"{"a":1}"#[..]), cx);
     cx.update(|window, cx| {
         tab.update(cx, |t, cx| {
-            t.response_section = ResponseSection::Headers;
+            t.response_section = ResponseSection::Basic;
             t.find_in_response(window, cx);
             assert_eq!(t.response_section, ResponseSection::Body);
             assert!(
@@ -3265,11 +3273,11 @@ fn find_in_response_on_a_binary_body_notices(cx: &mut TestAppContext) {
     );
     cx.update(|window, cx| {
         tab.update(cx, |t, cx| {
-            t.response_section = ResponseSection::Headers;
+            t.response_section = ResponseSection::Basic;
             t.find_in_response(window, cx);
             assert_eq!(t.notice, Some(Notice::BinarySearch));
             // 提前返回：既不切回 Body，也不把焦点交给（二进制用的）text 编辑器
-            assert_eq!(t.response_section, ResponseSection::Headers);
+            assert_eq!(t.response_section, ResponseSection::Basic);
             assert!(
                 !t.response_editor_for("text")
                     .read(cx)
@@ -3422,7 +3430,7 @@ fn url_bar_with_split_save_and_version_picker_draws(cx: &mut TestAppContext) {
     // 非默认版本：标签从「自动」换成协议名，宽度也跟着变
     cx.update(|_, cx| {
         tab.update(cx, |t, cx| {
-            t.http_version = HttpVersionPref::Http2;
+            t.options.http_version = HttpVersionPref::Http2;
             cx.notify();
         })
     });
@@ -3453,20 +3461,20 @@ fn url_bar_unresolved_vars_warning_draws(cx: &mut TestAppContext) {
     });
 }
 
-/// 证书页签只在拿到证书时出现，且体检有结论时上方挂横幅。
+/// 「高级信息」只在响应完成后出现；证书体检有结论时上方挂横幅，证书一节能画出来。
 #[gpui_kit::test]
-fn certificate_tab_appears_only_with_a_certificate(cx: &mut TestAppContext) {
-    // 纯函数部分：http 请求不该多出一页
+fn advanced_tab_draws_certificate_with_banner(cx: &mut TestAppContext) {
+    // 纯函数部分：还没有完成的响应时没有「高级信息」
     assert_eq!(
         ResponseSection::visible(false, false),
-        vec![ResponseSection::Body, ResponseSection::Headers]
+        vec![ResponseSection::Body, ResponseSection::Basic]
     );
     assert_eq!(
         ResponseSection::visible(true, false),
         vec![
             ResponseSection::Body,
-            ResponseSection::Headers,
-            ResponseSection::Certificate
+            ResponseSection::Basic,
+            ResponseSection::Advanced
         ]
     );
 
@@ -3483,7 +3491,7 @@ fn certificate_tab_appears_only_with_a_certificate(cx: &mut TestAppContext) {
             let g = t.generation;
             t.apply_outcome(g, Ok((body, view, None)), window, cx);
             // 切到证书页：横幅 + 字段表都要能画
-            t.response_section = ResponseSection::Certificate;
+            t.response_section = ResponseSection::Advanced;
             cx.notify();
         })
     });
@@ -3495,16 +3503,16 @@ fn certificate_tab_appears_only_with_a_certificate(cx: &mut TestAppContext) {
     });
 }
 
-/// 上一条响应有证书、下一条没有：页签消失后停在 Certificate 上不能画白板。
+/// 没有证书（明文 http）的响应停在「高级信息」上也要能画：连接一节 + 明文提示。
 #[gpui_kit::test]
-fn certificate_section_falls_back_to_body_without_a_certificate(cx: &mut TestAppContext) {
+fn advanced_section_draws_without_a_certificate(cx: &mut TestAppContext) {
     let cx = init(cx);
     let tab = new_tab(cx);
     let body = BodyStore::in_memory(&b"{\"a\":1}"[..]);
     install_done(&tab, body, cx); // meta() 里 certificate 为 None
     cx.update(|_, cx| {
         tab.update(cx, |t, cx| {
-            t.response_section = ResponseSection::Certificate;
+            t.response_section = ResponseSection::Advanced;
             cx.notify();
         })
     });
@@ -6325,6 +6333,7 @@ fn stale_outcome_does_not_apply_extracted_variables(cx: &mut TestAppContext) {
         content_type: Some("application/json".into()),
         http_version: None,
         certificate: None,
+        ..Default::default()
     };
     let view = ResponseView::prepare(meta, &body);
     let report = getcat_core::ops::PostReport {
@@ -6450,6 +6459,7 @@ fn request_failure_keeps_pre_results_and_marks_post_ops_not_run(cx: &mut TestApp
         let ResponseState::Failed {
             error,
             ops: Some(report),
+            ..
         } = &t.response
         else {
             panic!("expected Failed with ops, got {:?}", t.response.error());
@@ -6500,7 +6510,8 @@ fn cancel_discards_the_ops_report(cx: &mut TestAppContext) {
             tab.read(app).response,
             ResponseState::Failed {
                 error: RequestError::Cancelled,
-                ops: None
+                ops: None,
+                timeline: None,
             }
         ));
     });
@@ -6511,14 +6522,14 @@ fn cancel_discards_the_ops_report(cx: &mut TestAppContext) {
 fn ops_section_only_appears_when_a_report_exists() {
     assert_eq!(
         ResponseSection::visible(false, false),
-        vec![ResponseSection::Body, ResponseSection::Headers]
+        vec![ResponseSection::Body, ResponseSection::Basic]
     );
     assert_eq!(
         ResponseSection::visible(true, true),
         vec![
             ResponseSection::Body,
-            ResponseSection::Headers,
-            ResponseSection::Certificate,
+            ResponseSection::Basic,
+            ResponseSection::Advanced,
             ResponseSection::Ops
         ]
     );
@@ -6542,6 +6553,7 @@ fn failed_response_still_exposes_the_ops_report(cx: &mut TestAppContext) {
         tab.update(cx, |t, cx| {
             t.response = ResponseState::Failed {
                 error: RequestError::Timeout,
+                timeline: None,
                 ops: Some(OpsReport {
                     pre: vec![],
                     post: getcat_core::ops::skip_all(&post_ops),
@@ -10020,4 +10032,133 @@ fn closing_model_compare_abandons_requests(cx: &mut TestAppContext) {
     cx.simulate_keystrokes("escape");
     cx.run_until_parked();
     cx.read(|app| assert!(!sheet.read(app).is_running()));
+}
+
+/// 一份完整的网络诊断数据：多跳时间轴、TLS 参数、主动检测结果与实际发出的请求，
+/// 「基本信息」「高级信息」与展开 / 折叠的时间轴都要能画出来。
+#[gpui_kit::test]
+fn diagnostics_pages_and_timeline_draw(cx: &mut TestAppContext) {
+    use getcat_core::http::{
+        Hop, Phase, PhaseKind, ProbeOutcome, ProbeReport, Timeline, TlsDetails,
+    };
+    use getcat_core::model::ConnectionInfo;
+
+    let cx = init(cx);
+    let tab = new_tab(cx);
+    let body = BodyStore::in_memory(&b"{}"[..]);
+    let mut m = meta("application/json", body.len());
+    m.headers = vec![
+        ("content-encoding".into(), "gzip".into()),
+        ("set-cookie".into(), "a=1".into()),
+    ];
+    let ms = Duration::from_millis;
+    let phase = |kind, start, dur, hop| Phase {
+        kind,
+        start: ms(start),
+        duration: ms(dur),
+        hop,
+    };
+    m.timeline = Some(Box::new(Timeline {
+        phases: vec![
+            phase(PhaseKind::Dns, 0, 5, 0),
+            phase(PhaseKind::Connect, 5, 10, 0),
+            phase(PhaseKind::Tls, 15, 20, 0),
+            phase(PhaseKind::Wait, 35, 30, 0),
+            phase(PhaseKind::Wait, 65, 10, 1),
+            phase(PhaseKind::Download, 75, 5, 1),
+        ],
+        hops: vec![
+            Hop {
+                url: "https://a.test/old".into(),
+                status: Some(301),
+                reused: false,
+            },
+            Hop {
+                url: "https://a.test/new".into(),
+                status: Some(200),
+                reused: true,
+            },
+        ],
+        total: ms(80),
+        failed_at: None,
+        finished: true,
+    }));
+    m.connection = Some(Box::new(ConnectionInfo {
+        remote_addr: Some("127.0.0.1:443".into()),
+        final_url: "https://a.test/new".into(),
+        tls: Some(TlsDetails {
+            version: "TLS 1.3".into(),
+            cipher_suite: "TLS13_AES_128_GCM_SHA256".into(),
+            key_exchange: "X25519MLKEM768".into(),
+            post_quantum: true,
+            from_earlier_handshake: true,
+        }),
+    }));
+    let view = ResponseView::prepare(m, &body);
+    cx.update(|window, cx| {
+        tab.update(cx, |t, cx| {
+            t.generation += 1;
+            let g = t.generation;
+            t.apply_outcome(g, Ok((body, view, None)), window, cx);
+            t.sent_request = Some(SentRequest {
+                method: "GET".into(),
+                url: "https://a.test/old".into(),
+                headers: vec![("accept".into(), "*/*".into())],
+            });
+            t.probe = ProbeState::Done(Ok(ProbeReport {
+                target: "a.test:443".into(),
+                tls12: ProbeOutcome::Supported("TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256".into()),
+                tls13: ProbeOutcome::Supported("TLS13_AES_128_GCM_SHA256".into()),
+                post_quantum: ProbeOutcome::Unsupported("handshake failure".into()),
+                http2: ProbeOutcome::Failed("timed out".into()),
+            }));
+        })
+    });
+
+    let draw = |section: ResponseSection, cx: &mut VisualTestContext| {
+        cx.update(|_, cx| {
+            tab.update(cx, |t, cx| {
+                t.response_section = section;
+                cx.notify();
+            })
+        });
+        cx.update(|window, cx| window.blur(cx));
+        let element = tab.clone();
+        cx.draw(point(px(0.), px(0.)), size(px(1200.), px(800.)), |_, _| {
+            element.into_any_element()
+        });
+    };
+    draw(ResponseSection::Basic, cx);
+    draw(ResponseSection::Advanced, cx);
+
+    // 展开时间轴是全局偏好：切换一次就记住
+    let before = cx.read(|app| settings::settings(app).timeline_expanded);
+    cx.update(|_, cx| tab.update(cx, |t, cx| t.toggle_timeline(cx)));
+    assert_eq!(
+        cx.read(|app| settings::settings(app).timeline_expanded),
+        !before
+    );
+    draw(ResponseSection::Advanced, cx);
+
+    // 检测进行中 / 失败两种状态也要能画
+    cx.update(|_, cx| tab.update(cx, |t, _| t.probe = ProbeState::Done(Err("proxied".into()))));
+    draw(ResponseSection::Advanced, cx);
+}
+
+/// 「立即检测」顺手打开请求选项里的开关（随请求保存，所以置脏），并开始检测。
+#[gpui_kit::test]
+fn enable_probe_now_turns_the_option_on(cx: &mut TestAppContext) {
+    let cx = init(cx);
+    let tab = new_tab(cx);
+    let body = BodyStore::in_memory(&b"{}"[..]);
+    install_done(&tab, body, cx);
+    cx.update(|_, cx| tab.update(cx, |t, cx| t.enable_probe_now(cx)));
+    cx.read(|app| {
+        let t = tab.read(app);
+        assert!(t.options.security_probe);
+        assert!(
+            t.draft(app).options.security_probe,
+            "选项进了草稿，会随请求保存"
+        );
+    });
 }

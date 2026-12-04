@@ -1,10 +1,17 @@
 //! HTTP 引擎：把 RequestDraft 变成 reqwest 请求，流式接收响应并上报进度。
 
+mod connect;
 mod error;
+mod probe;
+mod tls_config;
+mod trace;
+#[cfg(test)]
+mod trace_tests;
 
 use std::{
+    collections::HashMap,
     path::{Path, PathBuf},
-    sync::Arc,
+    sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
 
@@ -16,6 +23,12 @@ use tokio::sync::mpsc;
 use url::Url;
 
 pub use error::RequestError;
+pub use probe::{ProbeError, ProbeOutcome, ProbeReport, goes_direct, probe as probe_tls};
+pub(crate) use tls_config::NoVerify;
+pub use tls_config::{TlsOptions, client_config, traced_provider};
+pub use trace::{ConnTrace, Hop, Phase, PhaseKind, Timeline, TlsDetails, is_post_quantum_group};
+
+use connect::{TracingLayer, TracingResolver};
 
 use crate::auth::digest;
 use crate::auth::oauth2::{self, OAuth2Config, TokenStore};
@@ -24,13 +37,11 @@ use crate::body::spill::{HEAD_BYTES, SpillFile};
 use crate::client_cert::{self, ClientSet};
 use crate::cookies::SharedJar;
 use crate::model::{
-    ApiKeyLocation, AuthConfig, BodyKind, FormValue, HttpVersionPref, Method, ProxyMode,
-    ProxySettings, RequestDraft, RequestSettings, ResponseMeta,
+    ApiKeyLocation, AuthConfig, BodyKind, ClientKey, ConnectionInfo, FormValue, HttpVersionPref,
+    Method, ProxyMode, ProxySettings, RequestDraft, RequestSettings, ResponseMeta, TlsVersionPref,
 };
 use crate::tls;
 use crate::url::build_url;
-
-pub type Client = reqwest::Client;
 
 pub const USER_AGENT_VALUE: &str = concat!("GetCat/", env!("CARGO_PKG_VERSION"));
 
@@ -302,6 +313,49 @@ pub enum StreamEvent {
     /// SSE 响应的 body 分片：逐块转发、不节流不丢弃（丢块会破坏事件解析）。
     /// 非 SSE 响应不发送此事件——大响应逐块过通道只是白拷贝。
     Chunk(bytes::Bytes),
+    /// 时间轴快照：每完成一个阶段推一次（可丢，只取最新），失败时也会推最终一份。
+    Timeline(Box<Timeline>),
+}
+
+/// 发请求用的 client：reqwest client + 这个 client 上最近的握手记录。
+///
+/// 握手记录用于连接复用的请求：复用时不握手、追踪里拿不到 TLS 参数，就用同一 client、
+/// 同一主机最近一次握手的结果（标注「来自之前的握手」）。`Deref` 到 reqwest client，
+/// 需要裸 reqwest client 的地方（OAuth 取令牌等）照常传 `&client`。
+#[derive(Clone, Debug)]
+pub struct Client {
+    inner: reqwest::Client,
+    handshakes: Arc<Mutex<HashMap<String, TlsDetails>>>,
+}
+
+impl Client {
+    fn new(inner: reqwest::Client) -> Client {
+        Client {
+            inner,
+            handshakes: Arc::default(),
+        }
+    }
+
+    fn remember_handshake(&self, authority: String, details: TlsDetails) {
+        let mut map = self.handshakes.lock().unwrap_or_else(|e| e.into_inner());
+        map.insert(authority, details);
+    }
+
+    fn earlier_handshake(&self, authority: &str) -> Option<TlsDetails> {
+        let map = self.handshakes.lock().unwrap_or_else(|e| e.into_inner());
+        map.get(authority).cloned().map(|mut d| {
+            d.from_earlier_handshake = true;
+            d
+        })
+    }
+}
+
+impl std::ops::Deref for Client {
+    type Target = reqwest::Client;
+
+    fn deref(&self) -> &reqwest::Client {
+        &self.inner
+    }
 }
 
 /// 默认设置的 client（测试与启动兜底）。
@@ -309,22 +363,31 @@ pub fn build_client() -> Client {
     build_client_with(&RequestSettings::default())
 }
 
-/// 按设置构建 reqwest client。设置改动后整个 client 要重建：超时、跳转策略与 TLS 校验
+/// 按设置构建 client。设置改动后整个 client 要重建：超时、跳转策略与 TLS 校验
 /// 都是 builder 级别的选项。`timeout_secs == 0` 表示不设总超时（连接超时仍然固定 10 s）。
 pub fn build_client_with(settings: &RequestSettings) -> Client {
-    build_client_tuned(settings, None, None, |b| b)
+    build_one(settings, None, None, ClientKey::default())
 }
 
-/// `build_client_with` 的可加料版本：`jar` 是共享 cookie 罐（None 表示不处理 cookie），
-/// `tune` 负责按 HTTP 版本偏好动 ALPN。
-fn build_client_tuned(
+/// 构建一个 client：`jar` 是共享 cookie 罐（None 表示不处理 cookie），`identity` 是客户端证书 PEM，
+/// `key` 是请求选项里只能在 client 级定死的那几项（HTTP 版本、TLS 版本、后量子、连接复用）。
+fn build_one(
     settings: &RequestSettings,
     jar: Option<&SharedJar>,
-    identity: Option<reqwest::Identity>,
-    tune: impl FnOnce(reqwest::ClientBuilder) -> reqwest::ClientBuilder,
+    identity: Option<&[u8]>,
+    key: ClientKey,
 ) -> Client {
     let redirect = if settings.follow_redirects {
-        reqwest::redirect::Policy::limited(settings.max_redirects as usize)
+        let max = settings.max_redirects as usize;
+        // 与 Policy::limited 同样的计数规则（previous 含初始 URL），外加给时间轴记一个跳转边界
+        reqwest::redirect::Policy::custom(move |attempt| {
+            trace::redirect(attempt.status().as_u16(), attempt.url().as_str());
+            if attempt.previous().len() > max {
+                attempt.error("too many redirects")
+            } else {
+                attempt.follow()
+            }
+        })
     } else {
         reqwest::redirect::Policy::none()
     };
@@ -343,21 +406,51 @@ fn build_client_tuned(
     // 自动补上。要真的拿到原始压缩字节，得连自动解压一起关。
     let decompress = default_header_enabled(disabled, ACCEPT_ENCODING_KEY);
 
-    let mut builder = Client::builder()
+    let mut builder = reqwest::Client::builder()
         .connect_timeout(CONNECT_TIMEOUT)
         .default_headers(defaults)
         .gzip(decompress)
         .brotli(decompress)
         .zstd(decompress)
         .redirect(redirect)
-        // verify_tls 默认打开（安全默认）；关闭是设置里的显式选项，服务于本地
-        // 自签名接口调试——这是 HTTP 调试工具的刚需，与 curl -k / Postman 的
-        // 对应开关同类。CodeQL 的 rust/disabled-certificate-check 会指到这一行，
-        // 属于对该功能本身的告警，不是默认值配置错误。
-        .danger_accept_invalid_certs(!settings.verify_tls)
+        .dns_resolver(TracingResolver)
+        .connector_layer(TracingLayer)
         // 把对端证书塞进响应的 extensions；不开的话 TlsInfo 根本不会被记录，
         // 「证书」页签也就无从谈起
         .tls_info(true);
+    let tls = TlsOptions {
+        verify: settings.verify_tls,
+        versions: key.tls_version,
+        post_quantum: key.post_quantum,
+        http: key.http_version,
+    };
+    match tls_config::client_config(&tls, identity) {
+        Ok(config) => builder = builder.tls_backend_preconfigured(config),
+        Err(err) => {
+            // 自建配置失败（理论上只有平台根证书加载失败）：退回 reqwest 自己的配置，
+            // 请求照常能发，只是时间轴里没有 TLS 细节
+            tracing::warn!(%err, "custom TLS config unavailable; falling back to reqwest defaults");
+            // verify_tls 默认打开（安全默认）；关闭是设置里的显式选项，服务于本地
+            // 自签名接口调试——这是 HTTP 调试工具的刚需，与 curl -k / Postman 的
+            // 对应开关同类。CodeQL 的 rust/disabled-certificate-check 会指到这一行，
+            // 属于对该功能本身的告警，不是默认值配置错误。
+            builder = builder.danger_accept_invalid_certs(!settings.verify_tls);
+            if let Some(identity) = identity.and_then(|pem| reqwest::Identity::from_pem(pem).ok()) {
+                builder = builder.identity(identity);
+            }
+        }
+    }
+    builder = match key.http_version {
+        HttpVersionPref::Auto => builder,
+        HttpVersionPref::Http1 => builder.http1_only(),
+        // 对 https 是「ALPN 只提供 h2」，对明文 http 则是 h2c prior knowledge——
+        // 后者多数服务端不支持，属于用户显式选 HTTP/2 的代价
+        HttpVersionPref::Http2 => builder.http2_prior_knowledge(),
+    };
+    if key.fresh_connection {
+        // 用完即关：每次请求都新建连接，时间轴能看到完整的 DNS / TCP / TLS
+        builder = builder.pool_max_idle_per_host(0);
+    }
     if settings.timeout_secs > 0 {
         builder = builder.timeout(Duration::from_secs(settings.timeout_secs));
     }
@@ -368,10 +461,7 @@ fn build_client_tuned(
         jar.set_enabled(settings.cookies_enabled);
         builder = builder.cookie_provider(Arc::new(jar.clone()));
     }
-    if let Some(identity) = identity {
-        builder = builder.identity(identity);
-    }
-    tune(builder).build().expect("reqwest client")
+    Client::new(builder.build().expect("reqwest client"))
 }
 
 /// 按代理设置配置 builder。手动模式的地址在设置界面已校验；这里仍解析失败（比如变量展开后不合法）
@@ -399,25 +489,52 @@ fn apply_proxy(builder: reqwest::ClientBuilder, proxy: &ProxySettings) -> reqwes
 /// 代理地址不合法时用的占位：保留地址的 0 端口，连接必然失败。
 const UNREACHABLE_PROXY: &str = "http://127.0.0.1:0";
 
-/// 三个 HTTP 版本偏好各一个 client。
+/// 一组按 [`ClientKey`] 懒构建的 client，共享设置、cookie 罐与客户端证书。
 ///
-/// 走多 client 而不是 per-request 参数，是因为版本由 ALPN 协商决定，只能在
-/// builder 级定死；`RequestBuilder::version()` 只是断言，协商不上就直接报错。
-/// `Client` 内部是 Arc、连接池按需建立，闲着的那两个几乎不占资源。
+/// 走多 client 而不是 per-request 参数，是因为 HTTP 版本（ALPN）、TLS 版本、密钥交换组、
+/// 连接池策略都只能在 builder 级定死。组合很多但实际用到的很少，所以第一次用到才构建；
+/// `Client` 内部是 Arc、连接池按需建立，闲着的几乎不占资源。
 #[derive(Clone)]
 pub struct HttpClients {
-    auto: Client,
-    http1: Client,
-    http2: Client,
+    inner: Arc<ClientsInner>,
+}
+
+struct ClientsInner {
+    settings: RequestSettings,
+    jar: Option<SharedJar>,
+    identity: Option<Vec<u8>>,
+    built: Mutex<HashMap<ClientKey, Client>>,
 }
 
 impl HttpClients {
-    pub fn get(&self, pref: HttpVersionPref) -> &Client {
-        match pref {
-            HttpVersionPref::Auto => &self.auto,
-            HttpVersionPref::Http1 => &self.http1,
-            HttpVersionPref::Http2 => &self.http2,
-        }
+    fn new(settings: &RequestSettings, jar: Option<&SharedJar>, identity: Option<Vec<u8>>) -> Self {
+        let clients = HttpClients {
+            inner: Arc::new(ClientsInner {
+                settings: settings.clone(),
+                jar: jar.cloned(),
+                identity,
+                built: Mutex::default(),
+            }),
+        };
+        // 默认组合立即建好：启动后第一个请求不必等
+        clients.get(ClientKey::default());
+        clients
+    }
+
+    pub fn get(&self, key: impl Into<ClientKey>) -> Client {
+        let key = key.into();
+        let mut built = self.inner.built.lock().unwrap_or_else(|e| e.into_inner());
+        built
+            .entry(key)
+            .or_insert_with(|| {
+                build_one(
+                    &self.inner.settings,
+                    self.inner.jar.as_ref(),
+                    self.inner.identity.as_deref(),
+                    key,
+                )
+            })
+            .clone()
     }
 }
 
@@ -430,46 +547,34 @@ pub fn build_clients_with(settings: &RequestSettings) -> HttpClients {
     build_clients_with_jar(settings, None)
 }
 
-/// 三个 client 共用同一个 cookie 罐：换 HTTP 版本不该丢登录态。
+/// 同一组里的 client 共用同一个 cookie 罐：换请求选项不该丢登录态。
 pub fn build_clients_with_jar(settings: &RequestSettings, jar: Option<&SharedJar>) -> HttpClients {
-    build_clients_full(settings, jar, None)
-}
-
-fn build_clients_full(
-    settings: &RequestSettings,
-    jar: Option<&SharedJar>,
-    identity: Option<&reqwest::Identity>,
-) -> HttpClients {
-    HttpClients {
-        auto: build_client_tuned(settings, jar, identity.cloned(), |b| b),
-        http1: build_client_tuned(settings, jar, identity.cloned(), |b| b.http1_only()),
-        // 对 https 是「ALPN 只提供 h2」，对明文 http 则是 h2c prior knowledge——
-        // 后者多数服务端不支持，属于用户显式选 HTTP/2 的代价
-        http2: build_client_tuned(settings, jar, identity.cloned(), |b| {
-            b.http2_prior_knowledge()
-        }),
-    }
+    HttpClients::new(settings, jar, None)
 }
 
 /// 证书 + 私钥 PEM 能否被当作客户端身份（设置界面新增证书时的校验，与发送时同一道检查）。
 pub fn check_identity_pem(pem: &[u8]) -> Result<(), String> {
-    reqwest::Identity::from_pem(pem)
-        .map(|_| ())
-        .map_err(|e| e.to_string())
+    let opts = TlsOptions {
+        verify: false,
+        versions: TlsVersionPref::Auto,
+        post_quantum: true,
+        http: HttpVersionPref::Auto,
+    };
+    tls_config::client_config(&opts, Some(pem)).map(|_| ())
 }
 
 /// 默认 client 组 + 每条客户端证书一组带身份的 client。证书在这里读取；读不出来的记下错误，
 /// 匹配到它的请求在发送时报 [`RequestError::ClientCert`]。
 pub fn build_client_set(settings: &RequestSettings, jar: Option<&SharedJar>) -> ClientSet {
-    let default = build_clients_full(settings, jar, None);
+    let default = HttpClients::new(settings, jar, None);
     let certs = settings
         .client_certs
         .iter()
         .filter(|c| !c.host.trim().is_empty())
         .map(|cert| {
             let clients = client_cert::load_identity_pem(cert).and_then(|pem| {
-                let identity = reqwest::Identity::from_pem(&pem).map_err(|e| e.to_string())?;
-                Ok(build_clients_full(settings, jar, Some(&identity)))
+                check_identity_pem(&pem)?;
+                Ok(HttpClients::new(settings, jar, Some(pem)))
             });
             if let Err(err) = &clients {
                 tracing::warn!(host = %cert.host, %err, "client certificate unavailable");
@@ -663,6 +768,45 @@ pub fn prepare(draft: &RequestDraft) -> Result<HttpRequest, RequestError> {
     })
 }
 
+/// 实际随请求发出的请求头（「高级信息 · 实际发送的请求」展示用）：用户与鉴权头、
+/// 由请求体补上的 Content-Type、没被同名头覆盖的默认头。与 [`send_once`] 的处理一致：
+/// Content-Length / Transfer-Encoding / Host 由 hyper 计算，不在这里；Cookie 由罐在发送时附加，
+/// SigV4 / OAuth 2.0 的头在发送前才算出，也不在这里。
+pub fn effective_headers(req: &HttpRequest, settings: &RequestSettings) -> Vec<(String, String)> {
+    let skip = |k: &str| {
+        k.eq_ignore_ascii_case("content-length")
+            || k.eq_ignore_ascii_case("transfer-encoding")
+            || k.eq_ignore_ascii_case("host")
+    };
+    let is_multipart = matches!(req.body, OutboundBody::Multipart { .. });
+    let mut out: Vec<(String, String)> = req
+        .headers
+        .iter()
+        .filter(|(k, _)| !skip(k))
+        .filter(|(k, _)| !(is_multipart && k.eq_ignore_ascii_case("content-type")))
+        .cloned()
+        .collect();
+    let has =
+        |out: &[(String, String)], key: &str| out.iter().any(|(k, _)| k.eq_ignore_ascii_case(key));
+    let body_ct = match &req.body {
+        OutboundBody::Bytes { content_type, .. } => Some(content_type.clone()),
+        OutboundBody::File { content_type, .. } => content_type.clone(),
+        OutboundBody::Multipart { .. } => Some("multipart/form-data; boundary=…".to_string()),
+        OutboundBody::Empty => None,
+    };
+    if let Some(ct) = body_ct
+        && !has(&out, "content-type")
+    {
+        out.push(("Content-Type".to_string(), ct));
+    }
+    for (key, value) in DEFAULT_HEADERS {
+        if default_header_enabled(&settings.disabled_default_headers, key) && !has(&out, key) {
+            out.push((key.to_string(), value.to_string()));
+        }
+    }
+    out
+}
+
 /// GraphQL 请求体：`variables` 为空（或只有空白）时省略；否则必须是 JSON 对象（`null` 也接受，按省略处理）。
 pub fn graphql_payload(query: &str, variables: &str) -> Result<Vec<u8>, RequestError> {
     let mut payload = serde_json::Map::new();
@@ -761,30 +905,61 @@ pub async fn execute(
     req: HttpRequest,
     progress: Option<mpsc::Sender<StreamEvent>>,
 ) -> Result<HttpResponse, RequestError> {
-    execute_with_threshold(client, req, progress, MAX_BODY_BYTES).await
+    execute_with_threshold(client, req, progress, MAX_BODY_BYTES, Instant::now()).await
 }
 
-/// `execute` 的参数化版本：`spill_threshold` 为驻留内存的字节上限（测试用小值触发落盘）。
-pub(crate) async fn execute_with_threshold(
+/// 同 [`execute`]，时间轴从 `origin` 起算：app 在执行前置操作、替换变量之前取的时刻，
+/// 这样「准备」阶段把这些也算进去。
+pub async fn execute_since(
     client: &Client,
     req: HttpRequest,
     progress: Option<mpsc::Sender<StreamEvent>>,
-    spill_threshold: u64,
+    origin: Instant,
 ) -> Result<HttpResponse, RequestError> {
-    let started = Instant::now();
-    let resp = send_with_auth(client, req).await?;
-    receive(resp, started, progress, spill_threshold).await
+    execute_with_threshold(client, req, progress, MAX_BODY_BYTES, origin).await
 }
 
-/// 发出请求；配置了 Digest 时处理一次 challenge-应答。
+/// `execute` 的参数化版本：`spill_threshold` 为驻留内存的字节上限（测试用小值触发落盘）。
 ///
-/// 只在「401 + 能用的 Digest challenge」时重发，且只重发一次——第二次还是 401 就原样
-/// 交给用户（密码错了），不会循环。重发前从保留的 `HttpRequest` 重建请求：内存 body
-/// 是克隆，文件 / multipart 文件重新打开，所以流式请求体也能重放。
-async fn send_with_auth(
+/// 整个发送与接收都挂在一个 [`ConnTrace`] 上：建连、握手、跳转的埋点记到这里，
+/// 时间轴经 `progress` 实时推给 UI，结束时挂在响应上（失败时最后一份也推出去）。
+pub(crate) async fn execute_with_threshold(
     client: &Client,
     mut req: HttpRequest,
-) -> Result<reqwest::Response, RequestError> {
+    progress: Option<mpsc::Sender<StreamEvent>>,
+    spill_threshold: u64,
+    origin: Instant,
+) -> Result<HttpResponse, RequestError> {
+    // 总耗时与 TTFB 仍从真正开始发送算起（与历史、运行器报告口径一致）；时间轴从 origin 起算
+    let started = Instant::now();
+    let trace = ConnTrace::new(origin, progress.clone());
+    // 取令牌 / 签名在追踪上下文之外：令牌请求自己的建连不该算进这次请求的时间轴，
+    // 它们整体落在「准备」阶段里
+    let result = match authorize(client, &mut req).await {
+        Ok(()) => {
+            trace
+                .scope(async {
+                    let resp = send_with_digest(client, req).await?;
+                    receive(resp, client, started, progress, spill_threshold, &trace).await
+                })
+                .await
+        }
+        Err(err) => Err(err),
+    };
+    match result {
+        Ok(mut resp) => {
+            resp.meta.timeline = Some(Box::new(trace.finish(false)));
+            Ok(resp)
+        }
+        Err(err) => {
+            trace.finish(true);
+            Err(err)
+        }
+    }
+}
+
+/// 发送前的鉴权准备：OAuth 2.0 取令牌、AWS SigV4 签名。
+async fn authorize(client: &Client, req: &mut HttpRequest) -> Result<(), RequestError> {
     if let Some(config) = req.oauth2.take() {
         let store = req.tokens.take().unwrap_or_default();
         let token = oauth2::ensure_token(client, &config, &store).await?;
@@ -794,8 +969,20 @@ async fn send_with_auth(
         ));
     }
     if let Some(config) = req.sigv4.take() {
-        sign_sigv4(&mut req, &config).await?;
+        sign_sigv4(req, &config).await?;
     }
+    Ok(())
+}
+
+/// 发出请求；配置了 Digest 时处理一次 challenge-应答。
+///
+/// 只在「401 + 能用的 Digest challenge」时重发，且只重发一次——第二次还是 401 就原样
+/// 交给用户（密码错了），不会循环。重发前从保留的 `HttpRequest` 重建请求：内存 body
+/// 是克隆，文件 / multipart 文件重新打开，所以流式请求体也能重放。
+async fn send_with_digest(
+    client: &Client,
+    req: HttpRequest,
+) -> Result<reqwest::Response, RequestError> {
     let Some(credentials) = req.digest.clone() else {
         return send_once(client, req).await;
     };
@@ -979,15 +1166,20 @@ async fn send_once(client: &Client, req: HttpRequest) -> Result<reqwest::Respons
         }
     }
 
-    Ok(builder.send().await?)
+    trace::begin_hop(req.url.as_str());
+    let resp = builder.send().await?;
+    trace::response_headers(resp.status().as_u16());
+    Ok(resp)
 }
 
 /// 读完响应：头、证书、按阈值落盘的 body、进度。
 async fn receive(
     resp: reqwest::Response,
+    client: &Client,
     started: Instant,
     progress: Option<mpsc::Sender<StreamEvent>>,
     spill_threshold: u64,
+    trace: &ConnTrace,
 ) -> Result<HttpResponse, RequestError> {
     let status = resp.status();
     let headers: Vec<(String, String)> = resp
@@ -1015,6 +1207,7 @@ async fn receive(
         .and_then(|info| info.peer_certificate())
         .and_then(|der| tls::inspect(der, resp.url().host_str().unwrap_or("")))
         .map(Box::new);
+    let connection = connection_info(&resp, client, trace);
 
     if let Some(tx) = &progress {
         let _ = tx
@@ -1072,9 +1265,45 @@ async fn receive(
             content_type,
             http_version,
             certificate,
+            // execute 收尾时填上（那时下载阶段才结束）
+            timeline: None,
+            connection: Some(Box::new(connection)),
         },
         body,
     })
+}
+
+/// 主机 + 端口：同一 client 上连接复用的粒度。
+fn authority(url: &Url) -> String {
+    format!(
+        "{}://{}:{}",
+        url.scheme(),
+        url.host_str().unwrap_or_default(),
+        url.port_or_known_default().unwrap_or_default()
+    )
+}
+
+/// 远端地址、最终 URL 与 TLS 参数。新连接用这次握手追踪到的参数并记在 client 上；
+/// 复用连接没有握手，取同一 client 同一主机最近一次握手的结果。
+fn connection_info(resp: &reqwest::Response, client: &Client, trace: &ConnTrace) -> ConnectionInfo {
+    let url = resp.url();
+    let authority = authority(url);
+    let tls = if url.scheme() == "https" {
+        match trace.tls_details() {
+            Some(details) => {
+                client.remember_handshake(authority, details.clone());
+                Some(details)
+            }
+            None => client.earlier_handshake(&authority),
+        }
+    } else {
+        None
+    };
+    ConnectionInfo {
+        remote_addr: resp.remote_addr().map(|a| a.to_string()),
+        final_url: url.to_string(),
+        tls,
+    }
 }
 
 #[cfg(test)]
@@ -1459,6 +1688,7 @@ mod tests {
                 StreamEvent::Head { status, .. } => head = Some(status),
                 StreamEvent::Progress(p) => last = Some(p),
                 StreamEvent::Chunk(_) => panic!("non-SSE responses must not forward chunks"),
+                StreamEvent::Timeline(_) => {}
             }
         }
         assert_eq!(head, Some(200), "head event arrives before progress");
@@ -1503,7 +1733,7 @@ mod tests {
                     assert!(crate::sse::is_sse(content_type.as_deref()));
                 }
                 StreamEvent::Chunk(c) => chunks.extend_from_slice(&c),
-                StreamEvent::Progress(_) => {}
+                StreamEvent::Progress(_) | StreamEvent::Timeline(_) => {}
             }
         }
         assert!(saw_head);
@@ -1513,9 +1743,15 @@ mod tests {
 
     async fn run_with_threshold(d: &RequestDraft, threshold: u64) -> HttpResponse {
         let client = build_client();
-        execute_with_threshold(&client, prepare(d).unwrap(), None, threshold)
-            .await
-            .unwrap()
+        execute_with_threshold(
+            &client,
+            prepare(d).unwrap(),
+            None,
+            threshold,
+            Instant::now(),
+        )
+        .await
+        .unwrap()
     }
 
     async fn serve_bytes(body: Vec<u8>) -> MockServer {
@@ -1609,6 +1845,39 @@ mod tests {
         assert!(!path.exists());
     }
 
+    #[test]
+    fn effective_headers_merge_user_body_and_defaults() {
+        let mut d = draft(Method::Post, "https://x.test/".into());
+        d.headers = vec![
+            KeyValue::new("Accept", "application/json"),
+            KeyValue::new("Content-Length", "999"),
+        ];
+        d.body = BodyKind::Raw {
+            format: RawFormat::Json,
+            text: "{}".into(),
+        };
+        let req = prepare(&d).unwrap();
+        let settings = RequestSettings {
+            disabled_default_headers: vec!["connection".into()],
+            ..RequestSettings::default()
+        };
+        let headers = effective_headers(&req, &settings);
+        let get = |k: &str| {
+            headers
+                .iter()
+                .filter(|(n, _)| n.eq_ignore_ascii_case(k))
+                .map(|(_, v)| v.as_str())
+                .collect::<Vec<_>>()
+        };
+        // 用户的同名头盖过默认头，且只出现一次
+        assert_eq!(get("accept"), vec!["application/json"]);
+        assert_eq!(get("content-type"), vec!["application/json"]);
+        assert_eq!(get("user-agent"), vec![USER_AGENT_VALUE]);
+        // 关掉的默认头与 hyper 自己算的头都不在
+        assert!(get("connection").is_empty());
+        assert!(get("content-length").is_empty());
+    }
+
     #[tokio::test]
     async fn progress_reports_received_bytes_for_spilled_bodies() {
         let server = serve_bytes(vec![b'd'; 8192]).await;
@@ -1619,6 +1888,7 @@ mod tests {
             prepare(&draft(Method::Get, server.uri())).unwrap(),
             Some(tx),
             1024,
+            Instant::now(),
         )
         .await
         .unwrap();

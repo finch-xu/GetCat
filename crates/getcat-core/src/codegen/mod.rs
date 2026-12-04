@@ -93,8 +93,10 @@ pub fn generate(
     let req = prepare(draft)?;
     let headers = merge_headers(&req, disabled_default_headers);
     Ok(match target {
-        CodeTarget::Curl => curl::render(&req, &headers, curl::Shell::Posix),
-        CodeTarget::CurlWindows => curl::render(&req, &headers, curl::Shell::WindowsCmd),
+        CodeTarget::Curl => curl::render(&req, &headers, &draft.options, curl::Shell::Posix),
+        CodeTarget::CurlWindows => {
+            curl::render(&req, &headers, &draft.options, curl::Shell::WindowsCmd)
+        }
         CodeTarget::PythonRequests => python::render_requests(&req, &headers),
     })
 }
@@ -179,6 +181,7 @@ mod tests {
             pre_ops: Vec::new(),
             post_ops: Vec::new(),
             ws_messages: Vec::new(),
+            options: Default::default(),
         }
     }
 
@@ -198,6 +201,33 @@ mod tests {
                  -d '{{\n  \"name\": \"cat\"\n}}'"
             )
         );
+    }
+
+    #[test]
+    fn curl_carries_protocol_and_tls_options() {
+        use crate::model::{HttpVersionPref, RequestOptions, TlsVersionPref};
+        let draft = RequestDraft {
+            method: Method::Get,
+            body: BodyKind::None,
+            headers: Vec::new(),
+            options: RequestOptions {
+                http_version: HttpVersionPref::Http2,
+                tls_version: TlsVersionPref::Tls12,
+                ..Default::default()
+            },
+            ..full_draft()
+        };
+        let code = generate(&draft, &[], CodeTarget::Curl).unwrap();
+        assert!(
+            code.starts_with(
+                "curl -X GET 'https://api.example.com/v1/users/42?page=2' \\\n  --http2 \\\n  --tls-max 1.2"
+            ),
+            "{code}"
+        );
+        // 生成的命令再导入回来，选项不丢
+        let back = crate::import::curl::parse(&code).unwrap().draft;
+        assert_eq!(back.options.http_version, HttpVersionPref::Http2);
+        assert_eq!(back.options.tls_version, TlsVersionPref::Tls12);
     }
 
     #[test]

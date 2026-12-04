@@ -9,9 +9,7 @@ use crate::client_cert::ClientSet;
 use crate::folders::Collections;
 use crate::folders::effective::compose;
 use crate::http::{self, HttpResponse};
-use crate::model::{
-    HttpVersionPref, Method, PostOp, PostOpKind, PreOp, PreOpKind, Ulid, Variable, VariableSets,
-};
+use crate::model::{Method, PostOp, PostOpKind, PreOp, PreOpKind, Ulid, Variable, VariableSets};
 use crate::ops::{self, OpFailure, OpOutcome, PostReport};
 use crate::pipeline;
 use crate::runner::RunItem;
@@ -26,7 +24,6 @@ pub struct RunOptions {
     pub stop_on_failure: bool,
     /// 数据驱动：每行一次迭代，行里的变量盖过环境。非空时忽略 `iterations`。
     pub data: Vec<Vec<Variable>>,
-    pub http_version: HttpVersionPref,
 }
 
 impl Default for RunOptions {
@@ -36,7 +33,6 @@ impl Default for RunOptions {
             delay: Duration::ZERO,
             stop_on_failure: false,
             data: Vec::new(),
-            http_version: HttpVersionPref::Auto,
         }
     }
 }
@@ -153,7 +149,7 @@ pub async fn run(
             on_event(RunEvent::Started { iteration, index });
             // 发送前后各取一次：前置 / 提取可能改了某个 secret 变量的值
             let mut secrets = secret_values(&env.sets, &env.collections.chain(item.folder));
-            let mut result = run_one(item, iteration, row, opts.http_version, env).await;
+            let mut result = run_one(item, iteration, row, env).await;
             secrets.extend(secret_values(
                 &env.sets,
                 &env.collections.chain(item.folder),
@@ -237,7 +233,6 @@ async fn run_one(
     item: &RunItem,
     iteration: u32,
     row: &[Variable],
-    version: HttpVersionPref,
     env: &mut RunEnv,
 ) -> RequestResult {
     let chain = env.collections.chain(item.folder);
@@ -276,7 +271,8 @@ async fn run_one(
     result.url = req.url.to_string();
     req.tokens = env.tokens.clone();
     let client = match env.clients.select(&req.url) {
-        Ok(clients) => clients.get(version).clone(),
+        // 请求选项（HTTP / TLS 版本等）随请求保存，运行器照样遵守
+        Ok(clients) => clients.get(draft.options.client_key()),
         Err(e) => {
             result.error = Some(e.to_string());
             result.post = ops::skip_all(&post_ops).results;

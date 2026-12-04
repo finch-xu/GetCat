@@ -1,6 +1,7 @@
 //! curl 命令：POSIX shell 与 Windows cmd 两种方言。
 
 use crate::http::{HttpRequest, OutboundBody, OutboundPart, guess_content_type};
+use crate::model::{HttpVersionPref, RequestOptions, TlsVersionPref};
 
 /// 目标 shell。两种方言的参数完全一样，区别只在引用规则与续行符。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -17,7 +18,12 @@ fn continuation(shell: Shell) -> &'static str {
     }
 }
 
-pub(super) fn render(req: &HttpRequest, headers: &[(String, String)], shell: Shell) -> String {
+pub(super) fn render(
+    req: &HttpRequest,
+    headers: &[(String, String)],
+    options: &RequestOptions,
+    shell: Shell,
+) -> String {
     let cont = continuation(shell);
     // 始终写出 -X：只给 -d 而不给 -X 时 curl 会强行发成 POST，PUT / PATCH 会被悄悄改掉。
     let mut parts = vec![format!(
@@ -25,6 +31,18 @@ pub(super) fn render(req: &HttpRequest, headers: &[(String, String)], shell: She
         req.method.as_str(),
         quote(req.url.as_str(), shell)
     )];
+
+    // 请求选项里与 curl 一一对应的两项：协议与 TLS 版本（导入时同样认得这几个参数）
+    match options.http_version {
+        HttpVersionPref::Auto => {}
+        HttpVersionPref::Http1 => parts.push("--http1.1".into()),
+        HttpVersionPref::Http2 => parts.push("--http2".into()),
+    }
+    match options.tls_version {
+        TlsVersionPref::Auto => {}
+        TlsVersionPref::Tls12 => parts.push("--tls-max 1.2".into()),
+        TlsVersionPref::Tls13 => parts.push("--tlsv1.3".into()),
+    }
 
     for (key, value) in headers {
         parts.push(format!("-H {}", quote(&format!("{key}: {value}"), shell)));

@@ -653,6 +653,9 @@ pub struct RequestDraft {
     /// WebSocket 消息模板（URL 为 ws:// / wss:// 时使用）；空时不写进 JSON。
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub ws_messages: Vec<WsTemplate>,
+    /// 请求选项（协议 / TLS / 连接安全 / 实验性）；全默认时不写进 JSON。
+    #[serde(default, skip_serializing_if = "RequestOptions::is_default")]
+    pub options: RequestOptions,
 }
 
 /// 已保存的 WebSocket 消息模板：名字 + 原文（发送时展开 `{{var}}`）。
@@ -923,12 +926,13 @@ impl UpdateSourcePref {
     ];
 }
 
-/// 这次请求走哪个 HTTP 版本。只活在当前 Tab 的这次会话里，不进 [`RequestDraft`]、不落盘。
+/// 这次请求走哪个 HTTP 版本（[`RequestOptions::http_version`]，随请求保存）。
 ///
 /// 版本是 ALPN 协商的结果，只能在 client 级别定死（`http1_only` /
 /// `http2_prior_knowledge`）——reqwest 的 per-request `version()` 只是个断言，
 /// 协商不上就直接报 `UserUnsupportedVersion`。所以每个偏好各配一个 client。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum HttpVersionPref {
     /// ALPN 自己谈：https 优先 h2，谈不拢回落 http/1.1
     #[default]
@@ -952,6 +956,95 @@ impl HttpVersionPref {
             HttpVersionPref::Http1 => "HTTP/1.1",
             HttpVersionPref::Http2 => "HTTP/2",
         }
+    }
+}
+
+/// 请求允许的 TLS 版本。rustls 只实现了 TLS 1.2 / 1.3，测不了 1.0 / 1.1。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TlsVersionPref {
+    /// 1.3 优先，可回落 1.2
+    #[default]
+    Auto,
+    /// 只用 TLS 1.2
+    Tls12,
+    /// 只用 TLS 1.3
+    Tls13,
+}
+
+impl TlsVersionPref {
+    pub const ALL: [TlsVersionPref; 3] = [
+        TlsVersionPref::Auto,
+        TlsVersionPref::Tls12,
+        TlsVersionPref::Tls13,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            TlsVersionPref::Auto => "Auto",
+            TlsVersionPref::Tls12 => "TLS 1.2",
+            TlsVersionPref::Tls13 => "TLS 1.3",
+        }
+    }
+}
+
+/// 针对单个请求的高级 / 实验性选项（URL 栏「请求选项」面板）。随请求保存；
+/// 全是默认值时不写进 JSON。集合运行器与 CLI 同样遵守。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+pub struct RequestOptions {
+    #[serde(default)]
+    pub http_version: HttpVersionPref,
+    #[serde(default)]
+    pub tls_version: TlsVersionPref,
+    /// 连接安全检测：响应后对同一主机额外握手，探测 TLS 版本与后量子支持
+    #[serde(default)]
+    pub security_probe: bool,
+    /// 不复用连接：每次新建连接，测出完整的 DNS / TCP / TLS 耗时
+    #[serde(default)]
+    pub fresh_connection: bool,
+    /// 关闭后量子密钥交换（只提供经典 ECDHE 组），排查中间设备不兼容
+    #[serde(default)]
+    pub disable_post_quantum: bool,
+}
+
+impl RequestOptions {
+    pub fn is_default(&self) -> bool {
+        *self == RequestOptions::default()
+    }
+
+    /// 决定用哪个 client 的那几项（`security_probe` 只影响响应后的额外探测）。
+    pub fn client_key(&self) -> ClientKey {
+        ClientKey {
+            http_version: self.http_version,
+            tls_version: self.tls_version,
+            fresh_connection: self.fresh_connection,
+            post_quantum: !self.disable_post_quantum,
+        }
+    }
+}
+
+/// 一组 client 里按这个键挑具体的 client：这些选项都只能在 client 构建时定死。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct ClientKey {
+    pub http_version: HttpVersionPref,
+    pub tls_version: TlsVersionPref,
+    pub fresh_connection: bool,
+    pub post_quantum: bool,
+}
+
+impl Default for ClientKey {
+    fn default() -> Self {
+        RequestOptions::default().client_key()
+    }
+}
+
+impl From<HttpVersionPref> for ClientKey {
+    fn from(http_version: HttpVersionPref) -> Self {
+        RequestOptions {
+            http_version,
+            ..Default::default()
+        }
+        .client_key()
     }
 }
 
@@ -1153,6 +1246,9 @@ pub struct AppSettings {
     /// 对齐才好扫；需要看长行时随时可以开。
     #[serde(default)]
     pub wrap_response_body: bool,
+    /// 响应区顶部的时间轴展开成瀑布图（默认折叠成一行，不占正文空间）。
+    #[serde(default)]
+    pub timeline_expanded: bool,
     #[serde(default)]
     pub history: HistorySettings,
 }
@@ -1173,6 +1269,7 @@ impl Default for AppSettings {
             update_source: UpdateSourcePref::Auto,
             wrap_request_body: true,
             wrap_response_body: false,
+            timeline_expanded: false,
             history: HistorySettings::default(),
         }
     }
@@ -1241,7 +1338,7 @@ impl Default for WorkspaceState {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct ResponseMeta {
     pub status: u16,
     pub status_text: String,
@@ -1260,6 +1357,21 @@ pub struct ResponseMeta {
     /// Box 是因为它有近 240 字节，而绝大多数请求（http、以及不看证书的场景）
     /// 用不上——inline 会把整个 `ResponseState` 撑到每次移动都拖着这坨。
     pub certificate: Option<Box<CertificateInfo>>,
+    /// 分阶段时间轴（DNS / TCP / TLS / 等待 / 下载）。
+    pub timeline: Option<Box<crate::http::Timeline>>,
+    /// 连接信息：远端地址、最终 URL、真实协商的 TLS 参数。
+    pub connection: Option<Box<ConnectionInfo>>,
+}
+
+/// 一次响应所走连接的信息。
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct ConnectionInfo {
+    /// 对端 IP:端口（走代理时是代理的地址）
+    pub remote_addr: Option<String>,
+    /// 跟随跳转后的最终 URL
+    pub final_url: String,
+    /// 本次 https 连接协商出的 TLS 参数；明文 http 为 None
+    pub tls: Option<crate::http::TlsDetails>,
 }
 
 #[cfg(test)]
@@ -1373,8 +1485,17 @@ mod tests {
                 name: "ping".into(),
                 text: r#"{"op":"ping"}"#.into(),
             }],
+            options: RequestOptions {
+                http_version: HttpVersionPref::Http2,
+                tls_version: TlsVersionPref::Tls13,
+                security_probe: true,
+                fresh_connection: true,
+                disable_post_quantum: true,
+            },
         };
         let json = serde_json::to_string(&d).unwrap();
+        assert!(json.contains(r#""http_version":"http2""#), "{json}");
+        assert!(json.contains(r#""tls_version":"tls13""#), "{json}");
         let back: RequestDraft = serde_json::from_str(&json).unwrap();
         assert_eq!(back, d);
         // 没有模板时不写进 JSON，旧草稿读出来为空
@@ -1383,6 +1504,19 @@ mod tests {
                 .unwrap()
                 .contains("ws_messages")
         );
+
+        // 请求选项全是默认值时不写进 JSON；旧草稿读出来是默认选项
+        assert!(
+            !serde_json::to_string(&RequestDraft::default())
+                .unwrap()
+                .contains("options")
+        );
+        let partial: RequestDraft = serde_json::from_str(
+            r#"{"method":"GET","url":"https://x","options":{"tls_version":"tls12"}}"#,
+        )
+        .unwrap();
+        assert_eq!(partial.options.tls_version, TlsVersionPref::Tls12);
+        assert_eq!(partial.options.http_version, HttpVersionPref::Auto);
 
         // 旧版草稿没有 auth 字段时按「继承」读（无文件夹时等同无鉴权），且继承不序列化进 JSON
         let legacy: RequestDraft =

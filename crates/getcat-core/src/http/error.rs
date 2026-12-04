@@ -68,7 +68,11 @@ impl From<reqwest::Error> for RequestError {
         // 只有连接阶段的错误才做 Dns/Tls/Refused 细分，且只看 source 链的关键词。
         if e.is_connect() {
             let lower = source_chain(&e).to_ascii_lowercase();
-            if lower.contains("certificate") || lower.contains("tls") || lower.contains("handshake")
+            // 「fatal alert」是 TLS 告警（版本 / 套件谈不拢等），rustls 的文案里不带 tls 字样
+            if lower.contains("certificate")
+                || lower.contains("tls")
+                || lower.contains("handshake")
+                || lower.contains("alert")
             {
                 return RequestError::Tls(chain);
             }

@@ -14,8 +14,8 @@ use getcat_core::folders::effective::EffectiveSources;
 use getcat_core::graphql;
 use getcat_core::http::{self, BodyStore, HttpResponse, RequestError, guess_content_type};
 use getcat_core::model::{
-    BodyKind, HistoryEntry, HistoryResponse, HttpVersionPref, Method, PostOp, PreOp, RawFormat,
-    RequestDraft, SplitDirection, TabDraft, TabId, Ulid, WsTemplate, now_ms,
+    BodyKind, HistoryEntry, HistoryResponse, Method, PostOp, PreOp, RawFormat, RequestDraft,
+    RequestOptions, SplitDirection, TabDraft, TabId, Ulid, WsTemplate, now_ms,
 };
 use getcat_core::ops::{self, OpOutcome};
 use getcat_core::url::extract_path_params;
@@ -109,25 +109,42 @@ impl AuthMode {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ResponseSection {
     Body,
-    Headers,
-    Certificate,
+    /// 基本信息：概要（状态、大小、类型、地址…）+ 响应头
+    Basic,
+    /// 高级信息：连接、连接安全、证书、实际发送的请求
+    Advanced,
     Ops,
 }
 
 impl ResponseSection {
-    /// 当前能看到的页签。证书页签只在真拿到了对端证书时出现——http 请求、
-    /// 以及打开校验后握手失败的 https 请求都没有证书可看；「操作」页签只在这次响应挂了
-    /// 前后置操作报告时出现（两边都没有启用的操作时不出现）。
-    pub fn visible(has_certificate: bool, has_ops: bool) -> Vec<ResponseSection> {
-        let mut sections = vec![ResponseSection::Body, ResponseSection::Headers];
-        if has_certificate {
-            sections.push(ResponseSection::Certificate);
+    /// 当前能看到的页签。「高级信息」只在有完成的响应时出现（连接与证书都挂在响应上）；
+    /// 「操作」页签只在这次响应挂了前后置操作报告时出现（两边都没有启用的操作时不出现）。
+    pub fn visible(has_advanced: bool, has_ops: bool) -> Vec<ResponseSection> {
+        let mut sections = vec![ResponseSection::Body, ResponseSection::Basic];
+        if has_advanced {
+            sections.push(ResponseSection::Advanced);
         }
         if has_ops {
             sections.push(ResponseSection::Ops);
         }
         sections
     }
+}
+
+/// 实际发出的请求（变量替换、鉴权注入之后）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SentRequest {
+    pub method: String,
+    pub url: String,
+    pub headers: Vec<(String, String)>,
+}
+
+/// 连接安全检测的状态。
+pub enum ProbeState {
+    Idle,
+    /// 持有任务：被替换即取消（只为持有，不读）
+    Running(#[allow(dead_code)] Task<()>),
+    Done(Result<http::ProbeReport, String>),
 }
 
 /// SSE 响应 Body 区的三种视图；`ALL` 的顺序就是段控顺序。
@@ -362,9 +379,12 @@ pub struct RequestTab {
     pub form_data: Entity<KvTable>,
     pub body_mode: BodyMode,
     pub raw_format: RawFormat,
-    /// 这次请求走哪个 HTTP 版本。刻意不进 `draft()`：它是调试时临时切换的开关，
-    /// 不属于「这条请求是什么」，跟着已保存请求落盘只会让人困惑。
-    pub http_version: HttpVersionPref,
+    /// 请求选项（协议 / TLS / 连接安全 / 实验性），随请求保存（进 `draft()`）。
+    pub options: RequestOptions,
+    /// 这次实际发出的请求（变量替换后；「高级信息」展示，掩码在渲染时做）。会话内，不落盘。
+    pub sent_request: Option<SentRequest>,
+    /// 连接安全检测的结果（请求选项开启时，响应完成后在后台跑）。
+    pub probe: ProbeState,
     /// binary Body：所选文件路径与大小（大小只用于显示）。
     pub file_path: Option<PathBuf>,
     pub file_size: Option<u64>,
@@ -591,7 +611,9 @@ impl RequestTab {
             form_data,
             body_mode: BodyMode::None,
             raw_format: RawFormat::Json,
-            http_version: HttpVersionPref::default(),
+            options: RequestOptions::default(),
+            sent_request: None,
+            probe: ProbeState::Idle,
             file_path: None,
             file_size: None,
             body_hint: None,
@@ -807,6 +829,7 @@ impl RequestTab {
             pre_ops: self.pre_ops.read(cx).pre_ops(cx),
             post_ops: self.post_ops.read(cx).post_ops(cx),
             ws_messages: self.ws_templates.clone(),
+            options: self.options,
         }
     }
 
@@ -918,6 +941,76 @@ impl RequestTab {
     }
 
     /// 用户改动的唯一入口：置脏、重绘、去抖写草稿。
+    /// 对 `url` 的主机跑连接安全检测（后台），结果写进 `probe`；重发 / 新响应时作废。
+    pub fn start_probe(&mut self, url: &str, cx: &mut Context<Self>) {
+        let Ok(url) = url::Url::parse(url) else {
+            return;
+        };
+        if url.scheme() != "https" {
+            self.probe = ProbeState::Idle;
+            return;
+        }
+        let proxy = bridge::resolved_proxy(cx);
+        let generation = self.generation;
+        let task =
+            gpui_tokio::Tokio::spawn_result(
+                cx,
+                async move { Ok(http::probe_tls(&url, &proxy).await) },
+            );
+        self.probe = ProbeState::Running(cx.spawn(async move |this, cx| {
+            let result = match task.await {
+                Ok(Ok(report)) => Ok(report),
+                Ok(Err(http::ProbeError::Proxied)) => {
+                    Err(tr!("security.probe_proxied").to_string())
+                }
+                Ok(Err(e)) => Err(e.to_string()),
+                Err(e) => Err(e.to_string()),
+            };
+            let _ = this.update(cx, |this, cx| {
+                if this.generation == generation {
+                    this.probe = ProbeState::Done(result);
+                    cx.notify();
+                }
+            });
+        }));
+        cx.notify();
+    }
+
+    /// 「高级信息」里的「立即检测」：顺手打开请求选项里的开关，之后的请求自动检测。
+    pub fn enable_probe_now(&mut self, cx: &mut Context<Self>) {
+        let url = match &self.response {
+            ResponseState::Done { view, .. } => {
+                view.meta.connection.as_ref().map(|c| c.final_url.clone())
+            }
+            _ => None,
+        };
+        self.set_options(
+            RequestOptions {
+                security_probe: true,
+                ..self.options
+            },
+            cx,
+        );
+        if let Some(url) = url {
+            self.start_probe(&url, cx);
+        }
+    }
+
+    pub fn toggle_timeline(&mut self, cx: &mut Context<Self>) {
+        settings::update(cx, |s| s.timeline_expanded = !s.timeline_expanded);
+        cx.notify();
+    }
+
+    /// 改请求选项：随请求保存，所以置脏。
+    pub fn set_options(&mut self, options: RequestOptions, cx: &mut Context<Self>) {
+        if self.options == options {
+            return;
+        }
+        self.options = options;
+        self.mark_dirty(cx);
+        cx.notify();
+    }
+
     pub(crate) fn mark_dirty(&mut self, cx: &mut Context<Self>) {
         self.dirty = true;
         self.schedule_draft_save(cx);
@@ -1021,6 +1114,7 @@ impl RequestTab {
         self.post_ops
             .update(cx, |t, cx| t.set_post_ops(&draft.post_ops, window, cx));
         self.ws_templates = draft.ws_messages.clone();
+        self.options = draft.options;
         self.prepare_error = None;
         self.unresolved_vars.clear();
         self.refresh_body_hint(cx);
@@ -1072,7 +1166,7 @@ impl RequestTab {
             }
         };
         let (tx, mut rx) = mpsc::channel::<http::StreamEvent>(64);
-        let request = bridge::send(cx, req, self.http_version, tx);
+        let request = bridge::send(cx, req, self.options, tx);
         self.gql_schema = SchemaStatus::Loading;
         // 进度事件不需要，但接收端得活着直到请求结束（发送端随请求结束而关闭）
         cx.background_spawn(async move { while rx.recv().await.is_some() {} })
@@ -1124,6 +1218,8 @@ impl RequestTab {
             }
             return;
         }
+        // 时间轴的起点：前置操作与变量替换也算进「准备」阶段
+        let origin = Instant::now();
         // 保留一份发送前的原文草稿（未展开 `{{var}}`，不落盘明文 secret）用于历史记录
         let raw_draft = self.draft(cx);
         // 前置操作在变量表副本上执行，再按副本替换
@@ -1146,6 +1242,12 @@ impl RequestTab {
                 return;
             }
         };
+        self.sent_request = Some(SentRequest {
+            method: req.method.as_str().to_string(),
+            url: req.url.to_string(),
+            headers: http::effective_headers(&req, &settings::settings(cx).request),
+        });
+        self.probe = ProbeState::Idle;
         // 请求确定会发出：提交前置操作的写入（值没变时 update 不写盘）
         if let Some(next) = prepared.next {
             variables::update(cx, |sets| *sets = next);
@@ -1163,7 +1265,7 @@ impl RequestTab {
         cx.default_global::<SendPulse>().0 += 1;
 
         let (tx, mut rx) = mpsc::channel::<http::StreamEvent>(64);
-        let request_task = bridge::send(cx, req, self.http_version, tx);
+        let request_task = bridge::send_since(cx, req, self.options, tx, origin);
 
         // 进度任务：把 tokio 侧的流事件写回 Entity。进度已节流到 ≤ 30 Hz；
         // SSE 的 body 分片逐块到达，在这里增量解析——这就是"收到就展示"的入口。
@@ -1179,6 +1281,7 @@ impl RequestTab {
                             received,
                             total,
                             live,
+                            timeline,
                             ..
                         } = &mut this.response
                         else {
@@ -1200,6 +1303,10 @@ impl RequestTab {
                             http::StreamEvent::Progress(p) => {
                                 *received = p.received;
                                 *total = p.total;
+                                cx.notify();
+                            }
+                            http::StreamEvent::Timeline(t) => {
+                                *timeline = Some(t);
                                 cx.notify();
                             }
                         }
@@ -1269,6 +1376,7 @@ impl RequestTab {
             received: 0,
             total: None,
             live: None,
+            timeline: None,
             _tasks: vec![progress_task, tick_task, completion_task],
             _cancel: cancel,
         };
@@ -1371,8 +1479,14 @@ impl RequestTab {
                     pre,
                     post: report.unwrap_or_default(),
                 });
+                let probe_url = view.meta.connection.as_ref().map(|c| c.final_url.clone());
                 self.response = ResponseState::Done { body, view, ops };
                 self.response_section = ResponseSection::Body;
+                if self.options.security_probe
+                    && let Some(url) = probe_url
+                {
+                    self.start_probe(&url, cx);
+                }
                 self.sync_lines_selection(window, cx);
             }
             Err(error) => {
@@ -1399,7 +1513,20 @@ impl RequestTab {
                     let post = ops::skip_all(&sent_post_ops);
                     (!pre.is_empty() || !post.results.is_empty()).then_some(OpsReport { pre, post })
                 };
-                self.response = ResponseState::Failed { error, ops };
+                // 失败前最后一份时间轴（带失败阶段）在 InFlight 里；取消不保留
+                let timeline = match &mut self.response {
+                    ResponseState::InFlight { timeline, .. }
+                        if !matches!(error, RequestError::Cancelled) =>
+                    {
+                        timeline.take()
+                    }
+                    _ => None,
+                };
+                self.response = ResponseState::Failed {
+                    error,
+                    timeline,
+                    ops,
+                };
             }
         }
         if let Some(entry) = history_entry {
@@ -1425,6 +1552,7 @@ impl RequestTab {
         // 取消是用户主动放弃：前后置结果一并丢弃（spec 前后置操作 · 限制）
         self.response = ResponseState::Failed {
             error: RequestError::Cancelled,
+            timeline: None,
             ops: None,
         };
         cx.notify();
@@ -1620,8 +1748,8 @@ impl RequestTab {
                     CopyTarget::Body
                 }
             }),
-            ResponseSection::Headers => Some(CopyTarget::Headers),
-            ResponseSection::Certificate | ResponseSection::Ops => None,
+            ResponseSection::Basic => Some(CopyTarget::Headers),
+            ResponseSection::Advanced | ResponseSection::Ops => None,
         }
     }
 
