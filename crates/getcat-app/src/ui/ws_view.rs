@@ -1,22 +1,29 @@
-//! WebSocket 模式的界面：URL 栏的连接按钮、消息编辑器与模板、响应区的消息时间线。
+//! WebSocket session UI: the URL bar connect button and the single session area (handshake
+//! settings, saved messages, filtered timeline and composer) that replaces the request/response
+//! split.
 
 use getcat_core::ws::{WsDir, WsKind, WsMessage};
+use std::rc::Rc;
+
 use gpui_kit::component::{
     ActiveTheme, Disableable, IconName, Sizable,
     button::{Button, ButtonVariants},
     h_flex,
-    input::Editor,
+    input::{Editor, Input},
+    tab::{Tab, TabBar},
     v_flex,
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use crate::i18n::tr;
-use crate::state::request_tab::RequestTab;
-use crate::state::websocket::WsPhase;
+use crate::state::request_tab::{RequestSection, RequestTab};
+use crate::state::websocket::{WsDirFilter, WsPhase};
 use crate::ui::format_bytes;
 
 const ROW_HEIGHT: f32 = 26.;
+/// Width of the handshake / saved-messages column.
+const SIDEBAR_WIDTH: f32 = 300.;
 /// 时间线一行的预览字数上限
 const PREVIEW_CHARS: usize = 200;
 /// 详情区最多展示的字节（二进制按十六进制展示，再大就截断）
@@ -88,97 +95,33 @@ impl RequestTab {
         }
     }
 
-    /// 请求区「消息」页：编辑器 + 发送 / 存为模板 + 模板列表
-    pub fn render_ws_composer(&self, cx: &mut Context<Self>) -> AnyElement {
-        let muted = cx.theme().muted_foreground;
-        let can_send = self.ws.can_send();
-        let templates = self.ws_templates.iter().enumerate().map(|(ix, t)| {
-            let name: SharedString = t.name.clone().into();
-            h_flex()
-                .id(("ws-template", ix))
-                .gap_1()
-                .items_center()
-                .child(
-                    Button::new(("ws-template-use", ix))
-                        .ghost()
-                        .small()
-                        .label(name.clone())
-                        .accessibility_label(tr!("ws.template_use_aria", name = name.clone()))
-                        .on_click(cx.listener(move |this, _, window, cx| {
-                            this.ws_apply_template(ix, window, cx)
-                        })),
-                )
-                .child(
-                    Button::new(("ws-template-delete", ix))
-                        .ghost()
-                        .xsmall()
-                        .icon(IconName::Close)
-                        .accessibility_label(tr!("ws.template_delete_aria", name = name))
-                        .on_click(
-                            cx.listener(move |this, _, _, cx| this.ws_delete_template(ix, cx)),
-                        ),
-                )
-        });
+    /// The whole WebSocket session area below the URL bar: status line, handshake settings
+    /// and saved messages on the left, timeline and composer on the right.
+    pub fn render_ws_session(&self, cx: &mut Context<Self>) -> AnyElement {
         v_flex()
             .size_full()
             .min_h_0()
-            .gap_2()
-            .child(
-                div()
-                    .flex_1()
-                    .min_h_0()
-                    .rounded(cx.theme().radius)
-                    .border_1()
-                    .border_color(cx.theme().border)
-                    .overflow_hidden()
-                    .child(
-                        Editor::new(&self.ws_composer)
-                            .aria_label(tr!("ws.composer_aria"))
-                            .font_family(cx.theme().mono_font_family.clone())
-                            .text_size(cx.theme().mono_font_size)
-                            .size_full(),
-                    ),
-            )
+            .child(self.render_ws_status(cx))
             .child(
                 h_flex()
-                    .gap_2()
-                    .items_center()
+                    .flex_1()
+                    .min_h_0()
+                    .items_stretch()
+                    .child(self.render_ws_sidebar(cx))
                     .child(
-                        Button::new("ws-send")
-                            .primary()
-                            .small()
-                            .label(tr!("ws.send"))
-                            .accessibility_label(tr!("ws.send"))
-                            .disabled(!can_send)
-                            .on_click(cx.listener(|this, _, _, cx| this.ws_send(cx))),
-                    )
-                    .child(
-                        Button::new("ws-save-template")
-                            .outline()
-                            .small()
-                            .label(tr!("ws.save_template"))
-                            .accessibility_label(tr!("ws.save_template"))
-                            .on_click(cx.listener(|this, _, _, cx| this.ws_save_template(cx))),
-                    )
-                    .child(
-                        div()
+                        v_flex()
                             .flex_1()
                             .min_w_0()
-                            .truncate()
-                            .text_xs()
-                            .text_color(muted)
-                            .child(tr!("ws.hint")),
+                            .min_h_0()
+                            .child(self.render_ws_toolbar(cx))
+                            .child(self.render_ws_timeline(cx))
+                            .child(self.render_ws_composer(cx)),
                     ),
             )
-            .when(!self.ws_templates.is_empty(), |v| {
-                v.child(div().text_xs().text_color(muted).child(tr!("ws.templates")))
-                    .child(h_flex().flex_wrap().gap_1().children(templates))
-            })
             .into_any_element()
     }
 
-    /// 响应区：连接状态 + 消息时间线 + 选中消息的全文
-    pub fn render_ws_timeline(&self, cx: &mut Context<Self>) -> AnyElement {
+    fn render_ws_status(&self, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme();
         let muted = theme.muted_foreground;
         let (status, status_color): (SharedString, Hsla) = match &self.ws.phase {
@@ -198,16 +141,286 @@ impl RequestTab {
             }
             WsPhase::Failed(e) => (tr!("ws.status_failed", error = e.clone()), theme.danger),
         };
+        let stats = self.ws.stats();
+        h_flex()
+            .px_3()
+            .py_2()
+            .gap_4()
+            .items_center()
+            .border_b_1()
+            .border_color(theme.border)
+            .child(
+                div()
+                    .min_w_0()
+                    .truncate()
+                    .text_sm()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(status_color)
+                    .child(status),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .text_xs()
+                    .text_color(muted)
+                    .child(tr!(
+                        "ws.stats_line",
+                        sent = stats.sent.to_string(),
+                        sent_bytes = format_bytes(stats.sent_bytes),
+                        received = stats.received.to_string(),
+                        received_bytes = format_bytes(stats.received_bytes)
+                    )),
+            )
+            .into_any_element()
+    }
+
+    /// Left column: handshake headers / params / auth, then the saved messages.
+    fn render_ws_sidebar(&self, cx: &mut Context<Self>) -> AnyElement {
+        const SECTIONS: [RequestSection; 3] = [
+            RequestSection::Headers,
+            RequestSection::Params,
+            RequestSection::Auth,
+        ];
+        let section = if SECTIONS.contains(&self.request_section) {
+            self.request_section
+        } else {
+            RequestSection::Headers
+        };
+        let selected = SECTIONS.iter().position(|s| *s == section).unwrap_or(0);
+        let muted = cx.theme().muted_foreground;
+        let templates = self
+            .ws_templates
+            .iter()
+            .enumerate()
+            .map(|(ix, t)| {
+                let name: SharedString = t.name.clone().into();
+                h_flex()
+                    .id(("ws-template", ix))
+                    .gap_1()
+                    .items_center()
+                    .child(
+                        Button::new(("ws-template-use", ix))
+                            .ghost()
+                            .small()
+                            .flex_1()
+                            .justify_start()
+                            .label(name.clone())
+                            .accessibility_label(tr!("ws.template_use_aria", name = name.clone()))
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                this.ws_apply_template(ix, window, cx)
+                            })),
+                    )
+                    .child(
+                        Button::new(("ws-template-delete", ix))
+                            .ghost()
+                            .xsmall()
+                            .icon(IconName::Close)
+                            .accessibility_label(tr!("ws.template_delete_aria", name = name))
+                            .on_click(
+                                cx.listener(move |this, _, _, cx| this.ws_delete_template(ix, cx)),
+                            ),
+                    )
+            })
+            .collect::<Vec<_>>();
+        let basic = self.render_basic_section(section, false, cx);
+        v_flex()
+            .w(px(SIDEBAR_WIDTH))
+            .flex_none()
+            .min_h_0()
+            .border_r_1()
+            .border_color(cx.theme().border)
+            .child(
+                TabBar::new("ws-handshake-sections")
+                    .underline()
+                    .small()
+                    .px_3()
+                    .selected_index(selected)
+                    .on_click(cx.listener(|this, ix: &usize, _, cx| {
+                        this.request_section = SECTIONS[*ix];
+                        cx.notify();
+                    }))
+                    .child(Tab::new().label(tr!("ws.handshake_headers")))
+                    .child(Tab::new().label(tr!("ws.handshake_params")))
+                    .child(Tab::new().label(tr!("request.section_auth"))),
+            )
+            .child(
+                v_flex()
+                    .id("ws-handshake")
+                    .flex_1()
+                    .min_h_0()
+                    .p_3()
+                    .gap_3()
+                    .overflow_y_scroll()
+                    .child(basic)
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(muted)
+                            .child(tr!("ws.handshake_hint")),
+                    )
+                    .child(
+                        v_flex()
+                            .gap_1()
+                            .pt_2()
+                            .border_t_1()
+                            .border_color(cx.theme().border)
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(muted)
+                                    .child(tr!("ws.templates")),
+                            )
+                            .when(self.ws_templates.is_empty(), |v| {
+                                v.child(
+                                    div()
+                                        .text_xs()
+                                        .text_color(muted)
+                                        .child(tr!("ws.templates_empty")),
+                                )
+                            })
+                            .children(templates),
+                    ),
+            )
+            .into_any_element()
+    }
+
+    /// Direction filter, search box and clear button above the timeline.
+    fn render_ws_toolbar(&self, cx: &mut Context<Self>) -> AnyElement {
+        let filter = self.ws.dir_filter;
         let count = self.ws.messages.len();
+        h_flex()
+            .px_3()
+            .py_2()
+            .gap_2()
+            .items_center()
+            .border_b_1()
+            .border_color(cx.theme().border)
+            .child(
+                TabBar::new("ws-dir-filter")
+                    .segmented()
+                    .xsmall()
+                    .selected_index(
+                        WsDirFilter::ALL
+                            .iter()
+                            .position(|f| *f == filter)
+                            .unwrap_or(0),
+                    )
+                    .on_click(cx.listener(|this, ix: &usize, _, cx| {
+                        this.set_ws_dir_filter(WsDirFilter::ALL[*ix], cx)
+                    }))
+                    .child(tr!("ws.filter_all"))
+                    .child(tr!("ws.filter_sent"))
+                    .child(tr!("ws.filter_received")),
+            )
+            .child(
+                div().flex_1().min_w_0().child(
+                    Input::new(&self.ws_filter_input)
+                        .small()
+                        .cleanable(true)
+                        .aria_label(tr!("ws.filter_aria")),
+                ),
+            )
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(cx.theme().muted_foreground)
+                    .child(tr!(
+                        "ws.message_count",
+                        count = (count + self.ws.dropped).to_string()
+                    )),
+            )
+            .child(
+                Button::new("ws-clear")
+                    .ghost()
+                    .xsmall()
+                    .label(tr!("ws.clear"))
+                    .accessibility_label(tr!("ws.clear"))
+                    .disabled(count == 0)
+                    .on_click(cx.listener(|this, _, _, cx| this.ws_clear_messages(cx))),
+            )
+            .into_any_element()
+    }
+
+    /// Composer docked under the timeline.
+    fn render_ws_composer(&self, cx: &mut Context<Self>) -> AnyElement {
+        let muted = cx.theme().muted_foreground;
+        let can_send = self.ws.can_send();
+        v_flex()
+            .flex_none()
+            .p_3()
+            .gap_2()
+            .border_t_1()
+            .border_color(cx.theme().border)
+            .child(
+                div()
+                    .h(px(96.))
+                    .rounded(cx.theme().radius)
+                    .border_1()
+                    .border_color(cx.theme().border)
+                    .overflow_hidden()
+                    .child(
+                        Editor::new(&self.ws_composer)
+                            .aria_label(tr!("ws.composer_aria"))
+                            .font_family(cx.theme().mono_font_family.clone())
+                            .text_size(cx.theme().mono_font_size)
+                            .size_full(),
+                    ),
+            )
+            .child(
+                h_flex()
+                    .gap_2()
+                    .items_center()
+                    .child(
+                        Button::new("ws-save-template")
+                            .outline()
+                            .small()
+                            .label(tr!("ws.save_template"))
+                            .accessibility_label(tr!("ws.save_template"))
+                            .on_click(cx.listener(|this, _, _, cx| this.ws_save_template(cx))),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .text_xs()
+                            .text_color(muted)
+                            .child(tr!("ws.hint")),
+                    )
+                    .child(
+                        Button::new("ws-send")
+                            .primary()
+                            .small()
+                            .label(tr!("ws.send"))
+                            .accessibility_label(tr!("ws.send"))
+                            .disabled(!can_send)
+                            .on_click(cx.listener(|this, _, _, cx| this.ws_send(cx))),
+                    ),
+            )
+            .into_any_element()
+    }
+
+    /// Message timeline (after filters) plus the full text of the selected message.
+    fn render_ws_timeline(&self, cx: &mut Context<Self>) -> AnyElement {
+        let empty_state =
+            (self.ws.messages.is_empty() && !self.ws.is_active()).then(|| self.render_ws_empty(cx));
+        let theme = cx.theme();
+        let muted = theme.muted_foreground;
+        let visible = Rc::new(self.ws_visible(cx));
         let selected = self.ws.selected;
         let entity = cx.entity();
         let sent_color = theme.primary;
         let recv_color = theme.success;
         let selection = theme.selection;
-        let list = uniform_list("ws-timeline", count, move |range, _window, cx| {
+        let rows = visible.clone();
+        let list = uniform_list("ws-timeline", visible.len(), move |range, _window, cx| {
             let tab = entity.read(cx);
             range
-                .filter_map(|ix| {
+                .filter_map(|row| {
+                    let ix = *rows.get(row)?;
                     let msg = tab.ws.messages.get(ix)?;
                     let (arrow, color, dir_label) = match msg.dir {
                         WsDir::Sent => ("↑", sent_color, tr!("ws.dir_sent")),
@@ -218,7 +431,7 @@ impl RequestTab {
                         h_flex()
                             .id(("ws-row", ix))
                             .h(px(ROW_HEIGHT))
-                            .px_2()
+                            .px_3()
                             .gap_3()
                             .items_center()
                             .whitespace_nowrap()
@@ -236,14 +449,15 @@ impl RequestTab {
                                     .text_color(muted)
                                     .child(format_at(msg.at_ms)),
                             )
+                            .child(div().flex_1().min_w_0().truncate().child(preview(msg)))
                             .child(
                                 div()
                                     .w(px(64.))
                                     .flex_none()
+                                    .text_right()
                                     .text_color(muted)
                                     .child(format_bytes(msg.data.len() as u64)),
-                            )
-                            .child(div().flex_1().min_w_0().truncate().child(preview(msg))),
+                            ),
                     )
                 })
                 .collect()
@@ -252,77 +466,85 @@ impl RequestTab {
         .min_h_0();
 
         let detail_text = selected.and_then(|ix| self.ws.messages.get(ix)).map(detail);
-
+        let body = if let Some(empty) = empty_state {
+            empty
+        } else if visible.is_empty() {
+            div()
+                .flex_1()
+                .flex()
+                .items_center()
+                .justify_center()
+                .text_sm()
+                .text_color(muted)
+                .child(if self.ws.messages.is_empty() {
+                    tr!("ws.timeline_empty")
+                } else {
+                    tr!("ws.filter_no_match")
+                })
+                .into_any_element()
+        } else {
+            div()
+                .flex_1()
+                .min_h_0()
+                .flex()
+                .flex_col()
+                .font_family(theme.mono_font_family.clone())
+                .text_xs()
+                .child(list)
+                .into_any_element()
+        };
         v_flex()
-            .size_full()
+            .flex_1()
             .min_h_0()
-            .child(
-                h_flex()
-                    .px_3()
-                    .py_2()
-                    .gap_3()
-                    .items_center()
-                    .border_b_1()
-                    .border_color(theme.border)
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .truncate()
-                            .text_sm()
-                            .text_color(status_color)
-                            .child(status),
-                    )
-                    .child(div().text_xs().text_color(muted).child(tr!(
-                        "ws.message_count",
-                        count = (count + self.ws.dropped).to_string()
-                    )))
-                    .child(
-                        Button::new("ws-clear")
-                            .ghost()
-                            .xsmall()
-                            .label(tr!("ws.clear"))
-                            .accessibility_label(tr!("ws.clear"))
-                            .disabled(count == 0)
-                            .on_click(cx.listener(|this, _, _, cx| this.ws_clear_messages(cx))),
-                    ),
-            )
-            .child(if count == 0 {
-                div()
-                    .flex_1()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .text_sm()
-                    .text_color(muted)
-                    .child(tr!("ws.timeline_empty"))
-                    .into_any_element()
-            } else {
-                div()
-                    .flex_1()
-                    .min_h_0()
-                    .flex()
-                    .flex_col()
-                    .font_family(theme.mono_font_family.clone())
-                    .text_xs()
-                    .child(list)
-                    .into_any_element()
-            })
+            .child(body)
             .when_some(detail_text, |v, text| {
                 v.child(
                     div()
                         .id("ws-detail")
-                        .h(px(160.))
+                        .h(px(140.))
                         .flex_none()
                         .border_t_1()
                         .border_color(theme.border)
-                        .p_2()
+                        .p_3()
                         .overflow_y_scroll()
                         .font_family(theme.mono_font_family.clone())
                         .text_xs()
                         .child(text),
                 )
             })
+            .into_any_element()
+    }
+
+    /// Not connected and nothing to show yet: explain what this area is and offer to connect.
+    fn render_ws_empty(&self, cx: &mut Context<Self>) -> AnyElement {
+        v_flex()
+            .flex_1()
+            .items_center()
+            .justify_center()
+            .gap_2()
+            .p_6()
+            .child(
+                div()
+                    .text_sm()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(tr!("ws.empty_title")),
+            )
+            .child(
+                div()
+                    .max_w(px(360.))
+                    .text_center()
+                    .text_xs()
+                    .text_color(cx.theme().muted_foreground)
+                    .child(tr!("ws.empty_body")),
+            )
+            .child(
+                Button::new("ws-empty-connect")
+                    .primary()
+                    .small()
+                    .label(tr!("ws.connect"))
+                    .accessibility_label(tr!("ws.connect"))
+                    .on_click(cx.listener(|this, _, _, cx| this.ws_connect(cx))),
+            )
             .into_any_element()
     }
 }

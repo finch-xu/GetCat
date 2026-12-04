@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use getcat_core::model::WsTemplate;
 use getcat_core::vars;
-use getcat_core::ws::{self, WsError, WsEvent, WsMessage, WsOutgoing};
+use getcat_core::ws::{self, WsDir, WsError, WsEvent, WsKind, WsMessage, WsOutgoing};
 use gpui_kit::{App, Context, SharedString, Task, Window};
 use gpui_tokio::Tokio;
 use tokio::sync::mpsc;
@@ -35,9 +35,32 @@ pub enum WsPhase {
     Failed(SharedString),
 }
 
+/// Which direction the timeline shows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum WsDirFilter {
+    #[default]
+    All,
+    Sent,
+    Received,
+}
+
+impl WsDirFilter {
+    pub const ALL: [WsDirFilter; 3] = [WsDirFilter::All, WsDirFilter::Sent, WsDirFilter::Received];
+}
+
+/// Message counts and payload bytes per direction, for the session status line.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct WsStats {
+    pub sent: usize,
+    pub sent_bytes: u64,
+    pub received: usize,
+    pub received_bytes: u64,
+}
+
 #[derive(Default)]
 pub struct WsConn {
     pub phase: WsPhase,
+    pub dir_filter: WsDirFilter,
     pub messages: Vec<WsMessage>,
     /// 因超出上限被丢掉的早期消息条数
     pub dropped: usize,
@@ -50,6 +73,47 @@ pub struct WsConn {
 }
 
 impl WsConn {
+    /// Indexes of the messages the timeline shows. Text matches case-insensitively; binary
+    /// messages have no text, so any search hides them.
+    pub fn visible_messages(&self, dir: WsDirFilter, needle: &str) -> Vec<usize> {
+        let needle = needle.trim().to_lowercase();
+        self.messages
+            .iter()
+            .enumerate()
+            .filter(|(_, m)| match dir {
+                WsDirFilter::All => true,
+                WsDirFilter::Sent => m.dir == WsDir::Sent,
+                WsDirFilter::Received => m.dir == WsDir::Received,
+            })
+            .filter(|(_, m)| {
+                needle.is_empty()
+                    || (m.kind == WsKind::Text
+                        && String::from_utf8_lossy(&m.data)
+                            .to_lowercase()
+                            .contains(&needle))
+            })
+            .map(|(ix, _)| ix)
+            .collect()
+    }
+
+    pub fn stats(&self) -> WsStats {
+        let mut s = WsStats::default();
+        for m in &self.messages {
+            let len = m.data.len() as u64;
+            match m.dir {
+                WsDir::Sent => {
+                    s.sent += 1;
+                    s.sent_bytes += len;
+                }
+                WsDir::Received => {
+                    s.received += 1;
+                    s.received_bytes += len;
+                }
+            }
+        }
+        s
+    }
+
     /// 连接中 / 已连接 / 关闭中：URL 栏按钮显示「断开」
     pub fn is_active(&self) -> bool {
         matches!(
@@ -281,6 +345,18 @@ impl RequestTab {
     pub fn ws_select(&mut self, ix: usize, cx: &mut Context<Self>) {
         self.ws.selected = (ix < self.ws.messages.len()).then_some(ix);
         cx.notify();
+    }
+
+    pub fn set_ws_dir_filter(&mut self, filter: WsDirFilter, cx: &mut Context<Self>) {
+        self.ws.dir_filter = filter;
+        self.ws.selected = None;
+        cx.notify();
+    }
+
+    /// Timeline rows after the direction filter and the search box.
+    pub fn ws_visible(&self, cx: &App) -> Vec<usize> {
+        let needle = self.ws_filter_input.read(cx).value();
+        self.ws.visible_messages(self.ws.dir_filter, &needle)
     }
 
     pub fn ws_clear_messages(&mut self, cx: &mut Context<Self>) {

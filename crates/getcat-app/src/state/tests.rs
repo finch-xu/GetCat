@@ -9953,6 +9953,87 @@ fn ws_tab_draws_composer_templates_and_timeline(cx: &mut TestAppContext) {
     cx.read(|app| assert_eq!(tab.read(app).ws.selected, Some(1)));
 }
 
+fn ws_msg(
+    dir: getcat_core::ws::WsDir,
+    text: Option<&str>,
+    len: usize,
+) -> getcat_core::ws::WsMessage {
+    use getcat_core::ws::{WsKind, WsMessage};
+    match text {
+        Some(t) => WsMessage {
+            dir,
+            kind: WsKind::Text,
+            data: t.as_bytes().to_vec(),
+            at_ms: 0,
+        },
+        None => WsMessage {
+            dir,
+            kind: WsKind::Binary,
+            data: vec![0; len],
+            at_ms: 0,
+        },
+    }
+}
+
+#[test]
+fn ws_visible_messages_filters_by_direction_and_text() {
+    use crate::state::websocket::{WsConn, WsDirFilter};
+    use getcat_core::ws::WsDir;
+    let mut conn = WsConn::default();
+    conn.messages = vec![
+        ws_msg(WsDir::Sent, Some("subscribe"), 0),
+        ws_msg(WsDir::Received, Some("ACK"), 0),
+        ws_msg(WsDir::Received, None, 4),
+    ];
+    assert_eq!(conn.visible_messages(WsDirFilter::All, ""), vec![0, 1, 2]);
+    assert_eq!(conn.visible_messages(WsDirFilter::Received, ""), vec![1, 2]);
+    assert_eq!(conn.visible_messages(WsDirFilter::Sent, ""), vec![0]);
+    assert_eq!(conn.visible_messages(WsDirFilter::All, "ack"), vec![1]);
+    assert_eq!(
+        conn.visible_messages(WsDirFilter::Sent, "ack"),
+        Vec::<usize>::new()
+    );
+}
+
+#[test]
+fn ws_stats_count_bytes_per_direction() {
+    use crate::state::websocket::{WsConn, WsStats};
+    use getcat_core::ws::WsDir;
+    let mut conn = WsConn::default();
+    conn.messages = vec![
+        ws_msg(WsDir::Sent, Some("abc"), 0),
+        ws_msg(WsDir::Received, Some("hello"), 0),
+        ws_msg(WsDir::Received, None, 10),
+    ];
+    assert_eq!(
+        conn.stats(),
+        WsStats {
+            sent: 1,
+            sent_bytes: 3,
+            received: 2,
+            received_bytes: 15,
+        }
+    );
+}
+
+#[gpui_kit::test]
+fn ws_session_layout_draws_idle_and_filtered(cx: &mut TestAppContext) {
+    use crate::state::websocket::WsDirFilter;
+    let cx = init(cx);
+    let tab = new_tab(cx);
+    set_kind(&tab, RequestKind::WebSocket, cx);
+    // Idle and empty: the empty state draws.
+    draw_tab(&tab, cx);
+    cx.update(|_, cx| {
+        tab.update(cx, |t, cx| {
+            t.ws.messages = vec![ws_msg(getcat_core::ws::WsDir::Received, Some("hi"), 0)];
+            t.set_ws_dir_filter(WsDirFilter::Sent, cx);
+        })
+    });
+    draw_tab(&tab, cx);
+    cx.read(|app| assert_eq!(tab.read(app).ws.dir_filter, WsDirFilter::Sent));
+}
+
 /// 极简 MCP 服务器（无状态版）：按 JSON-RPC method 应答，支持 keep-alive 的多次请求。
 /// `tools/call` 回显 `arguments` 的 JSON 文本；`fail` 工具回 JSON-RPC 错误。
 fn mcp_fake_server() -> String {
