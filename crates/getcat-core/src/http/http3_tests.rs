@@ -64,7 +64,12 @@ async fn h3_server() -> u16 {
                         }
                         let mut resp = http::Response::builder().status(200);
                         let payload: Bytes = match req.uri().path() {
-                            "/hello" => "hello h3".into(),
+                            "/hello" => {
+                                resp = resp
+                                    .header("strict-transport-security", "max-age=31536000")
+                                    .header("server-timing", "app;dur=5");
+                                "hello h3".into()
+                            }
                             "/echo" => body.into(),
                             "/redirect" => {
                                 resp = resp.status(302).header("location", "/hello");
@@ -159,6 +164,11 @@ async fn get_over_http3_with_timeline_and_quic_tls_parameters() {
     assert_eq!(text(&resp), "hello h3");
     assert_eq!(resp.meta.http_version.as_deref(), Some("HTTP/3"));
     assert!(resp.meta.certificate.is_some(), "证书体检照常");
+    let diagnostics = resp.meta.diagnostics.as_deref().unwrap();
+    assert_eq!(diagnostics.hsts.status, HstsStatus::IpAddress);
+    assert_eq!(diagnostics.hsts.raw.as_deref(), Some("max-age=31536000"));
+    assert!(diagnostics.tls_verification_disabled);
+    assert_eq!(diagnostics.headers, [("Server-Timing", "app;dur=5".into())]);
 
     let t = resp.meta.timeline.as_deref().unwrap();
     let kinds: Vec<_> = t.phases.iter().map(|p| p.kind).collect();

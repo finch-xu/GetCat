@@ -1,6 +1,9 @@
 //! HTTP 引擎：把 RequestDraft 变成 reqwest 请求，流式接收响应并上报进度。
 
 mod connect;
+mod diagnostics;
+#[cfg(test)]
+mod diagnostics_tests;
 mod error;
 mod http3;
 #[cfg(test)]
@@ -27,6 +30,7 @@ use tokio::io::AsyncWriteExt;
 use tokio::sync::mpsc;
 use url::Url;
 
+pub use diagnostics::{HstsInfo, HstsStatus, ResponseDiagnostics};
 pub use error::RequestError;
 pub use probe::{ProbeError, ProbeOutcome, ProbeReport, goes_direct, probe as probe_tls};
 pub(crate) use tls_config::NoVerify;
@@ -330,15 +334,17 @@ pub enum StreamEvent {
 #[derive(Clone, Debug)]
 pub struct Client {
     inner: reqwest::Client,
+    verify_tls: bool,
     handshakes: Arc<Mutex<HashMap<String, TlsDetails>>>,
     /// 选了 HTTP/3 的 client：请求改由 quinn + h3 发出（reqwest client 仍留给取令牌等旁路请求）
     h3: Option<Arc<http3::H3Client>>,
 }
 
 impl Client {
-    fn new(inner: reqwest::Client) -> Client {
+    fn new(inner: reqwest::Client, verify_tls: bool) -> Client {
         Client {
             inner,
+            verify_tls,
             handshakes: Arc::default(),
             h3: None,
         }
@@ -474,7 +480,10 @@ fn build_one(
         jar.set_enabled(settings.cookies_enabled);
         builder = builder.cookie_provider(Arc::new(jar.clone()));
     }
-    let mut client = Client::new(builder.build().expect("reqwest client"));
+    let mut client = Client::new(
+        builder.build().expect("reqwest client"),
+        settings.verify_tls,
+    );
     if key.http_version == HttpVersionPref::Http3 {
         let tls = TlsOptions {
             http: HttpVersionPref::Http3,
@@ -981,16 +990,9 @@ pub(crate) async fn execute_with_threshold(
         }
         Err(err) => Err(err),
     };
-    match result {
-        Ok(mut resp) => {
-            resp.meta.timeline = Some(Box::new(trace.finish(false)));
-            Ok(resp)
-        }
-        Err(err) => {
-            trace.finish(true);
-            Err(err)
-        }
-    }
+    result.inspect_err(|_| {
+        trace.finish(true);
+    })
 }
 
 /// 收到响应头时的响应，与底层传输无关：reqwest（HTTP/1.1、HTTP/2）与 quinn + h3（HTTP/3）
@@ -1361,6 +1363,10 @@ async fn receive(
     }
 
     let body = sink.finish().await?;
+    let timeline = trace.finish(false);
+    // Keep diagnostic parsing outside the request's measured phases.
+    let diagnostics =
+        ResponseDiagnostics::from_headers(&resp.url, &resp.headers, client.verify_tls);
     Ok(HttpResponse {
         meta: ResponseMeta {
             status: status.as_u16(),
@@ -1372,9 +1378,9 @@ async fn receive(
             content_type,
             http_version,
             certificate,
-            // execute 收尾时填上（那时下载阶段才结束）
-            timeline: None,
+            timeline: Some(Box::new(timeline)),
             connection: Some(Box::new(connection)),
+            diagnostics: Some(Box::new(diagnostics)),
         },
         body,
     })

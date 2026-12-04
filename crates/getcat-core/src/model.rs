@@ -1369,6 +1369,8 @@ pub struct ResponseMeta {
     pub timeline: Option<Box<crate::http::Timeline>>,
     /// 连接信息：远端地址、最终 URL、真实协商的 TLS 参数。
     pub connection: Option<Box<ConnectionInfo>>,
+    /// Passive diagnostics from the final response.
+    pub diagnostics: Option<Box<crate::http::ResponseDiagnostics>>,
 }
 
 /// 一次响应所走连接的信息。

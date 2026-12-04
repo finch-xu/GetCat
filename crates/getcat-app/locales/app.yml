@@ -5070,6 +5070,13 @@ adv:
     ja: "リダイレクトの経路"
     fr: "Chaîne de redirections"
 
+  diagnostics_title:
+    en: "Response diagnostics"
+    zh-CN: "响应诊断"
+    zh-TW: "回應診斷"
+    ja: "レスポンス診断"
+    fr: "Diagnostic de la réponse"
+
 security:
   title:
     en: "Connection security"
@@ -5125,6 +5132,96 @@ security:
     zh-TW: "明文 HTTP：這次請求沒有加密。"
     ja: "平文の HTTP：このリクエストは暗号化されていません。"
     fr: "HTTP en clair : cette requête n’était pas chiffrée."
+  hsts:
+    en: "HSTS"
+    zh-CN: "HSTS"
+    zh-TW: "HSTS"
+    ja: "HSTS"
+    fr: "HSTS"
+  hsts_declared:
+    en: "Declared for %{seconds} s"
+    zh-CN: "已声明，有效期 %{seconds} 秒"
+    zh-TW: "已宣告，有效期 %{seconds} 秒"
+    ja: "宣言あり（有効期間 %{seconds} 秒）"
+    fr: "Déclarée pour %{seconds} s"
+  hsts_missing:
+    en: "This response did not include an HSTS header"
+    zh-CN: "本次响应未声明 HSTS"
+    zh-TW: "本次回應未宣告 HSTS"
+    ja: "このレスポンスには HSTS ヘッダーがありません"
+    fr: "Cette réponse ne contient aucun en-tête HSTS"
+  hsts_insecure:
+    en: "Received over plain HTTP and ignored by browsers"
+    zh-CN: "通过明文 HTTP 收到，浏览器会忽略"
+    zh-TW: "透過明文 HTTP 收到，瀏覽器會忽略"
+    ja: "平文 HTTP で受信したため、ブラウザーは無視します"
+    fr: "Reçue via HTTP en clair et ignorée par les navigateurs"
+  hsts_ip_address:
+    en: "HSTS does not apply to IP addresses"
+    zh-CN: "HSTS 不适用于 IP 地址"
+    zh-TW: "HSTS 不適用於 IP 位址"
+    ja: "HSTS は IP アドレスには適用されません"
+    fr: "HSTS ne s’applique pas aux adresses IP"
+  hsts_invalid:
+    en: "Invalid declaration"
+    zh-CN: "声明无效"
+    zh-TW: "宣告無效"
+    ja: "無効な宣言"
+    fr: "Déclaration non valide"
+  hsts_clear:
+    en: "Requests removal of the policy (max-age=0)"
+    zh-CN: "请求清除策略（max-age=0）"
+    zh-TW: "要求清除原則（max-age=0）"
+    ja: "ポリシーの削除を要求（max-age=0）"
+    fr: "Demande de suppression de la politique (max-age=0)"
+  hsts_subdomains:
+    en: "Includes subdomains"
+    zh-CN: "包含子域名"
+    zh-TW: "包含子網域"
+    ja: "サブドメインを含む"
+    fr: "Inclut les sous-domaines"
+  hsts_host_only:
+    en: "This host only"
+    zh-CN: "仅当前主机"
+    zh-TW: "僅目前主機"
+    ja: "このホストのみ"
+    fr: "Cet hôte uniquement"
+  hsts_preload:
+    en: "Includes the preload directive"
+    zh-CN: "包含 preload 指令"
+    zh-TW: "包含 preload 指令"
+    ja: "preload ディレクティブあり"
+    fr: "Inclut la directive preload"
+  hsts_no_preload:
+    en: "No preload directive"
+    zh-CN: "未声明 preload"
+    zh-TW: "未宣告 preload"
+    ja: "preload ディレクティブなし"
+    fr: "Sans directive preload"
+  hsts_header:
+    en: "HSTS header"
+    zh-CN: "HSTS 响应头"
+    zh-TW: "HSTS 回應標頭"
+    ja: "HSTS ヘッダー"
+    fr: "En-tête HSTS"
+  hsts_empty:
+    en: "Empty value"
+    zh-CN: "空值"
+    zh-TW: "空值"
+    ja: "空の値"
+    fr: "Valeur vide"
+  hsts_multiple:
+    en: "Multiple HSTS headers received. Showing the first."
+    zh-CN: "收到多条 HSTS 响应头，仅显示第一条。"
+    zh-TW: "收到多個 HSTS 回應標頭，僅顯示第一個。"
+    ja: "複数の HSTS ヘッダーを受信したため、先頭を表示しています。"
+    fr: "Plusieurs en-têtes HSTS reçus. Seul le premier est affiché."
+  tls_verification_disabled:
+    en: "TLS certificate verification was disabled for this request."
+    zh-CN: "本次请求关闭了 TLS 证书校验。"
+    zh-TW: "本次請求停用了 TLS 憑證驗證。"
+    ja: "このリクエストでは TLS 証明書の検証が無効でした。"
+    fr: "La vérification du certificat TLS était désactivée pour cette requête."
   probe_title:
     en: "Server capabilities"
     zh-CN: "服务器支持情况"

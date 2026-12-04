@@ -4,12 +4,12 @@
 //! 高级信息：连接（新建/复用、远端、协议、最终 URL、跳转链、Alt-Svc 提示）、
 //! 连接安全（真实协商的 TLS 参数 + 主动检测）、证书。
 
-use getcat_core::http::{ProbeOutcome, ProbeReport, TlsDetails};
+use getcat_core::http::{HstsInfo, HstsStatus, ProbeOutcome, ProbeReport, TlsDetails};
 use getcat_core::tls::CertificateInfo;
-use gpui_kit::base::SelectableText;
+use gpui_kit::base::{Accordion, AccordionTrigger, SelectableText};
 use gpui_kit::component::{
-    ActiveTheme, Sizable, alert::Alert, button::Button, clipboard::Clipboard, h_flex,
-    scroll::Scrollbar, tag::Tag, tooltip::Tooltip, v_flex,
+    ActiveTheme, Icon, IconName, Sizable, alert::Alert, button::Button, clipboard::Clipboard,
+    h_flex, scroll::Scrollbar, tag::Tag, tooltip::Tooltip, v_flex,
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
@@ -391,6 +391,77 @@ fn render_certificate(info: &CertificateInfo, order: &mut SelectableOrder, cx: &
         .into_any_element()
 }
 
+fn render_hsts(
+    hsts: &HstsInfo,
+    label_w: DefiniteLength,
+    order: &mut SelectableOrder,
+    cx: &App,
+) -> AnyElement {
+    let status = match hsts.status {
+        HstsStatus::Missing => tr!("security.hsts_missing"),
+        HstsStatus::Insecure => tr!("security.hsts_insecure"),
+        HstsStatus::IpAddress => tr!("security.hsts_ip_address"),
+        HstsStatus::Invalid => tr!("security.hsts_invalid"),
+        HstsStatus::Clear => tr!("security.hsts_clear"),
+        HstsStatus::Declared {
+            max_age,
+            include_subdomains,
+            preload,
+        } => {
+            let lifetime = tr!("security.hsts_declared", seconds = max_age);
+            let scope = if include_subdomains {
+                tr!("security.hsts_subdomains")
+            } else {
+                tr!("security.hsts_host_only")
+            };
+            let preload = if preload {
+                tr!("security.hsts_preload")
+            } else {
+                tr!("security.hsts_no_preload")
+            };
+            format!("{lifetime} · {scope} · {preload}").into()
+        }
+    };
+    v_flex()
+        .gap_1()
+        .child(kv_row(
+            "adv-hsts",
+            label_w,
+            tr!("security.hsts"),
+            status,
+            false,
+            order,
+            cx,
+        ))
+        .when_some(hsts.raw.as_deref(), |d, raw| {
+            d.child(kv_row(
+                "adv-hsts-raw",
+                label_w,
+                tr!("security.hsts_header"),
+                if raw.is_empty() {
+                    tr!("security.hsts_empty")
+                } else {
+                    SharedString::from(raw.to_owned())
+                },
+                true,
+                order,
+                cx,
+            ))
+        })
+        .when(hsts.multiple_headers, |d| {
+            d.child(
+                div()
+                    .text_xs()
+                    .text_color(cx.theme().muted_foreground)
+                    .child(
+                        SelectableText::new("adv-hsts-multiple", tr!("security.hsts_multiple"))
+                            .document_order(order.next()),
+                    ),
+            )
+        })
+        .into_any_element()
+}
+
 impl RequestTab {
     /// 时间轴条：有时间轴（进行中 / 完成 / 失败）才出现。
     pub(crate) fn render_timeline_strip(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
@@ -607,6 +678,11 @@ impl RequestTab {
                 .child(rows)
                 .when_some(earlier, |v, el| v.child(el))
         });
+        let diagnostics = meta.diagnostics.as_deref();
+        let hsts = diagnostics
+            .map(|d| &d.hsts)
+            .filter(|hsts| is_https || hsts.raw.is_some())
+            .map(|hsts| render_hsts(hsts, label_w, &mut order, cx));
         let probe_block = is_https.then(|| self.render_probe(&mut order, cx));
         let security = v_flex()
             .gap_2()
@@ -614,7 +690,24 @@ impl RequestTab {
             .when(tls.is_none() && !is_https, |v| {
                 v.child(Alert::warning("plaintext-http", tr!("security.plaintext")).xsmall())
             })
+            .when(
+                diagnostics.is_some_and(|d| d.tls_verification_disabled),
+                |v| {
+                    v.child(
+                        Alert::warning(
+                            "tls-verification-disabled",
+                            tr!("security.tls_verification_disabled"),
+                        )
+                        .xsmall(),
+                    )
+                },
+            )
+            .when_some(hsts, |v, block| v.child(block))
             .when_some(probe_block, |v, block| v.child(block));
+
+        let diagnostics_section = diagnostics
+            .filter(|d| !d.headers.is_empty())
+            .map(|d| self.render_diagnostics(&d.headers, label_w, &mut order, cx));
 
         // —— 证书 ——
         let cert_section = meta.certificate.as_deref().map(|info| {
@@ -640,9 +733,71 @@ impl RequestTab {
                     .gap_4()
                     .child(v_flex().gap_2().child(conn_title).child(connection))
                     .child(v_flex().gap_2().child(sec_title).child(security))
+                    .when_some(diagnostics_section, |v, section| v.child(section))
                     .when_some(cert_section, |v, section| v.child(section)),
             )
             .child(Scrollbar::vertical(&self.advanced_scroll))
+            .into_any_element()
+    }
+
+    fn render_diagnostics(
+        &self,
+        headers: &[(&'static str, String)],
+        label_w: DefiniteLength,
+        order: &mut SelectableOrder,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let expanded = self.diagnostics_expanded;
+        let title = tr!("adv.diagnostics_title");
+        let hover = cx.theme().muted;
+        let on_change = cx.listener(|this, open: &bool, _, cx| {
+            this.diagnostics_expanded = *open;
+            cx.notify();
+        });
+        let trigger = AccordionTrigger::new(("trigger", 0usize))
+            .open(expanded)
+            .aria_label(title.clone())
+            .tab_index(0)
+            .flex()
+            .items_center()
+            .gap_1()
+            .py_1()
+            .text_xs()
+            .font_weight(FontWeight::SEMIBOLD)
+            .text_color(cx.theme().muted_foreground)
+            .cursor_pointer()
+            .rounded_sm()
+            .hover(move |d| d.bg(hover))
+            .focus_visible(move |d| d.bg(hover))
+            .child(
+                Icon::new(if expanded {
+                    IconName::ChevronDown
+                } else {
+                    IconName::ChevronRight
+                })
+                .xsmall(),
+            )
+            .child(title)
+            .on_change(move |open, _, window, cx| on_change(&open, window, cx));
+
+        Accordion::new("response-diagnostics")
+            .flex()
+            .flex_col()
+            .gap_1()
+            .child(trigger)
+            .when(expanded, |v| {
+                v.children(headers.iter().enumerate().map(|(index, (name, value))| {
+                    div().id(("response-diagnostic-row", index)).child(kv_row(
+                        "diagnostic-header",
+                        label_w,
+                        *name,
+                        SharedString::from(value.clone()),
+                        true,
+                        order,
+                        cx,
+                    ))
+                }))
+            })
             .into_any_element()
     }
 
