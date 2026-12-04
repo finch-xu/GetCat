@@ -82,6 +82,13 @@
               KeyPath="yes" />
       </Component>
 
+      <Component Directory="INSTALLFOLDER" Id="ThirdPartyNotices">
+        <File Id="ThirdPartyMd"
+              Name="THIRD-PARTY.md"
+              Source="$(var.PayloadDir)\THIRD-PARTY.md"
+              KeyPath="yes" />
+      </Component>
+
       <!--
         安装来源标记：免安装版的同目录下没有这个文件。应用启动时读它来决定
         自动更新该下载 .msi 还是裸 .exe（见 crates/getcat-app/src/state/update.rs）。

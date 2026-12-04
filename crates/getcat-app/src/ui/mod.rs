@@ -26,6 +26,7 @@ pub mod settings_dialog;
 pub mod sidebar;
 pub mod tab_strip;
 pub mod text;
+pub mod third_party;
 pub mod timeline_view;
 pub mod tool_rail;
 pub mod url_bar;

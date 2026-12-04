@@ -1,4 +1,4 @@
-# Windows 打包：构建 release 二进制，产出两份东西 ——
+﻿# Windows 打包：构建 release 二进制，产出两份东西 ——
 #
 #   $OUT_DIR/GetCat-windows-$ARCH_LABEL.exe   免安装单文件（名字不能改：老版本的更新器按它匹配）
 #   $OUT_DIR/GetCat-windows-$ARCH_LABEL.msi   per-user 安装包（WiX v6，装到 %LOCALAPPDATA%\Programs\GetCat）
@@ -80,6 +80,7 @@ New-Item -ItemType Directory -Force -Path $payloadDir | Out-Null
 
 Copy-Item -LiteralPath $binary -Destination (Join-Path $payloadDir 'getcat.exe') -Force
 Copy-Item -LiteralPath (Join-Path $repoRoot 'LICENSE') -Destination (Join-Path $payloadDir 'LICENSE') -Force
+Copy-Item -LiteralPath (Join-Path $repoRoot 'THIRD-PARTY.md') -Destination (Join-Path $payloadDir 'THIRD-PARTY.md') -Force
 
 # 安装来源标记：免安装版没有这个文件，应用据此决定自动更新拉 .msi 还是裸 .exe。
 # 写成不带 BOM 的 ASCII，Rust 端是 trim + 大小写不敏感比较。

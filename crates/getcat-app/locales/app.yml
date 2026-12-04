@@ -3794,6 +3794,132 @@ settings:
     zh-TW: 請先把 GetCat 拖到「應用程式」資料夾，再進行更新
     ja: 更新の前に GetCat を「アプリケーション」フォルダへ移動してください
     fr: Déplacez GetCat dans le dossier Applications avant de mettre à jour
+  search_placeholder:
+    en: Search settings…
+    zh-CN: 搜索设置…
+    zh-TW: 搜尋設定…
+    ja: 設定を検索…
+    fr: Rechercher dans les paramètres…
+  no_results:
+    en: No matching settings on this page
+    zh-CN: 当前页面没有匹配的设置项
+    zh-TW: 目前頁面沒有相符的設定項目
+    ja: このページに一致する設定項目はありません
+    fr: Aucun paramètre correspondant sur cette page
+  general_subtitle:
+    en: Appearance, language, and editor typography
+    zh-CN: 外观主题、界面语言与编辑器字体排版
+    zh-TW: 外觀主題、介面語言與編輯器字型排版
+    ja: 外観、言語、エディタのフォント設定
+    fr: Apparence, langue et typographie de l’éditeur
+  request_subtitle:
+    en: Default timeouts, redirects, TLS, cookies, proxy, and client certificates
+    zh-CN: 默认超时、重定向、TLS 校验、Cookie、代理与客户端证书
+    zh-TW: 預設逾時、重新導向、TLS 驗證、Cookie、代理與用戶端憑證
+    ja: タイムアウト、リダイレクト、TLS、Cookie、プロキシ、クライアント証明書
+    fr: Délais, redirections, TLS, cookies, proxy et certificats clients
+  data_subtitle:
+    en: Local storage location and request history retention
+    zh-CN: 本地数据存储路径与请求历史保留策略
+    zh-TW: 本機資料儲存路徑與請求歷史保留原則
+    ja: ローカルデータの保存先と履歴の保持設定
+    fr: Emplacement de stockage local et conservation de l’historique
+  updates_subtitle:
+    en: Automatic update checks and download source
+    zh-CN: 自动更新检查策略与更新下载源
+    zh-TW: 自動更新檢查原則與更新下載來源
+    ja: 自動アップデート確認と取得元
+    fr: Vérification automatique des mises à jour et source
+  about_subtitle:
+    en: Application info, source links, and open-source notices
+    zh-CN: 应用基本信息、项目链接与开源许可说明
+    zh-TW: 應用程式基本資訊、專案連結與開放原始碼授權說明
+    ja: アプリ情報、リンク、オープンソースライセンス情報
+    fr: Informations sur l’application, liens et licences open source
+  about_app_info:
+    en: Application
+    zh-CN: 应用信息
+    zh-TW: 應用程式資訊
+    ja: アプリ情報
+    fr: Application
+  about_support:
+    en: Support
+    zh-CN: 支持项目
+    zh-TW: 支持專案
+    ja: サポート
+    fr: Soutenir
+  open_source:
+    en: Open-source licenses
+    zh-CN: 开源许可
+    zh-TW: 開放原始碼授權
+    ja: オープンソースライセンス
+    fr: Licences open source
+  app_license:
+    en: Project license
+    zh-CN: 项目协议
+    zh-TW: 專案授權條款
+    ja: プロジェクトライセンス
+    fr: Licence du projet
+  third_party_components:
+    en: Third-party components
+    zh-CN: 第三方组件
+    zh-TW: 第三方元件
+    ja: サードパーティコンポーネント
+    fr: Composants tiers
+  third_party_desc:
+    en: "Open-source packages and licenses bundled with GetCat"
+    zh-CN: "随 GetCat 分发的开源组件与许可证清单"
+    zh-TW: "隨 GetCat 分發的開源元件與授權條款清單"
+    ja: "GetCat に含まれるオープンソースコンポーネントとライセンス一覧"
+    fr: "Paquets open source et licences inclus avec GetCat"
+  third_party_note:
+    en: "GetCat is distributed under the Apache License 2.0. Weak-copyleft dependencies (MPL-2.0) are used unmodified as external crates."
+    zh-CN: "GetCat 基于 Apache License 2.0 协议分发，其中弱 copyleft（MPL-2.0）依赖均未修改源码。"
+    zh-TW: "GetCat 依 Apache License 2.0 授權條款分發，其中弱 copyleft（MPL-2.0）相依套件皆未修改原始碼。"
+    ja: "GetCat は Apache License 2.0 のもとで配布されています。弱コピーレフト（MPL-2.0）の依存関係は未改変のまま利用しています。"
+    fr: "GetCat est distribué sous licence Apache 2.0. Les dépendances à copyleft faible (MPL-2.0) sont utilisées sans modification."
+  view_license:
+    en: View license
+    zh-CN: 查看协议原文
+    zh-TW: 檢視條款全文
+    ja: ライセンス全文
+    fr: Voir la licence
+  view_third_party:
+    en: View components
+    zh-CN: 查看组件清单
+    zh-TW: 檢視元件清單
+    ja: 一覧を表示
+    fr: Voir les composants
+  back_to_about:
+    en: Back to About
+    zh-CN: 返回关于
+    zh-TW: 返回關於
+    ja: バージョン情報へ戻る
+    fr: Retour à À propos
+  third_party_search:
+    en: Filter by package or license…
+    zh-CN: 按组件名或许可证搜索…
+    zh-TW: 依元件名稱或授權條款搜尋…
+    ja: パッケージ名・ライセンスで検索…
+    fr: Filtrer par paquet ou licence…
+  third_party_empty:
+    en: No matching third-party components
+    zh-CN: 没有匹配的第三方组件
+    zh-TW: 沒有相符的第三方元件
+    ja: 一致するサードパーティコンポーネントはありません
+    fr: Aucun composant tiers correspondant
+  copy_license:
+    en: Copy full license text
+    zh-CN: 复制完整协议文本
+    zh-TW: 複製完整授權條款文字
+    ja: ライセンス全文をコピー
+    fr: Copier le texte complet de la licence
+  open_repository:
+    en: Open upstream repository
+    zh-CN: 打开上游仓库
+    zh-TW: 開啟上游儲存庫
+    ja: リポジトリを開く
+    fr: Ouvrir le dépôt amont
 
 # 「文件夹设置」抽屉：子请求继承的 base URL、鉴权、请求头、前后置操作
 folder_settings:

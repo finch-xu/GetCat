@@ -1,32 +1,37 @@
-//! 设置对话框：左侧分类（gpui-component `Settings` 自带的侧栏 + 搜索），右侧是具体设置项。
+//! 设置对话框：双栏布局（左栏仅一级分类 + 搜索、右侧卡片分组设置项与「关于」子视图）。
 //!
 //! App preferences are read and written through [`crate::state::settings`].
 //! 主题偏好仍记在 [`Workspace`]（它属于布局状态，写进 `workspace.json`）。
+
+use std::rc::Rc;
 
 use getcat_core::model::{
     EDITOR_FONT_SIZE_RANGE, HISTORY_BODY_KB_RANGE, HISTORY_ENTRIES_RANGE, LanguagePref, ProxyMode,
     ThemePref, UpdateSourcePref,
 };
+use gpui_kit::base::SelectableText;
 use gpui_kit::component::{
     ActiveTheme, Disableable, Icon, IconName, IndexPath, Sizable, WindowExt,
     button::{Button, ButtonVariants},
-    description_list::DescriptionList,
     dialog::DialogFooter,
     h_flex,
+    input::{Escape, Input, InputEvent, InputState, NumberInput},
     link::Link,
+    menu::{DropdownMenu, PopupMenuItem},
     progress::Progress,
+    scroll::Scrollbar,
     select::{SearchableVec, Select, SelectEvent, SelectItem, SelectState},
-    setting::{
-        NumberFieldOptions, SelectIndex, SettingField, SettingGroup, SettingItem, SettingPage,
-        Settings,
-    },
+    switch::Switch,
+    tag::Tag,
     text::TextView,
     v_flex,
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AnyElement, App, Entity, FontWeight, InteractiveElement, IntoElement, ParentElement,
-    SharedString, StatefulInteractiveElement as _, Styled, WeakEntity, Window, div, img, px, rems,
+    Anchor, AnyElement, App, AppContext as _, Context, Entity, FontWeight, InteractiveElement,
+    IntoElement, ParentElement, Render, Role, ScrollHandle, ScrollStrategy, SharedString,
+    StatefulInteractiveElement as _, Styled, Subscription, UniformListScrollHandle, WeakEntity,
+    Window, div, img, point, px, rems,
 };
 use gpui_updater_core::UpdateStatus;
 
@@ -38,20 +43,20 @@ use crate::state::update::{self, InstallKind};
 use crate::state::workspace::Workspace;
 use crate::theme;
 use crate::ui::client_certs_editor::ClientCertsEditor;
+use crate::ui::data_directory;
 use crate::ui::text::{language_label, theme_label, update_source_label};
+use crate::ui::third_party;
 
 // 对话框尺寸按像素定：Dialog 的 `w()` 只收 Pixels，内容高度要和它配套，
 // 这是设计指南允许的「与外部表面匹配的几何」例外。
-const DIALOG_WIDTH: f32 = 760.;
-const CONTENT_HEIGHT: f32 = 460.;
+const DIALOG_WIDTH: f32 = 800.;
+const CONTENT_HEIGHT: f32 = 540.;
+const LEFT_NAV_WIDTH: f32 = 160.;
 /// 「关于」页的 logo 边长：位图资产是 512 px 见方，这里按对话框排版取值（同上，几何例外）。
-const LOGO_SIZE: f32 = 56.;
+const LOGO_SIZE: f32 = 44.;
 
-/// 设置对话框的页。判别值必须等于它在 [`PAGE_ORDER`] 里的下标——`default_selected_index`
-/// 用 `page as usize` 索引侧栏，错位就会跳到别的页，而编译器看不出来。
-/// 目前只有「通用」（默认）与「检查更新」（状态栏更新提示）会被指定打开，其余变体留着对齐页序。
+/// 设置对话框的一级页面。判别值必须等于它在 [`PAGE_ORDER`] 里的下标。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[allow(dead_code)]
 pub enum SettingsPage {
     General = 0,
     Request = 1,
@@ -60,9 +65,39 @@ pub enum SettingsPage {
     About = 4,
 }
 
-/// 侧栏里页的排列顺序，也是 [`render_settings`] 构建页的唯一依据。
-/// 加一页 = 加一个枚举变体（判别值接在末尾）+ 在这里排好位置 + 在 `render_settings`
-/// 的 match 里给出构造函数；漏了哪一步都有编译错误或测试失败兜住。
+impl SettingsPage {
+    fn label(self) -> SharedString {
+        match self {
+            SettingsPage::General => tr!("settings.general"),
+            SettingsPage::Request => tr!("settings.request"),
+            SettingsPage::Data => tr!("settings.data"),
+            SettingsPage::Updates => tr!("settings.updates_page"),
+            SettingsPage::About => tr!("settings.about"),
+        }
+    }
+
+    fn subtitle(self) -> SharedString {
+        match self {
+            SettingsPage::General => tr!("settings.general_subtitle"),
+            SettingsPage::Request => tr!("settings.request_subtitle"),
+            SettingsPage::Data => tr!("settings.data_subtitle"),
+            SettingsPage::Updates => tr!("settings.updates_subtitle"),
+            SettingsPage::About => tr!("settings.about_subtitle"),
+        }
+    }
+
+    fn icon(self) -> IconName {
+        match self {
+            SettingsPage::General => IconName::Settings,
+            SettingsPage::Request => IconName::Globe,
+            SettingsPage::Data => IconName::HardDrive,
+            SettingsPage::Updates => IconName::ArrowDown,
+            SettingsPage::About => IconName::Info,
+        }
+    }
+}
+
+/// 侧栏一级菜单的排列顺序，也是设置页构建的唯一依据。
 const PAGE_ORDER: [SettingsPage; 5] = [
     SettingsPage::General,
     SettingsPage::Request,
@@ -70,6 +105,13 @@ const PAGE_ORDER: [SettingsPage; 5] = [
     SettingsPage::Updates,
     SettingsPage::About,
 ];
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum AboutSubview {
+    None,
+    AppLicense,
+    ThirdParty,
+}
 
 /// 打开设置对话框（⌘, / 侧栏齿轮），停在「通用」页。
 pub fn open_settings(workspace: Entity<Workspace>, window: &mut Window, cx: &mut App) {
@@ -87,18 +129,13 @@ pub fn open_settings_page(
         return;
     }
     let weak = workspace.downgrade();
+    let view = cx.new(|cx| SettingsDialogView::new(weak, page, window, cx));
     window.open_dialog(cx, move |dialog, _, _| {
-        let weak = weak.clone();
+        let view = view.clone();
         dialog
             .title(tr!("settings.title"))
             .w(px(DIALOG_WIDTH))
-            .content(move |content, _, cx| {
-                content.child(div().w_full().h(px(CONTENT_HEIGHT)).child(render_settings(
-                    weak.clone(),
-                    page,
-                    cx,
-                )))
-            })
+            .content(move |content, _, _| content.child(view.clone()))
             .footer(
                 // 不用 DialogClose 包按钮：它外面套了一层 size_full 的 div，会把按钮拉成整行
                 DialogFooter::new()
@@ -120,121 +157,751 @@ pub fn open_settings_page(
     });
 }
 
-fn render_settings(workspace: WeakEntity<Workspace>, page: SettingsPage, _cx: &App) -> Settings {
-    // id 按初始页区分：选中页记在按 id 索引的窗口状态里，同一个 id 会复用上一次的选择
-    let mut settings = Settings::new(SharedString::from(format!(
-        "app-settings-{}",
-        page as usize
-    )))
-    .default_selected_index(SelectIndex {
-        page_ix: page as usize,
-        group_ix: None,
-    })
-    .sidebar_width(px(180.));
-
-    // 按 PAGE_ORDER 迭代而不是手写一串 .page(..)：页序只有一个来源，
-    // 判别值与下标的对应由 page_discriminants_match_sidebar_order 测试保证
-    for entry in PAGE_ORDER {
-        settings = settings.page(match entry {
-            SettingsPage::General => general_page(workspace.clone()),
-            SettingsPage::Request => request_page(),
-            SettingsPage::Data => {
-                crate::ui::data_directory::page().group(history_group(workspace.clone()))
-            }
-            SettingsPage::Updates => updates_page(),
-            SettingsPage::About => about_page(),
-        });
-    }
-    settings
+/// 设置对话框内容主体：左侧一级菜单、右侧卡片分组设置项与「关于」子视图。
+pub(crate) struct SettingsDialogView {
+    workspace: WeakEntity<Workspace>,
+    active_page: SettingsPage,
+    about_subview: AboutSubview,
+    search_input: Entity<InputState>,
+    third_party_search: Entity<InputState>,
+    content_scroll: ScrollHandle,
+    license_scroll: ScrollHandle,
+    third_party_scroll: UniformListScrollHandle,
+    _subs: Vec<Subscription>,
 }
 
-fn general_page(workspace: WeakEntity<Workspace>) -> SettingPage {
-    let theme_for_read = workspace.clone();
-    let page = SettingPage::new(tr!("settings.general"))
-        .icon(IconName::Settings)
-        .group(
-            SettingGroup::new()
-                .title(tr!("settings.appearance"))
-                .item(
-                    SettingItem::new(
-                        tr!("settings.theme"),
-                        SettingField::dropdown(
-                            ThemePref::ALL
-                                .iter()
-                                .map(|p| (theme_key(*p), theme_label(*p)))
-                                .collect(),
-                            move |cx| {
-                                theme_for_read
-                                    .upgrade()
-                                    .map(|ws| theme_key(ws.read(cx).theme()))
-                                    .unwrap_or_else(|| theme_key(ThemePref::System))
-                            },
-                            move |value, cx| {
-                                if let Some(ws) = workspace.upgrade() {
-                                    let pref = ThemePref::ALL
-                                        .iter()
-                                        .copied()
-                                        .find(|p| theme_key(*p) == value)
-                                        .unwrap_or_default();
-                                    ws.update(cx, |ws, cx| ws.set_theme_global(pref, cx));
-                                }
-                            },
-                        )
-                        .default_value(theme_key(ThemePref::System)),
-                    )
-                    .description(tr!("settings.theme_desc")),
+impl SettingsDialogView {
+    pub(crate) fn new(
+        workspace: WeakEntity<Workspace>,
+        initial_page: SettingsPage,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let search_input = cx
+            .new(|cx| InputState::new(window, cx).placeholder(tr!("settings.search_placeholder")));
+        let third_party_search = cx
+            .new(|cx| InputState::new(window, cx).placeholder(tr!("settings.third_party_search")));
+        let subs = vec![
+            cx.subscribe(&search_input, |this, _, ev: &InputEvent, cx| {
+                if matches!(ev, InputEvent::Change) {
+                    this.about_subview = AboutSubview::None;
+                    this.content_scroll.set_offset(point(px(0.), px(0.)));
+                    cx.notify();
+                }
+            }),
+            cx.subscribe(&third_party_search, |this, _, ev: &InputEvent, cx| {
+                if matches!(ev, InputEvent::Change) {
+                    this.third_party_scroll
+                        .scroll_to_item(0, ScrollStrategy::Top);
+                    cx.notify();
+                }
+            }),
+        ];
+        Self {
+            workspace,
+            active_page: initial_page,
+            about_subview: AboutSubview::None,
+            search_input,
+            third_party_search,
+            content_scroll: ScrollHandle::new(),
+            license_scroll: ScrollHandle::new(),
+            third_party_scroll: UniformListScrollHandle::new(),
+            _subs: subs,
+        }
+    }
+
+    pub(crate) fn set_page(&mut self, page: SettingsPage, cx: &mut Context<Self>) {
+        self.active_page = page;
+        self.about_subview = AboutSubview::None;
+        self.content_scroll.set_offset(point(px(0.), px(0.)));
+        cx.notify();
+    }
+
+    fn open_about_subview(&mut self, subview: AboutSubview, cx: &mut Context<Self>) {
+        self.about_subview = subview;
+        match subview {
+            AboutSubview::AppLicense => self.license_scroll.set_offset(point(px(0.), px(0.))),
+            AboutSubview::ThirdParty => self
+                .third_party_scroll
+                .scroll_to_item(0, ScrollStrategy::Top),
+            AboutSubview::None => {}
+        }
+        cx.notify();
+    }
+
+    fn page_groups(&self, page: SettingsPage) -> Vec<GroupSpec> {
+        match page {
+            SettingsPage::General => general_groups(self.workspace.clone()),
+            SettingsPage::Request => request_groups(),
+            SettingsPage::Data => data_groups(self.workspace.clone()),
+            SettingsPage::Updates => updates_groups(),
+            SettingsPage::About => about_groups(),
+        }
+    }
+
+    fn visible_groups(&self, page: SettingsPage, query: &str) -> Vec<GroupSpec> {
+        let needle = query.trim().to_ascii_lowercase();
+        self.page_groups(page)
+            .into_iter()
+            .filter_map(|mut group| {
+                if needle.is_empty() {
+                    return Some(group);
+                }
+                let group_hit = group
+                    .title
+                    .as_ref()
+                    .is_some_and(|t| t.to_ascii_lowercase().contains(&needle))
+                    || group
+                        .description
+                        .as_ref()
+                        .is_some_and(|d| d.to_ascii_lowercase().contains(&needle));
+                if !group_hit {
+                    group
+                        .items
+                        .retain(|item| item.search_text.to_ascii_lowercase().contains(&needle));
+                }
+                (!group.items.is_empty()).then_some(group)
+            })
+            .collect()
+    }
+
+    fn match_count(&self, page: SettingsPage, query: &str) -> usize {
+        self.visible_groups(page, query)
+            .iter()
+            .map(|g| g.items.len())
+            .sum()
+    }
+
+    fn render_left_sidebar(&self, query: &str, cx: &mut Context<Self>) -> AnyElement {
+        let border = cx.theme().border;
+        let muted = cx.theme().muted_foreground;
+        let radius = cx.theme().radius;
+        let searching = !query.trim().is_empty();
+        let search_input = self.search_input.clone();
+
+        let nav_items = PAGE_ORDER.iter().copied().map(|page| {
+            let active = self.active_page == page;
+            let count = searching.then(|| self.match_count(page, query));
+            let dimmed = count == Some(0) && !active;
+            h_flex()
+                .id(("settings-nav", page as usize))
+                .role(Role::Tab)
+                .aria_label(page.label())
+                .w_full()
+                .px_2p5()
+                .py_1p5()
+                .gap_2()
+                .items_center()
+                .justify_between()
+                .rounded(radius)
+                .cursor_pointer()
+                .when(active, |h| {
+                    h.bg(cx.theme().accent).text_color(cx.theme().foreground)
+                })
+                .when(!active, |h| {
+                    h.text_color(muted)
+                        .hover(|s| s.bg(cx.theme().secondary).text_color(cx.theme().foreground))
+                })
+                .when(dimmed, |h| h.opacity(0.45))
+                .on_click(cx.listener(move |this, _, _, cx| this.set_page(page, cx)))
+                .child(
+                    h_flex()
+                        .min_w_0()
+                        .gap_2()
+                        .items_center()
+                        .child(Icon::new(page.icon()).size_3p5().text_color(if active {
+                            cx.theme().primary
+                        } else {
+                            muted
+                        }))
+                        .child(
+                            div()
+                                .min_w_0()
+                                .truncate()
+                                .text_xs()
+                                .when(active, |d| d.font_weight(FontWeight::SEMIBOLD))
+                                .child(page.label()),
+                        ),
                 )
-                .item(
-                    SettingItem::new(
-                        tr!("settings.language"),
-                        SettingField::dropdown(
-                            LanguagePref::ALL
-                                .iter()
-                                .map(|p| (language_key(*p), language_label(*p)))
-                                .collect(),
-                            |cx| language_key(settings::settings(cx).language),
-                            |value, cx| {
-                                let pref = LanguagePref::ALL
-                                    .iter()
-                                    .copied()
-                                    .find(|p| language_key(*p) == value)
-                                    .unwrap_or_default();
-                                settings::update(cx, |s| s.language = pref);
-                            },
-                        )
-                        .default_value(language_key(LanguagePref::System)),
+                .when_some(count.filter(|&n| n > 0), |h, n| {
+                    h.child(
+                        div()
+                            .px_1p5()
+                            .rounded(radius)
+                            .bg(cx.theme().muted)
+                            .text_xs()
+                            .text_color(muted)
+                            .child(n.to_string()),
                     )
-                    .description(tr!("settings.language_desc")),
-                )
-                .item(
-                    SettingItem::new(
-                        tr!("settings.editor_font_family"),
-                        SettingField::render(|_, window, cx| editor_font_picker(window, cx)),
-                    )
-                    .description(tr!("settings.editor_font_family_desc")),
-                )
-                .item(
-                    SettingItem::new(
-                        tr!("settings.editor_font_size"),
-                        SettingField::number_input(
-                            NumberFieldOptions {
-                                min: *EDITOR_FONT_SIZE_RANGE.start() as f64,
-                                max: *EDITOR_FONT_SIZE_RANGE.end() as f64,
-                                step: 1.0,
-                            },
-                            |cx| settings::settings(cx).editor_font_size as f64,
-                            |value, cx| {
-                                settings::update(cx, |s| s.editor_font_size = value.round() as u32)
-                            },
-                        )
-                        .default_value(13.0),
-                    )
-                    .description(tr!("settings.editor_font_size_desc")),
+                })
+        });
+
+        v_flex()
+            .id("settings-left-nav")
+            .w(px(LEFT_NAV_WIDTH))
+            .flex_none()
+            .h_full()
+            .border_r_1()
+            .border_color(border)
+            .bg(cx.theme().sidebar)
+            .p_2p5()
+            .gap_2p5()
+            .child(
+                div()
+                    .w_full()
+                    .on_action(move |_: &Escape, window, cx| {
+                        if search_input.read(cx).value().is_empty() {
+                            cx.propagate();
+                            return;
+                        }
+                        search_input.update(cx, |input, cx| input.clean(window, cx));
+                    })
+                    .child(
+                        Input::new(&self.search_input)
+                            .small()
+                            .prefix(IconName::Search)
+                            .aria_label(tr!("settings.search_placeholder")),
+                    ),
+            )
+            .child(v_flex().w_full().gap_1().children(nav_items))
+            .into_any_element()
+    }
+}
+
+impl Render for SettingsDialogView {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let border = cx.theme().border;
+        let muted = cx.theme().muted_foreground;
+        let query = self.search_input.read(cx).value();
+        let left_nav = self.render_left_sidebar(&query, cx);
+
+        let right_area = if self.active_page == SettingsPage::About
+            && self.about_subview != AboutSubview::None
+        {
+            match self.about_subview {
+                AboutSubview::AppLicense => third_party::render_app_license_view(
+                    &self.license_scroll,
+                    cx.listener(|this, _, _, cx| this.open_about_subview(AboutSubview::None, cx)),
+                    cx,
                 ),
+                AboutSubview::ThirdParty => third_party::render_third_party_view(
+                    &self.third_party_search,
+                    &self.third_party_scroll,
+                    cx.listener(|this, _, _, cx| this.open_about_subview(AboutSubview::None, cx)),
+                    cx,
+                ),
+                AboutSubview::None => unreachable!(),
+            }
+        } else {
+            let groups = self.visible_groups(self.active_page, &query);
+
+            let body = if groups.is_empty() {
+                div()
+                    .flex_1()
+                    .size_full()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .text_sm()
+                    .text_color(muted)
+                    .child(tr!("settings.no_results"))
+                    .into_any_element()
+            } else {
+                let mut group_views = Vec::with_capacity(groups.len());
+                for (ix, group) in groups.into_iter().enumerate() {
+                    group_views.push(render_group_card(ix, group, window, cx));
+                }
+                div()
+                    .relative()
+                    .flex_1()
+                    .min_w_0()
+                    .min_h_0()
+                    .child(
+                        v_flex()
+                            .id(("settings-page-scroll", self.active_page as usize))
+                            .size_full()
+                            .min_w_0()
+                            .overflow_y_scroll()
+                            .track_scroll(&self.content_scroll)
+                            .px_5()
+                            .py_4()
+                            .gap_4()
+                            .children(group_views),
+                    )
+                    .child(Scrollbar::vertical(&self.content_scroll))
+                    .into_any_element()
+            };
+
+            v_flex()
+                .size_full()
+                .min_w_0()
+                .min_h_0()
+                .child(
+                    v_flex()
+                        .flex_none()
+                        .px_5()
+                        .py_3()
+                        .gap_0p5()
+                        .border_b_1()
+                        .border_color(border)
+                        .child(
+                            div()
+                                .text_sm()
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .child(self.active_page.label()),
+                        )
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(muted)
+                                .child(self.active_page.subtitle()),
+                        ),
+                )
+                .child(body)
+                .into_any_element()
+        };
+
+        h_flex()
+            .w_full()
+            .h(px(CONTENT_HEIGHT))
+            .rounded(cx.theme().radius_lg)
+            .border_1()
+            .border_color(border)
+            .bg(cx.theme().background)
+            .overflow_hidden()
+            .child(left_nav)
+            .child(div().flex_1().min_w_0().h_full().child(right_area))
+    }
+}
+
+struct GroupSpec {
+    title: Option<SharedString>,
+    description: Option<SharedString>,
+    /// 自定义整卡渲染：比如「关于」页需要顶部品牌条与对齐 KV 行共处一张卡片。
+    custom_card: bool,
+    items: Vec<ItemSpec>,
+}
+
+impl GroupSpec {
+    fn new() -> Self {
+        Self {
+            title: None,
+            description: None,
+            custom_card: false,
+            items: Vec::new(),
+        }
+    }
+
+    fn title(mut self, title: impl Into<SharedString>) -> Self {
+        self.title = Some(title.into());
+        self
+    }
+
+    fn description(mut self, description: impl Into<SharedString>) -> Self {
+        self.description = Some(description.into());
+        self
+    }
+
+    fn custom_card(mut self) -> Self {
+        self.custom_card = true;
+        self
+    }
+
+    fn item(mut self, item: ItemSpec) -> Self {
+        self.items.push(item);
+        self
+    }
+}
+
+type RenderItemFn = Box<dyn FnOnce(&mut Window, &mut Context<SettingsDialogView>) -> AnyElement>;
+
+struct ItemSpec {
+    search_text: String,
+    render: RenderItemFn,
+}
+
+impl ItemSpec {
+    fn labeled(
+        title: impl Into<SharedString>,
+        description: Option<SharedString>,
+        control: impl FnOnce(&mut Window, &mut Context<SettingsDialogView>) -> AnyElement + 'static,
+    ) -> Self {
+        let title: SharedString = title.into();
+        let mut search_text = title.to_string();
+        if let Some(desc) = &description {
+            search_text.push(' ');
+            search_text.push_str(desc.as_ref());
+        }
+        Self {
+            search_text,
+            render: Box::new(move |window, cx| {
+                let ctrl = control(window, cx);
+                let muted = cx.theme().muted_foreground;
+                h_flex()
+                    .w_full()
+                    .px_3p5()
+                    .py_2p5()
+                    .gap_4()
+                    .items_center()
+                    .justify_between()
+                    .child(
+                        v_flex()
+                            .flex_1()
+                            .min_w_0()
+                            .gap_0p5()
+                            .child(div().text_sm().child(title))
+                            .when_some(description, |v, desc| {
+                                v.child(div().text_xs().text_color(muted).child(desc))
+                            }),
+                    )
+                    .child(div().flex_none().child(ctrl))
+                    .into_any_element()
+            }),
+        }
+    }
+
+    fn custom(
+        search_text: impl Into<String>,
+        render: impl FnOnce(&mut Window, &mut Context<SettingsDialogView>) -> AnyElement + 'static,
+    ) -> Self {
+        Self {
+            search_text: search_text.into(),
+            render: Box::new(render),
+        }
+    }
+}
+
+fn render_group_card(
+    ix: usize,
+    group: GroupSpec,
+    window: &mut Window,
+    cx: &mut Context<SettingsDialogView>,
+) -> AnyElement {
+    let border = cx.theme().border;
+    let muted = cx.theme().muted_foreground;
+    let radius = cx.theme().radius_lg;
+    let custom_card = group.custom_card;
+    let items_len = group.items.len();
+
+    let mut card = v_flex()
+        .w_full()
+        .rounded(radius)
+        .border_1()
+        .border_color(border)
+        .bg(cx.theme().group_box)
+        .overflow_hidden();
+
+    for (item_ix, item) in group.items.into_iter().enumerate() {
+        let row = (item.render)(window, cx);
+        if custom_card {
+            card = card.child(row);
+        } else {
+            let is_last = item_ix + 1 == items_len;
+            card = card.child(
+                div()
+                    .w_full()
+                    .when(!is_last, |d| {
+                        d.border_b_1().border_color(border.opacity(0.7))
+                    })
+                    .child(row),
+            );
+        }
+    }
+
+    v_flex()
+        .id(("settings-group", ix))
+        .w_full()
+        .gap_1p5()
+        .when(group.title.is_some() || group.description.is_some(), |v| {
+            v.child(
+                v_flex()
+                    .px_0p5()
+                    .gap_0p5()
+                    .when_some(group.title, |v, title| {
+                        v.child(
+                            div()
+                                .text_xs()
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(muted)
+                                .child(title),
+                        )
+                    })
+                    .when_some(group.description, |v, desc| {
+                        v.child(div().text_xs().text_color(muted).child(desc))
+                    }),
+            )
+        })
+        .child(card)
+        .into_any_element()
+}
+
+// ---------------------------------------------------------------------------
+// 通用控件构造器（与 gpui-component SettingField 等价，直接适配自建卡片行）
+// ---------------------------------------------------------------------------
+
+fn setting_switch(
+    id: &'static str,
+    title: SharedString,
+    checked: bool,
+    on_change: impl Fn(bool, &mut App) + 'static,
+) -> AnyElement {
+    Switch::new(id)
+        .small()
+        .accessibility_label(title)
+        .checked(checked)
+        .on_click(move |value: &bool, _, cx| on_change(*value, cx))
+        .into_any_element()
+}
+
+fn setting_dropdown(
+    id: &'static str,
+    title: SharedString,
+    options: Vec<(SharedString, SharedString)>,
+    current: SharedString,
+    on_change: impl Fn(SharedString, &mut App) + 'static,
+) -> AnyElement {
+    let current_label = options
+        .iter()
+        .find(|(value, _)| *value == current)
+        .map(|(_, label)| label.clone())
+        .unwrap_or_else(|| current.clone());
+    let on_change = Rc::new(on_change);
+    Button::new(id)
+        .small()
+        .outline()
+        .accessibility_label(format!("{title}: {current_label}"))
+        .label(current_label)
+        .dropdown_caret(true)
+        .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, _| {
+            let on_change = on_change.clone();
+            let current = current.clone();
+            options.iter().fold(menu, |menu, (value, label)| {
+                let checked = *value == current;
+                let value = value.clone();
+                let on_change = on_change.clone();
+                menu.item(
+                    PopupMenuItem::new(label.clone())
+                        .checked(checked)
+                        .on_click(move |_, _, cx| on_change(value.clone(), cx)),
+                )
+            })
+        })
+        .into_any_element()
+}
+
+#[derive(Clone, Copy)]
+struct NumberBounds {
+    min: f64,
+    max: f64,
+    step: f64,
+}
+
+struct NumberFieldState {
+    input: Entity<InputState>,
+    last_value: f64,
+    _sub: Subscription,
+}
+
+fn setting_number_input(
+    key: &'static str,
+    title: SharedString,
+    value: f64,
+    bounds: NumberBounds,
+    on_change: impl Fn(f64, &mut App) + 'static,
+    window: &mut Window,
+    cx: &mut App,
+) -> AnyElement {
+    let state_entity = window.use_keyed_state(SharedString::from(key), cx, |window, cx| {
+        let input = cx.new(|cx| {
+            InputState::new(window, cx)
+                .default_value(value.to_string())
+                .step(bounds.step)
+                .min(bounds.min)
+                .max(bounds.max)
+        });
+        let _sub = cx.subscribe_in(
+            &input,
+            window,
+            move |state: &mut NumberFieldState, input, event: &InputEvent, _, cx| {
+                if matches!(event, InputEvent::Change) {
+                    input.update(cx, |input, cx| {
+                        let text = input.value();
+                        if text == state.last_value.to_string() {
+                            return;
+                        }
+                        if let Ok(parsed) = text.parse::<f64>() {
+                            let clamped = parsed.clamp(bounds.min, bounds.max);
+                            on_change(clamped, cx);
+                            state.last_value = clamped;
+                        }
+                    });
+                }
+            },
         );
+        NumberFieldState {
+            input,
+            last_value: value,
+            _sub,
+        }
+    });
+
+    state_entity.update(cx, |state, cx| {
+        state.input.update(cx, |input, cx| {
+            input.set_step(Some(bounds.step.into()), window, cx);
+            input.set_min(Some(bounds.min), window, cx);
+            input.set_max(Some(bounds.max), window, cx);
+        });
+        if state.last_value != value {
+            state.last_value = value;
+            state.input.update(cx, |input, cx| {
+                input.set_value(SharedString::from(value.to_string()), window, cx);
+            });
+        }
+    });
+
+    let input = state_entity.read(cx).input.clone();
+    NumberInput::new(&input)
+        .small()
+        .w_32()
+        .accessibility_label(title)
+        .into_any_element()
+}
+
+struct TextFieldState {
+    input: Entity<InputState>,
+    _sub: Subscription,
+}
+
+fn setting_text_input(
+    key: &'static str,
+    title: SharedString,
+    value: SharedString,
+    on_change: impl Fn(SharedString, &mut App) + 'static,
+    window: &mut Window,
+    cx: &mut App,
+) -> AnyElement {
+    let initial = value.clone();
+    let state_entity = window.use_keyed_state(SharedString::from(key), cx, |window, cx| {
+        let input = cx.new(|cx| InputState::new(window, cx).default_value(initial));
+        let _sub = cx.subscribe(&input, move |_, input, event: &InputEvent, cx| {
+            if matches!(event, InputEvent::Change) {
+                let value = input.read(cx).value();
+                on_change(value, cx);
+            }
+        });
+        TextFieldState { input, _sub }
+    });
+
+    state_entity.update(cx, |state, cx| {
+        if state.input.read(cx).value() != value {
+            state.input.update(cx, |input, cx| {
+                input.set_value(value.clone(), window, cx);
+            });
+        }
+    });
+
+    let input = state_entity.read(cx).input.clone();
+    Input::new(&input)
+        .small()
+        .w_56()
+        .aria_label(title)
+        .into_any_element()
+}
+
+// ---------------------------------------------------------------------------
+// 各一级页面的分组定义
+// ---------------------------------------------------------------------------
+
+fn general_groups(workspace: WeakEntity<Workspace>) -> Vec<GroupSpec> {
+    let theme_ws_read = workspace.clone();
+    let theme_ws_write = workspace;
+    let appearance = GroupSpec::new()
+        .title(tr!("settings.appearance"))
+        .item(ItemSpec::labeled(
+            tr!("settings.theme"),
+            Some(tr!("settings.theme_desc")),
+            move |_, cx| {
+                let current = theme_ws_read
+                    .upgrade()
+                    .map(|ws| theme_key(ws.read(cx).theme()))
+                    .unwrap_or_else(|| theme_key(ThemePref::System));
+                let ws = theme_ws_write.clone();
+                setting_dropdown(
+                    "settings-theme",
+                    tr!("settings.theme"),
+                    ThemePref::ALL
+                        .iter()
+                        .map(|p| (theme_key(*p), theme_label(*p)))
+                        .collect(),
+                    current,
+                    move |value, cx| {
+                        if let Some(ws) = ws.upgrade() {
+                            let pref = ThemePref::ALL
+                                .iter()
+                                .copied()
+                                .find(|p| theme_key(*p) == value)
+                                .unwrap_or_default();
+                            ws.update(cx, |ws, cx| ws.set_theme_global(pref, cx));
+                        }
+                    },
+                )
+            },
+        ))
+        .item(ItemSpec::labeled(
+            tr!("settings.language"),
+            Some(tr!("settings.language_desc")),
+            |_, cx| {
+                let current = language_key(settings::settings(cx).language);
+                setting_dropdown(
+                    "settings-language",
+                    tr!("settings.language"),
+                    LanguagePref::ALL
+                        .iter()
+                        .map(|p| (language_key(*p), language_label(*p)))
+                        .collect(),
+                    current,
+                    |value, cx| {
+                        let pref = LanguagePref::ALL
+                            .iter()
+                            .copied()
+                            .find(|p| language_key(*p) == value)
+                            .unwrap_or_default();
+                        settings::update(cx, |s| s.language = pref);
+                    },
+                )
+            },
+        ))
+        .item(ItemSpec::labeled(
+            tr!("settings.editor_font_family"),
+            Some(tr!("settings.editor_font_family_desc")),
+            |window, cx| editor_font_picker(window, cx).into_any_element(),
+        ))
+        .item(ItemSpec::labeled(
+            tr!("settings.editor_font_size"),
+            Some(tr!("settings.editor_font_size_desc")),
+            |window, cx| {
+                let value = settings::settings(cx).editor_font_size as f64;
+                setting_number_input(
+                    "settings-editor-font-size",
+                    tr!("settings.editor_font_size"),
+                    value,
+                    NumberBounds {
+                        min: *EDITOR_FONT_SIZE_RANGE.start() as f64,
+                        max: *EDITOR_FONT_SIZE_RANGE.end() as f64,
+                        step: 1.0,
+                    },
+                    |value, cx| settings::update(cx, |s| s.editor_font_size = value.round() as u32),
+                    window,
+                    cx,
+                )
+            },
+        ));
+
+    #[cfg_attr(not(target_os = "linux"), allow(unused_mut))]
+    let mut groups = vec![appearance];
     #[cfg(target_os = "linux")]
-    let page = page.group(linux_system_group());
-    page
+    groups.push(linux_system_group());
+    groups
 }
 
 #[derive(Clone)]
@@ -300,6 +967,7 @@ fn editor_font_picker(window: &mut Window, cx: &mut App) -> impl IntoElement + u
         .child(
             Select::new(&state)
                 .id("editor-font")
+                .small()
                 .w_full()
                 .menu_width(px(240.))
                 .accessibility_label(tr!("settings.editor_font_family"))
@@ -316,208 +984,681 @@ fn editor_font_picker(window: &mut Window, cx: &mut App) -> impl IntoElement + u
         })
 }
 
-/// Linux 专属：「加入应用菜单」开关。真值是 .desktop 文件存不存在，不进 settings.json，
-/// 所以「恢复默认」不会碰它——它是对系统做的一件事，不是偏好。
+/// Linux 专属：「加入应用菜单」开关。真值是 .desktop 文件存不存在，不进 settings.json。
 #[cfg(target_os = "linux")]
-fn linux_system_group() -> SettingGroup {
+fn linux_system_group() -> GroupSpec {
     use crate::state::desktop_entry;
-    SettingGroup::new().title(tr!("settings.system")).item(
-        SettingItem::new(
+    GroupSpec::new()
+        .title(tr!("settings.system"))
+        .item(ItemSpec::labeled(
             tr!("settings.app_menu_entry"),
-            SettingField::switch(desktop_entry::installed, |value, cx| {
-                desktop_entry::set_installed(cx, value)
-            })
-            .default_value(false),
-        )
-        .description(tr!("settings.app_menu_entry_desc")),
-    )
+            Some(tr!("settings.app_menu_entry_desc")),
+            |_, cx| {
+                setting_switch(
+                    "settings-app-menu-entry",
+                    tr!("settings.app_menu_entry"),
+                    desktop_entry::installed(cx),
+                    |value, cx| desktop_entry::set_installed(cx, value),
+                )
+            },
+        ))
 }
 
-fn request_page() -> SettingPage {
-    SettingPage::new(tr!("settings.request"))
-        .icon(IconName::Globe)
-        .group(
-            SettingGroup::new().title(tr!("settings.timeout")).item(
-                SettingItem::new(
-                    tr!("settings.timeout_total"),
-                    SettingField::number_input(
-                        NumberFieldOptions {
+fn request_groups() -> Vec<GroupSpec> {
+    vec![
+        GroupSpec::new()
+            .title(tr!("settings.timeout"))
+            .item(ItemSpec::labeled(
+                tr!("settings.timeout_total"),
+                Some(tr!("settings.timeout_desc")),
+                |window, cx| {
+                    let value = settings::settings(cx).request.timeout_secs as f64;
+                    setting_number_input(
+                        "settings-timeout",
+                        tr!("settings.timeout_total"),
+                        value,
+                        NumberBounds {
                             min: 0.0,
                             max: 3600.0,
                             step: 5.0,
                         },
-                        |cx| settings::settings(cx).request.timeout_secs as f64,
                         |value, cx| {
                             settings::update(cx, |s| {
                                 s.request.timeout_secs = value.max(0.0).round() as u64
                             })
                         },
+                        window,
+                        cx,
                     )
-                    .default_value(30.0),
-                )
-                .description(tr!("settings.timeout_desc")),
-            ),
-        )
-        .group(
-            SettingGroup::new()
-                .title(tr!("settings.redirects"))
-                .item(
-                    SettingItem::new(
+                },
+            )),
+        GroupSpec::new()
+            .title(tr!("settings.redirects"))
+            .item(ItemSpec::labeled(
+                tr!("settings.follow_redirects"),
+                Some(tr!("settings.follow_redirects_desc")),
+                |_, cx| {
+                    setting_switch(
+                        "settings-follow-redirects",
                         tr!("settings.follow_redirects"),
-                        SettingField::switch(
-                            |cx| settings::settings(cx).request.follow_redirects,
-                            |value, cx| {
-                                settings::update(cx, |s| s.request.follow_redirects = value)
-                            },
-                        )
-                        .default_value(true),
+                        settings::settings(cx).request.follow_redirects,
+                        |value, cx| settings::update(cx, |s| s.request.follow_redirects = value),
                     )
-                    .description(tr!("settings.follow_redirects_desc")),
-                )
-                .item(SettingItem::new(
-                    tr!("settings.max_redirects"),
-                    SettingField::number_input(
-                        NumberFieldOptions {
+                },
+            ))
+            .item(ItemSpec::labeled(
+                tr!("settings.max_redirects"),
+                None,
+                |window, cx| {
+                    let value = settings::settings(cx).request.max_redirects as f64;
+                    setting_number_input(
+                        "settings-max-redirects",
+                        tr!("settings.max_redirects"),
+                        value,
+                        NumberBounds {
                             min: 1.0,
                             max: 50.0,
                             step: 1.0,
                         },
-                        |cx| settings::settings(cx).request.max_redirects as f64,
                         |value, cx| {
                             settings::update(cx, |s| {
                                 s.request.max_redirects = value.clamp(1.0, 50.0).round() as u32
                             })
                         },
+                        window,
+                        cx,
                     )
-                    .default_value(10.0),
-                )),
-        )
-        .group(
-            SettingGroup::new().title(tr!("settings.security")).item(
-                SettingItem::new(
-                    tr!("settings.verify_tls"),
-                    SettingField::switch(
-                        |cx| settings::settings(cx).request.verify_tls,
+                },
+            )),
+        GroupSpec::new()
+            .title(tr!("settings.security"))
+            .item(ItemSpec::labeled(
+                tr!("settings.verify_tls"),
+                Some(tr!("settings.verify_tls_desc")),
+                |_, cx| {
+                    setting_switch(
+                        "settings-verify-tls",
+                        tr!("settings.verify_tls"),
+                        settings::settings(cx).request.verify_tls,
                         |value, cx| settings::update(cx, |s| s.request.verify_tls = value),
                     )
-                    .default_value(false),
-                )
-                .description(tr!("settings.verify_tls_desc")),
-            ),
-        )
-        .group(
-            SettingGroup::new().title(tr!("settings.cookies")).item(
-                SettingItem::new(
-                    tr!("settings.cookies_enabled"),
-                    SettingField::switch(
-                        |cx| settings::settings(cx).request.cookies_enabled,
+                },
+            )),
+        GroupSpec::new()
+            .title(tr!("settings.cookies"))
+            .item(ItemSpec::labeled(
+                tr!("settings.cookies_enabled"),
+                Some(tr!("settings.cookies_enabled_desc")),
+                |_, cx| {
+                    setting_switch(
+                        "settings-cookies-enabled",
+                        tr!("settings.cookies_enabled"),
+                        settings::settings(cx).request.cookies_enabled,
                         |value, cx| settings::update(cx, |s| s.request.cookies_enabled = value),
                     )
-                    .default_value(true),
-                )
-                .description(tr!("settings.cookies_enabled_desc")),
-            ),
-        )
-        .group(proxy_group())
-        .group(
-            SettingGroup::new()
-                .title(tr!("settings.client_certs"))
-                .description(tr!("settings.client_certs_desc"))
-                .item(SettingItem::render(|_, window, cx| {
-                    window
-                        .use_keyed_state("client-certs-editor", cx, |window, cx| {
-                            ClientCertsEditor::new(window, cx)
-                        })
+                },
+            )),
+        proxy_group(),
+        GroupSpec::new()
+            .title(tr!("settings.client_certs"))
+            .description(tr!("settings.client_certs_desc"))
+            .item(ItemSpec::custom(
+                format!(
+                    "{} {}",
+                    tr!("settings.client_certs"),
+                    tr!("settings.client_certs_desc")
+                ),
+                |window, cx| {
+                    div()
+                        .w_full()
+                        .p_3p5()
+                        .child(
+                            window.use_keyed_state("client-certs-editor", cx, |window, cx| {
+                                ClientCertsEditor::new(window, cx)
+                            }),
+                        )
                         .into_any_element()
-                })),
-        )
+                },
+            )),
+    ]
 }
 
-/// 「数据」页里的历史分组：保留条数、保存响应（开关 + 正文上限）、清空历史。
-fn history_group(workspace: WeakEntity<Workspace>) -> SettingGroup {
-    SettingGroup::new()
-        .title(tr!("settings.history"))
-        .item(SettingItem::new(
-            tr!("settings.history_max_entries"),
-            SettingField::number_input(
-                NumberFieldOptions {
-                    min: *HISTORY_ENTRIES_RANGE.start() as f64,
-                    max: *HISTORY_ENTRIES_RANGE.end() as f64,
-                    step: 10.0,
-                },
-                |cx| settings::settings(cx).history.clamped().max_entries as f64,
-                |value, cx| {
-                    settings::update(cx, |s| {
-                        s.history.max_entries = value.max(0.0).round() as usize;
-                        s.history = s.history.clamped();
-                    })
-                },
-            )
-            .default_value(200.0),
+fn proxy_group() -> GroupSpec {
+    GroupSpec::new()
+        .title(tr!("settings.proxy"))
+        .item(ItemSpec::labeled(
+            tr!("settings.proxy_mode"),
+            Some(tr!("settings.proxy_mode_desc")),
+            |_, cx| {
+                let current = proxy_mode_key(settings::settings(cx).request.proxy.mode);
+                setting_dropdown(
+                    "settings-proxy-mode",
+                    tr!("settings.proxy_mode"),
+                    ProxyMode::ALL
+                        .iter()
+                        .map(|m| (proxy_mode_key(*m), proxy_mode_label(*m)))
+                        .collect(),
+                    current,
+                    |value, cx| {
+                        let mode = ProxyMode::ALL
+                            .iter()
+                            .copied()
+                            .find(|m| proxy_mode_key(*m) == value)
+                            .unwrap_or_default();
+                        settings::update(cx, |s| s.request.proxy.mode = mode);
+                    },
+                )
+            },
         ))
-        .item(
-            SettingItem::new(
-                tr!("settings.history_save_responses"),
-                SettingField::switch(
-                    |cx| settings::settings(cx).history.save_responses,
+        .item(ItemSpec::labeled(
+            tr!("settings.proxy_url"),
+            Some(tr!("settings.proxy_url_desc")),
+            |window, cx| {
+                let value: SharedString = settings::settings(cx).request.proxy.url.into();
+                setting_text_input(
+                    "settings-proxy-url",
+                    tr!("settings.proxy_url"),
+                    value,
+                    |value, cx| settings::update(cx, |s| s.request.proxy.url = value.to_string()),
+                    window,
+                    cx,
+                )
+            },
+        ))
+        .item(ItemSpec::labeled(
+            tr!("settings.proxy_no_proxy"),
+            Some(tr!("settings.proxy_no_proxy_desc")),
+            |window, cx| {
+                let value: SharedString = settings::settings(cx).request.proxy.no_proxy.into();
+                setting_text_input(
+                    "settings-proxy-no-proxy",
+                    tr!("settings.proxy_no_proxy"),
+                    value,
+                    |value, cx| {
+                        settings::update(cx, |s| s.request.proxy.no_proxy = value.to_string())
+                    },
+                    window,
+                    cx,
+                )
+            },
+        ))
+        .item(ItemSpec::custom(
+            tr!("settings.proxy_url").to_string(),
+            |_, cx| {
+                let error = settings::settings(cx).request.proxy.validate().err();
+                let Some(err) = error else {
+                    return div().id("proxy-error").into_any_element();
+                };
+                div()
+                    .id("proxy-error")
+                    .px_3p5()
+                    .py_2()
+                    .text_xs()
+                    .text_color(cx.theme().danger)
+                    .child(tr!("settings.proxy_invalid", error = err.to_string()))
+                    .into_any_element()
+            },
+        ))
+}
+
+fn data_groups(workspace: WeakEntity<Workspace>) -> Vec<GroupSpec> {
+    vec![
+        GroupSpec::new()
+            .title(tr!("settings.storage"))
+            .description(tr!("settings.storage_desc"))
+            .item(ItemSpec::custom(
+                format!(
+                    "{} {} {}",
+                    tr!("settings.storage"),
+                    tr!("settings.data_dir"),
+                    tr!("settings.migrate_data_dir")
+                ),
+                |_, cx| {
+                    div()
+                        .w_full()
+                        .p_3p5()
+                        .child(data_directory::render_storage_body(cx))
+                        .into_any_element()
+                },
+            )),
+        history_group(workspace),
+    ]
+}
+
+fn history_group(workspace: WeakEntity<Workspace>) -> GroupSpec {
+    GroupSpec::new()
+        .title(tr!("settings.history"))
+        .item(ItemSpec::labeled(
+            tr!("settings.history_max_entries"),
+            None,
+            |window, cx| {
+                let value = settings::settings(cx).history.clamped().max_entries as f64;
+                setting_number_input(
+                    "settings-history-max-entries",
+                    tr!("settings.history_max_entries"),
+                    value,
+                    NumberBounds {
+                        min: *HISTORY_ENTRIES_RANGE.start() as f64,
+                        max: *HISTORY_ENTRIES_RANGE.end() as f64,
+                        step: 10.0,
+                    },
+                    |value, cx| {
+                        settings::update(cx, |s| {
+                            s.history.max_entries = value.max(0.0).round() as usize;
+                            s.history = s.history.clamped();
+                        })
+                    },
+                    window,
+                    cx,
+                )
+            },
+        ))
+        .item(ItemSpec::labeled(
+            tr!("settings.history_save_responses"),
+            Some(tr!("settings.history_save_responses_desc")),
+            |_, cx| {
+                setting_switch(
+                    "settings-history-save-responses",
+                    tr!("settings.history_save_responses"),
+                    settings::settings(cx).history.save_responses,
                     |value, cx| settings::update(cx, |s| s.history.save_responses = value),
                 )
-                .default_value(false),
-            )
-            .description(tr!("settings.history_save_responses_desc")),
-        )
-        .item(SettingItem::new(
-            tr!("settings.history_max_body_kb"),
-            SettingField::number_input(
-                NumberFieldOptions {
-                    min: *HISTORY_BODY_KB_RANGE.start() as f64,
-                    max: *HISTORY_BODY_KB_RANGE.end() as f64,
-                    step: 256.0,
-                },
-                |cx| settings::settings(cx).history.clamped().max_body_kb as f64,
-                |value, cx| {
-                    settings::update(cx, |s| {
-                        s.history.max_body_kb = value.max(0.0).round() as u32;
-                        s.history = s.history.clamped();
-                    })
-                },
-            )
-            .default_value(1024.0),
+            },
         ))
-        .item(SettingItem::render(move |_, window, cx| {
-            // 两步确认：设置本身就是对话框，不再叠一层确认框
-            let armed = window.use_keyed_state("clear-history-armed", cx, |_, _| false);
-            let is_armed = *armed.read(cx);
-            let count = workspace
-                .upgrade()
-                .map_or(0, |ws| ws.read(cx).history().len());
-            let ws = workspace.clone();
-            let label = if is_armed {
-                tr!("settings.history_clear_confirm")
-            } else {
-                tr!("settings.history_clear", count = count)
-            };
-            h_flex().w_full().justify_end().child(
-                Button::new("settings-clear-history")
-                    .small()
-                    .when(is_armed, |b| b.danger())
-                    .when(!is_armed, |b| b.outline())
-                    .label(label.clone())
-                    .accessibility_label(label)
-                    .disabled(count == 0)
-                    .on_click(move |_, _, cx| {
-                        if *armed.read(cx) {
-                            if let Some(ws) = ws.upgrade() {
-                                ws.update(cx, |ws, cx| ws.clear_history(cx));
-                            }
-                            armed.update(cx, |a, _| *a = false);
-                        } else {
-                            armed.update(cx, |a, _| *a = true);
-                        }
-                        cx.refresh_windows();
-                    }),
-            )
-        }))
+        .item(ItemSpec::labeled(
+            tr!("settings.history_max_body_kb"),
+            None,
+            |window, cx| {
+                let value = settings::settings(cx).history.clamped().max_body_kb as f64;
+                setting_number_input(
+                    "settings-history-max-body-kb",
+                    tr!("settings.history_max_body_kb"),
+                    value,
+                    NumberBounds {
+                        min: *HISTORY_BODY_KB_RANGE.start() as f64,
+                        max: *HISTORY_BODY_KB_RANGE.end() as f64,
+                        step: 256.0,
+                    },
+                    |value, cx| {
+                        settings::update(cx, |s| {
+                            s.history.max_body_kb = value.max(0.0).round() as u32;
+                            s.history = s.history.clamped();
+                        })
+                    },
+                    window,
+                    cx,
+                )
+            },
+        ))
+        .item(ItemSpec::custom(
+            tr!("settings.history_clear", count = 0).to_string(),
+            move |window, cx| {
+                // 两步确认：设置本身就是对话框，不再叠一层确认框
+                let armed = window.use_keyed_state("clear-history-armed", cx, |_, _| false);
+                let is_armed = *armed.read(cx);
+                let count = workspace
+                    .upgrade()
+                    .map_or(0, |ws| ws.read(cx).history().len());
+                let ws = workspace.clone();
+                let label = if is_armed {
+                    tr!("settings.history_clear_confirm")
+                } else {
+                    tr!("settings.history_clear", count = count)
+                };
+                h_flex()
+                    .w_full()
+                    .px_3p5()
+                    .py_2p5()
+                    .justify_end()
+                    .child(
+                        Button::new("settings-clear-history")
+                            .small()
+                            .when(is_armed, |b| b.danger())
+                            .when(!is_armed, |b| b.outline())
+                            .label(label.clone())
+                            .accessibility_label(label)
+                            .disabled(count == 0)
+                            .on_click(move |_, _, cx| {
+                                if *armed.read(cx) {
+                                    if let Some(ws) = ws.upgrade() {
+                                        ws.update(cx, |ws, cx| ws.clear_history(cx));
+                                    }
+                                    armed.update(cx, |a, _| *a = false);
+                                } else {
+                                    armed.update(cx, |a, _| *a = true);
+                                }
+                                cx.refresh_windows();
+                            }),
+                    )
+                    .into_any_element()
+            },
+        ))
+}
+
+fn updates_groups() -> Vec<GroupSpec> {
+    vec![
+        GroupSpec::new()
+            .item(ItemSpec::labeled(
+                tr!("settings.check_on_launch"),
+                Some(tr!("settings.check_on_launch_desc")),
+                |_, cx| {
+                    setting_switch(
+                        "settings-check-on-launch",
+                        tr!("settings.check_on_launch"),
+                        settings::settings(cx).check_updates_on_launch,
+                        |value, cx| settings::update(cx, |s| s.check_updates_on_launch = value),
+                    )
+                },
+            ))
+            .item(ItemSpec::labeled(
+                tr!("settings.update_source"),
+                Some(tr!("settings.update_source_desc")),
+                |_, cx| {
+                    let current = update_source_key(settings::settings(cx).update_source);
+                    setting_dropdown(
+                        "settings-update-source",
+                        tr!("settings.update_source"),
+                        UpdateSourcePref::ALL
+                            .iter()
+                            .map(|p| (update_source_key(*p), update_source_label(*p)))
+                            .collect(),
+                        current,
+                        |value, cx| {
+                            let pref = UpdateSourcePref::ALL
+                                .iter()
+                                .copied()
+                                .find(|p| update_source_key(*p) == value)
+                                .unwrap_or_default();
+                            settings::update(cx, |s| s.update_source = pref);
+                        },
+                    )
+                },
+            ))
+            .item(ItemSpec::custom(
+                tr!("settings.check_updates").to_string(),
+                |_, cx| {
+                    div()
+                        .w_full()
+                        .px_3p5()
+                        .py_2p5()
+                        .child(render_update_row(cx))
+                        .into_any_element()
+                },
+            ))
+            .item(ItemSpec::custom(
+                format!(
+                    "{} {}",
+                    tr!("settings.update_trouble"),
+                    tr!("settings.official_download")
+                ),
+                |_, cx| {
+                    h_flex()
+                        .w_full()
+                        .px_3p5()
+                        .py_2p5()
+                        .gap_3()
+                        .items_center()
+                        .justify_between()
+                        .child(
+                            div()
+                                .min_w_0()
+                                .text_xs()
+                                .text_color(cx.theme().muted_foreground)
+                                .child(tr!("settings.update_trouble")),
+                        )
+                        .child(download_link())
+                        .into_any_element()
+                },
+            )),
+    ]
+}
+
+fn about_kv_row(
+    id: &'static str,
+    label: impl Into<SharedString>,
+    value: AnyElement,
+    trailing: Option<AnyElement>,
+    is_last: bool,
+    cx: &App,
+) -> AnyElement {
+    let border = cx.theme().border;
+    let muted = cx.theme().muted_foreground;
+    h_flex()
+        .w_full()
+        .px_3p5()
+        .py_2()
+        .gap_3()
+        .items_center()
+        .when(!is_last, |h| {
+            h.border_b_1().border_color(border.opacity(0.7))
+        })
+        .child(
+            div()
+                .w(rems(7.5))
+                .flex_none()
+                .text_xs()
+                .text_color(muted)
+                .child(SelectableText::new((id, 0usize), label)),
+        )
+        .child(div().flex_1().min_w_0().text_xs().child(value))
+        .when_some(trailing, |h, extra| h.child(div().flex_none().child(extra)))
+        .into_any_element()
+}
+
+fn about_groups() -> Vec<GroupSpec> {
+    let app_search = format!(
+        "{} {} {} {} {} {} {}",
+        brand::APP_NAME,
+        tr!("settings.version"),
+        tr!("settings.author"),
+        tr!("settings.license"),
+        tr!("settings.website"),
+        tr!("settings.repository"),
+        tr!("settings.about_support")
+    );
+    let license_search = format!(
+        "{} {} {} {} Apache-2.0",
+        tr!("settings.open_source"),
+        tr!("settings.app_license"),
+        tr!("settings.third_party_components"),
+        tr!("settings.third_party_note"),
+    );
+
+    vec![
+        GroupSpec::new()
+            .title(tr!("settings.about_app_info"))
+            .custom_card()
+            .item(ItemSpec::custom(app_search, |_, cx| {
+                let border = cx.theme().border;
+                let muted = cx.theme().muted_foreground;
+                let mono = cx.theme().mono_font_family.clone();
+                let website_label = brand::WEBSITE_URL.trim_start_matches("https://");
+                let repo_label = brand::REPO_URL.trim_start_matches("https://");
+
+                v_flex()
+                    .w_full()
+                    // 顶部品牌条：Logo + 标题 + 版本徽章 + 简介
+                    .child(
+                        h_flex()
+                            .w_full()
+                            .px_3p5()
+                            .py_3()
+                            .gap_3()
+                            .items_center()
+                            .border_b_1()
+                            .border_color(border.opacity(0.7))
+                            .child(
+                                img(logo_path(cx.theme().is_dark()))
+                                    .size(px(LOGO_SIZE))
+                                    .flex_none(),
+                            )
+                            .child(
+                                v_flex()
+                                    .min_w_0()
+                                    .gap_0p5()
+                                    .child(
+                                        h_flex()
+                                            .gap_2()
+                                            .items_center()
+                                            .child(
+                                                div()
+                                                    .text_sm()
+                                                    .font_weight(FontWeight::SEMIBOLD)
+                                                    .child(brand::APP_NAME),
+                                            )
+                                            .child(
+                                                Tag::secondary().outline().xsmall().child(format!(
+                                                    "v{}",
+                                                    env!("CARGO_PKG_VERSION")
+                                                )),
+                                            ),
+                                    )
+                                    .child(
+                                        div()
+                                            .text_xs()
+                                            .text_color(muted)
+                                            .child(tr!("settings.about_blurb")),
+                                    ),
+                            ),
+                    )
+                    // 统一单列 Key-Value 行：版本、作者、许可证、官网、仓库、支持
+                    .child(about_kv_row(
+                        "about-version",
+                        tr!("settings.version"),
+                        div()
+                            .font_family(mono.clone())
+                            .child(SelectableText::new(
+                                ("about-version", 1usize),
+                                env!("CARGO_PKG_VERSION"),
+                            ))
+                            .into_any_element(),
+                        None,
+                        false,
+                        cx,
+                    ))
+                    .child(about_kv_row(
+                        "about-author",
+                        tr!("settings.author"),
+                        SelectableText::new(("about-author", 1usize), brand::AUTHOR)
+                            .into_any_element(),
+                        None,
+                        false,
+                        cx,
+                    ))
+                    .child(about_kv_row(
+                        "about-license",
+                        tr!("settings.license"),
+                        div()
+                            .font_family(mono)
+                            .child(SelectableText::new(
+                                ("about-license", 1usize),
+                                brand::LICENSE,
+                            ))
+                            .into_any_element(),
+                        None,
+                        false,
+                        cx,
+                    ))
+                    .child(about_kv_row(
+                        "about-website",
+                        tr!("settings.website"),
+                        Link::new("website-link")
+                            .href(brand::WEBSITE_URL)
+                            .text_xs()
+                            .child(
+                                h_flex()
+                                    .gap_1()
+                                    .items_center()
+                                    .child(website_label)
+                                    .child(Icon::new(IconName::ExternalLink).size_3()),
+                            )
+                            .into_any_element(),
+                        None,
+                        false,
+                        cx,
+                    ))
+                    .child(about_kv_row(
+                        "about-repo",
+                        tr!("settings.repository"),
+                        Link::new("repo-link")
+                            .href(brand::REPO_URL)
+                            .text_xs()
+                            .child(
+                                h_flex()
+                                    .gap_1()
+                                    .items_center()
+                                    .child(repo_label)
+                                    .child(Icon::new(IconName::ExternalLink).size_3()),
+                            )
+                            .into_any_element(),
+                        None,
+                        false,
+                        cx,
+                    ))
+                    .child(about_kv_row(
+                        "about-support",
+                        tr!("settings.about_support"),
+                        div()
+                            .text_color(muted)
+                            .child(tr!("settings.star_prompt"))
+                            .into_any_element(),
+                        Some(star_button().into_any_element()),
+                        true,
+                        cx,
+                    ))
+                    .into_any_element()
+            })),
+        GroupSpec::new()
+            .title(tr!("settings.open_source"))
+            .description(tr!("settings.third_party_note"))
+            .custom_card()
+            .item(ItemSpec::custom(license_search, move |_, cx| {
+                v_flex()
+                    .w_full()
+                    .child(about_kv_row(
+                        "about-app-license",
+                        tr!("settings.app_license"),
+                        SelectableText::new(("about-app-license", 1usize), "Apache License 2.0")
+                            .into_any_element(),
+                        Some(
+                            Button::new("open-app-license")
+                                .outline()
+                                .xsmall()
+                                .label(tr!("settings.view_license"))
+                                .accessibility_label(tr!("settings.view_license"))
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.open_about_subview(AboutSubview::AppLicense, cx);
+                                }))
+                                .into_any_element(),
+                        ),
+                        false,
+                        cx,
+                    ))
+                    .child(about_kv_row(
+                        "about-third-party",
+                        tr!("settings.third_party_components"),
+                        SelectableText::new(
+                            ("about-third-party", 1usize),
+                            tr!("settings.third_party_desc"),
+                        )
+                        .into_any_element(),
+                        Some(
+                            Button::new("open-third-party")
+                                .outline()
+                                .xsmall()
+                                .label(tr!("settings.view_third_party"))
+                                .accessibility_label(tr!("settings.view_third_party"))
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.open_about_subview(AboutSubview::ThirdParty, cx);
+                                }))
+                                .into_any_element(),
+                        ),
+                        true,
+                        cx,
+                    ))
+                    .into_any_element()
+            })),
+    ]
 }
 
 fn proxy_mode_key(mode: ProxyMode) -> SharedString {
@@ -536,236 +1677,15 @@ fn proxy_mode_label(mode: ProxyMode) -> SharedString {
     }
 }
 
-/// 代理：模式 + 手动模式下的地址与直连例外。地址不合法时在下方给出错误（请求会失败而不是悄悄直连）。
-fn proxy_group() -> SettingGroup {
-    SettingGroup::new()
-        .title(tr!("settings.proxy"))
-        .item(
-            SettingItem::new(
-                tr!("settings.proxy_mode"),
-                SettingField::dropdown(
-                    ProxyMode::ALL
-                        .iter()
-                        .map(|m| (proxy_mode_key(*m), proxy_mode_label(*m)))
-                        .collect(),
-                    |cx| proxy_mode_key(settings::settings(cx).request.proxy.mode),
-                    |value, cx| {
-                        let mode = ProxyMode::ALL
-                            .iter()
-                            .copied()
-                            .find(|m| proxy_mode_key(*m) == value)
-                            .unwrap_or_default();
-                        settings::update(cx, |s| s.request.proxy.mode = mode);
-                    },
-                )
-                .default_value(proxy_mode_key(ProxyMode::System)),
-            )
-            .description(tr!("settings.proxy_mode_desc")),
-        )
-        .item(
-            SettingItem::new(
-                tr!("settings.proxy_url"),
-                SettingField::input(
-                    |cx| settings::settings(cx).request.proxy.url.into(),
-                    |value, cx| settings::update(cx, |s| s.request.proxy.url = value.to_string()),
-                ),
-            )
-            .description(tr!("settings.proxy_url_desc")),
-        )
-        .item(
-            SettingItem::new(
-                tr!("settings.proxy_no_proxy"),
-                SettingField::input(
-                    |cx| settings::settings(cx).request.proxy.no_proxy.into(),
-                    |value, cx| {
-                        settings::update(cx, |s| s.request.proxy.no_proxy = value.to_string())
-                    },
-                ),
-            )
-            .description(tr!("settings.proxy_no_proxy_desc")),
-        )
-        .item(SettingItem::render(|_, _, cx| {
-            let error = settings::settings(cx).request.proxy.validate().err();
-            div()
-                .id("proxy-error")
-                .text_xs()
-                .text_color(cx.theme().danger)
-                .when_some(error, |d, e| {
-                    d.child(tr!("settings.proxy_invalid", error = e.to_string()))
-                })
-        }))
-}
-
-/// 「检查更新」页：启动时自动检查的开关 + 当前状态与动作。
-///
-/// group 不给标题：页名已经是「检查更新」，再套一层「更新」只是重复。
-fn updates_page() -> SettingPage {
-    SettingPage::new(tr!("settings.updates_page"))
-        .icon(IconName::ArrowDown)
-        .group(
-            SettingGroup::new()
-                .item(
-                    SettingItem::new(
-                        tr!("settings.check_on_launch"),
-                        SettingField::switch(
-                            |cx| settings::settings(cx).check_updates_on_launch,
-                            |value, cx| settings::update(cx, |s| s.check_updates_on_launch = value),
-                        )
-                        .default_value(true),
-                    )
-                    .description(tr!("settings.check_on_launch_desc")),
-                )
-                .item(
-                    SettingItem::new(
-                        tr!("settings.update_source"),
-                        SettingField::dropdown(
-                            UpdateSourcePref::ALL
-                                .iter()
-                                .map(|p| (update_source_key(*p), update_source_label(*p)))
-                                .collect(),
-                            |cx| update_source_key(settings::settings(cx).update_source),
-                            |value, cx| {
-                                let pref = UpdateSourcePref::ALL
-                                    .iter()
-                                    .copied()
-                                    .find(|p| update_source_key(*p) == value)
-                                    .unwrap_or_default();
-                                settings::update(cx, |s| s.update_source = pref);
-                            },
-                        )
-                        .default_value(update_source_key(UpdateSourcePref::Auto)),
-                    )
-                    .description(tr!("settings.update_source_desc")),
-                )
-                .item(SettingItem::render(|_, _, cx| render_update_row(cx)))
-                // 应用内更新失败（网络、权限、签名校验…）时的退路：官网下载页始终可达，
-                // 不依赖 GitHub，常驻显示而不是只在出错时出现
-                .item(SettingItem::render(|_, _, cx| {
-                    h_flex()
-                        .w_full()
-                        .gap_3()
-                        .items_center()
-                        .justify_between()
-                        .child(
-                            div()
-                                .min_w_0()
-                                .text_xs()
-                                .text_color(cx.theme().muted_foreground)
-                                .child(tr!("settings.update_trouble")),
-                        )
-                        .child(download_link())
-                })),
-        )
-}
-
-fn about_page() -> SettingPage {
-    SettingPage::new(tr!("settings.about"))
-        .icon(IconName::Info)
-        .group(
-            SettingGroup::new()
-                .title(brand::APP_NAME)
-                .item(SettingItem::render(|_, _, cx| {
-                    let muted = cx.theme().muted_foreground;
-                    v_flex()
-                        .gap_4()
-                        .text_sm()
-                        .child(
-                            h_flex()
-                                .gap_3()
-                                .items_center()
-                                // 位图 logo 走 img()：svg() 是单色蒙版，多色 logo 用不了
-                                .child(
-                                    img(logo_path(cx.theme().is_dark()))
-                                        .size(px(LOGO_SIZE))
-                                        .flex_none(),
-                                )
-                                .child(
-                                    v_flex()
-                                        .min_w_0()
-                                        .gap_0p5()
-                                        .child(
-                                            div()
-                                                .text_base()
-                                                .font_weight(FontWeight::SEMIBOLD)
-                                                .child(brand::APP_NAME),
-                                        )
-                                        .child(
-                                            div()
-                                                .text_xs()
-                                                .text_color(muted)
-                                                .child(tr!("settings.about_blurb")),
-                                        ),
-                                ),
-                        )
-                        .child(
-                            DescriptionList::new()
-                                .columns(1)
-                                .bordered(false)
-                                .small()
-                                .label_width(rems(4.))
-                                .item(tr!("settings.version"), env!("CARGO_PKG_VERSION"), 1)
-                                .item(tr!("settings.author"), brand::AUTHOR, 1)
-                                .item(tr!("settings.license"), brand::LICENSE, 1),
-                        )
-                        // 加星邀请：一句话 + 加星按钮，项目主页链接并排放在按钮右侧
-                        .child(
-                            v_flex()
-                                .gap_2()
-                                .child(
-                                    div()
-                                        .text_xs()
-                                        .text_color(muted)
-                                        .child(tr!("settings.star_prompt")),
-                                )
-                                .child(
-                                    h_flex()
-                                        .gap_3()
-                                        .items_center()
-                                        .child(star_button())
-                                        .child(website_link())
-                                        .child(repo_link()),
-                                ),
-                        )
-                })),
-        )
-}
-
 /// 「在 GitHub 上加星」按钮：GitHub 的加星入口就在仓库首页，所以直接打开 [`brand::REPO_URL`]。
 fn star_button() -> Button {
     Button::new("star-repo")
         .outline()
-        .small()
+        .xsmall()
         .icon(IconName::Star)
         .label(tr!("settings.star_button"))
+        .accessibility_label(tr!("settings.star_button"))
         .on_click(|_, _, cx| cx.open_url(brand::REPO_URL))
-}
-
-/// 项目主页链接：和发布页链接同一个形状（`Link` + 外链图标），只是换了图标与地址。
-fn repo_link() -> Link {
-    Link::new("repo-link")
-        .href(brand::REPO_URL)
-        .text_sm()
-        .child(
-            h_flex()
-                .gap_1()
-                .items_center()
-                .child(Icon::new(IconName::Github).size_3p5())
-                .child(tr!("settings.repository")),
-        )
-}
-
-/// 官网链接：与项目主页链接同形（前置图标），放在它前面。
-fn website_link() -> Link {
-    Link::new("website-link")
-        .href(brand::WEBSITE_URL)
-        .text_sm()
-        .child(
-            h_flex()
-                .gap_1()
-                .items_center()
-                .child(Icon::new(IconName::Globe).size_3p5())
-                .child(tr!("settings.website")),
-        )
 }
 
 /// 官网下载页链接：与发布页链接同形（后置外链图标）。
@@ -1005,9 +1925,9 @@ fn theme_key(pref: ThemePref) -> SharedString {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use gpui_kit::component::{Root, Theme, ThemeMode};
+    use gpui_kit::{TestAppContext, size};
 
-    /// `default_selected_index` 拿 `page as usize` 当侧栏下标，而侧栏顺序来自 `PAGE_ORDER`。
-    /// 两者一旦错位，「跳到检查更新」会打开别的页，且没有任何编译期提示——所以在这里钉住。
     #[test]
     fn page_discriminants_match_sidebar_order() {
         for (ix, page) in PAGE_ORDER.iter().enumerate() {
@@ -1018,15 +1938,12 @@ mod tests {
         }
     }
 
-    /// 右侧图标栏的更新按钮跳的是「检查更新」页；这一条同时确认该页确实还在 PAGE_ORDER 里。
     #[test]
     fn updates_page_is_reachable_from_the_update_button() {
         assert!(PAGE_ORDER.contains(&SettingsPage::Updates));
         assert!(PAGE_ORDER.contains(&SettingsPage::About));
     }
 
-    /// 更新源下拉的 key 一一对应且能回读；label 两种语言都有文案（缺 key 时 rust-i18n
-    /// 会原样返回 key，据此兜住漏配翻译）。
     #[test]
     fn update_source_keys_round_trip_and_labels_are_translated() {
         let _locale = crate::i18n::locale_test_lock();
@@ -1043,5 +1960,102 @@ mod tests {
                 "{pref:?} 的 label 疑似缺翻译：{label}"
             );
         }
+    }
+
+    #[test]
+    fn new_settings_locale_keys_exist_in_all_five_locales() {
+        let _locale = crate::i18n::locale_test_lock();
+        let previous = rust_i18n::locale().to_string();
+        let keys = [
+            "settings.search_placeholder",
+            "settings.no_results",
+            "settings.general_subtitle",
+            "settings.request_subtitle",
+            "settings.data_subtitle",
+            "settings.updates_subtitle",
+            "settings.about_subtitle",
+            "settings.about_app_info",
+            "settings.about_support",
+            "settings.open_source",
+            "settings.app_license",
+            "settings.third_party_components",
+            "settings.third_party_desc",
+            "settings.third_party_note",
+            "settings.view_license",
+            "settings.view_third_party",
+            "settings.back_to_about",
+            "settings.third_party_search",
+            "settings.third_party_empty",
+            "settings.copy_license",
+            "settings.open_repository",
+        ];
+        for locale in ["en", "zh-CN", "zh-TW", "ja", "fr"] {
+            rust_i18n::set_locale(locale);
+            for key in keys {
+                let text = rust_i18n::t!(key);
+                assert!(
+                    text.as_ref() != key,
+                    "missing translation for `{key}` in locale `{locale}`"
+                );
+            }
+        }
+        rust_i18n::set_locale(&previous);
+    }
+
+    #[gpui_kit::test]
+    fn settings_dialog_renders_two_column_layout_and_about_subviews(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            crate::theme::install(cx);
+            crate::bridge::init(cx);
+        });
+        let view_slot: std::rc::Rc<std::cell::RefCell<Option<Entity<SettingsDialogView>>>> =
+            std::rc::Rc::new(std::cell::RefCell::new(None));
+        let slot_clone = view_slot.clone();
+        let (_, cx) = cx.add_window_view(|window, cx| {
+            let view = cx.new(|cx| {
+                SettingsDialogView::new(
+                    WeakEntity::new_invalid(),
+                    SettingsPage::General,
+                    window,
+                    cx,
+                )
+            });
+            *slot_clone.borrow_mut() = Some(view.clone());
+            Root::new(view, window, cx)
+        });
+        let view = view_slot.borrow_mut().take().unwrap();
+
+        for mode in [ThemeMode::Light, ThemeMode::Dark] {
+            cx.update(|_, cx| Theme::change(mode, None, cx));
+            for page in PAGE_ORDER {
+                cx.update(|_, cx| view.update(cx, |v, cx| v.set_page(page, cx)));
+                cx.update(|window, cx| {
+                    let _ = window.draw(cx);
+                });
+            }
+        }
+
+        // 「关于」页子视图：Apache-2.0 原文 & 第三方组件列表搜索过滤
+        cx.update(|_, cx| {
+            view.update(cx, |v, cx| {
+                v.set_page(SettingsPage::About, cx);
+                v.open_about_subview(AboutSubview::AppLicense, cx);
+            });
+        });
+        cx.draw(point(px(0.), px(0.)), size(px(840.), px(600.)), |_, _| {
+            view.clone().into_any_element()
+        });
+
+        cx.update(|window, cx| {
+            view.update(cx, |v, cx| {
+                v.open_about_subview(AboutSubview::ThirdParty, cx);
+                v.third_party_search
+                    .update(cx, |input, cx| input.set_value("gpui-kit", window, cx));
+            });
+        });
+        cx.draw(point(px(0.), px(0.)), size(px(840.), px(600.)), |_, _| {
+            view.clone().into_any_element()
+        });
     }
 }

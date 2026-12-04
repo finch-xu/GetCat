@@ -5,26 +5,13 @@ use crate::{
     state::data_directory::{self, Notice},
 };
 use gpui_kit::component::{
-    ActiveTheme, Disableable, IconName, Sizable,
+    ActiveTheme, Disableable, Sizable,
     button::{Button, ButtonVariants},
-    h_flex,
-    setting::{SettingGroup, SettingItem, SettingPage},
-    v_flex,
+    h_flex, v_flex,
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{AnyElement, App, IntoElement, ParentElement, SharedString, Styled, div};
 use std::path::Path;
-
-pub fn page() -> SettingPage {
-    SettingPage::new(tr!("settings.data"))
-        .icon(IconName::HardDrive)
-        .group(
-            SettingGroup::new()
-                .title(tr!("settings.storage"))
-                .description(tr!("settings.storage_desc"))
-                .item(SettingItem::render(|_, _, cx| render(cx))),
-        )
-}
 
 fn path_row(label: SharedString, path: Option<&Path>, cx: &App) -> AnyElement {
     let id = SharedString::from(format!("reveal-{label}"));
@@ -72,7 +59,7 @@ fn path_row(label: SharedString, path: Option<&Path>, cx: &App) -> AnyElement {
         .into_any_element()
 }
 
-fn render(cx: &App) -> AnyElement {
+pub(crate) fn render_storage_body(cx: &App) -> AnyElement {
     let Some(state) = data_directory::state(cx) else {
         return div()
             .text_sm()
@@ -183,13 +170,13 @@ mod tests {
     use super::*;
     use crate::state::data_directory::DirectoryState;
     use getcat_core::store::location::DataLocation;
-    use gpui_kit::component::{Root, setting::Settings};
+    use gpui_kit::component::Root;
     use gpui_kit::{AppContext, Context, Render, TestAppContext, Window};
 
     struct Panel;
     impl Render for Panel {
-        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-            Settings::new("data-directory-test").page(page())
+        fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            render_storage_body(cx)
         }
     }
 
