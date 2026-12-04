@@ -231,3 +231,31 @@ async fn cli_does_not_modify_data_dir() {
     assert!(stderr(&out).contains("broken.json"), "{}", stderr(&out));
     assert_eq!(snapshot(f.root()), before);
 }
+
+#[tokio::test]
+async fn cli_skips_websocket_requests_with_a_notice() {
+    let server = server(200).await;
+    let f = Fixture::new(&server.uri());
+    let layout = Layout::new(f.root().to_path_buf());
+    let collections: Collections =
+        getcat_core::store::codec::decode(&std::fs::read(layout.collections_path()).unwrap())
+            .unwrap();
+    let folder = collections
+        .folders
+        .iter()
+        .find(|x| x.name == "API")
+        .unwrap()
+        .id;
+    let mut ws = SavedRequest::new(
+        "feed",
+        RequestDraft {
+            url: "wss://example.invalid/feed".into(),
+            ..Default::default()
+        },
+    );
+    ws.folder = Some(folder);
+    write_atomic(&layout.request_path(ws.id), &encode(&ws).unwrap()).unwrap();
+    let out = f.run(&["API", "--env", "Staging"]);
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    assert!(stderr(&out).contains("Skipped 1"), "{}", stderr(&out));
+}

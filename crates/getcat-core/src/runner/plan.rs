@@ -15,7 +15,23 @@ pub struct RunItem {
     pub folder: Option<Ulid>,
 }
 
+/// The HTTP requests to run, in sidebar order. WebSocket and MCP requests are interactive
+/// sessions the runner cannot execute, so they are left out (see [`skipped_non_http`]).
 pub fn plan_folder(c: &Collections, requests: &[SavedRequest], root: Ulid) -> Vec<RunItem> {
+    let mut items = plan_all(c, requests, root);
+    items.retain(|i| i.draft.resolved_kind().is_http());
+    items
+}
+
+/// How many requests under `root` [`plan_folder`] leaves out because they are not HTTP.
+pub fn skipped_non_http(c: &Collections, requests: &[SavedRequest], root: Ulid) -> usize {
+    plan_all(c, requests, root)
+        .iter()
+        .filter(|i| !i.draft.resolved_kind().is_http())
+        .count()
+}
+
+fn plan_all(c: &Collections, requests: &[SavedRequest], root: Ulid) -> Vec<RunItem> {
     let mut by_folder: HashMap<Ulid, Vec<&SavedRequest>> = HashMap::new();
     for r in requests {
         if let Some(f) = r.folder.filter(|f| c.get(*f).is_some()) {
@@ -131,5 +147,23 @@ mod tests {
         assert_eq!(find_folder_by_path(&c, "/Orders API/refunds/"), Some(child));
         assert_eq!(find_folder_by_path(&c, "Orders API/missing"), None);
         assert_eq!(find_folder_by_path(&c, ""), None);
+    }
+
+    #[test]
+    fn plan_folder_skips_websocket_and_mcp_requests() {
+        use crate::model::RequestKind;
+        let mut c = Collections::default();
+        let root = folder(&mut c, "API", None, 0);
+        let mut legacy_ws = req("b-ws", Some(root));
+        legacy_ws.draft.url = "wss://h/feed".into();
+        let mut mcp = req("c-mcp", Some(root));
+        mcp.draft.kind = RequestKind::Mcp;
+        let reqs = vec![req("a-get", Some(root)), legacy_ws, mcp];
+        let names: Vec<_> = plan_folder(&c, &reqs, root)
+            .into_iter()
+            .map(|i| i.name)
+            .collect();
+        assert_eq!(names, ["a-get"]);
+        assert_eq!(skipped_non_http(&c, &reqs, root), 2);
     }
 }

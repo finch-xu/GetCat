@@ -151,6 +151,10 @@ fn run(args: RunArgs) -> Result<ExitCode, UsageError> {
         None => Vec::new(),
     };
     let items = runner::plan_folder(&collections, &loaded.requests, folder);
+    let skipped = runner::skipped_non_http(&collections, &loaded.requests, folder);
+    if skipped > 0 {
+        eprintln!("Skipped {skipped} WebSocket/MCP request(s) (not supported by the runner)");
+    }
 
     let mut settings = loaded.settings.take().unwrap_or_default().request;
     if args.insecure {
