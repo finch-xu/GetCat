@@ -14,8 +14,8 @@ use getcat_core::folders::effective::EffectiveSources;
 use getcat_core::graphql;
 use getcat_core::http::{self, BodyStore, HttpResponse, RequestError, guess_content_type};
 use getcat_core::model::{
-    BodyKind, HistoryEntry, HistoryResponse, Method, PostOp, PreOp, RawFormat, RequestDraft,
-    RequestOptions, SplitDirection, TabDraft, TabId, Ulid, WsTemplate, now_ms,
+    BodyKind, HistoryEntry, HistoryResponse, Method, PostOp, PreOp, RawFormat, RequestBadge,
+    RequestDraft, RequestOptions, SplitDirection, TabDraft, TabId, Ulid, WsTemplate, now_ms,
 };
 use getcat_core::ops::{self, OpOutcome};
 use getcat_core::url::extract_path_params;
@@ -826,6 +826,11 @@ impl RequestTab {
 
     pub fn focus_url(&self, window: &mut Window, cx: &mut Context<Self>) {
         self.url.update(cx, |s, cx| s.focus(window, cx));
+    }
+
+    /// The badge shown for this tab in the tab strip.
+    pub fn badge(&self, cx: &App) -> RequestBadge {
+        self.draft(cx).badge()
     }
 
     pub fn current_method(&self, cx: &App) -> Method {

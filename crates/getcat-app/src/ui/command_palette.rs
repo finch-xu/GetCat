@@ -13,7 +13,7 @@ use gpui_kit::*;
 
 use crate::i18n::tr;
 use crate::state::palette::{self, Candidate, PaletteEntry, PaletteItem};
-use crate::ui::method_color;
+use crate::ui::badge_color;
 
 pub const PALETTE_WIDTH: f32 = 560.;
 const ROW_HEIGHT: f32 = 34.;
@@ -188,15 +188,15 @@ impl Render for CommandPalette {
                                 p.update(cx, |_, cx| cx.emit(PaletteEvent::Run(item)));
                             }
                         })
-                        .when_some(c.method, |h, m| {
+                        .when_some(c.badge, |h, m| {
                             h.child(
                                 div()
                                     .w_12()
                                     .flex_none()
                                     .text_xs()
                                     .font_weight(FontWeight::SEMIBOLD)
-                                    .text_color(method_color(m, cx))
-                                    .child(m.as_str()),
+                                    .text_color(badge_color(m, cx))
+                                    .child(m.label()),
                             )
                         })
                         .child(

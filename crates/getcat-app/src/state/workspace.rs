@@ -13,8 +13,8 @@ use getcat_core::history::HistoryQuery;
 use getcat_core::import::bundle::{ImportBundle, ImportFormat};
 use getcat_core::import::openapi::sync::{self as spec_sync, DiffLine, ParamPlace, SyncPlan};
 use getcat_core::model::{
-    HistoryEntry, MAX_TAB_ROWS, Method, SavedRequest, SplitDirection, TabDraft, TabId, ThemePref,
-    Ulid, WorkspaceState, now_ms,
+    HistoryEntry, MAX_TAB_ROWS, RequestBadge, SavedRequest, SplitDirection, TabDraft, TabId,
+    ThemePref, Ulid, WorkspaceState, now_ms,
 };
 use getcat_core::store::Loaded;
 use gpui_kit::component::{
@@ -819,12 +819,12 @@ impl Workspace {
     }
 
     /// 渲染标签栏需要的每个 Tab 的信息。
-    pub(crate) fn tabs_meta(&self, cx: &App) -> Vec<(TabId, Method, SharedString, bool)> {
+    pub(crate) fn tabs_meta(&self, cx: &App) -> Vec<(TabId, RequestBadge, SharedString, bool)> {
         self.tabs
             .iter()
             .map(|t| {
                 let t = t.read(cx);
-                (t.id, t.current_method(cx), t.title(cx), t.dirty)
+                (t.id, t.badge(cx), t.title(cx), t.dirty)
             })
             .collect()
     }
@@ -1227,7 +1227,7 @@ impl Workspace {
                 group: PaletteGroup::Commands,
                 title: c.title(),
                 subtitle: None,
-                method: None,
+                badge: None,
             })
             .collect();
         let folder_paths: std::collections::HashMap<Ulid, String> =
@@ -1243,7 +1243,7 @@ impl Workspace {
                     .folder
                     .and_then(|f| folder_paths.get(&f).cloned())
                     .map(Into::into),
-                method: Some(r.draft.method),
+                badge: Some(r.draft.badge()),
             }
         }));
         out.extend(folder_paths.iter().map(|(id, path)| Candidate {
@@ -1251,7 +1251,7 @@ impl Workspace {
             group: PaletteGroup::Folders,
             title: path.clone().into(),
             subtitle: None,
-            method: None,
+            badge: None,
         }));
         let sets = variables::variables(cx);
         out.push(Candidate {
@@ -1259,14 +1259,14 @@ impl Workspace {
             group: PaletteGroup::Environments,
             title: tr!("palette.no_environment"),
             subtitle: None,
-            method: None,
+            badge: None,
         });
         out.extend(sets.environments.iter().map(|e| Candidate {
             item: PaletteItem::Environment(Some(e.id)),
             group: PaletteGroup::Environments,
             title: tr!("palette.environment", name = e.name.clone()),
             subtitle: (sets.active_environment == Some(e.id)).then(|| tr!("palette.active")),
-            method: None,
+            badge: None,
         }));
         out.extend(self.history.iter().map(|h| {
             Candidate {
@@ -1282,7 +1282,7 @@ impl Workspace {
                         .map(|s| s.to_string().into())
                         .unwrap_or_else(|| tr!("sidebar.history.failed")),
                 ),
-                method: Some(h.draft.method),
+                badge: Some(h.draft.badge()),
             }
         }));
         out

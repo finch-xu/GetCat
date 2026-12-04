@@ -3,7 +3,7 @@
 //! 打分用 `getcat_core::fuzzy`；排序只在这里，渲染与键盘在 `ui::command_palette`。
 
 use getcat_core::fuzzy;
-use getcat_core::model::{Method, Ulid};
+use getcat_core::model::{RequestBadge, Ulid};
 use gpui_kit::SharedString;
 
 use crate::i18n::tr;
@@ -99,8 +99,8 @@ pub struct Candidate {
     pub title: SharedString,
     /// 副标题（已保存请求的文件夹路径、历史的状态码等）；也参与匹配，但分数打折。
     pub subtitle: Option<SharedString>,
-    /// 方法标签（请求 / 历史行）。
-    pub method: Option<Method>,
+    /// Request badge (saved request and history rows).
+    pub badge: Option<RequestBadge>,
 }
 
 #[derive(Debug, Clone)]
@@ -184,7 +184,7 @@ mod tests {
             group,
             title: title.to_string().into(),
             subtitle: sub.map(|s| s.to_string().into()),
-            method: None,
+            badge: None,
         }
     }
 

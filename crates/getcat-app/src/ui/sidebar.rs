@@ -38,7 +38,8 @@ use crate::templates::{self, TemplateGroup};
 use crate::ui::text::theme_label;
 use crate::ui::variables_sheet::SheetScope;
 use crate::ui::{
-    LOGO_WIGGLE_DURATION, card, format_duration, logo_wiggle_offset, method_color, status_color,
+    LOGO_WIGGLE_DURATION, badge_color, card, format_duration, logo_wiggle_offset, method_color,
+    status_color,
 };
 use crate::{OpenSettings, SaveRequest, ToggleSidebar};
 
@@ -321,7 +322,7 @@ impl Workspace {
                 .map(|ix| {
                     let entry = &history[ix];
                     let id = entry.id;
-                    let method = entry.draft.method;
+                    let badge = entry.draft.badge();
                     let url = entry.draft.url.clone();
                     let display_url = if url.is_empty() {
                         tab_title(&url)
@@ -347,7 +348,7 @@ impl Workspace {
                             .hover(|style| style.bg(hover_bg))
                             .aria_label(tr!(
                                 "sidebar.history.row_aria",
-                                method = method.as_str(),
+                                method = badge.label(),
                                 url = display_url.clone()
                             ))
                             .on_click(move |_, window, cx| {
@@ -361,8 +362,8 @@ impl Workspace {
                                     .flex_none()
                                     .text_xs()
                                     .font_weight(FontWeight::SEMIBOLD)
-                                    .text_color(method_color(method, cx))
-                                    .child(method.as_str()),
+                                    .text_color(badge_color(badge, cx))
+                                    .child(badge.label()),
                             )
                             .child(
                                 v_flex()
@@ -987,7 +988,7 @@ fn render_request_row(
     let muted = cx.theme().muted_foreground;
     let radius = cx.theme().radius;
     let id = request.id;
-    let method = request.draft.method;
+    let badge = request.draft.badge();
     let name: SharedString = request.name.clone().into();
     let tail = tab_title(&request.draft.url);
     let open = weak.clone();
@@ -1042,8 +1043,8 @@ fn render_request_row(
                         .flex_none()
                         .text_xs()
                         .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(method_color(method, cx))
-                        .child(method.as_str()),
+                        .text_color(badge_color(badge, cx))
+                        .child(badge.label()),
                 )
                 .child(
                     v_flex()
