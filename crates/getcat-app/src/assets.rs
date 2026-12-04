@@ -6,7 +6,7 @@
 
 use std::borrow::Cow;
 
-use gpui_kit::assets::Assets;
+use gpui_kit::assets::{Assets, icon_assets};
 use gpui_kit::{AssetSource, Result, SharedString};
 
 /// Logo 的资源路径（浅色版，`img(LOGO_PATH)`）。位图走 `img()`：整张栅格化、保留原色；
@@ -112,6 +112,11 @@ const ASSETS: &[(&str, &[u8])] = &[
     ),
 ];
 
+// `gpui_kit::assets::IconName` exposes the full Lucide catalog, while the default
+// `Assets` source embeds only the component subset. Embed extra icons referenced via
+// `gpui_kit::assets::IconName` on demand so we avoid bundling `AllAssets` or duplicating SVGs.
+icon_assets!(ExtraIcons, [SlidersHorizontal]);
+
 pub struct AppAssets;
 
 impl AssetSource for AppAssets {
@@ -119,11 +124,15 @@ impl AssetSource for AppAssets {
         if let Some((_, bytes)) = ASSETS.iter().find(|(name, _)| *name == path) {
             return Ok(Some(Cow::Borrowed(bytes)));
         }
+        if let Some(bytes) = ExtraIcons.load(path)? {
+            return Ok(Some(bytes));
+        }
         Assets.load(path)
     }
 
     fn list(&self, path: &str) -> Result<Vec<SharedString>> {
         let mut entries = Assets.list(path)?;
+        entries.extend(ExtraIcons.list(path)?);
         entries.extend(
             ASSETS
                 .iter()
@@ -207,6 +216,28 @@ mod tests {
         assert!(AppAssets.load("icons/does-not-exist.svg").is_err());
     }
 
+    /// Extra icons referenced through `gpui_kit::assets::IconName` outside the default
+    /// component subset must still be resolvable through `AppAssets`.
+    #[test]
+    fn extra_lucide_icons_referenced_by_ui_are_served() {
+        for icon in [
+            gpui_kit::assets::IconName::SlidersHorizontal,
+            gpui_kit::assets::IconName::Lock,
+        ] {
+            let path = icon.path();
+            let bytes = AppAssets
+                .load(path.as_ref())
+                .unwrap_or_else(|e| panic!("failed to load {path}: {e}"))
+                .unwrap_or_else(|| panic!("{path} missing"));
+            let text = std::str::from_utf8(&bytes).expect("SVG must be UTF-8");
+            assert!(text.starts_with("<svg"), "{path} is not an SVG");
+            assert!(
+                text.contains(r#"stroke="currentColor""#),
+                "{path} must use currentColor"
+            );
+        }
+    }
+
     #[test]
     fn listing_includes_both_app_assets_and_upstream_icons() {
         let all = AppAssets.list("").unwrap();
@@ -225,6 +256,12 @@ mod tests {
         // 前缀过滤要把应用图标和上游图标一起列出来
         let icons = AppAssets.list("icons").unwrap();
         assert!(icons.iter().any(|p| p.as_ref() == ICON_ROWS_3));
+        assert!(icons.iter().any(|p| {
+            p.as_ref()
+                == gpui_kit::assets::IconName::SlidersHorizontal
+                    .path()
+                    .as_ref()
+        }));
         assert!(icons.iter().any(|p| p.as_ref() == "icons/moon.svg"));
     }
 }
