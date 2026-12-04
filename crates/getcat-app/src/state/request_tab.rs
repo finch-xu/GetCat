@@ -41,6 +41,7 @@ use crate::header_presets::{HeaderCategory, HeaderPreset};
 use crate::i18n::{Locale, tr};
 use crate::state::collections;
 use crate::state::graphql::{GraphQlCompletions, SchemaSlot, SchemaStatus};
+use crate::state::mcp::{McpConnectRequested, McpSession};
 use crate::state::response::{
     CancelFlag, OpsReport, Prepared, ResponseState, ResponseView, SseLive, prepare_guarded,
 };
@@ -419,6 +420,10 @@ pub struct RequestTab {
     gql_task: Option<Task<()>>,
     /// WebSocket 会话（URL 为 ws:// / wss:// 时使用；会话内，不落盘）
     pub ws: WsConn,
+    /// MCP debugging session (MCP requests; session only, not saved).
+    pub mcp: Entity<McpSession>,
+    /// Whether the MCP console shows the headers / params / auth band.
+    pub mcp_settings_open: bool,
     /// WebSocket 消息编辑器
     pub ws_composer: Entity<EditorState>,
     /// Search box above the WebSocket timeline (session only).
@@ -536,6 +541,7 @@ impl RequestTab {
                 .line_number(true)
                 .soft_wrap(wrap.0)
         });
+        let mcp = cx.new(|cx| McpSession::new(window, cx));
         let ws_filter_input =
             cx.new(|cx| InputState::new(window, cx).placeholder(tr!("ws.filter_placeholder")));
         let response_editors = RESPONSE_LANGUAGES
@@ -562,6 +568,10 @@ impl RequestTab {
             }),
             cx.subscribe_in(&params, window, |this, _, _: &KvTableEvent, _, cx| {
                 this.mark_dirty(cx)
+            }),
+            cx.observe(&mcp, |_, _, cx| cx.notify()),
+            cx.subscribe(&mcp, |this, _, _: &McpConnectRequested, cx| {
+                this.mcp_connect(cx)
             }),
             cx.subscribe_in(
                 &ws_filter_input,
@@ -679,6 +689,8 @@ impl RequestTab {
             ws: WsConn::default(),
             ws_composer,
             ws_filter_input,
+            mcp,
+            mcp_settings_open: false,
             ws_templates: Vec::new(),
             body_editors,
             response_editors,
@@ -719,6 +731,10 @@ impl RequestTab {
                 self.unresolved_vars.clear();
                 // 已有的 WebSocket 连接属于旧地址
                 self.ws_on_url_changed();
+                // So does an MCP session.
+                if self.is_mcp() {
+                    self.mcp_reset(cx);
+                }
                 self.mark_dirty(cx);
             }
             // URL 栏回车只负责连接；消息由消息编辑器的 ⌘⏎ / 发送按钮发出
@@ -881,7 +897,7 @@ impl RequestTab {
         let changed = self.method != method || self.kind != RequestKind::Http;
         self.method = method;
         if self.kind != RequestKind::Http {
-            self.leave_kind();
+            self.leave_kind(cx);
             self.kind = RequestKind::Http;
         }
         if changed {
@@ -895,7 +911,7 @@ impl RequestTab {
         if self.kind == kind {
             return;
         }
-        self.leave_kind();
+        self.leave_kind(cx);
         self.kind = kind;
         if kind != RequestKind::Http
             && matches!(
@@ -910,7 +926,7 @@ impl RequestTab {
     }
 
     /// Ends the session that belongs to the current kind.
-    fn leave_kind(&mut self) {
+    fn leave_kind(&mut self, cx: &mut Context<Self>) {
         match self.kind {
             RequestKind::WebSocket => {
                 self.ws_on_url_changed();
@@ -918,16 +934,10 @@ impl RequestTab {
                 self.ws.dropped = 0;
                 self.ws.selected = None;
             }
-            RequestKind::Mcp => self.mcp_reset(),
+            RequestKind::Mcp => self.mcp_reset(cx),
             RequestKind::Http => {}
         }
     }
-
-    /// Ends the MCP session (filled in once MCP tabs exist).
-    pub(crate) fn mcp_reset(&mut self) {}
-
-    /// ⌘⏎ / Enter on an MCP tab (filled in once MCP tabs exist).
-    pub(crate) fn mcp_primary(&mut self, _window: &mut Window, _cx: &mut Context<Self>) {}
 
     /// The SSE entry of the kind menu: a GET that asks for an event stream. It stays an HTTP
     /// request; the response view already switches to the stream view by Content-Type.
@@ -2084,7 +2094,16 @@ impl Render for RequestTab {
                         .child(card(cx).child(self.render_ws_session(cx))),
                 )
             })
-            .when(!self.is_websocket(cx), |v| {
+            .when(self.is_mcp(), |v| {
+                v.child(
+                    div()
+                        .flex_1()
+                        .min_h_0()
+                        .min_w_0()
+                        .child(card(cx).child(self.render_mcp_console(cx))),
+                )
+            })
+            .when(!self.is_websocket(cx) && !self.is_mcp(), |v| {
                 v.child(
                     div().flex_1().min_h_0().min_w_0().child(
                         group

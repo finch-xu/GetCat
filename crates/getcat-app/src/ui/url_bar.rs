@@ -119,6 +119,8 @@ impl RequestTab {
         // 耗时靠 RequestTab 的计时任务每 tick 重绘；系统要求减弱动态效果时转圈换成静态图标。
         let action_button = if self.is_websocket(cx) {
             self.render_ws_action(cx)
+        } else if self.is_mcp() {
+            self.render_mcp_action(cx)
         } else if let ResponseState::InFlight { started, .. } = &self.response {
             let label = format!(
                 "{} · {}",
@@ -155,6 +157,8 @@ impl RequestTab {
                 .into_any_element()
         };
 
+        let mcp_version = self.is_mcp().then(|| self.render_mcp_version_button(cx));
+
         v_flex()
             .gap_1()
             .child(
@@ -190,7 +194,11 @@ impl RequestTab {
                                             cx,
                                         )),
                                 ),
-                            ),
+                            )
+                            .when_some(mcp_version, |h, picker| {
+                                h.child(div().flex_none().w(px(1.)).h_5().bg(cx.theme().border))
+                                    .child(picker)
+                            }),
                     )
                     // 发送在前：它才是这一行的主操作，主按钮紧贴 URL 更顺手
                     .child(action_button)

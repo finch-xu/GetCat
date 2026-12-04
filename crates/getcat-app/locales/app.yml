@@ -5082,6 +5082,108 @@ mcp:
     zh-TW: "位址無效：%{url}"
     ja: "無効な URL：%{url}"
     fr: "URL invalide : %{url}"
+  reconnect:
+    en: "Reconnect"
+    zh-CN: "重新连接"
+    zh-TW: "重新連線"
+    ja: "再接続"
+    fr: "Reconnecter"
+  counts:
+    en: "%{tools} tools · %{resources} resources · %{prompts} prompts"
+    zh-CN: "%{tools} 个工具 · %{resources} 个资源 · %{prompts} 个提示词"
+    zh-TW: "%{tools} 個工具 · %{resources} 個資源 · %{prompts} 個提示詞"
+    ja: "ツール %{tools} · リソース %{resources} · プロンプト %{prompts}"
+    fr: "%{tools} outils · %{resources} ressources · %{prompts} prompts"
+  headers_link:
+    en: "Headers & auth (%{count})"
+    zh-CN: "请求头与认证（%{count}）"
+    zh-TW: "標頭與認證（%{count}）"
+    ja: "ヘッダーと認証（%{count}）"
+    fr: "En-têtes et auth (%{count})"
+  settings_headers:
+    en: "Headers"
+    zh-CN: "请求头"
+    zh-TW: "標頭"
+    ja: "ヘッダー"
+    fr: "En-têtes"
+  settings_params:
+    en: "Params"
+    zh-CN: "参数"
+    zh-TW: "參數"
+    ja: "パラメーター"
+    fr: "Paramètres"
+  empty_title:
+    en: "Debug an MCP server"
+    zh-CN: "调试 MCP 服务器"
+    zh-TW: "除錯 MCP 伺服器"
+    ja: "MCP サーバーをデバッグ"
+    fr: "Déboguer un serveur MCP"
+  empty_body:
+    en: "Enter the server URL above and connect to browse its tools, resources and prompts and call them with a form."
+    zh-CN: "在上方输入服务器地址并连接，即可浏览它的工具、资源和提示词，并通过表单调用。"
+    zh-TW: "在上方輸入伺服器位址並連線，即可瀏覽它的工具、資源與提示詞，並透過表單呼叫。"
+    ja: "上にサーバーの URL を入力して接続すると、ツール・リソース・プロンプトを一覧し、フォームから呼び出せます。"
+    fr: "Saisissez l’URL du serveur ci-dessus et connectez-vous pour parcourir ses outils, ressources et prompts et les appeler via un formulaire."
+  select_hint:
+    en: "Pick an item on the left"
+    zh-CN: "在左侧选择一项"
+    zh-TW: "在左側選擇一項"
+    ja: "左の一覧から項目を選択"
+    fr: "Choisissez un élément à gauche"
+  invoke_shortcut:
+    en: "⌘/Ctrl+Enter also calls it"
+    zh-CN: "⌘/Ctrl+Enter 也可调用"
+    zh-TW: "⌘/Ctrl+Enter 也可呼叫"
+    ja: "⌘/Ctrl+Enter でも実行できます"
+    fr: "⌘/Ctrl+Entrée l’exécute aussi"
+  result_tab:
+    en: "Result"
+    zh-CN: "结果"
+    zh-TW: "結果"
+    ja: "結果"
+    fr: "Résultat"
+  raw_tab:
+    en: "Raw JSON-RPC"
+    zh-CN: "原始 JSON-RPC"
+    zh-TW: "原始 JSON-RPC"
+    ja: "生の JSON-RPC"
+    fr: "JSON-RPC brut"
+  result_empty:
+    en: "The result of the last call appears here"
+    zh-CN: "最近一次调用的结果会显示在这里"
+    zh-TW: "最近一次呼叫的結果會顯示在這裡"
+    ja: "直近の呼び出し結果がここに表示されます"
+    fr: "Le résultat du dernier appel s’affiche ici"
+  running:
+    en: "Running…"
+    zh-CN: "执行中…"
+    zh-TW: "執行中…"
+    ja: "実行中…"
+    fr: "En cours…"
+  failed:
+    en: "Failed"
+    zh-CN: "失败"
+    zh-TW: "失敗"
+    ja: "失敗"
+    fr: "Échec"
+  success_ms:
+    en: "OK · %{ms} ms"
+    zh-CN: "成功 · %{ms} ms"
+    zh-TW: "成功 · %{ms} ms"
+    ja: "成功 · %{ms} ms"
+    fr: "OK · %{ms} ms"
+  status_failed:
+    en: "Connection failed"
+    zh-CN: "连接失败"
+    zh-TW: "連線失敗"
+    ja: "接続に失敗しました"
+    fr: "Échec de la connexion"
+  version_aria:
+    en: "Protocol version: %{version}"
+    zh-CN: "协议版本：%{version}"
+    zh-TW: "協定版本：%{version}"
+    ja: "プロトコルバージョン：%{version}"
+    fr: "Version du protocole : %{version}"
 
 # 模型对比抽屉
 model_compare:
