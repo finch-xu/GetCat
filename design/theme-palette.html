@@ -1,0 +1,176 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>GetCat 靛青配色</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Noto+Sans+SC:wght@400;500;700;900&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
+<style>
+/* VOICE work：给开发者自己看的配色设计稿
+   IDEA 青花瓷：靛青落在白瓷上，夜间是燕颔蓝的釉底
+   PICTURE 两组真实比例的 GetCat 响应面板，现状与方案并排，选区与搜索命中都按引擎的实际混色画出
+   COLOUR 白瓷 #fff 为底，靛青 #1661AB 主导，燕颔蓝 #131824 为墨
+   TYPE Noto Sans SC 900 + Noto Sans SC，代码用 JetBrains Mono
+   LAYOUT 标题与结论在上，对比面板全宽两列；手机上纵向堆叠 */
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#131824);--ink:light-dark(#131824,#e0e7ef);--mute:light-dark(#475164,#c1c8d6);--line:light-dark(#e0e7ef,#2b333e);--panel:light-dark(#f2f3f4,#1c2938);--acc:light-dark(#1661ab,#4b9cd3)}
+:root[data-theme=light]{color-scheme:light}
+:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{background:var(--bg);color:var(--ink);font:16px/1.6 "Noto Sans SC",system-ui,sans-serif;margin:0;overflow-x:clip}
+.band{padding-block:clamp(24px,4vw,56px);padding-left:max(5vw,16px,env(safe-area-inset-left,0px));padding-right:max(5vw,16px,env(safe-area-inset-right,0px))}
+.wrap{max-width:1240px;margin:0 auto}
+h1{font-weight:900;font-size:clamp(32px,5vw,48px);line-height:1.08;letter-spacing:-.02em;margin:0 0 14px}
+h2{font-size:24px;line-height:1.25;margin:0 0 6px}
+h3{font-size:17px;margin:0 0 8px}
+p{margin:0 0 12px;max-width:68ch}
+.lede{font-size:18px;color:var(--mute)}
+.lede b{color:var(--ink)}
+.cmp{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:20px;margin-top:22px}
+.cap{font-size:14px;color:var(--mute);margin:0 0 8px;display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.cap b{color:var(--ink)}
+/* 模拟窗口：变量由 .light / .dark 与 .now / .new 组合决定，和页面主题无关 */
+.win{--base:#f2f3f5;--card:#fff;--fg:#15181c;--mf:#545c66;--bd:#e3e6eb;--pri:#1f62d0;--sel:#f3f7fe;--hit:#f8f8f9;--hot:#eaf1fd;--row:#fbfcfe;--key:#0b5cad;--str:#0a7a55;--num:#a3530b;border-radius:12px;overflow:hidden;border:1px solid var(--bd);background:var(--base);color:var(--fg);font-size:13px;box-shadow:0 1px 0 rgba(0,0,0,.03)}
+.win.new{--base:#f2f3f4;--fg:#131824;--mf:#475164;--bd:#e0e7ef;--pri:#1661ab;--sel:#b9d0e6;--hit:#cdd0d2;--hot:#88afd4;--row:#e5eaf0}
+.win.dark{--base:#131518;--card:#1b1e23;--fg:#e8eaed;--mf:#aab1ba;--bd:#2b3037;--pri:#2f6bdb;--sel:#1e2634;--hit:#24282e;--hot:#202b3f;--row:#1d2026;--key:#7cb4f0;--str:#7fd1a8;--num:#e8a66a}
+.win.dark.new{--base:#131824;--card:#1c2938;--fg:#e0e7ef;--mf:#c1c8d6;--bd:#2b333e;--pri:#2775b6;--sel:#2a4c66;--hit:#3b4855;--hot:#346487;--row:#162437}
+.tb{display:flex;align-items:center;gap:8px;padding:8px 12px;border-bottom:1px solid var(--bd)}
+.dots{display:flex;gap:6px}.dots i{width:10px;height:10px;border-radius:50%;background:var(--bd)}
+.url{flex:1;display:flex;gap:8px;align-items:center;background:var(--card);border:1px solid var(--bd);border-radius:8px;padding:5px 8px;font:12px "JetBrains Mono",monospace;overflow:hidden;white-space:nowrap}
+.url em{font-style:normal;font-weight:600;color:#007762}
+.dark .url em{color:#4bb39a}
+.send{background:var(--pri);color:#fff;border-radius:7px;padding:5px 12px;font-weight:600;font-size:12px;white-space:nowrap}
+.body{display:grid;grid-template-columns:118px minmax(0,1fr)}
+.side{padding:8px 6px;display:grid;gap:2px;align-content:start;font-size:12px}
+.side div{padding:5px 8px;border-radius:6px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--mf)}
+.side .on{background:var(--row);color:var(--fg);box-shadow:inset 2px 0 0 var(--pri)}
+.card{background:var(--card);margin:0 8px 8px 0;border:1px solid var(--bd);border-radius:10px;overflow:hidden}
+.find{display:flex;gap:8px;align-items:center;padding:6px 10px;border-bottom:1px solid var(--bd);font-size:12px;color:var(--mf)}
+.find span:first-child{flex:1;border:1px solid var(--pri);border-radius:6px;padding:2px 8px;color:var(--fg);font-family:"JetBrains Mono",monospace}
+pre.code{margin:0;padding:10px 12px;font:12.5px/1.7 "JetBrains Mono",monospace;overflow-x:auto}
+.k{color:var(--key)}.s{color:var(--str)}.n{color:var(--num)}
+mark{background:var(--hit);color:inherit;border-radius:2px}
+mark.hot{background:var(--hot)}
+.sl{background:var(--sel)}
+/* 色卡 */
+.sw{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px;margin-top:16px}
+.chip{border:1px solid var(--line);border-radius:10px;overflow:hidden;background:var(--bg)}
+.chip .c{height:64px;display:flex;align-items:flex-end;padding:8px 10px;font:600 12px "JetBrains Mono",monospace}
+.chip .t{padding:8px 10px 10px;font-size:14px;line-height:1.45}
+.chip .t b{font-size:16px}
+.chip .t small{display:block;color:var(--mute);font-size:13px}
+.scroll{overflow-x:auto;margin-top:14px}
+table{border-collapse:collapse;width:100%;font-size:14px}
+th,td{text-align:left;padding:8px 10px;border-bottom:1px solid var(--line);vertical-align:top}
+th{font-weight:500;color:var(--mute);font-size:13px}
+td code,.mono{font-family:"JetBrains Mono",monospace;font-size:13px;white-space:nowrap}
+.dot{display:inline-block;width:14px;height:14px;border-radius:4px;vertical-align:-2px;margin-right:6px;border:1px solid rgba(127,127,127,.35)}
+.why{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:28px;align-items:start}
+.note{background:var(--panel);border-radius:12px;padding:16px 18px}
+.note ol{margin:0;padding-left:20px}.note li{margin-bottom:6px}
+.formula{font:600 15px "JetBrains Mono",monospace;background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:10px 12px;margin:8px 0 12px;overflow-x:auto;white-space:nowrap}
+.tag{display:inline-block;font-size:12px;border:1px solid var(--line);border-radius:999px;padding:0 8px;color:var(--mute);white-space:nowrap}
+@media(max-width:760px){.cmp,.why{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:420px){.body{grid-template-columns:minmax(0,1fr)}.side{display:none}.card{margin:8px}}
+@media(max-width:600px){table{font-size:13px}th,td{padding:6px 4px}}
+</style>
+</head>
+<body>
+
+<section class="band"><div class="wrap">
+  <h1>靛青配白瓷：GetCat 选区与主题配色</h1>
+  <p class="lede">选区看不清，<b>不是挑的颜色太浅，而是组件库把选区色的不透明度强制压到 30%</b>：现在的 <span class="mono">#D6E4FA</span> 叠在白底上只剩 <span class="mono">#F3F7FE</span>。方案把选区换成主色 <b>靛青 #1661AB</b>，压到 30% 后正好落在清楚可见的 <span class="mono">#B9D0E6</span>；主色、底色、文字也一并换成相近的中国传统色。</p>
+
+  <div class="cmp">
+    <div><p class="cap"><b>浅色 · 现状</b><span>选区 #F3F7FE · 搜索命中 #F8F8F9</span></p>
+      <div class="win now" id="w1"></div></div>
+    <div><p class="cap"><b>浅色 · 方案</b><span>选区 #B9D0E6 · 当前命中 #88AFD4</span></p>
+      <div class="win new" id="w2"></div></div>
+    <div><p class="cap"><b>深色 · 现状</b><span>选区 #1E2634 · 搜索命中 #24282E</span></p>
+      <div class="win dark now" id="w3"></div></div>
+    <div><p class="cap"><b>深色 · 方案</b><span>选区 #2A4C66 · 当前命中 #346487</span></p>
+      <div class="win dark new" id="w4"></div></div>
+  </div>
+  <p style="margin-top:12px;font-size:14px;color:var(--mute)">面板里的选区与命中色都是按引擎真实规则算出的最终混色：选区 = 选区色 × 30%；其他命中 = 同色相、饱和度降到 10%；当前命中再叠一层选区色。语法高亮色沿用现在的，未改动。</p>
+</div></section>
+
+<section class="band" style="background:var(--panel)"><div class="wrap">
+  <h2>选中高亮：靛青 #1661AB</h2>
+  <p>和主色同一支蓝，界面里"被选中 / 被聚焦 / 当前项"只有一个颜色语言。深色模式用更亮的 <b>瑶碧 #4B9CD3</b>，否则 30% 叠在深底上又会糊掉。</p>
+  <div class="sw" id="selsw"></div>
+</div></section>
+
+<section class="band"><div class="wrap">
+  <h2>主题色板</h2>
+  <p>只换色相相近的传统色，明度层次与现在保持一致。标 <span class="tag">调和</span> 的是传统色之间的过渡档，色卡里没有现成名字。</p>
+  <div class="scroll"><table>
+    <thead><tr><th>角色</th><th>现在</th><th>浅色方案</th><th>深色方案</th><th>对比度</th></tr></thead>
+    <tbody id="rows"></tbody>
+  </table></div>
+  <p style="margin-top:12px;font-size:14px;color:var(--mute)">对比度为 WCAG 值，浅 / 深各一列。色名与色值取自 colors.xiaoxiaodong.ai 的中国传统色目录。HTTP 方法色、状态码色、危险 / 成功 / 警告色本次不动，它们已按对比度单独调过。</p>
+</div></section>
+
+<section class="band" style="background:var(--panel)"><div class="wrap why">
+  <div>
+    <h2>为什么现在的选区几乎看不见</h2>
+    <p>gpui-component 在装载主题时对三种"选中"底色做了不透明度上限：</p>
+    <div class="formula">selection ≤ 30% · list.active ≤ 20% · table.active ≤ 20%</div>
+    <p>现有 theme.json 把它们写成了已经很浅的不透明色（如 <span class="mono">#D6E4FA</span>、<span class="mono">#E9F0FC</span>），再乘上 20%～30%，结果和白底只差 3%～5% 的亮度。侧栏和表格的当前行也是同一个问题。</p>
+    <p>编辑器里的搜索命中直接从选区色推导：其他命中把饱和度降到 10%，当前命中叠两层。所以选区色一旦够深，搜索高亮自动跟着变清楚，不需要单独配色。</p>
+  </div>
+  <div class="note">
+    <h3>落地时要改的地方</h3>
+    <ol>
+      <li><span class="mono">theme.json</span>：<span class="mono">selection.background</span> 改为饱和的原色（靛青 / 瑶碧），让 30% 上限去做淡化。</li><li>当前行 <span class="mono">list/table.active</span> 显式写低 alpha（天青 10% / 景泰蓝 13%）：侧栏选中行上压着 11px 粗体方法名，底色再深，方法色就掉到 4.5:1 以下。</li>
+      <li>同文件按上表替换主色、底色、边框、文字等约 40 个色值。</li>
+      <li><span class="mono">theme.rs</span>：<span class="mono">DARK_EDITOR_BG</span> 改为 <span class="mono">#1C2938</span>，更新"配色锚点"测试，并新增测试钉住选区合成后的颜色。</li>
+      <li>自绘选区（响应正文 <span class="mono">selectable_lines</span>、WebSocket、MCP 列表）读的是同一个 <span class="mono">theme.selection</span>，无需另改。</li>
+      <li>可选的下一步：若希望搜索命中与选区分开（例如用暖色 缃绮 #F8C471），需要自绘命中装饰，引擎内置的命中颜色不可单独配置。</li>
+    </ol>
+  </div>
+</div></section>
+
+<script>
+{
+const code=`<span class="sl">{</span>
+<span class="sl">  <span class="k">"<mark>id</mark>"</span>: <span class="n">1024</span>,</span>
+<span class="sl">  <span class="k">"name"</span>: <span class="s">"Mochi"</span>,</span>
+  <span class="k">"owner_<mark class="hot">id</mark>"</span>: <span class="n">77</span>,
+  <span class="k">"tags"</span>: [<span class="s">"calico"</span>, <span class="s">"indoor"</span>],
+  <span class="k">"vet"</span>: { <span class="k">"clinic_<mark>id</mark>"</span>: <span class="n">5</span> },
+  <span class="k">"adopted"</span>: <span class="k">true</span>
+}`;
+const win=`<div class="tb"><div class="dots"><i></i><i></i><i></i></div><div class="url"><em>GET</em>api.example.dev/cats/1024</div><span class="send">发送</span></div>
+<div class="body"><div class="side"><div>猫咪 API</div><div class="on">获取猫咪</div><div>新建猫咪</div><div>上传照片</div><div>删除猫咪</div></div>
+<div class="card"><div class="find"><span>id</span><span>2 / 3</span></div><pre class="code">${code}</pre></div></div>`;
+for(const id of ["w1","w2","w3","w4"])document.getElementById(id).innerHTML=win;
+
+const sel=[
+ ["靛青","#1661AB","浅色选区原色","30% → #B9D0E6，正文对比 11.2:1","#fff"],
+ ["瑶碧","#4B9CD3","深色选区原色","30% → #2A4C66，正文对比 7.3:1","#131824"],
+ ["选区混色（浅）","#B9D0E6","选中文字的实际底色","当前搜索命中叠两层 → #88AFD4","#131824"],
+ ["选区混色（深）","#2A4C66","选中文字的实际底色","当前搜索命中叠两层 → #346487","#e0e7ef"]];
+document.getElementById("selsw").innerHTML=sel.map(([n,h,r,d,f])=>`<div class="chip"><div class="c" style="background:${h};color:${f}">${h}</div><div class="t"><b>${n}</b><small>${r}</small><small>${d}</small></div></div>`).join("");
+
+// [角色, 现在(浅/深), 浅色名, 浅色值, 深色名, 深色值, 对比度]
+const R=[
+ ["主色 primary","#1F62D0 / #2F6BDB","靛青","#1661AB","景泰蓝","#2775B6","白字 6.3 / 4.9"],
+ ["主色悬停","#1A55B8 / #2A62CC","飞燕草蓝","#0F59A4","品蓝","#2B73AF","白字 7.0 / 5.1"],
+ ["主色按下","#174BA3 / #255AB9","海涛蓝","#15559A","柏林蓝","#126BAE","—"],
+ ["焦点环 / 链接","#1F62D0 / #8DB4F8","靛青","#1661AB","瑶碧","#4B9CD3","5.7 / 4.9"],
+ ["光标 caret","#1F62D0 / #8DB4F8","靛青","#1661AB","长春花蓝","#7EC0EE","— / 7.5"],
+ ["选区","#D6E4FA / #26385A","靛青","#1661AB","瑶碧","#4B9CD3","见上"],
+ ["当前行 list/table.active","#E9F0FC / #1E2C45","天青 10%","#6C9BCA","景泰蓝 13%","#2775B6","侧栏上 → #E5EAF0 / #162437"],
+ ["卡片面 background","#FFFFFF / #1B1E23","素白（保持）","#FFFFFF","鸽蓝","#1C2938","—"],
+ ["窗口底 标题栏 / 侧栏 / 标签栏","#F2F3F5 / #131518","霜白","#F2F3F4","燕颔蓝","#131824","—"],
+ ["弱底 muted / 悬停","#EEF0F3 / #252930","调和","#ECEFF3","调和","#233243","—"],
+ ["边框 border","#E3E6EB / #2B3037","月魄","#E0E7EF","青灰","#2B333E","—"],
+ ["正文 foreground","#15181C / #E8EAED","燕颔蓝","#131824","月魄","#E0E7EF","17.7 / 11.8"],
+ ["次要文字 muted.fg","#545C66 / #AAB1BA","鲸鱼灰","#475164","云峰灰","#C1C8D6","8.0 / 8.8"],
+ ["弹层 popover / 按钮","#FFFFFF / #21252B","素白（保持）","#FFFFFF","调和","#22303F","—"]];
+const cell=(n,h)=>`<span class="dot" style="background:${h}"></span>${n} <code>${h}</code>`;
+document.getElementById("rows").innerHTML=R.map(r=>`<tr><td>${r[0]}</td><td><code>${r[1]}</code></td><td>${cell(r[2],r[3])}</td><td>${cell(r[4],r[5])}</td><td class="mono">${r[6]}</td></tr>`).join("");
+}
+</script>
+</body>
+</html>
