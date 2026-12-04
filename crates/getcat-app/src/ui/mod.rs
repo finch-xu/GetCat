@@ -11,6 +11,7 @@ pub mod curl_sheet;
 pub mod data_directory;
 pub mod folder_settings_sheet;
 pub mod import_sheet;
+pub mod kind_menu;
 pub mod kv_table;
 pub mod mcp_sheet;
 pub mod model_compare_sheet;
@@ -121,7 +122,6 @@ pub fn badge_color(badge: RequestBadge, cx: &App) -> Hsla {
 
 /// WS and MCP badges sit on a light tint of their own color so they read as a different kind
 /// of request; HTTP methods stay plain text.
-#[allow(dead_code)] // Used by the request kind menu (next change).
 pub fn badge_chip_bg(badge: RequestBadge, cx: &App) -> Option<Hsla> {
     match badge {
         RequestBadge::Method(_) => None,

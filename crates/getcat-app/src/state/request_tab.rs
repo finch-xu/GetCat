@@ -862,7 +862,6 @@ impl RequestTab {
     }
 
     /// Picks an HTTP method; doing so always makes the tab an HTTP request.
-    #[allow(dead_code)] // Called from the kind menu (next change).
     pub fn set_method(&mut self, method: Method, cx: &mut Context<Self>) {
         let changed = self.method != method || self.kind != RequestKind::Http;
         self.method = method;
@@ -917,7 +916,6 @@ impl RequestTab {
 
     /// The SSE entry of the kind menu: a GET that asks for an event stream. It stays an HTTP
     /// request; the response view already switches to the stream view by Content-Type.
-    #[allow(dead_code)] // Called from the kind menu (next change).
     pub fn apply_sse_preset(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.set_kind(RequestKind::Http, window, cx);
         self.set_method(Method::Get, cx);

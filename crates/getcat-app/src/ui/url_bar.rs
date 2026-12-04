@@ -17,9 +17,9 @@ use crate::i18n::tr;
 use crate::state::collections;
 use crate::state::request_tab::{RequestTab, UrlKindHint};
 use crate::state::response::ResponseState;
+use crate::ui::format_duration;
 use crate::ui::request_options::render_request_options;
 use crate::ui::text::{prepare_error_line, unresolved_vars_line};
-use crate::ui::{badge_color, format_duration};
 use crate::{DuplicateTab, SaveRequest};
 use getcat_core::model::RequestKind;
 
@@ -173,25 +173,7 @@ impl RequestTab {
                             .border_1()
                             .border_color(cx.theme().input)
                             .rounded(cx.theme().radius_lg)
-                            .child(
-                                // gpui-component 的 Select 外层无条件 size_full()，必须用定宽 flex_none 容器约束，
-                                // 否则它会撑满整行，把 URL 输入框挤没。
-                                // 可访问名称：ui 层 Select 没有透传 base 的 accessibility_label，外层组给它一个名字。
-                                div()
-                                    .id("method-select")
-                                    .role(Role::Group)
-                                    .aria_label(tr!("url_bar.method_aria"))
-                                    .w_32()
-                                    .flex_none()
-                                    .child(
-                                        div()
-                                            .px_3()
-                                            .text_sm()
-                                            .font_weight(FontWeight::SEMIBOLD)
-                                            .text_color(badge_color(self.badge(cx), cx))
-                                            .child(self.badge(cx).label()),
-                                    ),
-                            )
+                            .child(self.render_kind_button(cx))
                             // 1 px 细线是物理分隔
                             .child(div().flex_none().w(px(1.)).h_5().bg(cx.theme().border))
                             .child(

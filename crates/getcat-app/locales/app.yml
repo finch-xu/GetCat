@@ -1022,6 +1022,80 @@ env_switcher:
     ja: 変数を管理…
     fr: Gérer les variables…
 
+kind_menu:
+  group_http:
+    en: "HTTP requests"
+    zh-CN: "HTTP 请求"
+    zh-TW: "HTTP 請求"
+    ja: "HTTP リクエスト"
+    fr: "Requêtes HTTP"
+  group_realtime:
+    en: "Realtime"
+    zh-CN: "实时连接"
+    zh-TW: "即時連線"
+    ja: "リアルタイム接続"
+    fr: "Temps réel"
+  group_ai:
+    en: "AI protocols"
+    zh-CN: "AI 协议"
+    zh-TW: "AI 協定"
+    ja: "AI プロトコル"
+    fr: "Protocoles IA"
+  ws:
+    en: "WebSocket"
+    zh-CN: "WebSocket"
+    zh-TW: "WebSocket"
+    ja: "WebSocket"
+    fr: "WebSocket"
+  ws_desc:
+    en: "Two-way messages · ws:// wss://"
+    zh-CN: "双向收发消息 · ws:// wss://"
+    zh-TW: "雙向收發訊息 · ws:// wss://"
+    ja: "双方向メッセージ · ws:// wss://"
+    fr: "Messages bidirectionnels · ws:// wss://"
+  sse:
+    en: "SSE event stream"
+    zh-CN: "SSE 事件流"
+    zh-TW: "SSE 事件串流"
+    ja: "SSE イベントストリーム"
+    fr: "Flux d’événements SSE"
+  sse_desc:
+    en: "Server push, streaming LLM output"
+    zh-CN: "服务器推送、大模型流式输出"
+    zh-TW: "伺服器推送、大型模型串流輸出"
+    ja: "サーバープッシュ、LLM のストリーミング出力"
+    fr: "Push serveur, sortie LLM en streaming"
+  sse_badge:
+    en: "GET preset"
+    zh-CN: "GET 预设"
+    zh-TW: "GET 預設"
+    ja: "GET プリセット"
+    fr: "Préréglage GET"
+  mcp:
+    en: "MCP"
+    zh-CN: "MCP"
+    zh-TW: "MCP"
+    ja: "MCP"
+    fr: "MCP"
+  mcp_desc:
+    en: "Debug an MCP server's tools, resources and prompts"
+    zh-CN: "调试 MCP 服务器的工具、资源、提示"
+    zh-TW: "除錯 MCP 伺服器的工具、資源、提示"
+    ja: "MCP サーバーのツール・リソース・プロンプトをデバッグ"
+    fr: "Déboguer les outils, ressources et prompts d’un serveur MCP"
+  new_badge:
+    en: "New"
+    zh-CN: "新"
+    zh-TW: "新"
+    ja: "新機能"
+    fr: "Nouveau"
+  paste_hint:
+    en: "Tip: pasting a wss:// URL also suggests switching to WebSocket"
+    zh-CN: "提示：直接粘贴 wss:// 地址也会建议切换到 WebSocket"
+    zh-TW: "提示：直接貼上 wss:// 位址也會建議切換到 WebSocket"
+    ja: "ヒント：wss:// の URL を貼り付けても WebSocket への切り替えを提案します"
+    fr: "Astuce : coller une URL wss:// propose aussi de passer en WebSocket"
+
 url_bar:
   hint_ws_url:
     en: "This is a WebSocket URL; a %{method} request can't connect to it."
@@ -1065,12 +1139,12 @@ url_bar:
     zh-TW: "輸入請求 URL，例如 https://api.example.com/users/{id}"
     ja: "リクエスト URL を入力（例：https://api.example.com/users/{id}）"
     fr: "Saisissez l’URL de la requête, p. ex. https://api.example.com/users/{id}"
-  method_aria:
-    en: Request method
-    zh-CN: 请求方法
-    zh-TW: 請求方法
-    ja: リクエストメソッド
-    fr: Méthode de la requête
+  kind_aria:
+    en: "Request type: %{kind}"
+    zh-CN: "请求类型：%{kind}"
+    zh-TW: "請求類型：%{kind}"
+    ja: "リクエストの種類：%{kind}"
+    fr: "Type de requête : %{kind}"
   url_aria:
     en: Request URL
     zh-CN: 请求 URL
