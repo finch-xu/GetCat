@@ -4917,6 +4917,12 @@ info:
     zh-TW: "回應標頭 (%{count})"
     ja: "レスポンスヘッダー (%{count})"
     fr: "En-têtes de réponse (%{count})"
+  alt_svc_h3:
+    en: "This server advertises HTTP/3 (Alt-Svc). Pick HTTP/3 in Request options to try it."
+    zh-CN: "服务器通过 Alt-Svc 宣告支持 HTTP/3，可在「请求选项」里选择 HTTP/3 试试。"
+    zh-TW: "伺服器透過 Alt-Svc 宣告支援 HTTP/3，可在「請求選項」中選擇 HTTP/3 試試。"
+    ja: "サーバーは Alt-Svc で HTTP/3 対応を通知しています。「リクエストオプション」で HTTP/3 を選んで試せます。"
+    fr: "Ce serveur annonce HTTP/3 (Alt-Svc). Choisissez HTTP/3 dans les options de la requête pour l’essayer."
 
 adv:
   connection_title:
@@ -5293,3 +5299,15 @@ request_options:
     zh-TW: "恢復預設"
     ja: "既定に戻す"
     fr: "Rétablir les valeurs par défaut"
+  http3_desc:
+    en: "HTTP/3 runs over QUIC (UDP): https only, always TLS 1.3, and never through a proxy."
+    zh-CN: "HTTP/3 基于 QUIC（UDP）：只支持 https，固定 TLS 1.3，不走代理。"
+    zh-TW: "HTTP/3 基於 QUIC（UDP）：只支援 https，固定 TLS 1.3，不經過代理。"
+    ja: "HTTP/3 は QUIC（UDP）上で動作します。https のみ、常に TLS 1.3、プロキシは経由しません。"
+    fr: "HTTP/3 fonctionne sur QUIC (UDP) : https uniquement, toujours TLS 1.3, jamais via un proxy."
+  http3_tls12_conflict:
+    en: "HTTP/3 always uses TLS 1.3, so “TLS 1.2 only” can't be combined with it."
+    zh-CN: "HTTP/3 固定使用 TLS 1.3，不能与「仅 TLS 1.2」同时使用。"
+    zh-TW: "HTTP/3 固定使用 TLS 1.3，不能與「僅 TLS 1.2」同時使用。"
+    ja: "HTTP/3 は常に TLS 1.3 を使うため、「TLS 1.2 のみ」とは併用できません。"
+    fr: "HTTP/3 utilise toujours TLS 1.3 : impossible de le combiner avec « TLS 1.2 uniquement »."

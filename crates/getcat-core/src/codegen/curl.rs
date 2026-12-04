@@ -37,6 +37,8 @@ pub(super) fn render(
         HttpVersionPref::Auto => {}
         HttpVersionPref::Http1 => parts.push("--http1.1".into()),
         HttpVersionPref::Http2 => parts.push("--http2".into()),
+        // --http3 允许回落，--http3-only 才与「只走 HTTP/3」一致
+        HttpVersionPref::Http3 => parts.push("--http3-only".into()),
     }
     match options.tls_version {
         TlsVersionPref::Auto => {}

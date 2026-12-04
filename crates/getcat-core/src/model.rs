@@ -939,14 +939,17 @@ pub enum HttpVersionPref {
     Auto,
     Http1,
     Http2,
+    /// QUIC 上的 HTTP/3：由单独的 quinn + h3 客户端发送（只支持 https、不走代理）
+    Http3,
 }
 
 impl HttpVersionPref {
-    /// 顺序即下拉菜单里的顺序。
-    pub const ALL: [HttpVersionPref; 3] = [
+    /// 顺序即请求选项里的顺序。
+    pub const ALL: [HttpVersionPref; 4] = [
         HttpVersionPref::Auto,
         HttpVersionPref::Http1,
         HttpVersionPref::Http2,
+        HttpVersionPref::Http3,
     ];
 
     /// 协议名照写不翻译；`Auto` 不是协议名，UI 那边会换成本地化文案。
@@ -955,6 +958,7 @@ impl HttpVersionPref {
             HttpVersionPref::Auto => "Auto",
             HttpVersionPref::Http1 => "HTTP/1.1",
             HttpVersionPref::Http2 => "HTTP/2",
+            HttpVersionPref::Http3 => "HTTP/3",
         }
     }
 }

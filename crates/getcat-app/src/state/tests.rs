@@ -10050,6 +10050,8 @@ fn diagnostics_pages_and_timeline_draw(cx: &mut TestAppContext) {
     m.headers = vec![
         ("content-encoding".into(), "gzip".into()),
         ("set-cookie".into(), "a=1".into()),
+        // 宣告了 HTTP/3：基本信息页多一行提示
+        ("alt-svc".into(), "h3=\":443\"; ma=86400".into()),
     ];
     let ms = Duration::from_millis;
     let phase = |kind, start, dur, hop| Phase {

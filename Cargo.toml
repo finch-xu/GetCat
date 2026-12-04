@@ -73,6 +73,14 @@ hyper-util = { version = "0.1.21", default-features = false, features = ["client
 http = "1.5.0"
 tower-service = "0.3.3"
 tokio-rustls = { version = "0.26.6", default-features = false }
+# HTTP/3：reqwest 的 h3 仍是 unstable，单独用 quinn + h3 发；rustls / aws-lc-rs 与 reqwest 同一套
+quinn = { version = "0.11.12", default-features = false, features = ["runtime-tokio", "rustls-aws-lc-rs"] }
+h3 = "0.0.8"
+h3-quinn = "0.0.10"
+# HTTP/3 响应的透明解压（reqwest 内部用的同一个库）与请求体流式转发
+async-compression = { version = "0.4.52", features = ["tokio", "gzip", "brotli", "zstd"] }
+tokio-util = { version = "0.7.20", features = ["io"] }
+http-body-util = "0.1.5"
 
 # dev
 wiremock = "0.6.5"

@@ -48,6 +48,16 @@ fn header_value<'a>(view: &'a ResponseView, name: &str) -> Option<&'a str> {
         .map(|(_, v)| v.as_str())
 }
 
+/// 响应头宣告了 HTTP/3（`Alt-Svc: h3=...`），而这次不是走的 HTTP/3。
+fn advertises_h3(view: &ResponseView) -> bool {
+    view.meta.http_version.as_deref() != Some("HTTP/3")
+        && header_value(view, "alt-svc").is_some_and(|v| {
+            v.split(',').any(|entry| {
+                entry.trim_start().starts_with("h3=") || entry.trim_start().starts_with("h3-")
+            })
+        })
+}
+
 fn dash() -> String {
     "—".to_string()
 }
@@ -237,6 +247,15 @@ impl RequestTab {
                     .pb_1()
                     .gap_2()
                     .child(summary)
+                    // 服务器通过 Alt-Svc 宣告了 HTTP/3，而这次没走：提示去请求选项里试
+                    .when(advertises_h3(view), |v| {
+                        v.child(
+                            div()
+                                .text_xs()
+                                .text_color(cx.theme().muted_foreground)
+                                .child(tr!("info.alt_svc_h3")),
+                        )
+                    })
                     .child(section_title(
                         tr!("info.headers_title", count = view.header_rows.len()),
                         cx,

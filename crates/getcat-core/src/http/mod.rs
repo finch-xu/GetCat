@@ -2,6 +2,9 @@
 
 mod connect;
 mod error;
+mod http3;
+#[cfg(test)]
+mod http3_tests;
 mod probe;
 mod tls_config;
 mod trace;
@@ -326,6 +329,8 @@ pub enum StreamEvent {
 pub struct Client {
     inner: reqwest::Client,
     handshakes: Arc<Mutex<HashMap<String, TlsDetails>>>,
+    /// 选了 HTTP/3 的 client：请求改由 quinn + h3 发出（reqwest client 仍留给取令牌等旁路请求）
+    h3: Option<Arc<http3::H3Client>>,
 }
 
 impl Client {
@@ -333,6 +338,7 @@ impl Client {
         Client {
             inner,
             handshakes: Arc::default(),
+            h3: None,
         }
     }
 
@@ -408,7 +414,7 @@ fn build_one(
 
     let mut builder = reqwest::Client::builder()
         .connect_timeout(CONNECT_TIMEOUT)
-        .default_headers(defaults)
+        .default_headers(defaults.clone())
         .gzip(decompress)
         .brotli(decompress)
         .zstd(decompress)
@@ -418,11 +424,16 @@ fn build_one(
         // 把对端证书塞进响应的 extensions；不开的话 TlsInfo 根本不会被记录，
         // 「证书」页签也就无从谈起
         .tls_info(true);
+    // HTTP/3 的请求不走 reqwest；这个 reqwest client 只发旁路请求（取 OAuth 令牌等），按自动协商配
+    let reqwest_http = match key.http_version {
+        HttpVersionPref::Http3 => HttpVersionPref::Auto,
+        other => other,
+    };
     let tls = TlsOptions {
         verify: settings.verify_tls,
         versions: key.tls_version,
         post_quantum: key.post_quantum,
-        http: key.http_version,
+        http: reqwest_http,
     };
     match tls_config::client_config(&tls, identity) {
         Ok(config) => builder = builder.tls_backend_preconfigured(config),
@@ -440,8 +451,8 @@ fn build_one(
             }
         }
     }
-    builder = match key.http_version {
-        HttpVersionPref::Auto => builder,
+    builder = match reqwest_http {
+        HttpVersionPref::Auto | HttpVersionPref::Http3 => builder,
         HttpVersionPref::Http1 => builder.http1_only(),
         // 对 https 是「ALPN 只提供 h2」，对明文 http 则是 h2c prior knowledge——
         // 后者多数服务端不支持，属于用户显式选 HTTP/2 的代价
@@ -461,7 +472,29 @@ fn build_one(
         jar.set_enabled(settings.cookies_enabled);
         builder = builder.cookie_provider(Arc::new(jar.clone()));
     }
-    Client::new(builder.build().expect("reqwest client"))
+    let mut client = Client::new(builder.build().expect("reqwest client"));
+    if key.http_version == HttpVersionPref::Http3 {
+        let tls = TlsOptions {
+            http: HttpVersionPref::Http3,
+            ..tls
+        };
+        let h3 = http3::H3Settings {
+            timeout: (settings.timeout_secs > 0)
+                .then(|| Duration::from_secs(settings.timeout_secs)),
+            follow_redirects: settings.follow_redirects,
+            max_redirects: settings.max_redirects,
+            decompress,
+            defaults: defaults.clone(),
+            proxy: settings.proxy.clone(),
+            fresh_connection: key.fresh_connection,
+        };
+        client.h3 = Some(Arc::new(http3::H3Client::new(
+            tls_config::client_config(&tls, identity),
+            h3,
+            jar.cloned(),
+        )));
+    }
+    client
 }
 
 /// 按代理设置配置 builder。手动模式的地址在设置界面已校验；这里仍解析失败（比如变量展开后不合法）
@@ -958,6 +991,46 @@ pub(crate) async fn execute_with_threshold(
     }
 }
 
+/// 收到响应头时的响应，与底层传输无关：reqwest（HTTP/1.1、HTTP/2）与 quinn + h3（HTTP/3）
+/// 都转成它，之后的接收、落盘、进度、证书体检共用一条路径。
+pub(crate) struct Incoming {
+    status: reqwest::StatusCode,
+    headers: HeaderMap,
+    version: reqwest::Version,
+    /// 跟随跳转后的最终 URL
+    url: Url,
+    remote_addr: Option<std::net::SocketAddr>,
+    /// 对端叶子证书（DER）
+    peer_cert: Option<Vec<u8>>,
+    /// 正文长度（已知时；解压后的正文不知道）
+    content_length: Option<u64>,
+    body: futures::stream::BoxStream<'static, Result<Bytes, RequestError>>,
+}
+
+impl Incoming {
+    fn from_reqwest(resp: reqwest::Response) -> Incoming {
+        // extensions 必须在 bytes_stream() 消费掉 resp 之前读走
+        let peer_cert = resp
+            .extensions()
+            .get::<reqwest::tls::TlsInfo>()
+            .and_then(|info| info.peer_certificate())
+            .map(<[u8]>::to_vec);
+        Incoming {
+            status: resp.status(),
+            headers: resp.headers().clone(),
+            version: resp.version(),
+            url: resp.url().clone(),
+            remote_addr: resp.remote_addr(),
+            peer_cert,
+            content_length: resp.content_length(),
+            body: resp
+                .bytes_stream()
+                .map(|chunk| chunk.map_err(RequestError::from))
+                .boxed(),
+        }
+    }
+}
+
 /// 发送前的鉴权准备：OAuth 2.0 取令牌、AWS SigV4 签名。
 async fn authorize(client: &Client, req: &mut HttpRequest) -> Result<(), RequestError> {
     if let Some(config) = req.oauth2.take() {
@@ -979,20 +1052,17 @@ async fn authorize(client: &Client, req: &mut HttpRequest) -> Result<(), Request
 /// 只在「401 + 能用的 Digest challenge」时重发，且只重发一次——第二次还是 401 就原样
 /// 交给用户（密码错了），不会循环。重发前从保留的 `HttpRequest` 重建请求：内存 body
 /// 是克隆，文件 / multipart 文件重新打开，所以流式请求体也能重放。
-async fn send_with_digest(
-    client: &Client,
-    req: HttpRequest,
-) -> Result<reqwest::Response, RequestError> {
+async fn send_with_digest(client: &Client, req: HttpRequest) -> Result<Incoming, RequestError> {
     let Some(credentials) = req.digest.clone() else {
         return send_once(client, req).await;
     };
     let mut retry = req.clone();
     let resp = send_once(client, req).await?;
-    if resp.status() != reqwest::StatusCode::UNAUTHORIZED {
+    if resp.status != reqwest::StatusCode::UNAUTHORIZED {
         return Ok(resp);
     }
     let challenges: Vec<String> = resp
-        .headers()
+        .headers
         .get_all(reqwest::header::WWW_AUTHENTICATE)
         .iter()
         .filter_map(|v| v.to_str().ok().map(str::to_string))
@@ -1079,8 +1149,9 @@ async fn hash_file(path: &Path) -> std::io::Result<String> {
         .collect())
 }
 
-/// 把 `HttpRequest` 变成 reqwest 请求并发出，只等到响应头。
-async fn send_once(client: &Client, req: HttpRequest) -> Result<reqwest::Response, RequestError> {
+/// 把 `HttpRequest` 变成 reqwest 请求并发出，只等到响应头。选了 HTTP/3 的 client
+/// 同样用 reqwest 的 builder 组装请求（头、multipart、文件流），最后一步交给 quinn + h3。
+async fn send_once(client: &Client, req: HttpRequest) -> Result<Incoming, RequestError> {
     let mut builder = client.request(to_reqwest_method(req.method), req.url.clone());
 
     // multipart 的 Content-Type 含 boundary，只能由 reqwest 生成；reqwest 的 header() 是 append 语义，
@@ -1167,23 +1238,26 @@ async fn send_once(client: &Client, req: HttpRequest) -> Result<reqwest::Respons
     }
 
     trace::begin_hop(req.url.as_str());
-    let resp = builder.send().await?;
-    trace::response_headers(resp.status().as_u16());
+    let resp = match &client.h3 {
+        Some(h3) => h3.send(builder.build()?).await?,
+        None => Incoming::from_reqwest(builder.send().await?),
+    };
+    trace::response_headers(resp.status.as_u16());
     Ok(resp)
 }
 
 /// 读完响应：头、证书、按阈值落盘的 body、进度。
 async fn receive(
-    resp: reqwest::Response,
+    resp: Incoming,
     client: &Client,
     started: Instant,
     progress: Option<mpsc::Sender<StreamEvent>>,
     spill_threshold: u64,
     trace: &ConnTrace,
 ) -> Result<HttpResponse, RequestError> {
-    let status = resp.status();
+    let status = resp.status;
     let headers: Vec<(String, String)> = resp
-        .headers()
+        .headers
         .iter()
         .map(|(k, v)| {
             (
@@ -1193,19 +1267,17 @@ async fn receive(
         })
         .collect();
     let content_type = resp
-        .headers()
+        .headers
         .get(CONTENT_TYPE)
         .and_then(|v| v.to_str().ok())
         .map(str::to_string);
-    let total = resp.content_length();
-    let http_version = Some(version_label(resp.version()));
-    // 主机名取最终 URL（跟随跳转之后），证书是跟这个主机握的手。
-    // extensions 必须在 bytes_stream() 消费掉 resp 之前读走。
+    let total = resp.content_length;
+    let http_version = Some(version_label(resp.version));
+    // 主机名取最终 URL（跟随跳转之后），证书是跟这个主机握的手
     let certificate = resp
-        .extensions()
-        .get::<reqwest::tls::TlsInfo>()
-        .and_then(|info| info.peer_certificate())
-        .and_then(|der| tls::inspect(der, resp.url().host_str().unwrap_or("")))
+        .peer_cert
+        .as_deref()
+        .and_then(|der| tls::inspect(der, resp.url.host_str().unwrap_or("")))
         .map(Box::new);
     let connection = connection_info(&resp, client, trace);
 
@@ -1222,7 +1294,7 @@ async fn receive(
     let forward_chunks = crate::sse::is_sse(content_type.as_deref());
 
     let mut sink = Sink::with_capacity(total, spill_threshold);
-    let mut stream = resp.bytes_stream();
+    let mut stream = resp.body;
     let mut last_report = Instant::now();
     let mut ttfb = None;
     while let Some(chunk) = stream.next().await {
@@ -1285,8 +1357,8 @@ fn authority(url: &Url) -> String {
 
 /// 远端地址、最终 URL 与 TLS 参数。新连接用这次握手追踪到的参数并记在 client 上；
 /// 复用连接没有握手，取同一 client 同一主机最近一次握手的结果。
-fn connection_info(resp: &reqwest::Response, client: &Client, trace: &ConnTrace) -> ConnectionInfo {
-    let url = resp.url();
+fn connection_info(resp: &Incoming, client: &Client, trace: &ConnTrace) -> ConnectionInfo {
+    let url = &resp.url;
     let authority = authority(url);
     let tls = if url.scheme() == "https" {
         match trace.tls_details() {
@@ -1300,7 +1372,7 @@ fn connection_info(resp: &reqwest::Response, client: &Client, trace: &ConnTrace)
         None
     };
     ConnectionInfo {
-        remote_addr: resp.remote_addr().map(|a| a.to_string()),
+        remote_addr: resp.remote_addr.map(|a| a.to_string()),
         final_url: url.to_string(),
         tls,
     }
