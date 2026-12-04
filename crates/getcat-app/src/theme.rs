@@ -5,6 +5,12 @@
 //! `title_bar` / `sidebar` / `tab_bar` 才是窗口底。选中标签取卡片面，与窗口底拉开层次。
 //! 主色是一支偏沉的蓝（浅 #1f62d0 / 深 #2f6bdb），两者上的白字都 ≥ 4.5:1。
 //!
+//! 2026-12 换用中国传统色（设计稿 `design/theme-palette.html`）：主色靛青 #1661ab /
+//! 景泰蓝 #2775b6，窗口底霜白 / 燕颔蓝，深色卡片面鸽蓝。上游会把选区不透明度压到
+//! ≤ 30%、列表与表格当前行压到 ≤ 20%，所以 theme.json 里这几项填的是**饱和的原色**，
+//! 由上限去淡化；填浅色原色会淡到看不见。列表当前行显式带了更低的 alpha：
+//! 侧栏选中行上压着方法名，底色再深方法色就掉到 4.5:1 以下。
+//!
 //! 主题不是每次切换后打补丁，而是替换 [`Theme`] 的 `light_theme` /
 //! `dark_theme` 两个配置：此后 `Theme::change` 与
 //! `Theme::sync_system_appearance` 自动用这两套，跟随系统外观也不会退回
@@ -101,7 +107,7 @@ impl Palette {
 /// 代码编辑器（请求 Body、响应正文、生成代码）的底色：与卡片面同色，编辑器嵌在卡片里
 /// 不再多出一块色差。
 const LIGHT_EDITOR_BG: u32 = 0xffffff;
-const DARK_EDITOR_BG: u32 = 0x1b1e23;
+const DARK_EDITOR_BG: u32 = 0x1c2938;
 
 /// 给主题配置补上与明暗一致的语法高亮。
 ///
@@ -232,21 +238,61 @@ mod tests {
 
             Theme::change(ThemeMode::Light, None, cx);
             assert_eq!(hex(cx.theme().background), 0xffffff);
-            assert_eq!(hex(cx.theme().foreground), 0x15181c);
-            assert_eq!(hex(cx.theme().primary), 0x1f62d0);
-            assert_eq!(hex(cx.theme().sidebar), 0xf2f3f5);
-            assert_eq!(hex(cx.theme().title_bar), 0xf2f3f5);
-            assert_eq!(hex(cx.theme().border), 0xe3e6eb);
-            assert_eq!(hex(cx.theme().muted_foreground), 0x545c66);
+            assert_eq!(hex(cx.theme().foreground), 0x131824);
+            assert_eq!(hex(cx.theme().primary), 0x1661ab);
+            assert_eq!(hex(cx.theme().sidebar), 0xf2f3f4);
+            assert_eq!(hex(cx.theme().title_bar), 0xf2f3f4);
+            assert_eq!(hex(cx.theme().border), 0xe0e7ef);
+            assert_eq!(hex(cx.theme().muted_foreground), 0x475164);
 
             Theme::change(ThemeMode::Dark, None, cx);
-            assert_eq!(hex(cx.theme().background), 0x1b1e23);
-            assert_eq!(hex(cx.theme().foreground), 0xe8eaed);
-            assert_eq!(hex(cx.theme().primary), 0x2f6bdb);
-            assert_eq!(hex(cx.theme().sidebar), 0x131518);
-            assert_eq!(hex(cx.theme().title_bar), 0x131518);
-            assert_eq!(hex(cx.theme().border), 0x2b3037);
-            assert_eq!(hex(cx.theme().muted_foreground), 0xaab1ba);
+            assert_eq!(hex(cx.theme().background), 0x1c2938);
+            assert_eq!(hex(cx.theme().foreground), 0xe0e7ef);
+            assert_eq!(hex(cx.theme().primary), 0x2775b6);
+            assert_eq!(hex(cx.theme().sidebar), 0x131824);
+            assert_eq!(hex(cx.theme().title_bar), 0x131824);
+            assert_eq!(hex(cx.theme().border), 0x2b333e);
+            assert_eq!(hex(cx.theme().muted_foreground), 0xc1c8d6);
+        });
+    }
+
+    /// 合成到底色上的最终颜色（不透明度按 alpha 线性混合）。
+    fn over(fg: Hsla, bg: u32) -> u32 {
+        let f = gpui_kit::Rgba::from(fg);
+        let a = f.a;
+        let ch = |fv: f32, shift: u32| {
+            let bv = ((bg >> shift) & 0xff) as f32;
+            ((fv * 255.0) * a + bv * (1.0 - a)).round() as u32
+        };
+        (ch(f.r, 16) << 16) | (ch(f.g, 8) << 8) | ch(f.b, 0)
+    }
+
+    /// HSLA ⇄ RGB 往返有舍入，逐通道允许 1 的误差。
+    fn assert_close(actual: u32, expected: u32) {
+        let close = [16, 8, 0].iter().all(|shift| {
+            let a = ((actual >> shift) & 0xff) as i32;
+            let e = ((expected >> shift) & 0xff) as i32;
+            (a - e).abs() <= 1
+        });
+        assert!(close, "实际 #{actual:06x}，期望约 #{expected:06x}");
+    }
+
+    /// 选区必须看得见：上游把选区不透明度压到 ≤ 30%，原色太浅时叠到卡片面上
+    /// 只剩 3% 的亮度差（旧配色的 #d6e4fa 在白底上就是 #f3f7fe）。这里钉住
+    /// 合成后的颜色，防止有人再填回浅色原色。
+    #[gpui_kit::test]
+    fn selection_stays_visible_after_the_alpha_cap(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            install(cx);
+
+            Theme::change(ThemeMode::Light, None, cx);
+            assert_eq!(hex(cx.theme().selection), 0x1661ab, "选区原色应为靛青");
+            assert_close(over(cx.theme().selection, LIGHT_EDITOR_BG), 0xb9d0e6);
+
+            Theme::change(ThemeMode::Dark, None, cx);
+            assert_eq!(hex(cx.theme().selection), 0x4b9cd3, "深色选区原色应为瑶碧");
+            assert_close(over(cx.theme().selection, DARK_EDITOR_BG), 0x2a4c66);
         });
     }
 }
