@@ -128,7 +128,7 @@ jobs:
 
           $payload = Join-Path $env:RUNNER_TEMP 'msi-payload'
           New-Item -ItemType Directory -Force -Path $payload | Out-Null
-          foreach ($name in 'getcat.exe', 'LICENSE', 'install-source.txt') {
+          foreach ($name in 'getcat.exe', 'LICENSE', 'THIRD-PARTY.md', 'install-source.txt') {
             Set-Content -LiteralPath (Join-Path $payload $name) -Value 'placeholder' -NoNewline
           }
 
