@@ -15,6 +15,7 @@ mod state;
 mod templates;
 mod theme;
 mod ui;
+mod window_bounds;
 
 // 界面文案：crates/getcat-app/locales/app.yml；找不到当前语言的 key 时退回英文
 rust_i18n::i18n!("locales", fallback = "en");
@@ -235,9 +236,19 @@ fn current_workspace(cx: &App) -> Option<Entity<Workspace>> {
 /// app_owns_titlebar_drag；Linux 额外申请客户端装饰（与 gpui-component story 同款），
 /// 得不到时 gpui 回退到服务端装饰、TitleBar 自动不画控制按钮。
 fn window_options(cx: &App) -> WindowOptions {
+    // Size from the primary display's work area so the title bar never opens off-screen
+    // on small displays (see window_bounds.rs). Without display info (headless / early
+    // Wayland) fall back to gpui's centering.
+    let initial = cx
+        .primary_display()
+        .map(|display| window_bounds::initial_window(display.visible_bounds()));
     WindowOptions {
-        window_bounds: Some(WindowBounds::centered(None, size(px(1280.), px(820.)), cx)),
-        window_min_size: Some(size(px(800.), px(520.))),
+        window_bounds: Some(
+            initial
+                .map(|w| w.bounds)
+                .unwrap_or_else(|| WindowBounds::centered(None, window_bounds::PREFERRED_SIZE, cx)),
+        ),
+        window_min_size: Some(initial.map_or(window_bounds::MIN_SIZE, |w| w.min_size)),
         #[cfg(target_os = "linux")]
         window_background: WindowBackgroundAppearance::Transparent,
         #[cfg(target_os = "linux")]
