@@ -1,0 +1,27 @@
+## GetCat 1.3.0
+
+### ✨ Nouveautés
+- **Diagnostic réseau (`DIAG`)** : ajout d’un type de requête **Diagnostic réseau** dans le menu de type de requête de la barre d’URL pour analyser la connectivité de bout en bout vers n’importe quelle IP, domaine ou URL d’API sans quitter GetCat :
+  - Détection de la sortie locale, du proxy et des environnements Fake-IP / CGNAT ;
+  - Requêtes DNS RFC 1035 en Rust pur comparant le DNS système à un serveur DNS public configurable ;
+  - Sondage de joignabilité et de latence TCP / ICMP en double pile (IPv4 / IPv6) ;
+  - Traceroute multiplateforme sans privilèges (macOS, Linux, Windows) avec résolution inverse PTR asynchrone ;
+  - Sonde TLS 1.2 / 1.3, échange de clés post-quantique, HTTP/2 et HTTP/3, ainsi qu’inspection complète de la chaîne de certificats X.509 ;
+  - Options configurables (famille IP, nombre maximal de sauts, sondes par saut, PTR, DNS public), export de rapport Markdown / CLI, bascule entre disposition gauche/droite et haut/bas via le bouton de division de l’espace de travail, et bouton raccourci **Ouvrir le diagnostic réseau** sur les réponses HTTP en échec ouvrant un onglet `DIAG` prérempli à côté.
+- **Menu unifié de type de requête et badges sémantiques** : le sélecteur de méthode de la barre d’URL devient un panneau contextuel avec une grille 4×2 des méthodes HTTP et des sections **Temps réel** (WebSocket, préréglage GET **Flux d’événements SSE**), **Protocoles IA** (MCP) et **Diagnostics réseau** (`DIAG`), entièrement navigable au clavier (flèches, Entrée/Espace, Échap). Les onglets, la barre latérale, l’historique, la palette de commandes et le lanceur affichent des badges cohérents `WS`, `MCP` et `DIAG` ; en cas d’incompatibilité de schéma d’URL, une indication fermable propose de basculer sans modifier l’onglet silencieusement.
+- **Onglets de requête MCP (console à trois volets)** : le débogage MCP quitte le tiroir latéral pour devenir un onglet de requête à part entière, enregistrable dans les collections et héritant des en-têtes, paramètres, authentifications et variables des dossiers. La barre d’URL intègre le choix de version du protocole et la connexion / reconnexion, au-dessus de trois volets redimensionnables : liste filtrable des capacités (outils / ressources / prompts avec compteurs), formulaire généré depuis le schéma (`⌘/Ctrl+Entrée` connecte et appelle) et panneau de résultats (**Résultat**, **JSON-RPC** avec vues **Réponse** / **Requête** brutes, et notifications serveur).
+- **Vue de session WebSocket dédiée** : disposition redimensionnable dédiée affichant l’état de connexion et les compteurs de messages/octets par direction en haut, les en-têtes de handshake / paramètres / authentification et modèles enregistrés à gauche, et à droite une chronologie filtrable (direction + texte) avec suivi automatique intelligent du bas, bouton de défilement vers le bas, barres de défilement horizontale/verticale, panneau de détail fermable et éditeur avec mise en forme JSON, indication JSON non bloquante et vidage automatique après envoi.
+- **Visionneuse de résultats unifiée et rendu Markdown** : les réponses HTTP / SSE, MCP et WebSocket partagent désormais une visionneuse en lecture seule sélectionnable avec JSON formaté/brut, rendu **Markdown / Brut** (activé par défaut pour les flux SSE et réponses `text/markdown`), retour à la ligne automatique, recherche intégrée, copie fidèle à l’affichage et raccourcis unifiés (`⌘/Ctrl+Shift+C` copier, `Alt+Z` retour à la ligne, `Alt+Shift+F` basculer formaté/Markdown, `⌘/Ctrl+F` rechercher).
+- **Diagnostic de la réponse et HSTS dans l’onglet Avancé** : analyse la politique HSTS de la réponse finale (durée, sous-domaines, `preload`, avertissements HTTP en clair / adresse IP / déclaration invalide ou de suppression), signale si la vérification TLS est désactivée et résume les en-têtes de diagnostic clés (`Cache-Status`, `Age`, `Cache-Control`, `Via`, `Server-Timing`, `X-Request-ID`, `Retry-After`).
+- **En-têtes courants étendus à WebSocket et MCP** : ajout des catégories WebSocket et MCP affichées en priorité selon le protocole actif, filtrage automatique des en-têtes gérés par le protocole, et ouverture directe aux côtés des en-têtes de handshake WebSocket ou sous les paramètres MCP sans masquer le tableau.
+
+### 🔄 Changements
+- Suppression de l’ancien tiroir MCP de la barre d’outils droite au profit des onglets de requête MCP accessibles depuis le menu de type de requête.
+- Mise en avant du bouton nouvel onglet (`+`) de la barre d’onglets avec la couleur d’accentuation principale pour une meilleure lisibilité en thèmes clair et sombre.
+
+### 🔧 Corrections
+- Le lanceur de collection et `getcat-cli` ignorent désormais les requêtes non HTTP (WebSocket, MCP et Diagnostic réseau) et indiquent clairement le nombre de requêtes ignorées dans l’interface et sur `stderr`.
+- Préfiltrage natif des métadonnées de polices à chasse fixe (CoreText sur macOS, fontdb sur Linux) et validation paresseuse au démarrage afin d’éliminer les avertissements superflus de police GPUI et d’accélérer le lancement.
+
+### ⚠️ Notes de rétrogradation
+Les versions `1.2.x` peuvent toujours lire les fichiers enregistrés par `1.3.0` (les requêtes HTTP simples restent identiques), mais les requêtes **MCP** et **Diagnostic réseau** enregistrées apparaissent comme de simples requêtes HTTP dans `1.2.x` ; leur édition et réécriture (ainsi que celles de requêtes WebSocket) dans une version antérieure supprimeront le type de requête explicite et les réglages MCP / diagnostic associés.
