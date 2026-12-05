@@ -1089,12 +1089,6 @@ kind_menu:
     zh-TW: "新"
     ja: "新機能"
     fr: "Nouveau"
-  paste_hint:
-    en: "Tip: pasting a wss:// URL also suggests switching to WebSocket"
-    zh-CN: "提示：直接粘贴 wss:// 地址也会建议切换到 WebSocket"
-    zh-TW: "提示：直接貼上 wss:// 位址也會建議切換到 WebSocket"
-    ja: "ヒント：wss:// の URL を貼り付けても WebSocket への切り替えを提案します"
-    fr: "Astuce : coller une URL wss:// propose aussi de passer en WebSocket"
 
 url_bar:
   hint_ws_url:

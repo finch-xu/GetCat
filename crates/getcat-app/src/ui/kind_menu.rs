@@ -1,13 +1,13 @@
-//! The request kind menu on the left of the URL bar: HTTP methods, realtime connections
-//! (WebSocket, SSE preset) and AI protocols (MCP) in one grouped menu. Picking an entry only
-//! switches what the current tab offers; it never creates a tab.
+//! The request kind menu on the left of the URL bar: HTTP methods (4×2 grid), realtime
+//! connections (WebSocket, SSE preset) and AI protocols (MCP) in one grouped popover panel.
+//! Picking an entry only switches what the current tab offers; it never creates a tab.
 
-use getcat_core::model::{Method, RequestKind};
+use getcat_core::model::{Method, RequestBadge, RequestKind};
 use gpui_kit::component::{
-    ActiveTheme,
+    ActiveTheme, Icon, IconName, Sizable as _,
     button::{Button, ButtonVariants},
     h_flex,
-    menu::{DropdownMenu as _, PopupMenu, PopupMenuItem},
+    popover::{Popover, PopoverState},
     v_flex,
 };
 use gpui_kit::prelude::FluentBuilder as _;
@@ -27,6 +27,41 @@ pub enum KindPick {
     Mcp,
 }
 
+/// Visual order of all selectable entries in the kind menu:
+/// row 1 (0..=3): GET, POST, PUT, PATCH
+/// row 2 (4..=6): DELETE, HEAD, OPTIONS
+/// realtime (7..=8): WebSocket, SSE
+/// AI protocols (9): MCP
+const ALL_PICKS: [KindPick; 10] = [
+    KindPick::Method(Method::Get),
+    KindPick::Method(Method::Post),
+    KindPick::Method(Method::Put),
+    KindPick::Method(Method::Patch),
+    KindPick::Method(Method::Delete),
+    KindPick::Method(Method::Head),
+    KindPick::Method(Method::Options),
+    KindPick::WebSocket,
+    KindPick::Sse,
+    KindPick::Mcp,
+];
+
+const PANEL_WIDTH: f32 = 312.;
+
+/// Keyboard navigation state for an open kind menu popover.
+struct KindMenuNav {
+    focus_handle: FocusHandle,
+    highlighted: Option<usize>,
+}
+
+impl KindMenuNav {
+    fn new(cx: &mut App) -> Self {
+        Self {
+            focus_handle: cx.focus_handle(),
+            highlighted: None,
+        }
+    }
+}
+
 impl RequestTab {
     pub fn apply_kind_pick(&mut self, pick: KindPick, window: &mut Window, cx: &mut Context<Self>) {
         match pick {
@@ -40,123 +75,504 @@ impl RequestTab {
     /// The kind button inside the URL capsule; WS and MCP get a tinted background so they read
     /// as a different kind of request.
     pub fn render_kind_button(&self, cx: &mut Context<Self>) -> AnyElement {
-        let badge = self.badge(cx);
-        let color = badge_color(badge, cx);
-        let chip = badge_chip_bg(badge, cx);
-        let current = (self.kind, self.method);
-        let tab = cx.entity().downgrade();
-        div()
-            .flex_none()
-            .h_full()
-            .when_some(chip, |d, bg| d.bg(bg))
-            .child(
-                Button::new("kind-select")
-                    .ghost()
-                    .h_full()
-                    .px_3()
-                    .rounded_none()
-                    .dropdown_caret(true)
-                    .text_color(color)
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .label(badge.label())
-                    .accessibility_label(tr!("url_bar.kind_aria", kind = badge.label()))
-                    .dropdown_menu(move |menu, _, cx| build_menu(menu, tab.clone(), current, cx)),
-            )
-            .into_any_element()
+        KindMenuTrigger {
+            tab: cx.entity().downgrade(),
+            tab_id: cx.entity_id(),
+            badge: self.badge(cx),
+            kind: self.kind,
+            method: self.method,
+        }
+        .into_any_element()
     }
 }
 
-fn build_menu(
-    menu: PopupMenu,
+#[derive(IntoElement)]
+struct KindMenuTrigger {
     tab: WeakEntity<RequestTab>,
+    tab_id: EntityId,
+    badge: RequestBadge,
+    kind: RequestKind,
+    method: Method,
+}
+
+impl RenderOnce for KindMenuTrigger {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let color = badge_color(self.badge, cx);
+        let chip = badge_chip_bg(self.badge, cx);
+        let inner_radius = (cx.theme().radius_lg - px(1.)).max(px(0.));
+        let nav_key = SharedString::from(format!("kind-menu-nav:{}", self.tab_id.as_u64()));
+        let nav = window.use_keyed_state(nav_key, cx, |_, cx| KindMenuNav::new(cx));
+        let focus_handle = nav.read(cx).focus_handle.clone();
+        let tab = self.tab.clone();
+        let current = (self.kind, self.method);
+
+        div()
+            .flex_none()
+            .h_full()
+            .rounded_l(inner_radius)
+            .when_some(chip, |d, bg| d.bg(bg))
+            .child(
+                Popover::new(("kind-menu", self.tab_id.as_u64()))
+                    .anchor(Anchor::TopLeft)
+                    .offset(px(6.))
+                    // Fill the full 40px URL capsule height so the popup anchors cleanly below it.
+                    .trigger_style(StyleRefinement::default().h_full())
+                    .track_focus(&focus_handle)
+                    .on_open_change({
+                        let nav = nav.clone();
+                        move |_, _, cx| {
+                            nav.update(cx, |state, cx| {
+                                state.highlighted = None;
+                                cx.notify();
+                            });
+                        }
+                    })
+                    .trigger(
+                        Button::new("kind-select")
+                            .ghost()
+                            .h_full()
+                            .px_3()
+                            .rounded_none()
+                            .rounded_l(inner_radius)
+                            .dropdown_caret(true)
+                            .text_color(color)
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .label(self.badge.label())
+                            .accessibility_label(tr!(
+                                "url_bar.kind_aria",
+                                kind = self.badge.label()
+                            )),
+                    )
+                    .content(move |_, _, cx| {
+                        let popover = cx.entity().downgrade();
+                        render_panel(popover, tab.clone(), nav.clone(), current, cx)
+                    }),
+            )
+    }
+}
+
+fn current_index(kind: RequestKind, method: Method) -> usize {
+    match kind {
+        RequestKind::Http => Method::ALL.iter().position(|&m| m == method).unwrap_or(0),
+        RequestKind::WebSocket => 7,
+        RequestKind::Mcp => 9,
+    }
+}
+
+fn step_index(current: usize, key: &str) -> Option<usize> {
+    match key {
+        "down" => Some(match current {
+            0 => 4,
+            1 => 5,
+            2 | 3 => 6,
+            4..=6 => 7,
+            7 => 8,
+            8 => 9,
+            9 => 0,
+            _ => return None,
+        }),
+        "up" => Some(match current {
+            0..=3 => 9,
+            4 => 0,
+            5 => 1,
+            6 => 2,
+            7 => 4,
+            8 => 7,
+            9 => 8,
+            _ => return None,
+        }),
+        "right" => Some((current + 1) % ALL_PICKS.len()),
+        "left" => Some((current + ALL_PICKS.len() - 1) % ALL_PICKS.len()),
+        _ => None,
+    }
+}
+
+fn apply_and_dismiss(
+    pick: KindPick,
+    popover: &WeakEntity<PopoverState>,
+    tab: &WeakEntity<RequestTab>,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    // Dismiss before focusing the URL input so PopoverState's focus restoration on close
+    // does not steal focus back from the URL bar.
+    if let Some(p) = popover.upgrade() {
+        p.update(cx, |s, cx| s.dismiss(window, cx));
+    }
+    if let Some(tab) = tab.upgrade() {
+        tab.update(cx, |t, cx| {
+            t.apply_kind_pick(pick, window, cx);
+            // Hand focus back to the URL bar so ⌘⏎ reaches the tab immediately.
+            t.focus_url(window, cx);
+        });
+    }
+}
+
+fn render_panel(
+    popover: WeakEntity<PopoverState>,
+    tab: WeakEntity<RequestTab>,
+    nav: Entity<KindMenuNav>,
     (kind, method): (RequestKind, Method),
     cx: &App,
-) -> PopupMenu {
-    let pick = move |p: KindPick| {
+) -> AnyElement {
+    let active_idx = current_index(kind, method);
+    let highlighted = nav.read(cx).highlighted;
+    let focus_handle = nav.read(cx).focus_handle.clone();
+    let is_dark = cx.theme().is_dark();
+
+    let method_cell = |idx: usize, m: Method| {
+        let active = kind == RequestKind::Http && method == m;
+        let kb_focused = highlighted == Some(idx);
+        let color = badge_color(RequestBadge::Method(m), cx);
+        let active_bg = color.opacity(if is_dark { 0.20 } else { 0.12 });
+        let active_border = color.opacity(if is_dark { 0.45 } else { 0.35 });
+        let hover_bg = cx.theme().list_hover;
+        let ring = cx.theme().ring;
+
+        let (bg, border) = match (active, kb_focused) {
+            (true, true) => (active_bg, ring),
+            (true, false) => (active_bg, active_border),
+            (false, true) => (hover_bg, ring),
+            (false, false) => (transparent_black(), transparent_black()),
+        };
+
+        let popover = popover.clone();
         let tab = tab.clone();
-        move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
-            if let Some(tab) = tab.upgrade() {
-                tab.update(cx, |t, cx| {
-                    t.apply_kind_pick(p, window, cx);
-                    // The popover held focus; hand it back so ⌘⏎ reaches the tab again.
-                    t.focus_url(window, cx);
-                });
-            }
-        }
-    };
-    let mut menu = menu
-        .min_w(px(320.))
-        .item(PopupMenuItem::label(tr!("kind_menu.group_http")));
-    for m in Method::ALL {
-        let checked = kind == RequestKind::Http && method == m;
-        let color = badge_color(getcat_core::model::RequestBadge::Method(m), cx);
-        menu = menu.item(
-            PopupMenuItem::element(move |_, _| {
+        div()
+            .id(("kind-method", idx))
+            .flex_1()
+            .min_w_0()
+            .h(px(30.))
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded(cx.theme().radius)
+            .border_1()
+            .border_color(border)
+            .bg(bg)
+            .cursor_pointer()
+            .role(Role::MenuItem)
+            .aria_label(m.as_str())
+            .when(!active && !kb_focused, |d| d.hover(|s| s.bg(hover_bg)))
+            .on_click(move |_, window, cx| {
+                apply_and_dismiss(KindPick::Method(m), &popover, &tab, window, cx);
+            })
+            .child(
                 div()
-                    .text_sm()
+                    .text_xs()
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(color)
-                    .child(m.as_str())
-            })
-            .checked(checked)
-            .accessibility_label(m.as_str())
-            .on_click(pick(KindPick::Method(m))),
-        );
-    }
-    let muted = cx.theme().muted_foreground;
-    let rich = move |title: SharedString, desc: SharedString, tag: Option<SharedString>| {
-        PopupMenuItem::element(move |_, _| {
-            h_flex()
-                .gap_3()
-                .items_center()
+                    .child(m.as_str()),
+            )
+    };
+
+    let row1 = h_flex()
+        .gap_1p5()
+        .children((0..4).map(|idx| method_cell(idx, Method::ALL[idx])));
+    let row2 = h_flex()
+        .gap_1p5()
+        .children((4..7).map(|idx| method_cell(idx, Method::ALL[idx])))
+        // Keep the second row aligned with the 4-column grid above.
+        .child(div().flex_1().min_w_0());
+
+    let ws_color = badge_color(RequestBadge::WebSocket, cx);
+    let sse_color = badge_color(RequestBadge::Method(Method::Get), cx);
+    let mcp_color = badge_color(RequestBadge::Mcp, cx);
+
+    let key_nav = nav.clone();
+    let key_popover = popover.clone();
+    let key_tab = tab.clone();
+
+    v_flex()
+        .id("kind-menu-panel")
+        .w(px(PANEL_WIDTH))
+        .gap_2p5()
+        .track_focus(&focus_handle)
+        .on_key_down(move |ev: &KeyDownEvent, window, cx| {
+            let m = &ev.keystroke.modifiers;
+            if m.control || m.alt || m.platform {
+                return;
+            }
+            let key = ev.keystroke.key.as_str();
+            if let Some(next) = step_index(key_nav.read(cx).highlighted.unwrap_or(active_idx), key)
+            {
+                key_nav.update(cx, |state, cx| {
+                    state.highlighted = Some(next);
+                    cx.notify();
+                });
+                cx.stop_propagation();
+            } else if matches!(key, "enter" | "space") {
+                let target = key_nav.read(cx).highlighted.unwrap_or(active_idx);
+                if let Some(&pick) = ALL_PICKS.get(target) {
+                    apply_and_dismiss(pick, &key_popover, &key_tab, window, cx);
+                }
+                cx.stop_propagation();
+            }
+        })
+        .child(
+            v_flex()
+                .gap_1p5()
+                .child(section_header(tr!("kind_menu.group_http"), cx))
+                .child(v_flex().gap_1p5().child(row1).child(row2)),
+        )
+        .child(divider(cx))
+        .child(
+            v_flex()
+                .gap_1p5()
+                .child(section_header(tr!("kind_menu.group_realtime"), cx))
                 .child(
                     v_flex()
-                        .flex_1()
-                        .min_w_0()
-                        .child(
-                            div()
-                                .text_sm()
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .child(title.clone()),
-                        )
-                        .child(div().text_xs().text_color(muted).child(desc.clone())),
-                )
-                .when_some(tag.clone(), |h, tag| {
-                    h.child(div().flex_none().text_xs().text_color(muted).child(tag))
-                })
-        })
+                        .gap_1()
+                        .child(protocol_row(
+                            ProtocolRow {
+                                idx: 7,
+                                id: "kind-ws",
+                                pick: KindPick::WebSocket,
+                                chip_label: "WS",
+                                title: tr!("kind_menu.ws"),
+                                desc: tr!("kind_menu.ws_desc"),
+                                tag: None,
+                                accent: ws_color,
+                                active: kind == RequestKind::WebSocket,
+                                highlighted,
+                                popover: popover.clone(),
+                                tab: tab.clone(),
+                            },
+                            cx,
+                        ))
+                        .child(protocol_row(
+                            ProtocolRow {
+                                idx: 8,
+                                id: "kind-sse",
+                                pick: KindPick::Sse,
+                                chip_label: "SSE",
+                                title: tr!("kind_menu.sse"),
+                                desc: tr!("kind_menu.sse_desc"),
+                                tag: Some(PillTag::Neutral(tr!("kind_menu.sse_badge"))),
+                                accent: sse_color,
+                                active: false,
+                                highlighted,
+                                popover: popover.clone(),
+                                tab: tab.clone(),
+                            },
+                            cx,
+                        )),
+                ),
+        )
+        .child(divider(cx))
+        .child(
+            v_flex()
+                .gap_1p5()
+                .child(section_header(tr!("kind_menu.group_ai"), cx))
+                .child(protocol_row(
+                    ProtocolRow {
+                        idx: 9,
+                        id: "kind-mcp",
+                        pick: KindPick::Mcp,
+                        chip_label: "MCP",
+                        title: tr!("kind_menu.mcp"),
+                        desc: tr!("kind_menu.mcp_desc"),
+                        tag: Some(PillTag::Tinted(tr!("kind_menu.new_badge"), mcp_color)),
+                        accent: mcp_color,
+                        active: kind == RequestKind::Mcp,
+                        highlighted,
+                        popover,
+                        tab,
+                    },
+                    cx,
+                )),
+        )
+        .into_any_element()
+}
+
+fn section_header(label: SharedString, cx: &App) -> Div {
+    div()
+        .text_size(px(11.))
+        .font_weight(FontWeight::MEDIUM)
+        .text_color(cx.theme().muted_foreground)
+        .child(label)
+}
+
+fn divider(cx: &App) -> Div {
+    div().h(px(1.)).bg(cx.theme().border)
+}
+
+enum PillTag {
+    Neutral(SharedString),
+    Tinted(SharedString, Hsla),
+}
+
+struct ProtocolRow {
+    idx: usize,
+    id: &'static str,
+    pick: KindPick,
+    chip_label: &'static str,
+    title: SharedString,
+    desc: SharedString,
+    tag: Option<PillTag>,
+    accent: Hsla,
+    active: bool,
+    highlighted: Option<usize>,
+    popover: WeakEntity<PopoverState>,
+    tab: WeakEntity<RequestTab>,
+}
+
+fn protocol_row(row: ProtocolRow, cx: &App) -> Stateful<Div> {
+    let is_dark = cx.theme().is_dark();
+    let kb_focused = row.highlighted == Some(row.idx);
+    let hover_bg = cx.theme().list_hover;
+    let ring = cx.theme().ring;
+
+    let active_bg = row.accent.opacity(if is_dark { 0.16 } else { 0.08 });
+    let active_border = row.accent.opacity(if is_dark { 0.35 } else { 0.25 });
+
+    let (bg, border) = match (row.active, kb_focused) {
+        (true, true) => (active_bg, ring),
+        (true, false) => (active_bg, active_border),
+        (false, true) => (hover_bg, ring),
+        (false, false) => (transparent_black(), transparent_black()),
     };
-    menu = menu
-        .separator()
-        .item(PopupMenuItem::label(tr!("kind_menu.group_realtime")))
-        .item(
-            rich(tr!("kind_menu.ws"), tr!("kind_menu.ws_desc"), None)
-                .checked(kind == RequestKind::WebSocket)
-                .accessibility_label(tr!("kind_menu.ws"))
-                .on_click(pick(KindPick::WebSocket)),
+
+    let chip_bg = row.accent.opacity(if is_dark { 0.20 } else { 0.12 });
+    let muted_bg = cx.theme().muted;
+    let muted_fg = cx.theme().muted_foreground;
+    let border_subtle = cx.theme().border;
+    let fg = cx.theme().foreground;
+
+    let tag_el = row.tag.map(|tag| match tag {
+        PillTag::Neutral(text) => div()
+            .px(px(6.))
+            .py(px(2.))
+            .rounded_full()
+            .bg(muted_bg)
+            .border_1()
+            .border_color(border_subtle)
+            .text_size(px(10.5))
+            .font_weight(FontWeight::MEDIUM)
+            .text_color(muted_fg)
+            .child(text),
+        PillTag::Tinted(text, color) => div()
+            .px(px(6.))
+            .py(px(2.))
+            .rounded_full()
+            .bg(color.opacity(if is_dark { 0.22 } else { 0.14 }))
+            .text_size(px(10.5))
+            .font_weight(FontWeight::SEMIBOLD)
+            .text_color(color)
+            .child(text),
+    });
+
+    h_flex()
+        .id(row.id)
+        .w_full()
+        .items_center()
+        .gap_2p5()
+        .px_2()
+        .py_2()
+        .rounded(cx.theme().radius)
+        .border_1()
+        .border_color(border)
+        .bg(bg)
+        .cursor_pointer()
+        .role(Role::MenuItem)
+        .aria_label(row.title.clone())
+        .when(!row.active && !kb_focused, |h| h.hover(|s| s.bg(hover_bg)))
+        .on_click(move |_, window, cx| {
+            apply_and_dismiss(row.pick, &row.popover, &row.tab, window, cx);
+        })
+        .child(
+            div()
+                .w(px(42.))
+                .h(px(22.))
+                .flex_none()
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(px(6.))
+                .bg(chip_bg)
+                .text_size(px(11.))
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(row.accent)
+                .child(row.chip_label),
         )
-        .item(
-            rich(
-                tr!("kind_menu.sse"),
-                tr!("kind_menu.sse_desc"),
-                Some(tr!("kind_menu.sse_badge")),
-            )
-            .accessibility_label(tr!("kind_menu.sse"))
-            .on_click(pick(KindPick::Sse)),
+        .child(
+            v_flex()
+                .flex_1()
+                .min_w_0()
+                .gap(px(2.))
+                .child(
+                    div()
+                        .text_size(px(13.))
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(fg)
+                        .child(row.title),
+                )
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(muted_fg)
+                        .line_height(relative(1.35))
+                        .child(row.desc),
+                ),
         )
-        .separator()
-        .item(PopupMenuItem::label(tr!("kind_menu.group_ai")))
-        .item(
-            rich(
-                tr!("kind_menu.mcp"),
-                tr!("kind_menu.mcp_desc"),
-                Some(tr!("kind_menu.new_badge")),
-            )
-            .checked(kind == RequestKind::Mcp)
-            .accessibility_label(tr!("kind_menu.mcp"))
-            .on_click(pick(KindPick::Mcp)),
+        .child(
+            h_flex()
+                .flex_none()
+                .items_center()
+                .gap_1p5()
+                .children(tag_el)
+                .when(row.active, |h| {
+                    h.child(Icon::new(IconName::Check).xsmall().text_color(row.accent))
+                }),
         )
-        .separator()
-        .item(PopupMenuItem::label(tr!("kind_menu.paste_hint")));
-    menu
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Method, RequestKind, current_index, step_index};
+
+    #[test]
+    fn current_index_maps_kinds_and_methods() {
+        for (i, &m) in Method::ALL.iter().enumerate() {
+            assert_eq!(current_index(RequestKind::Http, m), i);
+        }
+        assert_eq!(current_index(RequestKind::WebSocket, Method::Get), 7);
+        assert_eq!(current_index(RequestKind::Mcp, Method::Post), 9);
+    }
+
+    #[test]
+    fn step_index_navigates_grid_rows_and_protocols() {
+        // Row 1 -> Row 2 (col 4 clamps to OPTIONS at index 6)
+        assert_eq!(step_index(0, "down"), Some(4));
+        assert_eq!(step_index(1, "down"), Some(5));
+        assert_eq!(step_index(2, "down"), Some(6));
+        assert_eq!(step_index(3, "down"), Some(6));
+
+        // Row 2 -> WebSocket -> SSE -> MCP -> wrap to GET
+        assert_eq!(step_index(4, "down"), Some(7));
+        assert_eq!(step_index(5, "down"), Some(7));
+        assert_eq!(step_index(6, "down"), Some(7));
+        assert_eq!(step_index(7, "down"), Some(8));
+        assert_eq!(step_index(8, "down"), Some(9));
+        assert_eq!(step_index(9, "down"), Some(0));
+
+        // Upward navigation including wrap-around and protocol -> row 2
+        assert_eq!(step_index(0, "up"), Some(9));
+        assert_eq!(step_index(3, "up"), Some(9));
+        assert_eq!(step_index(4, "up"), Some(0));
+        assert_eq!(step_index(5, "up"), Some(1));
+        assert_eq!(step_index(6, "up"), Some(2));
+        assert_eq!(step_index(7, "up"), Some(4));
+        assert_eq!(step_index(8, "up"), Some(7));
+        assert_eq!(step_index(9, "up"), Some(8));
+
+        // Left / right wrap across all 10 entries
+        assert_eq!(step_index(0, "left"), Some(9));
+        assert_eq!(step_index(9, "right"), Some(0));
+        assert_eq!(step_index(4, "right"), Some(5));
+        assert_eq!(step_index(5, "left"), Some(4));
+
+        // Unhandled key
+        assert_eq!(step_index(0, "escape"), None);
+    }
 }
