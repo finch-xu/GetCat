@@ -466,18 +466,22 @@ impl Workspace {
                     .w_full()
                     .items_start()
                     .child(
-                        // 新建按钮固定在最左，不跟着翻页跑；高度取第一行的行高，与第一行居中对齐
+                        // Pin the new-tab button on the left so it stays put across pages; match
+                        // the first row height and block mouse-down propagation from dragging the
+                        // titlebar.
                         div()
                             .flex_none()
                             .px_1()
                             .h(px(if multi_row { ROW_HEIGHT } else { TAB_HEIGHT }))
                             .flex()
                             .items_center()
+                            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                             .child(
                                 Button::new("new-tab")
-                                    .ghost()
+                                    .primary()
                                     .small()
                                     .icon(IconName::Plus)
+                                    .accessibility_label(tr!("tab.new"))
                                     .tooltip_with_action(tr!("tab.new"), &NewTab, None)
                                     .on_click(
                                         cx.listener(|this, _, window, cx| this.new_tab(window, cx)),
