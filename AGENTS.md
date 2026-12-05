@@ -16,7 +16,7 @@ crates/
 ├─ getcat-app    # GPUI desktop UI: Workspace / RequestTab state (src/state), views (src/ui), i18n, in-app updater
 ├─ getcat-cli    # CLI collection runner (binary: getcat-cli): read-only access to the data directory, reusing core runner/report
 └─ gpui-tokio    # tokio ⇄ gpui bridge (ported from Zed)
-tools/testserver # Pure stdlib "hostile" test server: slow responses, huge bodies, SSE, MCP, disconnects, etc.
+tools/testserver # Pure stdlib "hostile" test server: slow responses, huge bodies, SSE, MCP, WebSocket, disconnects, etc. (see tools/testserver/README.md)
 scripts/         # Packaging (bundle-macos.sh / package-linux.sh / package-windows.ps1), releases, logo, third-party licenses
 ```
 
@@ -35,7 +35,7 @@ cargo fmt --all
 cargo clippy --workspace --all-targets --locked -- -D warnings
 RUST_LOG=debug cargo run -p getcat-app
 cargo run -p getcat-app --features inspector     # Element inspector
-python3 tools/testserver/server.py               # Local test server at 127.0.0.1:8765
+python3 tools/testserver/server.py               # Local test server at 127.0.0.1:8765 (see tools/testserver/README.md)
 ```
 
 Rust ≥ 1.100 (edition 2024). For Linux build dependencies, see "Install Linux dependencies" in `.github/workflows/ci.yml`.
@@ -84,6 +84,7 @@ Rust ≥ 1.100 (edition 2024). For Linux build dependencies, see "Install Linux 
 - Any GPUI test that triggers real tokio tasks (sending requests, writing files) must call `cx.executor().allow_parking()` at the start.
 - The GPUI test clock is virtual: use `advance_clock` instead of real sleeps.
 - Mock HTTP behavior with `wiremock`; never hit external networks in tests.
+- For manual debugging and interactive verification of HTTP edge cases, LLM SSE streams, MCP (stateless & session, tools/resources/prompts, SSE notifications), and WebSocket sessions, run the local test server documented in [`tools/testserver/README.md`](tools/testserver/README.md).
 
 ## Local Files
 
