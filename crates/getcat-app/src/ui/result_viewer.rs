@@ -9,7 +9,7 @@ use gpui_kit::component::{
     clipboard::Clipboard,
     h_flex,
     input::{Editor, EditorState, Search},
-    scroll::Scrollbar,
+    scroll::{Scrollbar, ScrollbarAxis},
     tab::TabBar,
     text::TextView,
 };
@@ -281,6 +281,7 @@ impl ResultViewerState {
             &self.text_editor
         };
         Editor::new(editor)
+            .bordered(false)
             .aria_label(aria_label)
             .font_family(cx.theme().mono_font_family.clone())
             .text_size(cx.theme().mono_font_size)
@@ -308,7 +309,7 @@ pub fn render_markdown_scroll(
                 .id(scroll_id)
                 .size_full()
                 .min_w_0()
-                .overflow_y_scroll()
+                .overflow_scroll()
                 .track_scroll(scroll)
                 .p_3()
                 .text_sm()
@@ -316,7 +317,7 @@ pub fn render_markdown_scroll(
                 .aria_label(aria_label)
                 .child(TextView::markdown(md_id, text).selectable(true)),
         )
-        .child(Scrollbar::vertical(scroll))
+        .child(Scrollbar::new(scroll).axis(ScrollbarAxis::Both))
         .into_any_element()
 }
 

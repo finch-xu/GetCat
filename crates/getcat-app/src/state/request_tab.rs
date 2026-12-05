@@ -26,6 +26,7 @@ use getcat_core::ws;
 // `#[test]` 属性同名冲突，导致该属性宏对自身生成的 `#[test]` 反复展开直至递归上限溢出。
 use gpui_kit::component::input::{EditorState, InputEvent, InputState, Search};
 use gpui_kit::component::resizable::resizable_panel;
+use gpui_kit::component::scroll::ScrollbarHandle as _;
 use gpui_kit::component::v_flex;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
@@ -433,6 +434,10 @@ pub struct RequestTab {
     pub mcp_settings_open: bool,
     /// Network diagnostics session (Diagnostics requests; session only, not saved).
     pub diag: DiagSession,
+    /// WebSocket message timeline scroll state (vertical + horizontal).
+    pub ws_timeline_scroll: UniformListScrollHandle,
+    /// WebSocket handshake sidebar scroll state.
+    pub ws_handshake_scroll: ScrollHandle,
     /// WebSocket 消息编辑器
     pub ws_composer: Entity<EditorState>,
     /// Non-blocking hint shown when formatting invalid JSON in the WebSocket composer.
@@ -555,10 +560,12 @@ impl RequestTab {
                 .soft_wrap(wrap.0)
         });
         let ws_composer = cx.new(|cx| {
+            // Keep soft wrap off by default so the WebSocket composer exposes both vertical and
+            // horizontal scrollbars for wide JSON payloads.
             EditorState::new(window, cx)
                 .language("json")
                 .line_number(true)
-                .soft_wrap(wrap.0)
+                .soft_wrap(false)
         });
         let mcp = cx.new(|cx| McpSession::new(window, cx));
         let ws_filter_input =
@@ -599,6 +606,9 @@ impl RequestTab {
                 |this, _, ev: &InputEvent, _, cx| {
                     if matches!(ev, InputEvent::Change) {
                         this.ws.selected = None;
+                        if this.ws_handle_is_at_bottom() {
+                            this.ws_scroll_to_bottom_inner(cx);
+                        }
                         cx.notify();
                     }
                 },
@@ -715,6 +725,8 @@ impl RequestTab {
             gql_slot,
             gql_task: None,
             ws: WsConn::default(),
+            ws_timeline_scroll: UniformListScrollHandle::new(),
+            ws_handshake_scroll: ScrollHandle::new(),
             ws_composer,
             ws_composer_invalid_json: false,
             ws_filter_input,
@@ -974,6 +986,7 @@ impl RequestTab {
                 self.ws.dropped = 0;
                 self.ws.selected = None;
                 self.ws_composer_invalid_json = false;
+                self.ws_timeline_scroll.set_offset(point(px(0.), px(0.)));
             }
             RequestKind::Mcp => self.mcp_reset(cx),
             RequestKind::Diagnostics => self.diag_reset(cx),
@@ -1488,7 +1501,7 @@ impl RequestTab {
         // WebSocket 地址：未连接则连接；已连接时 ⌘⏎ 发送编辑器里的消息
         if self.is_websocket(cx) {
             if self.ws.can_send() {
-                self.ws_send(cx);
+                self.ws_send(window, cx);
             } else {
                 self.ws_connect(cx);
             }
@@ -2297,12 +2310,39 @@ impl Render for RequestTab {
                 )
             })
             .when(self.is_diagnostics(), |v| {
+                // Reuse the workspace split direction so the bottom-right layout toggle switches
+                // Diagnostics between left/right and top/bottom just like HTTP tabs.
+                let diag_group = match self.split {
+                    SplitDirection::Vertical => card_gap_resizable("diag-split-v", Axis::Vertical),
+                    SplitDirection::Horizontal => {
+                        card_gap_resizable("diag-split-h", Axis::Horizontal)
+                    }
+                };
+                let summary_panel = if horizontal {
+                    resizable_panel()
+                        .size(px(340.))
+                        .size_range(px(240.)..px(680.))
+                } else {
+                    resizable_panel()
+                        .size(px(210.))
+                        .size_range(px(140.)..px(520.))
+                };
+                let detail_panel = resizable_panel()
+                    .flex_basis(px(0.))
+                    .size_range(px(220.)..px(4000.));
                 v.child(
-                    div()
-                        .flex_1()
-                        .min_h_0()
-                        .min_w_0()
-                        .child(card(cx).child(self.render_diag_view(cx))),
+                    div().flex_1().min_h_0().min_w_0().child(
+                        diag_group
+                            .child(summary_panel.child(first_gap(div().size_full()).child(
+                                card(cx).child(self.render_diag_summary_pane(horizontal, cx)),
+                            )))
+                            .child(
+                                detail_panel.child(
+                                    second_gap(div().size_full())
+                                        .child(card(cx).child(self.render_diag_detail_pane(cx))),
+                                ),
+                            ),
+                    ),
                 )
             })
             .when(

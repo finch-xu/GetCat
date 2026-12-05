@@ -6,7 +6,8 @@ use getcat_core::body::pretty::{is_valid_json, pretty_json};
 use getcat_core::model::WsTemplate;
 use getcat_core::vars;
 use getcat_core::ws::{self, WsDir, WsError, WsEvent, WsKind, WsMessage, WsOutgoing};
-use gpui_kit::{App, Context, SharedString, Task, Window};
+use gpui_kit::component::scroll::ScrollbarHandle as _;
+use gpui_kit::{App, Context, ScrollStrategy, SharedString, Task, Window, point, px};
 use gpui_tokio::Tokio;
 use tokio::sync::mpsc;
 
@@ -127,13 +128,21 @@ impl WsConn {
         self.outgoing.is_some() && matches!(self.phase, WsPhase::Open { .. })
     }
 
-    fn push(&mut self, msg: WsMessage) {
+    #[cfg(test)]
+    pub(crate) fn generation(&self) -> u64 {
+        self.generation
+    }
+
+    fn push(&mut self, msg: WsMessage) -> usize {
         self.messages.push(msg);
         if self.messages.len() > MAX_MESSAGES {
             let cut = MAX_MESSAGES / 10;
             self.messages.drain(..cut);
             self.dropped += cut;
             self.selected = self.selected.and_then(|ix| ix.checked_sub(cut));
+            cut
+        } else {
+            0
         }
     }
 
@@ -216,6 +225,7 @@ impl RequestTab {
         self.ws.dropped = 0;
         self.ws.selected = None;
         self.ws.handshake_headers.clear();
+        self.ws_timeline_scroll.set_offset(point(px(0.), px(0.)));
         self.ws.phase = WsPhase::Connecting;
         let connect = Tokio::spawn(cx, ws::connect(req));
         self.ws.task = Some(cx.spawn(async move |this, cx| {
@@ -280,7 +290,12 @@ impl RequestTab {
         cx.notify();
     }
 
-    fn ws_apply(&mut self, generation: u64, ev: WsEvent, cx: &mut Context<Self>) -> bool {
+    pub(crate) fn ws_apply(
+        &mut self,
+        generation: u64,
+        ev: WsEvent,
+        cx: &mut Context<Self>,
+    ) -> bool {
         if self.ws.generation != generation {
             return false;
         }
@@ -289,7 +304,22 @@ impl RequestTab {
                 self.ws.phase = WsPhase::Open { status };
                 self.ws.handshake_headers = headers;
             }
-            WsEvent::Message(msg) => self.ws.push(msg),
+            WsEvent::Message(msg) => {
+                let follow = self.ws_is_at_bottom(cx);
+                let trimmed = self.ws.push(msg);
+                if follow {
+                    self.ws_scroll_to_bottom_inner(cx);
+                } else if trimmed > 0
+                    && self.ws.dir_filter == WsDirFilter::All
+                    && self.ws_filter_input.read(cx).value().trim().is_empty()
+                {
+                    // Keep the inspected historical viewport steady when old leading frames are evicted.
+                    let cur = self.ws_timeline_scroll.offset();
+                    let shifted_y =
+                        (cur.y + px(crate::ui::ws_view::ROW_HEIGHT * trimmed as f32)).min(px(0.));
+                    self.ws_timeline_scroll.set_offset(point(cur.x, shifted_y));
+                }
+            }
             WsEvent::Closed { code, reason } => {
                 self.ws.outgoing = None;
                 self.ws.phase = WsPhase::Closed { code, reason };
@@ -301,6 +331,48 @@ impl RequestTab {
         }
         cx.notify();
         true
+    }
+
+    /// Returns true when the timeline scroll handle is currently at (or already queued for) the
+    /// bottom. Only call from state updates, never inside `Render`, so fast-layer wheel scrolling
+    /// is not invalidated.
+    pub(crate) fn ws_handle_is_at_bottom(&self) -> bool {
+        let (pending_bottom, base_handle) = {
+            let state = self.ws_timeline_scroll.0.borrow();
+            let pending_bottom = state
+                .deferred_scroll_to_item
+                .is_some_and(|d| d.strategy == ScrollStrategy::Bottom);
+            (pending_bottom, state.base_handle.clone())
+        };
+        if pending_bottom {
+            return true;
+        }
+        let offset = base_handle.offset();
+        let max = base_handle.max_offset();
+        max.y <= px(0.) || (-offset.y + px(crate::ui::ws_view::ROW_HEIGHT)) >= max.y
+    }
+
+    /// Returns true when new messages should auto-follow to the bottom. Treating an empty visible
+    /// list as at-bottom avoids stale scroll bounds left over from an earlier filter or session.
+    pub(crate) fn ws_is_at_bottom(&self, cx: &App) -> bool {
+        self.ws_visible(cx).is_empty() || self.ws_handle_is_at_bottom()
+    }
+
+    /// Queue a strict scroll to the last visible timeline row while preserving horizontal offset.
+    pub(crate) fn ws_scroll_to_bottom_inner(&mut self, cx: &App) {
+        let x = self.ws_timeline_scroll.offset().x;
+        if let Some(last_row) = self.ws_visible(cx).len().checked_sub(1) {
+            self.ws_timeline_scroll
+                .scroll_to_item_strict(last_row, ScrollStrategy::Bottom);
+        } else {
+            self.ws_timeline_scroll.set_offset(point(x, px(0.)));
+        }
+    }
+
+    /// Jump the WebSocket timeline to the latest visible row and resume sticky-bottom follow.
+    pub fn ws_scroll_to_bottom(&mut self, cx: &mut Context<Self>) {
+        self.ws_scroll_to_bottom_inner(cx);
+        cx.notify();
     }
 
     /// 主动断开：丢掉发送端即让后台发 Close（1000）并等对端回应；握手中直接放弃。
@@ -324,8 +396,9 @@ impl RequestTab {
         }
     }
 
-    /// 发送编辑器里的消息（`{{var}}` 按当前环境与文件夹展开）；编辑器内容保留，方便重复发送
-    pub fn ws_send(&mut self, cx: &mut Context<Self>) {
+    /// Send the composer text (expanding `{{var}}` from active env/folder) and clear the composer
+    /// once queued; keeps the text intact if the channel is full (`Notice::WsBusy`).
+    pub fn ws_send(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(tx) = self.ws.outgoing.clone() else {
             return;
         };
@@ -337,8 +410,13 @@ impl RequestTab {
         let ctx = variables::variables(cx).context(&chain);
         vars::Resolver::new(&ctx).resolve_in(&mut text);
         if tx.try_send(WsOutgoing::Text(text)).is_err() {
-            // 通道满说明对端收得太慢（或连接正在关闭）：提示而不是阻塞 UI
+            // Channel full means peer is slow or closing: warn without discarding the unsent draft.
             self.notice = Some(crate::state::request_tab::Notice::WsBusy);
+        } else {
+            self.ws_composer
+                .update(cx, |e, cx| e.set_value("", window, cx));
+            self.ws_composer_invalid_json = false;
+            self.ws_scroll_to_bottom_inner(cx);
         }
         cx.notify();
     }
@@ -394,8 +472,12 @@ impl RequestTab {
     }
 
     pub fn set_ws_dir_filter(&mut self, filter: WsDirFilter, cx: &mut Context<Self>) {
+        let follow = self.ws_is_at_bottom(cx);
         self.ws.dir_filter = filter;
         self.ws.selected = None;
+        if follow {
+            self.ws_scroll_to_bottom_inner(cx);
+        }
         cx.notify();
     }
 
@@ -409,6 +491,7 @@ impl RequestTab {
         self.ws.messages.clear();
         self.ws.dropped = 0;
         self.ws.selected = None;
+        self.ws_timeline_scroll.set_offset(point(px(0.), px(0.)));
         cx.notify();
     }
 

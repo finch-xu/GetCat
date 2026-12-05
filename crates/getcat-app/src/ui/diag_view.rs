@@ -15,6 +15,7 @@ use gpui_kit::component::{
     clipboard::Clipboard,
     h_flex,
     menu::{DropdownMenu as _, PopupMenuItem},
+    scroll::{Scrollbar, ScrollbarAxis},
     spinner::Spinner,
     tab::{Tab, TabBar},
     tag::Tag,
@@ -179,17 +180,17 @@ impl RequestTab {
             .into_any_element()
     }
 
-    /// Full diagnostics workspace card replacing the HTTP split panes.
-    pub fn render_diag_view(&self, cx: &mut Context<Self>) -> AnyElement {
-        if matches!(self.diag.phase, DiagPhase::Idle)
+    /// First card of the Diagnostics split (Left in horizontal mode, Top in vertical mode):
+    /// target header + live status + 5 metric cards + actionable warnings (or compact intro when idle).
+    pub fn render_diag_summary_pane(&self, horizontal: bool, cx: &mut Context<Self>) -> AnyElement {
+        let is_idle = matches!(self.diag.phase, DiagPhase::Idle)
             || (matches!(self.diag.phase, DiagPhase::Failed(_))
-                && self.diag.snapshot.target.is_none())
-        {
+                && self.diag.snapshot.target.is_none());
+        if is_idle {
             return self.render_diag_empty(cx);
         }
 
         let snap = &self.diag.snapshot;
-        let sub_tab = self.diag.sub_tab;
         let report_md: SharedString = format_report(snap).into();
 
         let status_badge = match &self.diag.phase {
@@ -227,6 +228,112 @@ impl RequestTab {
             .unwrap_or_default();
         let resolved_ip = snap.chosen_ip.map(|ip| ip.to_string());
 
+        v_flex()
+            .id("diag-summary-pane")
+            .debug_selector(|| "diag-summary-pane".into())
+            .size_full()
+            .min_h_0()
+            .min_w_0()
+            .child(
+                h_flex()
+                    .flex_none()
+                    .items_center()
+                    .justify_between()
+                    .gap_2()
+                    .px_3()
+                    .py_2p5()
+                    .border_b_1()
+                    .border_color(cx.theme().border)
+                    .child(
+                        v_flex()
+                            .flex_1()
+                            .min_w_0()
+                            .gap_0p5()
+                            .child(
+                                h_flex()
+                                    .items_center()
+                                    .gap_1p5()
+                                    .min_w_0()
+                                    .child(
+                                        Icon::new(IconName::Globe)
+                                            .small()
+                                            .flex_none()
+                                            .text_color(cx.theme().muted_foreground),
+                                    )
+                                    .child(
+                                        div()
+                                            .text_sm()
+                                            .font_weight(FontWeight::SEMIBOLD)
+                                            .font_family(cx.theme().mono_font_family.clone())
+                                            .truncate()
+                                            .child(header_title),
+                                    ),
+                            )
+                            .child(
+                                h_flex()
+                                    .items_center()
+                                    .gap_2()
+                                    .min_w_0()
+                                    .when_some(resolved_ip, |h, ip| {
+                                        h.child(
+                                            div()
+                                                .text_xs()
+                                                .font_family(cx.theme().mono_font_family.clone())
+                                                .text_color(cx.theme().muted_foreground)
+                                                .truncate()
+                                                .child(ip),
+                                        )
+                                    })
+                                    .child(status_badge),
+                            ),
+                    )
+                    .child(
+                        h_flex().flex_none().gap_1().items_center().child(
+                            Clipboard::new("copy-diag-report")
+                                .value(report_md)
+                                .tooltip(tr!("diag.copy_report")),
+                        ),
+                    ),
+            )
+            .child(
+                div()
+                    .relative()
+                    .flex_1()
+                    .min_h_0()
+                    .min_w_0()
+                    .child(
+                        v_flex()
+                            .id("diag-summary-body")
+                            .size_full()
+                            .overflow_y_scroll()
+                            .track_scroll(&self.diag.summary_scroll)
+                            .p_3()
+                            .gap_2()
+                            .child(render_summary_strip(snap, horizontal, cx))
+                            .when(!snap.warnings.is_empty(), |v| {
+                                v.child(
+                                    v_flex().gap_1p5().children(
+                                        snap.warnings
+                                            .iter()
+                                            .enumerate()
+                                            .map(|(ix, w)| render_warning_banner(ix, w)),
+                                    ),
+                                )
+                            }),
+                    )
+                    .child(Scrollbar::vertical(&self.diag.summary_scroll)),
+            )
+            .into_any_element()
+    }
+
+    /// Second card of the Diagnostics split (Right in horizontal mode, Bottom in vertical mode):
+    /// holds the Overview / DNS / Traceroute / TLS & Certs tabs and scrollable detail body.
+    pub fn render_diag_detail_pane(&self, cx: &mut Context<Self>) -> AnyElement {
+        let is_idle = matches!(self.diag.phase, DiagPhase::Idle)
+            || (matches!(self.diag.phase, DiagPhase::Failed(_))
+                && self.diag.snapshot.target.is_none());
+        let snap = &self.diag.snapshot;
+        let sub_tab = self.diag.sub_tab;
         let hops_count = snap.hops.len();
         let dns_count = snap.dns.as_ref().map(|d| d.records.len()).unwrap_or(0);
         let tab_label = |base: SharedString, count: usize| -> SharedString {
@@ -238,82 +345,11 @@ impl RequestTab {
         };
 
         v_flex()
-            .id("diag-session")
+            .id("diag-detail-pane")
+            .debug_selector(|| "diag-detail-pane".into())
             .size_full()
             .min_h_0()
-            .child(
-                // Top target + status + Copy Report toolbar
-                h_flex()
-                    .flex_none()
-                    .items_center()
-                    .justify_between()
-                    .gap_3()
-                    .px_4()
-                    .py_2p5()
-                    .border_b_1()
-                    .border_color(cx.theme().border)
-                    .child(
-                        h_flex()
-                            .items_center()
-                            .gap_2()
-                            .min_w_0()
-                            .child(
-                                Icon::new(IconName::Globe)
-                                    .small()
-                                    .text_color(cx.theme().muted_foreground),
-                            )
-                            .child(
-                                div()
-                                    .text_sm()
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .font_family(cx.theme().mono_font_family.clone())
-                                    .truncate()
-                                    .child(header_title),
-                            )
-                            .when_some(resolved_ip, |h, ip| {
-                                h.child(
-                                    div()
-                                        .text_xs()
-                                        .text_color(cx.theme().muted_foreground)
-                                        .child("→"),
-                                )
-                                .child(
-                                    div()
-                                        .text_xs()
-                                        .font_family(cx.theme().mono_font_family.clone())
-                                        .text_color(cx.theme().foreground)
-                                        .child(ip),
-                                )
-                            })
-                            .child(status_badge),
-                    )
-                    .child(
-                        h_flex().flex_none().gap_2().items_center().child(
-                            Clipboard::new("copy-diag-report")
-                                .value(report_md)
-                                .tooltip(tr!("diag.copy_report")),
-                        ),
-                    ),
-            )
-            .child(
-                // 5-card summary strip
-                div()
-                    .flex_none()
-                    .px_4()
-                    .pt_3()
-                    .pb_2()
-                    .child(render_summary_strip(snap, cx)),
-            )
-            .when(!snap.warnings.is_empty(), |v| {
-                v.child(
-                    v_flex().flex_none().px_4().pb_2().gap_1p5().children(
-                        snap.warnings
-                            .iter()
-                            .enumerate()
-                            .map(|(ix, w)| render_warning_banner(ix, w)),
-                    ),
-                )
-            })
+            .min_w_0()
             .child(
                 TabBar::new("diag-subtabs")
                     .underline()
@@ -322,6 +358,7 @@ impl RequestTab {
                     .selected_index(sub_tab.index())
                     .on_click(cx.listener(|this, ix: &usize, _, cx| {
                         this.diag.sub_tab = DiagSubTab::from_index(*ix);
+                        this.diag.detail_scroll.set_offset(point(px(0.), px(0.)));
                         cx.notify();
                     }))
                     .child(Tab::new().label(tr!("diag.tab_overview")))
@@ -329,20 +366,41 @@ impl RequestTab {
                     .child(Tab::new().label(tab_label(tr!("diag.tab_route"), hops_count)))
                     .child(Tab::new().label(tr!("diag.tab_tls"))),
             )
-            .child(
+            .child(if is_idle {
                 div()
-                    .id("diag-tab-body")
                     .flex_1()
                     .min_h_0()
-                    .overflow_y_scroll()
-                    .p_4()
-                    .child(match sub_tab {
-                        DiagSubTab::Overview => render_overview_tab(snap, cx),
-                        DiagSubTab::Dns => render_dns_tab(snap, cx),
-                        DiagSubTab::Route => render_route_tab(snap, cx),
-                        DiagSubTab::Tls => render_tls_tab(snap, cx),
-                    }),
-            )
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .p_6()
+                    .text_sm()
+                    .text_color(cx.theme().muted_foreground)
+                    .child(tr!("diag.detail_idle_hint"))
+                    .into_any_element()
+            } else {
+                div()
+                    .relative()
+                    .flex_1()
+                    .min_h_0()
+                    .min_w_0()
+                    .child(
+                        div()
+                            .id("diag-tab-body")
+                            .size_full()
+                            .overflow_scroll()
+                            .track_scroll(&self.diag.detail_scroll)
+                            .p_4()
+                            .child(match sub_tab {
+                                DiagSubTab::Overview => render_overview_tab(snap, cx),
+                                DiagSubTab::Dns => render_dns_tab(snap, cx),
+                                DiagSubTab::Route => render_route_tab(snap, cx),
+                                DiagSubTab::Tls => render_tls_tab(snap, cx),
+                            }),
+                    )
+                    .child(Scrollbar::new(&self.diag.detail_scroll).axis(ScrollbarAxis::Both))
+                    .into_any_element()
+            })
             .into_any_element()
     }
 
@@ -353,34 +411,39 @@ impl RequestTab {
         };
         let target_preview = self.url.read(cx).value().trim().to_string();
         v_flex()
-            .id("diag-empty")
+            .id("diag-summary-pane")
+            .debug_selector(|| "diag-summary-pane".into())
             .size_full()
+            .min_h_0()
+            .min_w_0()
             .items_center()
             .justify_center()
             .gap_3()
-            .p_6()
+            .p_5()
             .child(
                 Icon::new(IconName::Globe)
-                    .size_8()
+                    .size_6()
                     .text_color(cx.theme().muted_foreground),
             )
             .child(
                 div()
-                    .text_base()
+                    .text_sm()
                     .font_weight(FontWeight::SEMIBOLD)
                     .child(tr!("diag.empty_title")),
             )
             .child(
                 div()
-                    .max_w(px(460.))
+                    .max_w(px(360.))
                     .text_center()
-                    .text_sm()
+                    .text_xs()
                     .text_color(cx.theme().muted_foreground)
                     .child(tr!("diag.empty_desc")),
             )
             .when(!target_preview.is_empty(), |v| {
                 v.child(
                     div()
+                        .max_w_full()
+                        .truncate()
                         .px_3()
                         .py_1()
                         .rounded(cx.theme().radius)
@@ -392,11 +455,18 @@ impl RequestTab {
                 )
             })
             .when_some(failure, |v, msg| {
-                v.child(div().text_xs().text_color(cx.theme().danger).child(msg))
+                v.child(
+                    div()
+                        .text_center()
+                        .text_xs()
+                        .text_color(cx.theme().danger)
+                        .child(msg),
+                )
             })
             .child(
                 Button::new("diag-empty-start")
                     .primary()
+                    .small()
                     .icon(IconName::Play)
                     .label(tr!("diag.start"))
                     .accessibility_label(tr!("diag.start"))
@@ -411,41 +481,45 @@ fn summary_card(
     value: SharedString,
     sub: SharedString,
     accent: Option<Hsla>,
+    stacked: bool,
     cx: &App,
 ) -> Div {
-    v_flex()
-        .flex_1()
-        .min_w(px(140.))
+    let base = v_flex()
         .p_2p5()
         .gap_1()
         .rounded(cx.theme().radius)
         .bg(cx.theme().muted.opacity(0.45))
         .border_1()
-        .border_color(cx.theme().border)
-        .child(
-            div()
-                .text_xs()
-                .text_color(cx.theme().muted_foreground)
-                .child(title),
-        )
-        .child(
-            div()
-                .text_sm()
-                .font_weight(FontWeight::SEMIBOLD)
-                .truncate()
-                .text_color(accent.unwrap_or(cx.theme().foreground))
-                .child(value),
-        )
-        .child(
-            div()
-                .text_xs()
-                .truncate()
-                .text_color(cx.theme().muted_foreground)
-                .child(sub),
-        )
+        .border_color(cx.theme().border);
+    let base = if stacked {
+        base.w_full().min_w_0()
+    } else {
+        base.flex_1().min_w(px(140.))
+    };
+    base.child(
+        div()
+            .text_xs()
+            .text_color(cx.theme().muted_foreground)
+            .child(title),
+    )
+    .child(
+        div()
+            .text_sm()
+            .font_weight(FontWeight::SEMIBOLD)
+            .truncate()
+            .text_color(accent.unwrap_or(cx.theme().foreground))
+            .child(value),
+    )
+    .child(
+        div()
+            .text_xs()
+            .truncate()
+            .text_color(cx.theme().muted_foreground)
+            .child(sub),
+    )
 }
 
-fn render_summary_strip(snap: &DiagSnapshot, cx: &App) -> AnyElement {
+fn render_summary_strip(snap: &DiagSnapshot, stacked: bool, cx: &App) -> AnyElement {
     // 1. Egress / Proxy card
     let (egress_val, egress_sub, egress_accent) = match &snap.egress {
         Some(e) => {
@@ -603,14 +677,19 @@ fn render_summary_strip(snap: &DiagSnapshot, cx: &App) -> AnyElement {
         )
     };
 
-    h_flex()
-        .w_full()
-        .gap_2()
+    let container = if stacked {
+        v_flex().w_full().gap_2()
+    } else {
+        h_flex().w_full().gap_2()
+    };
+
+    container
         .child(summary_card(
             tr!("diag.card_egress"),
             egress_val,
             egress_sub,
             egress_accent,
+            stacked,
             cx,
         ))
         .child(summary_card(
@@ -618,6 +697,7 @@ fn render_summary_strip(snap: &DiagSnapshot, cx: &App) -> AnyElement {
             dns_val,
             dns_sub,
             dns_accent,
+            stacked,
             cx,
         ))
         .child(summary_card(
@@ -625,6 +705,7 @@ fn render_summary_strip(snap: &DiagSnapshot, cx: &App) -> AnyElement {
             lat_val,
             lat_sub,
             lat_accent,
+            stacked,
             cx,
         ))
         .child(summary_card(
@@ -632,6 +713,7 @@ fn render_summary_strip(snap: &DiagSnapshot, cx: &App) -> AnyElement {
             tls_val,
             tls_sub,
             tls_accent,
+            stacked,
             cx,
         ))
         .child(summary_card(
@@ -639,6 +721,7 @@ fn render_summary_strip(snap: &DiagSnapshot, cx: &App) -> AnyElement {
             route_val,
             route_sub,
             route_accent,
+            stacked,
             cx,
         ))
         .into_any_element()

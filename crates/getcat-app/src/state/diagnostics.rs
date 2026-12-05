@@ -4,7 +4,7 @@ use std::time::{Duration, Instant};
 
 use getcat_core::diag::{DiagError, DiagEvent, DiagSnapshot, run_guarded};
 use getcat_core::model::{DiagIpFamily, DiagSettings, RequestKind};
-use gpui_kit::{Context, SharedString, Task, Window};
+use gpui_kit::{Context, ScrollHandle, SharedString, Task, Window, point, px};
 use gpui_tokio::Tokio;
 use tokio::sync::mpsc;
 
@@ -68,6 +68,8 @@ pub struct DiagSession {
     pub phase: DiagPhase,
     pub sub_tab: DiagSubTab,
     pub snapshot: DiagSnapshot,
+    pub summary_scroll: ScrollHandle,
+    pub detail_scroll: ScrollHandle,
     pub generation: u64,
     task: Option<Task<()>>,
     tick: Option<Task<()>>,
@@ -79,6 +81,8 @@ impl DiagSession {
         self.tick = None;
         self.phase = DiagPhase::Idle;
         self.snapshot = DiagSnapshot::default();
+        self.summary_scroll.set_offset(point(px(0.), px(0.)));
+        self.detail_scroll.set_offset(point(px(0.), px(0.)));
         self.generation = self.generation.wrapping_add(1);
     }
 
@@ -167,6 +171,8 @@ impl RequestTab {
         self.diag.generation = self.diag.generation.wrapping_add(1);
         let generation = self.diag.generation;
         self.diag.snapshot = DiagSnapshot::default();
+        self.diag.summary_scroll.set_offset(point(px(0.), px(0.)));
+        self.diag.detail_scroll.set_offset(point(px(0.), px(0.)));
         self.diag.phase = DiagPhase::Running { started };
         cx.default_global::<SendPulse>().0 += 1;
 

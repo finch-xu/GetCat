@@ -9851,19 +9851,35 @@ fn ws_tab_connects_sends_and_receives(cx: &mut TestAppContext) {
         tab.update(cx, |t, cx| {
             t.ws_composer
                 .update(cx, |e, cx| e.set_value("hello", window, cx));
-            t.ws_send(cx);
+            t.ws_send(window, cx);
         })
     });
     wait_until(cx, |cx| cx.read(|app| tab.read(app).ws.messages.len() == 2));
     cx.read(|app| {
-        let msgs = &tab.read(app).ws.messages;
+        let t = tab.read(app);
+        assert!(
+            t.ws_composer.read(app).text().to_string().is_empty(),
+            "composer should clear immediately after sending"
+        );
+        let msgs = &t.ws.messages;
         assert_eq!(msgs[0].dir, getcat_core::ws::WsDir::Sent);
         assert_eq!(msgs[1].dir, getcat_core::ws::WsDir::Received);
         assert_eq!(msgs[1].data, b"hello");
     });
-    // 连接中再点「发送」（⌘⏎）发的是消息，不会重复连接
-    cx.update(|window, cx| tab.update(cx, |t, cx| t.send(window, cx)));
+    // 连接中再点「发送」（⌘⏎）发的是消息，不会重复连接，发完同样清空输入框
+    cx.update(|window, cx| {
+        tab.update(cx, |t, cx| {
+            t.ws_composer
+                .update(cx, |e, cx| e.set_value("world", window, cx));
+            t.send(window, cx);
+        })
+    });
     wait_until(cx, |cx| cx.read(|app| tab.read(app).ws.messages.len() == 4));
+    cx.read(|app| {
+        let t = tab.read(app);
+        assert!(t.ws_composer.read(app).text().to_string().is_empty());
+        assert_eq!(t.ws.messages[3].data, b"world");
+    });
     // 主动断开：收到服务器的关闭回应后进入 Closed
     cx.update(|_, cx| tab.update(cx, |t, cx| t.ws_toggle(cx)));
     wait_until(cx, |cx| {
@@ -9952,7 +9968,7 @@ fn ws_tab_draws_composer_templates_and_timeline(cx: &mut TestAppContext) {
             t.ws_composer
                 .update(cx, |e, cx| e.set_value("ping", window, cx));
             t.ws_save_template(cx);
-            t.ws_send(cx);
+            t.ws_send(window, cx);
         })
     });
     wait_until(cx, |cx| cx.read(|app| tab.read(app).ws.messages.len() == 2));
@@ -11707,4 +11723,262 @@ fn header_presets_panel_works_in_ws_and_mcp_without_covering_headers(cx: &mut Te
                 .any(|r| r.key == "X-Tenant-ID" && r.value == "YOUR_TENANT_ID")
         );
     });
+}
+
+#[gpui_kit::test]
+fn diagnostics_split_layout_follows_workspace_split_toggle(cx: &mut TestAppContext) {
+    let (ws, cx, _store, _dir) = workspace_in_root_window(cx);
+    let tab = cx.read(|app| ws.read(app).active_tab());
+
+    cx.update(|window, cx| {
+        tab.update(cx, |t, cx| {
+            t.set_kind(RequestKind::Diagnostics, window, cx);
+        });
+        ws.update(cx, |ws, cx| {
+            ws.set_split(SplitDirection::Horizontal, cx);
+        });
+        window.blur(cx);
+    });
+    draw_window(cx);
+    let summary_h = cx
+        .debug_bounds("diag-summary-pane")
+        .expect("summary pane should render in horizontal layout");
+    let detail_h = cx
+        .debug_bounds("diag-detail-pane")
+        .expect("detail pane should render in horizontal layout");
+    assert!(
+        summary_h.right() <= detail_h.left(),
+        "horizontal layout should place detail tabs to the right of summary: summary={summary_h:?} detail={detail_h:?}"
+    );
+
+    // Clicking the bottom-right split toggle calls Workspace::set_split(Vertical).
+    cx.update(|window, cx| {
+        ws.update(cx, |ws, cx| {
+            ws.set_split(SplitDirection::Vertical, cx);
+        });
+        window.blur(cx);
+    });
+    draw_window(cx);
+    let summary_v = cx
+        .debug_bounds("diag-summary-pane")
+        .expect("summary pane should render in vertical layout");
+    let detail_v = cx
+        .debug_bounds("diag-detail-pane")
+        .expect("detail pane should render in vertical layout");
+    assert!(
+        summary_v.bottom() <= detail_v.top(),
+        "vertical layout should place detail tabs below summary: summary={summary_v:?} detail={detail_v:?}"
+    );
+}
+
+#[gpui_kit::test]
+fn ws_composer_and_timeline_support_long_lines_with_scrollbars(cx: &mut TestAppContext) {
+    use getcat_core::ws::{WsDir, WsKind, WsMessage};
+
+    let (ws, cx, _store, _dir) = workspace_in_root_window(cx);
+    let tab = cx.read(|app| ws.read(app).active_tab());
+    let wide_payload = format!("{{\"payload\":\"{}\"}}", "x".repeat(600));
+
+    cx.update(|window, cx| {
+        tab.update(cx, |t, cx| {
+            t.set_kind(RequestKind::WebSocket, window, cx);
+            t.ws_composer
+                .update(cx, |e, cx| e.set_value(wide_payload.clone(), window, cx));
+            for i in 0..30 {
+                t.ws.messages.push(WsMessage {
+                    dir: if i % 2 == 0 {
+                        WsDir::Sent
+                    } else {
+                        WsDir::Received
+                    },
+                    kind: WsKind::Text,
+                    data: wide_payload.as_bytes().to_vec(),
+                    at_ms: i * 10,
+                });
+            }
+            t.ws_select(0, cx);
+        });
+        window.blur(cx);
+    });
+    draw_window(cx);
+    assert!(cx.debug_bounds("ws-detail-panel").is_some());
+}
+
+#[gpui_kit::test]
+fn ws_timeline_sticky_bottom_pauses_on_scroll_up_and_resumes(cx: &mut TestAppContext) {
+    use getcat_core::ws::{WsDir, WsEvent, WsKind, WsMessage};
+    use gpui_kit::component::scroll::ScrollbarHandle as _;
+
+    cx.executor().allow_parking();
+    let (ws, cx, _store, _dir) = workspace_in_root_window(cx);
+    let tab = cx.read(|app| ws.read(app).active_tab());
+    let (url, _closed) = ws_echo_server();
+
+    set_kind(&tab, RequestKind::WebSocket, cx);
+    change_url(&tab, &url, cx);
+    cx.update(|window, cx| tab.update(cx, |t, cx| t.send(window, cx)));
+    wait_until(cx, |cx| {
+        cx.read(|app| {
+            matches!(
+                tab.read(app).ws.phase,
+                crate::state::websocket::WsPhase::Open { .. }
+            )
+        })
+    });
+
+    // Deliver enough frames to overflow the timeline viewport vertically.
+    cx.update(|_, cx| {
+        tab.update(cx, |t, cx| {
+            let generation = t.ws.generation();
+            for i in 0..40u64 {
+                t.ws_apply(
+                    generation,
+                    WsEvent::Message(WsMessage {
+                        dir: WsDir::Received,
+                        kind: WsKind::Text,
+                        data: format!("frame-{i}").into_bytes(),
+                        at_ms: i * 10,
+                    }),
+                    cx,
+                );
+            }
+        });
+    });
+    draw_window(cx);
+
+    let scroll_metrics = |cx: &mut VisualTestContext| {
+        cx.read(|app| {
+            let base = tab
+                .read(app)
+                .ws_timeline_scroll
+                .0
+                .borrow()
+                .base_handle
+                .clone();
+            (base.offset(), base.max_offset())
+        })
+    };
+
+    let (offset, max) = scroll_metrics(cx);
+    let region = cx
+        .debug_bounds("ws-timeline-region")
+        .expect("ws-timeline-region bounds");
+    let content_height = px(crate::ui::ws_view::ROW_HEIGHT * 40.);
+    assert!(
+        max.y >= (content_height - region.size.height) + px(16.),
+        "timeline bottom padding must clear the 16px horizontal scrollbar (max={max:?}, region={region:?})"
+    );
+    assert!(
+        max.y > px(0.),
+        "timeline should overflow vertically (max={max:?})"
+    );
+    assert!(
+        (-offset.y - max.y).abs() <= px(2.),
+        "timeline should auto-follow to bottom on incoming frames (offset={offset:?}, max={max:?})"
+    );
+
+    // Scroll up to inspect older history: new incoming frames must not yank back to bottom.
+    cx.update(|_, cx| {
+        tab.update(cx, |t, cx| {
+            t.ws_timeline_scroll.set_offset(point(px(0.), px(0.)));
+            cx.notify();
+        });
+    });
+    draw_window(cx);
+    let prev_max_y = scroll_metrics(cx).1.y;
+    cx.update(|_, cx| {
+        tab.update(cx, |t, cx| {
+            let generation = t.ws.generation();
+            t.ws_apply(
+                generation,
+                WsEvent::Message(WsMessage {
+                    dir: WsDir::Received,
+                    kind: WsKind::Text,
+                    data: b"while-scrolled-up".to_vec(),
+                    at_ms: 500,
+                }),
+                cx,
+            );
+        });
+    });
+    draw_window(cx);
+    let (offset_paused, max_paused) = scroll_metrics(cx);
+    assert!(max_paused.y > prev_max_y);
+    assert_eq!(
+        offset_paused.y,
+        px(0.),
+        "incoming message must not interrupt a user scrolled up to read history"
+    );
+
+    // Clicking scroll-to-bottom jumps to the latest frame and re-enables auto-follow.
+    cx.update(|_, cx| tab.update(cx, |t, cx| t.ws_scroll_to_bottom(cx)));
+    draw_window(cx);
+    let (offset_resumed, max_resumed) = scroll_metrics(cx);
+    assert!(
+        (-offset_resumed.y - max_resumed.y).abs() <= px(2.),
+        "scroll_to_bottom should jump to the bottom (offset={offset_resumed:?}, max={max_resumed:?})"
+    );
+
+    cx.update(|_, cx| {
+        tab.update(cx, |t, cx| {
+            let generation = t.ws.generation();
+            t.ws_apply(
+                generation,
+                WsEvent::Message(WsMessage {
+                    dir: WsDir::Received,
+                    kind: WsKind::Text,
+                    data: b"after-resume".to_vec(),
+                    at_ms: 600,
+                }),
+                cx,
+            );
+        });
+    });
+    draw_window(cx);
+    let (offset_after, max_after) = scroll_metrics(cx);
+    assert!(max_after.y > max_resumed.y);
+    assert!(
+        (-offset_after.y - max_after.y).abs() <= px(2.),
+        "auto-follow should stay active after jumping back to bottom (offset={offset_after:?}, max={max_after:?})"
+    );
+
+    // Scroll up again, then actively send a message: sending must resume following the bottom.
+    cx.update(|_, cx| {
+        tab.update(cx, |t, cx| {
+            t.ws_timeline_scroll.set_offset(point(px(0.), px(0.)));
+            cx.notify();
+        });
+    });
+    draw_window(cx);
+    let before_send = cx.read(|app| tab.read(app).ws.messages.len());
+    cx.update(|window, cx| {
+        tab.update(cx, |t, cx| {
+            t.ws_composer
+                .update(cx, |e, cx| e.set_value("resume-via-send", window, cx));
+            t.ws_send(window, cx);
+        });
+    });
+    wait_until(cx, |cx| {
+        cx.read(|app| tab.read(app).ws.messages.len() >= before_send + 2)
+    });
+
+    for theme in [ThemePref::Dark, ThemePref::Light] {
+        cx.update(|window, cx| ws.update(cx, |w, cx| w.set_theme(theme, window, cx)));
+        draw_window(cx);
+    }
+    let (offset_sent, max_sent) = scroll_metrics(cx);
+    cx.read(|app| {
+        assert!(
+            tab.read(app)
+                .ws_composer
+                .read(app)
+                .text()
+                .to_string()
+                .is_empty()
+        );
+    });
+    assert!(
+        (-offset_sent.y - max_sent.y).abs() <= px(2.),
+        "sending a message should snap back to bottom and follow the echo (offset={offset_sent:?}, max={max_sent:?})"
+    );
 }

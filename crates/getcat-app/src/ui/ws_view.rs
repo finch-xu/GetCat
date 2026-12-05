@@ -11,6 +11,7 @@ use gpui_kit::component::{
     h_flex,
     input::{Editor, Input},
     resizable::{h_resizable, resizable_panel, v_resizable},
+    scroll::{Scrollbar, ScrollbarAxis},
     tab::{Tab, TabBar},
     v_flex,
 };
@@ -24,11 +25,11 @@ use crate::state::websocket::{WsDirFilter, WsPhase};
 use crate::ui::format_bytes;
 use crate::ui::result_viewer::render_result_toolbar;
 
-const ROW_HEIGHT: f32 = 26.;
+pub(crate) const ROW_HEIGHT: f32 = 26.;
 /// Default width of the handshake / saved-messages column.
 const SIDEBAR_WIDTH: f32 = 300.;
-/// 时间线一行的预览字数上限
-const PREVIEW_CHARS: usize = 200;
+/// Max characters shown per timeline row before clipping; wide rows scroll horizontally.
+const PREVIEW_CHARS: usize = 4096;
 /// 详情区最多展示的字节（二进制按十六进制展示，再大就截断）
 const DETAIL_MAX_BYTES: usize = 64 * 1024;
 
@@ -272,43 +273,50 @@ impl RequestTab {
                     .child(Tab::new().label(tr!("request.section_auth"))),
             )
             .child(
-                v_flex()
-                    .id("ws-handshake")
+                div()
+                    .relative()
                     .flex_1()
                     .min_h_0()
-                    .p_3()
-                    .gap_3()
-                    .overflow_y_scroll()
-                    .child(basic)
-                    .child(
-                        div()
-                            .text_xs()
-                            .text_color(muted)
-                            .child(tr!("ws.handshake_hint")),
-                    )
                     .child(
                         v_flex()
-                            .gap_1()
-                            .pt_2()
-                            .border_t_1()
-                            .border_color(cx.theme().border)
+                            .id("ws-handshake")
+                            .size_full()
+                            .p_3()
+                            .gap_3()
+                            .overflow_y_scroll()
+                            .track_scroll(&self.ws_handshake_scroll)
+                            .child(basic)
                             .child(
                                 div()
                                     .text_xs()
-                                    .font_weight(FontWeight::SEMIBOLD)
                                     .text_color(muted)
-                                    .child(tr!("ws.templates")),
+                                    .child(tr!("ws.handshake_hint")),
                             )
-                            .when(self.ws_templates.is_empty(), |v| {
-                                v.child(
-                                    div()
-                                        .text_xs()
-                                        .text_color(muted)
-                                        .child(tr!("ws.templates_empty")),
-                                )
-                            })
-                            .children(templates),
-                    ),
+                            .child(
+                                v_flex()
+                                    .gap_1()
+                                    .pt_2()
+                                    .border_t_1()
+                                    .border_color(cx.theme().border)
+                                    .child(
+                                        div()
+                                            .text_xs()
+                                            .font_weight(FontWeight::SEMIBOLD)
+                                            .text_color(muted)
+                                            .child(tr!("ws.templates")),
+                                    )
+                                    .when(self.ws_templates.is_empty(), |v| {
+                                        v.child(
+                                            div()
+                                                .text_xs()
+                                                .text_color(muted)
+                                                .child(tr!("ws.templates_empty")),
+                                        )
+                                    })
+                                    .children(templates),
+                            ),
+                    )
+                    .child(Scrollbar::vertical(&self.ws_handshake_scroll)),
             )
             .into_any_element()
     }
@@ -317,6 +325,7 @@ impl RequestTab {
     fn render_ws_toolbar(&self, cx: &mut Context<Self>) -> AnyElement {
         let filter = self.ws.dir_filter;
         let count = self.ws.messages.len();
+        let visible_empty = self.ws_visible(cx).is_empty();
         h_flex()
             .px_3()
             .py_2()
@@ -359,6 +368,16 @@ impl RequestTab {
                     )),
             )
             .child(
+                Button::new("ws-scroll-bottom")
+                    .ghost()
+                    .xsmall()
+                    .icon(IconName::ArrowDown)
+                    .accessibility_label(tr!("ws.scroll_to_bottom"))
+                    .tooltip(tr!("ws.scroll_to_bottom"))
+                    .disabled(visible_empty)
+                    .on_click(cx.listener(|this, _, _, cx| this.ws_scroll_to_bottom(cx))),
+            )
+            .child(
                 Button::new("ws-clear")
                     .ghost()
                     .xsmall()
@@ -382,13 +401,15 @@ impl RequestTab {
             .border_color(cx.theme().border)
             .child(
                 div()
-                    .h(px(96.))
+                    .h(px(110.))
+                    .min_w_0()
                     .rounded(cx.theme().radius)
                     .border_1()
                     .border_color(cx.theme().border)
                     .overflow_hidden()
                     .child(
                         Editor::new(&self.ws_composer)
+                            .bordered(false)
                             .aria_label(tr!("ws.composer_aria"))
                             .font_family(cx.theme().mono_font_family.clone())
                             .text_size(cx.theme().mono_font_size)
@@ -442,7 +463,7 @@ impl RequestTab {
                             .label(tr!("ws.send"))
                             .accessibility_label(tr!("ws.send"))
                             .disabled(!can_send)
-                            .on_click(cx.listener(|this, _, _, cx| this.ws_send(cx))),
+                            .on_click(cx.listener(|this, _, window, cx| this.ws_send(window, cx))),
                     ),
             )
             .into_any_element()
@@ -460,6 +481,16 @@ impl RequestTab {
         let sent_color = theme.primary;
         let recv_color = theme.success;
         let selection = theme.selection;
+        let longest = visible
+            .iter()
+            .enumerate()
+            .max_by_key(|(_, ix)| {
+                self.ws
+                    .messages
+                    .get(**ix)
+                    .map_or(0, |m| m.data.len().min(PREVIEW_CHARS * 4))
+            })
+            .map(|(row, _)| row);
         let rows = visible.clone();
         let list = uniform_list("ws-timeline", visible.len(), move |range, _window, cx| {
             let tab = entity.read(cx);
@@ -476,7 +507,8 @@ impl RequestTab {
                         h_flex()
                             .id(("ws-row", ix))
                             .h(px(ROW_HEIGHT))
-                            .px_3()
+                            .pl_3()
+                            .pr_5()
                             .gap_3()
                             .items_center()
                             .whitespace_nowrap()
@@ -486,7 +518,7 @@ impl RequestTab {
                             .on_click(move |_, _, cx| {
                                 row_entity.update(cx, |t, cx| t.ws_select(ix, cx));
                             })
-                            .child(div().w(px(14.)).text_color(color).child(arrow))
+                            .child(div().w(px(14.)).flex_none().text_color(color).child(arrow))
                             .child(
                                 div()
                                     .w(px(64.))
@@ -494,7 +526,6 @@ impl RequestTab {
                                     .text_color(muted)
                                     .child(format_at(msg.at_ms)),
                             )
-                            .child(div().flex_1().min_w_0().truncate().child(preview(msg)))
                             .child(
                                 div()
                                     .w(px(64.))
@@ -502,13 +533,20 @@ impl RequestTab {
                                     .text_right()
                                     .text_color(muted)
                                     .child(format_bytes(msg.data.len() as u64)),
-                            ),
+                            )
+                            .child(div().flex_none().child(preview(msg))),
                     )
                 })
                 .collect()
         })
-        .flex_1()
-        .min_h_0();
+        // Measure horizontal width from the longest visible message so wide frames scroll smoothly,
+        // and reserve room above the 16px horizontal scrollbar overlay so the latest row stays
+        // fully visible.
+        .with_width_from_item(longest)
+        .with_horizontal_sizing_behavior(ListHorizontalSizingBehavior::Unconstrained)
+        .pb_5()
+        .track_scroll(&self.ws_timeline_scroll)
+        .size_full();
 
         let selected_detail = selected
             .and_then(|ix| self.ws.messages.get(ix))
@@ -531,13 +569,17 @@ impl RequestTab {
                 .into_any_element()
         } else {
             div()
+                .id("ws-timeline-region")
+                .debug_selector(|| "ws-timeline-region".into())
+                .relative()
                 .flex_1()
                 .min_h_0()
-                .flex()
-                .flex_col()
+                .min_w_0()
+                .overflow_hidden()
                 .font_family(theme.mono_font_family.clone())
                 .text_xs()
                 .child(list)
+                .child(Scrollbar::new(&self.ws_timeline_scroll).axis(ScrollbarAxis::Both))
                 .into_any_element()
         };
         if let Some((msg, prepared)) = selected_detail {
@@ -583,6 +625,7 @@ impl RequestTab {
                 .debug_selector(|| "ws-detail-panel".into())
                 .size_full()
                 .min_h_0()
+                .min_w_0()
                 .child(render_result_toolbar(
                     "ws-detail",
                     Some(&prepared),
@@ -610,17 +653,14 @@ impl RequestTab {
                     },
                     cx,
                 ))
-                .child(
-                    div()
-                        .flex_1()
-                        .min_h_0()
-                        .child(self.ws_detail_viewer.render_body(
-                            "ws-detail",
-                            &prepared,
-                            tr!("ws.detail_aria"),
-                            cx,
-                        )),
-                );
+                .child(div().flex_1().min_h_0().min_w_0().child(
+                    self.ws_detail_viewer.render_body(
+                        "ws-detail",
+                        &prepared,
+                        tr!("ws.detail_aria"),
+                        cx,
+                    ),
+                ));
             return div()
                 .flex_1()
                 .min_h_0()

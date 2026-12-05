@@ -4887,6 +4887,12 @@ ws:
     zh-TW: "清除"
     ja: "クリア"
     fr: "Effacer"
+  scroll_to_bottom:
+    en: "Scroll to bottom"
+    zh-CN: "滚动到底部"
+    zh-TW: "捲動到底部"
+    ja: "最下部へスクロール"
+    fr: "Faire défiler vers le bas"
   timeline_empty:
     en: "Connect, then send a message — sent and received messages appear here"
     zh-CN: "连接后发送消息，收发的消息显示在这里"
@@ -6386,6 +6392,12 @@ diag:
     zh-TW: "輸入任意 IP、網域或介面 URL，一鍵檢查本機出口與代理、DNS 全記錄、IPv4/IPv6 延遲、逐跳路由路徑以及 TLS/HTTP3 與憑證鏈。"
     ja: "IP・ドメイン・API URL を入力して、出口ルート・DNS レコード・IPv4/IPv6 遅延・トレースルート・TLS/HTTP3 と証明書チェーンを一括診断します。"
     fr: "Analysez la sortie locale, les enregistrements DNS, la latence IPv4/IPv6, le traceroute et les certificats TLS/QUIC pour toute IP, domaine ou URL."
+  detail_idle_hint:
+    en: "Click Start to inspect DNS records, traceroute hops, reachability, and TLS certificates."
+    zh-CN: "点击「开始诊断」后，在此查看概览、DNS 记录、路由追踪与 TLS 证书详情。"
+    zh-TW: "點擊「開始診斷」後，在此檢視概覽、DNS 記錄、路由追蹤與 TLS 憑證詳情。"
+    ja: "「診断を開始」を押すと、概要・DNS・トレースルート・TLS 証明書の詳細が表示されます。"
+    fr: "Cliquez sur Démarrer pour afficher les détails DNS, traceroute, latence et TLS."
   probing:
     en: "Probing…"
     zh-CN: "探测中…"
