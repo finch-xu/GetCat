@@ -76,6 +76,15 @@ pub fn generate(
     disabled_default_headers: &[String],
     target: CodeTarget,
 ) -> Result<String, RequestError> {
+    if draft.resolved_kind() == crate::model::RequestKind::Diagnostics {
+        let windows = matches!(target, CodeTarget::CurlWindows);
+        return Ok(crate::diag::format_cli_commands(
+            &draft.url,
+            &draft.diag,
+            windows,
+        ));
+    }
+
     // URL 还没填是新建 Tab 的正常状态，不该当错误报——代入占位先给出骨架，
     // 用户至少能看到目标语言长什么样。填错了的（非法 scheme、非法 header、
     // form-data 没选文件）仍旧照常报错，那是真的需要他去改。
@@ -182,6 +191,7 @@ mod tests {
             post_ops: Vec::new(),
             kind: crate::model::RequestKind::Http,
             mcp: crate::model::McpSettings::default(),
+            diag: crate::model::DiagSettings::default(),
             ws_messages: Vec::new(),
             options: Default::default(),
         }

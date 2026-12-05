@@ -9,6 +9,7 @@ pub mod compare_sheet;
 pub mod cookies_sheet;
 pub mod curl_sheet;
 pub mod data_directory;
+pub mod diag_view;
 pub mod folder_settings_sheet;
 pub mod import_sheet;
 pub mod kind_menu;
@@ -270,16 +271,19 @@ mod tests {
             Theme::change(ThemeMode::Light, None, cx);
             assert_eq!(hex(badge_color(RequestBadge::WebSocket, cx)), 0x0b6b8f);
             assert_eq!(hex(badge_color(RequestBadge::Mcp, cx)), 0x7a4fc4);
+            assert_eq!(hex(badge_color(RequestBadge::Diagnostics, cx)), 0xa23b6c);
             assert_eq!(
                 badge_color(RequestBadge::Method(Method::Post), cx),
                 method_color(Method::Post, cx)
             );
             assert!(badge_chip_bg(RequestBadge::Method(Method::Get), cx).is_none());
             assert!(badge_chip_bg(RequestBadge::Mcp, cx).is_some());
+            assert!(badge_chip_bg(RequestBadge::Diagnostics, cx).is_some());
 
             Theme::change(ThemeMode::Dark, None, cx);
             assert_eq!(hex(badge_color(RequestBadge::WebSocket, cx)), 0x5fb0d6);
             assert_eq!(hex(badge_color(RequestBadge::Mcp, cx)), 0xc0a2f2);
+            assert_eq!(hex(badge_color(RequestBadge::Diagnostics, cx)), 0xeb8ab6);
         });
     }
 
@@ -296,7 +300,11 @@ mod tests {
                     cx.theme().background,
                     cx.theme().sidebar,
                 ];
-                for badge in [RequestBadge::WebSocket, RequestBadge::Mcp] {
+                for badge in [
+                    RequestBadge::WebSocket,
+                    RequestBadge::Mcp,
+                    RequestBadge::Diagnostics,
+                ] {
                     for bg in surfaces {
                         let ratio = contrast_ratio(badge_color(badge, cx), bg);
                         assert!(ratio >= 4.8, "{mode:?} {} only {ratio:.2}:1", badge.label());

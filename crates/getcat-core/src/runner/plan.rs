@@ -158,12 +158,14 @@ mod tests {
         legacy_ws.draft.url = "wss://h/feed".into();
         let mut mcp = req("c-mcp", Some(root));
         mcp.draft.kind = RequestKind::Mcp;
-        let reqs = vec![req("a-get", Some(root)), legacy_ws, mcp];
+        let mut diag = req("d-diag", Some(root));
+        diag.draft.kind = RequestKind::Diagnostics;
+        let reqs = vec![req("a-get", Some(root)), legacy_ws, mcp, diag];
         let names: Vec<_> = plan_folder(&c, &reqs, root)
             .into_iter()
             .map(|i| i.name)
             .collect();
         assert_eq!(names, ["a-get"]);
-        assert_eq!(skipped_non_http(&c, &reqs, root), 2);
+        assert_eq!(skipped_non_http(&c, &reqs, root), 3);
     }
 }

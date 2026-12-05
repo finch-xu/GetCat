@@ -1403,6 +1403,7 @@ fn load_draft_restores_every_body_kind_without_dirtying(cx: &mut TestAppContext)
             post_ops: Vec::new(),
             kind: Default::default(),
             mcp: Default::default(),
+            diag: Default::default(),
             ws_messages: vec![getcat_core::model::WsTemplate {
                 name: "hi".into(),
                 text: "hello".into(),
@@ -9823,8 +9824,19 @@ fn kind_menu_actions_update_tab(cx: &mut TestAppContext) {
                 .any(|h| h.key == "Accept" && h.value == "text/event-stream")
         );
     });
+    pick(KindPick::Diagnostics, cx);
+    cx.read(|app| {
+        let t = tab.read(app);
+        assert!(t.is_diagnostics());
+        assert_eq!(t.badge(app), getcat_core::model::RequestBadge::Diagnostics);
+    });
     // The URL bar with the kind button draws for every kind.
-    for kind in [RequestKind::Http, RequestKind::WebSocket, RequestKind::Mcp] {
+    for kind in [
+        RequestKind::Http,
+        RequestKind::WebSocket,
+        RequestKind::Mcp,
+        RequestKind::Diagnostics,
+    ] {
         set_kind(&tab, kind, cx);
         draw_tab(&tab, cx);
     }
@@ -11366,4 +11378,122 @@ fn cross_protocol_shortcuts_copy_wrap_and_pretty_work_uniformly(cx: &mut TestApp
         });
         window.render_frame(cx);
     });
+}
+
+#[gpui_kit::test]
+fn failed_post_request_shortcut_opens_diagnostics_tab(cx: &mut TestAppContext) {
+    cx.executor().allow_parking();
+    let cx = init(cx);
+    let target_url = format!("{}v1/orders", refused_url());
+
+    let ws = cx.update(|window, cx| cx.new(|cx| Workspace::new(window, cx)));
+    let source_tab = cx.update(|window, cx| {
+        ws.update(cx, |ws, cx| {
+            let tab0 = ws.active_tab();
+            tab0.update(cx, |t, cx| {
+                t.set_method(Method::Post, cx);
+                t.url
+                    .update(cx, |u, cx| u.set_value(target_url.clone(), window, cx));
+            });
+            // Add a trailing tab so we verify the new diagnostics tab inserts at source_ix + 1.
+            ws.new_tab(window, cx);
+            ws.activate(0, cx);
+            tab0.update(cx, |t, cx| t.send(window, cx));
+            tab0
+        })
+    });
+
+    wait_until(cx, |cx| {
+        cx.read(|app| matches!(source_tab.read(app).response, ResponseState::Failed { .. }))
+    });
+
+    // Failed response view (including the "Open network diagnostics" button) renders cleanly.
+    draw_tab(&source_tab, cx);
+
+    cx.update(|window, cx| {
+        ws.update(cx, |ws, cx| ws.open_diagnostics_for_active(window, cx));
+    });
+
+    let diag_tab = cx.read(|app| {
+        let w = ws.read(app);
+        assert_eq!(w.tab_count(), 3);
+        assert_eq!(w.active_index(), 1);
+        let tab = w.active_tab();
+        let t = tab.read(app);
+        assert_eq!(t.kind, RequestKind::Diagnostics);
+        assert_eq!(t.draft(app).url, target_url);
+        assert!(t.saved_id.is_none());
+        // Must stay idle so the user explicitly clicks Start to run diagnostics.
+        assert_eq!(t.diag.phase, crate::state::diagnostics::DiagPhase::Idle);
+        tab
+    });
+
+    draw_tab(&diag_tab, cx);
+}
+
+#[gpui_kit::test]
+fn diagnostics_tab_runs_against_local_server_and_renders_all_views(cx: &mut TestAppContext) {
+    use crate::state::diagnostics::{DiagPhase, DiagSubTab};
+    use gpui_kit::component::{Theme, ThemeMode};
+
+    cx.executor().allow_parking();
+    let cx = init(cx);
+
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    std::thread::spawn(move || {
+        for _ in 0..6 {
+            let _ = listener.accept();
+        }
+    });
+
+    let tab = new_tab(cx);
+    let url = format!("http://127.0.0.1:{port}/v1/check");
+    cx.update(|window, cx| {
+        tab.update(cx, |t, cx| {
+            t.set_kind(RequestKind::Diagnostics, window, cx);
+            t.url
+                .update(cx, |u, cx| u.set_value(url.clone(), window, cx));
+            t.send(window, cx);
+        });
+    });
+
+    wait_until(cx, |cx| {
+        cx.read(|app| matches!(tab.read(app).diag.phase, DiagPhase::Done { .. }))
+    });
+
+    cx.read(|app| {
+        let snap = &tab.read(app).diag.snapshot;
+        assert_eq!(
+            snap.chosen_ip,
+            Some(std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST))
+        );
+        assert_eq!(
+            snap.egress.as_ref().and_then(|e| e.target_ip_tag),
+            Some(getcat_core::diag::IpClassTag::Loopback)
+        );
+        assert_eq!(
+            snap.reachability
+                .as_ref()
+                .and_then(|r| r.tcp_v4.as_ref())
+                .map(|s| s.received),
+            Some(3)
+        );
+        assert!(snap.trace_reached);
+        assert!(snap.hops.get(&1).is_some_and(|h| h.reached_dest));
+    });
+
+    // Verify every diagnostics sub-tab draws cleanly in both Light and Dark themes.
+    for mode in [ThemeMode::Light, ThemeMode::Dark] {
+        cx.update(|_, cx| Theme::change(mode, None, cx));
+        for sub in DiagSubTab::ALL {
+            cx.update(|_, cx| {
+                tab.update(cx, |t, cx| {
+                    t.diag.sub_tab = sub;
+                    cx.notify();
+                });
+            });
+            draw_tab(&tab, cx);
+        }
+    }
 }

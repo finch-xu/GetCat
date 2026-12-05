@@ -96,6 +96,7 @@ impl RequestTemplate {
             post_ops: Vec::new(),
             kind: Default::default(),
             mcp: Default::default(),
+            diag: Default::default(),
             ws_messages: Vec::new(),
             options: Default::default(),
         }

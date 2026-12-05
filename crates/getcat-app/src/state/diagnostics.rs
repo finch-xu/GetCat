@@ -1,0 +1,267 @@
+//! Session state and Tokio task lifecycle for Network Diagnostics tabs.
+
+use std::time::{Duration, Instant};
+
+use getcat_core::diag::{DiagError, DiagEvent, DiagSnapshot, run_guarded};
+use getcat_core::model::{DiagIpFamily, DiagSettings, RequestKind};
+use gpui_kit::{Context, SharedString, Task, Window};
+use gpui_tokio::Tokio;
+use tokio::sync::mpsc;
+
+use crate::bridge;
+use crate::i18n::tr;
+use crate::state::request_tab::{RequestTab, SendPulse};
+use crate::state::{collections, variables};
+
+const ELAPSED_TICK: Duration = Duration::from_millis(100);
+
+/// Execution phase of a diagnostics session inside a [`RequestTab`].
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub enum DiagPhase {
+    #[default]
+    Idle,
+    Running {
+        started: Instant,
+    },
+    Done {
+        duration: Duration,
+    },
+    Failed(SharedString),
+}
+
+impl DiagPhase {
+    pub fn is_running(&self) -> bool {
+        matches!(self, DiagPhase::Running { .. })
+    }
+}
+
+/// Detail sub-tabs inside the diagnostics workspace card.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum DiagSubTab {
+    #[default]
+    Overview,
+    Dns,
+    Route,
+    Tls,
+}
+
+impl DiagSubTab {
+    pub const ALL: [DiagSubTab; 4] = [
+        DiagSubTab::Overview,
+        DiagSubTab::Dns,
+        DiagSubTab::Route,
+        DiagSubTab::Tls,
+    ];
+
+    pub fn index(self) -> usize {
+        Self::ALL.iter().position(|t| *t == self).unwrap_or(0)
+    }
+
+    pub fn from_index(ix: usize) -> Self {
+        Self::ALL.get(ix).copied().unwrap_or(DiagSubTab::Overview)
+    }
+}
+
+/// Ephemeral (non-persisted) diagnostics runtime state owned by a [`RequestTab`].
+#[derive(Default)]
+pub struct DiagSession {
+    pub phase: DiagPhase,
+    pub sub_tab: DiagSubTab,
+    pub snapshot: DiagSnapshot,
+    pub generation: u64,
+    task: Option<Task<()>>,
+    tick: Option<Task<()>>,
+}
+
+impl DiagSession {
+    pub fn reset(&mut self) {
+        self.task = None;
+        self.tick = None;
+        self.phase = DiagPhase::Idle;
+        self.snapshot = DiagSnapshot::default();
+        self.generation = self.generation.wrapping_add(1);
+    }
+
+    pub fn stop(&mut self) {
+        self.task = None;
+        self.tick = None;
+        if let DiagPhase::Running { started } = self.phase {
+            self.phase = DiagPhase::Done {
+                duration: started.elapsed(),
+            };
+        }
+    }
+}
+
+fn format_diag_error(err: &DiagError) -> SharedString {
+    match err {
+        DiagError::EmptyTarget => tr!("diag.error_empty"),
+        DiagError::InvalidTarget(detail) => tr!("diag.error_invalid", detail = detail),
+        DiagError::DnsFailed(detail) => tr!("diag.error_dns", detail = detail),
+        DiagError::NoMatchingIpFamily => tr!("diag.error_no_ip_family"),
+        DiagError::Panicked(detail) => tr!("diag.error_panicked", detail = detail),
+    }
+}
+
+impl RequestTab {
+    pub fn is_diagnostics(&self) -> bool {
+        self.kind == RequestKind::Diagnostics
+    }
+
+    /// Update a diagnostics setting and mark the tab dirty so it persists with the draft/request.
+    pub fn set_diag_ip_family(&mut self, family: DiagIpFamily, cx: &mut Context<Self>) {
+        if self.diag_settings.ip_family != family {
+            self.diag_settings.ip_family = family;
+            self.mark_dirty(cx);
+        }
+    }
+
+    pub fn set_diag_max_hops(&mut self, max_hops: u8, cx: &mut Context<Self>) {
+        let clamped = max_hops.clamp(1, 64);
+        if self.diag_settings.max_hops != clamped {
+            self.diag_settings.max_hops = clamped;
+            self.mark_dirty(cx);
+        }
+    }
+
+    pub fn set_diag_public_dns(&mut self, server: impl Into<String>, cx: &mut Context<Self>) {
+        let server = server.into();
+        if self.diag_settings.public_dns != server {
+            self.diag_settings.public_dns = server;
+            self.mark_dirty(cx);
+        }
+    }
+
+    pub fn toggle_diag_ptr(&mut self, cx: &mut Context<Self>) {
+        self.diag_settings.resolve_ptr = !self.diag_settings.resolve_ptr;
+        self.mark_dirty(cx);
+    }
+
+    /// Start a new network diagnostics run against the resolved tab URL/host.
+    pub fn diag_start(&mut self, cx: &mut Context<Self>) {
+        if self.diag.phase.is_running() {
+            return;
+        }
+
+        // Resolve folder `base_url` inheritance and `{{variables}}` read-only without running HTTP
+        // pre-ops or mutating variable state.
+        let mut raw = self.draft(cx);
+        raw.pre_ops.clear();
+        raw.post_ops.clear();
+        let chain = collections::chain(cx, self.saved_folder);
+        let (mut effective, _) = collections::effective_draft(cx, self.saved_folder, raw);
+        effective.pre_ops.clear();
+        effective.post_ops.clear();
+        let prepared = variables::prepare_send(cx, &chain, effective);
+        self.unresolved_vars = prepared.resolved.unresolved;
+        let target_text = prepared.resolved.draft.url.trim().to_string();
+
+        if target_text.is_empty() {
+            self.diag.phase = DiagPhase::Failed(tr!("diag.error_empty"));
+            cx.notify();
+            return;
+        }
+
+        let started = Instant::now();
+        self.prepare_error = None;
+        self.diag.generation = self.diag.generation.wrapping_add(1);
+        let generation = self.diag.generation;
+        self.diag.snapshot = DiagSnapshot::default();
+        self.diag.phase = DiagPhase::Running { started };
+        cx.default_global::<SendPulse>().0 += 1;
+
+        let settings: DiagSettings = self.diag_settings.clone();
+        let proxy = bridge::resolved_proxy(cx);
+        let (tx, mut rx) = mpsc::channel::<DiagEvent>(128);
+
+        let bg = Tokio::spawn(cx, async move {
+            run_guarded(target_text, settings, proxy, tx).await;
+        });
+
+        self.diag.task = Some(cx.spawn(async move |this, cx| {
+            // Keep the tokio task handle alive until either the stream finishes or this task is dropped.
+            let _bg = bg;
+            while let Some(ev) = rx.recv().await {
+                let stop_loop = matches!(ev, DiagEvent::Finished | DiagEvent::Failed(_));
+                let updated = this.update(cx, |this, cx| {
+                    if this.diag.generation != generation {
+                        return;
+                    }
+                    match ev {
+                        DiagEvent::Finished => {
+                            this.diag.tick = None;
+                            this.diag.phase = DiagPhase::Done {
+                                duration: started.elapsed(),
+                            };
+                        }
+                        DiagEvent::Failed(err) => {
+                            this.diag.tick = None;
+                            this.diag.phase = DiagPhase::Failed(format_diag_error(&err));
+                        }
+                        other => {
+                            this.diag.snapshot.apply(other);
+                        }
+                    }
+                    cx.notify();
+                });
+                if updated.is_err() || stop_loop {
+                    break;
+                }
+            }
+            let _ = this.update(cx, |this, cx| {
+                if this.diag.generation == generation && this.diag.phase.is_running() {
+                    this.diag.tick = None;
+                    this.diag.phase = DiagPhase::Done {
+                        duration: started.elapsed(),
+                    };
+                    cx.notify();
+                }
+            });
+        }));
+
+        self.diag.tick = Some(cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(ELAPSED_TICK).await;
+                let keep = this
+                    .update(cx, |this, cx| {
+                        if this.diag.generation == generation && this.diag.phase.is_running() {
+                            cx.notify();
+                            true
+                        } else {
+                            false
+                        }
+                    })
+                    .unwrap_or(false);
+                if !keep {
+                    break;
+                }
+            }
+        }));
+
+        cx.notify();
+    }
+
+    /// Cancel an in-progress diagnostics run by dropping its foreground & tokio tasks.
+    pub fn diag_stop(&mut self, cx: &mut Context<Self>) {
+        self.diag.stop();
+        cx.notify();
+    }
+
+    /// Reset diagnostics state when leaving `RequestKind::Diagnostics` or loading a new draft.
+    pub(crate) fn diag_reset(&mut self, cx: &mut Context<Self>) {
+        self.diag.reset();
+        cx.notify();
+    }
+
+    /// Update the URL input placeholder to match the active request kind.
+    pub(crate) fn sync_url_placeholder(&self, window: &mut Window, cx: &mut Context<Self>) {
+        let placeholder = if self.is_diagnostics() {
+            tr!("diag.target_placeholder")
+        } else {
+            tr!("url_bar.placeholder")
+        };
+        self.url.update(cx, |state, cx| {
+            state.set_placeholder(placeholder, window, cx)
+        });
+    }
+}

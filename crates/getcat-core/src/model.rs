@@ -656,6 +656,9 @@ pub struct RequestDraft {
     /// MCP connection settings (only meaningful when `kind` is `Mcp`).
     #[serde(default, skip_serializing_if = "McpSettings::is_default")]
     pub mcp: McpSettings,
+    /// Network diagnostics settings (only meaningful when `kind` is `Diagnostics`).
+    #[serde(default, skip_serializing_if = "DiagSettings::is_default")]
+    pub diag: DiagSettings,
     /// WebSocket 消息模板（URL 为 ws:// / wss:// 时使用）；空时不写进 JSON。
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub ws_messages: Vec<WsTemplate>,
@@ -673,6 +676,7 @@ pub enum RequestKind {
     Http,
     WebSocket,
     Mcp,
+    Diagnostics,
 }
 
 impl RequestKind {
@@ -694,12 +698,80 @@ impl McpSettings {
     }
 }
 
+/// IP address family preference for network diagnostics.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DiagIpFamily {
+    #[default]
+    Auto,
+    Ipv4,
+    Ipv6,
+}
+
+impl DiagIpFamily {
+    pub const ALL: [DiagIpFamily; 3] = [DiagIpFamily::Auto, DiagIpFamily::Ipv4, DiagIpFamily::Ipv6];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            DiagIpFamily::Auto => "Auto",
+            DiagIpFamily::Ipv4 => "IPv4",
+            DiagIpFamily::Ipv6 => "IPv6",
+        }
+    }
+}
+
+fn default_diag_max_hops() -> u8 {
+    30
+}
+
+fn default_diag_probes_per_hop() -> u8 {
+    3
+}
+
+fn default_public_dns() -> String {
+    "1.1.1.1".to_string()
+}
+
+/// Per-request network diagnostics configuration.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DiagSettings {
+    #[serde(default)]
+    pub ip_family: DiagIpFamily,
+    #[serde(default = "default_diag_max_hops")]
+    pub max_hops: u8,
+    #[serde(default = "default_diag_probes_per_hop")]
+    pub probes_per_hop: u8,
+    #[serde(default = "default_true")]
+    pub resolve_ptr: bool,
+    #[serde(default = "default_public_dns")]
+    pub public_dns: String,
+}
+
+impl Default for DiagSettings {
+    fn default() -> Self {
+        Self {
+            ip_family: DiagIpFamily::Auto,
+            max_hops: default_diag_max_hops(),
+            probes_per_hop: default_diag_probes_per_hop(),
+            resolve_ptr: true,
+            public_dns: default_public_dns(),
+        }
+    }
+}
+
+impl DiagSettings {
+    pub fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
 /// The short label shown for a request in tabs, the sidebar, the palette and the runner.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum RequestBadge {
     Method(Method),
     WebSocket,
     Mcp,
+    Diagnostics,
 }
 
 impl RequestBadge {
@@ -708,6 +780,7 @@ impl RequestBadge {
             RequestBadge::Method(m) => m.as_str(),
             RequestBadge::WebSocket => "WS",
             RequestBadge::Mcp => "MCP",
+            RequestBadge::Diagnostics => "DIAG",
         }
     }
 
@@ -735,6 +808,7 @@ impl RequestDraft {
             RequestKind::Http => RequestBadge::Method(self.method),
             RequestKind::WebSocket => RequestBadge::WebSocket,
             RequestKind::Mcp => RequestBadge::Mcp,
+            RequestKind::Diagnostics => RequestBadge::Diagnostics,
         }
     }
 }
@@ -1575,6 +1649,7 @@ mod tests {
             post_ops: Vec::new(),
             kind: RequestKind::Http,
             mcp: McpSettings::default(),
+            diag: DiagSettings::default(),
             ws_messages: vec![WsTemplate {
                 name: "ping".into(),
                 text: r#"{"op":"ping"}"#.into(),
@@ -2238,5 +2313,34 @@ mod tests {
         assert_eq!(d.badge().label(), "MCP");
         assert_eq!(RequestBadge::Method(Method::Delete).short(), "DEL");
         assert_eq!(RequestBadge::Method(Method::Post).label(), "POST");
+    }
+
+    #[test]
+    fn diagnostics_kind_and_settings_round_trip() {
+        let default_draft = RequestDraft::default();
+        let default_json = serde_json::to_value(&default_draft).unwrap();
+        assert!(default_json.get("diag").is_none());
+
+        let d = RequestDraft {
+            kind: RequestKind::Diagnostics,
+            url: "api.example.com".into(),
+            diag: DiagSettings {
+                ip_family: DiagIpFamily::Ipv6,
+                max_hops: 20,
+                probes_per_hop: 2,
+                resolve_ptr: false,
+                public_dns: "8.8.8.8".into(),
+            },
+            ..Default::default()
+        };
+        assert!(!d.resolved_kind().is_http());
+        assert_eq!(d.badge(), RequestBadge::Diagnostics);
+        assert_eq!(d.badge().label(), "DIAG");
+        assert_eq!(d.badge().short(), "DIAG");
+        let json = serde_json::to_value(&d).unwrap();
+        assert_eq!(json["kind"], "diagnostics");
+        assert_eq!(json["diag"]["ip_family"], "ipv6");
+        assert_eq!(json["diag"]["max_hops"], 20);
+        assert_eq!(serde_json::from_value::<RequestDraft>(json).unwrap(), d);
     }
 }

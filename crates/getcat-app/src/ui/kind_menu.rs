@@ -25,6 +25,7 @@ pub enum KindPick {
     /// A GET asking for `text/event-stream`; stays an HTTP request.
     Sse,
     Mcp,
+    Diagnostics,
 }
 
 /// Visual order of all selectable entries in the kind menu:
@@ -32,7 +33,8 @@ pub enum KindPick {
 /// row 2 (4..=6): DELETE, HEAD, OPTIONS
 /// realtime (7..=8): WebSocket, SSE
 /// AI protocols (9): MCP
-const ALL_PICKS: [KindPick; 10] = [
+/// network diagnostics (10): Network diagnostics
+const ALL_PICKS: [KindPick; 11] = [
     KindPick::Method(Method::Get),
     KindPick::Method(Method::Post),
     KindPick::Method(Method::Put),
@@ -43,6 +45,7 @@ const ALL_PICKS: [KindPick; 10] = [
     KindPick::WebSocket,
     KindPick::Sse,
     KindPick::Mcp,
+    KindPick::Diagnostics,
 ];
 
 const PANEL_WIDTH: f32 = 312.;
@@ -65,10 +68,14 @@ impl KindMenuNav {
 impl RequestTab {
     pub fn apply_kind_pick(&mut self, pick: KindPick, window: &mut Window, cx: &mut Context<Self>) {
         match pick {
-            KindPick::Method(m) => self.set_method(m, cx),
+            KindPick::Method(m) => {
+                self.set_method(m, cx);
+                self.sync_url_placeholder(window, cx);
+            }
             KindPick::WebSocket => self.set_kind(RequestKind::WebSocket, window, cx),
             KindPick::Sse => self.apply_sse_preset(window, cx),
             KindPick::Mcp => self.set_kind(RequestKind::Mcp, window, cx),
+            KindPick::Diagnostics => self.set_kind(RequestKind::Diagnostics, window, cx),
         }
     }
 
@@ -156,6 +163,7 @@ fn current_index(kind: RequestKind, method: Method) -> usize {
         RequestKind::Http => Method::ALL.iter().position(|&m| m == method).unwrap_or(0),
         RequestKind::WebSocket => 7,
         RequestKind::Mcp => 9,
+        RequestKind::Diagnostics => 10,
     }
 }
 
@@ -168,17 +176,19 @@ fn step_index(current: usize, key: &str) -> Option<usize> {
             4..=6 => 7,
             7 => 8,
             8 => 9,
-            9 => 0,
+            9 => 10,
+            10 => 0,
             _ => return None,
         }),
         "up" => Some(match current {
-            0..=3 => 9,
+            0..=3 => 10,
             4 => 0,
             5 => 1,
             6 => 2,
             7 => 4,
             8 => 7,
             9 => 8,
+            10 => 9,
             _ => return None,
         }),
         "right" => Some((current + 1) % ALL_PICKS.len()),
@@ -278,6 +288,7 @@ fn render_panel(
     let ws_color = badge_color(RequestBadge::WebSocket, cx);
     let sse_color = badge_color(RequestBadge::Method(Method::Get), cx);
     let mcp_color = badge_color(RequestBadge::Mcp, cx);
+    let diag_color = badge_color(RequestBadge::Diagnostics, cx);
 
     let key_nav = nav.clone();
     let key_popover = popover.clone();
@@ -375,6 +386,29 @@ fn render_panel(
                         tag: Some(PillTag::Tinted(tr!("kind_menu.new_badge"), mcp_color)),
                         accent: mcp_color,
                         active: kind == RequestKind::Mcp,
+                        highlighted,
+                        popover: popover.clone(),
+                        tab: tab.clone(),
+                    },
+                    cx,
+                )),
+        )
+        .child(divider(cx))
+        .child(
+            v_flex()
+                .gap_1p5()
+                .child(section_header(tr!("kind_menu.group_network"), cx))
+                .child(protocol_row(
+                    ProtocolRow {
+                        idx: 10,
+                        id: "kind-diag",
+                        pick: KindPick::Diagnostics,
+                        chip_label: "DIAG",
+                        title: tr!("kind_menu.diag"),
+                        desc: tr!("kind_menu.diag_desc"),
+                        tag: Some(PillTag::Tinted(tr!("kind_menu.new_badge"), diag_color)),
+                        accent: diag_color,
+                        active: kind == RequestKind::Diagnostics,
                         highlighted,
                         popover,
                         tab,
@@ -538,6 +572,7 @@ mod tests {
         }
         assert_eq!(current_index(RequestKind::WebSocket, Method::Get), 7);
         assert_eq!(current_index(RequestKind::Mcp, Method::Post), 9);
+        assert_eq!(current_index(RequestKind::Diagnostics, Method::Get), 10);
     }
 
     #[test]
@@ -548,27 +583,29 @@ mod tests {
         assert_eq!(step_index(2, "down"), Some(6));
         assert_eq!(step_index(3, "down"), Some(6));
 
-        // Row 2 -> WebSocket -> SSE -> MCP -> wrap to GET
+        // Row 2 -> WebSocket -> SSE -> MCP -> Diagnostics -> wrap to GET
         assert_eq!(step_index(4, "down"), Some(7));
         assert_eq!(step_index(5, "down"), Some(7));
         assert_eq!(step_index(6, "down"), Some(7));
         assert_eq!(step_index(7, "down"), Some(8));
         assert_eq!(step_index(8, "down"), Some(9));
-        assert_eq!(step_index(9, "down"), Some(0));
+        assert_eq!(step_index(9, "down"), Some(10));
+        assert_eq!(step_index(10, "down"), Some(0));
 
         // Upward navigation including wrap-around and protocol -> row 2
-        assert_eq!(step_index(0, "up"), Some(9));
-        assert_eq!(step_index(3, "up"), Some(9));
+        assert_eq!(step_index(0, "up"), Some(10));
+        assert_eq!(step_index(3, "up"), Some(10));
         assert_eq!(step_index(4, "up"), Some(0));
         assert_eq!(step_index(5, "up"), Some(1));
         assert_eq!(step_index(6, "up"), Some(2));
         assert_eq!(step_index(7, "up"), Some(4));
         assert_eq!(step_index(8, "up"), Some(7));
         assert_eq!(step_index(9, "up"), Some(8));
+        assert_eq!(step_index(10, "up"), Some(9));
 
-        // Left / right wrap across all 10 entries
-        assert_eq!(step_index(0, "left"), Some(9));
-        assert_eq!(step_index(9, "right"), Some(0));
+        // Left / right wrap across all 11 entries
+        assert_eq!(step_index(0, "left"), Some(10));
+        assert_eq!(step_index(10, "right"), Some(0));
         assert_eq!(step_index(4, "right"), Some(5));
         assert_eq!(step_index(5, "left"), Some(4));
 

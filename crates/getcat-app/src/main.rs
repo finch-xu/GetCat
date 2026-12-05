@@ -38,6 +38,7 @@ actions!(
         ToggleSidebar,
         SaveRequest,
         DuplicateTab,
+        DiagnoseActiveTab,
         FindInResponse,
         CopyResponse,
         ToggleResponseWrap,

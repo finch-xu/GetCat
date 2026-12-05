@@ -81,6 +81,7 @@ h3-quinn = "0.0.10"
 async-compression = { version = "0.4.52", features = ["tokio", "gzip", "brotli", "zstd"] }
 tokio-util = { version = "0.7.20", features = ["io"] }
 http-body-util = "0.1.5"
+socket2 = "0.6.5"
 
 # dev
 wiremock = "0.6.5"

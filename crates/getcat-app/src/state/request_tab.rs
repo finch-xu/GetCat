@@ -14,9 +14,9 @@ use getcat_core::folders::effective::EffectiveSources;
 use getcat_core::graphql;
 use getcat_core::http::{self, BodyStore, HttpResponse, RequestError, guess_content_type};
 use getcat_core::model::{
-    BodyKind, HistoryEntry, HistoryResponse, KeyValue, McpSettings, Method, PostOp, PreOp,
-    RawFormat, RequestBadge, RequestDraft, RequestKind, RequestOptions, SplitDirection, TabDraft,
-    TabId, Ulid, WsTemplate, now_ms,
+    BodyKind, DiagSettings, HistoryEntry, HistoryResponse, KeyValue, McpSettings, Method, PostOp,
+    PreOp, RawFormat, RequestBadge, RequestDraft, RequestKind, RequestOptions, SplitDirection,
+    TabDraft, TabId, Ulid, WsTemplate, now_ms,
 };
 use getcat_core::ops::{self, OpOutcome};
 use getcat_core::url::extract_path_params;
@@ -40,6 +40,7 @@ use crate::bridge;
 use crate::header_presets::{HeaderCategory, HeaderPreset};
 use crate::i18n::{Locale, tr};
 use crate::state::collections;
+use crate::state::diagnostics::DiagSession;
 use crate::state::graphql::{GraphQlCompletions, SchemaSlot, SchemaStatus};
 use crate::state::mcp::{McpConnectRequested, McpSession};
 use crate::state::response::{
@@ -369,6 +370,8 @@ pub struct RequestTab {
     pub kind: RequestKind,
     /// MCP connection settings, saved with the request.
     pub mcp_settings: McpSettings,
+    /// Network diagnostics configuration, saved with the request.
+    pub diag_settings: DiagSettings,
     /// URL text at the moment the user dismissed the URL/kind mismatch hint; the hint stays
     /// hidden until the URL changes.
     url_hint_dismissed: Option<String>,
@@ -428,6 +431,8 @@ pub struct RequestTab {
     pub mcp: Entity<McpSession>,
     /// Whether the MCP console shows the headers / params / auth band.
     pub mcp_settings_open: bool,
+    /// Network diagnostics session (Diagnostics requests; session only, not saved).
+    pub diag: DiagSession,
     /// WebSocket 消息编辑器
     pub ws_composer: Entity<EditorState>,
     /// Search box above the WebSocket timeline (session only).
@@ -644,9 +649,7 @@ impl RequestTab {
         ));
         // 占位符驻留在 InputState 里，切换界面语言时要自己刷新
         subs.push(cx.observe_global_in::<Locale>(window, |this, window, cx| {
-            this.url.update(cx, |state, cx| {
-                state.set_placeholder(tr!("url_bar.placeholder"), window, cx)
-            });
+            this.sync_url_placeholder(window, cx);
             this.filter.input.update(cx, |state, cx| {
                 state.set_placeholder(tr!("response.filter_placeholder"), window, cx)
             });
@@ -666,6 +669,7 @@ impl RequestTab {
             method: Method::Get,
             kind: RequestKind::Http,
             mcp_settings: McpSettings::default(),
+            diag_settings: DiagSettings::default(),
             url_hint_dismissed: None,
             url,
             prepare_error: None,
@@ -704,6 +708,7 @@ impl RequestTab {
             ws_filter_input,
             mcp,
             mcp_settings_open: false,
+            diag: DiagSession::default(),
             ws_templates: Vec::new(),
             ws_detail_viewer,
             ws_detail_mode: ViewMode::Formatted,
@@ -903,6 +908,7 @@ impl RequestTab {
             RequestKind::Http => RequestBadge::Method(self.method),
             RequestKind::WebSocket => RequestBadge::WebSocket,
             RequestKind::Mcp => RequestBadge::Mcp,
+            RequestKind::Diagnostics => RequestBadge::Diagnostics,
         }
     }
 
@@ -925,7 +931,7 @@ impl RequestTab {
 
     /// Switches the session UI. Body, params and headers stay in the request untouched, so
     /// switching back restores them; a live WebSocket or MCP session ends first.
-    pub fn set_kind(&mut self, kind: RequestKind, _window: &mut Window, cx: &mut Context<Self>) {
+    pub fn set_kind(&mut self, kind: RequestKind, window: &mut Window, cx: &mut Context<Self>) {
         if self.kind == kind {
             return;
         }
@@ -939,6 +945,7 @@ impl RequestTab {
         {
             self.request_section = RequestSection::Headers;
         }
+        self.sync_url_placeholder(window, cx);
         self.prepare_error = None;
         self.mark_dirty(cx);
     }
@@ -953,6 +960,7 @@ impl RequestTab {
                 self.ws.selected = None;
             }
             RequestKind::Mcp => self.mcp_reset(cx),
+            RequestKind::Diagnostics => self.diag_reset(cx),
             RequestKind::Http => {}
         }
     }
@@ -1075,6 +1083,7 @@ impl RequestTab {
             post_ops: self.post_ops.read(cx).post_ops(cx),
             kind: self.kind,
             mcp: self.mcp_settings,
+            diag: self.diag_settings.clone(),
             ws_messages: self.ws_templates.clone(),
             options: self.options,
         }
@@ -1311,6 +1320,9 @@ impl RequestTab {
         self.method = draft.method;
         self.kind = draft.resolved_kind();
         self.mcp_settings = draft.mcp;
+        self.diag_settings = draft.diag.clone();
+        self.diag.reset();
+        self.sync_url_placeholder(window, cx);
         self.url_hint_dismissed = None;
         self.url
             .update(cx, |u, cx| u.set_value(draft.url.clone(), window, cx));
@@ -1468,6 +1480,10 @@ impl RequestTab {
         }
         if self.is_mcp() {
             self.mcp_primary(window, cx);
+            return;
+        }
+        if self.is_diagnostics() {
+            self.diag_start(cx);
             return;
         }
         // 时间轴的起点：前置操作与变量替换也算进「准备」阶段
@@ -2264,40 +2280,52 @@ impl Render for RequestTab {
                         .child(card(cx).child(self.render_mcp_console(cx))),
                 )
             })
-            .when(!self.is_websocket(cx) && !self.is_mcp(), |v| {
+            .when(self.is_diagnostics(), |v| {
                 v.child(
-                    div().flex_1().min_h_0().min_w_0().child(
-                        group
-                            .child(
-                                half().child(
-                                    first_gap(div().size_full())
-                                        .child(card(cx).child(self.render_request_pane(cx))),
-                                ),
-                            )
-                            .child(
-                                half().child(
-                                    second_gap(div().size_full()).child(
-                                        card(cx)
-                                            .relative()
-                                            .child(self.render_response_pane(window, cx))
-                                            // 常用 Headers 浮层弹在相邻面板（左右分栏时在请求区右侧、
-                                            // 上下分栏时在请求区下方），完全不遮挡左侧/上方现有的 Headers 表。
-                                            .when(
-                                                self.header_presets_open
-                                                    && self.request_section
-                                                        == RequestSection::Headers,
-                                                |c| {
-                                                    c.child(self.render_header_presets_panel(
-                                                        horizontal, cx,
-                                                    ))
-                                                },
-                                            ),
-                                    ),
-                                ),
-                            ),
-                    ),
+                    div()
+                        .flex_1()
+                        .min_h_0()
+                        .min_w_0()
+                        .child(card(cx).child(self.render_diag_view(cx))),
                 )
             })
+            .when(
+                !self.is_websocket(cx) && !self.is_mcp() && !self.is_diagnostics(),
+                |v| {
+                    v.child(
+                        div().flex_1().min_h_0().min_w_0().child(
+                            group
+                                .child(
+                                    half().child(
+                                        first_gap(div().size_full())
+                                            .child(card(cx).child(self.render_request_pane(cx))),
+                                    ),
+                                )
+                                .child(
+                                    half().child(
+                                        second_gap(div().size_full()).child(
+                                            card(cx)
+                                                .relative()
+                                                .child(self.render_response_pane(window, cx))
+                                                // 常用 Headers 浮层弹在相邻面板（左右分栏时在请求区右侧、
+                                                // 上下分栏时在请求区下方），完全不遮挡左侧/上方现有的 Headers 表。
+                                                .when(
+                                                    self.header_presets_open
+                                                        && self.request_section
+                                                            == RequestSection::Headers,
+                                                    |c| {
+                                                        c.child(self.render_header_presets_panel(
+                                                            horizontal, cx,
+                                                        ))
+                                                    },
+                                                ),
+                                        ),
+                                    ),
+                                ),
+                        ),
+                    )
+                },
+            )
     }
 }
 

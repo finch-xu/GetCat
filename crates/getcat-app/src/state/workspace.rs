@@ -67,8 +67,9 @@ use crate::ui::settings_dialog::{SettingsPage, open_settings, open_settings_page
 use crate::ui::tab_strip::{TabDragState, next_tab_rows, page_count, tabs_per_page};
 use crate::ui::variables_sheet::{SheetScope, VariablesSheet};
 use crate::{
-    CloseTab, CopyResponse, DuplicateTab, FindInResponse, NewTab, OpenCommandPalette, OpenSettings,
-    SaveRequest, SendRequest, ToggleResponsePretty, ToggleResponseWrap, ToggleSidebar,
+    CloseTab, CopyResponse, DiagnoseActiveTab, DuplicateTab, FindInResponse, NewTab,
+    OpenCommandPalette, OpenSettings, SaveRequest, SendRequest, ToggleResponsePretty,
+    ToggleResponseWrap, ToggleSidebar,
 };
 
 /// 侧栏默认宽度（spec §4.3：两栏主从式分类列上线后加宽，容纳分类列 + 请求列）。
@@ -606,6 +607,57 @@ impl Workspace {
         });
 
         // new_tab 把副本追加在了末尾，挪到源 Tab 右边才符合「复制」的直觉
+        let from = self.tabs.len() - 1;
+        let to = source_ix + 1;
+        if to < from {
+            let tab = self.tabs.remove(from);
+            self.tabs.insert(to, tab);
+            self.active = to;
+            self.reveal_active_tab();
+            self.persist_workspace(cx);
+        }
+        cx.notify();
+    }
+
+    /// Open a new Network Diagnostics tab next to the active tab, pre-filled with its URL and
+    /// folder inheritance so the user can immediately click Start to diagnose connectivity.
+    pub fn open_diagnostics_for_active(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.open_diagnostics_for_tab(self.active, window, cx);
+    }
+
+    pub fn open_diagnostics_for_tab(
+        &mut self,
+        source_ix: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if source_ix >= self.tabs.len() {
+            return;
+        }
+        let (url, folder) = {
+            let t = self.tabs[source_ix].read(cx);
+            (t.draft(cx).url, t.saved_folder)
+        };
+
+        let draft = getcat_core::model::RequestDraft {
+            url,
+            kind: getcat_core::model::RequestKind::Diagnostics,
+            ..Default::default()
+        };
+
+        self.new_tab(window, cx);
+        let tab = self.active_tab().clone();
+        tab.update(cx, |t, cx| {
+            t.load_draft(&draft, window, cx);
+            t.saved_id = None;
+            t.saved_folder = folder;
+            t.mark_dirty(cx);
+            t.save_draft_now(cx);
+            t.focus_url(window, cx);
+            cx.notify();
+        });
+
+        // Position the new diagnostics tab immediately to the right of the source tab.
         let from = self.tabs.len() - 1;
         let to = source_ix + 1;
         if to < from {
@@ -3516,6 +3568,9 @@ impl Render for Workspace {
             .on_action(
                 cx.listener(|this, _: &DuplicateTab, window, cx| this.duplicate_active(window, cx)),
             )
+            .on_action(cx.listener(|this, _: &DiagnoseActiveTab, window, cx| {
+                this.open_diagnostics_for_active(window, cx)
+            }))
             .on_action(cx.listener(|this, _: &FindInResponse, window, cx| {
                 this.active_tab()
                     .update(cx, |tab, cx| tab.find_in_response(window, cx))

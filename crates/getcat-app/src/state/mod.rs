@@ -2,6 +2,7 @@ pub mod collections;
 pub mod cookies;
 pub mod data_directory;
 pub mod desktop_entry;
+pub mod diagnostics;
 pub mod folder_tree;
 pub mod graphql;
 pub mod mcp;

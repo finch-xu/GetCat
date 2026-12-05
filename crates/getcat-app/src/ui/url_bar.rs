@@ -121,6 +121,8 @@ impl RequestTab {
             self.render_ws_action(cx)
         } else if self.is_mcp() {
             self.render_mcp_action(cx)
+        } else if self.is_diagnostics() {
+            self.render_diag_action(cx)
         } else if let ResponseState::InFlight { started, .. } = &self.response {
             let label = format!(
                 "{} · {}",
@@ -158,6 +160,10 @@ impl RequestTab {
         };
 
         let mcp_version = self.is_mcp().then(|| self.render_mcp_version_button(cx));
+        let diag_options = self
+            .is_diagnostics()
+            .then(|| self.render_diag_options_button(cx));
+        let is_diag = self.is_diagnostics();
 
         v_flex()
             .gap_1()
@@ -180,22 +186,28 @@ impl RequestTab {
                             .child(self.render_kind_button(cx))
                             // 1 px 细线是物理分隔
                             .child(div().flex_none().w(px(1.)).h_5().bg(cx.theme().border))
-                            .child(
-                                div().flex_1().min_w_0().child(
-                                    Input::new(&self.url)
-                                        .appearance(false)
-                                        .cleanable(true)
-                                        .aria_label(tr!("url_bar.url_aria"))
-                                        // 请求选项贴在输入框内的最右侧。Input 会把 cleanable
-                                        // 的清除按钮和这个 suffix 放进同一个容器，互不挤占。
-                                        .suffix(render_request_options(
-                                            options_owner.clone(),
-                                            options,
-                                            cx,
-                                        )),
-                                ),
-                            )
+                            .child(div().flex_1().min_w_0().child({
+                                let input = Input::new(&self.url)
+                                    .appearance(false)
+                                    .cleanable(true)
+                                    .aria_label(tr!("url_bar.url_aria"));
+                                if is_diag {
+                                    input
+                                } else {
+                                    // 请求选项贴在输入框内的最右侧。Input 会把 cleanable
+                                    // 的清除按钮和这个 suffix 放进同一个容器，互不挤占。
+                                    input.suffix(render_request_options(
+                                        options_owner.clone(),
+                                        options,
+                                        cx,
+                                    ))
+                                }
+                            }))
                             .when_some(mcp_version, |h, picker| {
+                                h.child(div().flex_none().w(px(1.)).h_5().bg(cx.theme().border))
+                                    .child(picker)
+                            })
+                            .when_some(diag_options, |h, picker| {
                                 h.child(div().flex_none().w(px(1.)).h_5().bg(cx.theme().border))
                                     .child(picker)
                             }),

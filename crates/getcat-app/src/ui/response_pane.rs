@@ -46,7 +46,7 @@ use crate::ui::text::{
     tier_notice,
 };
 use crate::ui::{format_bytes, format_duration, status_color};
-use crate::{FindInResponse, SendRequest, ToggleResponseWrap};
+use crate::{DiagnoseActiveTab, FindInResponse, SendRequest, ToggleResponseWrap};
 
 /// 响应到达时状态行的入场时长（画布「动效规范」：160 ms，ease_out_cubic）。
 const STATUS_ARRIVAL_DURATION: std::time::Duration = std::time::Duration::from_millis(160);
@@ -647,6 +647,22 @@ impl RequestTab {
                                 )),
                         )
                     })
+                    .child(
+                        div().pt_1().child(
+                            Button::new("open-diagnostics")
+                                .outline()
+                                .small()
+                                .icon(IconName::Globe)
+                                .label(tr!("response.open_diagnostics"))
+                                .accessibility_label(tr!("response.open_diagnostics"))
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    // Return focus inside Workspace so the action bubbles to
+                                    // Workspace::open_diagnostics_for_active.
+                                    this.focus_url(window, cx);
+                                    window.dispatch_action(Box::new(DiagnoseActiveTab), cx);
+                                })),
+                        ),
+                    )
                     .into_any_element()
             }
             ResponseState::Done { body, view, ops } => match section {
