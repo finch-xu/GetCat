@@ -60,7 +60,11 @@ pub const ICON_HISTORY: &str = "icons/history.svg";
 pub const ICON_COOKIE: &str = "icons/cookie.svg";
 /// 右侧工具栏「导入集合」抽屉的图标。
 pub const ICON_FOLDER_INPUT: &str = "icons/folder-input.svg";
-/// 右侧工具栏「MCP」抽屉的图标。
+/// Request kind menu tiles (WebSocket / SSE / MCP). Drawn for GetCat on the same 24px
+/// stroke grid as the Lucide set rather than taken from it.
+pub const ICON_KIND_WS: &str = "icons/kind-websocket.svg";
+pub const ICON_KIND_SSE: &str = "icons/kind-sse.svg";
+pub const ICON_KIND_MCP: &str = "icons/kind-mcp.svg";
 /// 右侧工具栏「模型对比」抽屉的图标（并排的列）。
 pub const ICON_COLUMNS: &str = "icons/columns-3.svg";
 
@@ -103,6 +107,18 @@ const ASSETS: &[(&str, &[u8])] = &[
     (
         ICON_COLUMNS,
         include_bytes!("../assets/icons/columns-3.svg"),
+    ),
+    (
+        ICON_KIND_WS,
+        include_bytes!("../assets/icons/kind-websocket.svg"),
+    ),
+    (
+        ICON_KIND_SSE,
+        include_bytes!("../assets/icons/kind-sse.svg"),
+    ),
+    (
+        ICON_KIND_MCP,
+        include_bytes!("../assets/icons/kind-mcp.svg"),
     ),
     (
         ICON_FOLDER_INPUT,
@@ -188,6 +204,9 @@ mod tests {
             ICON_COOKIE,
             ICON_FOLDER_INPUT,
             ICON_COLUMNS,
+            ICON_KIND_WS,
+            ICON_KIND_SSE,
+            ICON_KIND_MCP,
         ] {
             let bytes = AppAssets
                 .load(path)

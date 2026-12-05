@@ -178,8 +178,6 @@ impl RequestTab {
                             .border_color(cx.theme().input)
                             .rounded(cx.theme().radius_lg)
                             .child(self.render_kind_button(cx))
-                            // 1 px 细线是物理分隔
-                            .child(div().flex_none().w(px(1.)).h_5().bg(cx.theme().border))
                             .child(
                                 div().flex_1().min_w_0().child(
                                     Input::new(&self.url)
