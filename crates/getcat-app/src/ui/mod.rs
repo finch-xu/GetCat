@@ -21,6 +21,7 @@ pub mod request_pane;
 pub mod response_filter;
 pub mod response_info;
 pub mod response_pane;
+pub mod result_viewer;
 pub mod runner_sheet;
 pub mod selectable_lines;
 pub mod settings_dialog;

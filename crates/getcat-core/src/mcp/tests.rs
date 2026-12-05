@@ -404,3 +404,80 @@ fn target_from_draft_rejects_non_http_url() {
     };
     assert!(target_from_draft(&d).is_err());
 }
+
+#[tokio::test]
+async fn call_tool_traced_captures_raw_request_and_response() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .respond_with(rpc_result(
+            json!({"content": [{"type": "text", "text": "ok"}]}),
+        ))
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    let mut c = client(&server, McpVersion::Stateless2026);
+    let out = c
+        .call_tool_traced("echo", json!({"text": "hi"}))
+        .await
+        .unwrap();
+    assert_eq!(out.request["jsonrpc"], "2.0");
+    assert_eq!(out.request["method"], "tools/call");
+    assert_eq!(out.request["params"]["name"], "echo");
+    assert_eq!(out.request["params"]["arguments"]["text"], "hi");
+    assert!(out.request["params"]["_meta"].is_object());
+    assert_eq!(out.response["jsonrpc"], "2.0");
+    assert_eq!(out.response["id"], out.request["id"]);
+    assert_eq!(out.response["result"]["content"][0]["text"], "ok");
+}
+
+#[tokio::test]
+async fn call_tool_traced_captures_request_and_response_on_rpc_error() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .respond_with(|req: &Request| {
+            let body: serde_json::Value = serde_json::from_slice(&req.body).unwrap();
+            ResponseTemplate::new(200).set_body_json(json!({
+                "jsonrpc": "2.0",
+                "id": body["id"],
+                "error": {"code": -32602, "message": "bad params"}
+            }))
+        })
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    let mut c = client(&server, McpVersion::Stateless2026);
+    let err = c
+        .call_tool_traced("echo", json!({"text": "hi"}))
+        .await
+        .unwrap_err();
+    assert!(matches!(err.error, McpError::Rpc { code: -32602, .. }));
+    let req = err.request.expect("raw request captured on failure");
+    assert_eq!(req["method"], "tools/call");
+    let resp = err.response.expect("raw RPC error response captured");
+    assert_eq!(resp["error"]["code"], -32602);
+}
+
+#[tokio::test]
+async fn call_tool_traced_captures_non_2xx_rpc_error_envelope() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .respond_with(|req: &Request| {
+            let body: serde_json::Value = serde_json::from_slice(&req.body).unwrap();
+            ResponseTemplate::new(400).set_body_json(json!({
+                "jsonrpc": "2.0",
+                "id": body["id"],
+                "error": {"code": -32600, "message": "invalid request"}
+            }))
+        })
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    let mut c = client(&server, McpVersion::Stateless2026);
+    let err = c.call_tool_traced("echo", json!({})).await.unwrap_err();
+    assert!(matches!(err.error, McpError::Rpc { code: -32600, .. }));
+    assert!(err.request.is_some());
+    assert_eq!(err.response.unwrap()["error"]["code"], -32600);
+}

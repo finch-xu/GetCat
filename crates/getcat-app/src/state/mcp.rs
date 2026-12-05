@@ -9,7 +9,8 @@ use std::sync::Arc;
 use getcat_core::body::pretty::pretty_json;
 use getcat_core::mcp::schema::{self, FieldKind, FormFieldSpec};
 use getcat_core::mcp::{
-    self, McpClient, McpError, McpOutcome, McpPrompt, McpResource, McpTarget, McpTool, McpVersion,
+    self, JsonValue, McpClient, McpError, McpOutcome, McpPrompt, McpResource, McpTarget, McpTool,
+    McpVersion,
 };
 use gpui_kit::component::input::InputState;
 use gpui_kit::{App, AppContext, Context, Entity, EventEmitter, SharedString, Task, Window};
@@ -19,7 +20,11 @@ use tokio::sync::Mutex;
 use crate::bridge::HttpClient;
 use crate::i18n::tr;
 use crate::state::request_tab::RequestTab;
-use crate::state::{collections, variables};
+use crate::state::{collections, settings, variables};
+use crate::ui::result_viewer::{
+    PreparedResult, ResultFormat, ResultViewerState, ViewMode, looks_like_markdown, prepare_result,
+    try_pretty_json,
+};
 
 /// 结果 JSON 展示的字节上限（更大的截断）
 pub(crate) const RESULT_JSON_LIMIT: usize = 64 * 1024;
@@ -65,10 +70,24 @@ pub enum CallState {
     Running,
     Done {
         outcome: McpOutcome,
-        /// 美化并截断后的原始结果：调用结束时算一次，渲染时直接用（大结果不在每帧重算）
-        pretty: SharedString,
     },
-    Failed(SharedString),
+    Failed {
+        message: SharedString,
+        request: Option<JsonValue>,
+        response: Option<JsonValue>,
+    },
+}
+
+/// Which JSON-RPC envelope the `JSON-RPC` tab displays.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum McpWireSide {
+    #[default]
+    Response,
+    Request,
+}
+
+impl McpWireSide {
+    pub const ALL: [McpWireSide; 2] = [McpWireSide::Response, McpWireSide::Request];
 }
 
 /// Which view of the last call result the console shows.
@@ -106,6 +125,9 @@ pub struct McpSession {
     pub form_error: Option<SharedString>,
     pub call: CallState,
     pub result_view: McpResultView,
+    pub wire_side: McpWireSide,
+    pub view_mode: ViewMode,
+    pub viewer: ResultViewerState,
     /// Search box over the capability list.
     pub list_filter: Entity<InputState>,
     client: Option<Arc<Mutex<McpClient>>>,
@@ -147,6 +169,7 @@ impl McpSession {
             cx.notify();
         })
         .detach();
+        let viewer = ResultViewerState::new(window, cx);
         Self {
             phase: McpPhase::Idle,
             tab: McpTab::Tools,
@@ -158,6 +181,9 @@ impl McpSession {
             form_error: None,
             call: CallState::Idle,
             result_view: McpResultView::Result,
+            wire_side: McpWireSide::Response,
+            view_mode: ViewMode::Formatted,
+            viewer,
             list_filter,
             client: None,
             generation: 0,
@@ -168,7 +194,126 @@ impl McpSession {
 
     pub fn set_result_view(&mut self, view: McpResultView, cx: &mut Context<Self>) {
         self.result_view = view;
+        self.view_mode = match view {
+            McpResultView::Raw | McpResultView::Notifications => ViewMode::Formatted,
+            McpResultView::Result => match &self.call {
+                CallState::Done { outcome } => default_result_view_mode(outcome),
+                _ => ViewMode::Formatted,
+            },
+        };
         cx.notify();
+    }
+
+    pub fn set_wire_side(&mut self, side: McpWireSide, cx: &mut Context<Self>) {
+        if self.wire_side != side {
+            self.wire_side = side;
+            cx.notify();
+        }
+    }
+
+    pub fn set_view_mode(&mut self, mode: ViewMode, cx: &mut Context<Self>) {
+        if self.view_mode != mode {
+            self.view_mode = mode;
+            cx.notify();
+        }
+    }
+
+    pub fn toggle_view_mode(&mut self, cx: &mut Context<Self>) {
+        let Some(prepared) = self.prepared_result() else {
+            return;
+        };
+        if prepared.format == ResultFormat::Plain {
+            return;
+        }
+        self.view_mode = match self.view_mode {
+            ViewMode::Formatted => ViewMode::Raw,
+            ViewMode::Raw => ViewMode::Formatted,
+        };
+        cx.notify();
+    }
+
+    pub fn prepared_result(&self) -> Option<PreparedResult> {
+        match self.result_view {
+            McpResultView::Result => match &self.call {
+                CallState::Idle | CallState::Running => None,
+                CallState::Failed { message, .. } => {
+                    Some(prepare_result(message, ViewMode::Raw, true))
+                }
+                CallState::Done { outcome } => {
+                    let texts = outcome.texts();
+                    if texts.is_empty() {
+                        Some(prepare_json_value(&outcome.result, self.view_mode))
+                    } else if texts.len() == 1 {
+                        let raw = cap_text(texts.into_iter().next().unwrap_or_default());
+                        Some(prepare_result(&raw, self.view_mode, false))
+                    } else {
+                        let total = texts.len();
+                        let joined = texts
+                            .into_iter()
+                            .enumerate()
+                            .map(|(i, text)| {
+                                let block = if self.view_mode == ViewMode::Formatted {
+                                    try_pretty_json(&text).unwrap_or(text)
+                                } else {
+                                    text
+                                };
+                                format!("─── [{}/{}] ───\n\n{block}", i + 1, total)
+                            })
+                            .collect::<Vec<_>>()
+                            .join("\n\n");
+                        let raw = cap_text(joined);
+                        Some(prepare_result(&raw, self.view_mode, false))
+                    }
+                }
+            },
+            McpResultView::Raw => {
+                let value = match (&self.call, self.wire_side) {
+                    (CallState::Done { outcome }, McpWireSide::Response) => Some(&outcome.response),
+                    (CallState::Done { outcome }, McpWireSide::Request) => Some(&outcome.request),
+                    (CallState::Failed { response, .. }, McpWireSide::Response) => {
+                        response.as_ref()
+                    }
+                    (CallState::Failed { request, .. }, McpWireSide::Request) => request.as_ref(),
+                    _ => None,
+                }?;
+                Some(prepare_json_value(value, self.view_mode))
+            }
+            McpResultView::Notifications => match &self.call {
+                CallState::Done { outcome } if !outcome.notifications.is_empty() => {
+                    let arr = JsonValue::Array(outcome.notifications.clone());
+                    Some(prepare_json_value(&arr, self.view_mode))
+                }
+                _ => None,
+            },
+        }
+    }
+
+    pub fn current_displayed_text(&self) -> Option<String> {
+        self.prepared_result().map(|p| p.displayed.to_string())
+    }
+
+    pub fn sync_viewer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let prepared = self.prepared_result();
+        let wrap = settings::settings(cx).wrap_response_body;
+        self.viewer.sync(prepared.as_ref(), wrap, window, cx);
+    }
+
+    pub fn open_find(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(prepared) = self.prepared_result() else {
+            return;
+        };
+        let switched_from_markdown = prepared.render_markdown;
+        if switched_from_markdown {
+            self.view_mode = ViewMode::Raw;
+            self.sync_viewer(window, cx);
+            cx.notify();
+        }
+        self.viewer.open_search(
+            prepared.format == ResultFormat::Json,
+            switched_from_markdown,
+            window,
+            cx,
+        );
     }
 
     pub fn has_client(&self) -> bool {
@@ -408,9 +553,9 @@ impl McpSession {
         let work = Tokio::spawn(cx, async move {
             let mut c = client.lock().await;
             match op {
-                Op::Tool(name, args) => c.call_tool(&name, args).await,
-                Op::Resource(uri) => c.read_resource(&uri).await,
-                Op::Prompt(name, args) => c.get_prompt(&name, args).await,
+                Op::Tool(name, args) => c.call_tool_traced(&name, args).await,
+                Op::Resource(uri) => c.read_resource_traced(&uri).await,
+                Op::Prompt(name, args) => c.get_prompt_traced(&name, args).await,
             }
         });
         self.call_task = Some(cx.spawn(async move |this, cx| {
@@ -420,12 +565,24 @@ impl McpSession {
                     return;
                 }
                 this.call = match result {
-                    Ok(Ok(out)) => CallState::Done {
-                        pretty: result_text(&out.result),
-                        outcome: out,
+                    Ok(Ok(outcome)) => {
+                        if this.result_view == McpResultView::Result {
+                            this.view_mode = default_result_view_mode(&outcome);
+                        } else {
+                            this.view_mode = ViewMode::Formatted;
+                        }
+                        CallState::Done { outcome }
+                    }
+                    Ok(Err(err)) => CallState::Failed {
+                        message: mcp_error_text(&err.error),
+                        request: err.request,
+                        response: err.response,
                     },
-                    Ok(Err(e)) => CallState::Failed(mcp_error_text(&e)),
-                    Err(e) => CallState::Failed(e.to_string().into()),
+                    Err(e) => CallState::Failed {
+                        message: e.to_string().into(),
+                        request: None,
+                        response: None,
+                    },
                 };
                 cx.notify();
             });
@@ -458,18 +615,48 @@ fn placeholder(kind: &FieldKind) -> SharedString {
 }
 
 /// 结果 JSON 美化后截断到 [`RESULT_JSON_LIMIT`]（按字符边界）
-fn result_text(result: &getcat_core::mcp::JsonValue) -> SharedString {
-    let mut json =
-        String::from_utf8_lossy(&pretty_json(result.to_string().as_bytes())).into_owned();
-    if json.len() > RESULT_JSON_LIMIT {
+fn result_text(result: &JsonValue) -> SharedString {
+    let json = String::from_utf8_lossy(&pretty_json(result.to_string().as_bytes())).into_owned();
+    cap_text(json).into()
+}
+
+fn cap_text(mut text: String) -> String {
+    if text.len() > RESULT_JSON_LIMIT {
         let mut cut = RESULT_JSON_LIMIT;
-        while !json.is_char_boundary(cut) {
+        while !text.is_char_boundary(cut) {
             cut -= 1;
         }
-        json.truncate(cut);
-        json.push_str("\n…");
+        text.truncate(cut);
+        text.push_str("\n…");
     }
-    json.into()
+    text
+}
+
+fn prepare_json_value(value: &JsonValue, mode: ViewMode) -> PreparedResult {
+    let displayed = match mode {
+        ViewMode::Formatted => result_text(value),
+        ViewMode::Raw => cap_text(value.to_string()).into(),
+    };
+    PreparedResult {
+        format: ResultFormat::Json,
+        displayed,
+        render_markdown: false,
+    }
+}
+
+fn default_result_view_mode(outcome: &McpOutcome) -> ViewMode {
+    let texts = outcome.texts();
+    if texts.is_empty() {
+        return ViewMode::Formatted;
+    }
+    if texts
+        .iter()
+        .any(|t| try_pretty_json(t).is_some() || looks_like_markdown(t))
+    {
+        ViewMode::Formatted
+    } else {
+        ViewMode::Raw
+    }
 }
 
 impl RequestTab {

@@ -67,8 +67,8 @@ use crate::ui::settings_dialog::{SettingsPage, open_settings, open_settings_page
 use crate::ui::tab_strip::{TabDragState, next_tab_rows, page_count, tabs_per_page};
 use crate::ui::variables_sheet::{SheetScope, VariablesSheet};
 use crate::{
-    CloseTab, DuplicateTab, FindInResponse, NewTab, OpenCommandPalette, OpenSettings, SaveRequest,
-    SendRequest, ToggleSidebar,
+    CloseTab, CopyResponse, DuplicateTab, FindInResponse, NewTab, OpenCommandPalette, OpenSettings,
+    SaveRequest, SendRequest, ToggleResponsePretty, ToggleResponseWrap, ToggleSidebar,
 };
 
 /// 侧栏默认宽度（spec §4.3：两栏主从式分类列上线后加宽，容纳分类列 + 请求列）。
@@ -3519,6 +3519,18 @@ impl Render for Workspace {
             .on_action(cx.listener(|this, _: &FindInResponse, window, cx| {
                 this.active_tab()
                     .update(cx, |tab, cx| tab.find_in_response(window, cx))
+            }))
+            .on_action(cx.listener(|this, _: &CopyResponse, _, cx| {
+                this.active_tab()
+                    .update(cx, |tab, cx| tab.copy_active_response(cx))
+            }))
+            .on_action(cx.listener(|this, _: &ToggleResponseWrap, _, cx| {
+                this.active_tab()
+                    .update(cx, |tab, cx| tab.toggle_response_wrap(cx))
+            }))
+            .on_action(cx.listener(|this, _: &ToggleResponsePretty, window, cx| {
+                this.active_tab()
+                    .update(cx, |tab, cx| tab.toggle_active_pretty(window, cx))
             }))
             .on_action(
                 cx.listener(|this, _: &OpenSettings, window, cx| this.open_settings(window, cx)),

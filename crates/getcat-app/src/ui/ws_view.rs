@@ -10,6 +10,7 @@ use gpui_kit::component::{
     button::{Button, ButtonVariants},
     h_flex,
     input::{Editor, Input},
+    resizable::{h_resizable, resizable_panel, v_resizable},
     tab::{Tab, TabBar},
     v_flex,
 };
@@ -18,11 +19,13 @@ use gpui_kit::*;
 
 use crate::i18n::tr;
 use crate::state::request_tab::{RequestSection, RequestTab};
+use crate::state::settings;
 use crate::state::websocket::{WsDirFilter, WsPhase};
 use crate::ui::format_bytes;
+use crate::ui::result_viewer::render_result_toolbar;
 
 const ROW_HEIGHT: f32 = 26.;
-/// Width of the handshake / saved-messages column.
+/// Default width of the handshake / saved-messages column.
 const SIDEBAR_WIDTH: f32 = 300.;
 /// 时间线一行的预览字数上限
 const PREVIEW_CHARS: usize = 200;
@@ -47,7 +50,7 @@ fn preview(msg: &WsMessage) -> SharedString {
     }
 }
 
-fn detail(msg: &WsMessage) -> String {
+pub(crate) fn detail(msg: &WsMessage) -> String {
     let shown = &msg.data[..msg.data.len().min(DETAIL_MAX_BYTES)];
     let mut out = match msg.kind {
         WsKind::Text => String::from_utf8_lossy(shown).into_owned(),
@@ -103,20 +106,29 @@ impl RequestTab {
             .min_h_0()
             .child(self.render_ws_status(cx))
             .child(
-                h_flex()
-                    .flex_1()
-                    .min_h_0()
-                    .items_stretch()
-                    .child(self.render_ws_sidebar(cx))
-                    .child(
-                        v_flex()
-                            .flex_1()
-                            .min_w_0()
-                            .min_h_0()
-                            .child(self.render_ws_toolbar(cx))
-                            .child(self.render_ws_timeline(cx))
-                            .child(self.render_ws_composer(cx)),
-                    ),
+                div().flex_1().min_h_0().child(
+                    h_resizable("ws-session-h")
+                        .child(
+                            resizable_panel()
+                                .size(px(SIDEBAR_WIDTH))
+                                .size_range(px(200.)..px(460.))
+                                .child(self.render_ws_sidebar(cx)),
+                        )
+                        .child(
+                            resizable_panel()
+                                .flex_basis(px(0.))
+                                .size_range(px(320.)..px(4000.))
+                                .child(
+                                    v_flex()
+                                        .size_full()
+                                        .min_w_0()
+                                        .min_h_0()
+                                        .child(self.render_ws_toolbar(cx))
+                                        .child(self.render_ws_timeline(cx))
+                                        .child(self.render_ws_composer(cx)),
+                                ),
+                        ),
+                ),
             )
             .into_any_element()
     }
@@ -226,11 +238,8 @@ impl RequestTab {
             .collect::<Vec<_>>();
         let basic = self.render_basic_section(section, false, cx);
         v_flex()
-            .w(px(SIDEBAR_WIDTH))
-            .flex_none()
+            .size_full()
             .min_h_0()
-            .border_r_1()
-            .border_color(cx.theme().border)
             .child(
                 TabBar::new("ws-handshake-sections")
                     .underline()
@@ -465,7 +474,9 @@ impl RequestTab {
         .flex_1()
         .min_h_0();
 
-        let detail_text = selected.and_then(|ix| self.ws.messages.get(ix)).map(detail);
+        let selected_detail = selected
+            .and_then(|ix| self.ws.messages.get(ix))
+            .and_then(|msg| self.ws_selected_prepared().map(|prep| (msg, prep)));
         let body = if let Some(empty) = empty_state {
             empty
         } else if visible.is_empty() {
@@ -493,26 +504,98 @@ impl RequestTab {
                 .child(list)
                 .into_any_element()
         };
-        v_flex()
-            .flex_1()
-            .min_h_0()
-            .child(body)
-            .when_some(detail_text, |v, text| {
-                v.child(
+        if let Some((msg, prepared)) = selected_detail {
+            let (arrow, dir_color, dir_label) = match msg.dir {
+                WsDir::Sent => ("↑", sent_color, tr!("ws.dir_sent")),
+                WsDir::Received => ("↓", recv_color, tr!("ws.dir_received")),
+            };
+            let kind_label = match msg.kind {
+                WsKind::Text => tr!("ws.kind_text"),
+                WsKind::Binary => tr!("ws.kind_binary"),
+            };
+            let leading = h_flex()
+                .gap_2()
+                .items_center()
+                .text_xs()
+                .child(
                     div()
-                        .id("ws-detail")
-                        .h(px(140.))
-                        .flex_none()
-                        .border_t_1()
-                        .border_color(theme.border)
-                        .p_3()
-                        .overflow_y_scroll()
-                        .font_family(theme.mono_font_family.clone())
-                        .text_xs()
-                        .child(text),
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(dir_color)
+                        .child(format!("{arrow} {dir_label}")),
                 )
-            })
-            .into_any_element()
+                .child(div().text_color(muted).child(format_at(msg.at_ms)))
+                .child(
+                    div()
+                        .text_color(muted)
+                        .child(format_bytes(msg.data.len() as u64)),
+                )
+                .child(div().text_color(muted).child(kind_label))
+                .into_any_element();
+            let wrap = settings::settings(cx).wrap_response_body;
+            let tab_mode = cx.entity().downgrade();
+            let tab_find = cx.entity().downgrade();
+            let tab_wrap = cx.entity().downgrade();
+            let detail_panel = v_flex()
+                .size_full()
+                .min_h_0()
+                .child(render_result_toolbar(
+                    "ws-detail",
+                    Some(&prepared),
+                    self.ws_detail_mode,
+                    wrap,
+                    Some(leading),
+                    move |mode, _, cx| {
+                        if let Some(t) = tab_mode.upgrade() {
+                            t.update(cx, |tab, cx| {
+                                tab.ws_detail_mode = mode;
+                                cx.notify();
+                            });
+                        }
+                    },
+                    move |window, cx| {
+                        if let Some(t) = tab_find.upgrade() {
+                            t.update(cx, |tab, cx| tab.ws_open_find(window, cx));
+                        }
+                    },
+                    move |_, cx| {
+                        if let Some(t) = tab_wrap.upgrade() {
+                            t.update(cx, |tab, cx| tab.toggle_response_wrap(cx));
+                        }
+                    },
+                    cx,
+                ))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_h_0()
+                        .child(self.ws_detail_viewer.render_body(
+                            "ws-detail",
+                            &prepared,
+                            tr!("ws.detail_aria"),
+                            cx,
+                        )),
+                );
+            return div()
+                .flex_1()
+                .min_h_0()
+                .child(
+                    v_resizable("ws-timeline-v")
+                        .child(
+                            resizable_panel()
+                                .flex_basis(px(0.))
+                                .size_range(px(120.)..px(4000.))
+                                .child(div().size_full().min_h_0().flex().flex_col().child(body)),
+                        )
+                        .child(
+                            resizable_panel()
+                                .size(px(180.))
+                                .size_range(px(110.)..px(600.))
+                                .child(detail_panel),
+                        ),
+                )
+                .into_any_element();
+        }
+        v_flex().flex_1().min_h_0().child(body).into_any_element()
     }
 
     /// Not connected and nothing to show yet: explain what this area is and offer to connect.

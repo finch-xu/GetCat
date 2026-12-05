@@ -10242,12 +10242,15 @@ fn mcp_tool_form_calls_with_arguments(cx: &mut TestAppContext) {
     cx.read(|app| {
         let s = sheet.read(app);
         assert!(s.form_error.is_none());
-        let CallState::Done { outcome, pretty } = &s.call else {
+        let CallState::Done { outcome } = &s.call else {
             panic!("{:?}", s.call)
         };
         assert_eq!(outcome.texts(), vec![r#"{"a":1,"b":2}"#.to_string()]);
-        // 美化后的结果在调用结束时算好一次，渲染时直接用
-        assert!(pretty.contains("\"content\""));
+        assert_eq!(outcome.request["method"], "tools/call");
+        assert_eq!(outcome.response["result"], outcome.result);
+        // Result tab defaults to Pretty JSON for JSON text blocks.
+        let displayed = s.current_displayed_text().expect("displayed result");
+        assert!(displayed.contains("\"a\": 1"));
     });
 }
 
@@ -10267,10 +10270,20 @@ fn mcp_error_is_shown(cx: &mut TestAppContext) {
         cx.read(|app| !matches!(sheet.read(app).call, CallState::Running))
     });
     cx.read(|app| {
-        let CallState::Failed(e) = &sheet.read(app).call else {
+        let CallState::Failed {
+            message,
+            request,
+            response,
+        } = &sheet.read(app).call
+        else {
             panic!()
         };
-        assert!(e.contains("boom"), "{e}");
+        assert!(message.contains("boom"), "{message}");
+        assert!(
+            request.is_some(),
+            "failed call retains raw JSON-RPC request"
+        );
+        assert!(response.is_some(), "failed call retains raw JSON-RPC error");
     });
     // 连不上的地址：连接失败
     let other = cx.update(|window, cx| cx.new(|cx| McpSession::new(window, cx)));
@@ -11164,5 +11177,193 @@ fn response_diagnostics_disclosure_works_in_both_themes(cx: &mut TestAppContext)
                 Some(false)
             );
         }
+    });
+}
+
+#[gpui_kit::test]
+fn sse_markdown_rendering_toggles_and_find_switches_to_raw(cx: &mut TestAppContext) {
+    use gpui_kit::test::TestWindowExt as _;
+    let (tab, cx) = tab_in_root_window(cx);
+    let sse_raw = b"data: {\"choices\":[{\"delta\":{\"content\":\"# Heading\\n\\n**bold**\"}}]}\n\ndata: [DONE]\n\n";
+    let body = BodyStore::in_memory(sse_raw.to_vec());
+    let view = ResponseView::prepare(meta("text/event-stream", body.len()), &body);
+    cx.update(|window, cx| {
+        tab.update(cx, |t, cx| {
+            let generation = t.generation;
+            t.apply_outcome(generation, Ok((body, view, None)), window, cx);
+            assert!(t.sse_markdown);
+            assert!(t.is_http_markdown_active());
+            assert!(!t.response_wrap_available());
+        });
+        window.render_frame(cx);
+
+        tab.update(cx, |t, cx| {
+            t.toggle_active_pretty(window, cx);
+            assert!(!t.sse_markdown);
+            assert!(!t.is_http_markdown_active());
+            assert!(t.response_wrap_available());
+        });
+        window.render_frame(cx);
+
+        // Switching back to Markdown, then invoking Find flips SSE back to Raw Editor.
+        tab.update(cx, |t, cx| {
+            t.toggle_active_pretty(window, cx);
+            assert!(t.is_http_markdown_active());
+            t.find_in_response(window, cx);
+            assert!(!t.sse_markdown);
+            assert!(!t.is_http_markdown_active());
+        });
+        window.render_frame(cx);
+    });
+}
+
+#[gpui_kit::test]
+fn cross_protocol_shortcuts_copy_wrap_and_pretty_work_uniformly(cx: &mut TestAppContext) {
+    use crate::state::mcp::{McpResultView, McpWireSide};
+    use crate::ui::result_viewer::ViewMode;
+    use getcat_core::ws::{WsDir, WsKind, WsMessage};
+    use gpui_kit::ClipboardItem;
+    use gpui_kit::test::TestWindowExt as _;
+
+    cx.executor().allow_parking();
+    let (tab, cx) = tab_in_root_window(cx);
+
+    // 1. HTTP text/markdown: Markdown render by default, toggle to Raw, copy, and wrap toggle.
+    let md_body = BodyStore::in_memory(b"# Hello\n\nWorld".to_vec());
+    let md_view = ResponseView::prepare(
+        meta("text/markdown; charset=utf-8", md_body.len()),
+        &md_body,
+    );
+    cx.update(|window, cx| {
+        tab.update(cx, |t, cx| {
+            let generation = t.generation;
+            t.apply_outcome(generation, Ok((md_body, md_view, None)), window, cx);
+            assert!(t.is_http_markdown_active());
+            assert!(!t.response_wrap_available());
+        });
+        window.render_frame(cx);
+        tab.update(cx, |t, cx| {
+            t.copy_active_response(cx);
+            assert_eq!(
+                cx.read_from_clipboard(),
+                Some(ClipboardItem::new_string("# Hello\n\nWorld".to_string()))
+            );
+            t.toggle_active_pretty(window, cx);
+            assert!(!t.is_http_markdown_active());
+            assert!(t.response_wrap_available());
+            let before_wrap = settings::settings(cx).wrap_response_body;
+            t.toggle_response_wrap(cx);
+            assert_eq!(settings::settings(cx).wrap_response_body, !before_wrap);
+        });
+        window.render_frame(cx);
+    });
+
+    // 2. WebSocket: WYSIWYC copy switches between Pretty JSON and Raw JSON, and renders resizable view.
+    cx.update(|window, cx| {
+        tab.update(cx, |t, cx| {
+            t.set_kind(RequestKind::WebSocket, window, cx);
+            t.ws.messages.push(WsMessage {
+                dir: WsDir::Received,
+                kind: WsKind::Text,
+                data: br#"{"z":1,"a":2}"#.to_vec(),
+                at_ms: 42,
+            });
+            t.ws_select(0, cx);
+            assert_eq!(t.ws_detail_mode, ViewMode::Formatted);
+            t.copy_active_response(cx);
+            assert_eq!(
+                cx.read_from_clipboard(),
+                Some(ClipboardItem::new_string(
+                    "{\n  \"z\": 1,\n  \"a\": 2\n}".to_string()
+                ))
+            );
+            t.toggle_active_pretty(window, cx);
+            assert_eq!(t.ws_detail_mode, ViewMode::Raw);
+            t.copy_active_response(cx);
+            assert_eq!(
+                cx.read_from_clipboard(),
+                Some(ClipboardItem::new_string(r#"{"z":1,"a":2}"#.to_string()))
+            );
+        });
+        window.render_frame(cx);
+    });
+
+    // 3. MCP: 3-pane resizable view, JSON-RPC Request & Response switching, and WYSIWYC copy.
+    let url = mcp_fake_server();
+    cx.update(|window, cx| {
+        tab.update(cx, |t, cx| {
+            t.set_kind(RequestKind::Mcp, window, cx);
+        });
+    });
+    change_url(&tab, &url, cx);
+    cx.update(|window, cx| tab.update(cx, |t, cx| t.send(window, cx)));
+    wait_mcp_settled(&tab, cx);
+    cx.update(|window, cx| {
+        tab.update(cx, |t, cx| {
+            t.mcp.update(cx, |s, cx| {
+                s.select(0, window, cx);
+                s.form[0]
+                    .input
+                    .update(cx, |i, cx| i.set_value("3", window, cx));
+                s.form[1]
+                    .input
+                    .update(cx, |i, cx| i.set_value("4", window, cx));
+                s.invoke(cx);
+            });
+        });
+    });
+    wait_until(cx, |cx| {
+        cx.read(|app| {
+            matches!(
+                tab.read(app).mcp.read(app).call,
+                crate::state::mcp::CallState::Done { .. }
+            )
+        })
+    });
+    cx.update(|window, cx| {
+        window.render_frame(cx);
+        tab.update(cx, |t, cx| {
+            t.copy_active_response(cx);
+            assert_eq!(
+                cx.read_from_clipboard(),
+                Some(ClipboardItem::new_string(
+                    "{\n  \"a\": 3,\n  \"b\": 4\n}".to_string()
+                ))
+            );
+            t.toggle_active_pretty(window, cx);
+            t.copy_active_response(cx);
+            assert_eq!(
+                cx.read_from_clipboard(),
+                Some(ClipboardItem::new_string(r#"{"a":3,"b":4}"#.to_string()))
+            );
+            // Switch to JSON-RPC tab: check Response vs Request WYSIWYC copy and Pretty/Raw toggle.
+            t.mcp.update(cx, |s, cx| {
+                s.set_result_view(McpResultView::Raw, cx);
+                s.set_wire_side(McpWireSide::Response, cx);
+            });
+            t.copy_active_response(cx);
+            let resp_pretty = cx
+                .read_from_clipboard()
+                .unwrap()
+                .text()
+                .unwrap()
+                .to_string();
+            assert!(resp_pretty.contains("\"result\""), "{resp_pretty}");
+            assert!(resp_pretty.contains('\n'), "{resp_pretty}");
+
+            t.mcp
+                .update(cx, |s, cx| s.set_wire_side(McpWireSide::Request, cx));
+            t.toggle_active_pretty(window, cx);
+            t.copy_active_response(cx);
+            let req_raw = cx
+                .read_from_clipboard()
+                .unwrap()
+                .text()
+                .unwrap()
+                .to_string();
+            assert!(req_raw.contains("\"method\":\"tools/call\""), "{req_raw}");
+            assert!(!req_raw.contains('\n'), "{req_raw}");
+        });
+        window.render_frame(cx);
     });
 }

@@ -39,6 +39,9 @@ actions!(
         SaveRequest,
         DuplicateTab,
         FindInResponse,
+        CopyResponse,
+        ToggleResponseWrap,
+        ToggleResponsePretty,
         OpenSettings,
         OpenCommandPalette
     ]
@@ -113,6 +116,9 @@ fn main() {
             KeyBinding::new(primary!("b"), ToggleSidebar, None),
             KeyBinding::new(primary!("s"), SaveRequest, None),
             KeyBinding::new(primary!("f"), FindInResponse, None),
+            KeyBinding::new(primary!("shift-c"), CopyResponse, None),
+            KeyBinding::new("alt-z", ToggleResponseWrap, None),
+            KeyBinding::new("alt-shift-f", ToggleResponsePretty, None),
             KeyBinding::new(primary!(","), OpenSettings, None),
             KeyBinding::new(primary!("k"), OpenCommandPalette, None),
             // B/C 档行视图：⌘A 全选响应体（⌘C 由 gpui-component 的 Root 统一处理窗口选区）

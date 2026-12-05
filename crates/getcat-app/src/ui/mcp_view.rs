@@ -1,13 +1,14 @@
 //! MCP debugging console: the three-pane session view (capabilities, form, result), the
 //! status line with the connection settings band, and the URL bar pieces of an MCP tab.
 
-use getcat_core::mcp::{McpOutcome, McpVersion, SESSION_VERSION, STATELESS_VERSION};
+use getcat_core::mcp::{McpVersion, SESSION_VERSION, STATELESS_VERSION};
 use gpui_kit::component::{
     ActiveTheme, Disableable, Selectable, Sizable,
     button::{Button, ButtonVariants},
     h_flex,
     input::Input,
     menu::{DropdownMenu as _, PopupMenuItem},
+    resizable::{h_resizable, resizable_panel},
     tab::{Tab, TabBar},
     v_flex,
 };
@@ -17,11 +18,14 @@ use gpui_kit::*;
 use crate::i18n::tr;
 use crate::state::mcp::{
     CallState, ListSlot, McpConnectRequested, McpPhase, McpResultView, McpSession, McpTab,
+    McpWireSide,
 };
 use crate::state::request_tab::{RequestSection, RequestTab};
+use crate::state::settings;
+use crate::ui::result_viewer::render_result_toolbar;
 
-/// Width of the capability list column.
-const LIST_WIDTH: f32 = 260.;
+/// Default width of the capability list column.
+const LIST_WIDTH: f32 = 250.;
 
 fn version_label(v: McpVersion) -> SharedString {
     match v {
@@ -31,49 +35,49 @@ fn version_label(v: McpVersion) -> SharedString {
 }
 
 impl Render for McpSession {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if !self.is_connected() {
             return self.render_empty(cx);
         }
-        let border = cx.theme().border;
-        h_flex()
+        self.sync_viewer(window, cx);
+        div()
             .id("mcp-session")
             .size_full()
             .min_h_0()
-            .items_stretch()
             .child(
-                v_flex()
-                    .w(px(LIST_WIDTH))
-                    .flex_none()
-                    .min_h_0()
-                    .border_r_1()
-                    .border_color(border)
-                    .child(self.render_list_tabs(cx))
+                h_resizable("mcp-panes")
                     .child(
-                        div().p_2().child(
-                            Input::new(&self.list_filter)
-                                .small()
-                                .cleanable(true)
-                                .aria_label(tr!("mcp.search_aria")),
-                        ),
+                        resizable_panel()
+                            .size(px(LIST_WIDTH))
+                            .size_range(px(180.)..px(420.))
+                            .child(
+                                v_flex()
+                                    .size_full()
+                                    .min_h_0()
+                                    .child(self.render_list_tabs(cx))
+                                    .child(
+                                        div().p_2().child(
+                                            Input::new(&self.list_filter)
+                                                .small()
+                                                .cleanable(true)
+                                                .aria_label(tr!("mcp.search_aria")),
+                                        ),
+                                    )
+                                    .child(self.render_list(cx)),
+                            ),
                     )
-                    .child(self.render_list(cx)),
-            )
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .min_h_0()
-                    .border_r_1()
-                    .border_color(border)
-                    .child(self.render_detail(cx)),
-            )
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .min_h_0()
-                    .child(self.render_result(cx)),
+                    .child(
+                        resizable_panel()
+                            .flex_basis(px(0.))
+                            .size_range(px(240.)..px(4000.))
+                            .child(div().size_full().min_h_0().child(self.render_detail(cx))),
+                    )
+                    .child(
+                        resizable_panel()
+                            .flex_basis(px(0.))
+                            .size_range(px(260.)..px(4000.))
+                            .child(div().size_full().min_h_0().child(self.render_result(cx))),
+                    ),
             )
             .into_any_element()
     }
@@ -396,17 +400,17 @@ impl McpSession {
         let (status, status_color): (Option<SharedString>, Hsla) = match &self.call {
             CallState::Idle => (None, muted),
             CallState::Running => (Some(tr!("mcp.running")), muted),
-            CallState::Failed(_) => (Some(tr!("mcp.failed")), theme.danger),
-            CallState::Done { outcome, .. } if outcome.is_tool_error() => {
+            CallState::Failed { .. } => (Some(tr!("mcp.failed")), theme.danger),
+            CallState::Done { outcome } if outcome.is_tool_error() => {
                 (Some(tr!("mcp.tool_error")), theme.danger)
             }
-            CallState::Done { outcome, .. } => (
+            CallState::Done { outcome } => (
                 Some(tr!("mcp.success_ms", ms = outcome.duration_ms.to_string())),
                 theme.success,
             ),
         };
         let notifications = match &self.call {
-            CallState::Done { outcome, .. } => outcome.notifications.len(),
+            CallState::Done { outcome } => outcome.notifications.len(),
             _ => 0,
         };
         let view = self.result_view;
@@ -431,7 +435,7 @@ impl McpSession {
                         this.set_result_view(McpResultView::ALL[*ix], cx)
                     }))
                     .child(Tab::new().label(tr!("mcp.result_tab")))
-                    .child(Tab::new().label(tr!("mcp.raw_tab")))
+                    .child(Tab::new().label(tr!("mcp.jsonrpc_tab")))
                     .child(
                         Tab::new()
                             .label(tr!("mcp.notifications", count = notifications.to_string())),
@@ -447,83 +451,88 @@ impl McpSession {
                         .child(s),
                 )
             });
-        let body = match &self.call {
-            CallState::Idle | CallState::Running => div()
+
+        let has_call = matches!(self.call, CallState::Done { .. } | CallState::Failed { .. });
+        let prepared = self.prepared_result();
+        let wrap = settings::settings(cx).wrap_response_body;
+        let session = cx.entity().downgrade();
+        let toolbar = has_call.then(|| {
+            let leading = (view == McpResultView::Raw).then(|| {
+                let s = session.clone();
+                let side_ix = McpWireSide::ALL
+                    .iter()
+                    .position(|w| *w == self.wire_side)
+                    .unwrap_or(0);
+                TabBar::new("mcp-wire-side")
+                    .segmented()
+                    .xsmall()
+                    .selected_index(side_ix)
+                    .on_click(move |ix: &usize, _, cx| {
+                        if let Some(s) = s.upgrade()
+                            && let Some(&side) = McpWireSide::ALL.get(*ix)
+                        {
+                            s.update(cx, |m, cx| m.set_wire_side(side, cx));
+                        }
+                    })
+                    .child(tr!("mcp.wire_response"))
+                    .child(tr!("mcp.wire_request"))
+                    .into_any_element()
+            });
+            let s_mode = session.clone();
+            let s_find = session.clone();
+            let s_wrap = session.clone();
+            render_result_toolbar(
+                "mcp-result",
+                prepared.as_ref(),
+                self.view_mode,
+                wrap,
+                leading,
+                move |mode, _, cx| {
+                    if let Some(s) = s_mode.upgrade() {
+                        s.update(cx, |m, cx| m.set_view_mode(mode, cx));
+                    }
+                },
+                move |window, cx| {
+                    if let Some(s) = s_find.upgrade() {
+                        s.update(cx, |m, cx| m.open_find(window, cx));
+                    }
+                },
+                move |_, cx| {
+                    settings::update(cx, |s| s.wrap_response_body = !s.wrap_response_body);
+                    if let Some(s) = s_wrap.upgrade() {
+                        s.update(cx, |_, cx| cx.notify());
+                    }
+                },
+                cx,
+            )
+        });
+
+        let body = if let Some(prepared) = prepared.as_ref() {
+            self.viewer
+                .render_body("mcp-result", prepared, tr!("mcp.result_aria"), cx)
+        } else {
+            let empty_msg = match (&self.call, view) {
+                (CallState::Done { .. } | CallState::Failed { .. }, McpResultView::Raw) => {
+                    tr!("mcp.wire_empty")
+                }
+                (CallState::Done { .. }, McpResultView::Notifications) => tr!("mcp.list_empty"),
+                _ => tr!("mcp.result_empty"),
+            };
+            div()
                 .p_4()
                 .text_xs()
                 .text_color(muted)
-                .child(tr!("mcp.result_empty"))
-                .into_any_element(),
-            CallState::Failed(e) => div()
-                .p_4()
-                .text_sm()
-                .text_color(theme.danger)
-                .child(e.clone())
-                .into_any_element(),
-            CallState::Done { outcome, pretty } => render_outcome(outcome, pretty, view, cx),
+                .child(empty_msg)
+                .into_any_element()
         };
         v_flex()
             .size_full()
             .min_h_0()
             .child(header)
-            .child(
-                div()
-                    .id("mcp-result")
-                    .flex_1()
-                    .min_h_0()
-                    .overflow_y_scroll()
-                    .child(body),
-            )
+            .children(toolbar)
+            .child(div().flex_1().min_h_0().child(body))
             .into_any_element()
     }
-}
-
-fn render_outcome(
-    out: &McpOutcome,
-    pretty: &SharedString,
-    view: McpResultView,
-    cx: &App,
-) -> AnyElement {
-    let theme = cx.theme();
-    let muted = theme.muted_foreground;
-    let block = |text: String| {
-        div()
-            .p_3()
-            .rounded(theme.radius)
-            .border_1()
-            .border_color(theme.border)
-            .bg(theme.muted)
-            .font_family(theme.mono_font_family.clone())
-            .text_xs()
-            .child(text)
-    };
-    let content = match view {
-        McpResultView::Result => {
-            let texts = out.texts();
-            if texts.is_empty() {
-                vec![block(pretty.to_string())]
-            } else {
-                texts.into_iter().map(block).collect()
-            }
-        }
-        McpResultView::Raw => vec![block(pretty.to_string())],
-        McpResultView::Notifications => {
-            if out.notifications.is_empty() {
-                vec![
-                    div()
-                        .text_xs()
-                        .text_color(muted)
-                        .child(tr!("mcp.list_empty")),
-                ]
-            } else {
-                out.notifications
-                    .iter()
-                    .map(|n| block(n.to_string()))
-                    .collect()
-            }
-        }
-    };
-    v_flex().p_3().gap_2().children(content).into_any_element()
 }
 
 impl RequestTab {

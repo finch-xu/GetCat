@@ -15,6 +15,7 @@ use gpui_kit::component::{
     skeleton::Skeleton,
     tab::{Tab, TabBar},
     tag::Tag,
+    text::TextView,
     tooltip::Tooltip,
     v_flex,
 };
@@ -37,12 +38,15 @@ use crate::state::variables;
 use crate::ui::body_view::{render_sse_events, render_text_lines};
 use crate::ui::ops_table::{PostRowKind, row_texts, scope_label};
 use crate::ui::response_info::{SelectableOrder, kv_row};
+use crate::ui::result_viewer::{
+    MARKDOWN_RENDER_LIMIT, copy_shortcut_label, is_markdown_content_type, render_markdown_scroll,
+};
 use crate::ui::text::{
     cert_warning_label, content_kind_label, error_detail, error_kind, op_detail, op_outcome_label,
     tier_notice,
 };
 use crate::ui::{format_bytes, format_duration, status_color};
-use crate::{FindInResponse, SendRequest};
+use crate::{FindInResponse, SendRequest, ToggleResponseWrap};
 
 /// 响应到达时状态行的入场时长（画布「动效规范」：160 ms，ease_out_cubic）。
 const STATUS_ARRIVAL_DURATION: std::time::Duration = std::time::Duration::from_millis(160);
@@ -247,21 +251,30 @@ impl RequestTab {
     ) -> impl IntoElement {
         // 只取用得上的两样（一个 bool、一个 Copy 枚举），不整份 clone 证书——
         // 那是八个 String，每帧重绘都要重新分配一遍
-        let (is_done, has_pretty, sse_done, banner, is_json) = match &self.response {
-            ResponseState::Done { view, .. } => {
-                let cert = view.meta.certificate.as_deref();
-                (
-                    true,
-                    view.has_pretty(),
-                    view.sse.is_some(),
-                    // 证书没问题时不打扰，只有体检出结果才挂横幅
-                    cert.filter(|info| !info.is_trustworthy())
-                        .and_then(|info| info.warnings.first().copied()),
-                    view.kind == getcat_core::detect::ContentKind::Json && view.sse.is_none(),
-                )
-            }
-            _ => (false, false, false, None, false),
-        };
+        let (is_done, has_pretty, is_markdown, sse_done, sse_text_mode, banner, is_json) =
+            match &self.response {
+                ResponseState::Done { view, .. } => {
+                    let cert = view.meta.certificate.as_deref();
+                    let sse_text = view
+                        .sse
+                        .as_ref()
+                        .is_some_and(|sse| self.effective_sse_mode(sse) == SseBodyMode::Text);
+                    (
+                        true,
+                        view.has_pretty(),
+                        view.sse.is_none()
+                            && !view.has_pretty()
+                            && is_markdown_content_type(view.meta.content_type.as_deref()),
+                        view.sse.is_some(),
+                        sse_text,
+                        // 证书没问题时不打扰，只有体检出结果才挂横幅
+                        cert.filter(|info| !info.is_trustworthy())
+                            .and_then(|info| info.warnings.first().copied()),
+                        view.kind == getcat_core::detect::ContentKind::Json && view.sse.is_none(),
+                    )
+                }
+                _ => (false, false, false, false, false, None, false),
+            };
         let section = self.response_section;
         let ops_report = self.ops_report();
         // 页签随响应变：没有完成的响应就没有「高级信息」，没有启用操作时没有「操作」
@@ -310,6 +323,8 @@ impl RequestTab {
                             // 渲染期只看有没有目标（响应体可能几十 MB）。
                             .when_some(copy_target, |h, target| {
                                 let tab = tab.clone();
+                                let tooltip =
+                                    format!("{} ({})", target.tooltip(), copy_shortcut_label());
                                 h.child(
                                     Clipboard::new("copy-response")
                                         .value_fn(move |_, cx| {
@@ -318,7 +333,7 @@ impl RequestTab {
                                                 .unwrap_or_default()
                                                 .into()
                                         })
-                                        .tooltip(target.tooltip()),
+                                        .tooltip(tooltip),
                                 )
                             })
                             .when(is_done, |h| {
@@ -339,22 +354,26 @@ impl RequestTab {
                                 // 换行只对 A 档的只读 Editor 有意义：B/C 档走 uniform_list，
                                 // 等高行是它的硬前提，换行会直接把虚拟化算法弄乱。那两档
                                 // 下按钮置灰并在 tooltip 里说明去处（横向滚动条现在常驻）。
-                                .child(
-                                    Button::new("wrap-response-body")
+                                .child({
+                                    let btn = Button::new("wrap-response-body")
                                         .ghost()
                                         .xsmall()
                                         .icon(Icon::empty().path(ICON_WRAP_TEXT))
                                         .selected(wrap_response && wrap_available)
                                         .disabled(!wrap_available)
-                                        .tooltip(if wrap_available {
-                                            tr!("response.wrap_lines")
-                                        } else {
-                                            tr!("response.wrap_unavailable")
-                                        })
                                         .on_click(cx.listener(|this, _, _, cx| {
                                             this.toggle_response_wrap(cx)
-                                        })),
-                                )
+                                        }));
+                                    if wrap_available {
+                                        btn.tooltip_with_action(
+                                            tr!("response.wrap_lines"),
+                                            &ToggleResponseWrap,
+                                            None,
+                                        )
+                                    } else {
+                                        btn.tooltip(tr!("response.wrap_unavailable"))
+                                    }
+                                })
                                 .child(
                                     Button::new("save-body")
                                         .ghost()
@@ -433,16 +452,52 @@ impl RequestTab {
                                 .child("Raw"),
                         )
                     })
-                    .when(sse_done, |h| {
+                    .when(is_markdown, |h| {
                         h.child(
-                            TabBar::new("sse-mode")
+                            TabBar::new("md-raw")
                                 .segmented()
                                 .xsmall()
-                                .selected_index(self.sse_mode.index())
+                                .selected_index(if self.pretty { 0 } else { 1 })
                                 .on_click(cx.listener(|this, ix: &usize, window, cx| {
-                                    this.set_sse_mode(SseBodyMode::from_index(*ix), window, cx)
+                                    this.set_pretty(*ix == 0, window, cx)
                                 }))
-                                .children(SseBodyMode::ALL.iter().map(|m| m.label())),
+                                .child(tr!("response.markdown_mode"))
+                                .child(tr!("response.raw_mode")),
+                        )
+                    })
+                    .when(sse_done, |h| {
+                        h.child(
+                            h_flex()
+                                .gap_1p5()
+                                .items_center()
+                                .when(sse_text_mode, |inner| {
+                                    inner.child(
+                                        TabBar::new("sse-markdown-toggle")
+                                            .segmented()
+                                            .xsmall()
+                                            .selected_index(if self.sse_markdown { 0 } else { 1 })
+                                            .on_click(cx.listener(|this, ix: &usize, _, cx| {
+                                                this.sse_markdown = *ix == 0;
+                                                cx.notify();
+                                            }))
+                                            .child(tr!("response.markdown_mode"))
+                                            .child(tr!("response.raw_mode")),
+                                    )
+                                })
+                                .child(
+                                    TabBar::new("sse-mode")
+                                        .segmented()
+                                        .xsmall()
+                                        .selected_index(self.sse_mode.index())
+                                        .on_click(cx.listener(|this, ix: &usize, window, cx| {
+                                            this.set_sse_mode(
+                                                SseBodyMode::from_index(*ix),
+                                                window,
+                                                cx,
+                                            )
+                                        }))
+                                        .children(SseBodyMode::ALL.iter().map(|m| m.label())),
+                                ),
                         )
                     }),
             )
@@ -611,6 +666,8 @@ impl RequestTab {
     fn render_sse_live(&self, live: &SseLive, cx: &mut Context<Self>) -> AnyElement {
         let text = live.display_text();
         let empty = text.is_empty();
+        let render_md = self.sse_markdown && !empty && text.len() <= MARKDOWN_RENDER_LIMIT;
+        let md_id = SharedString::from(format!("sse-live-md-{}", self.id));
         v_flex()
             .size_full()
             .min_h_0()
@@ -619,11 +676,26 @@ impl RequestTab {
                     .flex_none()
                     .px_3()
                     .py_1()
+                    .gap_2()
+                    .items_center()
+                    .justify_between()
                     .border_b_1()
                     .border_color(cx.theme().border)
                     .text_xs()
                     .text_color(cx.theme().muted_foreground)
-                    .child(tr!("response.sse_streaming", events = live.event_count)),
+                    .child(tr!("response.sse_streaming", events = live.event_count))
+                    .child(
+                        TabBar::new("sse-live-markdown-toggle")
+                            .segmented()
+                            .xsmall()
+                            .selected_index(if self.sse_markdown { 0 } else { 1 })
+                            .on_click(cx.listener(|this, ix: &usize, _, cx| {
+                                this.sse_markdown = *ix == 0;
+                                cx.notify();
+                            }))
+                            .child(tr!("response.markdown_mode"))
+                            .child(tr!("response.raw_mode")),
+                    ),
             )
             .child(
                 div()
@@ -642,13 +714,22 @@ impl RequestTab {
                             .p_3()
                             .role(Role::Group)
                             .aria_label(tr!("response.sse_live_aria"))
-                            .font_family(cx.theme().mono_font_family.clone())
-                            .text_size(cx.theme().mono_font_size)
+                            .when(!render_md, |d| {
+                                d.font_family(cx.theme().mono_font_family.clone())
+                                    .text_size(cx.theme().mono_font_size)
+                            })
+                            .when(render_md, |d| d.text_sm())
                             .when(empty, |d| {
                                 d.text_color(cx.theme().muted_foreground)
                                     .child(tr!("response.waiting_first_byte"))
                             })
-                            .when(!empty, |d| d.child(text)),
+                            .when(!empty, |d| {
+                                if render_md {
+                                    d.child(TextView::markdown(md_id, text).selectable(true))
+                                } else {
+                                    d.child(text)
+                                }
+                            }),
                     )
                     .child(Scrollbar::vertical(&self.sse_live_scroll)),
             )
@@ -668,28 +749,40 @@ impl RequestTab {
             }
             // Text / Raw：与普通响应一样按档位分派（current_doc 已按模式选好文档）
             _ => match self.current_doc(view) {
-                Some(doc) if doc.doc.line_count() > 0 => match doc.tier {
-                    ViewTier::Editor => {
-                        Editor::new(self.response_editor_for(view.kind.editor_language()))
-                            .aria_label(tr!("response.body_aria"))
-                            .font_family(cx.theme().mono_font_family.clone())
-                            .text_size(cx.theme().mono_font_size)
-                            .readonly(true)
-                            .size_full()
-                            .into_any_element()
+                Some(doc) if doc.doc.line_count() > 0 => {
+                    if self.is_http_markdown_active() {
+                        let md_id = SharedString::from(format!("sse-md-{}", self.id));
+                        render_markdown_scroll(
+                            md_id,
+                            doc.shared_text(),
+                            &self.md_scroll,
+                            tr!("response.body_aria"),
+                        )
+                    } else {
+                        match doc.tier {
+                            ViewTier::Editor => {
+                                Editor::new(self.response_editor_for(view.kind.editor_language()))
+                                    .aria_label(tr!("response.body_aria"))
+                                    .font_family(cx.theme().mono_font_family.clone())
+                                    .text_size(cx.theme().mono_font_size)
+                                    .readonly(true)
+                                    .size_full()
+                                    .into_any_element()
+                            }
+                            ViewTier::Virtual | ViewTier::Preview => render_text_lines(
+                                "response-lines",
+                                doc.doc.clone(),
+                                &self.body_scroll,
+                                &self.lines_selection,
+                                cx.listener(|this, _: &SelectAll, window, cx| {
+                                    this.select_all_response_lines(window, cx)
+                                }),
+                                cx,
+                            )
+                            .into_any_element(),
+                        }
                     }
-                    ViewTier::Virtual | ViewTier::Preview => render_text_lines(
-                        "response-lines",
-                        doc.doc.clone(),
-                        &self.body_scroll,
-                        &self.lines_selection,
-                        cx.listener(|this, _: &SelectAll, window, cx| {
-                            this.select_all_response_lines(window, cx)
-                        }),
-                        cx,
-                    )
-                    .into_any_element(),
-                },
+                }
                 _ => empty_state(tr!("response.empty_body"), cx),
             },
         };
@@ -770,6 +863,14 @@ impl RequestTab {
         };
         let lines = if doc.doc.line_count() == 0 {
             empty_state(tr!("response.empty_body"), cx)
+        } else if self.is_http_markdown_active() {
+            let md_id = SharedString::from(format!("http-md-{}", self.id));
+            render_markdown_scroll(
+                md_id,
+                doc.shared_text(),
+                &self.md_scroll,
+                tr!("response.body_aria"),
+            )
         } else {
             match doc.tier {
                 ViewTier::Editor => {

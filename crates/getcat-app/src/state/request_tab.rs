@@ -29,7 +29,7 @@ use gpui_kit::component::resizable::resizable_panel;
 use gpui_kit::component::v_flex;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    App, AppContext, Axis, Context, Div, Entity, Global, IntoElement, ParentElement,
+    App, AppContext, Axis, ClipboardItem, Context, Div, Entity, Global, IntoElement, ParentElement,
     PathPromptOptions, Render, ScrollHandle, ScrollStrategy, SharedString, Styled, Subscription,
     Task, UniformListScrollHandle, Window, div, point, px,
 };
@@ -53,6 +53,10 @@ use crate::state::websocket::WsConn;
 use crate::ui::auth_editor::{AuthEditor, AuthEditorEvent};
 use crate::ui::kv_table::{KvPlaceholder, KvTable, KvTableEvent};
 use crate::ui::ops_table::{OpsMode, OpsTable, OpsTableEvent};
+use crate::ui::result_viewer::{
+    MARKDOWN_RENDER_LIMIT, PreparedResult, ResultFormat, ResultViewerState, ViewMode,
+    is_markdown_content_type, prepare_result,
+};
 use crate::ui::selectable_lines::LinesSelection;
 use crate::ui::{card, card_gap_resizable};
 
@@ -430,6 +434,9 @@ pub struct RequestTab {
     pub ws_filter_input: Entity<InputState>,
     /// WebSocket 消息模板（随请求落盘）
     pub ws_templates: Vec<WsTemplate>,
+    /// Read-only result viewer for the selected WebSocket message.
+    pub ws_detail_viewer: ResultViewerState,
+    pub ws_detail_mode: ViewMode,
     body_editors: Vec<(RawFormat, Entity<EditorState>)>,
     response_editors: Vec<(&'static str, Entity<EditorState>)>,
     /// 已套用到编辑器上的换行开关 `(请求体, 响应体)`。偏好是全局的，但 `set_soft_wrap`
@@ -441,12 +448,16 @@ pub struct RequestTab {
     pub pretty: bool,
     /// SSE 响应 Body 区当前的视图；跨请求保持（会话内的用户偏好）。
     pub sse_mode: SseBodyMode,
+    /// Whether SSE `Text` mode (and live SSE streaming) renders as Markdown.
+    pub sse_markdown: bool,
     /// 请求 / 响应分栏方向；由 Workspace 统一设置（工作区级设置，随 workspace.json 持久化）。
     pub split: SplitDirection,
     /// B/C 档行视图的滚动位置；新响应到达时回到顶部。
     pub body_scroll: UniformListScrollHandle,
     /// SSE 实时流式视图的滚动句柄；新分片到达时在贴底状态下自动跟随滚动。
     pub sse_live_scroll: ScrollHandle,
+    /// Scroll handle for rendered Markdown response previews.
+    pub md_scroll: ScrollHandle,
     /// Headers 页面的整页滚动句柄；新响应到达 / 清空时回到顶部。
     pub headers_scroll: ScrollHandle,
     /// 高级信息页面的整页滚动句柄；新响应到达 / 清空时回到顶部。
@@ -545,6 +556,7 @@ impl RequestTab {
         let mcp = cx.new(|cx| McpSession::new(window, cx));
         let ws_filter_input =
             cx.new(|cx| InputState::new(window, cx).placeholder(tr!("ws.filter_placeholder")));
+        let ws_detail_viewer = ResultViewerState::new(window, cx);
         let response_editors = RESPONSE_LANGUAGES
             .iter()
             .map(|lang| {
@@ -693,6 +705,8 @@ impl RequestTab {
             mcp,
             mcp_settings_open: false,
             ws_templates: Vec::new(),
+            ws_detail_viewer,
+            ws_detail_mode: ViewMode::Formatted,
             body_editors,
             response_editors,
             applied_wrap: wrap,
@@ -700,9 +714,11 @@ impl RequestTab {
             response_section: ResponseSection::Body,
             pretty: true,
             sse_mode: SseBodyMode::Text,
+            sse_markdown: true,
             split: SplitDirection::Vertical,
             body_scroll: UniformListScrollHandle::new(),
             sse_live_scroll: ScrollHandle::new(),
+            md_scroll: ScrollHandle::new(),
             headers_scroll: ScrollHandle::new(),
             advanced_scroll: ScrollHandle::new(),
             diagnostics_expanded: false,
@@ -1704,6 +1720,7 @@ impl RequestTab {
                     editor.update(cx, |e, cx| e.set_value(doc.shared_text(), window, cx));
                 }
                 self.body_scroll.scroll_to_item(0, ScrollStrategy::Top);
+                self.md_scroll.set_offset(point(px(0.), px(0.)));
                 self.headers_scroll.set_offset(point(px(0.), px(0.)));
                 self.advanced_scroll.set_offset(point(px(0.), px(0.)));
                 let mut report = report;
@@ -1830,13 +1847,27 @@ impl RequestTab {
         self.response_section = ResponseSection::Body;
         self.body_scroll.scroll_to_item(0, ScrollStrategy::Top);
         self.sse_live_scroll.set_offset(point(px(0.), px(0.)));
+        self.md_scroll.set_offset(point(px(0.), px(0.)));
         self.headers_scroll.set_offset(point(px(0.), px(0.)));
         self.advanced_scroll.set_offset(point(px(0.), px(0.)));
         cx.notify();
     }
 
-    /// ⌘F / 工具栏搜索按钮：A 档把焦点交给只读编辑器并打开它的搜索面板；B / C 档没有编辑器，只提示。
+    /// ⌘F / 工具栏搜索按钮：按协议分派到 MCP 结果区、WebSocket 详情/过滤框，或 HTTP 只读编辑器。
     pub fn find_in_response(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.is_mcp() {
+            self.mcp.update(cx, |m, cx| m.open_find(window, cx));
+            return;
+        }
+        if self.is_websocket(cx) {
+            if self.ws.selected.is_some() {
+                self.ws_open_find(window, cx);
+            } else {
+                self.ws_filter_input.update(cx, |i, cx| i.focus(window, cx));
+            }
+            return;
+        }
+        let was_markdown = self.is_http_markdown_active();
         let ResponseState::Done { view, .. } = &self.response else {
             self.notice = Some(Notice::NoResponse);
             cx.notify();
@@ -1866,7 +1897,15 @@ impl RequestTab {
         let editor = self
             .response_editor_for(view.kind.editor_language())
             .clone();
-        let switched = self.response_section != ResponseSection::Body;
+        let is_sse = view.sse.is_some();
+        let switched = self.response_section != ResponseSection::Body || was_markdown;
+        if was_markdown {
+            if is_sse {
+                self.sse_markdown = false;
+            } else {
+                self.set_pretty(false, window, cx);
+            }
+        }
         self.response_section = ResponseSection::Body;
         self.notice = None;
         // 立即聚焦：调用返回时焦点就该在编辑器上（"已在 Body"路径紧接着就要 `dispatch_action`，
@@ -1874,10 +1913,9 @@ impl RequestTab {
         // 这一帧编辑器还没进分发树，`window.draw` 会把不在树里的焦点丢掉。
         editor.update(cx, |e, cx| e.focus(window, cx));
         if switched {
-            // `dispatch_action` 按「上一帧渲染出的分发树」找焦点节点，而刚从 Headers 切回 Body 时编辑器这一帧才出现。
-            // gpui 的帧处理把 `pending_next_frame_callbacks` 跑在 `window.draw` 之前
-            // （zed e0931d5 `crates/gpui/src/window.rs:1592-1621`），所以第一层 `on_next_frame` 里 `rendered_frame`
-            // 仍是 Headers 那一帧，派发会退回根节点被丢弃；要再嵌一层，等 Body 真的画出来之后再聚焦并派发。
+            // `dispatch_action` 按「上一帧渲染出的分发树」找焦点节点，而刚从 Headers 或 Markdown
+            // 切回编辑器时它这一帧才出现。gpui 的帧处理把 `pending_next_frame_callbacks` 跑在
+            // `window.draw` 之前，所以嵌两层 `on_next_frame`，等编辑器真的画出来之后再聚焦并派发。
             window.on_next_frame(move |window, _| {
                 window.on_next_frame(move |window, cx| {
                     editor.update(cx, |e, cx| e.focus(window, cx));
@@ -2035,7 +2073,124 @@ impl RequestTab {
 
     pub fn toggle_response_wrap(&mut self, cx: &mut Context<Self>) {
         settings::update(cx, |s| s.wrap_response_body = !s.wrap_response_body);
+        self.mcp.update(cx, |_, cx| cx.notify());
         cx.notify();
+    }
+
+    /// ⌘⇧C / Ctrl+Shift+C: copies whatever the active protocol's result view currently displays.
+    pub fn copy_active_response(&self, cx: &mut Context<Self>) {
+        let text = if self.is_mcp() {
+            self.mcp.read(cx).current_displayed_text()
+        } else if self.is_websocket(cx) {
+            self.ws_current_displayed_text()
+        } else {
+            self.copy_target_text()
+        };
+        if let Some(text) = text {
+            cx.write_to_clipboard(ClipboardItem::new_string(text));
+        }
+    }
+
+    /// ⌥⇧F / Alt+Shift+F: toggles Pretty/Raw or Markdown/Raw in the active protocol's result view.
+    pub fn toggle_active_pretty(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.is_mcp() {
+            self.mcp.update(cx, |m, cx| m.toggle_view_mode(cx));
+            return;
+        }
+        if self.is_websocket(cx) {
+            if let Some(ix) = self.ws.selected
+                && let Some(msg) = self.ws.messages.get(ix)
+                && msg.kind == ws::WsKind::Text
+            {
+                self.ws_detail_mode = match self.ws_detail_mode {
+                    ViewMode::Formatted => ViewMode::Raw,
+                    ViewMode::Raw => ViewMode::Formatted,
+                };
+                cx.notify();
+            }
+            return;
+        }
+        match &self.response {
+            ResponseState::InFlight { live: Some(_), .. } => {
+                self.sse_markdown = !self.sse_markdown;
+                cx.notify();
+            }
+            ResponseState::Done { view, .. } => {
+                if let Some(sse) = &view.sse {
+                    if self.effective_sse_mode(sse) == SseBodyMode::Text {
+                        self.sse_markdown = !self.sse_markdown;
+                        cx.notify();
+                    }
+                } else if view.has_pretty()
+                    || is_markdown_content_type(view.meta.content_type.as_deref())
+                {
+                    self.set_pretty(!self.pretty, window, cx);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// Whether the HTTP response pane is currently rendering a rich Markdown view.
+    pub fn is_http_markdown_active(&self) -> bool {
+        if self.response_section != ResponseSection::Body {
+            return false;
+        }
+        let ResponseState::Done { view, .. } = &self.response else {
+            return false;
+        };
+        if let Some(sse) = &view.sse {
+            self.effective_sse_mode(sse) == SseBodyMode::Text
+                && self.sse_markdown
+                && sse.text.as_ref().is_some_and(|d| {
+                    d.tier == ViewTier::Editor && d.doc.text().len() <= MARKDOWN_RENDER_LIMIT
+                })
+        } else {
+            is_markdown_content_type(view.meta.content_type.as_deref())
+                && self.pretty
+                && view.doc(false).is_some_and(|d| {
+                    d.tier == ViewTier::Editor && d.doc.text().len() <= MARKDOWN_RENDER_LIMIT
+                })
+        }
+    }
+
+    pub fn ws_selected_prepared(&self) -> Option<PreparedResult> {
+        let msg = self.ws.selected.and_then(|ix| self.ws.messages.get(ix))?;
+        let raw = crate::ui::ws_view::detail(msg);
+        Some(prepare_result(
+            &raw,
+            self.ws_detail_mode,
+            msg.kind == ws::WsKind::Binary,
+        ))
+    }
+
+    pub fn ws_current_displayed_text(&self) -> Option<String> {
+        self.ws_selected_prepared().map(|p| p.displayed.to_string())
+    }
+
+    pub fn sync_ws_detail(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let prepared = self.ws_selected_prepared();
+        let wrap = settings::settings(cx).wrap_response_body;
+        self.ws_detail_viewer
+            .sync(prepared.as_ref(), wrap, window, cx);
+    }
+
+    pub fn ws_open_find(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(prepared) = self.ws_selected_prepared() else {
+            return;
+        };
+        let switched_from_markdown = prepared.render_markdown;
+        if switched_from_markdown {
+            self.ws_detail_mode = ViewMode::Raw;
+            self.sync_ws_detail(window, cx);
+            cx.notify();
+        }
+        self.ws_detail_viewer.open_search(
+            prepared.format == ResultFormat::Json,
+            switched_from_markdown,
+            window,
+            cx,
+        );
     }
 
     /// 当前响应上的前后置操作报告（Done 与 Failed 都可能有；Idle / InFlight / 取消没有）。
@@ -2046,9 +2201,12 @@ impl RequestTab {
         }
     }
 
-    /// 响应体当前这一档是否支持换行：只有 A 档的只读 Editor 支持。
+    /// 响应体当前这一档是否支持换行：只有 A 档的只读 Editor 支持（Markdown 视图原生折行，无需切换）。
     /// B/C 档走 `uniform_list`，它要求所有行等高，换行会直接打破这个前提。
     pub fn response_wrap_available(&self) -> bool {
+        if self.is_http_markdown_active() {
+            return false;
+        }
         match &self.response {
             ResponseState::Done { view, .. } => self
                 .current_doc(view)
@@ -2062,6 +2220,7 @@ impl Render for RequestTab {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         // 换行是全局偏好，但只有这里同时拿得到 `Window` 与所有编辑器实体
         self.sync_body_wrap(window, cx);
+        self.sync_ws_detail(window, cx);
         // 两个方向各用一个 id：ResizablePanelGroup 按 id 记住拖出来的尺寸，上下与左右互不串扰
         let group = match self.split {
             SplitDirection::Vertical => card_gap_resizable("request-response-v", Axis::Vertical),

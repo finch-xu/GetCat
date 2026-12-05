@@ -2319,6 +2319,30 @@ response:
     zh-TW: 複製回應主體
     ja: ボディをコピー
     fr: Copier le corps
+  copy_result:
+    en: Copy displayed content
+    zh-CN: 复制当前展示内容
+    zh-TW: 複製目前顯示內容
+    ja: 表示中の内容をコピー
+    fr: Copier le contenu affiché
+  markdown_mode:
+    en: Markdown
+    zh-CN: Markdown
+    zh-TW: Markdown
+    ja: Markdown
+    fr: Markdown
+  raw_mode:
+    en: Raw
+    zh-CN: 源码
+    zh-TW: 原始碼
+    ja: 原文
+    fr: Brut
+  toggle_format:
+    en: Toggle formatted / raw view
+    zh-CN: 切换美化 / 源码视图
+    zh-TW: 切換美化 / 原始碼檢視
+    ja: 整形 / 生表示を切り替え
+    fr: Basculer entre vue formatée et brute
   copy_body_preview:
     en: Copy the previewed part
     zh-CN: 复制预览部分
@@ -4869,6 +4893,24 @@ ws:
     zh-TW: "伺服器拒絕升級（HTTP %{status}）"
     ja: "サーバーがアップグレードを拒否しました（HTTP %{status}）"
     fr: "Le serveur a refusé la mise à niveau (HTTP %{status})"
+  detail_aria:
+    en: "Selected WebSocket message"
+    zh-CN: "选中的 WebSocket 消息内容"
+    zh-TW: "選取的 WebSocket 訊息內容"
+    ja: "選択した WebSocket メッセージの内容"
+    fr: "Contenu du message WebSocket sélectionné"
+  kind_text:
+    en: "Text"
+    zh-CN: "文本"
+    zh-TW: "文字"
+    ja: "テキスト"
+    fr: "Texte"
+  kind_binary:
+    en: "Binary"
+    zh-CN: "二进制"
+    zh-TW: "二進位"
+    ja: "バイナリ"
+    fr: "Binaire"
 
 # MCP request tab console
 mcp:
@@ -5100,12 +5142,36 @@ mcp:
     zh-TW: "結果"
     ja: "結果"
     fr: "Résultat"
-  raw_tab:
-    en: "Raw JSON-RPC"
-    zh-CN: "原始 JSON-RPC"
-    zh-TW: "原始 JSON-RPC"
-    ja: "生の JSON-RPC"
-    fr: "JSON-RPC brut"
+  jsonrpc_tab:
+    en: "JSON-RPC"
+    zh-CN: "JSON-RPC"
+    zh-TW: "JSON-RPC"
+    ja: "JSON-RPC"
+    fr: "JSON-RPC"
+  wire_response:
+    en: "Response"
+    zh-CN: "响应 (Output)"
+    zh-TW: "回應 (Output)"
+    ja: "レスポンス (Output)"
+    fr: "Réponse (Output)"
+  wire_request:
+    en: "Request"
+    zh-CN: "请求 (Input)"
+    zh-TW: "請求 (Input)"
+    ja: "リクエスト (Input)"
+    fr: "Requête (Input)"
+  wire_empty:
+    en: "No raw JSON-RPC payload for this call"
+    zh-CN: "此次调用没有记录到原始 JSON-RPC 数据"
+    zh-TW: "此次呼叫未記錄原始 JSON-RPC 資料"
+    ja: "この呼び出しの生の JSON-RPC ペイロードはありません"
+    fr: "Aucune charge utile JSON-RPC brute pour cet appel"
+  result_aria:
+    en: "MCP call result"
+    zh-CN: "MCP 调用结果"
+    zh-TW: "MCP 呼叫結果"
+    ja: "MCP 呼び出し結果"
+    fr: "Résultat de l’appel MCP"
   result_empty:
     en: "The result of the last call appears here"
     zh-CN: "最近一次调用的结果会显示在这里"

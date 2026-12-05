@@ -343,7 +343,19 @@ impl RequestTab {
     }
 
     pub fn ws_select(&mut self, ix: usize, cx: &mut Context<Self>) {
-        self.ws.selected = (ix < self.ws.messages.len()).then_some(ix);
+        if let Some(msg) = self.ws.messages.get(ix) {
+            self.ws.selected = Some(ix);
+            let raw = crate::ui::ws_view::detail(msg);
+            self.ws_detail_mode = if msg.kind == WsKind::Text
+                && crate::ui::result_viewer::try_pretty_json(&raw).is_some()
+            {
+                crate::ui::result_viewer::ViewMode::Formatted
+            } else {
+                crate::ui::result_viewer::ViewMode::Raw
+            };
+        } else {
+            self.ws.selected = None;
+        }
         cx.notify();
     }
 

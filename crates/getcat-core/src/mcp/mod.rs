@@ -35,7 +35,7 @@ pub enum McpVersion {
     Session2025,
 }
 
-#[derive(Debug, thiserror::Error)]
+#[derive(Debug, Clone, thiserror::Error)]
 pub enum McpError {
     #[error("{0}")]
     Transport(String),
@@ -80,12 +80,23 @@ pub struct McpPrompt {
     pub arguments: Vec<McpPromptArg>,
 }
 
-/// 一次调用的结果：`result` 原样保留，`notifications` 是 SSE 流里随结果一起到达的通知。
+/// 一次调用的结果：`result` 原样保留，`notifications` 是 SSE 流里随结果一起到达的通知；
+/// `request` 与 `response` 保留完整 JSON-RPC 2.0 原始请求/响应体，供协议调试展示。
 #[derive(Debug, Clone, PartialEq)]
 pub struct McpOutcome {
     pub result: Value,
     pub notifications: Vec<Value>,
     pub duration_ms: u64,
+    pub request: Value,
+    pub response: Value,
+}
+
+/// Failed MCP call paired with the raw JSON-RPC request/response envelopes when available.
+#[derive(Debug, Clone)]
+pub struct McpCallError {
+    pub error: McpError,
+    pub request: Option<Value>,
+    pub response: Option<Value>,
 }
 
 impl McpOutcome {
@@ -224,8 +235,25 @@ impl McpClient {
         params: Value,
         name: Option<&str>,
     ) -> Result<McpOutcome, McpError> {
+        self.request_traced(method, params, name)
+            .await
+            .map_err(|e| e.error)
+    }
+
+    /// Like [`McpClient::request`], but preserves the raw JSON-RPC request/response envelopes
+    /// on failure as well as success.
+    pub async fn request_traced(
+        &mut self,
+        method: &str,
+        params: Value,
+        name: Option<&str>,
+    ) -> Result<McpOutcome, Box<McpCallError>> {
         if self.version == McpVersion::Session2025 && self.session.is_none() {
-            return Err(McpError::NotInitialized);
+            return Err(Box::new(McpCallError {
+                error: McpError::NotInitialized,
+                request: None,
+                response: None,
+            }));
         }
         let started = Instant::now();
         let id = self.take_id();
@@ -233,9 +261,13 @@ impl McpClient {
             Value::Object(map) => map,
             Value::Null => serde_json::Map::new(),
             other => {
-                return Err(McpError::InvalidResponse(format!(
-                    "params must be an object, got {other}"
-                )));
+                return Err(Box::new(McpCallError {
+                    error: McpError::InvalidResponse(format!(
+                        "params must be an object, got {other}"
+                    )),
+                    request: None,
+                    response: None,
+                }));
             }
         };
         if self.version == McpVersion::Stateless2026 {
@@ -249,8 +281,23 @@ impl McpClient {
             );
         }
         let body = json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params});
-        let (resp, _) = self.post(&body, method, name, true).await?;
-        let messages = resp.ok_or_else(|| McpError::InvalidResponse("empty response".into()))?;
+        let (resp, _) =
+            self.post_traced(&body, method, name, true)
+                .await
+                .map_err(|(error, response)| {
+                    Box::new(McpCallError {
+                        error,
+                        request: Some(body.clone()),
+                        response,
+                    })
+                })?;
+        let messages = resp.ok_or_else(|| {
+            Box::new(McpCallError {
+                error: McpError::InvalidResponse("empty response".into()),
+                request: Some(body.clone()),
+                response: None,
+            })
+        })?;
         let mut notifications = Vec::new();
         let mut matched = None;
         for msg in messages {
@@ -263,18 +310,29 @@ impl McpClient {
             }
         }
         let msg = matched.ok_or_else(|| {
-            McpError::InvalidResponse(format!("no response with id {id} in the stream"))
+            Box::new(McpCallError {
+                error: McpError::InvalidResponse(format!("no response with id {id} in the stream")),
+                request: Some(body.clone()),
+                response: None,
+            })
         })?;
-        let result = extract_result(vec![msg], id)?;
+        let response = msg.clone();
+        let result = extract_result(vec![msg], id).map_err(|error| {
+            Box::new(McpCallError {
+                error,
+                request: Some(body.clone()),
+                response: Some(response.clone()),
+            })
+        })?;
         Ok(McpOutcome {
             result,
             notifications,
             duration_ms: started.elapsed().as_millis() as u64,
+            request: body,
+            response,
         })
     }
 
-    /// POST 一条消息。`expect_body` 为 false（通知）时接受 202 空响应。
-    /// 返回响应里的 JSON-RPC 消息列表（JSON 时一条，SSE 时按事件顺序）与 `Mcp-Session-Id` 响应头。
     async fn post(
         &self,
         body: &Value,
@@ -282,6 +340,20 @@ impl McpClient {
         name: Option<&str>,
         expect_body: bool,
     ) -> Result<(Option<Vec<Value>>, Option<String>), McpError> {
+        self.post_traced(body, method, name, expect_body)
+            .await
+            .map_err(|(e, _)| e)
+    }
+
+    /// POST 一条消息。`expect_body` 为 false（通知）时接受 202 空响应。
+    /// 返回响应里的 JSON-RPC 消息列表（JSON 时一条，SSE 时按事件顺序）与 `Mcp-Session-Id` 响应头。
+    async fn post_traced(
+        &self,
+        body: &Value,
+        method: &str,
+        name: Option<&str>,
+        expect_body: bool,
+    ) -> Result<(Option<Vec<Value>>, Option<String>), (McpError, Option<Value>)> {
         let mut req = self.http.post(&self.endpoint);
         for (k, v) in &self.headers {
             let lower = k.to_ascii_lowercase();
@@ -324,7 +396,7 @@ impl McpClient {
             .body(body.to_string())
             .send()
             .await
-            .map_err(|e| McpError::Transport(e.to_string()))?;
+            .map_err(|e| (McpError::Transport(e.to_string()), None))?;
         let status = resp.status().as_u16();
         let session_id = resp
             .headers()
@@ -339,7 +411,7 @@ impl McpClient {
         let bytes = resp
             .bytes()
             .await
-            .map_err(|e| McpError::Transport(e.to_string()))?;
+            .map_err(|e| (McpError::Transport(e.to_string()), None))?;
         if !expect_body && (status == 202 || bytes.is_empty()) && (200..300).contains(&status) {
             return Ok((None, session_id));
         }
@@ -354,18 +426,18 @@ impl McpClient {
                 Ok(v) => vec![v],
                 Err(e) => {
                     if (200..300).contains(&status) {
-                        return Err(McpError::InvalidResponse(e.to_string()));
+                        return Err((McpError::InvalidResponse(e.to_string()), None));
                     }
-                    return Err(http_error(status, &bytes));
+                    return Err((http_error(status, &bytes), None));
                 }
             }
         };
         // 非 2xx：带 JSON-RPC 错误的按 RPC 错误报，其余按 HTTP 错误报
         if !(200..300).contains(&status) {
-            if let Some(err) = messages.iter().find_map(|m| m.get("error")) {
-                return Err(rpc_error(err));
+            if let Some(msg) = messages.iter().find(|m| m.get("error").is_some()) {
+                return Err((rpc_error(&msg["error"]), Some(msg.clone())));
             }
-            return Err(http_error(status, &bytes));
+            return Err((http_error(status, &bytes), None));
         }
         if !expect_body {
             return Ok((None, session_id));
@@ -450,7 +522,17 @@ impl McpClient {
         name: &str,
         arguments: Value,
     ) -> Result<McpOutcome, McpError> {
-        self.request(
+        self.call_tool_traced(name, arguments)
+            .await
+            .map_err(|e| e.error)
+    }
+
+    pub async fn call_tool_traced(
+        &mut self,
+        name: &str,
+        arguments: Value,
+    ) -> Result<McpOutcome, Box<McpCallError>> {
+        self.request_traced(
             "tools/call",
             json!({"name": name, "arguments": arguments}),
             Some(name),
@@ -459,7 +541,14 @@ impl McpClient {
     }
 
     pub async fn read_resource(&mut self, uri: &str) -> Result<McpOutcome, McpError> {
-        self.request("resources/read", json!({"uri": uri}), Some(uri))
+        self.read_resource_traced(uri).await.map_err(|e| e.error)
+    }
+
+    pub async fn read_resource_traced(
+        &mut self,
+        uri: &str,
+    ) -> Result<McpOutcome, Box<McpCallError>> {
+        self.request_traced("resources/read", json!({"uri": uri}), Some(uri))
             .await
     }
 
@@ -468,11 +557,21 @@ impl McpClient {
         name: &str,
         arguments: Vec<(String, String)>,
     ) -> Result<McpOutcome, McpError> {
+        self.get_prompt_traced(name, arguments)
+            .await
+            .map_err(|e| e.error)
+    }
+
+    pub async fn get_prompt_traced(
+        &mut self,
+        name: &str,
+        arguments: Vec<(String, String)>,
+    ) -> Result<McpOutcome, Box<McpCallError>> {
         let args: serde_json::Map<String, Value> = arguments
             .into_iter()
             .map(|(k, v)| (k, Value::String(v)))
             .collect();
-        self.request(
+        self.request_traced(
             "prompts/get",
             json!({"name": name, "arguments": args}),
             Some(name),
