@@ -328,6 +328,7 @@ pub fn render_result_toolbar(
     mode: ViewMode,
     wrap: bool,
     leading: Option<AnyElement>,
+    trailing: Option<AnyElement>,
     on_mode: impl Fn(ViewMode, &mut Window, &mut App) + 'static,
     on_find: impl Fn(&mut Window, &mut App) + 'static,
     on_toggle_wrap: impl Fn(&mut Window, &mut App) + 'static,
@@ -419,7 +420,8 @@ pub fn render_result_toolbar(
                             .on_click(move |_, window, cx| on_find(window, cx)),
                     )
                     .child(wrap_btn)
-                }),
+                })
+                .children(trailing),
         )
 }
 

@@ -487,6 +487,7 @@ impl McpSession {
                 self.view_mode,
                 wrap,
                 leading,
+                None,
                 move |mode, _, cx| {
                     if let Some(s) = s_mode.upgrade() {
                         s.update(cx, |m, cx| m.set_view_mode(mode, cx));
@@ -545,7 +546,21 @@ impl RequestTab {
             .when(self.mcp_settings_open, |v| {
                 v.child(self.render_mcp_settings(cx))
             })
-            .child(div().flex_1().min_h_0().child(self.mcp.clone()))
+            .child(
+                div()
+                    .relative()
+                    .flex_1()
+                    .min_h_0()
+                    .child(self.mcp.clone())
+                    // Slide the common-headers picker down below the MCP settings band so the
+                    // Headers table above remains fully visible.
+                    .when(
+                        self.mcp_settings_open
+                            && self.header_presets_open
+                            && self.request_section == RequestSection::Headers,
+                        |d| d.child(self.render_header_presets_panel(false, cx)),
+                    ),
+            )
             .into_any_element()
     }
 
@@ -602,6 +617,9 @@ impl RequestTab {
                     .accessibility_label(link)
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.mcp_settings_open = !this.mcp_settings_open;
+                        if !this.mcp_settings_open {
+                            this.header_presets_open = false;
+                        }
                         if !matches!(
                             this.request_section,
                             RequestSection::Headers | RequestSection::Params | RequestSection::Auth
@@ -627,8 +645,9 @@ impl RequestTab {
             RequestSection::Headers
         };
         let selected = SECTIONS.iter().position(|s| *s == section).unwrap_or(0);
-        let basic = self.render_basic_section(section, false, cx);
+        let basic = self.render_basic_section(section, cx);
         v_flex()
+            .debug_selector(|| "mcp-settings-band".into())
             .max_h(px(280.))
             .border_b_1()
             .border_color(cx.theme().border)
@@ -640,6 +659,9 @@ impl RequestTab {
                     .selected_index(selected)
                     .on_click(cx.listener(|this, ix: &usize, _, cx| {
                         this.request_section = SECTIONS[*ix];
+                        if this.request_section != RequestSection::Headers {
+                            this.header_presets_open = false;
+                        }
                         cx.notify();
                     }))
                     .child(Tab::new().label(tr!("mcp.settings_headers")))

@@ -11497,3 +11497,214 @@ fn diagnostics_tab_runs_against_local_server_and_renders_all_views(cx: &mut Test
         }
     }
 }
+
+#[gpui_kit::test]
+fn ws_detail_close_hides_detail_panel(cx: &mut TestAppContext) {
+    use getcat_core::ws::{WsDir, WsKind, WsMessage};
+
+    let (ws, cx, _store, _dir) = workspace_in_root_window(cx);
+    let tab = cx.read(|app| ws.read(app).active_tab());
+
+    cx.update(|window, cx| {
+        tab.update(cx, |t, cx| {
+            t.set_kind(RequestKind::WebSocket, window, cx);
+            t.ws.messages.push(WsMessage {
+                dir: WsDir::Received,
+                kind: WsKind::Text,
+                data: br#"{"ok":true}"#.to_vec(),
+                at_ms: 10,
+            });
+            t.ws_select(0, cx);
+        });
+        window.blur(cx);
+    });
+    draw_window(cx);
+    assert!(
+        cx.debug_bounds("ws-detail-panel").is_some(),
+        "selected WebSocket message should show the detail panel"
+    );
+
+    cx.update(|window, cx| {
+        tab.update(cx, |t, cx| t.ws_clear_selection(cx));
+        window.blur(cx);
+    });
+    draw_window(cx);
+    cx.read(|app| {
+        assert_eq!(tab.read(app).ws.selected, None);
+        assert!(tab.read(app).ws_selected_prepared().is_none());
+    });
+    assert!(
+        cx.debug_bounds("ws-detail-panel").is_none(),
+        "closing the detail panel should remove it from the timeline layout"
+    );
+}
+
+#[gpui_kit::test]
+fn ws_format_composer_reindents_valid_json_and_tracks_invalid_hint(cx: &mut TestAppContext) {
+    let cx = init(cx);
+    let tab = new_tab(cx);
+
+    cx.update(|window, cx| {
+        tab.update(cx, |t, cx| {
+            t.set_kind(RequestKind::WebSocket, window, cx);
+            t.dirty = false;
+            t.ws_composer
+                .update(cx, |e, cx| e.set_value(r#"{"z":1,"a":[2,3]}"#, window, cx));
+            t.ws_format_composer(window, cx);
+        })
+    });
+    cx.read(|app| {
+        let t = tab.read(app);
+        assert_eq!(
+            t.ws_composer.read(app).text().to_string(),
+            "{\n  \"z\": 1,\n  \"a\": [\n    2,\n    3\n  ]\n}"
+        );
+        assert!(!t.ws_composer_invalid_json);
+        assert!(
+            !t.dirty,
+            "formatting the WS composer must not mark the tab dirty"
+        );
+    });
+
+    // Invalid JSON leaves content untouched and raises the non-blocking hint.
+    cx.update(|window, cx| {
+        tab.update(cx, |t, cx| {
+            t.ws_composer
+                .update(cx, |e, cx| e.set_value("{not valid", window, cx));
+            t.ws_format_composer(window, cx);
+        })
+    });
+    cx.read(|app| {
+        let t = tab.read(app);
+        assert_eq!(t.ws_composer.read(app).text().to_string(), "{not valid");
+        assert!(t.ws_composer_invalid_json);
+    });
+
+    // Subsequent edits emit Change and clear the hint without marking the tab dirty.
+    cx.update(|window, cx| {
+        tab.update(cx, |t, cx| {
+            t.ws_composer
+                .update(cx, |e, cx| e.replace_all("{}", window, cx));
+        })
+    });
+    cx.read(|app| {
+        let t = tab.read(app);
+        assert!(!t.ws_composer_invalid_json);
+        assert!(!t.dirty);
+    });
+
+    // Empty composer is a safe no-op and clears any stale hint.
+    cx.update(|window, cx| {
+        tab.update(cx, |t, cx| {
+            t.ws_composer_invalid_json = true;
+            t.ws_composer
+                .update(cx, |e, cx| e.set_value("   ", window, cx));
+            t.ws_format_composer(window, cx);
+        })
+    });
+    cx.read(|app| {
+        let t = tab.read(app);
+        assert_eq!(t.ws_composer.read(app).text().to_string(), "   ");
+        assert!(!t.ws_composer_invalid_json);
+    });
+}
+
+#[gpui_kit::test]
+fn header_presets_panel_works_in_ws_and_mcp_without_covering_headers(cx: &mut TestAppContext) {
+    use crate::header_presets::{self, HeaderCategory};
+
+    let (ws, cx, _store, _dir) = workspace_in_root_window(cx);
+    let tab = cx.read(|app| ws.read(app).active_tab());
+
+    // 1. WebSocket tab: panel slides out to the right of the handshake sidebar.
+    cx.update(|window, cx| {
+        tab.update(cx, |t, cx| {
+            t.set_kind(RequestKind::WebSocket, window, cx);
+            t.toggle_header_presets(window, cx);
+            t.select_header_preset_category(Some(HeaderCategory::WebSocket), cx);
+        });
+        window.blur(cx);
+    });
+    draw_window(cx);
+    cx.executor().advance_clock(Duration::from_millis(200));
+    cx.update(|window, cx| window.blur(cx));
+    draw_window(cx);
+
+    let ws_headers = cx
+        .debug_bounds("request-headers-region")
+        .expect("WS handshake headers should render");
+    let ws_panel = cx
+        .debug_bounds("header-presets-panel")
+        .expect("WS header presets panel should render");
+    assert!(
+        ws_panel.left() >= ws_headers.right() - px(0.5),
+        "WS presets panel (left={:?}) must open to the right of the headers region (right={:?})",
+        ws_panel.left(),
+        ws_headers.right(),
+    );
+
+    let ws_proto = header_presets::all()
+        .iter()
+        .find(|p| p.id == "ws-subprotocol-graphql")
+        .unwrap();
+    cx.update(|window, cx| {
+        tab.update(cx, |t, cx| t.apply_header_preset(ws_proto, window, cx));
+    });
+    cx.read(|app| {
+        let rows = tab.read(app).headers.read(app).values(app);
+        assert!(
+            rows.iter()
+                .any(|r| r.key == "Sec-WebSocket-Protocol" && r.value == "graphql-transport-ws")
+        );
+    });
+
+    // 2. Switching to MCP closes any open picker and resets category; opening it inside MCP
+    //    settings slides it below the headers band without covering the Headers table.
+    cx.update(|window, cx| {
+        tab.update(cx, |t, cx| {
+            t.set_kind(RequestKind::Mcp, window, cx);
+            assert!(!t.header_presets_open);
+            assert_eq!(t.header_preset_category, None);
+            t.mcp_settings_open = true;
+            t.toggle_header_presets(window, cx);
+            t.select_header_preset_category(Some(HeaderCategory::Mcp), cx);
+        });
+        window.blur(cx);
+    });
+    draw_window(cx);
+    cx.executor().advance_clock(Duration::from_millis(200));
+    cx.update(|window, cx| window.blur(cx));
+    draw_window(cx);
+
+    let mcp_settings = cx
+        .debug_bounds("mcp-settings-band")
+        .expect("MCP settings band should render");
+    assert!(
+        cx.debug_bounds("request-headers-region").is_some(),
+        "MCP settings headers should render"
+    );
+    let mcp_panel = cx
+        .debug_bounds("header-presets-panel")
+        .expect("MCP header presets panel should render");
+    assert!(
+        mcp_panel.top() >= mcp_settings.bottom() - px(0.5),
+        "MCP presets panel (top={:?}) must open below the MCP settings band (bottom={:?})",
+        mcp_panel.top(),
+        mcp_settings.bottom(),
+    );
+
+    let tenant = header_presets::all()
+        .iter()
+        .find(|p| p.id == "x-tenant-id")
+        .unwrap();
+    cx.update(|window, cx| {
+        tab.update(cx, |t, cx| t.apply_header_preset(tenant, window, cx));
+    });
+    cx.read(|app| {
+        let rows = tab.read(app).headers.read(app).values(app);
+        assert!(
+            rows.iter()
+                .any(|r| r.key == "X-Tenant-ID" && r.value == "YOUR_TENANT_ID")
+        );
+    });
+}

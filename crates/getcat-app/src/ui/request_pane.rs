@@ -105,7 +105,7 @@ impl RequestTab {
                     .when(section != RequestSection::Body, |d| d.overflow_y_scroll())
                     .child(match section {
                         RequestSection::Params | RequestSection::Auth | RequestSection::Headers => {
-                            self.render_basic_section(section, true, cx)
+                            self.render_basic_section(section, cx)
                         }
                         RequestSection::Body => self.render_body_section(cx),
                         RequestSection::Ops => v_flex()
@@ -119,13 +119,11 @@ impl RequestTab {
             )
     }
 
-    /// Params / Auth / Headers content, shared by the HTTP request pane and the WebSocket and
-    /// MCP session layouts. `with_presets` offers the common-headers picker, whose panel only
-    /// exists in the HTTP split layout.
+    /// Params / Auth / Headers content shared by the HTTP request pane, WebSocket handshake
+    /// sidebar, and MCP connection settings band.
     pub(crate) fn render_basic_section(
         &self,
         section: RequestSection,
-        with_presets: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         match section {
@@ -139,42 +137,43 @@ impl RequestTab {
                 .child(self.params.clone())
                 .into_any_element(),
             RequestSection::Auth => self.auth.clone().into_any_element(),
-            RequestSection::Headers => v_flex()
-                .id("request-headers-region")
-                .debug_selector(|| "request-headers-region".into())
-                .gap_3()
-                .child(self.render_default_headers(cx))
-                .children(self.render_inherited_headers(cx))
-                .child(
-                    v_flex()
-                        .gap_2()
-                        .when(with_presets, |v| {
-                            v.child(
+            RequestSection::Headers => {
+                v_flex()
+                    .id("request-headers-region")
+                    .debug_selector(|| "request-headers-region".into())
+                    .gap_3()
+                    .child(self.render_default_headers(cx))
+                    .children(self.render_inherited_headers(cx))
+                    .child(
+                        v_flex()
+                            .gap_2()
+                            .child(
                                 h_flex()
                                     .items_center()
                                     .justify_between()
                                     .gap_2()
-                                    .child(section_label(tr!("headers_presets.section_title"), cx))
+                                    .child(div().flex_1().min_w_0().truncate().child(
+                                        section_label(tr!("headers_presets.section_title"), cx),
+                                    ))
                                     .child(
-                                        Button::new("toggle-header-presets")
-                                            .outline()
-                                            .xsmall()
-                                            .selected(self.header_presets_open)
-                                            .icon(IconName::Plus)
-                                            .label(tr!("headers_presets.button"))
-                                            .accessibility_label(tr!("headers_presets.button"))
-                                            .on_click(cx.listener(|this, _, window, cx| {
-                                                this.toggle_header_presets(window, cx)
-                                            })),
+                                        div().flex_none().child(
+                                            Button::new("toggle-header-presets")
+                                                .outline()
+                                                .xsmall()
+                                                .selected(self.header_presets_open)
+                                                .icon(IconName::Plus)
+                                                .label(tr!("headers_presets.button"))
+                                                .accessibility_label(tr!("headers_presets.button"))
+                                                .on_click(cx.listener(|this, _, window, cx| {
+                                                    this.toggle_header_presets(window, cx)
+                                                })),
+                                        ),
                                     ),
                             )
-                        })
-                        .when(!with_presets, |v| {
-                            v.child(section_label(tr!("headers_presets.section_title"), cx))
-                        })
-                        .child(self.headers.clone()),
-                )
-                .into_any_element(),
+                            .child(self.headers.clone()),
+                    )
+                    .into_any_element()
+            }
             RequestSection::Body | RequestSection::Ops => div().into_any_element(),
         }
     }
@@ -667,7 +666,8 @@ impl RequestTab {
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let query = self.header_preset_search.read(cx).value().to_string();
-        let presets = header_presets::filter(self.header_preset_category, &query);
+        let presets = header_presets::filter(self.kind, self.header_preset_category, &query);
+        let ordered_categories = HeaderCategory::ordered_for(self.kind);
         let existing: Vec<(String, String)> = self
             .headers
             .read(cx)
@@ -811,7 +811,7 @@ impl RequestTab {
                 .into_any_element()
         } else if self.header_preset_category.is_none() {
             let mut groups: Vec<AnyElement> = Vec::new();
-            for cat in HeaderCategory::ALL {
+            for cat in ordered_categories {
                 let items: Vec<&'static header_presets::HeaderPreset> = presets
                     .iter()
                     .copied()
@@ -857,7 +857,7 @@ impl RequestTab {
             self.header_preset_category.is_none(),
             None,
         ));
-        for (ix, cat) in HeaderCategory::ALL.into_iter().enumerate() {
+        for (ix, cat) in ordered_categories.into_iter().enumerate() {
             categories = categories.child(cat_chip(
                 ("header-preset-cat", ix + 1),
                 cat.label(),

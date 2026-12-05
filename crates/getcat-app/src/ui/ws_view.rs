@@ -119,13 +119,27 @@ impl RequestTab {
                                 .flex_basis(px(0.))
                                 .size_range(px(320.)..px(4000.))
                                 .child(
-                                    v_flex()
+                                    div()
+                                        .relative()
                                         .size_full()
                                         .min_w_0()
                                         .min_h_0()
-                                        .child(self.render_ws_toolbar(cx))
-                                        .child(self.render_ws_timeline(cx))
-                                        .child(self.render_ws_composer(cx)),
+                                        .child(
+                                            v_flex()
+                                                .size_full()
+                                                .min_w_0()
+                                                .min_h_0()
+                                                .child(self.render_ws_toolbar(cx))
+                                                .child(self.render_ws_timeline(cx))
+                                                .child(self.render_ws_composer(cx)),
+                                        )
+                                        // Slide the common-headers picker out to the right of the
+                                        // handshake sidebar so the Headers table stays visible.
+                                        .when(
+                                            self.header_presets_open
+                                                && self.request_section == RequestSection::Headers,
+                                            |d| d.child(self.render_header_presets_panel(true, cx)),
+                                        ),
                                 ),
                         ),
                 ),
@@ -236,7 +250,7 @@ impl RequestTab {
                     )
             })
             .collect::<Vec<_>>();
-        let basic = self.render_basic_section(section, false, cx);
+        let basic = self.render_basic_section(section, cx);
         v_flex()
             .size_full()
             .min_h_0()
@@ -248,6 +262,9 @@ impl RequestTab {
                     .selected_index(selected)
                     .on_click(cx.listener(|this, ix: &usize, _, cx| {
                         this.request_section = SECTIONS[*ix];
+                        if this.request_section != RequestSection::Headers {
+                            this.header_presets_open = false;
+                        }
                         cx.notify();
                     }))
                     .child(Tab::new().label(tr!("ws.handshake_headers")))
@@ -378,6 +395,14 @@ impl RequestTab {
                             .size_full(),
                     ),
             )
+            .when(self.ws_composer_invalid_json, |v| {
+                v.child(
+                    div()
+                        .text_xs()
+                        .text_color(cx.theme().warning)
+                        .child(tr!("request.hint_invalid_json")),
+                )
+            })
             .child(
                 h_flex()
                     .gap_2()
@@ -389,6 +414,17 @@ impl RequestTab {
                             .label(tr!("ws.save_template"))
                             .accessibility_label(tr!("ws.save_template"))
                             .on_click(cx.listener(|this, _, _, cx| this.ws_save_template(cx))),
+                    )
+                    .child(
+                        Button::new("ws-format-json")
+                            .outline()
+                            .small()
+                            .label(tr!("request.format_json"))
+                            .accessibility_label(tr!("request.format_json"))
+                            .tooltip(tr!("ws.format_json_tooltip"))
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.ws_format_composer(window, cx)
+                            })),
                     )
                     .child(
                         div()
@@ -535,7 +571,16 @@ impl RequestTab {
             let tab_mode = cx.entity().downgrade();
             let tab_find = cx.entity().downgrade();
             let tab_wrap = cx.entity().downgrade();
+            let close_btn = Button::new("ws-detail-close")
+                .ghost()
+                .xsmall()
+                .icon(IconName::Close)
+                .accessibility_label(tr!("common.close"))
+                .tooltip(tr!("common.close"))
+                .on_click(cx.listener(|this, _, _, cx| this.ws_clear_selection(cx)))
+                .into_any_element();
             let detail_panel = v_flex()
+                .debug_selector(|| "ws-detail-panel".into())
                 .size_full()
                 .min_h_0()
                 .child(render_result_toolbar(
@@ -544,6 +589,7 @@ impl RequestTab {
                     self.ws_detail_mode,
                     wrap,
                     Some(leading),
+                    Some(close_btn),
                     move |mode, _, cx| {
                         if let Some(t) = tab_mode.upgrade() {
                             t.update(cx, |tab, cx| {

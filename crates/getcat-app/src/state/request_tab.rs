@@ -435,6 +435,8 @@ pub struct RequestTab {
     pub diag: DiagSession,
     /// WebSocket 消息编辑器
     pub ws_composer: Entity<EditorState>,
+    /// Non-blocking hint shown when formatting invalid JSON in the WebSocket composer.
+    pub ws_composer_invalid_json: bool,
     /// Search box above the WebSocket timeline (session only).
     pub ws_filter_input: Entity<InputState>,
     /// WebSocket 消息模板（随请求落盘）
@@ -625,7 +627,16 @@ impl RequestTab {
         for (_, editor) in &body_editors {
             subs.push(cx.subscribe_in(editor, window, Self::on_body_editor_event));
         }
-        // 消息编辑器不是请求的一部分（模板才是），改动不置脏
+        // Composer text is session-only (templates are persisted), so edits do not mark the tab
+        // dirty, but they clear any stale invalid-JSON formatting hint.
+        subs.push(
+            cx.subscribe_in(&ws_composer, window, |this, _, ev: &InputEvent, _, cx| {
+                if matches!(ev, InputEvent::Change) && this.ws_composer_invalid_json {
+                    this.ws_composer_invalid_json = false;
+                    cx.notify();
+                }
+            }),
+        );
         for editor in [&gql_query, &gql_variables] {
             subs.push(
                 cx.subscribe_in(editor, window, |this, _, ev: &InputEvent, _, cx| {
@@ -705,6 +716,7 @@ impl RequestTab {
             gql_task: None,
             ws: WsConn::default(),
             ws_composer,
+            ws_composer_invalid_json: false,
             ws_filter_input,
             mcp,
             mcp_settings_open: false,
@@ -818,6 +830,7 @@ impl RequestTab {
     pub fn toggle_header_presets(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.header_presets_open = !self.header_presets_open;
         if self.header_presets_open {
+            self.request_section = RequestSection::Headers;
             self.header_presets_seq += 1;
             self.header_preset_scroll.set_offset(point(px(0.), px(0.)));
             let search = self.header_preset_search.clone();
@@ -937,6 +950,8 @@ impl RequestTab {
         }
         self.leave_kind(cx);
         self.kind = kind;
+        self.header_presets_open = false;
+        self.header_preset_category = None;
         if kind != RequestKind::Http
             && matches!(
                 self.request_section,
@@ -958,6 +973,7 @@ impl RequestTab {
                 self.ws.messages.clear();
                 self.ws.dropped = 0;
                 self.ws.selected = None;
+                self.ws_composer_invalid_json = false;
             }
             RequestKind::Mcp => self.mcp_reset(cx),
             RequestKind::Diagnostics => self.diag_reset(cx),

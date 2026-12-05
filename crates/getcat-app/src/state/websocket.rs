@@ -2,6 +2,7 @@
 
 use std::time::Duration;
 
+use getcat_core::body::pretty::{is_valid_json, pretty_json};
 use getcat_core::model::WsTemplate;
 use getcat_core::vars;
 use getcat_core::ws::{self, WsDir, WsError, WsEvent, WsKind, WsMessage, WsOutgoing};
@@ -359,6 +360,39 @@ impl RequestTab {
         cx.notify();
     }
 
+    pub fn ws_clear_selection(&mut self, cx: &mut Context<Self>) {
+        if self.ws.selected.take().is_some() {
+            cx.notify();
+        }
+    }
+
+    /// Re-indent JSON in the WebSocket composer without reordering keys. Invalid JSON leaves
+    /// the editor untouched and shows a non-blocking hint under the composer.
+    pub fn ws_format_composer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let text = self.ws_composer.read(cx).text().to_string();
+        if text.trim().is_empty() {
+            if self.ws_composer_invalid_json {
+                self.ws_composer_invalid_json = false;
+                cx.notify();
+            }
+            return;
+        }
+        if !is_valid_json(text.as_bytes()) {
+            self.ws_composer_invalid_json = true;
+            cx.notify();
+            return;
+        }
+        self.ws_composer_invalid_json = false;
+        let formatted = String::from_utf8_lossy(&pretty_json(text.as_bytes())).into_owned();
+        if formatted == text {
+            cx.notify();
+            return;
+        }
+        // `replace_all` keeps a single undo step so the user can revert formatting with Cmd/Ctrl+Z.
+        self.ws_composer
+            .update(cx, |e, cx| e.replace_all(formatted, window, cx));
+    }
+
     pub fn set_ws_dir_filter(&mut self, filter: WsDirFilter, cx: &mut Context<Self>) {
         self.ws.dir_filter = filter;
         self.ws.selected = None;
@@ -395,8 +429,10 @@ impl RequestTab {
             return;
         };
         let text = t.text.clone();
+        self.ws_composer_invalid_json = false;
         self.ws_composer
             .update(cx, |e, cx| e.set_value(text, window, cx));
+        cx.notify();
     }
 
     pub fn ws_delete_template(&mut self, ix: usize, cx: &mut Context<Self>) {
