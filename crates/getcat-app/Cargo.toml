@@ -46,6 +46,15 @@ tokio-tungstenite.workspace = true
 # X11 的窗口图标要交给 gpui 一张 image::RgbaImage；gpui 不重导出 image，自己声明同一个 0.25 系列
 # 由 cargo 统一成一个版本。只开 png 解码，logo 就是 PNG。
 image = { version = "0.25", default-features = false, features = ["png"] }
+# Pre-filter monospace families from fontconfig / font directories without
+# resolving non-Latin faces through GPUI; matches cosmic-text's fontdb 0.23.
+fontdb = { version = "0.23", default-features = false, features = ["std", "fs", "memmap", "fontconfig"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+# Query CoreText's monospace trait before resolving fonts through GPUI so
+# non-Latin and symbol families are never instantiated just to build the picker.
+objc2-core-foundation = { version = "0.3.2", default-features = false, features = ["std", "CFArray", "CFBase", "CFDictionary", "CFNumber", "CFString"] }
+objc2-core-text = { version = "0.3.2", default-features = false, features = ["std", "CTFontDescriptor", "CTFontTraits"] }
 
 [target.'cfg(target_os = "windows")'.build-dependencies]
 # build.rs 把生成的 .rc（图标 + VERSIONINFO）编进 exe 资源段；Zed 用的也是它

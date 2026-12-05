@@ -18,14 +18,15 @@
 
 use getcat_core::model::{Method, RequestBadge};
 use std::cell::OnceCell;
+use std::collections::HashSet;
 use std::rc::Rc;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use gpui_kit::component::{
     ActiveTheme, Theme, ThemeConfig, ThemeRegistry, highlighter::HighlightTheme,
     scroll::ScrollbarMode,
 };
-use gpui_kit::{App, Global, Hsla, SharedString, font, px, rgb};
+use gpui_kit::{App, Global, Hsla, SharedString, TextSystem, font, px, rgb};
 
 const THEME_JSON: &str = include_str!("theme.json");
 const LIGHT: &str = "GetCat Light";
@@ -171,33 +172,126 @@ fn editor_fonts(cx: &mut App) -> &EditorFonts {
     cx.global::<EditorFonts>()
 }
 
+/// Returns system-installed font families flagged as monospaced by platform
+/// font metadata, cached once per process.
+///
+/// Pre-filtering before calling `TextSystem::resolve_font` avoids loading
+/// non-Latin and symbol families that lack a Latin `'m'` glyph, which causes
+/// GPUI's macOS and Linux backends to emit noisy `WARN` logs and instantiate
+/// hundreds of unused font faces.
+fn platform_monospace_families() -> Option<&'static HashSet<String>> {
+    static FAMILIES: OnceLock<Option<HashSet<String>>> = OnceLock::new();
+    FAMILIES
+        .get_or_init(|| {
+            #[cfg(target_os = "macos")]
+            {
+                use objc2_core_foundation::{
+                    CFArray, CFDictionary, CFNumber, CFRetained, CFString, CFType,
+                };
+                use objc2_core_text::{
+                    CTFontDescriptor, CTFontSymbolicTraits, kCTFontFamilyNameAttribute,
+                    kCTFontSymbolicTrait, kCTFontTraitsAttribute,
+                };
+
+                let mono = CFNumber::new_i32(CTFontSymbolicTraits::TraitMonoSpace.0 as i32);
+                let traits = CFDictionary::<CFString, CFNumber>::from_slices(
+                    &[unsafe { kCTFontSymbolicTrait }],
+                    &[&*mono],
+                );
+                let attrs = CFDictionary::<CFString, CFDictionary<CFString, CFNumber>>::from_slices(
+                    &[unsafe { kCTFontTraitsAttribute }],
+                    &[&*traits],
+                );
+                let query = unsafe { CTFontDescriptor::with_attributes(attrs.as_opaque()) };
+                let mut families = HashSet::new();
+                if let Some(descriptors) = unsafe { query.matching_font_descriptors(None) } {
+                    // `CTFontDescriptorCreateMatchingFontDescriptors` returns an untyped
+                    // `CFArray` whose elements are CoreFoundation `CTFontDescriptor` objects.
+                    let descriptors =
+                        unsafe { CFRetained::cast_unchecked::<CFArray<CFType>>(descriptors) };
+                    for item in descriptors.iter() {
+                        if let Ok(desc) = item.downcast::<CTFontDescriptor>()
+                            && let Some(attr) =
+                                unsafe { desc.attribute(kCTFontFamilyNameAttribute) }
+                            && let Ok(family) = attr.downcast::<CFString>()
+                        {
+                            families.insert(family.to_string());
+                        }
+                    }
+                }
+                Some(families)
+            }
+            #[cfg(target_os = "linux")]
+            {
+                let mut db = fontdb::Database::new();
+                db.load_system_fonts();
+                let families = db
+                    .faces()
+                    .filter(|face| face.monospaced)
+                    .flat_map(|face| face.families.iter().map(|(family, _)| family.clone()))
+                    .collect::<HashSet<String>>();
+                Some(families)
+            }
+            #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+            {
+                None
+            }
+        })
+        .as_ref()
+}
+
+fn is_monospace_family(text: &TextSystem, family: &str) -> bool {
+    let size = px(16.);
+    let id = text.resolve_font(&font(family.to_owned()));
+    // `resolve_font` silently substitutes a fallback family when loading fails;
+    // `get_font_for_id` only returns direct resolutions, preventing a monospace
+    // fallback from accepting unloadable families.
+    if text
+        .get_font_for_id(id)
+        .is_none_or(|resolved| resolved.family.as_ref() != family)
+    {
+        return false;
+    }
+    let Ok(space) = text.advance(id, size, ' ') else {
+        return false;
+    };
+    // GPUI exposes family names and glyph metrics across platforms.
+    // Check characters with distinct widths in proportional fonts.
+    space.width > px(0.)
+        && ['i', 'W', '0', '{', '}'].into_iter().all(|ch| {
+            text.advance(id, size, ch)
+                .is_ok_and(|advance| (advance.width - space.width).abs() < px(0.01))
+        })
+}
+
 pub(crate) fn editor_font_families(cx: &mut App) -> &[String] {
     let text = cx.text_system().clone();
     editor_fonts(cx).families.get_or_init(|| {
-        let size = px(16.);
+        let candidates = platform_monospace_families();
         text.all_font_names()
             .into_iter()
             .filter(|family| {
-                let id = text.resolve_font(&font(family.clone()));
-                let Ok(space) = text.advance(id, size, ' ') else {
-                    return false;
-                };
-                // GPUI exposes family names and glyph metrics across platforms.
-                // Check characters with distinct widths in proportional fonts.
-                space.width > px(0.)
-                    && ['i', 'W', '0', '{', '}'].into_iter().all(|ch| {
-                        text.advance(id, size, ch)
-                            .is_ok_and(|advance| (advance.width - space.width).abs() < px(0.01))
-                    })
+                candidates.is_none_or(|set| set.contains(family.as_str()))
+                    && is_monospace_family(&text, family)
             })
             .collect()
     })
 }
 
+fn is_available_editor_font(family: &str, cx: &mut App) -> bool {
+    if let Some(families) = editor_fonts(cx).families.get() {
+        return families.iter().any(|name| name == family);
+    }
+    let text = cx.text_system().clone();
+    text.all_font_names().iter().any(|name| name == family)
+        && platform_monospace_families().is_none_or(|set| set.contains(family))
+        && is_monospace_family(&text, family)
+}
+
 pub(crate) fn apply_editor_font(family: Option<&str>, size: u32, cx: &mut App) {
     let default_family = editor_fonts(cx).default_family.clone();
     let family = family
-        .filter(|family| editor_font_families(cx).iter().any(|name| name == family))
+        .filter(|family| is_available_editor_font(family, cx))
         .map_or(default_family, |family| family.to_owned().into());
     Theme::update(cx, |theme| {
         theme.mono_font_family = family;
@@ -268,6 +362,137 @@ mod tests {
             assert_eq!(cx.theme().mono_font_family, default_family);
             assert_eq!(cx.theme().mono_font_size, px(13.));
         });
+    }
+
+    struct StubTextSystem;
+
+    impl gpui_kit::PlatformTextSystem for StubTextSystem {
+        fn add_fonts(&self, _fonts: Vec<std::borrow::Cow<'static, [u8]>>) -> gpui_kit::Result<()> {
+            Ok(())
+        }
+
+        fn all_font_names(&self) -> Vec<String> {
+            vec![
+                ".ZedMono".to_owned(),
+                "Good Mono".to_owned(),
+                "Broken Dingbats".to_owned(),
+            ]
+        }
+
+        fn font_id(&self, descriptor: &gpui_kit::Font) -> gpui_kit::Result<gpui_kit::FontId> {
+            match descriptor.family.as_ref() {
+                ".ZedMono" => Ok(gpui_kit::FontId(0)),
+                "Good Mono" => Ok(gpui_kit::FontId(1)),
+                other => Err(anyhow::anyhow!("no font found for {other}")),
+            }
+        }
+
+        fn font_metrics(&self, _font_id: gpui_kit::FontId) -> gpui_kit::FontMetrics {
+            gpui_kit::FontMetrics {
+                units_per_em: 1000,
+                ascent: 800.0,
+                descent: -200.0,
+                line_gap: 0.0,
+                underline_position: -100.0,
+                underline_thickness: 50.0,
+                cap_height: 700.0,
+                x_height: 500.0,
+                bounding_box: gpui_kit::Bounds::default(),
+            }
+        }
+
+        fn typographic_bounds(
+            &self,
+            _font_id: gpui_kit::FontId,
+            _glyph_id: gpui_kit::GlyphId,
+        ) -> gpui_kit::Result<gpui_kit::Bounds<f32>> {
+            Ok(gpui_kit::Bounds::default())
+        }
+
+        fn advance(
+            &self,
+            _font_id: gpui_kit::FontId,
+            _glyph_id: gpui_kit::GlyphId,
+        ) -> gpui_kit::Result<gpui_kit::Size<f32>> {
+            Ok(gpui_kit::size(600.0, 0.0))
+        }
+
+        fn glyph_for_char(
+            &self,
+            _font_id: gpui_kit::FontId,
+            _ch: char,
+        ) -> Option<gpui_kit::GlyphId> {
+            Some(gpui_kit::GlyphId(1))
+        }
+
+        fn glyph_raster_bounds(
+            &self,
+            _params: &gpui_kit::RenderGlyphParams,
+        ) -> gpui_kit::Result<gpui_kit::Bounds<gpui_kit::DevicePixels>> {
+            Ok(gpui_kit::Bounds::default())
+        }
+
+        fn rasterize_glyph(
+            &self,
+            _params: &gpui_kit::RenderGlyphParams,
+            raster_bounds: gpui_kit::Bounds<gpui_kit::DevicePixels>,
+        ) -> gpui_kit::Result<(gpui_kit::Size<gpui_kit::DevicePixels>, Vec<u8>)> {
+            Ok((raster_bounds.size, Vec::new()))
+        }
+
+        fn layout_line(
+            &self,
+            _text: &str,
+            font_size: gpui_kit::Pixels,
+            _runs: &[gpui_kit::FontRun],
+        ) -> gpui_kit::LineLayout {
+            gpui_kit::LineLayout {
+                font_size,
+                ..Default::default()
+            }
+        }
+
+        fn recommended_rendering_mode(
+            &self,
+            _font_id: gpui_kit::FontId,
+            _font_size: gpui_kit::Pixels,
+        ) -> gpui_kit::TextRenderingMode {
+            gpui_kit::TextRenderingMode::Grayscale
+        }
+    }
+
+    #[test]
+    fn is_monospace_family_rejects_fallback_substitutions() {
+        let text = TextSystem::new(Arc::new(StubTextSystem));
+        assert!(is_monospace_family(&text, "Good Mono"));
+        assert!(!is_monospace_family(&text, "Broken Dingbats"));
+    }
+
+    #[gpui_kit::test]
+    fn apply_editor_font_validates_single_preference_without_enumerating_all_families(
+        cx: &mut TestAppContext,
+    ) {
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            install(cx);
+
+            apply_editor_font(None, 14, cx);
+            apply_editor_font(Some("Missing Font"), 15, cx);
+
+            assert!(editor_fonts(cx).families.get().is_none());
+            assert_eq!(cx.theme().mono_font_size, px(15.));
+        });
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn platform_monospace_families_excludes_symbol_and_proportional_fonts() {
+        let families =
+            platform_monospace_families().expect("macOS provides CoreText monospace set");
+        assert!(families.contains("Menlo"));
+        assert!(!families.contains("Helvetica"));
+        assert!(!families.contains("Symbol"));
+        assert!(!families.contains("Zapf Dingbats"));
     }
 
     fn hex(color: Hsla) -> u32 {
