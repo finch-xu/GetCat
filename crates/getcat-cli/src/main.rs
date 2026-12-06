@@ -11,14 +11,17 @@ use std::time::Duration;
 use clap::{Parser, Subcommand, ValueEnum};
 use getcat_core::auth::oauth2::TokenStore;
 use getcat_core::cookies::{GLOBAL_SCOPE, SharedJar};
+use getcat_core::crypto::{HybridKemKeyPair, decode_b64, vault::TeamSecrets};
 use getcat_core::folders::migrate::migrate_groups;
 use getcat_core::http;
+use getcat_core::model::Variable;
 use getcat_core::runner::{self, RunEnv, RunEvent, RunOptions, RunSummary, report};
 use getcat_core::store::Layout;
 use getcat_core::store::Store;
 use getcat_core::store::disk::load_all_readonly;
 use getcat_core::store::location::DataLocation;
-use getcat_core::vars::Resolver;
+use getcat_core::vars::{Resolver, compose_effective_variables};
+use getcat_core::workspace::WorkspaceManager;
 
 #[derive(Parser)]
 #[command(
@@ -65,6 +68,16 @@ struct RunArgs {
     /// GetCat data directory. Defaults to the one the app uses.
     #[arg(long, value_name = "DIR")]
     data_dir: Option<PathBuf>,
+    /// Workspace name (from workspaces.json) or direct path to an external workspace directory.
+    #[arg(long, value_name = "NAME|PATH")]
+    workspace: Option<String>,
+    /// Inject a secret variable at runtime (`KEY=VALUE`, repeatable; never written to disk).
+    #[arg(long = "secret", value_name = "KEY=VALUE")]
+    secrets: Vec<String>,
+    /// Path to a GetCat post-quantum identity key file for decrypting `secrets.shared.enc` in CI.
+    /// Can also be provided via the `GETCAT_IDENTITY_KEY` environment variable (base64).
+    #[arg(long, value_name = "FILE")]
+    identity_file: Option<PathBuf>,
     /// Skip TLS certificate verification.
     #[arg(long)]
     insecure: bool,
@@ -125,9 +138,99 @@ fn read_data(path: &Path) -> Result<Vec<Vec<getcat_core::model::Variable>>, Usag
     runner::data::parse(&text, is_json).map_err(|e| UsageError(format!("{}: {e}", path.display())))
 }
 
+fn resolve_workspace_layout(
+    data_dir: Option<PathBuf>,
+    workspace: Option<&str>,
+) -> Result<Layout, UsageError> {
+    if let Some(spec) = workspace {
+        let candidate = PathBuf::from(spec);
+        if candidate.is_dir() {
+            // Direct path to a standalone/Git workspace directory (common in CI).
+            return Ok(Layout::split(candidate.clone(), candidate, true));
+        }
+        let app_root = data_root(data_dir)?;
+        let mgr = WorkspaceManager::new(app_root.clone());
+        let reg = mgr
+            .peek_registry()
+            .map_err(|e| UsageError(format!("couldn't read workspaces registry: {e}")))?
+            .ok_or_else(|| UsageError(format!("workspace \"{spec}\" not found")))?;
+        let entry = reg
+            .find_by_name(spec)
+            .ok_or_else(|| UsageError(format!("workspace \"{spec}\" not found")))?;
+        let layout = entry.layout(&app_root);
+        if !layout.shared_root().is_dir() {
+            return Err(UsageError(format!(
+                "workspace directory {} does not exist",
+                layout.shared_root().display()
+            )));
+        }
+        return Ok(layout);
+    }
+
+    let app_root = data_root(data_dir)?;
+    let mgr = WorkspaceManager::new(app_root.clone());
+    if let Ok(Some(reg)) = mgr.peek_registry()
+        && let Some(active) = reg.active()
+    {
+        let layout = active.layout(&app_root);
+        if layout.shared_root().is_dir() {
+            return Ok(layout);
+        }
+    }
+    Ok(Layout::new(app_root))
+}
+
+fn load_cli_identity(path: Option<&Path>) -> Result<Option<HybridKemKeyPair>, UsageError> {
+    if let Some(p) = path {
+        let bytes = std::fs::read(p)
+            .map_err(|e| UsageError(format!("couldn't read identity {}: {e}", p.display())))?;
+        let kp = HybridKemKeyPair::from_secret_bytes(&bytes)
+            .or_else(|_| {
+                let text = std::str::from_utf8(&bytes).map_err(|e| {
+                    getcat_core::crypto::CryptoError::InvalidEncoding(e.to_string())
+                })?;
+                let decoded = decode_b64(text)?;
+                HybridKemKeyPair::from_secret_bytes(&decoded)
+            })
+            .map_err(|e| UsageError(format!("invalid identity file {}: {e}", p.display())))?;
+        return Ok(Some(kp));
+    }
+    if let Ok(b64) = std::env::var("GETCAT_IDENTITY_KEY")
+        && !b64.trim().is_empty()
+    {
+        let decoded = decode_b64(&b64)
+            .map_err(|e| UsageError(format!("invalid GETCAT_IDENTITY_KEY: {e}")))?;
+        let kp = HybridKemKeyPair::from_secret_bytes(&decoded)
+            .map_err(|e| UsageError(format!("invalid GETCAT_IDENTITY_KEY: {e}")))?;
+        return Ok(Some(kp));
+    }
+    Ok(None)
+}
+
+fn parse_cli_secrets(raw: &[String]) -> Result<Vec<Variable>, UsageError> {
+    let mut out = Vec::with_capacity(raw.len());
+    for item in raw {
+        let Some((k, v)) = item.split_once('=') else {
+            return Err(UsageError(format!(
+                "invalid --secret \"{item}\": expected KEY=VALUE"
+            )));
+        };
+        let key = k.trim();
+        if key.is_empty() {
+            return Err(UsageError(format!(
+                "invalid --secret \"{item}\": key cannot be empty"
+            )));
+        }
+        let mut var = Variable::new(key, v);
+        var.secret = true;
+        out.push(var);
+    }
+    Ok(out)
+}
+
 fn run(args: RunArgs) -> Result<ExitCode, UsageError> {
-    let root = data_root(args.data_dir)?;
-    let mut loaded = load_all_readonly(&Layout::new(root));
+    let layout = resolve_workspace_layout(args.data_dir, args.workspace.as_deref())?;
+    let mut loaded = load_all_readonly(&layout);
     for err in &loaded.errors {
         eprintln!("warning: skipped {}: {}", err.path.display(), err.message);
     }
@@ -135,6 +238,27 @@ fn run(args: RunArgs) -> Result<ExitCode, UsageError> {
     let mut sets = loaded.variables.take().unwrap_or_default();
     // 旧版分类数据：只在内存里迁移（应用下次启动会自己迁移并落盘）
     migrate_groups(&mut collections, &mut loaded.requests, &mut sets);
+
+    // Overlay local variable overrides + decrypted team secrets + CLI --secret flags (read-only).
+    let local_overrides = loaded.local_overrides.take().unwrap_or_default();
+    let team_secrets = if layout.secrets_shared_path().is_file() {
+        match load_cli_identity(args.identity_file.as_deref())? {
+            Some(identity) => {
+                TeamSecrets::load_encrypted(&layout.secrets_shared_path(), None, &identity)
+                    .map_err(|e| UsageError(format!("failed to decrypt secrets.shared.enc: {e}")))?
+            }
+            None => TeamSecrets::default(),
+        }
+    } else {
+        TeamSecrets::default()
+    };
+    let mut local_secrets = getcat_core::crypto::vault::LocalSecrets::default();
+    for secret in parse_cli_secrets(&args.secrets)? {
+        local_secrets.set_global(secret.key, secret.value);
+    }
+    sets =
+        compose_effective_variables(&sets, &local_overrides, &local_secrets, &team_secrets, None)
+            .sets;
 
     let folder = runner::find_folder_by_path(&collections, &args.folder)
         .ok_or_else(|| UsageError(format!("folder \"{}\" not found", args.folder)))?;
@@ -156,7 +280,10 @@ fn run(args: RunArgs) -> Result<ExitCode, UsageError> {
         eprintln!("Skipped {skipped} WebSocket/MCP request(s) (not supported by the runner)");
     }
 
-    let mut settings = loaded.settings.take().unwrap_or_default().request;
+    let base_settings = loaded.settings.take().unwrap_or_default().request;
+    let ws_overrides = loaded.workspace_overrides.take().unwrap_or_default();
+    let shared_defaults = loaded.workspace_meta.as_ref().map(|m| &m.default_request);
+    let mut settings = ws_overrides.apply(&base_settings, shared_defaults);
     if args.insecure {
         settings.verify_tls = false;
     }

@@ -62,6 +62,8 @@ impl Fixture {
             id: getcat_core::model::Ulid::generate(),
             name: "Staging".into(),
             variables: vec![Variable::new("base", base)],
+            color: None,
+            protected: false,
         };
         let sets = VariableSets {
             environments: vec![env],
@@ -258,4 +260,103 @@ async fn cli_skips_websocket_requests_with_a_notice() {
     let out = f.run(&["API", "--env", "Staging"]);
     assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
     assert!(stderr(&out).contains("Skipped 1"), "{}", stderr(&out));
+}
+
+#[tokio::test]
+async fn cli_runs_external_workspace_with_pq_encrypted_team_secret_and_cli_secret() {
+    use getcat_core::crypto::{
+        HybridKemKeyPair,
+        vault::{TeamSecretEntry, TeamSecrets},
+    };
+    use getcat_core::model::{AuthConfig, KeyValue};
+    use getcat_core::store::{FolderFile, GlobalsFile};
+    use wiremock::matchers::{header, method, path};
+
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/secure"))
+        .and(header("authorization", "Bearer pq-team-tok"))
+        .and(header("x-ci-key", "ci-secret-42"))
+        .respond_with(ResponseTemplate::new(200).set_body_string("ok"))
+        .mount(&server)
+        .await;
+
+    let dir = tempfile::tempdir().unwrap();
+    let ws_dir = dir.path().join("repo/.getcat");
+    let layout = Layout::split(ws_dir.clone(), ws_dir.clone(), true);
+    layout.ensure().unwrap();
+
+    let folder = Folder::new("Orders", None);
+    let mut req = SavedRequest::new(
+        "Secure Check",
+        RequestDraft {
+            url: format!("{}/secure", server.uri()),
+            auth: AuthConfig::Bearer {
+                token: "{{TEAM_TOKEN}}".into(),
+            },
+            headers: vec![KeyValue::new("X-CI-Key", "{{CI_KEY}}")],
+            ..Default::default()
+        },
+    );
+    req.folder = Some(folder.id);
+
+    write_atomic(
+        &layout.folder_path(folder.id),
+        &encode(&FolderFile {
+            folder,
+            variables: Vec::new(),
+        })
+        .unwrap(),
+    )
+    .unwrap();
+    write_atomic(
+        &layout.globals_path(),
+        &encode(&GlobalsFile::default()).unwrap(),
+    )
+    .unwrap();
+    write_atomic(&layout.request_path(req.id), &encode(&req).unwrap()).unwrap();
+
+    // Encrypt TEAM_TOKEN into secrets.shared.enc for the CI post-quantum identity.
+    let ci_identity = HybridKemKeyPair::generate().unwrap();
+    let ci_id = getcat_core::model::Ulid::generate();
+    let ws_id = getcat_core::model::Ulid::generate();
+    let mut team = TeamSecrets::default();
+    team.globals.push(TeamSecretEntry {
+        key: "TEAM_TOKEN".into(),
+        value: "pq-team-tok".into(),
+        allowed_hosts: Vec::new(),
+        conceal_in_ui: true,
+        description: String::new(),
+    });
+    team.save_encrypted(
+        &layout.secrets_shared_path(),
+        ws_id,
+        &[(ci_id, ci_identity.public_key_bytes().to_vec())],
+        true,
+    )
+    .unwrap();
+
+    let id_file = dir.path().join("ci-identity.key");
+    std::fs::write(&id_file, &*ci_identity.to_secret_bytes().unwrap()).unwrap();
+
+    let out = Command::new(env!("CARGO_BIN_EXE_getcat-cli"))
+        .args([
+            "run",
+            "Orders",
+            "--workspace",
+            ws_dir.to_str().unwrap(),
+            "--identity-file",
+            id_file.to_str().unwrap(),
+            "--secret",
+            "CI_KEY=ci-secret-42",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "stdout={} stderr={}",
+        stdout(&out),
+        stderr(&out)
+    );
 }
