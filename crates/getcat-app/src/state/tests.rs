@@ -10132,6 +10132,35 @@ fn sse_preset_sets_get_and_accept_once(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn get_cat_preset_configures_http_get_and_query_params(cx: &mut TestAppContext) {
+    let cx = init(cx);
+    let tab = new_tab(cx);
+    set_kind(&tab, RequestKind::Mcp, cx);
+    cx.update(|window, cx| {
+        tab.update(cx, |t, cx| {
+            t.set_method(Method::Post, cx);
+            t.apply_get_cat_preset(window, cx);
+        })
+    });
+    cx.read(|app| {
+        let d = tab.read(app).draft(app);
+        assert_eq!(d.kind, RequestKind::Http);
+        assert_eq!(d.method, Method::Get);
+        assert_eq!(d.url, "https://getcat.io/cat");
+        let kv: Vec<(&str, &str)> = d
+            .params
+            .iter()
+            .filter(|p| p.enabled)
+            .map(|p| (p.key.as_str(), p.value.as_str()))
+            .collect();
+        assert_eq!(
+            kv,
+            vec![("breed", "auto"), ("treat", "fish"), ("format", "sse")]
+        );
+    });
+}
+
+#[gpui_kit::test]
 fn kind_menu_actions_update_tab(cx: &mut TestAppContext) {
     use crate::ui::kind_menu::KindPick;
     let cx = init(cx);

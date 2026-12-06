@@ -1039,6 +1039,42 @@ impl RequestTab {
         }
     }
 
+    /// The "Get a Cat" Easter egg preset in the kind menu: sets up a ready-to-send
+    /// `GET https://getcat.io/cat` request with editable breed / treat / format query params.
+    pub fn apply_get_cat_preset(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.set_kind(RequestKind::Http, window, cx);
+        self.set_method(Method::Get, cx);
+        self.url_hint_dismissed = None;
+        self.prepare_error = None;
+        self.url
+            .update(cx, |u, cx| u.set_value("https://getcat.io/cat", window, cx));
+        let params = vec![
+            KeyValue {
+                key: "breed".into(),
+                value: "auto".into(),
+                enabled: true,
+                description: "auto | orange | tuxedo | black | calico | tabby | white".into(),
+            },
+            KeyValue {
+                key: "treat".into(),
+                value: "fish".into(),
+                enabled: true,
+                description: "fish | catnip | shrimp".into(),
+            },
+            KeyValue {
+                key: "format".into(),
+                value: "sse".into(),
+                enabled: true,
+                description: "sse | json | ascii".into(),
+            },
+        ];
+        self.params
+            .update(cx, |t, cx| t.set_values(&params, window, cx));
+        self.request_section = RequestSection::Params;
+        self.sync_url_placeholder(window, cx);
+        self.mark_dirty(cx);
+    }
+
     /// A hint shown under the URL bar when the URL scheme does not fit the request kind.
     pub fn url_kind_hint(&self, cx: &App) -> Option<UrlKindHint> {
         let url = self.url.read(cx).value();

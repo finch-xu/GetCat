@@ -1413,6 +1413,24 @@ kind_menu:
     zh-TW: "DNS 查詢、雙棧延遲、路由追蹤與 TLS 憑證體檢"
     ja: "DNS・遅延・トレースルート・TLS と証明書を診断"
     fr: "DNS, latence, traceroute, TLS et certificats"
+  get_cat:
+    en: "Get a Cat"
+    zh-CN: "Get a Cat"
+    zh-TW: "Get a Cat"
+    ja: "Get a Cat"
+    fr: "Get a Cat"
+  get_cat_desc:
+    en: "GET getcat.io/cat · JSON, ASCII art or SSE stream"
+    zh-CN: "GET getcat.io/cat · 领一只猫（JSON / 字符画 / SSE 流）"
+    zh-TW: "GET getcat.io/cat · 領一隻貓（JSON / 字元畫 / SSE 串流）"
+    ja: "GET getcat.io/cat · JSON・ASCII アート・SSE ストリーム"
+    fr: "GET getcat.io/cat · JSON, art ASCII ou flux SSE"
+  get_cat_badge:
+    en: "Easter egg"
+    zh-CN: "彩蛋"
+    zh-TW: "彩蛋"
+    ja: "イースターエッグ"
+    fr: "Clin d’œil"
 
 url_bar:
   hint_ws_url:
