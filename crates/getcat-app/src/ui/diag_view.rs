@@ -16,7 +16,6 @@ use gpui_kit::component::{
     h_flex,
     menu::{DropdownMenu as _, PopupMenuItem},
     scroll::{Scrollbar, ScrollbarAxis},
-    spinner::Spinner,
     tab::{Tab, TabBar},
     tag::Tag,
     v_flex,
@@ -28,7 +27,9 @@ use crate::i18n::tr;
 use crate::state::diagnostics::{DiagPhase, DiagSubTab};
 use crate::state::request_tab::RequestTab;
 use crate::ui::text::cert_warning_label;
-use crate::ui::{format_duration, section_label, send_shortcut_label};
+use crate::ui::{
+    animated_spinner, format_duration, format_live_elapsed, section_label, send_shortcut_label,
+};
 
 const PUBLIC_DNS_PRESETS: [(&str, &str); 4] = [
     ("1.1.1.1", "Cloudflare (1.1.1.1)"),
@@ -65,12 +66,12 @@ impl RequestTab {
             let label = format!(
                 "{} · {}",
                 tr!("diag.stop"),
-                format_duration(started.elapsed())
+                format_live_elapsed(started.elapsed())
             );
             let indicator = if cx.reduce_motion() {
                 Icon::new(IconName::Close).xsmall().into_any_element()
             } else {
-                Spinner::new().xsmall().into_any_element()
+                animated_spinner(cx).into_any_element()
             };
             Button::new("diag-stop")
                 .outline()
@@ -191,10 +192,10 @@ impl RequestTab {
                 .items_center()
                 .text_xs()
                 .text_color(cx.theme().muted_foreground)
-                .child(Spinner::new().xsmall())
+                .child(animated_spinner(cx).text_color(cx.theme().muted_foreground))
                 .child(tr!(
                     "diag.status_running",
-                    elapsed = format_duration(started.elapsed())
+                    elapsed = format_live_elapsed(started.elapsed())
                 ))
                 .into_any_element(),
             DiagPhase::Done { duration } => div()

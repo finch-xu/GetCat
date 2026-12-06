@@ -11,8 +11,7 @@ use tokio::sync::mpsc;
 use crate::bridge;
 use crate::i18n::tr;
 use crate::state::request_tab::{RequestTab, SendPulse, bump_activity_pulse};
-
-const ELAPSED_TICK: Duration = Duration::from_millis(100);
+use crate::ui::elapsed_tick_interval;
 
 /// Execution phase of a diagnostics session inside a [`RequestTab`].
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -221,9 +220,16 @@ impl RequestTab {
             });
         }));
 
+        let tick_started = cx.background_executor().now();
         self.diag.tick = Some(cx.spawn(async move |this, cx| {
             loop {
-                cx.background_executor().timer(ELAPSED_TICK).await;
+                let elapsed = cx
+                    .background_executor()
+                    .now()
+                    .saturating_duration_since(tick_started);
+                cx.background_executor()
+                    .timer(elapsed_tick_interval(elapsed))
+                    .await;
                 let keep = this
                     .update(cx, |this, cx| {
                         if this.diag.generation == generation && this.diag.phase.is_running() {

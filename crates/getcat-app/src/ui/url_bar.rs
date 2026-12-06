@@ -7,7 +7,6 @@ use gpui_kit::component::{
     h_flex,
     input::Input,
     menu::{DropdownMenu as _, PopupMenuItem},
-    spinner::Spinner,
     v_flex,
 };
 use gpui_kit::prelude::FluentBuilder as _;
@@ -19,7 +18,7 @@ use crate::state::request_tab::{RequestTab, UrlKindHint};
 use crate::state::response::ResponseState;
 use crate::ui::request_options::render_request_options;
 use crate::ui::text::{prepare_error_line, unresolved_vars_line};
-use crate::ui::{format_duration, send_shortcut_label};
+use crate::ui::{animated_spinner, format_live_elapsed, send_shortcut_label};
 use crate::{DuplicateTab, SaveRequest};
 use getcat_core::model::RequestKind;
 
@@ -119,12 +118,12 @@ impl RequestTab {
             let label = format!(
                 "{} · {}",
                 tr!("url_bar.cancel"),
-                format_duration(started.elapsed())
+                format_live_elapsed(started.elapsed())
             );
             let indicator = if cx.reduce_motion() {
                 Icon::new(IconName::Close).xsmall().into_any_element()
             } else {
-                Spinner::new().xsmall().into_any_element()
+                animated_spinner(cx).into_any_element()
             };
             Button::new("cancel")
                 .outline()

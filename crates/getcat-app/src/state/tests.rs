@@ -666,6 +666,154 @@ fn elapsed_ticker_notifies_while_in_flight_and_stops_after_cancel(cx: &mut TestA
     );
 }
 
+#[gpui_kit::test]
+fn elapsed_ticker_relaxes_to_1hz_after_ten_seconds(cx: &mut TestAppContext) {
+    cx.executor().allow_parking();
+    let cx = init(cx);
+    let tab = new_tab(cx);
+    let ticks = Rc::new(Cell::new(0usize));
+    let counter = ticks.clone();
+    let _sub = cx.update(|_, cx| cx.observe(&tab, move |_, _| counter.set(counter.get() + 1)));
+    set_url_and_send(&tab, &hanging_server(), cx);
+    cx.run_until_parked();
+
+    // Under 10 s: ticks at 100 ms (10 Hz).
+    let before_fast = ticks.get();
+    for _ in 0..5 {
+        cx.executor().advance_clock(Duration::from_millis(100));
+        cx.run_until_parked();
+    }
+    let fast_ticks = ticks.get() - before_fast;
+    assert!(
+        fast_ticks >= 4,
+        "expected ~5 fast 100 ms ticks under 10 s, got {fast_ticks}"
+    );
+
+    // Advance past the 10 s threshold in 100 ms steps so the ticker transitions to 1 Hz.
+    for _ in 0..100 {
+        cx.executor().advance_clock(Duration::from_millis(100));
+        cx.run_until_parked();
+    }
+    let before_slow = ticks.get();
+    for _ in 0..20 {
+        cx.executor().advance_clock(Duration::from_millis(100));
+        cx.run_until_parked();
+    }
+    let slow_ticks = ticks.get() - before_slow;
+    assert!(
+        (1..=3).contains(&slow_ticks),
+        "expected ~2 slow 1 Hz ticks over 2 s after 10 s, got {slow_ticks}"
+    );
+
+    cx.update(|_, cx| tab.update(cx, |t, cx| t.cancel(cx)));
+    cx.run_until_parked();
+}
+
+#[gpui_kit::test]
+fn sse_burst_coalesces_notifications_and_flushes_trailing_chunk(cx: &mut TestAppContext) {
+    cx.executor().allow_parking();
+    let cx = init(cx);
+    let tab = new_tab(cx);
+    let notifies = Rc::new(Cell::new(0usize));
+    let counter = notifies.clone();
+    let _sub = cx.update(|_, cx| cx.observe(&tab, move |_, _| counter.set(counter.get() + 1)));
+
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    let (tx_burst, rx_burst) = std::sync::mpsc::channel::<()>();
+    let (tx_close, rx_close) = std::sync::mpsc::channel::<()>();
+    std::thread::spawn(move || {
+        let chunk = |s: &str| format!("{:x}\r\n{s}\r\n", s.len());
+        if let Ok((mut stream, _)) = listener.accept() {
+            let mut buf = [0u8; 4096];
+            let mut got = Vec::new();
+            while let Ok(n) = stream.read(&mut buf) {
+                if n == 0 {
+                    break;
+                }
+                got.extend_from_slice(&buf[..n]);
+                if got.windows(4).any(|w| w == b"\r\n\r\n") {
+                    break;
+                }
+            }
+            let head = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n";
+            let _ = stream.write_all(head.as_bytes());
+            let _ = stream.write_all(
+                chunk("data: {\"choices\":[{\"delta\":{\"content\":\"A\"}}]}\n\n").as_bytes(),
+            );
+            let _ = stream.flush();
+            let _ = rx_burst.recv();
+            for ch in ["B", "C", "D"] {
+                let frame =
+                    format!("data: {{\"choices\":[{{\"delta\":{{\"content\":\"{ch}\"}}}}]}}\n\n");
+                let _ = stream.write_all(chunk(&frame).as_bytes());
+                let _ = stream.flush();
+            }
+            let _ = rx_close.recv();
+            let _ = stream.write_all(b"0\r\n\r\n");
+            let _ = stream.flush();
+        }
+    });
+
+    set_url_and_send(&tab, &format!("http://{addr}/"), cx);
+    wait_until(cx, |cx| {
+        cx.read(|app| match &tab.read(app).response {
+            ResponseState::InFlight { live: Some(l), .. } => l.event_count >= 1,
+            _ => false,
+        })
+    });
+    let after_first = notifies.get();
+
+    // Send a burst of 3 chunks without advancing GPUI's virtual clock: all chunks are parsed
+    // into `live` immediately, while UI notifications are coalesced until the 33 ms flush timer.
+    tx_burst.send(()).unwrap();
+    for _ in 0..200 {
+        cx.run_until_parked();
+        let reached = cx.read(|app| match &tab.read(app).response {
+            ResponseState::InFlight { live: Some(l), .. } => l.event_count >= 4,
+            _ => false,
+        });
+        if reached {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    cx.read(|app| match &tab.read(app).response {
+        ResponseState::InFlight { live: Some(l), .. } => {
+            assert_eq!(l.display_text().as_ref(), "ABCD");
+            assert_eq!(l.event_count, 4);
+        }
+        _ => panic!("expected live SSE state after burst"),
+    });
+    let during_burst = notifies.get();
+    assert_eq!(
+        during_burst, after_first,
+        "rapid SSE burst within 33 ms window should coalesce cx.notify()"
+    );
+
+    // Advancing the virtual clock by 35 ms fires the trailing flush timer.
+    cx.executor().advance_clock(Duration::from_millis(35));
+    cx.run_until_parked();
+    assert!(
+        notifies.get() > during_burst,
+        "trailing SSE flush timer must notify after 33 ms"
+    );
+
+    tx_close.send(()).unwrap();
+    wait_until(cx, |cx| {
+        cx.read(|app| !tab.read(app).response.is_in_flight())
+    });
+    cx.read(|app| {
+        let ResponseState::Done { view, .. } = &tab.read(app).response else {
+            panic!("expected Done");
+        };
+        assert_eq!(
+            view.sse.as_ref().unwrap().text.as_ref().unwrap().doc.text(),
+            "ABCD"
+        );
+    });
+}
+
 /// B 档端到端（无 GUI）：超过 EDITOR_MAX_LINES 的 text/plain 响应不写编辑器、没有 Pretty 切换，
 /// 并且行视图与 Headers 列表都能真正绘制一帧（uniform_list + Scrollbar 的运行时路径）。
 #[gpui_kit::test]

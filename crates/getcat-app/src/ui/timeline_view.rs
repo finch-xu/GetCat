@@ -17,7 +17,7 @@ use gpui_kit::{
 };
 
 use crate::i18n::tr;
-use crate::ui::format_duration;
+use crate::ui::{format_duration, format_live_elapsed};
 
 pub fn phase_label(kind: PhaseKind) -> SharedString {
     match kind {
@@ -156,10 +156,17 @@ pub fn render_timeline(
         })
         .on_click(on_toggle);
 
+    let fmt_dur = |dur: Duration| {
+        if now.is_some() {
+            format_live_elapsed(dur)
+        } else {
+            format_duration(dur)
+        }
+    };
     let totals = sums(&d);
     let summary: Vec<String> = totals
         .iter()
-        .map(|&(kind, sum)| format!("{} {}", phase_label(kind), format_duration(sum)))
+        .map(|&(kind, sum)| format!("{} {}", phase_label(kind), fmt_dur(sum)))
         .collect();
     let status = if let Some(kind) = failed {
         Some((tr!("timeline.failed_at", phase = phase_label(kind)), danger))
@@ -199,7 +206,7 @@ pub fn render_timeline(
                 .flex_none()
                 .text_xs()
                 .text_color(muted)
-                .child(format_duration(d.total)),
+                .child(fmt_dur(d.total)),
         )
         .child(toggle);
 
@@ -250,7 +257,7 @@ pub fn render_timeline(
                                 .flex_none()
                                 .text_right()
                                 .font_family(cx.theme().mono_font_family.clone())
-                                .child(format_duration(p.duration)),
+                                .child(fmt_dur(p.duration)),
                         )
                 })),
         );
@@ -285,7 +292,7 @@ pub fn render_timeline(
                                 phase_color(kind, cx)
                             }),
                     )
-                    .child(format!("{} {}", phase_label(kind), format_duration(sum)))
+                    .child(format!("{} {}", phase_label(kind), fmt_dur(sum)))
             }))
             .when_some(status, |h, (text, color)| {
                 h.child(div().text_color(color).child(text))

@@ -62,7 +62,7 @@ use crate::ui::result_viewer::{
     is_markdown_content_type, prepare_result,
 };
 use crate::ui::selectable_lines::LinesSelection;
-use crate::ui::{card, card_gap_resizable};
+use crate::ui::{card, card_gap_resizable, elapsed_tick_interval};
 
 /// The URL scheme does not fit the request kind (shown under the URL bar, never auto-switched).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -232,7 +232,9 @@ impl BodyMode {
 const RESPONSE_LANGUAGES: [&str; 3] = ["json", "html", "text"];
 
 /// 在途时状态行重绘的间隔（实时耗时）。
-const TICK_INTERVAL: Duration = Duration::from_millis(100);
+/// Adaptive ticker starts at `ELAPSED_TICK_FAST` (100 ms) under 10 s and relaxes to 1000 ms at 10 s+.
+/// Coalescing window for SSE live chunk `cx.notify()` bursts (30 Hz).
+const SSE_NOTIFY_INTERVAL: Duration = Duration::from_millis(33);
 
 /// 文本 Body 超过此大小时提示改用文件 Body（spec §6.5）。
 pub const BODY_HINT_BYTES: usize = 10 * 1024 * 1024;
@@ -1706,82 +1708,171 @@ impl RequestTab {
 
         // 进度任务：把 tokio 侧的流事件写回 Entity。进度已节流到 ≤ 30 Hz；
         // SSE 的 body 分片逐块到达，在这里增量解析——这就是"收到就展示"的入口。
+        // Progress is throttled to 10 Hz in core; SSE chunk bursts are coalesced here to ~30 Hz
+        // (`SSE_NOTIFY_INTERVAL`), flushing immediately on non-chunk events or channel close.
         let progress_task = cx.spawn_in(window, async move |this, cx| {
-            while let Some(first) = rx.recv().await {
-                let mut batch = vec![first];
-                while let Ok(ev) = rx.try_recv() {
-                    batch.push(ev);
-                }
-                let keep_going = this
-                    .update(cx, |this, cx| {
-                        if this.generation != generation {
-                            return false;
+            enum Wake {
+                Event(Option<http::StreamEvent>),
+                Flush,
+            }
+            enum BatchOutcome {
+                Stop,
+                Unchanged,
+                Notified { pushed_chunk: bool },
+                Deferred { remaining: Duration },
+            }
+            let mut last_sse_notify = None;
+            let mut flush_timer: Option<Task<()>> = None;
+            loop {
+                let wake = match flush_timer.as_mut() {
+                    Some(timer) => tokio::select! {
+                        biased;
+                        ev = rx.recv() => Wake::Event(ev),
+                        _ = timer => Wake::Flush,
+                    },
+                    None => Wake::Event(rx.recv().await),
+                };
+                match wake {
+                    Wake::Flush => {
+                        flush_timer = None;
+                        let now = cx.background_executor().now();
+                        let keep_going = this
+                            .update(cx, |this, cx| {
+                                if this.generation != generation {
+                                    return false;
+                                }
+                                cx.notify();
+                                true
+                            })
+                            .unwrap_or(false);
+                        last_sse_notify = Some(now);
+                        if !keep_going {
+                            break;
                         }
-                        let ResponseState::InFlight {
-                            started,
-                            received,
-                            total,
-                            live,
-                            timeline,
-                            ..
-                        } = &mut this.response
-                        else {
-                            return true;
-                        };
-                        let mut changed = false;
-                        let mut pushed_chunk = false;
-                        for ev in batch {
-                            match ev {
-                                http::StreamEvent::Head { content_type, .. } => {
-                                    if getcat_core::sse::is_sse(content_type.as_deref()) {
-                                        *live = Some(SseLive::default());
-                                        changed = true;
+                    }
+                    Wake::Event(None) => {
+                        if flush_timer.take().is_some() {
+                            let _ = this.update(cx, |this, cx| {
+                                if this.generation == generation {
+                                    cx.notify();
+                                }
+                            });
+                        }
+                        break;
+                    }
+                    Wake::Event(Some(first)) => {
+                        let mut batch = vec![first];
+                        while let Ok(ev) = rx.try_recv() {
+                            batch.push(ev);
+                        }
+                        let now = cx.background_executor().now();
+                        let outcome = this
+                            .update(cx, |this, cx| {
+                                if this.generation != generation {
+                                    return BatchOutcome::Stop;
+                                }
+                                let ResponseState::InFlight {
+                                    started,
+                                    received,
+                                    total,
+                                    live,
+                                    timeline,
+                                    ..
+                                } = &mut this.response
+                                else {
+                                    return BatchOutcome::Unchanged;
+                                };
+                                let mut changed = false;
+                                let mut pushed_chunk = false;
+                                let mut non_chunk_changed = false;
+                                for ev in batch {
+                                    match ev {
+                                        http::StreamEvent::Head { content_type, .. } => {
+                                            if getcat_core::sse::is_sse(content_type.as_deref()) {
+                                                *live = Some(SseLive::default());
+                                                changed = true;
+                                                non_chunk_changed = true;
+                                            }
+                                        }
+                                        http::StreamEvent::Chunk(chunk) => {
+                                            if let Some(live) = live {
+                                                let elapsed = started.elapsed();
+                                                *received =
+                                                    received.saturating_add(chunk.len() as u64);
+                                                live.push(&chunk, elapsed);
+                                                pushed_chunk = true;
+                                                changed = true;
+                                            }
+                                        }
+                                        http::StreamEvent::Progress(p) => {
+                                            *received = p.received;
+                                            *total = p.total;
+                                            changed = true;
+                                            non_chunk_changed = true;
+                                        }
+                                        http::StreamEvent::Timeline(t) => {
+                                            *timeline = Some(t);
+                                            changed = true;
+                                            non_chunk_changed = true;
+                                        }
                                     }
                                 }
-                                http::StreamEvent::Chunk(chunk) => {
-                                    if let Some(live) = live {
-                                        let elapsed = started.elapsed();
-                                        *received = received.saturating_add(chunk.len() as u64);
-                                        live.push(&chunk, elapsed);
-                                        pushed_chunk = true;
-                                        changed = true;
+                                if pushed_chunk {
+                                    // 用户停在底部附近时自动跟随新到达的流式内容；手动往上翻看则不打断
+                                    let offset = this.sse_live_scroll.offset();
+                                    let max = this.sse_live_scroll.max_offset();
+                                    if max.y <= px(0.) || (-offset.y + px(24.)) >= max.y {
+                                        this.sse_live_scroll.scroll_to_bottom();
                                     }
                                 }
-                                http::StreamEvent::Progress(p) => {
-                                    *received = p.received;
-                                    *total = p.total;
-                                    changed = true;
+                                if !changed {
+                                    return BatchOutcome::Unchanged;
                                 }
-                                http::StreamEvent::Timeline(t) => {
-                                    *timeline = Some(t);
-                                    changed = true;
+                                let elapsed_since_notify =
+                                    last_sse_notify.map(|prev| now.saturating_duration_since(prev));
+                                if !non_chunk_changed
+                                    && pushed_chunk
+                                    && let Some(elapsed) = elapsed_since_notify
+                                    && elapsed < SSE_NOTIFY_INTERVAL
+                                {
+                                    return BatchOutcome::Deferred {
+                                        remaining: SSE_NOTIFY_INTERVAL - elapsed,
+                                    };
+                                }
+                                cx.notify();
+                                BatchOutcome::Notified { pushed_chunk }
+                            })
+                            .unwrap_or(BatchOutcome::Stop);
+                        match outcome {
+                            BatchOutcome::Stop => break,
+                            BatchOutcome::Unchanged => {}
+                            BatchOutcome::Notified { pushed_chunk } => {
+                                flush_timer = None;
+                                last_sse_notify = if pushed_chunk { Some(now) } else { None };
+                            }
+                            BatchOutcome::Deferred { remaining } => {
+                                if flush_timer.is_none() {
+                                    flush_timer = Some(cx.background_executor().timer(remaining));
                                 }
                             }
                         }
-                        if pushed_chunk {
-                            // 用户停在底部附近时自动跟随新到达的流式内容；手动往上翻看则不打断
-                            let offset = this.sse_live_scroll.offset();
-                            let max = this.sse_live_scroll.max_offset();
-                            if max.y <= px(0.) || (-offset.y + px(24.)) >= max.y {
-                                this.sse_live_scroll.scroll_to_bottom();
-                            }
-                        }
-                        if changed {
-                            cx.notify();
-                        }
-                        true
-                    })
-                    .unwrap_or(false);
-                if !keep_going {
-                    break;
+                    }
                 }
             }
         });
 
         // 计时任务：每 TICK_INTERVAL 触发一次重绘，让状态行的耗时实时更新；generation 变化即退出。
+        // Relaxes from 100 ms (< 10 s) to 1000 ms (>= 10 s) to match `format_live_elapsed`.
+        let tick_started = cx.background_executor().now();
         let tick_task = cx.spawn(async move |this, cx| {
             loop {
-                cx.background_executor().timer(TICK_INTERVAL).await;
+                let elapsed = cx
+                    .background_executor()
+                    .now()
+                    .saturating_duration_since(tick_started);
+                cx.background_executor()
+                    .timer(elapsed_tick_interval(elapsed))
+                    .await;
                 let keep_going = this
                     .update(cx, |this, cx| {
                         if this.generation != generation {

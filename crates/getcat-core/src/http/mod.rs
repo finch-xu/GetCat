@@ -83,7 +83,7 @@ pub fn default_header_enabled(disabled: &[String], key: &str) -> bool {
     !disabled.iter().any(|d| d.eq_ignore_ascii_case(key))
 }
 pub const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
-pub const PROGRESS_INTERVAL: Duration = Duration::from_millis(33);
+pub const PROGRESS_INTERVAL: Duration = Duration::from_millis(100);
 /// 响应体驻留内存的阈值；超过即落盘为 `BodyStore::Spilled`，没有总上限。
 pub const MAX_BODY_BYTES: u64 = 64 * 1024 * 1024;
 

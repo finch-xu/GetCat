@@ -12,7 +12,6 @@ use gpui_kit::component::{
     input::{Editor, SelectAll},
     kbd::Kbd,
     scroll::Scrollbar,
-    skeleton::Skeleton,
     tab::{Tab, TabBar},
     tag::Tag,
     text::TextView,
@@ -24,9 +23,9 @@ use gpui_kit::prelude::FluentBuilder as _;
 // `#[test]` 属性宏并与标准库同名冲突。编译器报"找不到 X"时把 X 加进这里，不要改回通配符。
 use gpui_kit::base::{Presence, Transition, animation};
 use gpui_kit::{
-    AnyElement, App, Context, DefiniteLength, Div, ElementId, FontWeight, InteractiveElement,
-    IntoElement, ParentElement, Role, SharedString, StatefulInteractiveElement, Styled, Window,
-    div, px, relative, rems,
+    Animation, AnimationExt as _, AnyElement, App, Context, DefiniteLength, Div, ElementId,
+    FontWeight, InteractiveElement, IntoElement, ParentElement, Role, SharedString,
+    StatefulInteractiveElement, Styled, Window, bounce, div, ease_in_out, px, relative, rems,
 };
 
 use crate::assets::ICON_WRAP_TEXT;
@@ -47,7 +46,7 @@ use crate::ui::text::{
     cert_warning_label, content_kind_label, error_detail, error_kind, op_detail, op_outcome_label,
     tier_notice,
 };
-use crate::ui::{format_bytes, format_duration, status_color};
+use crate::ui::{format_bytes, format_duration, format_live_elapsed, status_color};
 use crate::{DiagnoseActiveTab, FindInResponse, SendRequest, ToggleResponseWrap};
 
 /// 响应到达时状态行的入场时长（画布「动效规范」：160 ms，ease_out_cubic）。
@@ -61,23 +60,36 @@ pub(crate) fn empty_state(text: impl Into<SharedString>, cx: &App) -> AnyElement
 
 /// 等待首字节时的正文占位：一行「等待响应…」加四行长短不一的骨架。
 /// 骨架自带 2 s 的明暗呼吸；系统要求减弱动态效果时换成同色的静态条。
+// Use a single 24 FPS container animation over 4 static rounded bars instead of 4 uncapped
+// `Skeleton::new()` animations (60-120 Hz) or an `Svg` alpha pulse: `gpui-pre`'s
+// `SvgRenderer::render_alpha_mask` scales SVGs uniformly by width (aspect-locked square atlas
+// tiles) and `ContentMask` only clips rectangles, so an SVG cannot stretch cleanly into rounded
+// bars of arbitrary widths.
 fn render_waiting_skeleton(cx: &App) -> AnyElement {
     let reduce_motion = cx.reduce_motion();
+    let radius = cx.theme().radius;
+    let color = cx.theme().skeleton;
     let bar = |width: f32| -> AnyElement {
-        if reduce_motion {
-            div()
-                .h_2p5()
-                .w(relative(width))
-                .rounded(cx.theme().radius)
-                .bg(cx.theme().skeleton)
-                .into_any_element()
-        } else {
-            Skeleton::new()
-                .h_2p5()
-                .w(relative(width))
-                .rounded(cx.theme().radius)
-                .into_any_element()
-        }
+        div()
+            .h_2p5()
+            .w(relative(width))
+            .rounded(radius)
+            .bg(color)
+            .into_any_element()
+    };
+    let bars = v_flex().gap_3().children([0.82, 0.64, 0.74, 0.46].map(bar));
+    let bars_el = if reduce_motion {
+        bars.into_any_element()
+    } else {
+        bars.with_animation(
+            "waiting-skeleton",
+            Animation::new(std::time::Duration::from_secs(2))
+                .repeat_synced()
+                .with_easing(bounce(ease_in_out))
+                .with_max_fps(24.0),
+            |el, delta| el.opacity(1.0 - delta * 0.5),
+        )
+        .into_any_element()
     };
     v_flex()
         .size_full()
@@ -89,7 +101,7 @@ fn render_waiting_skeleton(cx: &App) -> AnyElement {
                 .text_color(cx.theme().muted_foreground)
                 .child(tr!("response.waiting_first_byte")),
         )
-        .children([0.82, 0.64, 0.74, 0.46].map(bar))
+        .child(bars_el)
         .into_any_element()
 }
 
@@ -1015,7 +1027,7 @@ impl RequestTab {
                 .text_color(muted)
                 .child(tr!(
                     "response.status_in_flight",
-                    elapsed = format_duration(started.elapsed())
+                    elapsed = format_live_elapsed(started.elapsed())
                 ))
                 .child(format_bytes(*received))
                 .into_any_element(),

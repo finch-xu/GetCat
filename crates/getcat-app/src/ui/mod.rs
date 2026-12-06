@@ -42,9 +42,12 @@ use std::time::Duration;
 
 use getcat_core::model::{Method, RequestBadge, utc_second_label, utc_ymd};
 use gpui_kit::base::{ResizablePanelGroup, ResizeHandleState};
-use gpui_kit::component::{ActiveTheme, resizable::resize_handle_appearance};
+use gpui_kit::component::{
+    ActiveTheme, IconName, IconNamed as _, resizable::resize_handle_appearance, resolve_icon_path,
+};
 use gpui_kit::{
-    App, Axis, Div, ElementId, FontWeight, Hsla, ParentElement as _, SharedString, Styled as _, div,
+    App, Axis, Div, Easing, ElementId, FontWeight, Hsla, ParentElement as _, SharedString,
+    Styled as _, Svg, TimedTransformation, Transformation, div, svg,
 };
 
 use crate::i18n::tr;
@@ -88,6 +91,52 @@ pub fn format_elapsed_clock(d: Duration) -> String {
     } else {
         format!("{}:{:02}:{:02}", secs / 3600, secs % 3600 / 60, secs % 60)
     }
+}
+
+/// Elapsed threshold where live tickers relax from 10 Hz (`100ms`) to 1 Hz (`1000ms`)
+/// and live elapsed labels switch from sub-second precision to whole seconds.
+pub const ELAPSED_SLOW_THRESHOLD: Duration = Duration::from_secs(10);
+
+/// Fast ticker interval while elapsed < [`ELAPSED_SLOW_THRESHOLD`].
+pub const ELAPSED_TICK_FAST: Duration = Duration::from_millis(100);
+
+/// Slow ticker interval once elapsed >= [`ELAPSED_SLOW_THRESHOLD`] (matches whole-second display).
+pub const ELAPSED_TICK_SLOW: Duration = Duration::from_secs(1);
+
+/// Adaptive sleep interval for live in-flight elapsed tickers, matching [`format_live_elapsed`].
+pub fn elapsed_tick_interval(elapsed: Duration) -> Duration {
+    if elapsed < ELAPSED_SLOW_THRESHOLD {
+        ELAPSED_TICK_FAST
+    } else {
+        ELAPSED_TICK_SLOW
+    }
+}
+
+/// Live elapsed time for an in-flight request or diagnostics run: keeps sub-second
+/// precision under 10 s (`312 ms`, `3.25 s`) and switches to whole-second clock
+/// format (`10s`, `01:05`, `1:02:03`) at 10 s+ so the 1 Hz adaptive ticker never stutters.
+pub fn format_live_elapsed(d: Duration) -> String {
+    if d < ELAPSED_SLOW_THRESHOLD {
+        format_duration(d)
+    } else {
+        format_elapsed_clock(d)
+    }
+}
+
+/// Scene-level loading spinner matching `Spinner::new().xsmall()` size & icon, driven by
+/// GPUI's `Svg::with_timed_transformation` at 60 FPS so it advances in the scene without
+/// triggering `Window::draw()`. Automatically stops animating under `reduce_motion`.
+pub(crate) fn animated_spinner(cx: &App) -> Svg {
+    svg()
+        .flex_shrink_0()
+        .size_3()
+        .text_color(cx.theme().foreground)
+        .path(resolve_icon_path(IconName::Loader.path(), cx))
+        .with_timed_transformation(
+            TimedTransformation::rotation(Duration::from_millis(800), Transformation::default())
+                .with_easing(Easing::EaseInOut)
+                .with_max_fps(60.0),
+        )
 }
 
 /// Last-run time of a history row: a compact label (`just now`, `5m`, `3h`, `2d`, `12-03`,
@@ -215,6 +264,89 @@ mod tests {
         assert_eq!(format_elapsed_clock(Duration::from_secs(42)), "42s");
         assert_eq!(format_elapsed_clock(Duration::from_secs(318)), "05:18");
         assert_eq!(format_elapsed_clock(Duration::from_secs(3723)), "1:02:03");
+    }
+
+    #[test]
+    fn live_elapsed_and_tick_interval_match_resolution() {
+        assert_eq!(format_live_elapsed(Duration::from_millis(312)), "312 ms");
+        assert_eq!(format_live_elapsed(Duration::from_millis(3250)), "3.25 s");
+        assert_eq!(format_live_elapsed(Duration::from_secs(10)), "10s");
+        assert_eq!(format_live_elapsed(Duration::from_secs(42)), "42s");
+        assert_eq!(format_live_elapsed(Duration::from_secs(318)), "05:18");
+        assert_eq!(format_live_elapsed(Duration::from_secs(3723)), "1:02:03");
+
+        assert_eq!(
+            elapsed_tick_interval(Duration::from_millis(0)),
+            ELAPSED_TICK_FAST
+        );
+        assert_eq!(
+            elapsed_tick_interval(Duration::from_millis(9_999)),
+            ELAPSED_TICK_FAST
+        );
+        assert_eq!(
+            elapsed_tick_interval(Duration::from_secs(10)),
+            ELAPSED_TICK_SLOW
+        );
+        assert_eq!(
+            elapsed_tick_interval(Duration::from_secs(120)),
+            ELAPSED_TICK_SLOW
+        );
+    }
+
+    #[gpui_kit::test]
+    fn animated_spinner_uses_scene_animation_without_rerendering(cx: &mut TestAppContext) {
+        use std::cell::Cell;
+
+        struct SpinnerHost {
+            renders: Rc<Cell<usize>>,
+        }
+
+        impl gpui_kit::Render for SpinnerHost {
+            fn render(
+                &mut self,
+                _: &mut gpui_kit::Window,
+                cx: &mut gpui_kit::Context<Self>,
+            ) -> impl gpui_kit::IntoElement {
+                self.renders.set(self.renders.get() + 1);
+                div().child(animated_spinner(cx))
+            }
+        }
+
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            for mode in [ThemeMode::Light, ThemeMode::Dark] {
+                Theme::change(mode, None, cx);
+                let mut sp = animated_spinner(cx);
+                assert_eq!(sp.style().text.color, Some(cx.theme().foreground));
+            }
+        });
+
+        let renders = Rc::new(Cell::new(0));
+        let (_, visual_cx) = cx.add_window_view({
+            let renders = renders.clone();
+            move |_, _| SpinnerHost { renders }
+        });
+        visual_cx.run_until_parked();
+        let before = renders.get();
+        assert!(before >= 1);
+
+        // Scene-level `Svg::with_timed_transformation` must not request animation frames or
+        // re-render the host view.
+        visual_cx
+            .executor()
+            .advance_clock(Duration::from_millis(200));
+        let frames = visual_cx.update(|window, cx| window.simulate_next_frame(cx));
+        assert_eq!(frames, 0);
+        assert_eq!(renders.get(), before);
+
+        // With reduced motion enabled, no animation frames are scheduled.
+        visual_cx.update(|window, cx| {
+            cx.set_reduce_motion(true);
+            window.refresh();
+        });
+        visual_cx.run_until_parked();
+        let reduced_frames = visual_cx.update(|window, cx| window.simulate_next_frame(cx));
+        assert_eq!(reduced_frames, 0);
     }
 
     #[test]
