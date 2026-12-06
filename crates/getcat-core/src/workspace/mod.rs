@@ -56,6 +56,8 @@ pub enum WorkspaceError {
     OverlappingDirectories,
     #[error("Cannot delete the last remaining workspace")]
     CannotDeleteLast,
+    #[error("Cannot delete the default workspace")]
+    CannotDeleteDefault,
     #[error("Only workspace admins can modify security policy")]
     AdminRequired,
     #[error("Workspace security policy signature is invalid: {0}")]
@@ -107,6 +109,9 @@ pub struct WorkspaceEntry {
     /// When true, shared files are never overwritten by this client (local drafts/history still work).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub read_only: bool,
+    /// Protected built-in default workspace that cannot be deleted.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub is_default: bool,
     #[serde(default)]
     pub last_opened_at: i64,
 }
@@ -114,6 +119,24 @@ pub struct WorkspaceEntry {
 impl WorkspaceEntry {
     pub fn is_external(&self) -> bool {
         matches!(self.storage, WorkspaceStorage::External { .. })
+    }
+
+    /// Returns true if this is the protected default workspace (cannot be removed).
+    pub fn is_default_workspace(&self) -> bool {
+        self.is_default || matches!(self.storage, WorkspaceStorage::LegacyRoot)
+    }
+
+    /// Returns true only for purely local, app-managed workspaces with no remote sync —
+    /// the only workspaces whose on-disk files GetCat is allowed to permanently delete
+    /// when the user explicitly opts in.
+    pub fn can_permanently_delete_files(&self) -> bool {
+        !self.is_default_workspace()
+            && matches!(self.storage, WorkspaceStorage::Managed)
+            && matches!(self.sync, WorkspaceSyncConfig::None)
+    }
+
+    pub fn has_remote_sync(&self) -> bool {
+        matches!(self.sync, WorkspaceSyncConfig::Remote(_))
     }
 
     pub fn shared_root(&self, app_root: &Path) -> PathBuf {
@@ -699,6 +722,22 @@ impl WorkspaceManager {
                     reg.active_workspace_id = Some(entry.local_state_id);
                     reg.workspaces.push(entry);
                     self.save_registry(&reg)?;
+                } else if !reg
+                    .workspaces
+                    .iter()
+                    .any(WorkspaceEntry::is_default_workspace)
+                {
+                    // Upgrade registries created before `is_default` existed: protect "Default"
+                    // (or the first workspace) as the non-deletable default workspace.
+                    let idx = reg
+                        .workspaces
+                        .iter()
+                        .position(|w| w.name.eq_ignore_ascii_case("default"))
+                        .unwrap_or(0);
+                    if let Some(slot) = reg.workspaces.get_mut(idx) {
+                        slot.is_default = true;
+                        let _ = self.save_registry(&reg);
+                    }
                 }
                 Ok(reg)
             }
@@ -743,6 +782,7 @@ impl WorkspaceManager {
                 storage: WorkspaceStorage::LegacyRoot,
                 sync: WorkspaceSyncConfig::None,
                 read_only: false,
+                is_default: true,
                 last_opened_at: now_ms(),
             })
         } else {
@@ -754,6 +794,7 @@ impl WorkspaceManager {
                 storage: WorkspaceStorage::Managed,
                 sync: WorkspaceSyncConfig::None,
                 read_only: false,
+                is_default: true,
                 last_opened_at: now_ms(),
             };
             let layout = entry.layout(&self.app_root);
@@ -799,6 +840,7 @@ impl WorkspaceManager {
             storage: WorkspaceStorage::Managed,
             sync: WorkspaceSyncConfig::None,
             read_only: false,
+            is_default: false,
             last_opened_at: now_ms(),
         };
         let layout = entry.layout(&self.app_root);
@@ -845,6 +887,7 @@ impl WorkspaceManager {
             storage: WorkspaceStorage::External { path: dir.clone() },
             sync,
             read_only: false,
+            is_default: false,
             last_opened_at: now_ms(),
         };
         let layout = entry.layout(&self.app_root);
@@ -925,6 +968,7 @@ impl WorkspaceManager {
             storage: WorkspaceStorage::External { path: dir },
             sync,
             read_only: false,
+            is_default: false,
             last_opened_at: now_ms(),
         };
         let layout = entry.layout(&self.app_root);
@@ -1019,7 +1063,12 @@ impl WorkspaceManager {
         Ok(updated)
     }
 
-    /// Removes a workspace from the registry. For external directories, never deletes user files.
+    /// Removes a workspace from the registry.
+    ///
+    /// - The default workspace can never be deleted (`CannotDeleteDefault`).
+    /// - External directories are NEVER deleted from disk regardless of `delete_managed_files`.
+    /// - Only purely local, app-managed, non-synced workspaces (`can_permanently_delete_files`)
+    ///   have their on-disk files removed when `delete_managed_files` is explicitly `true`.
     pub fn remove_workspace(
         &self,
         registry: &mut WorkspaceRegistry,
@@ -1034,12 +1083,15 @@ impl WorkspaceManager {
             .iter()
             .position(|w| w.local_state_id == local_state_id)
             .ok_or(WorkspaceError::NotFound(local_state_id))?;
+        if registry.workspaces[ix].is_default_workspace() {
+            return Err(WorkspaceError::CannotDeleteDefault);
+        }
         let removed = registry.workspaces.remove(ix);
         if registry.active_workspace_id == Some(local_state_id) {
             registry.active_workspace_id = registry.workspaces.first().map(|w| w.local_state_id);
         }
         self.save_registry(registry)?;
-        if delete_managed_files && matches!(removed.storage, WorkspaceStorage::Managed) {
+        if delete_managed_files && removed.can_permanently_delete_files() {
             let _ = fs::remove_dir_all(removed.shared_root(&self.app_root));
             let _ = fs::remove_dir_all(removed.local_root(&self.app_root));
         }
@@ -1246,5 +1298,46 @@ mod tests {
             relinked.shared_root(&app_root),
             fs::canonicalize(moved_again.join(".getcat")).unwrap()
         );
+    }
+
+    #[test]
+    fn default_workspace_cannot_be_deleted_and_external_files_are_never_removed() {
+        let dir = tempfile::tempdir().unwrap();
+        let app_root = dir.path().join("app");
+        let mgr = WorkspaceManager::new(app_root.clone());
+        let mut reg = mgr.load_or_init().unwrap();
+        let default_id = reg.workspaces[0].local_state_id;
+        assert!(reg.workspaces[0].is_default_workspace());
+        assert!(!reg.workspaces[0].can_permanently_delete_files());
+
+        // Create a managed local-only workspace and an external workspace.
+        let local_ws = mgr
+            .create_managed(&mut reg, "Scratch", None, "Alice", None, None)
+            .unwrap();
+        assert!(local_ws.can_permanently_delete_files());
+        let local_shared = local_ws.shared_root(&app_root);
+        assert!(local_shared.is_dir());
+
+        let ext_dir = dir.path().join("team-repo/.getcat");
+        let ext_ws = mgr
+            .create_external(&mut reg, "Team", None, &ext_dir, "Alice", None, None)
+            .unwrap();
+        assert!(!ext_ws.can_permanently_delete_files());
+
+        // Default workspace can never be deleted even when other workspaces exist.
+        assert!(matches!(
+            mgr.remove_workspace(&mut reg, default_id, true),
+            Err(WorkspaceError::CannotDeleteDefault)
+        ));
+
+        // Removing an external workspace NEVER deletes its on-disk folder.
+        mgr.remove_workspace(&mut reg, ext_ws.local_state_id, true)
+            .unwrap();
+        assert!(ext_dir.join("workspace.meta.json").is_file());
+
+        // Removing a pure local managed workspace with delete_managed_files = true cleans up disk.
+        mgr.remove_workspace(&mut reg, local_ws.local_state_id, true)
+            .unwrap();
+        assert!(!local_shared.exists());
     }
 }
