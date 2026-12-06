@@ -5,7 +5,7 @@
 
 use getcat_core::auth::oauth2::OAuth2Config;
 use getcat_core::model::{
-    ApiKeyLocation, AuthConfig, OAuth2Grant, RequestDraft, now_ms, utc_minute_label,
+    ApiKeyLocation, AuthConfig, OAuth2Grant, RequestDraft, TabEnvironment, now_ms, utc_minute_label,
 };
 use gpui_kit::component::{
     ActiveTheme, Disableable, IconName, Sizable,
@@ -59,6 +59,9 @@ pub struct AuthEditor {
     pub oauth_redirect_port: Entity<InputState>,
     /// 敏感字段（Token / Password / API Key Value）是否明文显示。
     pub reveal_secret: bool,
+    /// Environment override of the owning tab (always `Inherit` for the folder settings panel);
+    /// OAuth 2.0 settings expand `{{var}}` against it.
+    environment: TabEnvironment,
     inherit_note: InheritNote,
     header_written: HeaderWritten,
     /// 「获取新令牌」进行中（授权码模式在等浏览器回调）。drop 即取消。
@@ -181,6 +184,7 @@ impl AuthEditor {
             oauth_scope,
             oauth_redirect_port,
             reveal_secret: false,
+            environment: TabEnvironment::Inherit,
             inherit_note: Box::new(|_| tr!("request.auth_inherit_none")),
             header_written: Box::new(|_, _| false),
             oauth_task: None,
@@ -387,6 +391,11 @@ impl AuthMode {
 }
 
 impl AuthEditor {
+    /// Follows the owning tab's environment override.
+    pub fn set_environment(&mut self, environment: TabEnvironment) {
+        self.environment = environment;
+    }
+
     /// 当前 OAuth 2.0 配置，按全局变量 + 当前环境展开（令牌状态与「获取令牌」用；文件夹变量
     /// 在这里拿不到，与实际发送时展开结果可能不同——指纹不同只会表现为「没有缓存的令牌」）。
     pub fn oauth_config(&self, cx: &App) -> Option<OAuth2Config> {
@@ -397,7 +406,8 @@ impl AuthEditor {
             auth: self.config(cx),
             ..RequestDraft::default()
         };
-        let resolved = variables::resolve(cx, &[], draft).draft;
+        let env_id = self.environment.resolve(variables::variables(cx));
+        let resolved = variables::resolve_for_env(cx, &[], env_id, draft).draft;
         OAuth2Config::from_auth(&resolved.auth)
     }
 

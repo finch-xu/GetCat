@@ -108,7 +108,7 @@ impl RequestTab {
             .child(self.render_ws_status(cx))
             .child(
                 div().flex_1().min_h_0().child(
-                    h_resizable("ws-session-h")
+                    h_resizable(SharedString::from(format!("ws-session-h-{}", self.id)))
                         .child(
                             resizable_panel()
                                 .size(px(SIDEBAR_WIDTH))
@@ -665,7 +665,7 @@ impl RequestTab {
                 .flex_1()
                 .min_h_0()
                 .child(
-                    v_resizable("ws-timeline-v")
+                    v_resizable(SharedString::from(format!("ws-timeline-v-{}", self.id)))
                         .child(
                             resizable_panel()
                                 .flex_basis(px(0.))

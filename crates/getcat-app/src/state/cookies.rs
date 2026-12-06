@@ -7,6 +7,7 @@
 //! （请求完成、抽屉里编辑）比对修订号，有变化才交给 Store 写入线程。
 
 use getcat_core::cookies::{CookieFile, GLOBAL_SCOPE, SharedJar};
+use getcat_core::model::Ulid;
 use gpui_kit::{App, Global};
 
 use crate::state::store::store;
@@ -54,8 +55,12 @@ pub fn jar(cx: &App) -> Option<SharedJar> {
 
 /// 当前环境对应的作用域键。
 pub fn active_scope(cx: &App) -> String {
-    variables::variables(cx)
-        .active_environment
+    scope_for_env(variables::variables(cx).active_environment)
+}
+
+/// Cookie scope key of an environment (`None` is the global scope).
+pub fn scope_for_env(env_id: Option<Ulid>) -> String {
+    env_id
         .map(|id| id.to_string())
         .unwrap_or_else(|| GLOBAL_SCOPE.to_string())
 }

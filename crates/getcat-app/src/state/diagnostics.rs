@@ -156,7 +156,8 @@ impl RequestTab {
         let (mut effective, _) = collections::effective_draft(cx, self.saved_folder, raw);
         effective.pre_ops.clear();
         effective.post_ops.clear();
-        let prepared = variables::prepare_send(cx, &chain, effective);
+        let env_id = self.effective_environment(cx);
+        let prepared = variables::prepare_send_for_env(cx, &chain, env_id, effective);
         self.unresolved_vars = prepared.resolved.unresolved;
         let target_text = prepared.resolved.draft.url.trim().to_string();
 

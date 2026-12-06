@@ -93,23 +93,48 @@ pub fn set_active_environment(cx: &mut App, id: Option<Ulid>) {
 /// 按当前变量表替换一份草稿；`chain` 是请求所在文件夹的祖先链（根 → 叶，未归类为空），
 /// 见 [`crate::state::collections::chain`]。
 /// 按值接收：调用方手里都是刚取出、用完即丢的草稿，省掉一次多 MB body 的克隆。
+#[cfg(test)]
 pub fn resolve(cx: &App, chain: &[Ulid], draft: RequestDraft) -> Resolved {
     vars::resolve_draft(draft, &variables(cx).context(chain))
 }
 
-pub use getcat_core::pipeline::PreparedSend;
-
-/// 发送前的变量处理（逻辑在 core，见 [`getcat_core::pipeline::prepare_send`]）：在全局变量表的
-/// **副本**上执行前置操作再替换。本函数不改全局、不写盘。
-pub fn prepare_send(cx: &App, chain: &[Ulid], draft: RequestDraft) -> PreparedSend {
-    getcat_core::pipeline::prepare_send(draft, variables(cx), chain, &[])
+/// Same as [`resolve`], but variables come from `env_id` instead of the workspace's active
+/// environment (a tab can pin its own environment).
+pub fn resolve_for_env(
+    cx: &App,
+    chain: &[Ulid],
+    env_id: Option<Ulid>,
+    draft: RequestDraft,
+) -> Resolved {
+    vars::resolve_draft(draft, &variables(cx).context_for_env(chain, env_id))
 }
 
-/// 把后置提取的值写进变量表，并把写不进去的提取行改写为「跳过」。
+pub use getcat_core::pipeline::PreparedSend;
+
+/// 发送前的变量处理（逻辑在 core，见 [`getcat_core::pipeline::prepare_send_with_env`]）：在全局变量表的
+/// **副本**上执行前置操作再替换，变量与环境作用域取 `env_id`（Tab 可以固定自己的环境）。
+/// 本函数不改全局、不写盘；提交返回的 `next` 也不会改变工作区的当前环境。
+pub fn prepare_send_for_env(
+    cx: &App,
+    chain: &[Ulid],
+    env_id: Option<Ulid>,
+    draft: RequestDraft,
+) -> PreparedSend {
+    getcat_core::pipeline::prepare_send_with_env(draft, variables(cx), chain, env_id, &[])
+}
+
+/// 把后置提取的值写进变量表（环境作用域写进 `env_id`），并把写不进去的提取行改写为「跳过」。
 /// 调用方负责先做 generation 校验；渲染「操作」页签之前必须先调它。
-pub fn apply_extracted(cx: &mut App, chain: &[Ulid], report: &mut PostReport) {
+pub fn apply_extracted_for_env(
+    cx: &mut App,
+    chain: &[Ulid],
+    env_id: Option<Ulid>,
+    report: &mut PostReport,
+) {
     if report.extracted.is_empty() {
         return;
     }
-    update(cx, |sets| ops::apply_extracted(report, sets, chain));
+    update(cx, |sets| {
+        ops::apply_extracted_with_env(report, sets, chain, env_id)
+    });
 }

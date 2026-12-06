@@ -227,6 +227,7 @@ mod tests {
             saved_id: None,
             dirty: false,
             folder: None,
+            environment: crate::model::TabEnvironment::Inherit,
         }
     }
 

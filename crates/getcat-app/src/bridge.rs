@@ -1,10 +1,12 @@
 //! tokio ⇄ gpui 桥接。
+use std::collections::HashMap;
 use std::path::PathBuf;
+use std::sync::Mutex;
 
 use getcat_core::client_cert::ClientSet;
 use getcat_core::cookies::SharedJar;
 use getcat_core::http::{self, BodyStore, HttpRequest, HttpResponse, RequestError, StreamEvent};
-use getcat_core::model::{RequestOptions, RequestSettings, VariableSets};
+use getcat_core::model::{RequestOptions, RequestSettings, Ulid, VariableSets};
 use getcat_core::store::{copy_atomic_user, write_atomic_user};
 use getcat_core::vars;
 use gpui_kit::{App, Global, Task};
@@ -14,8 +16,17 @@ use tokio::sync::mpsc;
 use crate::state::{cookies, oauth, variables};
 
 /// 全局共享的 reqwest Client 组；发送流程按 Tab 选的 HTTP 版本从这里取用。
-pub struct HttpClient(pub ClientSet);
+///
+/// The second field serves tabs that pin an environment other than the workspace's active one:
+/// their client sets carry a cookie jar handle fixed to that environment's scope.
+pub struct HttpClient(pub ClientSet, ScopedClients);
 impl Global for HttpClient {}
+
+struct ScopedClients {
+    settings: RequestSettings,
+    /// Client sets by cookie scope key. Dropped wholesale with the global on every rebuild.
+    cache: Mutex<HashMap<String, ClientSet>>,
+}
 
 pub fn init(cx: &mut App) {
     gpui_tokio::init(cx);
@@ -30,7 +41,40 @@ pub fn init(cx: &mut App) {
 pub fn rebuild_client(cx: &mut App, settings: &RequestSettings) {
     let jar = cookies::jar(cx);
     let clients = build_clients(settings, variables::variables(cx), jar.as_ref());
-    cx.set_global(HttpClient(clients));
+    cx.set_global(HttpClient(
+        clients,
+        ScopedClients {
+            settings: settings.clone(),
+            cache: Mutex::new(HashMap::new()),
+        },
+    ));
+}
+
+/// The client set a request pinned to `env_id` must use.
+///
+/// The workspace's active environment uses the shared set (whose jar follows the active scope);
+/// any other environment, including "none", gets a set whose jar handle is fixed to that
+/// environment's cookie scope, so concurrent tabs never mix cookies.
+pub fn client_set_for_env(cx: &App, env_id: Option<Ulid>) -> ClientSet {
+    let global = cx.global::<HttpClient>();
+    let sets = variables::variables(cx);
+    if env_id == sets.active_environment {
+        return global.0.clone();
+    }
+    let scope = cookies::scope_for_env(env_id);
+    let build = || {
+        let jar = cookies::jar(cx).map(|jar| jar.pinned(&scope));
+        let mut sets = sets.clone();
+        sets.active_environment = env_id;
+        build_clients(&global.1.settings, &sets, jar.as_ref())
+    };
+    // A proxy that references variables depends on the environment's values, which can change
+    // without a rebuild: build fresh instead of caching.
+    if proxy_uses_variables(&global.1.settings) {
+        return build();
+    }
+    let mut cache = global.1.cache.lock().unwrap_or_else(|e| e.into_inner());
+    cache.entry(scope.clone()).or_insert_with(build).clone()
 }
 
 /// 按请求设置与给定变量表（展开代理里的 `{{var}}`）建一组 client，挂上 `jar`。
@@ -78,18 +122,50 @@ pub fn send(
     send_since(cx, req, options, progress, std::time::Instant::now())
 }
 
+/// Same as [`send`], for a request pinned to `env_id` (see [`client_set_for_env`]).
+pub fn send_with_env(
+    cx: &App,
+    req: HttpRequest,
+    options: RequestOptions,
+    env_id: Option<Ulid>,
+    progress: mpsc::Sender<StreamEvent>,
+) -> Task<anyhow::Result<Result<HttpResponse, RequestError>>> {
+    send_since_with_env(
+        cx,
+        req,
+        options,
+        env_id,
+        progress,
+        std::time::Instant::now(),
+    )
+}
+
 /// 同 [`send`]，时间轴从 `origin`（点下发送、执行前置操作之前）起算。
 pub fn send_since(
     cx: &App,
+    req: HttpRequest,
+    options: RequestOptions,
+    progress: mpsc::Sender<StreamEvent>,
+    origin: std::time::Instant,
+) -> Task<anyhow::Result<Result<HttpResponse, RequestError>>> {
+    let env_id = variables::variables(cx).active_environment;
+    send_since_with_env(cx, req, options, env_id, progress, origin)
+}
+
+/// Same as [`send_since`], for a request pinned to `env_id` (see [`client_set_for_env`]).
+pub fn send_since_with_env(
+    cx: &App,
     mut req: HttpRequest,
     options: RequestOptions,
+    env_id: Option<Ulid>,
     progress: mpsc::Sender<StreamEvent>,
     origin: std::time::Instant,
 ) -> Task<anyhow::Result<Result<HttpResponse, RequestError>>> {
     // OAuth 2.0 令牌用全局缓存：取到 / 刷新的令牌留给后续请求
     req.tokens = oauth::tokens(cx);
     // 按主机挑带客户端证书的 client；匹配到的证书读不出来时直接报错，不会不带证书发出
-    let client = match cx.global::<HttpClient>().0.select(&req.url) {
+    let set = client_set_for_env(cx, env_id);
+    let client = match set.select(&req.url) {
         Ok(clients) => clients.get(options.client_key()),
         Err(err) => return Task::ready(Ok(Err(err))),
     };

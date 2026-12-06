@@ -27,25 +27,27 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use gpui_kit::component::{
-    ActiveTheme, Disableable, Icon, IconName, Selectable, Sizable, ThemeStyled,
+    ActiveTheme, Disableable, Icon, IconName, Placement, Selectable, Sizable, ThemeStyled,
     button::{Button, ButtonCustomVariant, ButtonVariants},
+    dock::{DragPanel, PanelId},
     h_flex,
     menu::{ContextMenuExt as _, DropdownMenu as _, PopupMenu, PopupMenuItem},
     v_flex,
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AnyElement, AppContext, Bounds, ClickEvent, Context, DragMoveEvent, FontWeight,
+    AnyElement, App, AppContext, Bounds, ClickEvent, Context, DragMoveEvent, Entity, FontWeight,
     InteractiveElement, IntoElement, MouseButton, ParentElement, Pixels, Point, Render, Role,
     SharedString, StatefulInteractiveElement, Styled, Task, WeakEntity, Window, canvas, div, point,
-    px,
+    px, size,
 };
 
-use getcat_core::model::{MAX_TAB_ROWS, RequestBadge, TabId, Ulid};
+use getcat_core::model::{MAX_TAB_ROWS, RequestBadge, TabEnvironment, TabId, Ulid};
 
 use crate::NewTab;
 use crate::assets::ICON_ROWS_3;
 use crate::i18n::tr;
+use crate::state::request_tab::RequestTab;
 use crate::state::variables;
 use crate::state::workspace::Workspace;
 use crate::ui::badge_color;
@@ -59,13 +61,13 @@ use crate::ui::variables_sheet::SheetScope;
 pub const TAB_WIDTH: f32 = 200.;
 
 /// 单行模式的标签高度，与 gpui-component `TabVariant::Tab` 的默认尺寸对齐。
-const TAB_HEIGHT: f32 = 30.;
+pub(crate) const TAB_HEIGHT: f32 = 30.;
 
 /// 多行模式：每行高度、行距与列距。行比单行高一档——多行时标题栏本来就长高了，
 /// 标签点起来更从容，列与列之间也留出缝，读起来是一张等宽网格而不是一串挤在一起的胶囊。
 const ROW_HEIGHT: f32 = 36.;
 const ROW_GAP: f32 = 4.;
-const COL_GAP: f32 = 4.;
+pub(crate) const COL_GAP: f32 = 4.;
 
 /// 多行模式下竖长条分页键的宽度。
 const PAGER_WIDTH: f32 = 28.;
@@ -129,17 +131,23 @@ pub(crate) struct TabDragState {
     navigation_task: Option<Task<()>>,
 }
 
-#[derive(Clone)]
-struct TabDrag {
-    id: TabId,
-    owner: WeakEntity<Workspace>,
-    session: Rc<()>,
+/// The card that follows the pointer while a tab is dragged. The drag itself carries the dock's
+/// own [`DragPanel`] payload, so panes and the primary strip accept each other's tabs.
+pub(crate) struct TabDragPreview {
     badge: RequestBadge,
     title: SharedString,
     dirty: bool,
 }
 
-struct TabDragPreview(TabDrag);
+impl TabDragPreview {
+    pub(crate) fn new(badge: RequestBadge, title: SharedString, dirty: bool) -> Self {
+        Self {
+            badge,
+            title,
+            dirty,
+        }
+    }
+}
 
 /// 显式贴齐父元素的左上角，避免 flex 的静态定位和标签内边距偏移命中区域。
 fn measure_drag_bounds(callback: impl FnOnce(Bounds<Pixels>) + 'static) -> impl IntoElement {
@@ -169,10 +177,10 @@ impl Render for TabDragPreview {
                     .whitespace_nowrap()
                     .text_xs()
                     .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(badge_color(self.0.badge, cx))
-                    .child(self.0.badge.short()),
+                    .text_color(badge_color(self.badge, cx))
+                    .child(self.badge.short()),
             )
-            .when(self.0.dirty, |d| {
+            .when(self.dirty, |d| {
                 d.child(
                     div()
                         .size_1p5()
@@ -186,7 +194,7 @@ impl Render for TabDragPreview {
                     .min_w_0()
                     .text_sm()
                     .truncate()
-                    .child(self.0.title.clone()),
+                    .child(self.title.clone()),
             )
     }
 }
@@ -208,14 +216,20 @@ pub fn page_count(total: usize, per_page: usize) -> usize {
 }
 
 impl Workspace {
-    fn begin_tab_drag(&mut self, drag: &TabDrag, window: &mut Window, cx: &mut Context<Self>) {
-        if self.tab_index(drag.id, cx).is_none() {
+    fn begin_tab_drag(
+        &mut self,
+        id: TabId,
+        session: &Rc<()>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.tab_index(id, cx).is_none() {
             return;
         }
         self.tab_drag.navigation_task = None;
         self.tab_drag.navigation = None;
-        self.tab_drag.source = Some(drag.id);
-        self.tab_drag.session = Some(drag.session.clone());
+        self.tab_drag.source = Some(id);
+        self.tab_drag.session = Some(session.clone());
         self.tab_drag.pointer = Some(window.mouse_position());
         self.set_tab_drag_navigation(
             self.tab_drag_navigation(window.mouse_position()),
@@ -247,6 +261,7 @@ impl Workspace {
         position: Point<Pixels>,
         previous: Option<Point<Pixels>>,
         scroll_direction: Option<i32>,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         let Some(source) = self.tab_drag.source else {
@@ -303,7 +318,7 @@ impl Workspace {
                 return;
             }
         }
-        self.move_tab(source, target, cx);
+        self.move_tab(source, target, window, cx);
         // 同一帧的后续鼠标事件不能继续使用换位前的坐标。
         self.tab_drag.layout.borrow_mut().valid = false;
     }
@@ -354,10 +369,12 @@ impl Workspace {
                 let keep_going = this
                     .update_in(cx, |this, window, cx| {
                         let position = window.mouse_position();
+                        // A drag that started in another pane has no source tab here; it only
+                        // scrolls / pages the strip until it ends.
                         let source_exists = this
                             .tab_drag
                             .source
-                            .is_some_and(|id| this.tab_index(id, cx).is_some());
+                            .is_none_or(|id| this.tab_index(id, cx).is_some());
                         if !cx.has_active_drag()
                             || !source_exists
                             || !window.is_window_active()
@@ -368,7 +385,7 @@ impl Workspace {
                         }
                         if let TabDragNavigation::Scroll(direction) = navigation {
                             // 到达边界后仍处理最后一步滚动暴露出来的目标。
-                            this.reorder_dragged_tab(position, None, Some(direction), cx);
+                            this.reorder_dragged_tab(position, None, Some(direction), window, cx);
                         }
                         if this.tab_drag_navigation(position) != Some(navigation) {
                             this.tab_drag.navigation = None;
@@ -401,25 +418,25 @@ impl Workspace {
 
     fn update_tab_drag(
         &mut self,
-        drag: &TabDrag,
+        panel: PanelId,
         position: Point<Pixels>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if !self
+        let source = self
             .tab_drag
-            .session
-            .as_ref()
-            .is_some_and(|session| Rc::ptr_eq(session, &drag.session))
-        {
-            return;
-        }
-        if self.tab_index(drag.id, cx).is_none() {
-            self.finish_tab_drag(&drag.session, cx);
+            .source
+            .and_then(|id| self.tab_by_id(id, cx))
+            .filter(|tab| PanelId::from(tab.entity_id()) == panel);
+        if source.is_none() {
+            // Dragged in from another pane: nothing to reorder, but the strip still scrolls or
+            // pages when the pointer rests at its edge.
+            self.tab_drag.pointer = Some(position);
+            self.set_tab_drag_navigation(self.tab_drag_navigation(position), window, cx);
             return;
         }
         let previous = self.tab_drag.pointer.replace(position);
-        self.reorder_dragged_tab(position, previous, None, cx);
+        self.reorder_dragged_tab(position, previous, None, window, cx);
         self.set_tab_drag_navigation(self.tab_drag_navigation(position), window, cx);
     }
 
@@ -430,6 +447,9 @@ impl Workspace {
         let layout = self.tab_drag.layout.clone();
         *layout.borrow_mut() = TabDragLayout::default();
         let multi_row = rows > 1;
+        let selected_ix = self.primary_selected_ix(cx);
+        // The only tab of an unsplit workspace has nowhere to go, so it is not draggable.
+        let draggable = self.tabs_meta(cx).len() > 1 || self.is_split(cx);
         let tabs: Vec<TabMeta> = self
             .tabs_meta(cx)
             .into_iter()
@@ -439,7 +459,9 @@ impl Workspace {
                 badge,
                 title,
                 dirty,
-                selected: ix == self.active_index(),
+                selected: ix == selected_ix,
+                ix,
+                draggable,
             })
             .collect();
 
@@ -456,9 +478,9 @@ impl Workspace {
             .w_full()
             .flex_none()
             .on_drag_move(
-                cx.listener(|this, event: &DragMoveEvent<TabDrag>, window, cx| {
-                    let drag = event.drag(cx).clone();
-                    this.update_tab_drag(&drag, event.event.position, window, cx);
+                cx.listener(|this, event: &DragMoveEvent<DragPanel>, window, cx| {
+                    let panel = event.drag(cx).panel();
+                    this.update_tab_drag(panel, event.event.position, window, cx);
                 }),
             )
             .child(
@@ -514,6 +536,7 @@ impl Workspace {
         for tab in tabs {
             children.push(self.render_tab(tab, None, cx));
         }
+        let primary = self.primary_node();
         h_flex()
             .id("tab-row")
             .w_full()
@@ -521,6 +544,20 @@ impl Workspace {
             .overflow_x_scroll()
             .track_scroll(self.tab_scroll())
             .children(children)
+            // A tab dropped on empty space joins the end of the strip; drops on a tab are
+            // handled (and stopped) by the tab itself.
+            .drag_over::<DragPanel>(move |d, drag, _, cx| {
+                if drag.source() != primary {
+                    d.bg(cx.theme().tokens.drop_target)
+                } else {
+                    d
+                }
+            })
+            .on_drop(cx.listener(|this, drag: &DragPanel, window, cx| {
+                if drag.source() != this.primary_node() {
+                    this.drop_panel_on_primary(drag.panel(), None, window, cx);
+                }
+            }))
             .into_any_element()
     }
 
@@ -543,11 +580,25 @@ impl Workspace {
             let row: Vec<_> = iter.by_ref().take(per_row).collect();
             rows_out.push(h_flex().gap(px(COL_GAP)).children(row));
         }
+        let primary = self.primary_node();
         v_flex()
+            .id("tab-grid")
             .w_full()
             .min_h(px(paged_rows_height(rows)))
             .gap(px(ROW_GAP))
             .children(rows_out)
+            .drag_over::<DragPanel>(move |d, drag, _, cx| {
+                if drag.source() != primary {
+                    d.bg(cx.theme().tokens.drop_target)
+                } else {
+                    d
+                }
+            })
+            .on_drop(cx.listener(|this, drag: &DragPanel, window, cx| {
+                if drag.source() != this.primary_node() {
+                    this.drop_panel_on_primary(drag.panel(), None, window, cx);
+                }
+            }))
             .into_any_element()
     }
 
@@ -570,14 +621,14 @@ impl Workspace {
         // 菜单回调只拿得到 `&mut App`，握弱引用而不是 `self`（照 `ui::sidebar` 的写法）
         let owner = cx.entity().downgrade();
         let layout = self.tab_drag.layout.clone();
-        let drag = TabDrag {
-            id,
-            owner: owner.clone(),
-            session: Rc::new(()),
-            badge: tab.badge,
-            title: tab.title.clone(),
-            dirty: tab.dirty,
-        };
+        let session = Rc::new(());
+        let panel_id = self.tab_by_id(id, cx).map(|t| PanelId::from(t.entity_id()));
+        let (badge, title, dirty) = (tab.badge, tab.title.clone(), tab.dirty);
+        let tab_ix = tab.ix;
+        let draggable = tab.draggable;
+        let primary = self.primary_node();
+        let drag = panel_id.map(|pid| DragPanel::new(pid, primary));
+        let drag_owner = owner.clone();
 
         let tab = div()
             .id(format!("tab-{id}"))
@@ -598,24 +649,42 @@ impl Workspace {
             }))
             .px_2()
             .when(self.tab_drag.source == Some(id), |d| d.opacity(0.5))
-            .on_drag(drag, |drag, _, window, cx| {
-                if let Some(owner) = drag.owner.upgrade() {
-                    owner.update(cx, |this, cx| this.begin_tab_drag(drag, window, cx));
-                }
-                let drag = drag.clone();
-                cx.new(|cx| {
-                    let owner = drag.owner.clone();
-                    let session = drag.session.clone();
-                    // 预览由 GPUI 在松手、取消或窗口关闭时释放，包含标签栏外结束拖动。
-                    cx.on_release(move |_, cx| {
-                        if let Some(owner) = owner.upgrade() {
-                            owner.update(cx, |this, cx| this.finish_tab_drag(&session, cx));
-                        }
+            .when_some(drag.filter(|_| draggable), |d, drag| {
+                d.on_drag(drag, move |drag, offset, window, cx| {
+                    drag.set_drag_offset(offset);
+                    drag.set_preview_size(size(px(TAB_WIDTH), px(TAB_HEIGHT)));
+                    if let Some(owner) = drag_owner.upgrade() {
+                        owner.update(cx, |this, cx| this.begin_tab_drag(id, &session, window, cx));
+                    }
+                    let owner = drag_owner.clone();
+                    let session = session.clone();
+                    cx.new(|cx| {
+                        // 预览由 GPUI 在松手、取消或窗口关闭时释放，包含标签栏外结束拖动。
+                        cx.on_release(move |_, cx| {
+                            if let Some(owner) = owner.upgrade() {
+                                owner.update(cx, |this, cx| this.finish_tab_drag(&session, cx));
+                            }
+                        })
+                        .detach();
+                        TabDragPreview::new(badge, title.clone(), dirty)
                     })
-                    .detach();
-                    TabDragPreview(drag)
                 })
             })
+            // A tab dragged in from another pane lands before this one. Drags that started in
+            // this strip are reordered live while moving, so the drop itself changes nothing.
+            .drag_over::<DragPanel>(move |d, drag, _, cx| {
+                if drag.source() != primary {
+                    d.border_l_2().border_color(cx.theme().drag_border)
+                } else {
+                    d
+                }
+            })
+            .on_drop(cx.listener(move |this, drag: &DragPanel, window, cx| {
+                cx.stop_propagation();
+                if drag.source() != this.primary_node() {
+                    this.drop_panel_on_primary(drag.panel(), Some(tab_ix), window, cx);
+                }
+            }))
             .map(|d| match grid_width {
                 Some(width) => d.w(width),
                 None => d.max_w(px(TAB_WIDTH)),
@@ -690,21 +759,26 @@ impl Workspace {
                             })),
                     ),
             )
-            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+            .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                 if let Some(ix) = this.tab_index(id, cx) {
-                    this.activate(ix, cx);
+                    this.activate(ix, window, cx);
                 }
             }))
             // 右键先选中再弹菜单：菜单项说的都是「当前 Tab」，选中态必须先对上
             .on_mouse_down(
                 MouseButton::Right,
-                cx.listener(move |this, _, _, cx| {
+                cx.listener(move |this, _, window, cx| {
                     if let Some(ix) = this.tab_index(id, cx) {
-                        this.activate(ix, cx);
+                        this.activate(ix, window, cx);
                     }
                 }),
             )
-            .context_menu(move |menu, _, _| tab_menu(menu, id, owner.clone()))
+            .context_menu(move |menu, _, cx| {
+                let can_split = owner
+                    .upgrade()
+                    .is_some_and(|ws| ws.read(cx).can_split_tab(id, cx));
+                tab_menu(menu, id, can_split, owner.clone())
+            })
             .child(measure_drag_bounds(move |bounds| {
                 layout.borrow_mut().tabs.push((id, bounds))
             }));
@@ -895,74 +969,109 @@ impl Workspace {
                 }
             }))
     }
+}
 
-    /// 环境切换器：当前环境名 + 下拉菜单（选环境 / 「无环境」/「管理变量…」）。
-    ///
-    /// builder 里只握弱引用，不碰 `self`——同款约束：`dropdown_menu` 是 `Fn`，
-    /// 每帧都可能在本实体的 `render` 内部被重新求值。
-    pub(crate) fn render_env_switcher(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let owner = cx.entity().downgrade();
-        let full_label = self.environment_label(cx);
-        let aria = tr!("env_switcher.aria", name = full_label.clone());
-        let envs: Vec<(Ulid, SharedString)> = variables::variables(cx)
-            .environments
-            .iter()
-            .map(|e| (e.id, SharedString::from(e.name.clone())))
-            .collect();
-        let active = variables::variables(cx).active_environment;
+/// Per-tab environment switcher: the tab's own environment (or the global one it follows) as a
+/// dropdown with "Follow global", "No environment", every environment and "Manage variables…".
+///
+/// Every pane has its own switcher, so the button id carries the tab id. Builders only hold weak
+/// handles: `dropdown_menu` is `Fn` and may be re-evaluated inside the owner's `render`.
+pub(crate) fn render_tab_env_switcher(
+    tab: &Entity<RequestTab>,
+    owner: WeakEntity<Workspace>,
+    global_label: SharedString,
+    cx: &App,
+) -> impl IntoElement {
+    let (tab_id, env, full_label) = {
+        let tab = tab.read(cx);
+        (tab.id, tab.environment, tab.environment_label(cx))
+    };
+    let overridden = !env.is_inherit();
+    let aria = if overridden {
+        tr!("env_switcher.override_tooltip", name = full_label.clone())
+    } else {
+        tr!("env_switcher.aria", name = full_label.clone())
+    };
+    let envs: Vec<(Ulid, SharedString)> = variables::variables(cx)
+        .environments
+        .iter()
+        .map(|e| (e.id, SharedString::from(e.name.clone())))
+        .collect();
+    let primary = cx.theme().primary;
 
-        Button::new("env-switcher")
-            .ghost()
-            .xsmall()
-            .icon(IconName::Globe)
-            .label(truncate_env_label(&full_label))
-            .dropdown_caret(true)
-            .accessibility_label(aria.clone())
-            .tooltip(aria)
-            .dropdown_menu(move |menu, _, _| {
-                let mut menu = menu;
-                let none_owner = owner.clone();
+    Button::new(SharedString::from(format!("env-switcher-{tab_id}")))
+        .ghost()
+        .xsmall()
+        .icon(IconName::Globe)
+        .label(truncate_env_label(&full_label))
+        .dropdown_caret(true)
+        // A pinned environment is tinted so overrides stand out when panes are compared.
+        .when(overridden, |b| b.text_color(primary))
+        .accessibility_label(aria.clone())
+        .tooltip(aria)
+        .dropdown_menu(move |menu, _, _| {
+            let mut menu = menu;
+            let inherit_owner = owner.clone();
+            menu = menu.item(
+                PopupMenuItem::new(tr!("env_switcher.inherit", name = global_label.clone()))
+                    .checked(env == TabEnvironment::Inherit)
+                    .on_click(move |_, window, cx| {
+                        if let Some(ws) = inherit_owner.upgrade() {
+                            ws.update(cx, |ws, cx| {
+                                ws.select_tab_environment(
+                                    tab_id,
+                                    TabEnvironment::Inherit,
+                                    window,
+                                    cx,
+                                )
+                            });
+                        }
+                    }),
+            );
+            let none_owner = owner.clone();
+            menu = menu.item(
+                PopupMenuItem::new(tr!("env_switcher.none"))
+                    .checked(env == TabEnvironment::None)
+                    .on_click(move |_, window, cx| {
+                        if let Some(ws) = none_owner.upgrade() {
+                            ws.update(cx, |ws, cx| {
+                                ws.select_tab_environment(tab_id, TabEnvironment::None, window, cx)
+                            });
+                        }
+                    }),
+            );
+            menu = menu.separator();
+            for (id, name) in envs.clone() {
+                let item_owner = owner.clone();
                 menu = menu.item(
-                    PopupMenuItem::new(tr!("env_switcher.none"))
-                        .checked(active.is_none())
+                    PopupMenuItem::new(name)
+                        .checked(env == TabEnvironment::Selected(id))
                         .on_click(move |_, window, cx| {
-                            if let Some(ws) = none_owner.upgrade() {
-                                ws.update(cx, |ws, cx| ws.select_environment(None, window, cx));
-                            }
-                        }),
-                );
-                for (id, name) in envs.clone() {
-                    let item_owner = owner.clone();
-                    menu = menu.item(
-                        PopupMenuItem::new(name)
-                            .checked(active == Some(id))
-                            .on_click(move |_, window, cx| {
-                                if let Some(ws) = item_owner.upgrade() {
-                                    ws.update(cx, |ws, cx| {
-                                        ws.select_environment(Some(id), window, cx)
-                                    });
-                                }
-                            }),
-                    );
-                }
-                let manage_owner = owner.clone();
-                menu.separator()
-                    .item(PopupMenuItem::new(tr!("env_switcher.manage")).on_click(
-                        move |_, window, cx| {
-                            if let Some(ws) = manage_owner.upgrade() {
+                            if let Some(ws) = item_owner.upgrade() {
                                 ws.update(cx, |ws, cx| {
-                                    ws.open_variables_sheet(
-                                        SheetScope::Environment,
-                                        None,
+                                    ws.select_tab_environment(
+                                        tab_id,
+                                        TabEnvironment::Selected(id),
                                         window,
                                         cx,
                                     )
                                 });
                             }
-                        },
-                    ))
-            })
-    }
+                        }),
+                );
+            }
+            let manage_owner = owner.clone();
+            menu.separator()
+                .item(PopupMenuItem::new(tr!("env_switcher.manage")).on_click(
+                    move |_, window, cx| {
+                        if let Some(ws) = manage_owner.upgrade() {
+                            ws.update(cx, |ws, cx| {
+                                ws.open_variables_sheet(SheetScope::Environment, None, window, cx)
+                            });
+                        }
+                    },
+                ))
+        })
 }
 
 /// 切换器按钮上的可见文字：过长的环境名截到这么多字符（`Button` 的 `text_ellipsis`
@@ -983,8 +1092,16 @@ fn truncate_env_label(name: &str) -> SharedString {
 ///
 /// 「关闭其他 / 关闭所有」不弹二次确认——草稿本来就随时落盘，关闭即删草稿是
 /// [`Workspace::close_tab`] 早就定下的语义，这里跟着走。
-fn tab_menu(menu: PopupMenu, id: TabId, owner: WeakEntity<Workspace>) -> PopupMenu {
+pub(crate) fn tab_menu(
+    menu: PopupMenu,
+    id: TabId,
+    can_split: bool,
+    owner: WeakEntity<Workspace>,
+) -> PopupMenu {
     let duplicate = owner.clone();
+    let duplicate_split = owner.clone();
+    let split_right = owner.clone();
+    let split_down = owner.clone();
     let others = owner.clone();
     menu.item(
         PopupMenuItem::new(tr!("tab.menu_duplicate")).on_click(move |_, window, cx| {
@@ -997,13 +1114,41 @@ fn tab_menu(menu: PopupMenu, id: TabId, owner: WeakEntity<Workspace>) -> PopupMe
             }
         }),
     )
+    .item(
+        PopupMenuItem::new(tr!("tab.menu_duplicate_split_right")).on_click(move |_, window, cx| {
+            if let Some(ws) = duplicate_split.upgrade() {
+                ws.update(cx, |ws, cx| {
+                    ws.duplicate_tab_to_split(id, Placement::Right, window, cx)
+                });
+            }
+        }),
+    )
     .separator()
     .item(
-        PopupMenuItem::new(tr!("tab.menu_close_others")).on_click(move |_, _, cx| {
+        PopupMenuItem::new(tr!("tab.menu_split_right"))
+            .disabled(!can_split)
+            .on_click(move |_, window, cx| {
+                if let Some(ws) = split_right.upgrade() {
+                    ws.update(cx, |ws, cx| ws.split_tab(id, Placement::Right, window, cx));
+                }
+            }),
+    )
+    .item(
+        PopupMenuItem::new(tr!("tab.menu_split_down"))
+            .disabled(!can_split)
+            .on_click(move |_, window, cx| {
+                if let Some(ws) = split_down.upgrade() {
+                    ws.update(cx, |ws, cx| ws.split_tab(id, Placement::Bottom, window, cx));
+                }
+            }),
+    )
+    .separator()
+    .item(
+        PopupMenuItem::new(tr!("tab.menu_close_others")).on_click(move |_, window, cx| {
             if let Some(ws) = others.upgrade() {
                 ws.update(cx, |ws, cx| {
                     if let Some(ix) = ws.tab_index(id, cx) {
-                        ws.close_other_tabs(ix, cx);
+                        ws.close_other_tabs(ix, window, cx);
                     }
                 });
             }
@@ -1025,6 +1170,9 @@ struct TabMeta {
     title: SharedString,
     dirty: bool,
     selected: bool,
+    /// Position within the primary strip (a drop on this tab inserts at it).
+    ix: usize,
+    draggable: bool,
 }
 
 /// 行数在 1 与 [`MAX_TAB_ROWS`] 之间切换。

@@ -8,6 +8,7 @@ use crate::tls::CertificateInfo;
 use crate::vars::VarContext;
 
 /// 已保存请求与 Tab 的标识；26 字符 Crockford Base32 字符串落盘。ulid 3.0 的构造函数是 `Ulid::generate()`。
+pub use crate::dock_layout::SavedDockNode;
 pub use ulid::Ulid;
 
 /// Tab 的稳定标识：作为草稿文件名持久化，重启后不变。
@@ -350,6 +351,17 @@ impl VariableSets {
         self.environments.iter_mut().find(|e| e.id == id)
     }
 
+    /// Looks up an environment by id; `None` or a dangling id yields `None`.
+    pub fn env(&self, id: Option<Ulid>) -> Option<&Environment> {
+        let id = id?;
+        self.environments.iter().find(|e| e.id == id)
+    }
+
+    pub fn env_mut(&mut self, id: Option<Ulid>) -> Option<&mut Environment> {
+        let id = id?;
+        self.environments.iter_mut().find(|e| e.id == id)
+    }
+
     /// 某个文件夹自己的变量（不含祖先）；没有时是空切片。
     pub fn folder_vars(&self, id: Ulid) -> &[Variable] {
         self.folders.get(&id).map(Vec::as_slice).unwrap_or(&[])
@@ -357,8 +369,14 @@ impl VariableSets {
 
     /// 替换用的分层上下文：全局 + `chain`（根 → 叶）上每个文件夹 + 激活环境。
     pub fn context(&self, chain: &[Ulid]) -> VarContext<'_> {
+        self.context_for_env(chain, self.active_environment)
+    }
+
+    /// Same as [`Self::context`], but the environment is chosen by the caller (each tab may pin
+    /// its own environment).
+    pub fn context_for_env(&self, chain: &[Ulid], env_id: Option<Ulid>) -> VarContext<'_> {
         let env = self
-            .active_env()
+            .env(env_id)
             .map(|e| e.variables.as_slice())
             .unwrap_or(&[]);
         let folders: Vec<&[Variable]> = chain.iter().map(|id| self.folder_vars(*id)).collect();
@@ -372,9 +390,19 @@ impl VariableSets {
         scope: VarScope,
         folder: Option<Ulid>,
     ) -> Option<&mut Vec<Variable>> {
+        self.scope_vars_mut_for_env(scope, folder, self.active_environment)
+    }
+
+    /// Same as [`Self::scope_vars_mut`]; the environment scope targets `env_id`.
+    pub fn scope_vars_mut_for_env(
+        &mut self,
+        scope: VarScope,
+        folder: Option<Ulid>,
+        env_id: Option<Ulid>,
+    ) -> Option<&mut Vec<Variable>> {
         match scope {
             VarScope::Global => Some(&mut self.globals),
-            VarScope::Environment => self.active_env_mut().map(|e| &mut e.variables),
+            VarScope::Environment => self.env_mut(env_id).map(|e| &mut e.variables),
             VarScope::Folder => folder.map(|id| self.folders.entry(id).or_default()),
         }
     }
@@ -392,7 +420,19 @@ impl VariableSets {
         key: &str,
         value: &str,
     ) -> bool {
-        let Some(vars) = self.scope_vars_mut(scope, folder) else {
+        self.set_var_for_env(scope, folder, self.active_environment, key, value)
+    }
+
+    /// Same as [`Self::set_var`]; the environment scope writes into `env_id`.
+    pub fn set_var_for_env(
+        &mut self,
+        scope: VarScope,
+        folder: Option<Ulid>,
+        env_id: Option<Ulid>,
+        key: &str,
+        value: &str,
+    ) -> bool {
+        let Some(vars) = self.scope_vars_mut_for_env(scope, folder, env_id) else {
             return false;
         };
         let target = vars
@@ -989,6 +1029,38 @@ impl SavedRequest {
     }
 }
 
+/// Which environment a tab resolves variables, extracts values and keeps cookies in.
+///
+/// Without an override a tab follows the workspace-wide active environment, exactly as before
+/// per-tab environments existed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(tag = "mode", content = "id", rename_all = "snake_case")]
+pub enum TabEnvironment {
+    /// Follow the workspace's active environment.
+    #[default]
+    Inherit,
+    /// Use no environment, even when one is active globally.
+    None,
+    /// Pin this tab to one environment.
+    Selected(Ulid),
+}
+
+impl TabEnvironment {
+    pub fn is_inherit(&self) -> bool {
+        matches!(self, TabEnvironment::Inherit)
+    }
+
+    /// The environment id this tab really uses. A pinned environment that has been deleted
+    /// resolves to no environment rather than silently falling back to the global one.
+    pub fn resolve(self, sets: &VariableSets) -> Option<Ulid> {
+        match self {
+            TabEnvironment::Inherit => sets.active_env().map(|e| e.id),
+            TabEnvironment::None => None,
+            TabEnvironment::Selected(id) => sets.env(Some(id)).map(|e| e.id),
+        }
+    }
+}
+
 /// 一个 Tab 的草稿文件（`drafts/<tab-id>.json`）：重启后原样恢复，含"来自哪条已保存请求"与"是否有未保存修改"。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TabDraft {
@@ -1001,6 +1073,9 @@ pub struct TabDraft {
     /// 未保存 Tab 的「所在文件夹」上下文（从历史重开、复制而来），决定继承；已保存的 Tab 以请求文件为准。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub folder: Option<Ulid>,
+    /// Per-tab environment override; absent in older files, meaning "follow the global one".
+    #[serde(default, skip_serializing_if = "TabEnvironment::is_inherit")]
+    pub environment: TabEnvironment,
 }
 
 /// 主题偏好：跟随系统，或固定明 / 暗。
@@ -1473,6 +1548,10 @@ pub struct WorkspaceState {
     /// 侧栏里展开着的文件夹。指向已删除文件夹的 id 无害，读入时忽略。
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub expanded_folders: Vec<Ulid>,
+    /// Split layout of the main area. Absent in older files (a single pane); `tab_order` and
+    /// `active` stay written so an older build still restores every tab.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dock_layout: Option<SavedDockNode>,
 }
 
 /// 标签栏多行模式的行数上限。再多行标签栏就该自己占半屏了。
@@ -1497,6 +1576,7 @@ impl Default for WorkspaceState {
             split: SplitDirection::default(),
             tab_rows: default_tab_rows(),
             expanded_folders: Vec::new(),
+            dock_layout: None,
         }
     }
 }
@@ -2342,5 +2422,72 @@ mod tests {
         assert_eq!(json["diag"]["ip_family"], "ipv6");
         assert_eq!(json["diag"]["max_hops"], 20);
         assert_eq!(serde_json::from_value::<RequestDraft>(json).unwrap(), d);
+    }
+
+    #[test]
+    fn tab_environment_resolves_against_the_variable_sets() {
+        let dev = Environment::new("dev");
+        let prod = Environment::new("prod");
+        let (dev_id, prod_id) = (dev.id, prod.id);
+        let mut sets = VariableSets {
+            active_environment: Some(dev_id),
+            environments: vec![dev, prod],
+            ..Default::default()
+        };
+        assert_eq!(TabEnvironment::Inherit.resolve(&sets), Some(dev_id));
+        assert_eq!(TabEnvironment::None.resolve(&sets), None);
+        assert_eq!(
+            TabEnvironment::Selected(prod_id).resolve(&sets),
+            Some(prod_id)
+        );
+        // A deleted environment resolves to none instead of falling back to the global one.
+        assert_eq!(
+            TabEnvironment::Selected(Ulid::generate()).resolve(&sets),
+            None
+        );
+        sets.active_environment = None;
+        assert_eq!(TabEnvironment::Inherit.resolve(&sets), None);
+    }
+
+    #[test]
+    fn tab_draft_environment_is_optional_on_disk() {
+        let mut draft = TabDraft {
+            id: Ulid::generate(),
+            draft: RequestDraft::default(),
+            saved_id: None,
+            dirty: false,
+            folder: None,
+            environment: TabEnvironment::Inherit,
+        };
+        let json = serde_json::to_string(&draft).unwrap();
+        assert!(!json.contains("environment"), "inherit is not written");
+        let back: TabDraft = serde_json::from_str(&json).unwrap();
+        assert_eq!(back.environment, TabEnvironment::Inherit);
+
+        let env = Ulid::generate();
+        draft.environment = TabEnvironment::Selected(env);
+        let back: TabDraft = serde_json::from_str(&serde_json::to_string(&draft).unwrap()).unwrap();
+        assert_eq!(back.environment, TabEnvironment::Selected(env));
+        draft.environment = TabEnvironment::None;
+        let back: TabDraft = serde_json::from_str(&serde_json::to_string(&draft).unwrap()).unwrap();
+        assert_eq!(back.environment, TabEnvironment::None);
+    }
+
+    #[test]
+    fn workspace_state_dock_layout_is_optional_on_disk() {
+        let ws: WorkspaceState = serde_json::from_str("{}").unwrap();
+        assert!(ws.dock_layout.is_none());
+        assert!(
+            !serde_json::to_string(&ws).unwrap().contains("dock_layout"),
+            "absent layout is not written"
+        );
+        let tab = Ulid::generate();
+        let with_layout = WorkspaceState {
+            dock_layout: Some(SavedDockNode::single(vec![tab], Some(tab))),
+            ..Default::default()
+        };
+        let back: WorkspaceState =
+            serde_json::from_str(&serde_json::to_string(&with_layout).unwrap()).unwrap();
+        assert_eq!(back, with_layout);
     }
 }

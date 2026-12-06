@@ -602,6 +602,7 @@ mod tests {
             saved_id: Some(req.id),
             dirty: true,
             folder: None,
+            environment: crate::model::TabEnvironment::Inherit,
         };
         let ws = WorkspaceState {
             theme: ThemePref::Dark,

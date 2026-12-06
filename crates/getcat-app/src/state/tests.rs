@@ -418,7 +418,7 @@ fn workspace_tabs_add_close_activate(cx: &mut TestAppContext) {
             let second = ws.active_tab();
             ws.new_tab(window, cx);
             assert_eq!((ws.tab_count(), ws.active_index()), (3, 2));
-            ws.activate(0, cx);
+            ws.activate(0, window, cx);
             assert_eq!(ws.active_index(), 0);
             assert_eq!(ws.active_tab(), first);
             ws.close_tab(0, window, cx);
@@ -1638,6 +1638,7 @@ fn restore_rebuilds_tabs_from_prepared_root(cx: &mut TestAppContext) {
             saved_id: None,
             dirty: i == 1,
             folder: None,
+            environment: getcat_core::model::TabEnvironment::Inherit,
         });
     }
     store.write_workspace(WorkspaceState {
@@ -1649,6 +1650,7 @@ fn restore_rebuilds_tabs_from_prepared_root(cx: &mut TestAppContext) {
         split: SplitDirection::Horizontal,
         tab_rows: 1,
         expanded_folders: Vec::new(),
+        dock_layout: None,
     });
     assert!(store.flush());
     let loaded = store.load_all();
@@ -1713,6 +1715,7 @@ fn restore_clears_orphan_saved_id(cx: &mut TestAppContext) {
         saved_id: Some(Ulid::generate()),
         dirty: false,
         folder: None,
+        environment: getcat_core::model::TabEnvironment::Inherit,
     });
     assert!(store.flush());
     let loaded = store.load_all();
@@ -1749,7 +1752,7 @@ fn workspace_changes_are_persisted(cx: &mut TestAppContext) {
     cx.update(|window, cx| {
         ws.update(cx, |ws, cx| {
             ws.new_tab(window, cx);
-            ws.activate(0, cx);
+            ws.activate(0, window, cx);
             ws.toggle_sidebar(cx);
             ws.set_theme(ThemePref::Dark, window, cx);
         })
@@ -2175,7 +2178,7 @@ fn open_saved_opens_tab_then_focuses_existing(cx: &mut TestAppContext) {
     // 再次打开同一条：聚焦已有 Tab，不新建
     cx.update(|window, cx| {
         ws.update(cx, |ws, cx| {
-            ws.activate(0, cx);
+            ws.activate(0, window, cx);
             ws.open_saved(id, window, cx);
         })
     });
@@ -2256,7 +2259,7 @@ fn duplicate_active_copies_content_next_to_the_source(cx: &mut TestAppContext) {
         ws.update(cx, |ws, cx| {
             ws.open_template("openai-chat-vision", window, cx);
             ws.new_tab(window, cx);
-            ws.activate(1, cx);
+            ws.activate(1, window, cx);
         })
     });
 
@@ -5239,7 +5242,7 @@ fn tab_menu_actions_duplicate_and_close(cx: &mut TestAppContext) {
 
     // 关闭其他：留下的必须是指定的那一个，不能因为删除时下标前移而删错
     let keep_id = cx.read(|app| ws.read(app).tab_at(2).read(app).id);
-    cx.update(|_, cx| ws.update(cx, |ws, cx| ws.close_other_tabs(2, cx)));
+    cx.update(|window, cx| ws.update(cx, |ws, cx| ws.close_other_tabs(2, window, cx)));
     cx.read(|app| {
         let ws = ws.read(app);
         assert_eq!(ws.tab_count(), 1);
@@ -5337,9 +5340,9 @@ fn tab_rows_toggle_pages_through_tabs_and_persists(cx: &mut TestAppContext) {
 
     // 激活一个在后面几页的标签，视图要跟着翻过去。
     // 先切到第一个：最后新建的 Tab 本来就是当前项，直接 activate 它是空操作。
-    cx.update(|_, cx| ws.update(cx, |ws, cx| ws.activate(0, cx)));
+    cx.update(|window, cx| ws.update(cx, |ws, cx| ws.activate(0, window, cx)));
     cx.read(|app| assert_eq!(ws.read(app).tab_page(), 0));
-    cx.update(|_, cx| ws.update(cx, |ws, cx| ws.activate(15, cx)));
+    cx.update(|window, cx| ws.update(cx, |ws, cx| ws.activate(15, window, cx)));
     cx.read(|app| {
         let ws = ws.read(app);
         let per_page = tabs_per_page(ws.strip_width(), MAX_TAB_ROWS);
@@ -5366,6 +5369,7 @@ fn write_tabs_with_active(store: &Store, count: usize, active: usize, tab_rows: 
             saved_id: None,
             dirty: false,
             folder: None,
+            environment: getcat_core::model::TabEnvironment::Inherit,
         });
     }
     store.write_workspace(WorkspaceState {
@@ -5377,6 +5381,7 @@ fn write_tabs_with_active(store: &Store, count: usize, active: usize, tab_rows: 
         split: SplitDirection::default(),
         tab_rows,
         expanded_folders: Vec::new(),
+        dock_layout: None,
     });
     assert!(store.flush());
     ids
@@ -11413,7 +11418,7 @@ fn failed_post_request_shortcut_opens_diagnostics_tab(cx: &mut TestAppContext) {
             });
             // Add a trailing tab so we verify the new diagnostics tab inserts at source_ix + 1.
             ws.new_tab(window, cx);
-            ws.activate(0, cx);
+            ws.activate(0, window, cx);
             tab0.update(cx, |t, cx| t.send(window, cx));
             tab0
         })
@@ -11981,4 +11986,439 @@ fn ws_timeline_sticky_bottom_pauses_on_scroll_up_and_resumes(cx: &mut TestAppCon
         (-offset_sent.y - max_sent.y).abs() <= px(2.),
         "sending a message should snap back to bottom and follow the echo (offset={offset_sent:?}, max={max_sent:?})"
     );
+}
+
+/// Two tabs pinned to different environments send concurrently while the workspace follows a
+/// third one: each tab resolves `{{base}}` from its own environment, extracts into its own
+/// environment, keeps cookies in its own scope, and the workspace's active environment is never
+/// touched.
+#[gpui_kit::test]
+fn tabs_pinned_to_different_environments_stay_isolated(cx: &mut TestAppContext) {
+    use getcat_core::model::{
+        PostOp, PostOpKind, ResponseSource, TabEnvironment, VarScope, VariableSets,
+    };
+
+    cx.executor().allow_parking();
+    let cx = init(cx);
+    let (dev_base, prod_base) = (set_cookie_server("dev-sid"), set_cookie_server("prod-sid"));
+    let env = |name: &str, base: &str| Environment {
+        id: Ulid::generate(),
+        name: name.into(),
+        variables: vec![Variable::new("base", base)],
+    };
+    let (dev, prod, staging) = (
+        env("dev", &dev_base),
+        env("prod", &prod_base),
+        env("staging", "http://127.0.0.1:1"),
+    );
+    let (dev_id, prod_id, staging_id) = (dev.id, prod.id, staging.id);
+    cx.update(|_, app| {
+        variables::install(
+            app,
+            Some(VariableSets {
+                environments: vec![dev, prod, staging],
+                active_environment: Some(staging_id),
+                ..Default::default()
+            }),
+            false,
+        );
+        crate::state::cookies::load(app, None, false);
+    });
+
+    let draft = RequestDraft {
+        url: "{{base}}/login".into(),
+        post_ops: vec![PostOp {
+            enabled: true,
+            kind: PostOpKind::Extract {
+                scope: VarScope::Environment,
+                key: "code".into(),
+                source: ResponseSource::Status,
+            },
+        }],
+        ..Default::default()
+    };
+    let pinned = |env: TabEnvironment, cx: &mut VisualTestContext| {
+        let tab = new_tab(cx);
+        cx.update(|window, app| {
+            tab.update(app, |t, cx| {
+                t.load_draft(&draft, window, cx);
+                t.set_environment(env, cx);
+            })
+        });
+        tab
+    };
+    let tab_dev = pinned(TabEnvironment::Selected(dev_id), cx);
+    let tab_prod = pinned(TabEnvironment::Selected(prod_id), cx);
+    for tab in [&tab_dev, &tab_prod] {
+        cx.update(|window, app| tab.update(app, |t, cx| t.send(window, cx)));
+    }
+    wait_until(cx, |cx| {
+        cx.read(|app| {
+            !tab_dev.read(app).response.is_in_flight()
+                && !tab_prod.read(app).response.is_in_flight()
+        })
+    });
+    cx.read(|app| {
+        for tab in [&tab_dev, &tab_prod] {
+            assert!(
+                matches!(tab.read(app).response, ResponseState::Done { .. }),
+                "both tabs reach their own server"
+            );
+        }
+        let sets = variables::variables(app);
+        assert_eq!(sets.active_environment, Some(staging_id));
+        let code = |id: Ulid| {
+            sets.env(Some(id))
+                .unwrap()
+                .variables
+                .iter()
+                .find(|v| v.key == "code")
+                .map(|v| v.value.clone())
+        };
+        assert_eq!(code(dev_id).as_deref(), Some("200"));
+        assert_eq!(code(prod_id).as_deref(), Some("200"));
+        assert_eq!(
+            code(staging_id),
+            None,
+            "the global environment is untouched"
+        );
+
+        let jar = crate::state::cookies::jar(app).unwrap();
+        let sid = |id: Ulid| jar.list(&id.to_string()).first().map(|c| c.value.clone());
+        assert_eq!(sid(dev_id).as_deref(), Some("dev-sid"));
+        assert_eq!(sid(prod_id).as_deref(), Some("prod-sid"));
+        assert_eq!(sid(staging_id), None);
+        assert!(jar.list(getcat_core::cookies::GLOBAL_SCOPE).is_empty());
+    });
+}
+
+// ---- Split panes (dock area) ----
+
+/// Draws the whole workspace once at a typical window size, so the dock renderer's per-pane
+/// chrome, strips and title rows are exercised for real.
+fn draw_workspace(ws: &Entity<Workspace>, cx: &mut VisualTestContext) {
+    let element = ws.clone();
+    cx.draw(point(px(0.), px(0.)), size(px(1200.), px(800.)), |_, _| {
+        element.into_any_element()
+    });
+}
+
+/// A workspace with `count` tabs, each with a distinct URL, the first one active.
+fn workspace_with_tabs(count: usize, cx: &mut VisualTestContext) -> Entity<Workspace> {
+    let ws = cx.update(|window, cx| cx.new(|cx| Workspace::new(window, cx)));
+    cx.update(|window, cx| {
+        ws.update(cx, |ws, cx| {
+            for _ in 1..count {
+                ws.new_tab(window, cx);
+            }
+            for ix in 0..count {
+                ws.tab_at(ix).update(cx, |t, cx| {
+                    t.url.update(cx, |u, cx| {
+                        u.set_value(format!("https://t/{ix}"), window, cx)
+                    })
+                });
+            }
+            ws.activate(0, window, cx);
+        })
+    });
+    ws
+}
+
+fn tab_id_at(ws: &Entity<Workspace>, ix: usize, cx: &mut VisualTestContext) -> Ulid {
+    cx.read(|app| ws.read(app).tab_at(ix).read(app).id)
+}
+
+fn url_of_active(ws: &Entity<Workspace>, cx: &mut VisualTestContext) -> String {
+    cx.read(|app| {
+        ws.read(app)
+            .active_tab()
+            .read(app)
+            .url
+            .read(app)
+            .value()
+            .to_string()
+    })
+}
+
+/// Left / right and top / bottom splits compose into a 2×2 grid; the primary pane stays the one
+/// it was, and the workspace keeps drawing.
+#[gpui_kit::test]
+fn splitting_panes_builds_a_two_by_two_grid(cx: &mut TestAppContext) {
+    use gpui_kit::component::Placement;
+
+    cx.executor().allow_parking();
+    let cx = init(cx);
+    let ws = workspace_with_tabs(4, cx);
+    let primary = cx.read(|app| ws.read(app).primary_node());
+    assert_eq!(cx.read(|app| ws.read(app).pane_count(app)), 1);
+
+    // [0 2 3 | 1]
+    let one = tab_id_at(&ws, 1, cx);
+    cx.update(|window, cx| ws.update(cx, |ws, cx| ws.split_tab(one, Placement::Right, window, cx)));
+    assert_eq!(cx.read(|app| ws.read(app).pane_count(app)), 2);
+    assert_eq!(
+        url_of_active(&ws, cx),
+        "https://t/1",
+        "the moved tab is active"
+    );
+
+    // [0 3 / 2 | 1]
+    let two = tab_id_at(&ws, 1, cx); // order is primary-first: [0, 2, 3, 1]
+    assert_eq!(
+        cx.read(|app| ws
+            .read(app)
+            .tab_at(1)
+            .read(app)
+            .url
+            .read(app)
+            .value()
+            .to_string()),
+        "https://t/2"
+    );
+    cx.update(|window, cx| {
+        ws.update(cx, |ws, cx| {
+            ws.split_tab(two, Placement::Bottom, window, cx)
+        })
+    });
+    assert_eq!(cx.read(|app| ws.read(app).pane_count(app)), 3);
+
+    // [0 3 / 2 | 1 / 1-copy]
+    let right_tab = cx
+        .read(|app| {
+            let ws = ws.read(app);
+            (0..ws.tab_count())
+                .map(|i| {
+                    let t = ws.tab_at(i).read(app);
+                    (t.id, t.url.read(app).value().to_string())
+                })
+                .find(|(_, url)| url == "https://t/1")
+                .map(|(id, _)| id)
+        })
+        .expect("tab 1 exists");
+    cx.update(|window, cx| {
+        ws.update(cx, |ws, cx| {
+            ws.duplicate_tab_to_split(right_tab, Placement::Bottom, window, cx)
+        })
+    });
+    cx.read(|app| {
+        let ws = ws.read(app);
+        assert_eq!(ws.pane_count(app), 4);
+        assert_eq!(ws.tab_count(), 5);
+        assert_eq!(ws.primary_node(), primary, "the primary pane does not move");
+    });
+    draw_workspace(&ws, cx);
+}
+
+/// Closing the last tab of the primary pane hands the primary strip to the pane that is now
+/// first, instead of leaving an empty strip.
+#[gpui_kit::test]
+fn closing_the_primary_panes_last_tab_promotes_the_next_pane(cx: &mut TestAppContext) {
+    use gpui_kit::component::Placement;
+
+    cx.executor().allow_parking();
+    let cx = init(cx);
+    let ws = workspace_with_tabs(2, cx);
+    let second = tab_id_at(&ws, 1, cx);
+    cx.update(|window, cx| {
+        ws.update(cx, |ws, cx| {
+            ws.split_tab(second, Placement::Right, window, cx)
+        })
+    });
+    let old_primary = cx.read(|app| ws.read(app).primary_node());
+    assert_eq!(cx.read(|app| ws.read(app).pane_count(app)), 2);
+
+    cx.update(|window, cx| ws.update(cx, |ws, cx| ws.close_tab(0, window, cx)));
+    cx.read(|app| {
+        let ws = ws.read(app);
+        assert_eq!(ws.pane_count(app), 1, "the emptied pane collapses");
+        assert_eq!(ws.tab_count(), 1);
+        assert_ne!(ws.primary_node(), old_primary);
+        assert_eq!(
+            ws.primary_tabs(app).len(),
+            1,
+            "the strip shows the survivor"
+        );
+    });
+    assert_eq!(url_of_active(&ws, cx), "https://t/1");
+    draw_workspace(&ws, cx);
+}
+
+/// Dropping a tab from another pane on the primary strip merges it back; the emptied pane is
+/// removed.
+#[gpui_kit::test]
+fn moving_the_only_tab_of_a_pane_back_to_the_primary_strip_collapses_it(cx: &mut TestAppContext) {
+    use gpui_kit::component::Placement;
+    use gpui_kit::component::dock::PanelId;
+
+    cx.executor().allow_parking();
+    let cx = init(cx);
+    let ws = workspace_with_tabs(2, cx);
+    let second = tab_id_at(&ws, 1, cx);
+    cx.update(|window, cx| {
+        ws.update(cx, |ws, cx| {
+            ws.split_tab(second, Placement::Right, window, cx)
+        })
+    });
+    assert_eq!(cx.read(|app| ws.read(app).pane_count(app)), 2);
+
+    let panel = cx.read(|app| PanelId::from(ws.read(app).tab_at(1).entity_id()));
+    cx.update(|window, cx| {
+        ws.update(cx, |ws, cx| {
+            ws.drop_panel_on_primary(panel, None, window, cx)
+        })
+    });
+    cx.read(|app| {
+        let ws = ws.read(app);
+        assert_eq!(ws.pane_count(app), 1);
+        assert_eq!(ws.primary_tabs(app).len(), 2);
+    });
+    assert_eq!(
+        url_of_active(&ws, cx),
+        "https://t/1",
+        "the dropped tab is active"
+    );
+}
+
+/// The pane that has focus decides which tab `active_tab()` (and so every action) means.
+#[gpui_kit::test]
+fn focus_follows_the_pane(cx: &mut TestAppContext) {
+    use gpui_kit::component::Placement;
+
+    cx.executor().allow_parking();
+    let cx = init(cx);
+    let ws = workspace_with_tabs(2, cx);
+    let second = tab_id_at(&ws, 1, cx);
+    cx.update(|window, cx| {
+        ws.update(cx, |ws, cx| {
+            ws.split_tab(second, Placement::Right, window, cx)
+        })
+    });
+    assert_eq!(url_of_active(&ws, cx), "https://t/1");
+
+    let primary = cx.read(|app| ws.read(app).primary_node());
+    cx.update(|window, cx| ws.update(cx, |ws, cx| ws.focus_pane(primary, window, cx)));
+    assert_eq!(url_of_active(&ws, cx), "https://t/0");
+
+    // Opening a tab goes to the focused pane.
+    cx.update(|window, cx| ws.update(cx, |ws, cx| ws.new_tab(window, cx)));
+    cx.read(|app| assert_eq!(ws.read(app).primary_tabs(app).len(), 2));
+}
+
+/// "Duplicate to the right" copies the request and its environment into a new pane, and the
+/// copy is an unsaved tab of its own.
+#[gpui_kit::test]
+fn duplicate_to_split_keeps_the_environment_and_drops_the_saved_link(cx: &mut TestAppContext) {
+    use getcat_core::model::TabEnvironment;
+    use gpui_kit::component::Placement;
+
+    cx.executor().allow_parking();
+    let cx = init(cx);
+    let ws = workspace_with_tabs(1, cx);
+    let env = Ulid::generate();
+    let source = tab_id_at(&ws, 0, cx);
+    cx.update(|_, cx| {
+        ws.update(cx, |ws, cx| {
+            ws.tab_at(0).update(cx, |t, cx| {
+                t.saved_id = Some(Ulid::generate());
+                t.environment = TabEnvironment::Selected(env);
+                cx.notify();
+            });
+        })
+    });
+    cx.update(|window, cx| {
+        ws.update(cx, |ws, cx| {
+            ws.duplicate_tab_to_split(source, Placement::Right, window, cx)
+        })
+    });
+    cx.read(|app| {
+        let ws = ws.read(app);
+        assert_eq!(ws.pane_count(app), 2);
+        let copy = ws.active_tab().read(app);
+        assert_ne!(copy.id, source);
+        assert_eq!(copy.saved_id, None);
+        assert_eq!(copy.environment, TabEnvironment::Selected(env));
+        assert_eq!(copy.url.read(app).value().as_ref(), "https://t/0");
+    });
+}
+
+/// The pane layout is written to workspace.json and rebuilt on restore: panes, their tabs, the
+/// primary pane and the active tab all come back.
+#[gpui_kit::test]
+fn the_pane_layout_survives_a_restart(cx: &mut TestAppContext) {
+    use gpui_kit::component::Placement;
+
+    let (cx, store, _dir) = init_with_store(cx);
+    let ws = workspace_with_tabs(3, cx);
+    let third = tab_id_at(&ws, 2, cx);
+    cx.update(|window, cx| {
+        ws.update(cx, |ws, cx| {
+            ws.split_tab(third, Placement::Right, window, cx)
+        })
+    });
+    let (expected_urls, active_url) = cx.read(|app| {
+        let ws = ws.read(app);
+        let urls: Vec<String> = (0..ws.tab_count())
+            .map(|i| ws.tab_at(i).read(app).url.read(app).value().to_string())
+            .collect();
+        (
+            urls,
+            ws.active_tab().read(app).url.read(app).value().to_string(),
+        )
+    });
+    cx.update(|_, cx| ws.update(cx, |ws, cx| ws.flush_drafts(cx)));
+    assert!(store.flush());
+
+    let saved = store.load_all();
+    assert!(saved.errors.is_empty(), "{:?}", saved.errors);
+    let layout = saved
+        .workspace
+        .as_ref()
+        .and_then(|w| w.dock_layout.as_ref())
+        .expect("a split layout is persisted");
+    assert_eq!(layout.pane_count(), 2);
+
+    let restored = cx.update(|window, cx| cx.new(|cx| Workspace::restore(saved, window, cx)));
+    cx.read(|app| {
+        let ws = restored.read(app);
+        assert_eq!(ws.pane_count(app), 2);
+        let urls: Vec<String> = (0..ws.tab_count())
+            .map(|i| ws.tab_at(i).read(app).url.read(app).value().to_string())
+            .collect();
+        assert_eq!(urls, expected_urls);
+        assert_eq!(
+            ws.active_tab().read(app).url.read(app).value().to_string(),
+            active_url
+        );
+        assert_eq!(
+            ws.primary_tabs(app).len(),
+            2,
+            "the primary pane keeps its tabs"
+        );
+    });
+    draw_workspace(&restored, cx);
+}
+
+/// A single pane keeps writing the old, flat workspace.json (no layout to confuse older builds).
+#[gpui_kit::test]
+fn a_single_pane_writes_no_dock_layout(cx: &mut TestAppContext) {
+    let (cx, store, _dir) = init_with_store(cx);
+    let ws = workspace_with_tabs(3, cx);
+    let state = cx.read(|app| ws.read(app).workspace_state(app));
+    assert!(state.dock_layout.is_none());
+    assert_eq!(state.tab_order.len(), 3);
+    drop(store);
+}
+
+/// Closing the active tab keeps the right-hand neighbour selected, and the last tab clamps to its
+/// left neighbour — the behavior the old tab list had, now carried by the dock area.
+#[gpui_kit::test]
+fn closing_the_active_tab_selects_its_neighbour(cx: &mut TestAppContext) {
+    cx.executor().allow_parking();
+    let cx = init(cx);
+    let ws = workspace_with_tabs(3, cx);
+    cx.update(|window, cx| ws.update(cx, |ws, cx| ws.activate(1, window, cx)));
+    cx.update(|window, cx| ws.update(cx, |ws, cx| ws.close_tab(1, window, cx)));
+    assert_eq!(url_of_active(&ws, cx), "https://t/2");
+    cx.update(|window, cx| ws.update(cx, |ws, cx| ws.close_tab(1, window, cx)));
+    assert_eq!(url_of_active(&ws, cx), "https://t/0");
 }

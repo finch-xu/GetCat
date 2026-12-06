@@ -983,6 +983,42 @@ tab:
     zh-TW: 複製目前的 Tab
     ja: タブを複製
     fr: Dupliquer l’onglet
+  menu_duplicate_split_right:
+    en: Duplicate to the right
+    zh-CN: 复制到右侧对比
+    zh-TW: 複製到右側對照
+    ja: 右に複製して比較
+    fr: Dupliquer à droite
+  menu_split_right:
+    en: Move to a pane on the right
+    zh-CN: 移到右侧窗格
+    zh-TW: 移到右側窗格
+    ja: 右のペインへ移動
+    fr: Déplacer dans un volet à droite
+  menu_split_down:
+    en: Move to a pane below
+    zh-CN: 移到下方窗格
+    zh-TW: 移到下方窗格
+    ja: 下のペインへ移動
+    fr: Déplacer dans un volet en dessous
+  zoom_in:
+    en: Zoom in this pane
+    zh-CN: 放大此窗格
+    zh-TW: 放大此窗格
+    ja: このペインを拡大
+    fr: Agrandir ce volet
+  zoom_out:
+    en: Restore the panes
+    zh-CN: 还原窗格
+    zh-TW: 還原窗格
+    ja: ペインを元に戻す
+    fr: Restaurer les volets
+  pane_new_tab:
+    en: New tab in this pane
+    zh-CN: 在此窗格新建标签
+    zh-TW: 在此窗格新增標籤
+    ja: このペインに新しいタブ
+    fr: Nouvel onglet dans ce volet
   menu_close_others:
     en: Close other tabs
     zh-CN: 关闭其他 Tab
@@ -1021,6 +1057,18 @@ env_switcher:
     zh-TW: 管理變數…
     ja: 変数を管理…
     fr: Gérer les variables…
+  inherit:
+    en: "Follow global (%{name})"
+    zh-CN: "跟随全局（%{name}）"
+    zh-TW: "跟隨全域（%{name}）"
+    ja: "グローバルに従う（%{name}）"
+    fr: "Suivre le global (%{name})"
+  override_tooltip:
+    en: "Tab environment: %{name}"
+    zh-CN: "此标签环境：%{name}"
+    zh-TW: "此標籤環境：%{name}"
+    ja: "このタブの環境：%{name}"
+    fr: "Environnement de l’onglet : %{name}"
 
 kind_menu:
   group_http:

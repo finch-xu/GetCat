@@ -106,6 +106,9 @@ impl State {
 #[derive(Clone)]
 pub struct SharedJar {
     state: Arc<Mutex<State>>,
+    /// When set, this handle always reads and writes this scope instead of the shared active one.
+    /// Lets a tab pinned to its own environment keep cookies apart from the global environment.
+    pinned_scope: Option<String>,
 }
 
 impl Default for SharedJar {
@@ -124,7 +127,23 @@ impl SharedJar {
                 enabled: true,
                 revision: 0,
             })),
+            pinned_scope: None,
         }
+    }
+
+    /// A handle onto the same jar that is fixed to `scope` regardless of the active scope.
+    /// Contents, revision and snapshots are shared with the original.
+    pub fn pinned(&self, scope: &str) -> SharedJar {
+        SharedJar {
+            state: self.state.clone(),
+            pinned_scope: Some(scope.to_string()),
+        }
+    }
+
+    fn effective_scope(&self, state: &State) -> String {
+        self.pinned_scope
+            .clone()
+            .unwrap_or_else(|| state.active.clone())
     }
 
     /// 用落盘内容整体替换（启动读取完成后调用；罐早已挂在 client 上，不能换实例）。
@@ -147,7 +166,8 @@ impl SharedJar {
     }
 
     pub fn scope(&self) -> String {
-        self.lock().active.clone()
+        let state = self.lock();
+        self.effective_scope(&state)
     }
 
     /// 关闭后既不存也不发；已有内容保留。
@@ -274,7 +294,7 @@ impl reqwest::cookie::CookieStore for SharedJar {
         if cookies.is_empty() {
             return;
         }
-        let scope = state.active.clone();
+        let scope = self.effective_scope(&state);
         state
             .jar_mut(&scope)
             .store_response_cookies(cookies.into_iter(), url);
@@ -286,7 +306,7 @@ impl reqwest::cookie::CookieStore for SharedJar {
         if !state.enabled {
             return None;
         }
-        let jar = state.jars.get(&state.active)?;
+        let jar = state.jars.get(&self.effective_scope(&state))?;
         let value = jar
             .get_request_values(url)
             .map(|(name, value)| format!("{name}={value}"))
@@ -424,6 +444,48 @@ mod tests {
             http_only: false,
             expires_ms,
         }
+    }
+
+    #[tokio::test]
+    async fn pinned_handles_keep_their_own_scope() {
+        let server = server().await;
+        let jar = SharedJar::default();
+        let pinned_a = jar.pinned("env-a");
+        let pinned_b = jar.pinned("env-b");
+        let client_a = client(&pinned_a);
+        let client_b = client(&pinned_b);
+        // The shared active scope is something else entirely and must not matter.
+        jar.set_scope("global");
+
+        let login = client_a
+            .get(format!("{}/login", server.uri()))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(login.status(), 200);
+        let check = client_a
+            .get(format!("{}/check", server.uri()))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(check.status(), 200, "the pinned scope sends its own cookie");
+        let check = client_b
+            .get(format!("{}/check", server.uri()))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(check.status(), 404, "another pinned scope sees nothing");
+
+        assert_eq!(pinned_a.scope(), "env-a");
+        assert_eq!(jar.scope(), "global");
+        assert_eq!(jar.list("env-a").len(), 1);
+        assert!(jar.list("global").is_empty());
+        assert_eq!(
+            jar.revision(),
+            pinned_a.revision(),
+            "pinned handles share the revision"
+        );
+        assert_eq!(jar.snapshot().jars.len(), 1);
     }
 
     #[tokio::test]

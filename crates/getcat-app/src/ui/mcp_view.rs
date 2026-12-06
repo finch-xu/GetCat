@@ -45,39 +45,42 @@ impl Render for McpSession {
             .size_full()
             .min_h_0()
             .child(
-                h_resizable("mcp-panes")
-                    .child(
-                        resizable_panel()
-                            .size(px(LIST_WIDTH))
-                            .size_range(px(180.)..px(420.))
-                            .child(
-                                v_flex()
-                                    .size_full()
-                                    .min_h_0()
-                                    .child(self.render_list_tabs(cx))
-                                    .child(
-                                        div().p_2().child(
-                                            Input::new(&self.list_filter)
-                                                .small()
-                                                .cleanable(true)
-                                                .aria_label(tr!("mcp.search_aria")),
-                                        ),
-                                    )
-                                    .child(self.render_list(cx)),
-                            ),
-                    )
-                    .child(
-                        resizable_panel()
-                            .flex_basis(px(0.))
-                            .size_range(px(240.)..px(4000.))
-                            .child(div().size_full().min_h_0().child(self.render_detail(cx))),
-                    )
-                    .child(
-                        resizable_panel()
-                            .flex_basis(px(0.))
-                            .size_range(px(260.)..px(4000.))
-                            .child(div().size_full().min_h_0().child(self.render_result(cx))),
-                    ),
+                h_resizable(SharedString::from(format!(
+                    "mcp-panes-{}",
+                    cx.entity_id().as_u64()
+                )))
+                .child(
+                    resizable_panel()
+                        .size(px(LIST_WIDTH))
+                        .size_range(px(180.)..px(420.))
+                        .child(
+                            v_flex()
+                                .size_full()
+                                .min_h_0()
+                                .child(self.render_list_tabs(cx))
+                                .child(
+                                    div().p_2().child(
+                                        Input::new(&self.list_filter)
+                                            .small()
+                                            .cleanable(true)
+                                            .aria_label(tr!("mcp.search_aria")),
+                                    ),
+                                )
+                                .child(self.render_list(cx)),
+                        ),
+                )
+                .child(
+                    resizable_panel()
+                        .flex_basis(px(0.))
+                        .size_range(px(240.)..px(4000.))
+                        .child(div().size_full().min_h_0().child(self.render_detail(cx))),
+                )
+                .child(
+                    resizable_panel()
+                        .flex_basis(px(0.))
+                        .size_range(px(260.)..px(4000.))
+                        .child(div().size_full().min_h_0().child(self.render_result(cx))),
+                ),
             )
             .into_any_element()
     }

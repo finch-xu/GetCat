@@ -4,7 +4,7 @@
 // gpui 重导出的 `#[proc_macro_attribute] test`，与标准库 `#[test]` 同名冲突，
 // 导致该属性宏对自身生成的 `#[test]` 反复展开直至递归上限溢出。
 use std::cell::Cell;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 use getcat_core::export::postman::{self as postman_export, PostmanExport};
@@ -13,15 +13,19 @@ use getcat_core::history::HistoryQuery;
 use getcat_core::import::bundle::{ImportBundle, ImportFormat};
 use getcat_core::import::openapi::sync::{self as spec_sync, DiffLine, ParamPlace, SyncPlan};
 use getcat_core::model::{
-    HistoryEntry, MAX_TAB_ROWS, RequestBadge, SavedRequest, SplitDirection, TabDraft, TabId,
-    ThemePref, Ulid, WorkspaceState, now_ms,
+    HistoryEntry, MAX_TAB_ROWS, RequestBadge, SavedDockNode, SavedRequest, SplitDirection,
+    TabDraft, TabEnvironment, TabId, ThemePref, Ulid, WorkspaceState, now_ms,
 };
 use getcat_core::store::Loaded;
 use gpui_kit::component::{
-    ActiveTheme, IndexPath, Sizable, Theme, ThemeMode, TitleBar, WindowExt,
+    ActiveTheme, IndexPath, Placement, Sizable, Theme, ThemeMode, TitleBar, WindowExt,
     alert::Alert,
     button::{Button, ButtonVariant, ButtonVariants},
     dialog::{DialogAction, DialogButtonProps, DialogClose, DialogFooter},
+    dock::{
+        DockArea, DockEvent, DockLayout, DockPlacement, DockSkin, InsertTarget, NodeId, PanelId,
+        panel_handle,
+    },
     h_flex,
     input::{Escape, Input, InputEvent, InputState},
     resizable::{ResizableState, resizable_panel},
@@ -43,6 +47,7 @@ use crate::brand::APP_NAME;
 use crate::i18n::tr;
 use crate::state::collections;
 use crate::state::cookies;
+use crate::state::dock_sync::{self, PaneInfo};
 use crate::state::folder_tree::{self, TreeRow};
 use crate::state::oauth;
 use crate::state::palette::{Candidate, PaletteCommand, PaletteGroup, PaletteItem};
@@ -59,12 +64,15 @@ use crate::ui::command_palette::{CommandPalette, PALETTE_WIDTH, PaletteEvent};
 use crate::ui::compare_sheet::{self, CompareSheet};
 use crate::ui::cookies_sheet::CookiesSheet;
 use crate::ui::curl_sheet::CurlSheet;
+use crate::ui::dock_renderer::GetCatDockRenderer;
 use crate::ui::folder_settings_sheet::FolderSettingsSheet;
 use crate::ui::import_sheet::ImportSheet;
 use crate::ui::model_compare_sheet::ModelCompareSheet;
 use crate::ui::runner_sheet::{RunnerSheet, RunnerSheetEvent};
 use crate::ui::settings_dialog::{SettingsPage, open_settings, open_settings_page};
-use crate::ui::tab_strip::{TabDragState, next_tab_rows, page_count, tabs_per_page};
+use crate::ui::tab_strip::{
+    TabDragState, next_tab_rows, page_count, render_tab_env_switcher, tabs_per_page,
+};
 use crate::ui::variables_sheet::{SheetScope, VariablesSheet};
 use crate::{
     CloseTab, CopyResponse, DiagnoseActiveTab, DuplicateTab, FindInResponse, NewTab,
@@ -134,9 +142,30 @@ impl ToolSection {
     ];
 }
 
+/// Where [`Workspace::place_tab`] puts a tab in the dock area.
+#[derive(Debug, Clone, Copy)]
+enum TabPlacement {
+    /// At the end of a pane.
+    PaneEnd(NodeId),
+    /// At a position inside a pane.
+    InPane { node: NodeId, ix: usize },
+    /// In a new pane beside an existing one.
+    Beside { node: NodeId, placement: Placement },
+}
+
 pub struct Workspace {
+    /// Every open tab, in canonical order: the primary pane's tabs first, then the other panes in
+    /// layout order. The dock area owns where each one sits; see [`Self::sync_from_dock`].
     tabs: Vec<Entity<RequestTab>>,
+    /// Index into `tabs` of the tab shown by the focused pane.
     active: usize,
+    /// The split layout of the main area (panes, order, sizes, zoom).
+    dock_area: Entity<DockArea>,
+    /// The pane whose tabs the full-width strip at the top shows; other panes draw their own
+    /// compact strip.
+    primary_node: NodeId,
+    /// The pane that actions (send, save, code generation, …) act on.
+    focused_node: NodeId,
     sidebar_collapsed: bool,
     /// 面板当前显示的功能（图标栏高亮的那一个）。
     sidebar_section: SidebarSection,
@@ -261,9 +290,99 @@ impl Workspace {
             }
         }
         let state = state.unwrap_or_default();
+        let saved = Rc::new(saved);
+        let split = state.split;
+
+        // Tabs first: the dock area needs them to build its initial layout.
+        let (drafts, active) = order_drafts(&state, drafts);
+        let mut tab_list: Vec<Entity<RequestTab>> = drafts
+            .into_iter()
+            .map(|d| {
+                let saved_request = d.saved_id.and_then(|id| saved.iter().find(|r| r.id == id));
+                let saved_name: Option<SharedString> =
+                    saved_request.map(|r| SharedString::from(r.name.clone()));
+                // 已保存的以请求文件为准；未保存的用草稿里记下的上下文文件夹（从历史重开 / 复制而来）
+                let saved_folder = match saved_request {
+                    Some(r) => r.folder,
+                    None => d.folder,
+                };
+                let still_saved = saved_name.is_some();
+                cx.new(|cx| {
+                    let mut tab = RequestTab::new(d.id, window, cx);
+                    tab.load_draft(&d.draft, window, cx);
+                    tab.split = split;
+                    // 对应的已保存请求文件已不存在（被手工删除）：退化为有改动的未保存 Tab
+                    tab.saved_id = d.saved_id.filter(|_| still_saved);
+                    tab.saved_name = saved_name;
+                    tab.saved_folder = saved_folder;
+                    tab.dirty = d.dirty || (d.saved_id.is_some() && !still_saved);
+                    tab.environment = d.environment;
+                    tab.auth
+                        .update(cx, |auth, _| auth.set_environment(d.environment));
+                    tab
+                })
+            })
+            .collect();
+        if tab_list.is_empty() {
+            tab_list.push(Self::make_blank_tab(split, window, cx));
+        }
+        let valid: Vec<TabId> = tab_list.iter().map(|t| t.read(cx).id).collect();
+        let active_id = active.or_else(|| valid.first().copied());
+        let by_id: HashMap<TabId, Entity<RequestTab>> = tab_list
+            .iter()
+            .map(|t| (t.read(cx).id, t.clone()))
+            .collect();
+        // A missing layout (older files) is a single pane in `tab_order`.
+        let saved_layout = state
+            .dock_layout
+            .clone()
+            .and_then(|layout| layout.reconcile(&valid))
+            .unwrap_or_else(|| SavedDockNode::single(valid.clone(), active_id));
+
+        let weak_ws = cx.entity().downgrade();
+        let mut skin = None;
+        let dock_area = cx.new(|cx| {
+            let inner = DockSkin::new(cx);
+            skin = Some(inner.clone());
+            DockArea::new("workspace", Some(1), window, cx)
+                .with_renderer(Rc::new(GetCatDockRenderer::new(inner, weak_ws)))
+        });
+        if let Some(skin) = skin {
+            // Panes sit apart as cards, so dividers only show while hovered or dragged; the
+            // dock collapse buttons have no role here.
+            skin.set_split_divider_line_visible(false, cx);
+            skin.set_toggle_button_visible(false, cx);
+        }
+        let layout = dock_sync::dock_layout_from_saved(&saved_layout, &by_id, cx);
+        dock_area.update(cx, |area, cx| area.set_center(layout, window, cx));
+        let (primary_node, focused_node) = {
+            let panes = dock_area
+                .read(cx)
+                .layout(DockPlacement::Center)
+                .map(dock_sync::panes)
+                .unwrap_or_default();
+            let holding = |tab_id: Option<TabId>| {
+                let pid = PanelId::from(by_id.get(&tab_id?)?.entity_id());
+                panes
+                    .iter()
+                    .find(|p| p.panels.contains(&pid))
+                    .map(|p| p.node)
+            };
+            let primary = holding(dock_sync::primary_tab_of(&saved_layout))
+                .or_else(|| panes.first().map(|p| p.node));
+            (primary, holding(active_id).or(primary))
+        };
+        let (Some(primary_node), Some(focused_node)) = (primary_node, focused_node) else {
+            // The dock area was just given at least one tab, so it has a pane.
+            unreachable!("dock layout without panes");
+        };
+
         let mut ws = Self {
-            tabs: Vec::new(),
+            tabs: tab_list,
             active: 0,
+            dock_area,
+            primary_node,
+            focused_node,
             sidebar_collapsed: state.sidebar_collapsed,
             sidebar_section: SidebarSection::default(),
             sidebar_width: state.sidebar_width,
@@ -271,7 +390,7 @@ impl Workspace {
             panels_normalize_pending: true,
             theme: state.theme,
             split: state.split,
-            saved: Rc::new(saved),
+            saved,
             saved_scroll: UniformListScrollHandle::new(),
             expanded_folders: state.expanded_folders.iter().copied().collect(),
             visible_history: Rc::new(Vec::new()),
@@ -416,41 +535,50 @@ impl Workspace {
             }),
         );
 
-        let (drafts, active) = order_drafts(&state, drafts);
-        let split = ws.split;
-        for d in drafts {
-            let saved = d
-                .saved_id
-                .and_then(|id| ws.saved.iter().find(|r| r.id == id));
-            let saved_name: Option<SharedString> =
-                saved.map(|r| SharedString::from(r.name.clone()));
-            // 已保存的以请求文件为准；未保存的用草稿里记下的上下文文件夹（从历史重开 / 复制而来）
-            let saved_folder = match saved {
-                Some(r) => r.folder,
-                None => d.folder,
-            };
-            let still_saved = saved_name.is_some();
-            let tab = cx.new(|cx| {
-                let mut tab = RequestTab::new(d.id, window, cx);
-                tab.load_draft(&d.draft, window, cx);
-                tab.split = split;
-                // 对应的已保存请求文件已不存在（被手工删除）：退化为有改动的未保存 Tab
-                tab.saved_id = d.saved_id.filter(|_| still_saved);
-                tab.saved_name = saved_name;
-                tab.saved_folder = saved_folder;
-                tab.dirty = d.dirty || (d.saved_id.is_some() && !still_saved);
-                tab
-            });
-            ws.tabs.push(tab);
-        }
-        if ws.tabs.is_empty() {
-            ws.new_tab(window, cx);
-        } else {
-            ws.active = active
-                .and_then(|id| ws.tabs.iter().position(|t| t.read(cx).id == id))
-                .unwrap_or(0);
-            ws.active_tab().update(cx, |t, cx| t.focus_url(window, cx));
-        }
+        // The dock area reports every edit; the tab order, active tab and persisted layout follow.
+        let dock_area = ws.dock_area.clone();
+        ws._subs.push(cx.subscribe_in(
+            &dock_area,
+            window,
+            |this, _, event: &DockEvent, window, cx| {
+                if matches!(event, DockEvent::LayoutChanged) {
+                    this.sync_from_dock(window, cx);
+                }
+            },
+        ));
+        // `tabs` came out in dock order already; the active tab is the focused pane's.
+        let infos = ws.center_panes(cx);
+        ws.tabs = {
+            let mut by_panel: HashMap<PanelId, Entity<RequestTab>> = ws
+                .tabs
+                .iter()
+                .map(|t| (PanelId::from(t.entity_id()), t.clone()))
+                .collect();
+            let mut ordered = Vec::with_capacity(by_panel.len());
+            for pane in infos
+                .iter()
+                .filter(|p| p.node == primary_node)
+                .chain(infos.iter().filter(|p| p.node != primary_node))
+            {
+                for pid in &pane.panels {
+                    if let Some(tab) = by_panel.remove(pid) {
+                        ordered.push(tab);
+                    }
+                }
+            }
+            ordered
+        };
+        ws.active = infos
+            .iter()
+            .find(|p| p.node == focused_node)
+            .and_then(PaneInfo::active_panel)
+            .and_then(|pid| {
+                ws.tabs
+                    .iter()
+                    .position(|t| PanelId::from(t.entity_id()) == pid)
+            })
+            .unwrap_or(0);
+        ws.active_tab().update(cx, |t, cx| t.focus_url(window, cx));
 
         // 恢复出来的激活标签可能在很靠后的位置：光设 `active` 是不够的，标签栏还得滚 / 翻过去。
         // 但这两件事都要等布局算完才做得准，所以推迟到首帧之后（见函数注释）。
@@ -546,22 +674,222 @@ impl Workspace {
         self.theme
     }
 
-    pub fn new_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let split = self.split;
+    /// A fresh empty tab that lives in no pane yet. Its draft is written right away so a restart
+    /// finds it in `tab_order`.
+    fn make_blank_tab(
+        split: SplitDirection,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Entity<RequestTab> {
         let tab = cx.new(|cx| {
             let mut tab = RequestTab::new(Ulid::generate(), window, cx);
             tab.split = split;
             tab
         });
-        tab.update(cx, |t, cx| {
-            t.focus_url(window, cx);
-            // 立即写一份空草稿：重启时 workspace.json 的 tab_order 才找得到它
-            t.save_draft_now(cx);
-        });
-        self.tabs.push(tab);
-        self.active = self.tabs.len() - 1;
-        self.reveal_active_tab();
+        tab.update(cx, |t, cx| t.save_draft_now(cx));
+        tab
+    }
+
+    /// Every pane of the main area in layout order (left / top first).
+    pub(crate) fn center_panes(&self, cx: &App) -> Vec<PaneInfo> {
+        self.dock_area
+            .read(cx)
+            .layout(DockPlacement::Center)
+            .map(dock_sync::panes)
+            .unwrap_or_default()
+    }
+
+    /// The pane holding `tab`, and the tab's position inside it.
+    fn pane_of_tab(&self, tab: &Entity<RequestTab>, cx: &App) -> Option<(PaneInfo, usize)> {
+        let pid = PanelId::from(tab.entity_id());
+        self.center_panes(cx).into_iter().find_map(|pane| {
+            let ix = pane.panels.iter().position(|p| *p == pid)?;
+            Some((pane, ix))
+        })
+    }
+
+    pub(crate) fn primary_node(&self) -> NodeId {
+        self.primary_node
+    }
+
+    pub(crate) fn focused_node(&self) -> NodeId {
+        self.focused_node
+    }
+
+    /// Whether the main area holds more than one pane.
+    pub(crate) fn is_split(&self, cx: &App) -> bool {
+        self.center_panes(cx).len() > 1
+    }
+
+    #[cfg(test)]
+    pub fn pane_count(&self, cx: &App) -> usize {
+        self.center_panes(cx).len()
+    }
+
+    /// The tabs shown in the full-width primary strip, in strip order.
+    pub(crate) fn primary_tabs(&self, cx: &App) -> Vec<Entity<RequestTab>> {
+        let Some(pane) = self
+            .center_panes(cx)
+            .into_iter()
+            .find(|p| p.node == self.primary_node)
+        else {
+            return Vec::new();
+        };
+        pane.panels
+            .iter()
+            .filter_map(|pid| {
+                self.tabs
+                    .iter()
+                    .find(|t| PanelId::from(t.entity_id()) == *pid)
+                    .cloned()
+            })
+            .collect()
+    }
+
+    /// Position of the primary strip's selected tab within the strip.
+    pub(crate) fn primary_selected_ix(&self, cx: &App) -> usize {
+        self.center_panes(cx)
+            .into_iter()
+            .find(|p| p.node == self.primary_node)
+            .map(|p| p.active_ix.min(p.panels.len().saturating_sub(1)))
+            .unwrap_or(0)
+    }
+
+    /// Brings the workspace's own bookkeeping (tab order, active tab, focused / primary pane,
+    /// persisted layout) back in line with the dock area. Idempotent: events from the dock area
+    /// arrive after the edit that caused them, so it is safe to call both explicitly and from
+    /// the `LayoutChanged` subscription.
+    pub(crate) fn sync_from_dock(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let infos = self.center_panes(cx);
+        if !infos.iter().any(|p| p.node == self.primary_node)
+            && let Some(first) = infos.first()
+        {
+            self.primary_node = first.node;
+        }
+        if !infos.iter().any(|p| p.node == self.focused_node) {
+            self.focused_node = self.primary_node;
+        }
+
+        // Canonical order: the primary pane's tabs first, then the other panes in layout order.
+        let mut by_panel: HashMap<PanelId, Entity<RequestTab>> = self
+            .tabs
+            .iter()
+            .map(|t| (PanelId::from(t.entity_id()), t.clone()))
+            .collect();
+        let primary = self.primary_node;
+        let mut ordered = Vec::with_capacity(by_panel.len());
+        for pane in infos
+            .iter()
+            .filter(|p| p.node == primary)
+            .chain(infos.iter().filter(|p| p.node != primary))
+        {
+            for pid in &pane.panels {
+                if let Some(tab) = by_panel.remove(pid) {
+                    ordered.push(tab);
+                }
+            }
+        }
+        // Tabs the dock no longer holds were closed: closing a tab deletes its draft.
+        for (_, gone) in by_panel {
+            if let Some(store) = store(cx) {
+                store.delete_draft(gone.read(cx).id);
+            }
+        }
+        self.tabs = ordered;
+        if self.tabs.is_empty() {
+            // The workspace never shows an empty window: closing the last tab opens a new one.
+            self.new_tab(window, cx);
+            return;
+        }
+
+        let active_panel = infos
+            .iter()
+            .find(|p| p.node == self.focused_node)
+            .and_then(PaneInfo::active_panel);
+        self.active = active_panel
+            .and_then(|pid| {
+                self.tabs
+                    .iter()
+                    .position(|t| PanelId::from(t.entity_id()) == pid)
+            })
+            .unwrap_or(0);
+
+        let per_page = tabs_per_page(self.strip_width.get(), self.tab_rows);
+        let pages = page_count(self.primary_tabs(cx).len(), per_page);
+        self.tab_page = self.tab_page.min(pages.saturating_sub(1));
         self.persist_workspace(cx);
+        cx.notify();
+    }
+
+    /// Puts `tab` into the dock area where `at` says, focuses the pane that now holds it and
+    /// makes it the active tab.
+    fn place_tab(
+        &mut self,
+        tab: Entity<RequestTab>,
+        at: TabPlacement,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let pid = PanelId::from(tab.entity_id());
+        self.tabs.push(tab.clone());
+        // `add_panel_view` always lands in the first pane; move from there when needed.
+        let first = self
+            .dock_area
+            .read(cx)
+            .layout(DockPlacement::Center)
+            .and_then(|tree| dock_sync::left_top_pane(tree.root()));
+        self.dock_area.update(cx, |area, cx| {
+            area.add_panel_view(
+                panel_handle(tab.clone()),
+                DockPlacement::Center,
+                None,
+                window,
+                cx,
+            );
+            let target = match at {
+                TabPlacement::PaneEnd(node) if Some(node) == first => None,
+                TabPlacement::PaneEnd(node) => Some(InsertTarget::Tabs {
+                    node,
+                    ix: None,
+                    activate: true,
+                }),
+                TabPlacement::InPane { node, ix } => Some(InsertTarget::Tabs {
+                    node,
+                    ix: Some(ix),
+                    activate: true,
+                }),
+                TabPlacement::Beside { node, placement } => Some(InsertTarget::Split {
+                    node,
+                    placement,
+                    size: None,
+                }),
+            };
+            if let Some(target) = target {
+                area.move_panel(pid, target, window, cx);
+            }
+        });
+        if let Some(node) = self
+            .dock_area
+            .read(cx)
+            .layout(DockPlacement::Center)
+            .and_then(|tree| tree.find_panel_node(pid))
+        {
+            self.focused_node = node;
+        }
+        self.sync_from_dock(window, cx);
+    }
+
+    /// Opens a new empty tab in the pane that has focus.
+    pub fn new_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.new_tab_in_pane(self.focused_node, window, cx);
+    }
+
+    /// Opens a new empty tab at the end of pane `node`.
+    pub fn new_tab_in_pane(&mut self, node: NodeId, window: &mut Window, cx: &mut Context<Self>) {
+        let tab = Self::make_blank_tab(self.split, window, cx);
+        self.place_tab(tab.clone(), TabPlacement::PaneEnd(node), window, cx);
+        tab.update(cx, |t, cx| t.focus_url(window, cx));
+        self.reveal_active_tab(cx);
         cx.notify();
     }
 
@@ -579,19 +907,19 @@ impl Workspace {
         self.duplicate_tab(self.active, window, cx);
     }
 
-    /// 复制指定 Tab；`duplicate_active` 与标签右键菜单都走这里。
-    pub fn duplicate_tab(&mut self, source_ix: usize, window: &mut Window, cx: &mut Context<Self>) {
-        if source_ix >= self.tabs.len() {
-            return;
-        }
-        let (draft, raw_format, folder) = {
-            let t = self.tabs[source_ix].read(cx);
-            (t.draft(cx), t.raw_format, t.saved_folder)
+    /// An unsaved copy of `source`'s request (draft, body format, inherited folder and
+    /// environment), not yet placed in any pane.
+    fn duplicate_entity(
+        &mut self,
+        source: &Entity<RequestTab>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Entity<RequestTab> {
+        let (draft, raw_format, folder, environment) = {
+            let t = source.read(cx);
+            (t.draft(cx), t.raw_format, t.saved_folder, t.environment)
         };
-
-        // 复用 new_tab 的整套流程（建实体、带上 split、立即落草稿），它固定追加到末尾
-        self.new_tab(window, cx);
-        let tab = self.active_tab().clone();
+        let tab = Self::make_blank_tab(self.split, window, cx);
         tab.update(cx, |t, cx| {
             t.load_draft(&draft, window, cx);
             // load_draft 只在 body 是 raw 时才设格式；停在别的模式时同步一下，
@@ -600,23 +928,121 @@ impl Workspace {
             t.saved_id = None;
             // 副本依旧按源请求所在文件夹继承配置（相对 URL、继承鉴权才发得出去）
             t.saved_folder = folder;
+            // The copy keeps the source's environment, so the same request can be compared
+            // against another environment right next to it.
+            t.set_environment(environment, cx);
             // load_draft 走的是不发事件的程序化写入，不会置脏，这里手动标记
             t.mark_dirty(cx);
             t.save_draft_now(cx);
             cx.notify();
         });
+        tab
+    }
 
-        // new_tab 把副本追加在了末尾，挪到源 Tab 右边才符合「复制」的直觉
-        let from = self.tabs.len() - 1;
-        let to = source_ix + 1;
-        if to < from {
-            let tab = self.tabs.remove(from);
-            self.tabs.insert(to, tab);
-            self.active = to;
-            self.reveal_active_tab();
-            self.persist_workspace(cx);
-        }
+    /// 复制指定 Tab；`duplicate_active` 与标签右键菜单都走这里。
+    pub fn duplicate_tab(&mut self, source_ix: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(source) = self.tabs.get(source_ix).cloned() else {
+            return;
+        };
+        let Some((pane, ix)) = self.pane_of_tab(&source, cx) else {
+            return;
+        };
+        let tab = self.duplicate_entity(&source, window, cx);
+        // 副本插在源 Tab 右边才符合「复制」的直觉
+        self.place_tab(
+            tab,
+            TabPlacement::InPane {
+                node: pane.node,
+                ix: ix + 1,
+            },
+            window,
+            cx,
+        );
+        self.reveal_active_tab(cx);
         cx.notify();
+    }
+
+    /// Copies a tab into a new pane beside its own: compare the same request side by side
+    /// (for example against another environment).
+    pub fn duplicate_tab_to_split(
+        &mut self,
+        id: TabId,
+        placement: Placement,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(source) = self.tab_by_id(id, cx) else {
+            return;
+        };
+        let Some((pane, _)) = self.pane_of_tab(&source, cx) else {
+            return;
+        };
+        let tab = self.duplicate_entity(&source, window, cx);
+        self.place_tab(
+            tab,
+            TabPlacement::Beside {
+                node: pane.node,
+                placement,
+            },
+            window,
+            cx,
+        );
+        self.reveal_active_tab(cx);
+        cx.notify();
+    }
+
+    /// Whether [`Self::split_tab`] has anything to do for `id` (its pane holds other tabs).
+    pub(crate) fn can_split_tab(&self, id: TabId, cx: &App) -> bool {
+        self.tab_by_id(id, cx)
+            .and_then(|tab| self.pane_of_tab(&tab, cx))
+            .is_some_and(|(pane, _)| pane.panels.len() > 1)
+    }
+
+    /// Moves a tab into a new pane beside the one it is in. Does nothing for the only tab of
+    /// its pane (there would be nothing left to split from).
+    pub fn split_tab(
+        &mut self,
+        id: TabId,
+        placement: Placement,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(tab) = self.tab_by_id(id, cx) else {
+            return;
+        };
+        let Some((pane, _)) = self.pane_of_tab(&tab, cx) else {
+            return;
+        };
+        if pane.panels.len() < 2 {
+            return;
+        }
+        let pid = PanelId::from(tab.entity_id());
+        self.dock_area.update(cx, |area, cx| {
+            area.move_panel(
+                pid,
+                InsertTarget::Split {
+                    node: pane.node,
+                    placement,
+                    size: None,
+                },
+                window,
+                cx,
+            );
+        });
+        if let Some(node) = self
+            .dock_area
+            .read(cx)
+            .layout(DockPlacement::Center)
+            .and_then(|tree| tree.find_panel_node(pid))
+        {
+            self.focused_node = node;
+        }
+        self.sync_from_dock(window, cx);
+        self.reveal_active_tab(cx);
+    }
+
+    pub(crate) fn tab_by_id(&self, id: TabId, cx: &App) -> Option<Entity<RequestTab>> {
+        self.tabs.iter().find(|t| t.read(cx).id == id).cloned()
     }
 
     /// Open a new Network Diagnostics tab next to the active tab, pre-filled with its URL and
@@ -631,12 +1057,15 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if source_ix >= self.tabs.len() {
+        let Some(source) = self.tabs.get(source_ix).cloned() else {
             return;
-        }
-        let (url, folder) = {
-            let t = self.tabs[source_ix].read(cx);
-            (t.draft(cx).url, t.saved_folder)
+        };
+        let Some((pane, ix)) = self.pane_of_tab(&source, cx) else {
+            return;
+        };
+        let (url, folder, environment) = {
+            let t = source.read(cx);
+            (t.draft(cx).url, t.saved_folder, t.environment)
         };
 
         let draft = getcat_core::model::RequestDraft {
@@ -645,94 +1074,131 @@ impl Workspace {
             ..Default::default()
         };
 
-        self.new_tab(window, cx);
-        let tab = self.active_tab().clone();
+        let tab = Self::make_blank_tab(self.split, window, cx);
         tab.update(cx, |t, cx| {
             t.load_draft(&draft, window, cx);
             t.saved_id = None;
             t.saved_folder = folder;
+            t.set_environment(environment, cx);
             t.mark_dirty(cx);
             t.save_draft_now(cx);
             t.focus_url(window, cx);
             cx.notify();
         });
-
         // Position the new diagnostics tab immediately to the right of the source tab.
-        let from = self.tabs.len() - 1;
-        let to = source_ix + 1;
-        if to < from {
-            let tab = self.tabs.remove(from);
-            self.tabs.insert(to, tab);
-            self.active = to;
-            self.reveal_active_tab();
-            self.persist_workspace(cx);
-        }
+        self.place_tab(
+            tab,
+            TabPlacement::InPane {
+                node: pane.node,
+                ix: ix + 1,
+            },
+            window,
+            cx,
+        );
+        self.reveal_active_tab(cx);
         cx.notify();
     }
 
     pub fn close_tab(&mut self, ix: usize, window: &mut Window, cx: &mut Context<Self>) {
-        if ix >= self.tabs.len() {
+        let Some(tab) = self.tabs.get(ix).cloned() else {
             return;
-        }
-        // 关闭 Tab = 删草稿文件（spec §9.3）；关最后一个时先删再新建
-        let closing = self.tabs[ix].read(cx).id;
-        if let Some(store) = store(cx) {
-            store.delete_draft(closing);
-        }
-        if self.tabs.len() == 1 {
-            self.tabs.clear();
-            self.new_tab(window, cx);
-            return;
-        }
-        let len = self.tabs.len();
-        self.tabs.remove(ix);
-        self.active = active_after_close(self.active, ix, len);
-        self.reveal_active_tab();
-        self.persist_workspace(cx);
-        cx.notify();
+        };
+        // 关闭 Tab = 删草稿文件（spec §9.3）：`sync_from_dock` 发现它已不在面板里时删除；
+        // 关最后一个时先删再新建
+        self.dock_area
+            .update(cx, |area, cx| area.remove_panel(tab, window, cx));
+        self.sync_from_dock(window, cx);
+        self.reveal_active_tab(cx);
     }
 
     /// 关闭除 `keep` 之外的所有 Tab。
     ///
-    /// 从后往前删：正序删会让后面的下标一路前移，`keep` 自己也会跟着漂。
     /// 每个都要删草稿文件，语义与 [`Self::close_tab`] 一致。
-    pub fn close_other_tabs(&mut self, keep: usize, cx: &mut Context<Self>) {
+    pub fn close_other_tabs(&mut self, keep: usize, window: &mut Window, cx: &mut Context<Self>) {
         if keep >= self.tabs.len() || self.tabs.len() == 1 {
             return;
         }
-        for ix in (0..self.tabs.len()).rev() {
-            if ix == keep {
-                continue;
-            }
-            if let Some(store) = store(cx) {
-                store.delete_draft(self.tabs[ix].read(cx).id);
-            }
-            self.tabs.remove(ix);
+        let keeper = self.tabs[keep].clone();
+        if let Some((pane, _)) = self.pane_of_tab(&keeper, cx) {
+            self.focused_node = pane.node;
         }
-        self.active = 0;
-        self.reveal_active_tab();
-        self.persist_workspace(cx);
-        cx.notify();
+        let others: Vec<Entity<RequestTab>> = self
+            .tabs
+            .iter()
+            .filter(|t| **t != keeper)
+            .cloned()
+            .collect();
+        self.dock_area.update(cx, |area, cx| {
+            for tab in others {
+                area.remove_panel(tab, window, cx);
+            }
+        });
+        self.sync_from_dock(window, cx);
+        self.reveal_active_tab(cx);
     }
 
     /// 关闭所有 Tab。工作区不留空窗——照 [`Self::close_tab`] 关最后一个时的做法补一个新的。
     pub fn close_all_tabs(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        for tab in &self.tabs {
+        for tab in std::mem::take(&mut self.tabs) {
             if let Some(store) = store(cx) {
                 store.delete_draft(tab.read(cx).id);
             }
         }
-        self.tabs.clear();
-        // new_tab 自己会 persist + notify
-        self.new_tab(window, cx);
+        let tab = Self::make_blank_tab(self.split, window, cx);
+        self.tabs.push(tab.clone());
+        let layout = DockLayout::tabs().panel_view(panel_handle(tab.clone()), cx);
+        self.dock_area
+            .update(cx, |area, cx| area.set_center(layout, window, cx));
+        if let Some(node) = self
+            .dock_area
+            .read(cx)
+            .layout(DockPlacement::Center)
+            .and_then(|tree| dock_sync::left_top_pane(tree.root()))
+        {
+            self.primary_node = node;
+            self.focused_node = node;
+        }
+        tab.update(cx, |t, cx| t.focus_url(window, cx));
+        self.sync_from_dock(window, cx);
+        self.reveal_active_tab(cx);
     }
 
-    pub fn activate(&mut self, ix: usize, cx: &mut Context<Self>) {
-        if ix < self.tabs.len() && ix != self.active {
-            self.active = ix;
-            self.reveal_active_tab();
-            self.persist_workspace(cx);
-            cx.notify();
+    /// Makes tab `ix` the active one: shows it in its pane, focuses that pane and, when another
+    /// pane is zoomed, leaves the zoom so the tab is actually visible.
+    pub fn activate(&mut self, ix: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(tab) = self.tabs.get(ix).cloned() else {
+            return;
+        };
+        let Some((pane, _)) = self.pane_of_tab(&tab, cx) else {
+            return;
+        };
+        if ix == self.active && pane.node == self.focused_node {
+            return;
+        }
+        let pid = PanelId::from(tab.entity_id());
+        self.dock_area.update(cx, |area, cx| {
+            if area
+                .zoomed_group()
+                .is_some_and(|zoomed| zoomed != pane.node)
+            {
+                area.set_zoomed_out(window, cx);
+            }
+            area.select_panel(pid, window, cx);
+        });
+        self.focused_node = pane.node;
+        self.sync_from_dock(window, cx);
+        self.reveal_active_tab(cx);
+    }
+
+    /// Gives pane `node` the keyboard / action focus (clicking inside it does this).
+    pub(crate) fn focus_pane(&mut self, node: NodeId, window: &mut Window, cx: &mut Context<Self>) {
+        if self.focused_node == node {
+            return;
+        }
+        self.focused_node = node;
+        self.sync_from_dock(window, cx);
+        if self.open_tool == Some(ToolSection::CodeGen) {
+            self.refresh_code_sheet(window, cx);
         }
     }
 
@@ -741,32 +1207,88 @@ impl Workspace {
     }
 
     /// 拖动只搬实体，当前请求、编辑器和响应仍然属于原来的标签。
-    pub(crate) fn move_tab(&mut self, source: TabId, target: TabId, cx: &mut Context<Self>) {
-        let (Some(from), Some(to)) = (self.tab_index(source, cx), self.tab_index(target, cx))
+    ///
+    /// Both tabs belong to the primary strip; the dragged tab takes the target's position.
+    pub(crate) fn move_tab(
+        &mut self,
+        source: TabId,
+        target: TabId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let (Some(source_tab), Some(target_tab)) =
+            (self.tab_by_id(source, cx), self.tab_by_id(target, cx))
         else {
             return;
         };
-        if from == to {
+        let Some((pane, _)) = self.pane_of_tab(&source_tab, cx) else {
             return;
-        }
+        };
+        let Some(to) = pane
+            .panels
+            .iter()
+            .position(|p| *p == PanelId::from(target_tab.entity_id()))
+        else {
+            return;
+        };
         let active = self.active_tab();
-        let tab = self.tabs.remove(from);
-        self.tabs.insert(to, tab);
-        self.active = self.tabs.iter().position(|tab| *tab == active).unwrap_or(0);
+        let source_pid = PanelId::from(source_tab.entity_id());
+        let active_pid = PanelId::from(active.entity_id());
+        self.dock_area.update(cx, |area, cx| {
+            area.move_panel(
+                source_pid,
+                InsertTarget::Tabs {
+                    node: pane.node,
+                    ix: Some(to),
+                    activate: false,
+                },
+                window,
+                cx,
+            );
+            // Moving another tab around must not change which tab is selected.
+            area.select_panel(active_pid, window, cx);
+        });
         // 不 reveal_active_tab：拖其他标签时不能把视口拉回当前请求。
-        self.persist_workspace(cx);
-        cx.notify();
+        self.sync_from_dock(window, cx);
+    }
+
+    /// A tab dragged out of another pane (or reordered) lands in the primary strip.
+    pub(crate) fn drop_panel_on_primary(
+        &mut self,
+        panel: PanelId,
+        ix: Option<usize>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let node = self.primary_node;
+        self.dock_area.update(cx, |area, cx| {
+            area.move_panel(
+                panel,
+                InsertTarget::Tabs {
+                    node,
+                    ix,
+                    activate: true,
+                },
+                window,
+                cx,
+            );
+        });
+        self.focused_node = node;
+        self.sync_from_dock(window, cx);
+        self.reveal_active_tab(cx);
     }
 
     /// 让激活的标签露出来。标签多到装不下时，不这么做就会出现「新建了标签却看不见」。
     ///
-    /// 单行滚动、多行翻页——两种模式各有各的「露出来」。
-    fn reveal_active_tab(&mut self) {
+    /// 单行滚动、多行翻页——两种模式各有各的「露出来」。The primary strip only shows the
+    /// primary pane's tabs, so it is that pane's selected tab that gets revealed.
+    fn reveal_active_tab(&mut self, cx: &App) {
+        let ix = self.primary_selected_ix(cx);
         if self.tab_rows > 1 {
             let per_page = tabs_per_page(self.strip_width.get(), self.tab_rows);
-            self.tab_page = self.active / per_page.max(1);
+            self.tab_page = ix / per_page.max(1);
         } else {
-            self.tab_scroll.scroll_to_item(self.active);
+            self.tab_scroll.scroll_to_item(ix);
         }
     }
 
@@ -791,7 +1313,7 @@ impl Workspace {
         fn reveal(ws: &WeakEntity<Workspace>, cx: &mut App) {
             let Some(ws) = ws.upgrade() else { return };
             ws.update(cx, |ws, cx| {
-                ws.reveal_active_tab();
+                ws.reveal_active_tab(cx);
                 cx.notify();
             });
         }
@@ -816,7 +1338,7 @@ impl Workspace {
     pub fn step_tabs(&mut self, dir: i32, cx: &mut Context<Self>) {
         if self.tab_rows > 1 {
             let per_page = tabs_per_page(self.strip_width.get(), self.tab_rows);
-            let pages = page_count(self.tabs.len(), per_page);
+            let pages = page_count(self.primary_tabs(cx).len(), per_page);
             let next = self.tab_page as i32 + dir;
             self.tab_page = next.clamp(0, pages as i32 - 1) as usize;
         } else {
@@ -832,7 +1354,7 @@ impl Workspace {
     /// 单行 ⇄ 多行。切过去时把当前标签所在那页翻出来，免得切完发现选中的标签不见了。
     pub fn toggle_tab_rows(&mut self, cx: &mut Context<Self>) {
         self.tab_rows = next_tab_rows(self.tab_rows);
-        self.reveal_active_tab();
+        self.reveal_active_tab(cx);
         self.persist_workspace(cx);
         cx.notify();
     }
@@ -845,6 +1367,7 @@ impl Workspace {
         self.tab_page
     }
 
+    #[cfg(test)]
     pub fn active_index(&self) -> usize {
         self.active
     }
@@ -864,8 +1387,11 @@ impl Workspace {
     }
 
     /// 渲染标签栏需要的每个 Tab 的信息。
+    ///
+    /// Only the primary pane's tabs: the strip at the top shows them, every other pane draws its
+    /// own compact strip.
     pub(crate) fn tabs_meta(&self, cx: &App) -> Vec<(TabId, RequestBadge, SharedString, bool)> {
-        self.tabs
+        self.primary_tabs(cx)
             .iter()
             .map(|t| {
                 let t = t.read(cx);
@@ -883,6 +1409,7 @@ impl Workspace {
 
     /// 当前布局的快照（spec §9.1 工作区状态）。
     pub(crate) fn workspace_state(&self, cx: &App) -> WorkspaceState {
+        let dock_layout = self.export_dock_layout(cx);
         WorkspaceState {
             tab_order: self.tabs.iter().map(|t| t.read(cx).id).collect(),
             active: self.tabs.get(self.active).map(|t| t.read(cx).id),
@@ -896,7 +1423,19 @@ impl Workspace {
                 ids.sort();
                 ids
             },
+            dock_layout,
         }
+    }
+
+    /// The pane layout in its persisted form; `None` while there is a single pane (the flat
+    /// `tab_order` / `active` already describe it).
+    fn export_dock_layout(&self, cx: &App) -> Option<SavedDockNode> {
+        let state = self.dock_area.read(cx).dump(cx).center;
+        let primary_tab = self.primary_tabs(cx).first().map(|t| t.read(cx).id);
+        let valid: Vec<TabId> = self.tabs.iter().map(|t| t.read(cx).id).collect();
+        dock_sync::saved_from_state(&state, primary_tab)
+            .and_then(|node| node.reconcile(&valid))
+            .filter(|node| node.pane_count() > 1)
     }
 
     /// 布局 / 顺序改动 → 写 workspace.json（写入线程合并 500 ms 内的多次改动）。
@@ -1360,10 +1899,7 @@ impl Workspace {
             },
             PaletteItem::Saved(id) => self.open_saved(id, window, cx),
             PaletteItem::Folder(id) => self.reveal_folder(id, cx),
-            PaletteItem::Environment(id) => {
-                variables::set_active_environment(cx, id);
-                cx.notify();
-            }
+            PaletteItem::Environment(id) => self.select_environment(id, window, cx),
             PaletteItem::History(id) => self.open_history_entry(id, window, cx),
         }
     }
@@ -1642,12 +2178,22 @@ impl Workspace {
     }
 
     /// 点标题：标题行变成输入框，预填当前名并全选、拿到焦点。
+    #[cfg(test)]
     pub fn start_title_edit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let tab = self.active_tab();
-        let (id, title) = {
-            let t = tab.read(cx);
-            (t.id, t.title(cx))
+        let id = self.active_tab().read(cx).id;
+        self.start_title_edit_for(id, window, cx);
+    }
+
+    /// Edits the title of one tab in place (each pane has its own title row); the tab's pane
+    /// takes focus first.
+    pub fn start_title_edit_for(&mut self, id: TabId, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(tab) = self.tab_by_id(id, cx) else {
+            return;
         };
+        if let Some((pane, _)) = self.pane_of_tab(&tab, cx) {
+            self.focus_pane(pane.node, window, cx);
+        }
+        let title = tab.read(cx).title(cx);
         // 先聚焦再全选：聚焦会把光标放回末尾、清掉已有选区
         self.title_editor.update(cx, |input, cx| {
             input.set_value(title, window, cx);
@@ -1673,6 +2219,28 @@ impl Workspace {
 
     /// 标题行里的标题：展示态是可点的名字（悬停给一层浅底，提示能改），
     /// 编辑态换成输入框。Esc 由输入框冒泡上来的 `Escape` action 在这一层接住。
+    /// The title row of one pane: request path and name (click to rename), the tab's environment
+    /// switcher and, when given, `extra` controls (the zoom button of the primary pane).
+    pub(crate) fn render_pane_title_row(
+        &self,
+        tab: &Entity<RequestTab>,
+        extra: Option<AnyElement>,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let title = self.render_title(tab, cx);
+        let switcher =
+            render_tab_env_switcher(tab, cx.entity().downgrade(), self.environment_label(cx), cx);
+        let trailing = h_flex()
+            .gap_1()
+            .items_center()
+            .child(switcher)
+            .children(extra)
+            .into_any_element();
+        tab.read(cx)
+            .render_title_row(title, trailing, cx)
+            .into_any_element()
+    }
+
     fn render_title(&self, tab: &Entity<RequestTab>, cx: &mut Context<Self>) -> AnyElement {
         let editing = self.editing_title == Some(tab.read(cx).id);
         if editing {
@@ -1689,6 +2257,7 @@ impl Workspace {
                 )
                 .into_any_element();
         }
+        let id = tab.read(cx).id;
         let title = tab.read(cx).title(cx);
         let hover_bg = cx.theme().secondary_hover;
         div()
@@ -1700,7 +2269,9 @@ impl Workspace {
             .rounded(cx.theme().radius)
             .hover(move |s| s.bg(hover_bg))
             .tooltip(|window, cx| Tooltip::new(tr!("url_bar.rename_hint")).build(window, cx))
-            .on_click(cx.listener(|this, _, window, cx| this.start_title_edit(window, cx)))
+            .on_click(
+                cx.listener(move |this, _, window, cx| this.start_title_edit_for(id, window, cx)),
+            )
             .child(
                 div()
                     .truncate()
@@ -1983,7 +2554,7 @@ impl Workspace {
             .iter()
             .position(|t| t.read(cx).saved_id == Some(id))
         {
-            self.activate(ix, cx);
+            self.activate(ix, window, cx);
             return;
         }
         let Some(request) = self.saved.iter().find(|r| r.id == id).cloned() else {
@@ -2907,18 +3478,6 @@ fn next_order(tree: &Collections, parent: Option<Ulid>) -> i64 {
         .unwrap_or(0)
 }
 
-pub(crate) fn active_after_close(active: usize, closing: usize, len: usize) -> usize {
-    let new_len = len - 1;
-    if active >= new_len {
-        // 关掉的是末尾且它就是 active：夹到新的末尾。
-        new_len.saturating_sub(1)
-    } else if closing < active {
-        active - 1
-    } else {
-        active
-    }
-}
-
 /// 按 workspace.json 的 tab_order 排列草稿：顺序里没有文件的 id 跳过；没被提到的草稿按 id（即创建时间）追加。
 /// 返回排好序的草稿与（仍然存在的）激活 Tab。
 pub(crate) fn order_drafts(
@@ -3483,11 +4042,31 @@ impl Workspace {
         // 生成的代码要等于真正发出去的请求：变量展开，但前置操作不在这里跑（它有副作用）
         let chain = collections::chain(cx, folder);
         let (draft, _) = collections::effective_draft(cx, folder, draft);
-        let draft = variables::resolve(cx, &chain, draft).draft;
+        let env_id = tab.read(cx).effective_environment(cx);
+        let draft = variables::resolve_for_env(cx, &chain, env_id, draft).draft;
         let disabled = settings::settings(cx).request.disabled_default_headers;
         self.code_sheet.update(cx, |sheet, cx| {
             sheet.load(draft, disabled, window, cx);
         });
+    }
+
+    /// Pins one tab to `env` (or releases it back to the global environment). The code drawer
+    /// follows when it shows that tab.
+    pub fn select_tab_environment(
+        &mut self,
+        id: TabId,
+        env: TabEnvironment,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(ix) = self.tab_index(id, cx) else {
+            return;
+        };
+        self.tabs[ix].update(cx, |tab, cx| tab.set_environment(env, cx));
+        if self.open_tool == Some(ToolSection::CodeGen) && ix == self.active {
+            self.refresh_code_sheet(window, cx);
+        }
+        cx.notify();
     }
 
     /// 标签栏环境切换器的动作：`None` 表示「不用环境」。
@@ -3529,15 +4108,6 @@ impl Render for Workspace {
             self.panels_normalize_pending = false;
             self.reset_workspace_panels(cx);
         }
-        let active = self.active_tab();
-        // 标题行（「分类 › 请求名」+ 右端的环境切换器）在这一层画：切换器要握 Workspace，
-        // 而标题取自当前 Tab。先建切换器再读 Tab，免得 `cx` 的可变与只读借用打架。
-        let env_switcher = self.render_env_switcher(cx).into_any_element();
-        let title = self.render_title(&active, cx);
-        let title_row = active
-            .read(cx)
-            .render_title_row(title, env_switcher, cx)
-            .into_any_element();
         let sidebar_width = px(self.sidebar_width.unwrap_or(SIDEBAR_DEFAULT_WIDTH));
         // Dialog / Sheet / Notification 层由窗口根 Root 自动托管（GPUI Kit 0.7 起），这里不必再手动渲染。
         // 根元素持有焦点（track_focus）：给它 id + role，否则 gpui 会在日志里提示聚焦元素缺少 role
@@ -3651,8 +4221,15 @@ impl Render for Workspace {
                                                     .min_w_0()
                                                     .gap_3()
                                                     .child(self.render_tab_strip(cx))
-                                                    .child(title_row)
-                                                    .child(div().flex_1().min_h_0().child(active)),
+                                                    // Panes (each with its own title row) live in
+                                                    // the dock area under the primary strip.
+                                                    .child(
+                                                        div()
+                                                            .flex_1()
+                                                            .min_h_0()
+                                                            .min_w_0()
+                                                            .child(self.dock_area.clone()),
+                                                    ),
                                             ),
                                         ),
                                 ),
@@ -3693,7 +4270,7 @@ fn history_limit(cx: &App) -> usize {
 mod tests {
     use getcat_core::model::{RequestDraft, TabDraft, Ulid, WorkspaceState};
 
-    use super::{active_after_close, order_drafts};
+    use super::order_drafts;
 
     fn draft(id: Ulid) -> TabDraft {
         TabDraft {
@@ -3702,6 +4279,7 @@ mod tests {
             saved_id: None,
             dirty: false,
             folder: None,
+            environment: getcat_core::model::TabEnvironment::Inherit,
         }
     }
 
@@ -3743,35 +4321,5 @@ mod tests {
         let ids: Vec<Ulid> = ordered.iter().map(|d| d.id).collect();
         assert_eq!(ids, vec![a, b]);
         assert_eq!(active, None);
-    }
-
-    #[test]
-    fn closing_left_of_active_shifts_active_left() {
-        assert_eq!(active_after_close(2, 0, 4), 1);
-        assert_eq!(active_after_close(1, 0, 3), 0);
-    }
-
-    #[test]
-    fn closing_active_keeps_index_pointing_at_right_neighbour() {
-        assert_eq!(active_after_close(1, 1, 3), 1);
-        assert_eq!(active_after_close(0, 0, 2), 0);
-    }
-
-    #[test]
-    fn closing_last_active_clamps_to_new_last() {
-        assert_eq!(active_after_close(2, 2, 3), 1);
-        assert_eq!(active_after_close(1, 1, 2), 0);
-    }
-
-    #[test]
-    fn closing_right_of_active_leaves_active_alone() {
-        assert_eq!(active_after_close(0, 1, 3), 0);
-        assert_eq!(active_after_close(1, 2, 4), 1);
-    }
-
-    #[test]
-    fn closing_the_only_tab_is_total() {
-        // close_tab 在 len == 1 时走"先删再新建"，不会调到这里；但函数本身不得 panic
-        assert_eq!(active_after_close(0, 0, 1), 0);
     }
 }

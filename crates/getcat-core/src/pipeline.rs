@@ -26,17 +26,41 @@ pub fn prepare_send(
     chain: &[Ulid],
     overlay: &[Variable],
 ) -> PreparedSend {
+    prepare_send_with_env(draft, sets, chain, sets.active_environment, overlay)
+}
+
+/// Same as [`prepare_send`], but variables resolve (and pre-ops write) against `env_id` instead of
+/// the workspace's active environment, so a tab can pin its own environment.
+///
+/// The returned `next` keeps the original `active_environment`: committing it must never change
+/// which environment the rest of the workspace follows.
+pub fn prepare_send_with_env(
+    draft: RequestDraft,
+    sets: &VariableSets,
+    chain: &[Ulid],
+    env_id: Option<Ulid>,
+    overlay: &[Variable],
+) -> PreparedSend {
     if !draft.pre_ops.iter().any(|o| o.enabled) {
         return PreparedSend {
             next: None,
             pre_results: Vec::new(),
-            resolved: vars::resolve_draft(draft, &sets.context(chain).with_overlay(overlay)),
+            resolved: vars::resolve_draft(
+                draft,
+                &sets.context_for_env(chain, env_id).with_overlay(overlay),
+            ),
         };
     }
     let mut next = sets.clone();
+    // Pre-ops address "the active environment"; point it at the tab's environment while they run.
+    next.active_environment = env_id;
     let pre = ops::run_pre_ops_with(&draft.pre_ops, &mut next, chain, overlay);
-    let mut resolved = vars::resolve_draft(draft, &next.context(chain).with_overlay(overlay));
+    let mut resolved = vars::resolve_draft(
+        draft,
+        &next.context_for_env(chain, env_id).with_overlay(overlay),
+    );
     resolved.unresolved.extend(pre.unresolved);
+    next.active_environment = sets.active_environment;
     PreparedSend {
         next: Some(next),
         pre_results: pre.results,
@@ -126,5 +150,70 @@ mod tests {
         let row = vec![Variable::new("host", "data.example")];
         let p = prepare_send(draft("https://{{host}}/"), &sets(), &[], &row);
         assert_eq!(p.resolved.draft.url, "https://data.example/");
+    }
+
+    #[test]
+    fn prepare_send_with_env_resolves_against_the_chosen_environment() {
+        let mut base = sets();
+        let other = Environment {
+            id: Ulid::generate(),
+            name: "prod".into(),
+            variables: vec![Variable::new("host", "prod.example")],
+        };
+        let other_id = other.id;
+        base.environments.push(other);
+        let global_env = base.active_environment;
+
+        let p = prepare_send_with_env(draft("https://{{host}}/"), &base, &[], Some(other_id), &[]);
+        assert_eq!(p.resolved.draft.url, "https://prod.example/");
+        let p = prepare_send_with_env(draft("https://{{host}}/"), &base, &[], None, &[]);
+        assert_eq!(p.resolved.draft.url, "https://global.example/");
+        assert_eq!(base.active_environment, global_env);
+    }
+
+    #[test]
+    fn pre_ops_write_the_tab_environment_without_touching_the_global_one() {
+        let mut base = sets();
+        let other = Environment {
+            id: Ulid::generate(),
+            name: "prod".into(),
+            variables: Vec::new(),
+        };
+        let other_id = other.id;
+        base.environments.push(other);
+        let global_env = base.active_environment;
+
+        let mut d = draft("https://h/{{token}}");
+        d.pre_ops.push(PreOp {
+            enabled: true,
+            kind: PreOpKind::SetVariable {
+                scope: VarScope::Environment,
+                key: "token".into(),
+                value: "t-prod".into(),
+            },
+        });
+        let p = prepare_send_with_env(d, &base, &[], Some(other_id), &[]);
+        assert_eq!(p.resolved.draft.url, "https://h/t-prod");
+        let next = p.next.expect("pre-ops produce a copy");
+        assert_eq!(
+            next.active_environment, global_env,
+            "committing the copy must not move the global environment"
+        );
+        assert!(
+            next.env(Some(other_id))
+                .unwrap()
+                .variables
+                .iter()
+                .any(|v| v.key == "token" && v.value == "t-prod")
+        );
+        assert!(
+            !next
+                .active_env()
+                .unwrap()
+                .variables
+                .iter()
+                .any(|v| v.key == "token"),
+            "the globally active environment is untouched"
+        );
     }
 }

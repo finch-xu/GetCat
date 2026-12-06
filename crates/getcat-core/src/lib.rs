@@ -8,6 +8,7 @@ pub mod cookies;
 pub mod detect;
 pub mod diag;
 pub mod diff;
+pub mod dock_layout;
 pub mod export;
 pub mod folders;
 pub mod fuzzy;

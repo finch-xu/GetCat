@@ -147,12 +147,13 @@ fn is_extracted_var_secret(
     sets: &VariableSets,
     scope: VarScope,
     folder: Option<Ulid>,
+    env_id: Option<Ulid>,
     key: &str,
 ) -> bool {
     let vars = match scope {
         VarScope::Global => sets.globals.as_slice(),
         VarScope::Environment => sets
-            .active_env()
+            .env(env_id)
             .map(|e| e.variables.as_slice())
             .unwrap_or(&[]),
         VarScope::Folder => folder.map(|id| sets.folder_vars(id)).unwrap_or(&[]),
@@ -161,7 +162,12 @@ fn is_extracted_var_secret(
 }
 
 /// 「操作」页签：前置在前、后置在后，每条一行：状态色圆点 + 操作描述 + 原因 / 提取值。
-fn render_ops_report(report: &OpsReport, folder: Option<Ulid>, cx: &App) -> AnyElement {
+fn render_ops_report(
+    report: &OpsReport,
+    folder: Option<Ulid>,
+    env_id: Option<Ulid>,
+    cx: &App,
+) -> AnyElement {
     let sets = variables::variables(cx);
     // 每次渲染只算一遍、排一次序，逐行复用——secret 列表与行数无关
     let secrets = secret_values(sets);
@@ -224,7 +230,7 @@ fn render_ops_report(report: &OpsReport, folder: Option<Ulid>, cx: &App) -> AnyE
             .iter()
             .find(|e| e.index == ix)
             .map(|e| {
-                let value = if is_extracted_var_secret(sets, e.scope, folder, &e.key) {
+                let value = if is_extracted_var_secret(sets, e.scope, folder, env_id, &e.key) {
                     "••••••".to_string()
                 } else {
                     e.value.clone()
@@ -614,7 +620,12 @@ impl RequestTab {
                 if section == ResponseSection::Ops
                     && let Some(report) = ops
                 {
-                    return render_ops_report(report, self.saved_folder, cx);
+                    return render_ops_report(
+                        report,
+                        self.saved_folder,
+                        self.effective_environment(cx),
+                        cx,
+                    );
                 }
                 v_flex()
                     .size_full()
@@ -670,7 +681,12 @@ impl RequestTab {
                 ResponseSection::Headers => self.render_headers(view, cx),
                 ResponseSection::Advanced => self.render_advanced_info(view, cx),
                 ResponseSection::Ops => match ops {
-                    Some(report) => render_ops_report(report, self.saved_folder, cx),
+                    Some(report) => render_ops_report(
+                        report,
+                        self.saved_folder,
+                        self.effective_environment(cx),
+                        cx,
+                    ),
                     // 没有报告时页签本就不出现，防御性地回落到 Body
                     None => self.render_body_view(body, view, cx),
                 },

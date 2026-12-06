@@ -1,6 +1,6 @@
 //! 一个请求 Tab 的全部状态：输入组件实体、响应状态、视图选择。
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -16,7 +16,7 @@ use getcat_core::http::{self, BodyStore, HttpResponse, RequestError, guess_conte
 use getcat_core::model::{
     BodyKind, DiagSettings, HistoryEntry, HistoryResponse, KeyValue, McpSettings, Method, PostOp,
     PreOp, RawFormat, RequestBadge, RequestDraft, RequestKind, RequestOptions, SplitDirection,
-    TabDraft, TabId, Ulid, WsTemplate, now_ms,
+    TabDraft, TabEnvironment, TabId, Ulid, WsTemplate, now_ms,
 };
 use getcat_core::ops::{self, OpOutcome};
 use getcat_core::url::extract_path_params;
@@ -24,15 +24,17 @@ use getcat_core::ws;
 // 显式导入而非 `use gpui_kit::*`：本文件内 `#[cfg(test)] mod tests { use super::*; #[test] .. }`
 // 若通过通配符引入 `gpui_kit::test`（gpui 重导出的 `#[proc_macro_attribute]`），会与标准库的
 // `#[test]` 属性同名冲突，导致该属性宏对自身生成的 `#[test]` 反复展开直至递归上限溢出。
+use gpui_kit::component::dock::{BasePanel, Panel, PanelControl, PanelEvent, PanelState};
 use gpui_kit::component::input::{EditorState, InputEvent, InputState, Search};
 use gpui_kit::component::resizable::resizable_panel;
 use gpui_kit::component::scroll::ScrollbarHandle as _;
 use gpui_kit::component::v_flex;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    App, AppContext, Axis, ClipboardItem, Context, Div, Entity, Global, IntoElement, ParentElement,
-    PathPromptOptions, Render, ScrollHandle, ScrollStrategy, SharedString, Styled, Subscription,
-    Task, UniformListScrollHandle, Window, div, point, px,
+    App, AppContext, Axis, ClipboardItem, Context, Div, Entity, EventEmitter, FocusHandle,
+    Focusable, Global, IntoElement, ParentElement, PathPromptOptions, Render, ScrollHandle,
+    ScrollStrategy, SharedString, Styled, Subscription, Task, UniformListScrollHandle, Window,
+    canvas, div, point, px,
 };
 
 use tokio::sync::mpsc;
@@ -363,6 +365,9 @@ pub struct RequestTab {
     /// 缓存在 Tab 上是因为 ⌘⏎ 的 listener 在 `Workspace::update` 内部 `update` 本实体，
     /// 这里没法回读 Workspace（重入会 panic）。同步点与 `saved_name` 相同。
     pub saved_folder: Option<Ulid>,
+    /// Environment override of this tab; by default it follows the workspace's active one.
+    /// Persisted in the tab draft, not in the saved request.
+    pub environment: TabEnvironment,
     /// 自上次保存以来是否有改动；Tab 标题前显示圆点。
     pub dirty: bool,
     /// HTTP method; also used for the WebSocket handshake (always GET on the wire).
@@ -396,6 +401,9 @@ pub struct RequestTab {
     /// 供 `apply_outcome` 组装历史记录。
     sent_draft: Option<RequestDraft>,
     sent_at: Option<Instant>,
+    /// Environment the in-flight request was sent with: extracted values must land in that
+    /// environment even if the tab's environment is switched while the request is running.
+    sent_env: Option<Ulid>,
     /// 鉴权编辑器（与文件夹设置面板共用）。
     pub auth: Entity<AuthEditor>,
     pub path_params: Entity<KvTable>,
@@ -485,6 +493,10 @@ pub struct RequestTab {
     pub generation: u64,
     /// 去抖中的草稿写入任务；每次改动替换（drop 即取消旧计时器）。
     draft_save: Option<Task<()>>,
+    /// Focus target of the dock panel this tab lives in.
+    focus_handle: FocusHandle,
+    /// Width of the pane this tab was last drawn in; written during prepaint.
+    pane_width: Rc<Cell<f32>>,
     _subs: Vec<Subscription>,
 }
 
@@ -686,6 +698,7 @@ impl RequestTab {
             saved_name: None,
             pending_name: None,
             saved_folder: None,
+            environment: TabEnvironment::Inherit,
             dirty: false,
             method: Method::Get,
             kind: RequestKind::Http,
@@ -701,6 +714,7 @@ impl RequestTab {
             sent_post_ops: Vec::new(),
             sent_draft: None,
             sent_at: None,
+            sent_env: None,
             auth,
             path_params,
             params,
@@ -757,6 +771,8 @@ impl RequestTab {
             filter,
             generation: 0,
             draft_save: None,
+            focus_handle: cx.focus_handle(),
+            pane_width: Rc::new(Cell::new(0.)),
             _subs: subs,
         }
     }
@@ -1327,6 +1343,31 @@ impl RequestTab {
         }
     }
 
+    /// The environment this tab really uses right now: its own override, or the workspace's
+    /// active environment when it has none. A pinned environment that was deleted yields `None`.
+    pub fn effective_environment(&self, cx: &App) -> Option<Ulid> {
+        self.environment.resolve(variables::variables(cx))
+    }
+
+    /// Display name of [`Self::effective_environment`], or "No environment".
+    pub fn environment_label(&self, cx: &App) -> SharedString {
+        variables::variables(cx)
+            .env(self.effective_environment(cx))
+            .map(|e| SharedString::from(e.name.clone()))
+            .unwrap_or_else(|| tr!("env_switcher.none"))
+    }
+
+    /// Pins this tab to `env` (or releases it back to the global environment) and saves the draft.
+    pub fn set_environment(&mut self, env: TabEnvironment, cx: &mut Context<Self>) {
+        if self.environment == env {
+            return;
+        }
+        self.environment = env;
+        self.auth.update(cx, |auth, _| auth.set_environment(env));
+        self.save_draft_now(cx);
+        cx.notify();
+    }
+
     /// 草稿文件的内容：draft 快照 + 来源 + 是否有改动。
     pub fn tab_draft(&self, cx: &App) -> TabDraft {
         TabDraft {
@@ -1335,6 +1376,7 @@ impl RequestTab {
             saved_id: self.saved_id,
             dirty: self.dirty,
             folder: self.saved_folder,
+            environment: self.environment,
         }
     }
 
@@ -1445,7 +1487,8 @@ impl RequestTab {
         let (mut effective, _) = collections::effective_draft(cx, self.saved_folder, raw);
         effective.pre_ops.clear();
         effective.post_ops.clear();
-        let prepared = variables::prepare_send(cx, &chain, effective);
+        let env_id = self.effective_environment(cx);
+        let prepared = variables::prepare_send_for_env(cx, &chain, env_id, effective);
         let req = match http::prepare(&prepared.resolved.draft) {
             Ok(req) => req,
             Err(e) => {
@@ -1455,7 +1498,7 @@ impl RequestTab {
             }
         };
         let (tx, mut rx) = mpsc::channel::<http::StreamEvent>(64);
-        let request = bridge::send(cx, req, self.options, tx);
+        let request = bridge::send_with_env(cx, req, self.options, env_id, tx);
         self.gql_schema = SchemaStatus::Loading;
         // 进度事件不需要，但接收端得活着直到请求结束（发送端随请求结束而关闭）
         cx.background_spawn(async move { while rx.recv().await.is_some() {} })
@@ -1523,7 +1566,8 @@ impl RequestTab {
         let chain = collections::chain(cx, self.saved_folder);
         // 先按文件夹配置合成有效请求（继承鉴权 / 请求头 / base URL / 前后置操作），再走变量
         let (effective, _) = collections::effective_draft(cx, self.saved_folder, raw_draft.clone());
-        let prepared = variables::prepare_send(cx, &chain, effective);
+        let env_id = self.effective_environment(cx);
+        let prepared = variables::prepare_send_for_env(cx, &chain, env_id, effective);
         self.unresolved_vars = prepared.resolved.unresolved;
         let mut draft = prepared.resolved.draft;
         let req = match http::prepare(&draft) {
@@ -1533,6 +1577,7 @@ impl RequestTab {
                 self.pre_results.clear();
                 self.sent_post_ops.clear();
                 self.sent_draft = None;
+                self.sent_env = None;
                 self.sent_at = None;
                 self.prepare_error = Some(e);
                 cx.notify();
@@ -1558,7 +1603,8 @@ impl RequestTab {
         cx.default_global::<SendPulse>().0 += 1;
 
         let (tx, mut rx) = mpsc::channel::<http::StreamEvent>(64);
-        let request_task = bridge::send_since(cx, req, self.options, tx, origin);
+        self.sent_env = env_id;
+        let request_task = bridge::send_since_with_env(cx, req, self.options, env_id, tx, origin);
 
         // 进度任务：把 tokio 侧的流事件写回 Entity。进度已节流到 ≤ 30 Hz；
         // SSE 的 body 分片逐块到达，在这里增量解析——这就是"收到就展示"的入口。
@@ -1727,6 +1773,7 @@ impl RequestTab {
         let sent_post_ops = std::mem::take(&mut self.sent_post_ops);
         let sent_draft = self.sent_draft.take();
         let sent_at = self.sent_at.take();
+        let sent_env = self.sent_env.take();
         let mut history_entry = None;
         match outcome {
             Ok((body, mut view, report)) => {
@@ -1775,7 +1822,7 @@ impl RequestTab {
                     // 文件夹取响应到达时的 saved_folder 是有意的：请求在途中被移动 / 文件夹被删时
                     // 会同步 Tab 的 saved_folder，发送时的文件夹可能已经不存在了
                     let chain = collections::chain(cx, self.saved_folder);
-                    variables::apply_extracted(cx, &chain, report);
+                    variables::apply_extracted_for_env(cx, &chain, sent_env, report);
                 }
                 let ops = (!pre.is_empty() || report.is_some()).then(|| OpsReport {
                     pre,
@@ -1850,6 +1897,7 @@ impl RequestTab {
         self.pre_results.clear();
         self.sent_post_ops.clear();
         self.sent_draft = None;
+        self.sent_env = None;
         self.sent_at = None;
         // 取消是用户主动放弃：前后置结果一并丢弃（spec 前后置操作 · 限制）
         self.response = ResponseState::Failed {
@@ -1878,6 +1926,7 @@ impl RequestTab {
         self.pre_results.clear();
         self.sent_post_ops.clear();
         self.sent_draft = None;
+        self.sent_env = None;
         self.sent_at = None;
         // 编辑器是常驻实体，不随 response 一起 drop。留着上一条响应的文本，
         // 下一条非 A 档响应到来时 apply_outcome 不会覆写它，残留内容会在 ⌘F 里冒出来
@@ -2261,17 +2310,120 @@ impl RequestTab {
     }
 }
 
+impl EventEmitter<PanelEvent> for RequestTab {}
+
+impl Focusable for RequestTab {
+    fn focus_handle(&self, _: &App) -> FocusHandle {
+        self.focus_handle.clone()
+    }
+}
+
+/// A request tab is a dockable panel: the dock area owns where it sits (pane, order, zoom) while
+/// the workspace keeps owning its lifecycle, so the dock hooks need no behavior of their own.
+impl BasePanel for RequestTab {
+    fn panel_name(&self) -> &'static str {
+        "RequestTab"
+    }
+
+    /// The dumped dock layout names each panel by tab id; the workspace reads it back into the
+    /// persisted layout.
+    fn dump(&self, _: &App) -> PanelState {
+        crate::state::dock_sync::panel_state_for_tab(self.panel_name(), self.id)
+    }
+}
+
+impl Panel for RequestTab {
+    /// Only shown in drag previews: the panes draw their own GetCat tab strips.
+    fn title(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let badge = self.badge(cx);
+        div()
+            .flex()
+            .items_center()
+            .gap_1()
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(crate::ui::badge_color(badge, cx))
+                    .child(badge.short()),
+            )
+            .child(div().truncate().child(RequestTab::title(self, cx)))
+    }
+
+    /// The pane frame and title row are drawn by the dock renderer, so no padding or title bar.
+    fn inner_padding(&self, _: &App) -> bool {
+        false
+    }
+
+    fn title_bar(&self, _: &App) -> bool {
+        false
+    }
+
+    fn zoom_control(&self, _: &App) -> Option<PanelControl> {
+        Some(PanelControl::Both)
+    }
+}
+
+/// Below this pane width a left/right request/response split stacks top/bottom instead, so
+/// panes squeezed by a side-by-side comparison stay readable.
+const NARROW_PANE_WIDTH: f32 = 760.;
+
+fn is_narrow_pane(width: f32) -> bool {
+    width > 0. && width < NARROW_PANE_WIDTH
+}
+
+impl RequestTab {
+    /// The request/response split actually drawn: the workspace preference, except that a
+    /// left/right split falls back to top/bottom in a narrow pane.
+    pub fn effective_split(&self) -> SplitDirection {
+        if self.split == SplitDirection::Horizontal && is_narrow_pane(self.pane_width.get()) {
+            SplitDirection::Vertical
+        } else {
+            self.split
+        }
+    }
+
+    /// Zero-size probe that records the pane width during prepaint. Crossing the narrow threshold
+    /// schedules one re-render (writing a `Cell` never notifies by itself).
+    fn measure_pane_width(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let width = self.pane_width.clone();
+        let weak = cx.entity().downgrade();
+        canvas(
+            move |bounds, window, cx| {
+                let next: f32 = bounds.size.width.into();
+                let was_narrow = is_narrow_pane(width.get());
+                width.set(next);
+                if was_narrow != is_narrow_pane(next) {
+                    let weak = weak.clone();
+                    window.defer(cx, move |_, cx| {
+                        let _ = weak.update(cx, |_, cx| cx.notify());
+                    });
+                }
+            },
+            |_, _, _, _| {},
+        )
+        .absolute()
+        .top_0()
+        .left_0()
+        .size_full()
+    }
+}
+
 impl Render for RequestTab {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         // 换行是全局偏好，但只有这里同时拿得到 `Window` 与所有编辑器实体
         self.sync_body_wrap(window, cx);
         self.sync_ws_detail(window, cx);
         // 两个方向各用一个 id：ResizablePanelGroup 按 id 记住拖出来的尺寸，上下与左右互不串扰
-        let group = match self.split {
-            SplitDirection::Vertical => card_gap_resizable("request-response-v", Axis::Vertical),
-            SplitDirection::Horizontal => {
-                card_gap_resizable("request-response-h", Axis::Horizontal)
-            }
+        let split = self.effective_split();
+        let group = match split {
+            SplitDirection::Vertical => card_gap_resizable(
+                SharedString::from(format!("request-response-v-{}", self.id)),
+                Axis::Vertical,
+            ),
+            SplitDirection::Horizontal => card_gap_resizable(
+                SharedString::from(format!("request-response-h-{}", self.id)),
+                Axis::Horizontal,
+            ),
         };
         // 请求 / 响应默认各占一半：两块面板都不给初始像素尺寸，而是把 flex-basis 压到 0，
         // 剩余空间由同为 flex-grow 1 的两者均分（basis 留 auto 时会按内容宽度分，不均）。
@@ -2282,12 +2434,16 @@ impl Render for RequestTab {
                 .size_range(px(140.)..px(4000.))
         };
         // 两张卡片之间的缝（12 px）由各自朝对方那侧的半缝拼成，分栏手柄正好落在缝的中线上
-        let horizontal = self.split == SplitDirection::Horizontal;
+        let horizontal = split == SplitDirection::Horizontal;
         let first_gap = |d: Div| if horizontal { d.pr_1p5() } else { d.pb_1p5() };
         let second_gap = |d: Div| if horizontal { d.pl_1p5() } else { d.pt_1p5() };
         v_flex()
             .size_full()
+            .relative()
             .gap_3()
+            // Measures this pane's width (no notify while painting) so a narrow pane can stack
+            // the request above the response; see `effective_split`.
+            .child(self.measure_pane_width(cx))
             // 左右紧贴两侧的图标栏（它们自带留白），下面留出与卡片间同宽的缝
             .pb_3()
             .child(self.render_url_bar(cx))
@@ -2312,11 +2468,15 @@ impl Render for RequestTab {
             .when(self.is_diagnostics(), |v| {
                 // Reuse the workspace split direction so the bottom-right layout toggle switches
                 // Diagnostics between left/right and top/bottom just like HTTP tabs.
-                let diag_group = match self.split {
-                    SplitDirection::Vertical => card_gap_resizable("diag-split-v", Axis::Vertical),
-                    SplitDirection::Horizontal => {
-                        card_gap_resizable("diag-split-h", Axis::Horizontal)
-                    }
+                let diag_group = match split {
+                    SplitDirection::Vertical => card_gap_resizable(
+                        SharedString::from(format!("diag-split-v-{}", self.id)),
+                        Axis::Vertical,
+                    ),
+                    SplitDirection::Horizontal => card_gap_resizable(
+                        SharedString::from(format!("diag-split-h-{}", self.id)),
+                        Axis::Horizontal,
+                    ),
                 };
                 let summary_panel = if horizontal {
                     resizable_panel()

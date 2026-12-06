@@ -180,10 +180,22 @@ pub fn skip_all(ops: &[PostOp]) -> PostReport {
 /// `set_var`：作用域不可用（没激活环境 / 请求未分类）的那条，把 `results` 里对应的行
 /// 改写为 `Skipped`，并从 `extracted` 移除——调用后 `extracted` 只剩真正写入的。
 pub fn apply_extracted(report: &mut PostReport, sets: &mut VariableSets, chain: &[Ulid]) {
+    let env_id = sets.active_environment;
+    apply_extracted_with_env(report, sets, chain, env_id);
+}
+
+/// Same as [`apply_extracted`], but the environment scope is `env_id` (a tab may pin its own
+/// environment) and the workspace's active environment is left untouched.
+pub fn apply_extracted_with_env(
+    report: &mut PostReport,
+    sets: &mut VariableSets,
+    chain: &[Ulid],
+    env_id: Option<Ulid>,
+) {
     let folder = chain.last().copied();
     let results = &mut report.results;
     report.extracted.retain(|e| {
-        if sets.set_var(e.scope, folder, &e.key, &e.value) {
+        if sets.set_var_for_env(e.scope, folder, env_id, &e.key, &e.value) {
             return true;
         }
         if let Some((_, outcome)) = results.get_mut(e.index) {
@@ -751,6 +763,35 @@ mod tests {
         apply_extracted(&mut report, &mut sets, &[root, leaf]);
         assert_eq!(sets.folder_vars(leaf), [Variable::new("code", "201")]);
         assert!(sets.folder_vars(root).is_empty());
+    }
+
+    #[test]
+    fn apply_extracted_with_env_writes_the_pinned_environment_only() {
+        let dev = Environment::new("dev");
+        let prod = Environment::new("prod");
+        let (dev_id, prod_id) = (dev.id, prod.id);
+        let mut sets = VariableSets {
+            active_environment: Some(dev_id),
+            environments: vec![dev, prod],
+            ..Default::default()
+        };
+        let ops = vec![extract(
+            VarScope::Environment,
+            "token",
+            ResponseSource::Status,
+        )];
+        let mut report = run_post_ops(&ops, &meta(200, &[]), None);
+        apply_extracted_with_env(&mut report, &mut sets, &[], Some(prod_id));
+        assert_eq!(report.extracted.len(), 1);
+        assert_eq!(sets.active_environment, Some(dev_id));
+        assert!(sets.env(Some(dev_id)).unwrap().variables.is_empty());
+        assert_eq!(sets.env(Some(prod_id)).unwrap().variables[0].key, "token");
+
+        // A tab pinned to "no environment" has no environment scope to write into.
+        let mut report = run_post_ops(&ops, &meta(200, &[]), None);
+        apply_extracted_with_env(&mut report, &mut sets, &[], None);
+        assert!(report.extracted.is_empty());
+        assert!(matches!(report.results[0].1, OpOutcome::Skipped(_)));
     }
 
     #[test]

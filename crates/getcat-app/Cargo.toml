@@ -29,14 +29,14 @@ tracing-subscriber.workspace = true
 rust-i18n.workspace = true
 sys-locale.workspace = true
 lsp-types.workspace = true
+# Tab ids in the dock layout's per-panel state
+serde_json.workspace = true
 
 [dev-dependencies]
 # TestAppContext / #[gpui_kit::test] 需要 test-support；只在测试构建启用（官方 test 文档的写法）
 gpui-kit = { workspace = true, features = ["test-support"] }
 # 每个持久化测试一个独立临时数据目录
 tempfile.workspace = true
-# 校验内置模板的请求体确实是合法 JSON
-serde_json.workspace = true
 # 客户端证书设置的测试：生成一张能被 rustls 读的 PEM 证书
 rcgen.workspace = true
 # WebSocket 测试：同步回显服务器

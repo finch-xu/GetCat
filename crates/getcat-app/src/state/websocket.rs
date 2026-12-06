@@ -203,7 +203,8 @@ impl RequestTab {
         let (mut effective, _) = collections::effective_draft(cx, self.saved_folder, raw);
         effective.pre_ops.clear();
         effective.post_ops.clear();
-        let prepared = variables::prepare_send(cx, &chain, effective);
+        let env_id = self.effective_environment(cx);
+        let prepared = variables::prepare_send_for_env(cx, &chain, env_id, effective);
         self.unresolved_vars = prepared.resolved.unresolved;
         let request = settings::settings(cx).request;
         let timeout = match request.timeout_secs {
@@ -407,7 +408,8 @@ impl RequestTab {
             return;
         }
         let chain = collections::chain(cx, self.saved_folder);
-        let ctx = variables::variables(cx).context(&chain);
+        let env_id = self.effective_environment(cx);
+        let ctx = variables::variables(cx).context_for_env(&chain, env_id);
         vars::Resolver::new(&ctx).resolve_in(&mut text);
         if tx.try_send(WsOutgoing::Text(text)).is_err() {
             // Channel full means peer is slow or closing: warn without discarding the unsent draft.
