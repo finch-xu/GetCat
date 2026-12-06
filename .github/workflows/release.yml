@@ -292,7 +292,9 @@ jobs:
           dotnet tool install --global wix --version 6.*
           if ($LASTEXITCODE -ne 0) { throw "wix 安装失败（exit $LASTEXITCODE）" }
           wix extension add -g WixToolset.Util.wixext/6.0.0
-          if ($LASTEXITCODE -ne 0) { throw "wix 扩展安装失败（exit $LASTEXITCODE）" }
+          if ($LASTEXITCODE -ne 0) { throw "wix Util 扩展安装失败（exit $LASTEXITCODE）" }
+          wix extension add -g WixToolset.UI.wixext/6.0.0
+          if ($LASTEXITCODE -ne 0) { throw "wix UI 扩展安装失败（exit $LASTEXITCODE）" }
 
       - name: Build & package
         shell: pwsh

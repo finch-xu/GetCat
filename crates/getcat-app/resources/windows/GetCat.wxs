@@ -19,9 +19,10 @@
   安装器本来就是英文包（Name / Manufacturer 都是英文），且 MSI 层的文案没法跟着应用内的
   rust-i18n 切语言，一个产物只能有一种语言。
 
-  构建：见 scripts/package-windows.ps1（传入 Version / PayloadDir / IconFile 三个变量）。
+  构建：见 scripts/package-windows.ps1（传入 Version / PayloadDir / IconFile / LicenseRtf / BannerBmp / DialogBmp 六个变量）。
 -->
 <Wix xmlns="http://wixtoolset.org/schemas/v4/wxs"
+     xmlns:ui="http://wixtoolset.org/schemas/v4/wxs/ui"
      xmlns:util="http://wixtoolset.org/schemas/v4/wxs/util">
 
   <Package Name="GetCat"
@@ -38,6 +39,25 @@
     <MediaTemplate EmbedCab="yes" />
 
     <!--
+      Remember a user-chosen install folder across upgrades (including silent/passive
+      in-app updates so gpui-updater's apply.cmd relaunches the binary at the right path).
+      The `NOT INSTALLFOLDER` guard keeps UI-selected or CLI-passed paths from being
+      overwritten when transitioning from InstallUISequence to InstallExecuteSequence.
+    -->
+    <Property Id="PREVIOUSINSTALLFOLDER">
+      <RegistrySearch Id="SearchPreviousInstallFolder"
+                      Root="HKCU"
+                      Key="Software\GetCat"
+                      Name="InstallFolder"
+                      Type="raw" />
+    </Property>
+    <SetProperty Id="INSTALLFOLDER"
+                 Value="[PREVIOUSINSTALLFOLDER]"
+                 Before="CostInitialize"
+                 Sequence="both"
+                 Condition="PREVIOUSINSTALLFOLDER AND NOT INSTALLFOLDER" />
+
+    <!--
       手动覆盖安装时先请正在运行的实例退出，避免 Windows 弹「文件正被占用」。
       更新器走的是另一条路（应用退出后才启动 msiexec），不依赖这里。
     -->
@@ -46,10 +66,41 @@
                            CloseMessage="yes"
                            RebootPrompt="no" />
 
-    <!-- 「应用和功能」列表里的图标与链接 -->
+    <!-- Add/Remove Programs metadata -->
     <Icon Id="GetCatIcon" SourceFile="$(var.IconFile)" />
     <Property Id="ARPPRODUCTICON" Value="GetCatIcon" />
-    <Property Id="ARPURLINFOABOUT" Value="https://github.com/finch-xu/GetCat" />
+    <Property Id="ARPURLINFOABOUT" Value="https://getcat.io" />
+    <Property Id="ARPHELPLINK" Value="https://github.com/finch-xu/GetCat" />
+    <Property Id="ARPNOMODIFY" Value="1" />
+    <Property Id="ARPNOREPAIR" Value="1" />
+
+    <!-- Allow silent/automated installs (e.g. winget) to opt out via CREATE_DESKTOP_SHORTCUT=0 -->
+    <Property Id="CREATE_DESKTOP_SHORTCUT" Value="1" Secure="yes" />
+
+    <!-- Interactive wizard UI (skipped automatically under msiexec /passive during auto-update) -->
+    <WixVariable Id="WixUILicenseRtf" Value="$(var.LicenseRtf)" />
+    <WixVariable Id="WixUIBannerBmp" Value="$(var.BannerBmp)" />
+    <WixVariable Id="WixUIDialogBmp" Value="$(var.DialogBmp)" />
+
+    <Property Id="WIXUI_EXITDIALOGOPTIONALCHECKBOXTEXT" Value="Launch GetCat" />
+    <Property Id="WIXUI_EXITDIALOGOPTIONALCHECKBOX" Value="1" />
+    <Property Id="WixShellExecTarget" Value="[#GetCatExe]" />
+    <!-- $(sys.BUILDARCHSHORT) resolves to X64 or A64 so both architectures share one .wxs -->
+    <CustomAction Id="LaunchApplication"
+                  BinaryRef="Wix4UtilCA_$(sys.BUILDARCHSHORT)"
+                  DllEntry="WixShellExec"
+                  Execute="immediate"
+                  Impersonate="yes"
+                  Return="ignore" />
+
+    <UI>
+      <ui:WixUI Id="WixUI_InstallDir" InstallDirectory="INSTALLFOLDER" />
+      <Publish Dialog="ExitDialog"
+               Control="Finish"
+               Event="DoAction"
+               Value="LaunchApplication"
+               Condition="WIXUI_EXITDIALOGOPTIONALCHECKBOX = 1 and NOT Installed" />
+    </UI>
 
     <StandardDirectory Id="LocalAppDataFolder">
       <Directory Id="ProgramsFolder" Name="Programs">
@@ -60,6 +111,8 @@
     <StandardDirectory Id="ProgramMenuFolder">
       <Directory Id="AppShortcutFolder" Name="GetCat" />
     </StandardDirectory>
+
+    <StandardDirectory Id="DesktopFolder" />
 
     <Feature Id="Main" Title="GetCat" Level="1">
       <ComponentGroupRef Id="AppComponents" />
@@ -102,6 +155,15 @@
               KeyPath="yes" />
       </Component>
 
+      <Component Directory="INSTALLFOLDER" Id="InstallFolderRegistry" Guid="4A3B7E91-2C6D-4F8A-9E15-7B0C8D2E6F31">
+        <RegistryValue Root="HKCU"
+                       Key="Software\GetCat"
+                       Name="InstallFolder"
+                       Type="string"
+                       Value="[INSTALLFOLDER]"
+                       KeyPath="yes" />
+      </Component>
+
       <!--
         快捷方式组件的 KeyPath 用 HKCU 注册表值而不是文件：per-user 安装里
         注册表项才是 Windows Installer 认可的「这个组件装没装」的凭据。
@@ -111,11 +173,30 @@
                   Name="GetCat"
                   Description="Native HTTP API client"
                   Target="[INSTALLFOLDER]getcat.exe"
-                  WorkingDirectory="INSTALLFOLDER" />
+                  WorkingDirectory="INSTALLFOLDER"
+                  Icon="GetCatIcon" />
         <RemoveFolder Id="RemoveAppShortcutFolder" Directory="AppShortcutFolder" On="uninstall" />
         <RegistryValue Root="HKCU"
                        Key="Software\GetCat"
                        Name="StartMenuShortcut"
+                       Type="integer"
+                       Value="1"
+                       KeyPath="yes" />
+      </Component>
+
+      <Component Directory="DesktopFolder"
+                 Id="DesktopShortcut"
+                 Guid="8C2E1F47-9D53-4B8E-A612-3F9A0E4C7B28"
+                 Condition="CREATE_DESKTOP_SHORTCUT = 1">
+        <Shortcut Id="GetCatDesktopShortcut"
+                  Name="GetCat"
+                  Description="Native HTTP API client"
+                  Target="[INSTALLFOLDER]getcat.exe"
+                  WorkingDirectory="INSTALLFOLDER"
+                  Icon="GetCatIcon" />
+        <RegistryValue Root="HKCU"
+                       Key="Software\GetCat"
+                       Name="DesktopShortcut"
                        Type="integer"
                        Value="1"
                        KeyPath="yes" />

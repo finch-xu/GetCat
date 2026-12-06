@@ -88,7 +88,10 @@ Copy-Item -LiteralPath (Join-Path $repoRoot 'THIRD-PARTY.md') -Destination (Join
 
 $wxs = Join-Path $repoRoot 'crates\getcat-app\resources\windows\GetCat.wxs'
 $icon = Join-Path $repoRoot 'crates\getcat-app\resources\windows\getcat.ico'
-foreach ($required in @($wxs, $icon)) {
+$licenseRtf = Join-Path $repoRoot 'crates\getcat-app\resources\windows\LICENSE.rtf'
+$bannerBmp = Join-Path $repoRoot 'crates\getcat-app\resources\windows\wix-banner.bmp'
+$dialogBmp = Join-Path $repoRoot 'crates\getcat-app\resources\windows\wix-dialog.bmp'
+foreach ($required in @($wxs, $icon, $licenseRtf, $bannerBmp, $dialogBmp)) {
     if (-not (Test-Path $required)) { throw "找不到 $required" }
 }
 
@@ -106,9 +109,13 @@ $msi = Join-Path $outDir "GetCat-windows-$archLabel.msi"
 wix build `
     -arch $wixArch `
     -ext WixToolset.Util.wixext `
+    -ext WixToolset.UI.wixext `
     -d Version=$msiVersion `
     -d PayloadDir=$payloadDir `
     -d IconFile=$icon `
+    -d LicenseRtf=$licenseRtf `
+    -d BannerBmp=$bannerBmp `
+    -d DialogBmp=$dialogBmp `
     -o $msi `
     $wxs
 if ($LASTEXITCODE -ne 0) { throw "wix build 失败（exit $LASTEXITCODE）" }

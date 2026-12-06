@@ -124,7 +124,9 @@ jobs:
           dotnet tool install --global wix --version 6.*
           if ($LASTEXITCODE -ne 0) { throw "wix 安装失败（exit $LASTEXITCODE）" }
           wix extension add -g WixToolset.Util.wixext/6.0.0
-          if ($LASTEXITCODE -ne 0) { throw "wix 扩展安装失败（exit $LASTEXITCODE）" }
+          if ($LASTEXITCODE -ne 0) { throw "wix Util 扩展安装失败（exit $LASTEXITCODE）" }
+          wix extension add -g WixToolset.UI.wixext/6.0.0
+          if ($LASTEXITCODE -ne 0) { throw "wix UI 扩展安装失败（exit $LASTEXITCODE）" }
 
           $payload = Join-Path $env:RUNNER_TEMP 'msi-payload'
           New-Item -ItemType Directory -Force -Path $payload | Out-Null
@@ -136,17 +138,27 @@ jobs:
           # 会截断 token，`-d IconFile=(Resolve-Path ..)` 会被拆成 `IconFile=` 和一个
           # 裸路径两个 argv，wix 于是把 .ico 当成第二个源文件（WIX0104）。
           $icon = (Resolve-Path 'crates/getcat-app/resources/windows/getcat.ico').Path
-          $msi = Join-Path $env:RUNNER_TEMP 'ci-check.msi'
+          $licenseRtf = (Resolve-Path 'crates/getcat-app/resources/windows/LICENSE.rtf').Path
+          $bannerBmp = (Resolve-Path 'crates/getcat-app/resources/windows/wix-banner.bmp').Path
+          $dialogBmp = (Resolve-Path 'crates/getcat-app/resources/windows/wix-dialog.bmp').Path
 
-          wix build `
-            -arch x64 `
-            -ext WixToolset.Util.wixext `
-            -d Version=0.0.0 `
-            -d PayloadDir=$payload `
-            -d IconFile=$icon `
-            -o $msi `
-            crates/getcat-app/resources/windows/GetCat.wxs
-          if ($LASTEXITCODE -ne 0) { throw "wix build 失败（exit $LASTEXITCODE）" }
+          # Validate both x64 and arm64 so Wix4UtilCA_$(sys.BUILDARCHSHORT) is checked before release.
+          foreach ($arch in @('x64', 'arm64')) {
+            $msi = Join-Path $env:RUNNER_TEMP "ci-check-$arch.msi"
+            wix build `
+              -arch $arch `
+              -ext WixToolset.Util.wixext `
+              -ext WixToolset.UI.wixext `
+              -d Version=0.0.0 `
+              -d PayloadDir=$payload `
+              -d IconFile=$icon `
+              -d LicenseRtf=$licenseRtf `
+              -d BannerBmp=$bannerBmp `
+              -d DialogBmp=$dialogBmp `
+              -o $msi `
+              crates/getcat-app/resources/windows/GetCat.wxs
+            if ($LASTEXITCODE -ne 0) { throw "wix build ($arch) 失败（exit $LASTEXITCODE）" }
+          }
 
       - name: Clippy
         if: runner.os == 'macOS'
@@ -194,7 +206,9 @@ jobs:
           dotnet tool install --global wix --version 6.*
           if ($LASTEXITCODE -ne 0) { throw "wix 安装失败（exit $LASTEXITCODE）" }
           wix extension add -g WixToolset.Util.wixext/6.0.0
-          if ($LASTEXITCODE -ne 0) { throw "wix 扩展安装失败（exit $LASTEXITCODE）" }
+          if ($LASTEXITCODE -ne 0) { throw "wix Util 扩展安装失败（exit $LASTEXITCODE）" }
+          wix extension add -g WixToolset.UI.wixext/6.0.0
+          if ($LASTEXITCODE -ne 0) { throw "wix UI 扩展安装失败（exit $LASTEXITCODE）" }
 
       - name: Build & package (macOS)
         if: runner.os == 'macOS'

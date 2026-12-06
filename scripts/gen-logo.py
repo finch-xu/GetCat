@@ -62,6 +62,9 @@ APP_LOGO_MINI = LOGO_DIR / "getcat-mini.png"
 APP_LOGO_MINI_DARK = LOGO_DIR / "getcat-mini-dark.png"
 MACOS_ICON = REPO_ROOT / "crates/getcat-app/resources/macos/getcat-1024.png"
 WINDOWS_ICON = REPO_ROOT / "crates/getcat-app/resources/windows/getcat.ico"
+# WiX UI wizard artwork: banner on inner pages, dialog on the welcome / finish pages
+WINDOWS_WIX_BANNER = REPO_ROOT / "crates/getcat-app/resources/windows/wix-banner.bmp"
+WINDOWS_WIX_DIALOG = REPO_ROOT / "crates/getcat-app/resources/windows/wix-dialog.bmp"
 RASTER_TOOL_DIR = REPO_ROOT / "tools/svg-raster"
 RASTER_TOOL = RASTER_TOOL_DIR / "target/release/svg-raster"
 
@@ -175,6 +178,26 @@ def render_tile(side: int, variant: Variant = LIGHT, mini: bool | None = None) -
     return tile
 
 
+def render_wix_banner() -> Image.Image:
+    """493x58 banner of the WiX inner dialogs: white, logo on the right."""
+    canvas = Image.new("RGBA", (493, 58), (255, 255, 255, 255))
+    logo = render_tile(44, LIGHT)
+    canvas.alpha_composite(logo, (493 - 44 - 10, (58 - 44) // 2))
+    return canvas.convert("RGB")
+
+
+def render_wix_dialog() -> Image.Image:
+    """493x312 art of the WiX welcome / finish dialogs.
+
+    The left 164 px sidebar stays clear of the text controls, which start at about x=180.
+    """
+    canvas = Image.new("RGBA", (493, 312), (255, 255, 255, 255))
+    sidebar = Image.new("RGBA", (164, 312), DARK.tile_rgb() + (255,))
+    canvas.alpha_composite(sidebar, (0, 0))
+    canvas.alpha_composite(render_tile(104, LIGHT), ((164 - 104) // 2, 56))
+    return canvas.convert("RGB")
+
+
 def save(image: Image.Image, path: Path) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     image.save(path, optimize=True)
@@ -191,6 +214,11 @@ def main() -> None:
     offset = (MACOS_CANVAS - MACOS_TILE) // 2
     icon.alpha_composite(render_tile(MACOS_TILE), (offset, offset))
     save(icon, MACOS_ICON)
+
+    for art, path in ((render_wix_banner(), WINDOWS_WIX_BANNER), (render_wix_dialog(), WINDOWS_WIX_DIALOG)):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        art.save(path, format="BMP")
+        print(f"已写入 {path.relative_to(REPO_ROOT)}（{art.width}×{art.height}）")
 
     # 每档单独栅格化：Pillow 存 ICO 时，append_images 里尺寸对得上的位图原样写入，不再缩放
     WINDOWS_ICON.parent.mkdir(parents=True, exist_ok=True)
