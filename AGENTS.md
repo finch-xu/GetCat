@@ -75,6 +75,9 @@ Rust ≥ 1.100 (edition 2024). For Linux build dependencies, see "Install Linux 
 ### UI & i18n
 
 - All user-visible strings belong in `crates/getcat-app/locales/app.yml`; **every key must have all 5 locales (`en` / `zh-CN` / `zh-TW` / `ja` / `fr`)** and be referenced in code via `tr!("key")`.
+- Upstream `gpui-component` built-in overrides (currently missing `fr` translations) live in `crates/getcat-app/locales/gpui_component.yml` under the `gpui_component:` namespace and are registered once via `i18n::init()` (`rust_i18n::extend!(gpui_component)`) **before** `gpui_kit::init(cx)`.
+- Any entity that caches localized strings (such as `InputState::placeholder` or `EditorState::placeholder`) must subscribe via `cx.observe_global_in::<Locale>(window, ...)` so runtime language switches refresh it immediately; `i18n::apply` also keeps `gpui_kit::base::LayoutDirection` synced with the active UI locale.
+- When changing the set of supported locales, keep `CFBundleLocalizations` in `crates/getcat-app/resources/macos/Info.plist` in sync (`CFBundleDevelopmentRegion` stays `en`).
 - Every interactive control must have an accessible name (aria label).
 - Verify both dark and light themes.
 
@@ -82,6 +85,7 @@ Rust ≥ 1.100 (edition 2024). For Linux build dependencies, see "Install Linux 
 
 - Follow TDD for new features and bug fixes (write a failing test first). Test pure logic in `getcat-core`; test state transitions with `#[gpui_kit::test]` + `TestAppContext` in `crates/getcat-app/src/state/tests.rs`.
 - Any GPUI test that triggers real tokio tasks (sending requests, writing files) must call `cx.executor().allow_parking()` at the start.
+- Tests that assert translated text or change the locale must hold `crate::i18n::locale_test_lock()` (and restore `en`) because `rust-i18n`'s locale is process-wide.
 - The GPUI test clock is virtual: use `advance_clock` instead of real sleeps.
 - Mock HTTP behavior with `wiremock`; never hit external networks in tests.
 - For manual debugging and interactive verification of HTTP edge cases, LLM SSE streams, MCP (stateless & session, tools/resources/prompts, SSE notifications), and WebSocket sessions, run the local test server documented in [`tools/testserver/README.md`](tools/testserver/README.md).
