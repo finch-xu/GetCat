@@ -529,8 +529,8 @@ impl Workspace {
                     .on_click(cx.listener(|this, _, _, cx| this.toggle_history_filters(cx))),
             );
         let filter_bar = filters_open.then(|| self.render_history_filter_bar(active_filters, cx));
-        let history = self.visible_history();
-        if history.is_empty() {
+        let visible = self.visible_history_indices();
+        if visible.is_empty() {
             return v_flex()
                 .flex_1()
                 .min_h_0()
@@ -551,12 +551,12 @@ impl Workspace {
                 )
                 .into_any_element();
         }
+        let history = self.history_rc();
         let weak = cx.entity().downgrade();
         let mark = self.compare_mark;
-        let saved = self.saved_rc();
         let now = getcat_core::model::now_ms();
         let list =
-            uniform_list("history-list", history.len(), move |range, _window, cx| {
+            uniform_list("history-list", visible.len(), move |range, _window, cx| {
                 let hover_bg = cx.theme().list_hover;
                 let muted = cx.theme().muted_foreground;
                 let danger = cx.theme().danger;
@@ -565,7 +565,7 @@ impl Workspace {
                 let radius = cx.theme().radius;
                 range
                     .map(|ix| {
-                        let entry = &history[ix];
+                        let entry = &history[visible[ix]];
                         let id = entry.id;
                         let badge = entry.draft.badge();
                         let badge_label: SharedString = match HistoryProtocol::classify(entry) {
@@ -589,10 +589,8 @@ impl Workspace {
                         let status = entry.status;
                         let (time_label, time_full) = format_history_time(entry.timestamp, now);
                         let env_name = entry.env_name.clone();
-                        let is_saved = entry.saved_id.is_some();
-                        let saved_target = entry
-                            .saved_id
-                            .filter(|sid| saved.iter().any(|r| r.id == *sid));
+                        let saved_id = entry.saved_id;
+                        let is_saved = saved_id.is_some();
                         let open = weak.clone();
                         let delete = weak.clone();
                         let menu_ws = weak.clone();
@@ -727,7 +725,7 @@ impl Workspace {
                                         }
                                     }),
                             )
-                            .context_menu(move |menu, _, _| {
+                            .context_menu(move |menu, _, cx| {
                                 let open = menu_ws.clone();
                                 let save = menu_ws.clone();
                                 let delete = menu_ws.clone();
@@ -735,6 +733,11 @@ impl Workspace {
                                 let mark_ws = menu_ws.clone();
                                 let with_marked = menu_ws.clone();
                                 let reveal = menu_ws.clone();
+                                let saved_target = saved_id.filter(|sid| {
+                                    menu_ws.upgrade().is_some_and(|ws| {
+                                        ws.read(cx).saved().iter().any(|r| r.id == *sid)
+                                    })
+                                });
                                 let can_pair = has_body && mark.is_some_and(|m| m != id);
                                 let menu = menu
                                     .item(
@@ -857,105 +860,33 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let weak = cx.entity().downgrade();
-        let filter = self.history_filter().clone();
-        let all = tr!("sidebar.history.filter_all");
+        let filter = self.history_filter();
+        let protocol_filter = filter.protocol;
+        let env_filter = filter.env.clone();
+        let source_filter = filter.source;
+        let status_filter = filter.status;
 
-        let mut protocol_items: Vec<(SharedString, bool, FilterAction)> = vec![(
-            all.clone(),
-            filter.protocol.is_none(),
-            Rc::new(|ws, cx| ws.set_history_protocol_filter(None, cx)),
-        )];
-        for p in HistoryProtocol::ALL {
-            protocol_items.push((
-                protocol_label(p),
-                filter.protocol == Some(p),
-                Rc::new(move |ws, cx| ws.set_history_protocol_filter(Some(p), cx)),
-            ));
-        }
-
-        let mut env_items: Vec<(SharedString, bool, FilterAction)> = vec![
-            (
-                all.clone(),
-                filter.env == HistoryEnvFilter::Any,
-                Rc::new(|ws, cx| ws.set_history_env_filter(HistoryEnvFilter::Any, cx)),
-            ),
-            (
-                tr!("sidebar.history.filter_env_none"),
-                filter.env == HistoryEnvFilter::None,
-                Rc::new(|ws, cx| ws.set_history_env_filter(HistoryEnvFilter::None, cx)),
-            ),
-        ];
-        for name in self.history_env_options(cx) {
-            let checked =
-                matches!(&filter.env, HistoryEnvFilter::Named(n) if n.eq_ignore_ascii_case(&name));
-            let value = name.clone();
-            env_items.push((
-                SharedString::from(name),
-                checked,
-                Rc::new(move |ws, cx| {
-                    ws.set_history_env_filter(HistoryEnvFilter::Named(value.clone()), cx)
-                }),
-            ));
-        }
-
-        let source_items: Vec<(SharedString, bool, FilterAction)> = vec![
-            (
-                all.clone(),
-                filter.source.is_none(),
-                Rc::new(|ws, cx| ws.set_history_source_filter(None, cx)),
-            ),
-            (
-                tr!("sidebar.history.filter_saved"),
-                filter.source == Some(HistorySource::Saved),
-                Rc::new(|ws, cx| ws.set_history_source_filter(Some(HistorySource::Saved), cx)),
-            ),
-            (
-                tr!("sidebar.history.filter_temp"),
-                filter.source == Some(HistorySource::Temporary),
-                Rc::new(|ws, cx| ws.set_history_source_filter(Some(HistorySource::Temporary), cx)),
-            ),
-        ];
-
-        let status_items: Vec<(SharedString, bool, FilterAction)> = vec![
-            (
-                all.clone(),
-                filter.status.is_none(),
-                Rc::new(|ws, cx| ws.set_history_status_filter(None, cx)),
-            ),
-            (
-                tr!("sidebar.history.filter_status_ok"),
-                filter.status == Some(HistoryStatusGroup::Success),
-                Rc::new(|ws, cx| {
-                    ws.set_history_status_filter(Some(HistoryStatusGroup::Success), cx)
-                }),
-            ),
-            (
-                tr!("sidebar.history.filter_status_err"),
-                filter.status == Some(HistoryStatusGroup::Error),
-                Rc::new(|ws, cx| ws.set_history_status_filter(Some(HistoryStatusGroup::Error), cx)),
-            ),
-        ];
-
-        let protocol_label_text = filter
-            .protocol
+        let protocol_label_text = protocol_filter
             .map(protocol_label)
             .unwrap_or_else(|| tr!("sidebar.history.filter_protocol"));
-        let env_label_text: SharedString = match &filter.env {
+        let env_label_text: SharedString = match &env_filter {
             HistoryEnvFilter::Any => tr!("sidebar.history.filter_env"),
             HistoryEnvFilter::None => tr!("sidebar.history.filter_env_none"),
             HistoryEnvFilter::Named(n) => n.clone().into(),
         };
-        let source_label_text = match filter.source {
+        let source_label_text = match source_filter {
             Some(HistorySource::Saved) => tr!("sidebar.history.filter_saved"),
             Some(HistorySource::Temporary) => tr!("sidebar.history.filter_temp"),
             None => tr!("sidebar.history.filter_source"),
         };
-        let status_label_text = match filter.status {
+        let status_label_text = match status_filter {
             Some(HistoryStatusGroup::Success) => tr!("sidebar.history.filter_status_ok"),
             Some(HistoryStatusGroup::Error) => tr!("sidebar.history.filter_status_err"),
             None => tr!("sidebar.history.filter_status"),
         };
 
+        let env_ws = weak.clone();
+        let env_filter_menu = env_filter.clone();
         h_flex()
             .flex_none()
             .flex_wrap()
@@ -966,8 +897,22 @@ impl Workspace {
                 "history-filter-protocol",
                 protocol_label_text,
                 tr!("sidebar.history.filter_protocol"),
-                filter.protocol.is_some(),
-                protocol_items,
+                protocol_filter.is_some(),
+                move |_| {
+                    let mut items: Vec<(SharedString, bool, FilterAction)> = vec![(
+                        tr!("sidebar.history.filter_all"),
+                        protocol_filter.is_none(),
+                        Rc::new(|ws, cx| ws.set_history_protocol_filter(None, cx)),
+                    )];
+                    for p in HistoryProtocol::ALL {
+                        items.push((
+                            protocol_label(p),
+                            protocol_filter == Some(p),
+                            Rc::new(move |ws, cx| ws.set_history_protocol_filter(Some(p), cx)),
+                        ));
+                    }
+                    items
+                },
                 weak.clone(),
                 cx,
             ))
@@ -975,8 +920,41 @@ impl Workspace {
                 "history-filter-env",
                 env_label_text,
                 tr!("sidebar.history.filter_env"),
-                filter.env != HistoryEnvFilter::Any,
-                env_items,
+                env_filter != HistoryEnvFilter::Any,
+                move |cx| {
+                    let mut items: Vec<(SharedString, bool, FilterAction)> = vec![
+                        (
+                            tr!("sidebar.history.filter_all"),
+                            env_filter_menu == HistoryEnvFilter::Any,
+                            Rc::new(|ws, cx| ws.set_history_env_filter(HistoryEnvFilter::Any, cx)),
+                        ),
+                        (
+                            tr!("sidebar.history.filter_env_none"),
+                            env_filter_menu == HistoryEnvFilter::None,
+                            Rc::new(|ws, cx| ws.set_history_env_filter(HistoryEnvFilter::None, cx)),
+                        ),
+                    ];
+                    if let Some(ws) = env_ws.upgrade() {
+                        for name in ws.read(cx).history_env_options(cx) {
+                            let checked = matches!(
+                                &env_filter_menu,
+                                HistoryEnvFilter::Named(n) if n.eq_ignore_ascii_case(&name)
+                            );
+                            let value = name.clone();
+                            items.push((
+                                SharedString::from(name),
+                                checked,
+                                Rc::new(move |ws, cx| {
+                                    ws.set_history_env_filter(
+                                        HistoryEnvFilter::Named(value.clone()),
+                                        cx,
+                                    )
+                                }),
+                            ));
+                        }
+                    }
+                    items
+                },
                 weak.clone(),
                 cx,
             ))
@@ -984,8 +962,30 @@ impl Workspace {
                 "history-filter-source",
                 source_label_text,
                 tr!("sidebar.history.filter_source"),
-                filter.source.is_some(),
-                source_items,
+                source_filter.is_some(),
+                move |_| {
+                    vec![
+                        (
+                            tr!("sidebar.history.filter_all"),
+                            source_filter.is_none(),
+                            Rc::new(|ws, cx| ws.set_history_source_filter(None, cx)),
+                        ),
+                        (
+                            tr!("sidebar.history.filter_saved"),
+                            source_filter == Some(HistorySource::Saved),
+                            Rc::new(|ws, cx| {
+                                ws.set_history_source_filter(Some(HistorySource::Saved), cx)
+                            }),
+                        ),
+                        (
+                            tr!("sidebar.history.filter_temp"),
+                            source_filter == Some(HistorySource::Temporary),
+                            Rc::new(|ws, cx| {
+                                ws.set_history_source_filter(Some(HistorySource::Temporary), cx)
+                            }),
+                        ),
+                    ]
+                },
                 weak.clone(),
                 cx,
             ))
@@ -993,8 +993,30 @@ impl Workspace {
                 "history-filter-status",
                 status_label_text,
                 tr!("sidebar.history.filter_status"),
-                filter.status.is_some(),
-                status_items,
+                status_filter.is_some(),
+                move |_| {
+                    vec![
+                        (
+                            tr!("sidebar.history.filter_all"),
+                            status_filter.is_none(),
+                            Rc::new(|ws, cx| ws.set_history_status_filter(None, cx)),
+                        ),
+                        (
+                            tr!("sidebar.history.filter_status_ok"),
+                            status_filter == Some(HistoryStatusGroup::Success),
+                            Rc::new(|ws, cx| {
+                                ws.set_history_status_filter(Some(HistoryStatusGroup::Success), cx)
+                            }),
+                        ),
+                        (
+                            tr!("sidebar.history.filter_status_err"),
+                            status_filter == Some(HistoryStatusGroup::Error),
+                            Rc::new(|ws, cx| {
+                                ws.set_history_status_filter(Some(HistoryStatusGroup::Error), cx)
+                            }),
+                        ),
+                    ]
+                },
                 weak,
                 cx,
             ))
@@ -1147,7 +1169,7 @@ impl Workspace {
     fn render_saved_tree(&self, cx: &mut Context<Self>) -> AnyElement {
         // 渲染闭包只持有 Rc 与弱引用：每帧 O(可见行)，不复制列表内容。
         let saved = self.saved_rc();
-        let rows = Rc::new(self.tree_rows(cx));
+        let rows = self.tree_rows_rc();
         let active_saved = self.active_tab().read(cx).saved_id;
         let weak = cx.entity().downgrade();
         let list = uniform_list("saved-requests", rows.len(), move |range, _window, cx| {
@@ -1218,7 +1240,7 @@ fn filter_dropdown(
     label: SharedString,
     aria: SharedString,
     active: bool,
-    items: Vec<(SharedString, bool, FilterAction)>,
+    build_items: impl Fn(&App) -> Vec<(SharedString, bool, FilterAction)> + 'static,
     weak: WeakEntity<Workspace>,
     cx: &App,
 ) -> impl IntoElement {
@@ -1230,9 +1252,9 @@ fn filter_dropdown(
         .dropdown_caret(true)
         .accessibility_label(aria)
         .when(active, |b| b.text_color(primary))
-        .dropdown_menu(move |menu, _, _| {
+        .dropdown_menu(move |menu, _, cx| {
             let mut menu = menu;
-            for (label, checked, action) in items.clone() {
+            for (label, checked, action) in build_items(cx) {
                 let weak = weak.clone();
                 menu = menu.item(PopupMenuItem::new(label).checked(checked).on_click(
                     move |_, _, cx| {
@@ -1537,7 +1559,6 @@ fn render_folder_row(
     let hover_bg = cx.theme().list_hover;
     let muted = cx.theme().muted_foreground;
     let radius = cx.theme().radius;
-    let can_resync = Workspace::resync_spec_path(id, cx).is_some();
     let drop_bg = cx.theme().list_active;
     let toggle = weak.clone();
     let menu_ws = weak.clone();
@@ -1625,7 +1646,8 @@ fn render_folder_row(
                         .text_color(muted)
                         .child(count.to_string()),
                 )
-                .context_menu(move |menu, _, _| {
+                .context_menu(move |menu, _, cx| {
+                    let can_resync = Workspace::resync_spec_path(id, cx).is_some();
                     let new_ws = menu_ws.clone();
                     let export_ws = menu_ws.clone();
                     let resync_ws = menu_ws.clone();

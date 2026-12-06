@@ -42,7 +42,7 @@ use gpui_kit::{
     px, size,
 };
 
-use getcat_core::model::{MAX_TAB_ROWS, RequestBadge, TabEnvironment, TabId, Ulid};
+use getcat_core::model::{MAX_TAB_ROWS, RequestBadge, TabEnvironment, TabId};
 
 use crate::NewTab;
 use crate::assets::ICON_ROWS_3;
@@ -447,15 +447,15 @@ impl Workspace {
         let layout = self.tab_drag.layout.clone();
         *layout.borrow_mut() = TabDragLayout::default();
         let multi_row = rows > 1;
-        let selected_ix = self.primary_selected_ix(cx);
+        let (raw_tabs, selected_ix, is_split) = self.primary_strip_snapshot(cx);
         // The only tab of an unsplit workspace has nowhere to go, so it is not draggable.
-        let draggable = self.tabs_meta(cx).len() > 1 || self.is_split(cx);
-        let tabs: Vec<TabMeta> = self
-            .tabs_meta(cx)
+        let draggable = raw_tabs.len() > 1 || is_split;
+        let tabs: Vec<TabMeta> = raw_tabs
             .into_iter()
             .enumerate()
-            .map(|(ix, (id, badge, title, dirty))| TabMeta {
+            .map(|(ix, (id, panel_id, badge, title, dirty))| TabMeta {
                 id,
+                panel_id,
                 badge,
                 title,
                 dirty,
@@ -622,12 +622,12 @@ impl Workspace {
         let owner = cx.entity().downgrade();
         let layout = self.tab_drag.layout.clone();
         let session = Rc::new(());
-        let panel_id = self.tab_by_id(id, cx).map(|t| PanelId::from(t.entity_id()));
+        let panel_id = tab.panel_id;
         let (badge, title, dirty) = (tab.badge, tab.title.clone(), tab.dirty);
         let tab_ix = tab.ix;
         let draggable = tab.draggable;
         let primary = self.primary_node();
-        let drag = panel_id.map(|pid| DragPanel::new(pid, primary));
+        let drag = Some(DragPanel::new(panel_id, primary));
         let drag_owner = owner.clone();
 
         let tab = div()
@@ -1011,11 +1011,6 @@ pub(crate) fn render_tab_env_switcher(
     } else {
         tr!("env_switcher.aria", name = full_label.clone())
     };
-    let envs: Vec<(Ulid, SharedString)> = variables::variables(cx)
-        .environments
-        .iter()
-        .map(|e| (e.id, SharedString::from(e.name.clone())))
-        .collect();
     let primary = cx.theme().primary;
 
     Button::new(SharedString::from(format!("env-switcher-{tab_id}")))
@@ -1028,7 +1023,7 @@ pub(crate) fn render_tab_env_switcher(
         .when(overridden, |b| b.text_color(primary))
         .accessibility_label(aria.clone())
         .tooltip(aria)
-        .dropdown_menu(move |menu, _, _| {
+        .dropdown_menu(move |menu, _, cx| {
             let mut menu = menu;
             let inherit_owner = owner.clone();
             menu = menu.item(
@@ -1060,7 +1055,9 @@ pub(crate) fn render_tab_env_switcher(
                     }),
             );
             menu = menu.separator();
-            for (id, name) in envs.clone() {
+            for env_item in &variables::variables(cx).environments {
+                let id = env_item.id;
+                let name = SharedString::from(env_item.name.clone());
                 let item_owner = owner.clone();
                 menu = menu.item(
                     PopupMenuItem::new(name)
@@ -1185,6 +1182,7 @@ pub(crate) fn tab_menu(
 /// 渲染一个标签需要的全部信息，从各 Tab 实体里一次性读出来。
 struct TabMeta {
     id: TabId,
+    panel_id: PanelId,
     badge: RequestBadge,
     title: SharedString,
     dirty: bool,

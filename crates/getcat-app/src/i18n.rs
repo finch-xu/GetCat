@@ -139,10 +139,20 @@ pub(crate) fn locale_test_lock() -> std::sync::MutexGuard<'static, ()> {
     LOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
+/// Converts `rust_i18n::t!`'s `Cow<'static, str>` into a [`gpui_kit::SharedString`] without
+/// heap allocation on static (non-interpolated) translations.
+#[inline]
+pub(crate) fn into_shared(s: std::borrow::Cow<'static, str>) -> gpui_kit::SharedString {
+    match s {
+        std::borrow::Cow::Borrowed(s) => gpui_kit::SharedString::new_static(s),
+        std::borrow::Cow::Owned(s) => gpui_kit::SharedString::from(s),
+    }
+}
+
 /// `t!` 的 [`gpui_kit::SharedString`] 版本：绝大多数 gpui-component 的 API 都接受它。
 macro_rules! tr {
     ($($args:tt)*) => {
-        ::gpui_kit::SharedString::from(::rust_i18n::t!($($args)*).into_owned())
+        $crate::i18n::into_shared(::rust_i18n::t!($($args)*))
     };
 }
 pub(crate) use tr;

@@ -108,7 +108,7 @@ pub struct HeaderPreset {
 
 impl HeaderPreset {
     pub fn description(&self) -> SharedString {
-        rust_i18n::t!(self.desc_key).into_owned().into()
+        crate::i18n::into_shared(rust_i18n::t!(self.desc_key))
     }
 
     pub fn matches_category(&self, category: HeaderCategory) -> bool {
@@ -119,22 +119,26 @@ impl HeaderPreset {
 /// Returns true if the header is automatically controlled or ignored by the transport/client
 /// for `kind` and should therefore be omitted from recommendations in that tab.
 pub fn is_managed_header(kind: RequestKind, name: &str) -> bool {
-    let lower = name.to_ascii_lowercase();
     match kind {
         RequestKind::Http | RequestKind::Diagnostics => false,
-        RequestKind::WebSocket => matches!(
-            lower.as_str(),
-            "connection" | "upgrade" | "sec-websocket-key" | "sec-websocket-version"
-        ),
-        RequestKind::Mcp => matches!(
-            lower.as_str(),
-            "content-type"
-                | "accept"
-                | "mcp-protocol-version"
-                | "mcp-method"
-                | "mcp-name"
-                | "mcp-session-id"
-        ),
+        RequestKind::WebSocket => [
+            "connection",
+            "upgrade",
+            "sec-websocket-key",
+            "sec-websocket-version",
+        ]
+        .iter()
+        .any(|h| name.eq_ignore_ascii_case(h)),
+        RequestKind::Mcp => [
+            "content-type",
+            "accept",
+            "mcp-protocol-version",
+            "mcp-method",
+            "mcp-name",
+            "mcp-session-id",
+        ]
+        .iter()
+        .any(|h| name.eq_ignore_ascii_case(h)),
     }
 }
 

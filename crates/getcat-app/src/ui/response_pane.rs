@@ -32,7 +32,9 @@ use gpui_kit::{
 use crate::assets::ICON_WRAP_TEXT;
 use crate::i18n::tr;
 use crate::state::request_tab::{RequestTab, ResponseSection, SseBodyMode};
-use crate::state::response::{OpsReport, ResponseState, ResponseView, SseLive, SseView};
+use crate::state::response::{
+    OpsReport, PreparedDoc, ResponseState, ResponseView, SseLive, SseView,
+};
 use crate::state::settings;
 use crate::state::variables;
 use crate::ui::body_view::{render_sse_events, render_text_lines};
@@ -292,7 +294,7 @@ impl RequestTab {
             self.response,
             ResponseState::Done { .. } | ResponseState::Failed { .. }
         );
-        let wrap_response = settings::settings(cx).wrap_response_body;
+        let wrap_response = settings::current(cx).wrap_response_body;
         let wrap_available = self.response_wrap_available();
         let copy_target = self.copy_target();
         let tab = cx.entity();
@@ -768,6 +770,49 @@ impl RequestTab {
             .into_any_element()
     }
 
+    /// Renders a prepared text document by tier (Markdown preview, read-only Editor, or virtualized
+    /// lines), returning the empty-body placeholder when the document has no lines.
+    fn render_prepared_doc(
+        &self,
+        doc: &PreparedDoc,
+        editor_language: &str,
+        md_prefix: &'static str,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        if doc.doc.line_count() == 0 {
+            return empty_state(tr!("response.empty_body"), cx);
+        }
+        if self.is_http_markdown_active() {
+            let md_id = SharedString::from(format!("{md_prefix}-{}", self.id));
+            return render_markdown_scroll(
+                md_id,
+                doc.shared_text(),
+                &self.md_scroll,
+                tr!("response.body_aria"),
+            );
+        }
+        match doc.tier {
+            ViewTier::Editor => Editor::new(self.response_editor_for(editor_language))
+                .aria_label(tr!("response.body_aria"))
+                .font_family(cx.theme().mono_font_family.clone())
+                .text_size(cx.theme().mono_font_size)
+                .readonly(true)
+                .size_full()
+                .into_any_element(),
+            ViewTier::Virtual | ViewTier::Preview => render_text_lines(
+                "response-lines",
+                doc.doc.clone(),
+                &self.body_scroll,
+                &self.lines_selection,
+                cx.listener(|this, _: &SelectAll, window, cx| {
+                    this.select_all_response_lines(window, cx)
+                }),
+                cx,
+            )
+            .into_any_element(),
+        }
+    }
+
     /// SSE 响应完成后的 Body 区：统计条 + 按 `sse_mode` 分派的三视图。
     fn render_sse_body(
         &self,
@@ -777,45 +822,15 @@ impl RequestTab {
     ) -> AnyElement {
         let content = match self.effective_sse_mode(sse) {
             SseBodyMode::Events => {
-                render_sse_events(sse.events.clone(), &self.body_scroll, cx).into_any_element()
+                render_sse_events(sse.events.clone(), sse.longest_event, &self.body_scroll, cx)
+                    .into_any_element()
             }
             // Text / Raw：与普通响应一样按档位分派（current_doc 已按模式选好文档）
             _ => match self.current_doc(view) {
-                Some(doc) if doc.doc.line_count() > 0 => {
-                    if self.is_http_markdown_active() {
-                        let md_id = SharedString::from(format!("sse-md-{}", self.id));
-                        render_markdown_scroll(
-                            md_id,
-                            doc.shared_text(),
-                            &self.md_scroll,
-                            tr!("response.body_aria"),
-                        )
-                    } else {
-                        match doc.tier {
-                            ViewTier::Editor => {
-                                Editor::new(self.response_editor_for(view.kind.editor_language()))
-                                    .aria_label(tr!("response.body_aria"))
-                                    .font_family(cx.theme().mono_font_family.clone())
-                                    .text_size(cx.theme().mono_font_size)
-                                    .readonly(true)
-                                    .size_full()
-                                    .into_any_element()
-                            }
-                            ViewTier::Virtual | ViewTier::Preview => render_text_lines(
-                                "response-lines",
-                                doc.doc.clone(),
-                                &self.body_scroll,
-                                &self.lines_selection,
-                                cx.listener(|this, _: &SelectAll, window, cx| {
-                                    this.select_all_response_lines(window, cx)
-                                }),
-                                cx,
-                            )
-                            .into_any_element(),
-                        }
-                    }
+                Some(doc) => {
+                    self.render_prepared_doc(doc, view.kind.editor_language(), "sse-md", cx)
                 }
-                _ => empty_state(tr!("response.empty_body"), cx),
+                None => empty_state(tr!("response.empty_body"), cx),
             },
         };
         v_flex()
@@ -893,40 +908,7 @@ impl RequestTab {
                 .child(empty_state(tr!("response.binary_no_preview"), cx))
                 .into_any_element();
         };
-        let lines = if doc.doc.line_count() == 0 {
-            empty_state(tr!("response.empty_body"), cx)
-        } else if self.is_http_markdown_active() {
-            let md_id = SharedString::from(format!("http-md-{}", self.id));
-            render_markdown_scroll(
-                md_id,
-                doc.shared_text(),
-                &self.md_scroll,
-                tr!("response.body_aria"),
-            )
-        } else {
-            match doc.tier {
-                ViewTier::Editor => {
-                    Editor::new(self.response_editor_for(view.kind.editor_language()))
-                        .aria_label(tr!("response.body_aria"))
-                        .font_family(cx.theme().mono_font_family.clone())
-                        .text_size(cx.theme().mono_font_size)
-                        .readonly(true)
-                        .size_full()
-                        .into_any_element()
-                }
-                ViewTier::Virtual | ViewTier::Preview => render_text_lines(
-                    "response-lines",
-                    doc.doc.clone(),
-                    &self.body_scroll,
-                    &self.lines_selection,
-                    cx.listener(|this, _: &SelectAll, window, cx| {
-                        this.select_all_response_lines(window, cx)
-                    }),
-                    cx,
-                )
-                .into_any_element(),
-            }
-        };
+        let lines = self.render_prepared_doc(doc, view.kind.editor_language(), "http-md", cx);
         v_flex()
             .size_full()
             .when_some(tier_notice(doc.tier), |v, text| v.child(notice_bar(text)))

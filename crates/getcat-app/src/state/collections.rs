@@ -90,6 +90,11 @@ pub fn migrate_loaded(cx: &mut App, loaded: &mut Loaded) -> GroupMigration {
     if !persist(cx) || !vars_persist {
         return GroupMigration::default();
     }
+    if !loaded.requests.iter().any(|r| r.group.is_some())
+        && variables::variables(cx).groups.is_empty()
+    {
+        return GroupMigration::default();
+    }
     let mut tree = collections(cx).clone();
     let mut sets = variables::variables(cx).clone();
     let original = loaded.requests.clone();

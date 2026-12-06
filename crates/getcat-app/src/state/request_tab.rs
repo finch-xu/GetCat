@@ -74,9 +74,13 @@ pub enum UrlKindHint {
 }
 
 fn is_http_url(url: &str) -> bool {
-    let head: String = url.trim_start().chars().take(8).collect();
-    let lower = head.to_ascii_lowercase();
-    lower.starts_with("http://") || lower.starts_with("https://")
+    let bytes = url.trim_start().as_bytes();
+    bytes
+        .get(..7)
+        .is_some_and(|p| p.eq_ignore_ascii_case(b"http://"))
+        || bytes
+            .get(..8)
+            .is_some_and(|p| p.eq_ignore_ascii_case(b"https://"))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -331,8 +335,19 @@ fn save_dialog_dir(cx: &App) -> PathBuf {
 
 /// 当前的换行偏好 `(请求体, 响应体)`。
 fn wrap_prefs(cx: &App) -> (bool, bool) {
-    let s = settings::settings(cx);
+    let s = settings::current(cx);
     (s.wrap_request_body, s.wrap_response_body)
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) struct WsDetailKey {
+    ix: usize,
+    dropped: usize,
+    generation: u64,
+    mode: ViewMode,
+    at_ms: u64,
+    data_len: usize,
+    kind: ws::WsKind,
 }
 
 /// 每次真正发出请求（`prepare` 通过、generation 自增）就加一的全局计数。
@@ -469,6 +484,8 @@ pub struct RequestTab {
     /// Read-only result viewer for the selected WebSocket message.
     pub ws_detail_viewer: ResultViewerState,
     pub ws_detail_mode: ViewMode,
+    pub(crate) ws_detail_cache: RefCell<Option<(WsDetailKey, PreparedResult)>>,
+    ws_detail_synced: Option<(Option<WsDetailKey>, bool)>,
     body_editors: Vec<(RawFormat, Entity<EditorState>)>,
     response_editors: Vec<(&'static str, Entity<EditorState>)>,
     /// 已套用到编辑器上的换行开关 `(请求体, 响应体)`。偏好是全局的，但 `set_soft_wrap`
@@ -762,6 +779,8 @@ impl RequestTab {
             ws_templates: Vec::new(),
             ws_detail_viewer,
             ws_detail_mode: ViewMode::Formatted,
+            ws_detail_cache: RefCell::new(None),
+            ws_detail_synced: None,
             body_editors,
             response_editors,
             applied_wrap: wrap,
@@ -1010,9 +1029,8 @@ impl RequestTab {
         match self.kind {
             RequestKind::WebSocket => {
                 self.ws_on_url_changed();
-                self.ws.messages.clear();
-                self.ws.dropped = 0;
-                self.ws.selected = None;
+                self.ws.clear_messages();
+                self.ws_detail_cache.borrow_mut().take();
                 self.ws_composer_invalid_json = false;
                 self.ws_timeline_scroll.set_offset(point(px(0.), px(0.)));
             }
@@ -1184,12 +1202,45 @@ impl RequestTab {
 
     /// 当前编辑内容会从文件夹继承什么（只看 URL 与请求头，不读正文，渲染路径上调用也便宜）。
     pub fn inheritance_preview(&self, cx: &App) -> EffectiveSources {
+        if self.saved_folder.is_none() {
+            return EffectiveSources::default();
+        }
         let draft = RequestDraft {
             url: self.url.read(cx).value().to_string(),
             headers: self.headers.read(cx).values(cx),
             ..RequestDraft::default()
         };
         collections::effective_draft(cx, self.saved_folder, draft).1
+    }
+
+    /// Resolves folder inheritance and `{{variables}}` read-only without running pre/post ops
+    /// or mutating global variable state.
+    fn resolve_effective_draft_readonly(
+        &self,
+        mut raw: RequestDraft,
+        cx: &App,
+    ) -> (getcat_core::vars::Resolved, Option<Ulid>) {
+        raw.pre_ops.clear();
+        raw.post_ops.clear();
+        let chain = collections::chain(cx, self.saved_folder);
+        let (mut effective, _) = collections::effective_draft(cx, self.saved_folder, raw);
+        effective.pre_ops.clear();
+        effective.post_ops.clear();
+        let env_id = self.effective_environment(cx);
+        let resolved = variables::resolve_for_env(cx, &chain, env_id, effective);
+        (resolved, env_id)
+    }
+
+    /// Read-only resolution that also records unresolved variable names on the tab (used by
+    /// non-HTTP protocols: WebSocket, MCP, and Diagnostics).
+    pub(crate) fn resolve_effective_draft(
+        &mut self,
+        raw: RequestDraft,
+        cx: &App,
+    ) -> (RequestDraft, Option<Ulid>) {
+        let (resolved, env_id) = self.resolve_effective_draft_readonly(raw, cx);
+        self.unresolved_vars = resolved.unresolved;
+        (resolved.draft, env_id)
     }
 
     /// Tab 标题：已保存请求名优先，其次是未保存时起的名字，否则取 URL 末段（spec §7.1）。
@@ -1531,13 +1582,8 @@ impl RequestTab {
             query: graphql::INTROSPECTION_QUERY.to_string(),
             variables: String::new(),
         };
-        let chain = collections::chain(cx, self.saved_folder);
-        let (mut effective, _) = collections::effective_draft(cx, self.saved_folder, raw);
-        effective.pre_ops.clear();
-        effective.post_ops.clear();
-        let env_id = self.effective_environment(cx);
-        let prepared = variables::prepare_send_for_env(cx, &chain, env_id, effective);
-        let req = match http::prepare(&prepared.resolved.draft) {
+        let (resolved, env_id) = self.resolve_effective_draft_readonly(raw, cx);
+        let req = match http::prepare(&resolved.draft) {
             Ok(req) => req,
             Err(e) => {
                 self.gql_schema = SchemaStatus::Failed(e.to_string());
@@ -1545,19 +1591,26 @@ impl RequestTab {
                 return;
             }
         };
-        let (tx, mut rx) = mpsc::channel::<http::StreamEvent>(64);
-        let request = bridge::send_with_env(cx, req, self.options, env_id, tx);
+        let request = bridge::send_with_env(cx, req, self.options, env_id, None);
         self.gql_schema = SchemaStatus::Loading;
-        // 进度事件不需要，但接收端得活着直到请求结束（发送端随请求结束而关闭）
-        cx.background_spawn(async move { while rx.recv().await.is_some() {} })
-            .detach();
         self.gql_task = Some(cx.spawn(async move |this, cx| {
             let outcome = request.await;
             let result = match outcome {
-                Ok(Ok(resp)) => match resp.body.memory() {
-                    Some(bytes) => graphql::schema_from_response(bytes).map_err(|e| e.to_string()),
-                    None => Err(tr!("request.graphql_schema_too_large").to_string()),
-                },
+                Ok(Ok(resp)) => {
+                    if resp.body.memory().is_none() {
+                        Err(tr!("request.graphql_schema_too_large").to_string())
+                    } else {
+                        cx.background_spawn(async move {
+                            match resp.body.memory() {
+                                Some(bytes) => {
+                                    graphql::schema_from_response(bytes).map_err(|e| e.to_string())
+                                }
+                                None => Err(String::new()),
+                            }
+                        })
+                        .await
+                    }
+                }
                 Ok(Err(e)) => Err(e.to_string()),
                 Err(e) => Err(e.to_string()),
             };
@@ -1652,12 +1705,17 @@ impl RequestTab {
 
         let (tx, mut rx) = mpsc::channel::<http::StreamEvent>(64);
         self.sent_env = env_id;
-        let request_task = bridge::send_since_with_env(cx, req, self.options, env_id, tx, origin);
+        let request_task =
+            bridge::send_since_with_env(cx, req, self.options, env_id, Some(tx), origin);
 
         // 进度任务：把 tokio 侧的流事件写回 Entity。进度已节流到 ≤ 30 Hz；
         // SSE 的 body 分片逐块到达，在这里增量解析——这就是"收到就展示"的入口。
         let progress_task = cx.spawn_in(window, async move |this, cx| {
-            while let Some(ev) = rx.recv().await {
+            while let Some(first) = rx.recv().await {
+                let mut batch = vec![first];
+                while let Ok(ev) = rx.try_recv() {
+                    batch.push(ev);
+                }
                 let keep_going = this
                     .update(cx, |this, cx| {
                         if this.generation != generation {
@@ -1674,36 +1732,46 @@ impl RequestTab {
                         else {
                             return true;
                         };
-                        match ev {
-                            http::StreamEvent::Head { content_type, .. } => {
-                                if getcat_core::sse::is_sse(content_type.as_deref()) {
-                                    *live = Some(SseLive::default());
-                                    cx.notify();
-                                }
-                            }
-                            http::StreamEvent::Chunk(chunk) => {
-                                if let Some(live) = live {
-                                    let elapsed = started.elapsed();
-                                    *received = received.saturating_add(chunk.len() as u64);
-                                    live.push(&chunk, elapsed);
-                                    // 用户停在底部附近时自动跟随新到达的流式内容；手动往上翻看则不打断
-                                    let offset = this.sse_live_scroll.offset();
-                                    let max = this.sse_live_scroll.max_offset();
-                                    if max.y <= px(0.) || (-offset.y + px(24.)) >= max.y {
-                                        this.sse_live_scroll.scroll_to_bottom();
+                        let mut changed = false;
+                        let mut pushed_chunk = false;
+                        for ev in batch {
+                            match ev {
+                                http::StreamEvent::Head { content_type, .. } => {
+                                    if getcat_core::sse::is_sse(content_type.as_deref()) {
+                                        *live = Some(SseLive::default());
+                                        changed = true;
                                     }
-                                    cx.notify();
+                                }
+                                http::StreamEvent::Chunk(chunk) => {
+                                    if let Some(live) = live {
+                                        let elapsed = started.elapsed();
+                                        *received = received.saturating_add(chunk.len() as u64);
+                                        live.push(&chunk, elapsed);
+                                        pushed_chunk = true;
+                                        changed = true;
+                                    }
+                                }
+                                http::StreamEvent::Progress(p) => {
+                                    *received = p.received;
+                                    *total = p.total;
+                                    changed = true;
+                                }
+                                http::StreamEvent::Timeline(t) => {
+                                    *timeline = Some(t);
+                                    changed = true;
                                 }
                             }
-                            http::StreamEvent::Progress(p) => {
-                                *received = p.received;
-                                *total = p.total;
-                                cx.notify();
+                        }
+                        if pushed_chunk {
+                            // 用户停在底部附近时自动跟随新到达的流式内容；手动往上翻看则不打断
+                            let offset = this.sse_live_scroll.offset();
+                            let max = this.sse_live_scroll.max_offset();
+                            if max.y <= px(0.) || (-offset.y + px(24.)) >= max.y {
+                                this.sse_live_scroll.scroll_to_bottom();
                             }
-                            http::StreamEvent::Timeline(t) => {
-                                *timeline = Some(t);
-                                cx.notify();
-                            }
+                        }
+                        if changed {
+                            cx.notify();
                         }
                         true
                     })
@@ -1787,7 +1855,7 @@ impl RequestTab {
         view: &ResponseView,
         cx: &App,
     ) {
-        let history = settings::settings(cx).history;
+        let history = &settings::current(cx).history;
         if !history.save_responses {
             return;
         }
@@ -1833,6 +1901,7 @@ impl RequestTab {
         let saved_id = self.saved_id;
         let saved_name = self.saved_name.as_ref().map(|s| s.to_string());
         let mut history_entry = None;
+        let mut active_editor_lang: Option<&str> = None;
         match outcome {
             Ok((body, mut view, report)) => {
                 if let Some(raw_draft) = sent_draft {
@@ -1869,9 +1938,9 @@ impl RequestTab {
                 if let Some(doc) = self.current_doc(&view)
                     && doc.tier == ViewTier::Editor
                 {
-                    let editor = self
-                        .response_editor_for(view.kind.editor_language())
-                        .clone();
+                    let lang = view.kind.editor_language();
+                    active_editor_lang = Some(lang);
+                    let editor = self.response_editor_for(lang).clone();
                     editor.update(cx, |e, cx| e.set_value(doc.shared_text(), window, cx));
                 }
                 self.body_scroll.scroll_to_item(0, ScrollStrategy::Top);
@@ -1944,6 +2013,13 @@ impl RequestTab {
                     timeline,
                     ops,
                 };
+            }
+        }
+        // Reclaim stale text and syntax trees from inactive response editors (e.g. after switching
+        // response languages, moving to B/C-tier or binary bodies, or failing).
+        for (lang, editor) in &self.response_editors {
+            if Some(*lang) != active_editor_lang && editor.read(cx).text().len() > 0 {
+                editor.update(cx, |e, cx| e.set_value("", window, cx));
             }
         }
         if let Some(entry) = history_entry {
@@ -2322,14 +2398,32 @@ impl RequestTab {
         }
     }
 
+    fn ws_detail_key(&self) -> Option<WsDetailKey> {
+        let ix = self.ws.selected?;
+        let msg = self.ws.messages.get(ix)?;
+        Some(WsDetailKey {
+            ix,
+            dropped: self.ws.dropped,
+            generation: self.ws.generation(),
+            mode: self.ws_detail_mode,
+            at_ms: msg.at_ms,
+            data_len: msg.data.len(),
+            kind: msg.kind,
+        })
+    }
+
     pub fn ws_selected_prepared(&self) -> Option<PreparedResult> {
-        let msg = self.ws.selected.and_then(|ix| self.ws.messages.get(ix))?;
+        let key = self.ws_detail_key()?;
+        if let Some((cached_key, cached)) = self.ws_detail_cache.borrow().as_ref()
+            && *cached_key == key
+        {
+            return Some(cached.clone());
+        }
+        let msg = self.ws.messages.get(key.ix)?;
         let raw = crate::ui::ws_view::detail(msg);
-        Some(prepare_result(
-            &raw,
-            self.ws_detail_mode,
-            msg.kind == ws::WsKind::Binary,
-        ))
+        let prepared = prepare_result(&raw, self.ws_detail_mode, msg.kind == ws::WsKind::Binary);
+        *self.ws_detail_cache.borrow_mut() = Some((key, prepared.clone()));
+        Some(prepared)
     }
 
     pub fn ws_current_displayed_text(&self) -> Option<String> {
@@ -2337,10 +2431,25 @@ impl RequestTab {
     }
 
     pub fn sync_ws_detail(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.is_websocket(cx) {
+            if self.ws_detail_synced.take().is_some() {
+                let wrap = settings::current(cx).wrap_response_body;
+                self.ws_detail_viewer.sync(None, wrap, window, cx);
+            }
+            return;
+        }
+        let key = self.ws_detail_key();
+        let wrap = settings::current(cx).wrap_response_body;
+        if self.ws_detail_synced == Some((key, wrap)) {
+            return;
+        }
         let prepared = self.ws_selected_prepared();
-        let wrap = settings::settings(cx).wrap_response_body;
+        if prepared.is_none() {
+            self.ws_detail_cache.borrow_mut().take();
+        }
         self.ws_detail_viewer
             .sync(prepared.as_ref(), wrap, window, cx);
+        self.ws_detail_synced = Some((key, wrap));
     }
 
     pub fn ws_open_find(&mut self, window: &mut Window, cx: &mut Context<Self>) {

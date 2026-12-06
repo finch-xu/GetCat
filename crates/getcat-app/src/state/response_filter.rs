@@ -96,22 +96,32 @@ impl RequestTab {
 
     pub(crate) fn apply_response_filter(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let expr = self.filter.expression(cx);
-        let status = if expr.is_empty() {
-            FilterStatus::Off
-        } else {
-            match self.filter_source() {
-                Err(reason) => FilterStatus::Unavailable(reason),
-                Ok(value) => match jsonpath::query(&value, &expr) {
-                    Ok(matches) => {
-                        let text = jsonpath::render(&matches);
-                        self.filter
-                            .output
-                            .update(cx, |e, cx| e.set_value(text, window, cx));
-                        FilterStatus::Matches(matches.len())
-                    }
-                    Err(e) => FilterStatus::Error(tr!("response.filter_error", error = e)),
-                },
+        if expr.is_empty() {
+            self.filter.source = None;
+            if self.filter.output.read(cx).text().len() > 0 {
+                self.filter
+                    .output
+                    .update(cx, |e, cx| e.set_value("", window, cx));
             }
+            if self.filter.status == FilterStatus::Off {
+                return;
+            }
+            self.filter.status = FilterStatus::Off;
+            cx.notify();
+            return;
+        }
+        let status = match self.filter_source() {
+            Err(reason) => FilterStatus::Unavailable(reason),
+            Ok(value) => match jsonpath::query(&value, &expr) {
+                Ok(matches) => {
+                    let text = jsonpath::render(&matches);
+                    self.filter
+                        .output
+                        .update(cx, |e, cx| e.set_value(text, window, cx));
+                    FilterStatus::Matches(matches.len())
+                }
+                Err(e) => FilterStatus::Error(tr!("response.filter_error", error = e)),
+            },
         };
         if status != self.filter.status {
             self.filter.status = status;

@@ -129,6 +129,7 @@ pub fn render_text_lines(
 /// 的 data 截断并标注，完整原文在「原始」视图里。
 pub fn render_sse_events(
     rows: Arc<[(SharedString, SharedString)]>,
+    longest: Option<usize>,
     handle: &UniformListScrollHandle,
     cx: &App,
 ) -> impl IntoElement {
@@ -140,11 +141,6 @@ pub fn render_sse_events(
     let row_height = code_row_height(cx);
     // 最长行给 with_width_from_item 量宽用。event 名列定宽，行宽只由 data 决定；
     // 按字节数近似字符数（len() 是 O(1)，整趟 O(行数)），并对齐 clip_line 的截断上限。
-    let longest = rows
-        .iter()
-        .enumerate()
-        .max_by_key(|(_, (_, data))| data.len().min(getcat_core::body::text::MAX_LINE_CHARS * 4))
-        .map(|(ix, _)| ix);
     let list = uniform_list("sse-events", count, move |range, _window, _cx| {
         range
             .map(|ix| {

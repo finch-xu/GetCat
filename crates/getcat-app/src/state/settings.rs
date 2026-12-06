@@ -1,5 +1,7 @@
 //! Applies app-wide preferences and queues changes to `settings.json` through the store.
 
+use std::sync::LazyLock;
+
 use getcat_core::model::{AppSettings, EDITOR_FONT_SIZE_RANGE};
 use gpui_kit::{App, Global};
 
@@ -16,6 +18,8 @@ pub struct SettingsHandle {
 
 impl Global for SettingsHandle {}
 
+static DEFAULT: LazyLock<AppSettings> = LazyLock::new(AppSettings::default);
+
 /// 启动时安装：`loaded` 为 `settings.json` 的内容（没有文件则用默认值），并立刻生效。
 pub fn install(cx: &mut App, loaded: Option<AppSettings>) {
     let settings = loaded.unwrap_or_default();
@@ -23,19 +27,24 @@ pub fn install(cx: &mut App, loaded: Option<AppSettings>) {
     cx.set_global(SettingsHandle { settings });
     // 代理地址引用了变量时，变量（含切换环境）一变就重建 client
     cx.observe_global::<VariablesHandle>(|cx| {
-        let request = self::settings(cx).request;
-        if bridge::proxy_uses_variables(&request) {
+        if bridge::proxy_uses_variables(&current(cx).request) {
+            let request = current(cx).request.clone();
             bridge::rebuild_client(cx, &request);
         }
     })
     .detach();
 }
 
+/// Borrowed view of the current settings; falls back to defaults when uninstalled (tests).
+pub fn current(cx: &App) -> &AppSettings {
+    cx.try_global::<SettingsHandle>()
+        .map(|h| &h.settings)
+        .unwrap_or(&DEFAULT)
+}
+
 /// 当前设置；未安装（只有测试会这样）时返回默认值的静态副本。
 pub fn settings(cx: &App) -> AppSettings {
-    cx.try_global::<SettingsHandle>()
-        .map(|h| h.settings.clone())
-        .unwrap_or_default()
+    current(cx).clone()
 }
 
 /// 修改设置：`f` 在副本上改；没变化则什么都不做，否则落盘 + 生效。

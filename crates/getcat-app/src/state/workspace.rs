@@ -3,7 +3,7 @@
 // 显式导入而非 `use gpui_kit::*`：本文件含 `#[cfg(test)] mod tests`，通配符会引入
 // gpui 重导出的 `#[proc_macro_attribute] test`，与标准库 `#[test]` 同名冲突，
 // 导致该属性宏对自身生成的 `#[test]` 反复展开直至递归上限溢出。
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
@@ -17,8 +17,8 @@ use getcat_core::history::{
 use getcat_core::import::bundle::{ImportBundle, ImportFormat};
 use getcat_core::import::openapi::sync::{self as spec_sync, DiffLine, ParamPlace, SyncPlan};
 use getcat_core::model::{
-    HistoryEntry, MAX_TAB_ROWS, RequestBadge, SavedDockNode, SavedRequest, SplitDirection,
-    TabDraft, TabEnvironment, TabId, ThemePref, Ulid, WorkspaceState, now_ms,
+    HistoryEntry, MAX_TAB_ROWS, RequestBadge, RequestDraft, SavedDockNode, SavedRequest,
+    SplitDirection, TabDraft, TabEnvironment, TabId, ThemePref, Ulid, WorkspaceState, now_ms,
 };
 use getcat_core::store::Loaded;
 use gpui_kit::component::{
@@ -236,6 +236,9 @@ pub struct Workspace {
     saved_scroll: UniformListScrollHandle,
     /// 侧栏「已保存」树里展开着的文件夹；写入 workspace.json。
     expanded_folders: HashSet<Ulid>,
+    /// Cached flattened rows of the saved-request tree; invalidated whenever `saved`,
+    /// `expanded_folders`, or `CollectionsHandle` changes.
+    visible_tree_rows: Rc<Vec<TreeRow>>,
     /// 请求历史记录，最新在前，上限见设置「保留条数」；Rc 让侧栏列表每帧只 clone 指针。
     history: Rc<Vec<HistoryEntry>>,
     /// 历史列表的虚拟滚动句柄。
@@ -251,9 +254,15 @@ pub struct Workspace {
     /// Drives the elapsed-time readouts while the History panel shows running items.
     activity_tick_task: Option<Task<()>>,
     activity_ticking: bool,
+    /// Tracks whether the collection runner was running on the previous observation so
+    /// workspace-level notifications can skip per-request runner updates when History is hidden.
+    runner_was_running: bool,
     /// 按 `history_query` 过滤后的列表；查询为空时与 `history` 共用同一个 Rc。
     /// 只在历史或查询变化时重算，侧栏每帧（光标闪烁也算）只 clone 指针。
-    visible_history: Rc<Vec<HistoryEntry>>,
+    visible_history: Rc<Vec<usize>>,
+    /// Last snapshot written by `persist_workspace`, used to skip redundant writes when
+    /// `DockEvent::LayoutChanged` echoes a layout edit we just synced.
+    last_persisted_workspace: RefCell<Option<WorkspaceState>>,
     /// 去抖中的「按新上限截断」；设置再变就替换（drop 即取消）。
     history_limit_task: Option<Task<()>>,
     /// 标签栏的横向滚动句柄：单行模式下左右箭头与「激活项滚入视口」都靠它。
@@ -337,7 +346,7 @@ impl Workspace {
         let mut saved = requests;
         sort_saved(&mut saved);
         // 截断要写回：否则启动清理按截断后的列表删了正文，history.json 里却还留着那些条目
-        let history_limit = settings::settings(cx).history.clamped().max_entries;
+        let history_limit = settings::current(cx).history.clamped().max_entries;
         if history.len() > history_limit {
             history.truncate(history_limit);
             if let Some(store) = store(cx) {
@@ -448,7 +457,9 @@ impl Workspace {
             saved,
             saved_scroll: UniformListScrollHandle::new(),
             expanded_folders: state.expanded_folders.iter().copied().collect(),
+            visible_tree_rows: Rc::new(Vec::new()),
             visible_history: Rc::new(Vec::new()),
+            last_persisted_workspace: RefCell::new(None),
             history: Rc::new(history),
             history_scroll: UniformListScrollHandle::new(),
             history_search: cx.new(|cx| {
@@ -461,6 +472,7 @@ impl Workspace {
             running_scroll: ScrollHandle::new(),
             activity_tick_task: None,
             activity_ticking: false,
+            runner_was_running: false,
             history_limit_task: None,
             tab_scroll: ScrollHandle::new(),
             tab_rows: state.tab_rows.clamp(1, MAX_TAB_ROWS),
@@ -502,6 +514,7 @@ impl Workspace {
             },
         ));
 
+        ws.rebuild_tree_rows(cx);
         ws.refilter_history();
         ws.prune_history_bodies(cx);
         let runner_sheet = ws.runner_sheet.clone();
@@ -563,9 +576,18 @@ impl Workspace {
                 cx.notify();
             }));
         let runner_state = ws.runner_sheet.read(cx).state.clone();
-        ws._subs.push(cx.observe(&runner_state, |this, _, cx| {
-            this.sync_activity_ticker(cx);
-            cx.notify();
+        ws._subs.push(cx.observe(&runner_state, |this, state, cx| {
+            let is_running = state.read(cx).is_running();
+            let transitioned = is_running != this.runner_was_running;
+            this.runner_was_running = is_running;
+            if transitioned {
+                this.sync_activity_ticker(cx);
+            }
+            if transitioned
+                || (!this.sidebar_collapsed && this.sidebar_section == SidebarSection::History)
+            {
+                cx.notify();
+            }
         }));
         // 任意 Tab 发出请求 → 重绘图标栏，让 logo 晃一下（见 `ui::sidebar::render_logo`）
         ws._subs
@@ -601,11 +623,14 @@ impl Workspace {
             }),
         );
         // 文件夹树同理：侧栏、URL 栏的文件夹路径都直接读全局
-        ws._subs.push(
-            cx.observe_global_in::<collections::CollectionsHandle>(window, |_this, _window, cx| {
-                cx.notify()
-            }),
-        );
+        ws._subs
+            .push(cx.observe_global_in::<collections::CollectionsHandle>(
+                window,
+                |this, _window, cx| {
+                    this.rebuild_tree_rows(cx);
+                    cx.notify();
+                },
+            ));
 
         // The dock area reports every edit; the tab order, active tab and persisted layout follow.
         let dock_area = ws.dock_area.clone();
@@ -763,6 +788,47 @@ impl Workspace {
         tab
     }
 
+    /// Builds a new tab pre-populated with `draft` and configured via `configure`, writing its
+    /// draft snapshot once (without spawning a debounce timer or writing an empty draft first).
+    fn make_tab_with_draft(
+        split: SplitDirection,
+        draft: &RequestDraft,
+        configure: impl FnOnce(&mut RequestTab, &mut Window, &mut Context<RequestTab>),
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Entity<RequestTab> {
+        let tab = cx.new(|cx| {
+            let mut tab = RequestTab::new(Ulid::generate(), window, cx);
+            tab.split = split;
+            tab.load_draft(draft, window, cx);
+            configure(&mut tab, window, cx);
+            tab
+        });
+        tab.update(cx, |t, cx| t.save_draft_now(cx));
+        tab
+    }
+
+    /// Opens a new tab pre-populated with `draft` at the end of the focused pane, focusing its
+    /// URL input and revealing it in the tab strip.
+    fn open_tab_with_draft(
+        &mut self,
+        draft: &RequestDraft,
+        configure: impl FnOnce(&mut RequestTab, &mut Window, &mut Context<RequestTab>),
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let tab = Self::make_tab_with_draft(self.split, draft, configure, window, cx);
+        self.place_tab(
+            tab.clone(),
+            TabPlacement::PaneEnd(self.focused_node),
+            window,
+            cx,
+        );
+        tab.update(cx, |t, cx| t.focus_url(window, cx));
+        self.reveal_active_tab(cx);
+        cx.notify();
+    }
+
     /// Every pane of the main area in layout order (left / top first).
     pub(crate) fn center_panes(&self, cx: &App) -> Vec<PaneInfo> {
         self.dock_area
@@ -834,6 +900,10 @@ impl Workspace {
     /// the `LayoutChanged` subscription.
     pub(crate) fn sync_from_dock(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let infos = self.center_panes(cx);
+        let prev_primary = self.primary_node;
+        let prev_focused = self.focused_node;
+        let prev_active = self.active;
+        let prev_tab_page = self.tab_page;
         if !infos.iter().any(|p| p.node == self.primary_node)
             && let Some(first) = infos.first()
         {
@@ -862,12 +932,18 @@ impl Workspace {
                 }
             }
         }
+        let closed_any = !by_panel.is_empty();
         // Tabs the dock no longer holds were closed: closing a tab deletes its draft.
         for (_, gone) in by_panel {
             if let Some(store) = store(cx) {
                 store.delete_draft(gone.read(cx).id);
             }
         }
+        let tabs_changed = ordered.len() != self.tabs.len()
+            || ordered
+                .iter()
+                .zip(self.tabs.iter())
+                .any(|(a, b)| a.entity_id() != b.entity_id());
         self.tabs = ordered;
         if self.tabs.is_empty() {
             // The workspace never shows an empty window: closing the last tab opens a new one.
@@ -887,12 +963,24 @@ impl Workspace {
             })
             .unwrap_or(0);
 
+        let primary_tab_count = infos
+            .iter()
+            .find(|p| p.node == self.primary_node)
+            .map_or(0, |p| p.panels.len());
         let per_page = tabs_per_page(self.strip_width.get(), self.tab_rows);
-        let pages = page_count(self.primary_tabs(cx).len(), per_page);
+        let pages = page_count(primary_tab_count, per_page);
         self.tab_page = self.tab_page.min(pages.saturating_sub(1));
-        self.sync_activity_ticker(cx);
-        self.persist_workspace(cx);
-        cx.notify();
+        let changed = closed_any
+            || tabs_changed
+            || self.primary_node != prev_primary
+            || self.focused_node != prev_focused
+            || self.active != prev_active
+            || self.tab_page != prev_tab_page;
+        let persisted = self.persist_workspace(cx);
+        if changed || persisted {
+            self.sync_activity_ticker(cx);
+            cx.notify();
+        }
     }
 
     /// Puts `tab` into the dock area where `at` says, focuses the pane that now holds it and
@@ -993,24 +1081,27 @@ impl Workspace {
             let t = source.read(cx);
             (t.draft(cx), t.raw_format, t.saved_folder, t.environment)
         };
-        let tab = Self::make_blank_tab(self.split, window, cx);
-        tab.update(cx, |t, cx| {
-            t.load_draft(&draft, window, cx);
-            // load_draft 只在 body 是 raw 时才设格式；停在别的模式时同步一下，
-            // 用户切回 raw 才会看到和源 Tab 一样的格式
-            t.raw_format = raw_format;
-            t.saved_id = None;
-            // 副本依旧按源请求所在文件夹继承配置（相对 URL、继承鉴权才发得出去）
-            t.saved_folder = folder;
-            // The copy keeps the source's environment, so the same request can be compared
-            // against another environment right next to it.
-            t.set_environment(environment, cx);
-            // load_draft 走的是不发事件的程序化写入，不会置脏，这里手动标记
-            t.mark_dirty(cx);
-            t.save_draft_now(cx);
-            cx.notify();
-        });
-        tab
+        Self::make_tab_with_draft(
+            self.split,
+            &draft,
+            |t, _, cx| {
+                // load_draft 只在 body 是 raw 时才设格式；停在别的模式时同步一下，
+                // 用户切回 raw 才会看到和源 Tab 一样的格式
+                t.raw_format = raw_format;
+                t.saved_id = None;
+                // 副本依旧按源请求所在文件夹继承配置（相对 URL、继承鉴权才发得出去）
+                t.saved_folder = folder;
+                // The copy keeps the source's environment, so the same request can be compared
+                // against another environment right next to it.
+                t.environment = environment;
+                t.auth
+                    .update(cx, |auth, _| auth.set_environment(environment));
+                // load_draft 走的是不发事件的程序化写入，不会置脏，这里手动标记
+                t.dirty = true;
+            },
+            window,
+            cx,
+        )
     }
 
     /// 复制指定 Tab；`duplicate_active` 与标签右键菜单都走这里。
@@ -1148,17 +1239,21 @@ impl Workspace {
             ..Default::default()
         };
 
-        let tab = Self::make_blank_tab(self.split, window, cx);
-        tab.update(cx, |t, cx| {
-            t.load_draft(&draft, window, cx);
-            t.saved_id = None;
-            t.saved_folder = folder;
-            t.set_environment(environment, cx);
-            t.mark_dirty(cx);
-            t.save_draft_now(cx);
-            t.focus_url(window, cx);
-            cx.notify();
-        });
+        let tab = Self::make_tab_with_draft(
+            self.split,
+            &draft,
+            |t, window, cx| {
+                t.saved_id = None;
+                t.saved_folder = folder;
+                t.environment = environment;
+                t.auth
+                    .update(cx, |auth, _| auth.set_environment(environment));
+                t.dirty = true;
+                t.focus_url(window, cx);
+            },
+            window,
+            cx,
+        );
         // Position the new diagnostics tab immediately to the right of the source tab.
         self.place_tab(
             tab,
@@ -1478,6 +1573,7 @@ impl Workspace {
     ///
     /// Only the primary pane's tabs: the strip at the top shows them, every other pane draws its
     /// own compact strip.
+    #[cfg(test)]
     pub(crate) fn tabs_meta(&self, cx: &App) -> Vec<(TabId, RequestBadge, SharedString, bool)> {
         self.primary_tabs(cx)
             .iter()
@@ -1486,6 +1582,40 @@ impl Workspace {
                 (t.id, t.badge(cx), t.title(cx), t.dirty)
             })
             .collect()
+    }
+
+    /// Single-pass snapshot for the primary tab strip: `(tabs, selected_ix, is_split)`, where each
+    /// tab carries its `PanelId` to avoid per-tab lookups during render.
+    #[allow(clippy::type_complexity)]
+    pub(crate) fn primary_strip_snapshot(
+        &self,
+        cx: &App,
+    ) -> (
+        Vec<(TabId, PanelId, RequestBadge, SharedString, bool)>,
+        usize,
+        bool,
+    ) {
+        let panes = self.center_panes(cx);
+        let is_split = panes.len() > 1;
+        let Some(pane) = panes.into_iter().find(|p| p.node == self.primary_node) else {
+            return (Vec::new(), 0, is_split);
+        };
+        let selected_ix = pane.active_ix.min(pane.panels.len().saturating_sub(1));
+        let by_panel: HashMap<PanelId, &Entity<RequestTab>> = self
+            .tabs
+            .iter()
+            .map(|t| (PanelId::from(t.entity_id()), t))
+            .collect();
+        let tabs = pane
+            .panels
+            .iter()
+            .filter_map(|pid| {
+                let tab = by_panel.get(pid)?;
+                let t = tab.read(cx);
+                Some((t.id, *pid, t.badge(cx), t.title(cx), t.dirty))
+            })
+            .collect();
+        (tabs, selected_ix, is_split)
     }
 
     /// 退出 / 关窗前：每个 Tab 立即投递草稿快照（跳过去抖）。
@@ -1527,10 +1657,17 @@ impl Workspace {
     }
 
     /// 布局 / 顺序改动 → 写 workspace.json（写入线程合并 500 ms 内的多次改动）。
-    pub(crate) fn persist_workspace(&self, cx: &App) {
-        if let Some(store) = store(cx) {
-            store.write_workspace(self.workspace_state(cx));
+    pub(crate) fn persist_workspace(&self, cx: &App) -> bool {
+        let state = self.workspace_state(cx);
+        let mut last = self.last_persisted_workspace.borrow_mut();
+        if last.as_ref() == Some(&state) {
+            return false;
         }
+        if let Some(store) = store(cx) {
+            store.write_workspace(state.clone());
+        }
+        *last = Some(state);
+        true
     }
 
     pub fn toggle_sidebar(&mut self, cx: &mut Context<Self>) {
@@ -1658,13 +1795,23 @@ impl Workspace {
         &self.saved_scroll
     }
 
-    /// 侧栏「已保存」树当前的可见行。
-    pub(crate) fn tree_rows(&self, cx: &App) -> Vec<TreeRow> {
-        folder_tree::visible_rows(
+    /// Recomputes the cached flattened tree rows from `Collections`, `saved`, and `expanded_folders`.
+    fn rebuild_tree_rows(&mut self, cx: &App) {
+        self.visible_tree_rows = Rc::new(folder_tree::visible_rows(
             collections::collections(cx),
             &self.saved,
             &self.expanded_folders,
-        )
+        ));
+    }
+
+    /// 侧栏「已保存」树当前的可见行。
+    pub(crate) fn tree_rows_rc(&self) -> Rc<Vec<TreeRow>> {
+        self.visible_tree_rows.clone()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn tree_rows(&self, _cx: &App) -> &[TreeRow] {
+        &self.visible_tree_rows
     }
 
     #[cfg(test)]
@@ -1677,6 +1824,7 @@ impl Workspace {
         if !self.expanded_folders.remove(&id) {
             self.expanded_folders.insert(id);
         }
+        self.rebuild_tree_rows(cx);
         self.persist_workspace(cx);
         cx.notify();
     }
@@ -1695,6 +1843,7 @@ impl Workspace {
         let before = self.expanded_folders.len();
         self.expanded_folders.extend(chain);
         if self.expanded_folders.len() != before {
+            self.rebuild_tree_rows(cx);
             self.persist_workspace(cx);
             cx.notify();
         }
@@ -1705,13 +1854,25 @@ impl Workspace {
         &self.history
     }
 
+    pub(crate) fn history_rc(&self) -> Rc<Vec<HistoryEntry>> {
+        self.history.clone()
+    }
+
     pub(crate) fn history_scroll(&self) -> &UniformListScrollHandle {
         &self.history_scroll
     }
 
-    /// 侧栏实际显示的历史（经搜索框过滤）。
-    pub(crate) fn visible_history(&self) -> Rc<Vec<HistoryEntry>> {
+    /// 侧栏实际显示的历史（经搜索框过滤，存下标避免每次按键深拷贝条目）。
+    pub(crate) fn visible_history_indices(&self) -> Rc<Vec<usize>> {
         self.visible_history.clone()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn visible_history(&self) -> Vec<&HistoryEntry> {
+        self.visible_history
+            .iter()
+            .map(|&ix| &self.history[ix])
+            .collect()
     }
 
     /// 以代码方式设置搜索框内容（`set_value` 不发 Change 事件，所以这里直接重算）。
@@ -1733,16 +1894,17 @@ impl Workspace {
 
     fn refilter_history(&mut self) {
         self.visible_history = if self.history_query.is_empty() && self.history_filter.is_empty() {
-            self.history.clone()
+            Rc::new((0..self.history.len()).collect())
         } else {
             let now = now_ms();
             Rc::new(
                 self.history
                     .iter()
-                    .filter(|h| {
+                    .enumerate()
+                    .filter(|(_, h)| {
                         self.history_query.matches(h, now) && self.history_filter.matches(h)
                     })
-                    .cloned()
+                    .map(|(ix, _)| ix)
                     .collect(),
             )
         };
@@ -1822,17 +1984,16 @@ impl Workspace {
         let folder = entry
             .folder
             .filter(|id| collections::collections(cx).get(*id).is_some());
-        self.new_tab(window, cx);
-        let tab = self.active_tab();
-        tab.update(cx, |t, cx| {
-            t.load_draft(&entry.draft, window, cx);
-            t.saved_id = None;
-            t.saved_folder = folder;
-            t.dirty = true;
-            t.save_draft_now(cx);
-            cx.notify();
-        });
-        cx.notify();
+        self.open_tab_with_draft(
+            &entry.draft,
+            |t, _, _| {
+                t.saved_id = None;
+                t.saved_folder = folder;
+                t.dirty = true;
+            },
+            window,
+            cx,
+        );
     }
 
     /// 「保存到集合」的第一步：把历史条目开成新标签，返回这个标签（条目不存在时 None）。
@@ -2006,6 +2167,7 @@ impl Workspace {
         self.sidebar_collapsed = false;
         self.expanded_folders
             .extend(collections::chain(cx, Some(id)));
+        self.rebuild_tree_rows(cx);
         self.persist_workspace(cx);
         cx.notify();
     }
@@ -2358,7 +2520,27 @@ impl Workspace {
     }
 
     pub(crate) fn running_activity_count(&self, cx: &App) -> usize {
-        self.running_activities(cx).len()
+        let mut count = usize::from(matches!(
+            self.runner_sheet.read(cx).state.read(cx).phase,
+            RunPhase::Running { .. }
+        ));
+        for tab in &self.tabs {
+            let t = tab.read(cx);
+            let active = match t.kind {
+                getcat_core::model::RequestKind::Http => {
+                    matches!(t.response, ResponseState::InFlight { .. })
+                }
+                getcat_core::model::RequestKind::WebSocket => t.ws.is_active(),
+                getcat_core::model::RequestKind::Mcp => t.mcp.read(cx).is_active(),
+                getcat_core::model::RequestKind::Diagnostics => {
+                    matches!(t.diag.phase, DiagPhase::Running { .. })
+                }
+            };
+            if active {
+                count += 1;
+            }
+        }
+        count
     }
 
     /// Starts or stops the elapsed-time ticker: it only runs while the History panel is visible
@@ -2576,6 +2758,7 @@ impl Workspace {
                 store.write_request(request);
             }
         }
+        self.rebuild_tree_rows(cx);
         cx.notify();
     }
 
@@ -2608,6 +2791,7 @@ impl Workspace {
         if let Some(store) = store(cx) {
             store.write_request(request);
         }
+        self.rebuild_tree_rows(cx);
         cx.notify();
     }
 
@@ -2880,6 +3064,7 @@ impl Workspace {
             self.expanded_folders.insert(parent);
             self.persist_workspace(cx);
         }
+        self.rebuild_tree_rows(cx);
         cx.notify();
         Ok(id)
     }
@@ -2901,6 +3086,7 @@ impl Workspace {
                 f.name = name;
             }
         });
+        self.rebuild_tree_rows(cx);
         cx.notify();
         Ok(())
     }
@@ -2937,6 +3123,7 @@ impl Workspace {
             self.expanded_folders.insert(parent);
             self.persist_workspace(cx);
         }
+        self.rebuild_tree_rows(cx);
         cx.notify();
         Ok(())
     }
@@ -2997,6 +3184,7 @@ impl Workspace {
         for f in &removed {
             self.expanded_folders.remove(f);
         }
+        self.rebuild_tree_rows(cx);
         self.persist_workspace(cx);
         cx.notify();
     }
@@ -3014,18 +3202,19 @@ impl Workspace {
         let Some(request) = self.saved.iter().find(|r| r.id == id).cloned() else {
             return;
         };
-        self.new_tab(window, cx);
-        let tab = self.active_tab();
-        tab.update(cx, |t, cx| {
-            t.load_draft(&request.draft, window, cx);
-            t.saved_id = Some(id);
-            t.saved_name = Some(request.name.clone().into());
-            t.saved_folder = request.folder;
-            t.dirty = false;
-            t.save_draft_now(cx);
-            cx.notify();
-        });
-        cx.notify();
+        let saved_name: SharedString = request.name.clone().into();
+        let saved_folder = request.folder;
+        self.open_tab_with_draft(
+            &request.draft,
+            |t, _, _| {
+                t.saved_id = Some(id);
+                t.saved_name = Some(saved_name);
+                t.saved_folder = saved_folder;
+                t.dirty = false;
+            },
+            window,
+            cx,
+        );
     }
 
     /// 模板列表点击：总是开一个新 Tab（不像 open_saved 那样去重——同一个模板
@@ -3037,17 +3226,16 @@ impl Workspace {
             return;
         };
         let draft = template.draft();
-        self.new_tab(window, cx);
-        let tab = self.active_tab();
-        tab.update(cx, |t, cx| {
-            t.load_draft(&draft, window, cx);
-            t.saved_id = None;
-            // load_draft 走的是不发事件的程序化写入，不会置脏，这里手动标记
-            t.mark_dirty(cx);
-            t.save_draft_now(cx);
-            cx.notify();
-        });
-        cx.notify();
+        self.open_tab_with_draft(
+            &draft,
+            |t, _, _| {
+                t.saved_id = None;
+                // load_draft 走的是不发事件的程序化写入，不会置脏，这里手动标记
+                t.dirty = true;
+            },
+            window,
+            cx,
+        );
     }
 
     /// 删除已保存请求：移出列表、删文件；正打开着它的 Tab 退化为未保存、有改动。
@@ -3073,6 +3261,7 @@ impl Workspace {
                 });
             }
         }
+        self.rebuild_tree_rows(cx);
         cx.notify();
     }
 
@@ -3528,6 +3717,7 @@ impl Workspace {
             None => list.push(request.clone()),
         }
         sort_saved(list);
+        self.rebuild_tree_rows(cx);
         if let Some(store) = store(cx) {
             store.write_request(request);
         }
@@ -3552,16 +3742,14 @@ impl Workspace {
                 .default_value(default_name)
         });
         // 选项 = 「未归类」 + 全部文件夹（路径标签，先序） + 「新建文件夹…」（建在根上）
-        let folders: Vec<Ulid> = folder_tree::folder_options(collections::collections(cx))
-            .into_iter()
-            .map(|(id, _)| id)
-            .collect();
-        let mut options: Vec<String> = vec![tr!("dialog.save_request.no_folder").to_string()];
-        options.extend(
-            folder_tree::folder_options(collections::collections(cx))
-                .into_iter()
-                .map(|(_, label)| label),
-        );
+        let folder_opts = folder_tree::folder_options(collections::collections(cx));
+        let mut folders: Vec<Ulid> = Vec::with_capacity(folder_opts.len());
+        let mut options: Vec<String> = Vec::with_capacity(folder_opts.len() + 2);
+        options.push(tr!("dialog.save_request.no_folder").to_string());
+        for (id, label) in folder_opts {
+            folders.push(id);
+            options.push(label);
+        }
         options.push(tr!("dialog.save_request.new_folder").to_string());
         let new_group_row = options.len() - 1;
         // 预选 Tab 当前所在的文件夹（从文件夹里的请求复制 / 重开而来时）
@@ -4142,6 +4330,7 @@ impl Workspace {
         }
         sort_saved(list);
         self.expanded_folders.insert(root_id);
+        self.rebuild_tree_rows(cx);
         self.persist_workspace(cx);
         cx.notify();
         root_id
@@ -4280,6 +4469,7 @@ impl Workspace {
             }
             self.upsert_saved(merged, cx);
         }
+        self.rebuild_tree_rows(cx);
         cx.notify();
     }
 
@@ -4468,16 +4658,16 @@ impl Workspace {
             return;
         };
         // 与 duplicate_tab 同一条路径：建实体 → 装草稿 → 置脏 → 立即落草稿
-        self.new_tab(window, cx);
-        let tab = self.active_tab().clone();
-        tab.update(cx, |t, cx| {
-            t.load_draft(&draft, window, cx);
-            t.saved_id = None;
-            // load_draft 是不发事件的程序化写入，不会置脏，这里手动标记
-            t.mark_dirty(cx);
-            t.save_draft_now(cx);
-            cx.notify();
-        });
+        self.open_tab_with_draft(
+            &draft,
+            |t, _, _| {
+                t.saved_id = None;
+                // load_draft 是不发事件的程序化写入，不会置脏，这里手动标记
+                t.dirty = true;
+            },
+            window,
+            cx,
+        );
         self.curl_sheet
             .update(cx, |sheet, cx| sheet.clear(window, cx));
         self.close_tool_sheet(window, cx);
@@ -4498,7 +4688,10 @@ impl Workspace {
         let (draft, _) = collections::effective_draft(cx, folder, draft);
         let env_id = tab.read(cx).effective_environment(cx);
         let draft = variables::resolve_for_env(cx, &chain, env_id, draft).draft;
-        let disabled = settings::settings(cx).request.disabled_default_headers;
+        let disabled = settings::current(cx)
+            .request
+            .disabled_default_headers
+            .clone();
         self.code_sheet.update(cx, |sheet, cx| {
             sheet.load(draft, disabled, window, cx);
         });
@@ -4721,7 +4914,7 @@ const HISTORY_LIMIT_DEBOUNCE: std::time::Duration = std::time::Duration::from_mi
 
 /// 当前设置下的历史保留条数。
 fn history_limit(cx: &App) -> usize {
-    settings::settings(cx).history.clamped().max_entries
+    settings::current(cx).history.clamped().max_entries
 }
 
 /// The radio-like option rows of the clear-history dialog.

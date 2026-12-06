@@ -405,18 +405,23 @@ impl RunnerSheet {
         let muted = cx.theme().muted_foreground;
         let multi = state.planned_iterations() > 1
             || state.summary.as_ref().is_some_and(|s| s.iterations > 1);
-        let total = state.results.len();
+        let results = state.results();
+        let total = results.len();
         let mut list = v_flex()
             .id("runner-results")
             .role(Role::List)
             .aria_label(tr!("runner.results_aria"))
             .gap_1();
-        for (ix, r) in state.results.iter().take(RESULTS_RENDER_LIMIT).enumerate() {
+        for (ix, r) in results.iter().take(RESULTS_RENDER_LIMIT).enumerate() {
             let passed = r.passed();
-            let checks: Vec<report::Check> = report::checks(r)
-                .into_iter()
-                .filter(report::Check::failed)
-                .collect();
+            let checks: Vec<report::Check> = if passed {
+                Vec::new()
+            } else {
+                report::checks(r)
+                    .into_iter()
+                    .filter(report::Check::failed)
+                    .collect()
+            };
             let status: SharedString = r
                 .status
                 .map(|s| s.to_string().into())

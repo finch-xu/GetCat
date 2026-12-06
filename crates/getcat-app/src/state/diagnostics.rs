@@ -11,7 +11,6 @@ use tokio::sync::mpsc;
 use crate::bridge;
 use crate::i18n::tr;
 use crate::state::request_tab::{RequestTab, SendPulse, bump_activity_pulse};
-use crate::state::{collections, variables};
 
 const ELAPSED_TICK: Duration = Duration::from_millis(100);
 
@@ -149,17 +148,8 @@ impl RequestTab {
 
         // Resolve folder `base_url` inheritance and `{{variables}}` read-only without running HTTP
         // pre-ops or mutating variable state.
-        let mut raw = self.draft(cx);
-        raw.pre_ops.clear();
-        raw.post_ops.clear();
-        let chain = collections::chain(cx, self.saved_folder);
-        let (mut effective, _) = collections::effective_draft(cx, self.saved_folder, raw);
-        effective.pre_ops.clear();
-        effective.post_ops.clear();
-        let env_id = self.effective_environment(cx);
-        let prepared = variables::prepare_send_for_env(cx, &chain, env_id, effective);
-        self.unresolved_vars = prepared.resolved.unresolved;
-        let target_text = prepared.resolved.draft.url.trim().to_string();
+        let (resolved_draft, _) = self.resolve_effective_draft(self.draft(cx), cx);
+        let target_text = resolved_draft.url.trim().to_string();
 
         if target_text.is_empty() {
             self.diag.phase = DiagPhase::Failed(tr!("diag.error_empty"));

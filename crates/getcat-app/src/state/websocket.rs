@@ -67,6 +67,7 @@ pub struct WsConn {
     /// 因超出上限被丢掉的早期消息条数
     pub dropped: usize,
     pub selected: Option<usize>,
+    stats: WsStats,
     /// When the current connection attempt began; `Some` while the session is active.
     pub started_at: Option<Instant>,
     pub handshake_headers: Vec<(String, String)>,
@@ -80,27 +81,62 @@ impl WsConn {
     /// Indexes of the messages the timeline shows. Text matches case-insensitively; binary
     /// messages have no text, so any search hides them.
     pub fn visible_messages(&self, dir: WsDirFilter, needle: &str) -> Vec<usize> {
-        let needle = needle.trim().to_lowercase();
+        let trimmed = needle.trim();
+        if dir == WsDirFilter::All && trimmed.is_empty() {
+            return (0..self.messages.len()).collect();
+        }
+        let needle = trimmed.to_lowercase();
         self.messages
             .iter()
             .enumerate()
-            .filter(|(_, m)| match dir {
-                WsDirFilter::All => true,
-                WsDirFilter::Sent => m.dir == WsDir::Sent,
-                WsDirFilter::Received => m.dir == WsDir::Received,
-            })
-            .filter(|(_, m)| {
-                needle.is_empty()
-                    || (m.kind == WsKind::Text
-                        && String::from_utf8_lossy(&m.data)
-                            .to_lowercase()
-                            .contains(&needle))
-            })
+            .filter(|(_, m)| Self::matches_filter(m, dir, &needle))
             .map(|(ix, _)| ix)
             .collect()
     }
 
+    fn matches_filter(m: &WsMessage, dir: WsDirFilter, needle_lower: &str) -> bool {
+        let dir_ok = match dir {
+            WsDirFilter::All => true,
+            WsDirFilter::Sent => m.dir == WsDir::Sent,
+            WsDirFilter::Received => m.dir == WsDir::Received,
+        };
+        if !dir_ok {
+            return false;
+        }
+        needle_lower.is_empty()
+            || (m.kind == WsKind::Text
+                && String::from_utf8_lossy(&m.data)
+                    .to_lowercase()
+                    .contains(needle_lower))
+    }
+
+    pub fn visible_count(&self, dir: WsDirFilter, needle: &str) -> usize {
+        let trimmed = needle.trim();
+        if dir == WsDirFilter::All && trimmed.is_empty() {
+            return self.messages.len();
+        }
+        let needle = trimmed.to_lowercase();
+        self.messages
+            .iter()
+            .filter(|m| Self::matches_filter(m, dir, &needle))
+            .count()
+    }
+
+    pub fn has_visible(&self, dir: WsDirFilter, needle: &str) -> bool {
+        let trimmed = needle.trim();
+        if dir == WsDirFilter::All && trimmed.is_empty() {
+            return !self.messages.is_empty();
+        }
+        let needle = trimmed.to_lowercase();
+        self.messages
+            .iter()
+            .any(|m| Self::matches_filter(m, dir, &needle))
+    }
+
     pub fn stats(&self) -> WsStats {
+        if self.stats.sent + self.stats.received == self.messages.len() {
+            return self.stats;
+        }
         let mut s = WsStats::default();
         for m in &self.messages {
             let len = m.data.len() as u64;
@@ -130,16 +166,46 @@ impl WsConn {
         self.outgoing.is_some() && matches!(self.phase, WsPhase::Open { .. })
     }
 
-    #[cfg(test)]
     pub(crate) fn generation(&self) -> u64 {
         self.generation
     }
 
+    pub(crate) fn clear_messages(&mut self) {
+        self.messages.clear();
+        self.dropped = 0;
+        self.selected = None;
+        self.stats = WsStats::default();
+    }
+
     fn push(&mut self, msg: WsMessage) -> usize {
+        let len = msg.data.len() as u64;
+        match msg.dir {
+            WsDir::Sent => {
+                self.stats.sent += 1;
+                self.stats.sent_bytes += len;
+            }
+            WsDir::Received => {
+                self.stats.received += 1;
+                self.stats.received_bytes += len;
+            }
+        }
         self.messages.push(msg);
         if self.messages.len() > MAX_MESSAGES {
             let cut = MAX_MESSAGES / 10;
-            self.messages.drain(..cut);
+            for evicted in self.messages.drain(..cut) {
+                let evicted_len = evicted.data.len() as u64;
+                match evicted.dir {
+                    WsDir::Sent => {
+                        self.stats.sent = self.stats.sent.saturating_sub(1);
+                        self.stats.sent_bytes = self.stats.sent_bytes.saturating_sub(evicted_len);
+                    }
+                    WsDir::Received => {
+                        self.stats.received = self.stats.received.saturating_sub(1);
+                        self.stats.received_bytes =
+                            self.stats.received_bytes.saturating_sub(evicted_len);
+                    }
+                }
+            }
             self.dropped += cut;
             self.selected = self.selected.and_then(|ix| ix.checked_sub(cut));
             cut
@@ -201,33 +267,24 @@ impl RequestTab {
         if self.ws.is_active() {
             return;
         }
-        let raw = self.draft(cx);
-        let chain = collections::chain(cx, self.saved_folder);
-        let (mut effective, _) = collections::effective_draft(cx, self.saved_folder, raw);
-        effective.pre_ops.clear();
-        effective.post_ops.clear();
-        let env_id = self.effective_environment(cx);
-        let prepared = variables::prepare_send_for_env(cx, &chain, env_id, effective);
-        self.unresolved_vars = prepared.resolved.unresolved;
-        let request = settings::settings(cx).request;
+        let (resolved_draft, _) = self.resolve_effective_draft(self.draft(cx), cx);
+        let request = &settings::current(cx).request;
         let timeout = match request.timeout_secs {
             0 => DEFAULT_HANDSHAKE_TIMEOUT,
             s => Duration::from_secs(s),
         };
-        let req =
-            match ws::request_from_draft(&prepared.resolved.draft, request.verify_tls, timeout) {
-                Ok(req) => req,
-                Err(e) => {
-                    self.ws.phase = WsPhase::Failed(crate::ui::text::error_detail(&e));
-                    cx.notify();
-                    return;
-                }
-            };
+        let req = match ws::request_from_draft(&resolved_draft, request.verify_tls, timeout) {
+            Ok(req) => req,
+            Err(e) => {
+                self.ws.phase = WsPhase::Failed(crate::ui::text::error_detail(&e));
+                cx.notify();
+                return;
+            }
+        };
         self.ws.generation += 1;
         let generation = self.ws.generation;
-        self.ws.messages.clear();
-        self.ws.dropped = 0;
-        self.ws.selected = None;
+        self.ws.clear_messages();
+        self.ws_detail_cache.borrow_mut().take();
         self.ws.handshake_headers.clear();
         self.ws_timeline_scroll.set_offset(point(px(0.), px(0.)));
         self.ws.phase = WsPhase::Connecting;
@@ -264,9 +321,13 @@ impl RequestTab {
             if !attached {
                 return;
             }
-            while let Some(ev) = events.recv().await {
+            while let Some(first) = events.recv().await {
+                let mut batch = vec![first];
+                while let Ok(ev) = events.try_recv() {
+                    batch.push(ev);
+                }
                 let keep = this
-                    .update(cx, |t, cx| t.ws_apply(generation, ev, cx))
+                    .update(cx, |t, cx| t.ws_apply_batch(generation, batch, cx))
                     .unwrap_or(false);
                 if !keep {
                     return;
@@ -300,47 +361,70 @@ impl RequestTab {
         cx.notify();
     }
 
+    #[cfg(test)]
     pub(crate) fn ws_apply(
         &mut self,
         generation: u64,
         ev: WsEvent,
         cx: &mut Context<Self>,
     ) -> bool {
+        self.ws_apply_batch(generation, vec![ev], cx)
+    }
+
+    fn ws_apply_batch(
+        &mut self,
+        generation: u64,
+        events: Vec<WsEvent>,
+        cx: &mut Context<Self>,
+    ) -> bool {
         if self.ws.generation != generation {
             return false;
         }
-        // Only state transitions matter to the running list, not every message.
-        let transition = !matches!(ev, WsEvent::Message(_));
-        match ev {
-            WsEvent::Opened { status, headers } => {
-                self.ws.phase = WsPhase::Open { status };
-                self.ws.handshake_headers = headers;
+        let mut follow = None;
+        let mut pushed_any = false;
+        let mut total_trimmed = 0usize;
+        let mut transition = false;
+        for ev in events {
+            // Only state transitions matter to the running list, not every message.
+            if !matches!(ev, WsEvent::Message(_)) {
+                transition = true;
             }
-            WsEvent::Message(msg) => {
-                let follow = self.ws_is_at_bottom(cx);
-                let trimmed = self.ws.push(msg);
-                if follow {
-                    self.ws_scroll_to_bottom_inner(cx);
-                } else if trimmed > 0
-                    && self.ws.dir_filter == WsDirFilter::All
-                    && self.ws_filter_input.read(cx).value().trim().is_empty()
-                {
-                    // Keep the inspected historical viewport steady when old leading frames are evicted.
-                    let cur = self.ws_timeline_scroll.offset();
-                    let shifted_y =
-                        (cur.y + px(crate::ui::ws_view::ROW_HEIGHT * trimmed as f32)).min(px(0.));
-                    self.ws_timeline_scroll.set_offset(point(cur.x, shifted_y));
+            match ev {
+                WsEvent::Opened { status, headers } => {
+                    self.ws.phase = WsPhase::Open { status };
+                    self.ws.handshake_headers = headers;
+                }
+                WsEvent::Message(msg) => {
+                    if follow.is_none() {
+                        follow = Some(self.ws_is_at_bottom(cx));
+                    }
+                    total_trimmed += self.ws.push(msg);
+                    pushed_any = true;
+                }
+                WsEvent::Closed { code, reason } => {
+                    self.ws.outgoing = None;
+                    self.ws.phase = WsPhase::Closed { code, reason };
+                    self.ws.started_at = None;
+                }
+                WsEvent::Error(e) => {
+                    self.ws.outgoing = None;
+                    self.ws.phase = WsPhase::Failed(e.into());
+                    self.ws.started_at = None;
                 }
             }
-            WsEvent::Closed { code, reason } => {
-                self.ws.outgoing = None;
-                self.ws.phase = WsPhase::Closed { code, reason };
-                self.ws.started_at = None;
-            }
-            WsEvent::Error(e) => {
-                self.ws.outgoing = None;
-                self.ws.phase = WsPhase::Failed(e.into());
-                self.ws.started_at = None;
+        }
+        if pushed_any {
+            if follow == Some(true) {
+                self.ws_scroll_to_bottom_inner(cx);
+            } else if total_trimmed > 0
+                && self.ws.dir_filter == WsDirFilter::All
+                && self.ws_filter_input.read(cx).value().trim().is_empty()
+            {
+                // Keep the inspected historical viewport steady when old leading frames are evicted.
+                let cur = self.ws_timeline_scroll.offset();
+                let shifted_y =
+                    (cur.y + px(crate::ui::ws_view::ROW_HEIGHT * total_trimmed as f32)).min(px(0.));
+                self.ws_timeline_scroll.set_offset(point(cur.x, shifted_y));
             }
         }
         if transition {
@@ -372,13 +456,23 @@ impl RequestTab {
     /// Returns true when new messages should auto-follow to the bottom. Treating an empty visible
     /// list as at-bottom avoids stale scroll bounds left over from an earlier filter or session.
     pub(crate) fn ws_is_at_bottom(&self, cx: &App) -> bool {
-        self.ws_visible(cx).is_empty() || self.ws_handle_is_at_bottom()
+        self.ws_handle_is_at_bottom() || !self.ws_has_visible(cx)
+    }
+
+    fn ws_visible_count(&self, cx: &App) -> usize {
+        let needle = self.ws_filter_input.read(cx).value();
+        self.ws.visible_count(self.ws.dir_filter, &needle)
+    }
+
+    fn ws_has_visible(&self, cx: &App) -> bool {
+        let needle = self.ws_filter_input.read(cx).value();
+        self.ws.has_visible(self.ws.dir_filter, &needle)
     }
 
     /// Queue a strict scroll to the last visible timeline row while preserving horizontal offset.
     pub(crate) fn ws_scroll_to_bottom_inner(&mut self, cx: &App) {
         let x = self.ws_timeline_scroll.offset().x;
-        if let Some(last_row) = self.ws_visible(cx).len().checked_sub(1) {
+        if let Some(last_row) = self.ws_visible_count(cx).checked_sub(1) {
             self.ws_timeline_scroll
                 .scroll_to_item_strict(last_row, ScrollStrategy::Bottom);
         } else {
@@ -507,9 +601,8 @@ impl RequestTab {
     }
 
     pub fn ws_clear_messages(&mut self, cx: &mut Context<Self>) {
-        self.ws.messages.clear();
-        self.ws.dropped = 0;
-        self.ws.selected = None;
+        self.ws.clear_messages();
+        self.ws_detail_cache.borrow_mut().take();
         self.ws_timeline_scroll.set_offset(point(px(0.), px(0.)));
         cx.notify();
     }

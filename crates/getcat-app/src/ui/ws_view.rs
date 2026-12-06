@@ -36,7 +36,14 @@ const DETAIL_MAX_BYTES: usize = 64 * 1024;
 fn preview(msg: &WsMessage) -> SharedString {
     match msg.kind {
         WsKind::Text => {
-            let text = String::from_utf8_lossy(&msg.data);
+            let mut end = msg.data.len().min(PREVIEW_CHARS * 4);
+            if end < msg.data.len() {
+                let min_end = end.saturating_sub(3);
+                while end > min_end && (msg.data[end] & 0xC0) == 0x80 {
+                    end -= 1;
+                }
+            }
+            let text = String::from_utf8_lossy(&msg.data[..end]);
             let line: String = text
                 .chars()
                 .map(|c| if c.is_control() { ' ' } else { c })
@@ -52,19 +59,21 @@ fn preview(msg: &WsMessage) -> SharedString {
 }
 
 pub(crate) fn detail(msg: &WsMessage) -> String {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
     let shown = &msg.data[..msg.data.len().min(DETAIL_MAX_BYTES)];
     let mut out = match msg.kind {
         WsKind::Text => String::from_utf8_lossy(shown).into_owned(),
-        WsKind::Binary => shown
-            .chunks(16)
-            .map(|row| {
-                row.iter()
-                    .map(|b| format!("{b:02x}"))
-                    .collect::<Vec<_>>()
-                    .join(" ")
-            })
-            .collect::<Vec<_>>()
-            .join("\n"),
+        WsKind::Binary => {
+            let mut buf = String::with_capacity(shown.len() * 3 + 4);
+            for (i, &b) in shown.iter().enumerate() {
+                if i > 0 {
+                    buf.push(if i % 16 == 0 { '\n' } else { ' ' });
+                }
+                buf.push(HEX[(b >> 4) as usize] as char);
+                buf.push(HEX[(b & 0x0f) as usize] as char);
+            }
+            buf
+        }
     };
     if msg.data.len() > DETAIL_MAX_BYTES {
         out.push_str("\n…");
@@ -102,6 +111,7 @@ impl RequestTab {
     /// The whole WebSocket session area below the URL bar: status line, handshake settings
     /// and saved messages on the left, timeline and composer on the right.
     pub fn render_ws_session(&self, cx: &mut Context<Self>) -> AnyElement {
+        let visible = Rc::new(self.ws_visible(cx));
         v_flex()
             .size_full()
             .min_h_0()
@@ -130,8 +140,10 @@ impl RequestTab {
                                                 .size_full()
                                                 .min_w_0()
                                                 .min_h_0()
-                                                .child(self.render_ws_toolbar(cx))
-                                                .child(self.render_ws_timeline(cx))
+                                                .child(
+                                                    self.render_ws_toolbar(visible.is_empty(), cx),
+                                                )
+                                                .child(self.render_ws_timeline(visible, cx))
                                                 .child(self.render_ws_composer(cx)),
                                         )
                                         // Slide the common-headers picker out to the right of the
@@ -322,10 +334,9 @@ impl RequestTab {
     }
 
     /// Direction filter, search box and clear button above the timeline.
-    fn render_ws_toolbar(&self, cx: &mut Context<Self>) -> AnyElement {
+    fn render_ws_toolbar(&self, visible_empty: bool, cx: &mut Context<Self>) -> AnyElement {
         let filter = self.ws.dir_filter;
         let count = self.ws.messages.len();
-        let visible_empty = self.ws_visible(cx).is_empty();
         h_flex()
             .px_3()
             .py_2()
@@ -470,12 +481,11 @@ impl RequestTab {
     }
 
     /// Message timeline (after filters) plus the full text of the selected message.
-    fn render_ws_timeline(&self, cx: &mut Context<Self>) -> AnyElement {
+    fn render_ws_timeline(&self, visible: Rc<Vec<usize>>, cx: &mut Context<Self>) -> AnyElement {
         let empty_state =
             (self.ws.messages.is_empty() && !self.ws.is_active()).then(|| self.render_ws_empty(cx));
         let theme = cx.theme();
         let muted = theme.muted_foreground;
-        let visible = Rc::new(self.ws_visible(cx));
         let selected = self.ws.selected;
         let entity = cx.entity();
         let sent_color = theme.primary;
@@ -609,7 +619,7 @@ impl RequestTab {
                 )
                 .child(div().text_color(muted).child(kind_label))
                 .into_any_element();
-            let wrap = settings::settings(cx).wrap_response_body;
+            let wrap = settings::current(cx).wrap_response_body;
             let tab_mode = cx.entity().downgrade();
             let tab_find = cx.entity().downgrade();
             let tab_wrap = cx.entity().downgrade();

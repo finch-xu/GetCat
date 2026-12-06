@@ -28,17 +28,31 @@ struct ScopedClients {
     cache: Mutex<HashMap<String, ClientSet>>,
 }
 
-pub fn init(cx: &mut App) {
+/// Initializes the tokio bridge, shared cookie jar, and OAuth token cache without eagerly
+/// building an HTTP client set (callers like `main` build the real client set once in
+/// `settings::install`).
+pub fn init_runtime(cx: &mut App) {
     gpui_tokio::init(cx);
     // 罐要先于 client：client 构建时挂上的就是这一个共享罐
     cookies::init(cx);
     oauth::init(cx);
+}
+
+#[cfg(test)]
+pub fn init(cx: &mut App) {
+    init_runtime(cx);
     rebuild_client(cx, &RequestSettings::default());
 }
 
 /// 按请求设置重建全局 client（设置改动后调用）。正在进行的请求继续用旧 client 直到结束。
 /// 代理地址与例外列表里的 `{{var}}` 按全局变量 + 当前环境展开（client 级设置，不看文件夹）。
 pub fn rebuild_client(cx: &mut App, settings: &RequestSettings) {
+    if cx
+        .try_global::<HttpClient>()
+        .is_some_and(|c| c.1.settings == *settings && !proxy_uses_variables(settings))
+    {
+        return;
+    }
     let jar = cookies::jar(cx);
     let clients = build_clients(settings, variables::variables(cx), jar.as_ref());
     cx.set_global(HttpClient(
@@ -96,7 +110,7 @@ pub fn build_clients(
 
 /// 当前生效的代理设置（`{{var}}` 已按全局变量 + 当前环境展开，与建 client 时一致）。
 pub fn resolved_proxy(cx: &App) -> getcat_core::model::ProxySettings {
-    let mut proxy = crate::state::settings::settings(cx).request.proxy;
+    let mut proxy = crate::state::settings::current(cx).request.proxy.clone();
     if proxy.url.contains("{{") || proxy.no_proxy.contains("{{") {
         let ctx = variables::variables(cx).context(&[]);
         let mut resolver = vars::Resolver::new(&ctx);
@@ -119,7 +133,15 @@ pub fn send(
     options: RequestOptions,
     progress: mpsc::Sender<StreamEvent>,
 ) -> Task<anyhow::Result<Result<HttpResponse, RequestError>>> {
-    send_since(cx, req, options, progress, std::time::Instant::now())
+    let env_id = variables::variables(cx).active_environment;
+    send_since_with_env(
+        cx,
+        req,
+        options,
+        env_id,
+        Some(progress),
+        std::time::Instant::now(),
+    )
 }
 
 /// Same as [`send`], for a request pinned to `env_id` (see [`client_set_for_env`]).
@@ -128,7 +150,7 @@ pub fn send_with_env(
     req: HttpRequest,
     options: RequestOptions,
     env_id: Option<Ulid>,
-    progress: mpsc::Sender<StreamEvent>,
+    progress: Option<mpsc::Sender<StreamEvent>>,
 ) -> Task<anyhow::Result<Result<HttpResponse, RequestError>>> {
     send_since_with_env(
         cx,
@@ -140,25 +162,13 @@ pub fn send_with_env(
     )
 }
 
-/// 同 [`send`]，时间轴从 `origin`（点下发送、执行前置操作之前）起算。
-pub fn send_since(
-    cx: &App,
-    req: HttpRequest,
-    options: RequestOptions,
-    progress: mpsc::Sender<StreamEvent>,
-    origin: std::time::Instant,
-) -> Task<anyhow::Result<Result<HttpResponse, RequestError>>> {
-    let env_id = variables::variables(cx).active_environment;
-    send_since_with_env(cx, req, options, env_id, progress, origin)
-}
-
-/// Same as [`send_since`], for a request pinned to `env_id` (see [`client_set_for_env`]).
+/// Same as [`send_with_env`], with the timeline starting at `origin` (before pre-ops).
 pub fn send_since_with_env(
     cx: &App,
     mut req: HttpRequest,
     options: RequestOptions,
     env_id: Option<Ulid>,
-    progress: mpsc::Sender<StreamEvent>,
+    progress: Option<mpsc::Sender<StreamEvent>>,
     origin: std::time::Instant,
 ) -> Task<anyhow::Result<Result<HttpResponse, RequestError>>> {
     // OAuth 2.0 令牌用全局缓存：取到 / 刷新的令牌留给后续请求
@@ -170,7 +180,7 @@ pub fn send_since_with_env(
         Err(err) => return Task::ready(Ok(Err(err))),
     };
     Tokio::spawn_result(cx, async move {
-        Ok(http::execute_since(&client, req, Some(progress), origin).await)
+        Ok(http::execute_since(&client, req, progress, origin).await)
     })
 }
 

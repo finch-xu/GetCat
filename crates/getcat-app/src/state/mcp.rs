@@ -4,10 +4,10 @@
 //! 连接与结果只在会话内有效，不落盘。网络在 tokio 上跑，客户端放在 `Arc<Mutex<…>>` 里
 //! 供后续调用复用（会话版的会话 id 存在客户端里）。
 
+use std::cell::RefCell;
 use std::sync::Arc;
 use std::time::Instant;
 
-use getcat_core::body::pretty::pretty_json;
 use getcat_core::mcp::schema::{self, FieldKind, FormFieldSpec};
 use getcat_core::mcp::{
     self, JsonValue, McpClient, McpError, McpOutcome, McpPrompt, McpResource, McpTarget, McpTool,
@@ -21,7 +21,7 @@ use tokio::sync::Mutex;
 use crate::bridge::HttpClient;
 use crate::i18n::tr;
 use crate::state::request_tab::{RequestTab, bump_activity_pulse};
-use crate::state::{collections, settings, variables};
+use crate::state::settings;
 use crate::ui::result_viewer::{
     PreparedResult, ResultFormat, ResultViewerState, ViewMode, looks_like_markdown, prepare_result,
     try_pretty_json,
@@ -129,6 +129,8 @@ pub struct McpSession {
     pub wire_side: McpWireSide,
     pub view_mode: ViewMode,
     pub viewer: ResultViewerState,
+    /// Cached prepared result for the current `(call, result_view, wire_side, view_mode)`.
+    prepared_cache: RefCell<Option<Option<PreparedResult>>>,
     /// Search box over the capability list.
     pub list_filter: Entity<InputState>,
     /// When the current connection attempt began; `Some` while connecting or connected.
@@ -187,6 +189,7 @@ impl McpSession {
             wire_side: McpWireSide::Response,
             view_mode: ViewMode::Formatted,
             viewer,
+            prepared_cache: RefCell::new(None),
             list_filter,
             client: None,
             generation: 0,
@@ -194,6 +197,10 @@ impl McpSession {
             call_task: None,
             connected_at: None,
         }
+    }
+
+    fn invalidate_prepared(&self) {
+        *self.prepared_cache.borrow_mut() = None;
     }
 
     pub fn set_result_view(&mut self, view: McpResultView, cx: &mut Context<Self>) {
@@ -205,12 +212,14 @@ impl McpSession {
                 _ => ViewMode::Formatted,
             },
         };
+        self.invalidate_prepared();
         cx.notify();
     }
 
     pub fn set_wire_side(&mut self, side: McpWireSide, cx: &mut Context<Self>) {
         if self.wire_side != side {
             self.wire_side = side;
+            self.invalidate_prepared();
             cx.notify();
         }
     }
@@ -218,6 +227,7 @@ impl McpSession {
     pub fn set_view_mode(&mut self, mode: ViewMode, cx: &mut Context<Self>) {
         if self.view_mode != mode {
             self.view_mode = mode;
+            self.invalidate_prepared();
             cx.notify();
         }
     }
@@ -233,10 +243,20 @@ impl McpSession {
             ViewMode::Formatted => ViewMode::Raw,
             ViewMode::Raw => ViewMode::Formatted,
         };
+        self.invalidate_prepared();
         cx.notify();
     }
 
     pub fn prepared_result(&self) -> Option<PreparedResult> {
+        if let Some(cached) = self.prepared_cache.borrow().as_ref() {
+            return cached.clone();
+        }
+        let computed = self.compute_prepared_result();
+        *self.prepared_cache.borrow_mut() = Some(computed.clone());
+        computed
+    }
+
+    fn compute_prepared_result(&self) -> Option<PreparedResult> {
         match self.result_view {
             McpResultView::Result => match &self.call {
                 CallState::Idle | CallState::Running => None,
@@ -284,8 +304,7 @@ impl McpSession {
             }
             McpResultView::Notifications => match &self.call {
                 CallState::Done { outcome } if !outcome.notifications.is_empty() => {
-                    let arr = JsonValue::Array(outcome.notifications.clone());
-                    Some(prepare_json_value(&arr, self.view_mode))
+                    Some(prepare_json_slice(&outcome.notifications, self.view_mode))
                 }
                 _ => None,
             },
@@ -298,7 +317,7 @@ impl McpSession {
 
     pub fn sync_viewer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let prepared = self.prepared_result();
-        let wrap = settings::settings(cx).wrap_response_body;
+        let wrap = settings::current(cx).wrap_response_body;
         self.viewer.sync(prepared.as_ref(), wrap, window, cx);
     }
 
@@ -309,6 +328,7 @@ impl McpSession {
         let switched_from_markdown = prepared.render_markdown;
         if switched_from_markdown {
             self.view_mode = ViewMode::Raw;
+            self.invalidate_prepared();
             self.sync_viewer(window, cx);
             cx.notify();
         }
@@ -351,32 +371,41 @@ impl McpSession {
 
     /// Items of the current tab that match the search box (name, description or URI).
     pub fn visible_items(&self, cx: &App) -> Vec<usize> {
-        let needle = self.list_filter.read(cx).value().trim().to_lowercase();
-        let hay: Vec<String> = match self.tab {
+        let raw = self.list_filter.read(cx).value();
+        let trimmed = raw.trim();
+        if trimmed.is_empty() {
+            return (0..self.current_len()).collect();
+        }
+        let needle = trimmed.to_lowercase();
+        let matches = |a: &str, b: &str| {
+            a.to_lowercase().contains(&needle) || b.to_lowercase().contains(&needle)
+        };
+        match self.tab {
             McpTab::Tools => self
                 .tools
                 .items()
                 .iter()
-                .map(|t| format!("{}\n{}", t.name, t.description))
+                .enumerate()
+                .filter(|(_, t)| matches(&t.name, &t.description))
+                .map(|(ix, _)| ix)
                 .collect(),
             McpTab::Resources => self
                 .resources
                 .items()
                 .iter()
-                .map(|r| format!("{}\n{}", r.name, r.uri))
+                .enumerate()
+                .filter(|(_, r)| matches(&r.name, &r.uri))
+                .map(|(ix, _)| ix)
                 .collect(),
             McpTab::Prompts => self
                 .prompts
                 .items()
                 .iter()
-                .map(|p| format!("{}\n{}", p.name, p.description))
+                .enumerate()
+                .filter(|(_, p)| matches(&p.name, &p.description))
+                .map(|(ix, _)| ix)
                 .collect(),
-        };
-        hay.iter()
-            .enumerate()
-            .filter(|(_, h)| needle.is_empty() || h.to_lowercase().contains(&needle))
-            .map(|(ix, _)| ix)
-            .collect()
+        }
     }
 
     /// 建客户端并依次：握手（会话版）→ 列出三类。握手失败即连接失败；某一类列表失败只记在那一页。
@@ -465,6 +494,7 @@ impl McpSession {
         self.form.clear();
         self.form_error = None;
         self.call = CallState::Idle;
+        self.invalidate_prepared();
     }
 
     pub fn select_tab(&mut self, tab: McpTab, cx: &mut Context<Self>) {
@@ -475,6 +505,7 @@ impl McpSession {
             self.form_error = None;
             self.call = CallState::Idle;
             self.call_task = None;
+            self.invalidate_prepared();
         }
         cx.notify();
     }
@@ -496,6 +527,7 @@ impl McpSession {
         self.form_error = None;
         self.call = CallState::Idle;
         self.call_task = None;
+        self.invalidate_prepared();
         let specs: Vec<FormFieldSpec> = match self.tab {
             McpTab::Tools => schema::form_fields(&self.tools.items()[ix].input_schema),
             McpTab::Resources => Vec::new(),
@@ -571,6 +603,7 @@ impl McpSession {
         };
         self.form_error = None;
         self.call = CallState::Running;
+        self.invalidate_prepared();
         bump_activity_pulse(cx);
         let generation = self.generation;
         let work = Tokio::spawn(cx, async move {
@@ -607,6 +640,7 @@ impl McpSession {
                         response: None,
                     },
                 };
+                this.invalidate_prepared();
                 bump_activity_pulse(cx);
                 cx.notify();
             });
@@ -640,8 +674,7 @@ fn placeholder(kind: &FieldKind) -> SharedString {
 
 /// 结果 JSON 美化后截断到 [`RESULT_JSON_LIMIT`]（按字符边界）
 fn result_text(result: &JsonValue) -> SharedString {
-    let json = String::from_utf8_lossy(&pretty_json(result.to_string().as_bytes())).into_owned();
-    cap_text(json).into()
+    cap_text(serde_json::to_string_pretty(result).unwrap_or_default()).into()
 }
 
 fn cap_text(mut text: String) -> String {
@@ -659,7 +692,21 @@ fn cap_text(mut text: String) -> String {
 fn prepare_json_value(value: &JsonValue, mode: ViewMode) -> PreparedResult {
     let displayed = match mode {
         ViewMode::Formatted => result_text(value),
-        ViewMode::Raw => cap_text(value.to_string()).into(),
+        ViewMode::Raw => cap_text(serde_json::to_string(value).unwrap_or_default()).into(),
+    };
+    PreparedResult {
+        format: ResultFormat::Json,
+        displayed,
+        render_markdown: false,
+    }
+}
+
+fn prepare_json_slice(values: &[JsonValue], mode: ViewMode) -> PreparedResult {
+    let displayed = match mode {
+        ViewMode::Formatted => {
+            cap_text(serde_json::to_string_pretty(values).unwrap_or_default()).into()
+        }
+        ViewMode::Raw => cap_text(serde_json::to_string(values).unwrap_or_default()).into(),
     };
     PreparedResult {
         format: ResultFormat::Json,
@@ -687,15 +734,8 @@ impl RequestTab {
     /// Connects with the merged request (folder inheritance, variables, auth). Pre/post ops do
     /// not run, and nothing goes to history.
     pub fn mcp_connect(&mut self, cx: &mut Context<Self>) {
-        let raw = self.draft(cx);
-        let chain = collections::chain(cx, self.saved_folder);
-        let (mut effective, _) = collections::effective_draft(cx, self.saved_folder, raw);
-        effective.pre_ops.clear();
-        effective.post_ops.clear();
-        let env_id = self.effective_environment(cx);
-        let prepared = variables::prepare_send_for_env(cx, &chain, env_id, effective);
-        self.unresolved_vars = prepared.resolved.unresolved;
-        match mcp::target_from_draft(&prepared.resolved.draft) {
+        let (draft, _) = self.resolve_effective_draft(self.draft(cx), cx);
+        match mcp::target_from_draft(&draft) {
             Ok(target) => {
                 self.prepare_error = None;
                 self.mcp.update(cx, |s, cx| s.connect(target, cx));

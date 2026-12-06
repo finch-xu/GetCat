@@ -2,9 +2,10 @@
 
 use std::{
     any::Any,
+    cell::RefCell,
     panic::{AssertUnwindSafe, catch_unwind},
     sync::{
-        Arc,
+        Arc, OnceLock,
         atomic::{AtomicBool, Ordering},
     },
     time::{Duration, Instant},
@@ -27,6 +28,7 @@ use gpui_kit::{SharedString, Task};
 pub struct PreparedDoc {
     pub doc: Arc<TextDoc>,
     pub tier: ViewTier,
+    shared: Arc<OnceLock<SharedString>>,
 }
 
 impl PreparedDoc {
@@ -39,12 +41,15 @@ impl PreparedDoc {
         PreparedDoc {
             doc: Arc::new(doc),
             tier,
+            shared: Arc::new(OnceLock::new()),
         }
     }
 
     /// Editor 用的整段文本：只在 A 档（≤ 5 MiB）写入编辑器时调用，拷贝一次。
     pub fn shared_text(&self) -> SharedString {
-        SharedString::from(self.doc.text().to_string())
+        self.shared
+            .get_or_init(|| SharedString::from(self.doc.text().to_string()))
+            .clone()
     }
 }
 
@@ -70,6 +75,8 @@ pub struct ResponseView {
 pub struct SseView {
     /// 事件行 `(event 名, data)`：event 未指定时为空串，渲染层自行标注。
     pub events: Arc<[(SharedString, SharedString)]>,
+    /// Precomputed index of the widest event row for horizontal list measurement.
+    pub longest_event: Option<usize>,
     /// 按大模型流格式拼装出的完整文本；识别不出 delta 时为 None。
     pub text: Option<PreparedDoc>,
     pub usage: Usage,
@@ -106,8 +113,16 @@ impl SseView {
                 )
             })
             .collect();
+        let longest_event = rows
+            .iter()
+            .enumerate()
+            .max_by_key(|(_, (_, data))| {
+                data.len().min(getcat_core::body::text::MAX_LINE_CHARS * 4)
+            })
+            .map(|(ix, _)| ix);
         Some(SseView {
             events: rows,
+            longest_event,
             text,
             usage: stream.usage,
             first_delta: None,
@@ -335,6 +350,8 @@ pub struct SseLive {
     pub first_delta: Option<Duration>,
     /// 原始 body 字节：识别不出 delta 的流（如 MCP）退回原文展示。
     raw: Vec<u8>,
+    /// Cached display snapshot invalidated only when new chunks arrive in [`Self::push`].
+    cached_display: RefCell<Option<SharedString>>,
 }
 
 /// 在途累积的字节上限。正常大模型流远小于此；这是对"错标成 text/event-stream
@@ -348,6 +365,7 @@ impl SseLive {
         if self.raw.len() >= LIVE_CAP_BYTES {
             return;
         }
+        self.cached_display.get_mut().take();
         self.raw.extend_from_slice(chunk);
         for ev in self.parser.push(chunk) {
             self.event_count += 1;
@@ -359,11 +377,16 @@ impl SseLive {
 
     /// 实时展示的正文：拼装出了文本给文本，否则给原始流（裁掉半个字符的尾巴）。
     pub fn display_text(&self) -> SharedString {
-        if self.stream.has_text() {
+        if let Some(cached) = self.cached_display.borrow().as_ref() {
+            return cached.clone();
+        }
+        let text = if self.stream.has_text() {
             SharedString::from(self.stream.text.clone())
         } else {
             SharedString::from(String::from_utf8_lossy(trim_partial_utf8(&self.raw)).into_owned())
-        }
+        };
+        *self.cached_display.borrow_mut() = Some(text.clone());
+        text
     }
 }
 

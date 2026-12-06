@@ -59,6 +59,7 @@ struct RunCookies {
     jar: SharedJar,
     scope: String,
     synced: Vec<CookieRecord>,
+    synced_revision: u64,
 }
 
 /// 运行结束（正常结束、取消或出错）时发出，界面据此刷新或提示。
@@ -78,7 +79,7 @@ pub struct RunnerState {
     pub data: Option<DataFile>,
     pub data_error: Option<String>,
     pub phase: RunPhase,
-    pub results: Vec<RequestResult>,
+    results: Vec<RequestResult>,
     pub summary: Option<RunSummary>,
     /// 后台运行本身出错（tokio 任务 panic 等）。
     pub error: Option<String>,
@@ -135,12 +136,19 @@ impl RunnerState {
         self.iteration_count
     }
 
+    pub fn results(&self) -> &[RequestResult] {
+        match &self.summary {
+            Some(summary) => &summary.results,
+            None => &self.results,
+        }
+    }
+
     pub fn passed_count(&self) -> usize {
-        self.results.iter().filter(|r| r.passed()).count()
+        self.results().iter().filter(|r| r.passed()).count()
     }
 
     pub fn failed_count(&self) -> usize {
-        self.results.len() - self.passed_count()
+        self.results().len() - self.passed_count()
     }
 
     /// 换文件夹：按侧栏顺序重建列表（全部勾选），清掉上次的结果。运行中不允许换。
@@ -253,7 +261,10 @@ impl RunnerState {
 
     /// 本次运行的迭代次数（有数据文件时 = 行数）。
     pub fn planned_iterations(&self) -> u32 {
-        self.options().iteration_count()
+        match &self.data {
+            Some(d) if !d.rows.is_empty() => u32::try_from(d.rows.len()).unwrap_or(u32::MAX),
+            _ => self.iterations.clamp(1, MAX_ITERATIONS),
+        }
     }
 
     fn options(&self) -> RunOptions {
@@ -293,9 +304,10 @@ impl RunnerState {
             .unwrap_or_else(|| GLOBAL_SCOPE.to_string());
         let jar = SharedJar::new(cookies::jar(cx).map(|j| j.snapshot()).unwrap_or_default());
         jar.set_scope(&scope);
-        let clients = bridge::build_clients(&settings::settings(cx).request, &base, Some(&jar));
+        let clients = bridge::build_clients(&settings::current(cx).request, &base, Some(&jar));
         self.cookies = Some(RunCookies {
             synced: jar.list(&scope),
+            synced_revision: jar.revision(),
             jar,
             scope,
         });
@@ -328,20 +340,30 @@ impl RunnerState {
             Ok((summary, env.sets))
         });
         self.task = Some(cx.spawn(async move |this, cx| {
-            while let Some(event) = rx.recv().await {
+            while let Some(first) = rx.recv().await {
+                let mut batch = vec![first];
+                while let Ok(event) = rx.try_recv() {
+                    batch.push(event);
+                }
                 let alive = this.update(cx, |s, cx| {
-                    match event {
-                        RunEvent::Started { iteration, index } => {
-                            s.current_iteration = iteration;
-                            s.current_item = item_names.get(index).cloned();
-                        }
-                        RunEvent::Finished(result) => {
-                            s.sync_session_state(cx);
-                            s.results.push(result);
-                            if let RunPhase::Running { done, .. } = &mut s.phase {
-                                *done += 1;
+                    let mut any_finished = false;
+                    for event in batch {
+                        match event {
+                            RunEvent::Started { iteration, index } => {
+                                s.current_iteration = iteration;
+                                s.current_item = item_names.get(index).cloned();
+                            }
+                            RunEvent::Finished(result) => {
+                                any_finished = true;
+                                s.results.push(result);
+                                if let RunPhase::Running { done, .. } = &mut s.phase {
+                                    *done += 1;
+                                }
                             }
                         }
+                    }
+                    if any_finished {
+                        s.sync_session_state(cx);
                     }
                     cx.notify();
                 });
@@ -359,12 +381,16 @@ impl RunnerState {
     /// （单请求发送由完成回调落盘，运行器的请求不经过那里）。
     fn sync_session_state(&mut self, cx: &mut Context<Self>) {
         if let Some(run) = &mut self.cookies {
-            let after = run.jar.list(&run.scope);
-            if after != run.synced
-                && let Some(app_jar) = cookies::jar(cx)
-            {
-                core_cookies::apply_scope_changes(&app_jar, &run.scope, &run.synced, &after);
-                run.synced = after;
+            let revision = run.jar.revision();
+            if revision != run.synced_revision {
+                run.synced_revision = revision;
+                let after = run.jar.list(&run.scope);
+                if after != run.synced
+                    && let Some(app_jar) = cookies::jar(cx)
+                {
+                    core_cookies::apply_scope_changes(&app_jar, &run.scope, &run.synced, &after);
+                    run.synced = after;
+                }
             }
         }
         cookies::persist_if_changed(cx);
@@ -383,12 +409,12 @@ impl RunnerState {
                 if self.keep_variables && !summary.cancelled {
                     variables::update(cx, |current| merge_variable_changes(base, &after, current));
                 }
-                self.results = summary.results.clone();
+                self.results.clear();
                 self.summary = Some(summary);
             }
             Err(e) => {
                 self.error = Some(e.to_string());
-                self.summary = Some(self.partial_summary(false));
+                self.summary = Some(self.take_partial_summary(false));
             }
         }
         self.sync_session_state(cx);
@@ -400,9 +426,9 @@ impl RunnerState {
         cx.notify();
     }
 
-    fn partial_summary(&self, cancelled: bool) -> RunSummary {
+    fn take_partial_summary(&mut self, cancelled: bool) -> RunSummary {
         RunSummary {
-            results: self.results.clone(),
+            results: std::mem::take(&mut self.results),
             iterations: self.iteration_count,
             duration_ms: self
                 .started
@@ -423,7 +449,7 @@ impl RunnerState {
         // cookie / 令牌是服务端给的真实状态，停下也要保留（变量不写回）
         self.sync_session_state(cx);
         self.cookies = None;
-        self.summary = Some(self.partial_summary(true));
+        self.summary = Some(self.take_partial_summary(true));
         self.phase = RunPhase::Done;
         self.current_item = None;
         cx.emit(RunFinished);

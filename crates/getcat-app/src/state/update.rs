@@ -311,7 +311,7 @@ pub fn sync_source(cx: &mut App) {
         return;
     };
     let resolved = resolve_source(
-        settings::settings(cx).update_source,
+        settings::current(cx).update_source,
         crate::i18n::current(cx),
     );
     *switch
@@ -460,7 +460,7 @@ pub fn install(cx: &mut App) {
     let mirror =
         StaticManifestSource::new(MIRROR_MANIFEST_URL).asset_patterns(vec![pattern.to_string()]);
     let resolved = resolve_source(
-        settings::settings(cx).update_source,
+        settings::current(cx).update_source,
         crate::i18n::current(cx),
     );
     let switch = Arc::new(Mutex::new(resolved));
@@ -600,7 +600,7 @@ pub fn schedule_launch_check(cx: &mut App) {
     if kind != InstallKind::Installed && !force {
         return;
     }
-    let enabled = move |cx: &App| launch_check_enabled(&settings::settings(cx), kind, force);
+    let enabled = move |cx: &App| launch_check_enabled(settings::current(cx), kind, force);
     cx.spawn(async move |cx| {
         cx.background_executor().timer(LAUNCH_CHECK_DELAY).await;
         if cx.update(|cx| enabled(cx)) {

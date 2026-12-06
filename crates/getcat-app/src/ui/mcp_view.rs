@@ -196,31 +196,8 @@ impl McpSession {
                 .child(e)
                 .into_any_element();
         }
-        let rows: Vec<(SharedString, SharedString)> = match self.tab {
-            McpTab::Tools => self
-                .tools
-                .items()
-                .iter()
-                .map(|t| (t.name.clone().into(), t.description.clone().into()))
-                .collect(),
-            McpTab::Resources => self
-                .resources
-                .items()
-                .iter()
-                .map(|r| {
-                    let title = if r.name.is_empty() { &r.uri } else { &r.name };
-                    (title.clone().into(), r.uri.clone().into())
-                })
-                .collect(),
-            McpTab::Prompts => self
-                .prompts
-                .items()
-                .iter()
-                .map(|p| (p.name.clone().into(), p.description.clone().into()))
-                .collect(),
-        };
         let visible = self.visible_items(cx);
-        if rows.is_empty() || visible.is_empty() {
+        if visible.is_empty() {
             return div()
                 .text_xs()
                 .text_color(muted)
@@ -228,6 +205,24 @@ impl McpSession {
                 .into_any_element();
         }
         let selection = cx.theme().selection;
+        let radius = cx.theme().radius;
+        let item_texts = |ix: usize| -> Option<(SharedString, SharedString)> {
+            Some(match self.tab {
+                McpTab::Tools => {
+                    let t = self.tools.items().get(ix)?;
+                    (t.name.clone().into(), t.description.clone().into())
+                }
+                McpTab::Resources => {
+                    let r = self.resources.items().get(ix)?;
+                    let title = if r.name.is_empty() { &r.uri } else { &r.name };
+                    (title.clone().into(), r.uri.clone().into())
+                }
+                McpTab::Prompts => {
+                    let p = self.prompts.items().get(ix)?;
+                    (p.name.clone().into(), p.description.clone().into())
+                }
+            })
+        };
         v_flex()
             .id("mcp-list")
             .flex_1()
@@ -235,32 +230,27 @@ impl McpSession {
             .px_2()
             .pb_2()
             .overflow_y_scroll()
-            .children(
-                visible
-                    .into_iter()
-                    .filter_map(|ix| {
-                        let (title, sub) = rows.get(ix)?.clone();
-                        Some((ix, title, sub))
-                    })
-                    .map(|(ix, title, sub)| {
-                        v_flex()
-                            .id(("mcp-item", ix))
-                            .px_2()
-                            .py_1()
-                            .rounded(cx.theme().radius)
-                            .cursor_pointer()
-                            .role(Role::Button)
-                            .aria_label(title.clone())
-                            .when(self.selected == Some(ix), |d| d.bg(selection))
-                            .on_click(
-                                cx.listener(move |this, _, window, cx| this.select(ix, window, cx)),
-                            )
-                            .child(div().text_sm().child(title))
-                            .when(!sub.is_empty(), |d| {
-                                d.child(div().text_xs().text_color(muted).truncate().child(sub))
-                            })
-                    }),
-            )
+            .children(visible.into_iter().filter_map(|ix| {
+                let (title, sub) = item_texts(ix)?;
+                Some(
+                    v_flex()
+                        .id(("mcp-item", ix))
+                        .px_2()
+                        .py_1()
+                        .rounded(radius)
+                        .cursor_pointer()
+                        .role(Role::Button)
+                        .aria_label(title.clone())
+                        .when(self.selected == Some(ix), |d| d.bg(selection))
+                        .on_click(
+                            cx.listener(move |this, _, window, cx| this.select(ix, window, cx)),
+                        )
+                        .child(div().text_sm().child(title))
+                        .when(!sub.is_empty(), |d| {
+                            d.child(div().text_xs().text_color(muted).truncate().child(sub))
+                        }),
+                )
+            }))
             .into_any_element()
     }
 
@@ -457,7 +447,7 @@ impl McpSession {
 
         let has_call = matches!(self.call, CallState::Done { .. } | CallState::Failed { .. });
         let prepared = self.prepared_result();
-        let wrap = settings::settings(cx).wrap_response_body;
+        let wrap = settings::current(cx).wrap_response_body;
         let session = cx.entity().downgrade();
         let toolbar = has_call.then(|| {
             let leading = (view == McpResultView::Raw).then(|| {

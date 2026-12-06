@@ -9451,7 +9451,7 @@ fn runner_runs_folder_and_collects_results(cx: &mut TestAppContext) {
         let summary = r.summary.as_ref().expect("summary");
         assert_eq!(summary.results.len(), 4);
         assert_eq!(summary.failed(), 0);
-        assert_eq!(r.results.len(), 4);
+        assert_eq!(r.results().len(), 4);
     });
     // 与侧栏同序：按名字
     assert_eq!(*seen.lock().unwrap(), ["/a", "/b", "/a", "/b"]);
@@ -9680,7 +9680,7 @@ fn runner_sheet_renders_idle_and_results(cx: &mut TestAppContext) {
     draw(cx);
     cx.read(|app| {
         let r = runner.read(app);
-        assert_eq!(r.results.len(), 2);
+        assert_eq!(r.results().len(), 2);
         assert_eq!(r.summary.as_ref().unwrap().failed(), 1);
         let json = sheet
             .read(app)

@@ -39,13 +39,7 @@ pub fn visible_rows(
             .push(ix);
     }
     for list in by_folder.values_mut() {
-        list.sort_by(|&a, &b| {
-            saved[a]
-                .name
-                .to_lowercase()
-                .cmp(&saved[b].name.to_lowercase())
-                .then(a.cmp(&b))
-        });
+        list.sort_by_cached_key(|&ix| (saved[ix].name.to_lowercase(), ix));
     }
     let counts = subtree_counts(c, &by_folder);
     let mut rows = Vec::new();

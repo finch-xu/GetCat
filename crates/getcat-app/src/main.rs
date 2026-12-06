@@ -92,7 +92,7 @@ fn main() {
     app.run(|cx| {
         gpui_kit::init(cx);
         theme::install(cx);
-        bridge::init(cx);
+        bridge::init_runtime(cx);
 
         // 上次崩溃 / 被 kill 时来不及清理的落盘目录：后台清扫 24 h 以上的 getcat-<pid>（不碰本进程的）；
         // 顺便清掉上次更新留下的安装包与旧可执行文件
