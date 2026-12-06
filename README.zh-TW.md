@@ -21,7 +21,7 @@ GPU 繪製 · 低資源占用 · 免帳號 · 資料全在本機 · No Electron,
 [![Linux](https://img.shields.io/badge/Linux-FCC624?style=flat-square&logo=linux&logoColor=black)](https://github.com/finch-xu/GetCat/releases)
 [![Windows](https://img.shields.io/badge/Windows-0078D6?style=flat-square&logo=windows&logoColor=white)](https://github.com/finch-xu/GetCat/releases)
 
-[DeepWiki 文件](https://deepwiki.com/finch-xu/GetCat) · [官方網站](https://getcat.io/)
+[DeepWiki 文件](https://deepwiki.com/finch-xu/GetCat) · [官方網站](https://getcat.io/zh-TW/) · [效能實測](https://getcat.io/zh-TW/benchmark)
 
 <img src="assets/screenshot-zh-CN.webp" width="900" alt="GetCat 主畫面：左側建構請求，右側檢視回應">
 
@@ -44,6 +44,27 @@ GPU 繪製 · 低資源占用 · 免帳號 · 資料全在本機 · No Electron,
 - **資料屬於你**：不需帳號，不上傳任何東西。已儲存的請求、資料夾、變數、歷史與設定都是排版過的 JSON 檔案，可手動編輯、可用 Git 管理；在歷史中儲存回應本文需要手動開啟。
 - **主題與語言跟隨系統**，也可固定為淺色 / 深色、English / 简体中文 / 繁體中文 / 日本語 / Français；自繪標題列，三平台外觀一致。
 - **無障礙**：所有控制項都有無障礙名稱，可搭配螢幕閱讀器使用。
+
+## 效能實測
+
+於相同環境（Apple M5 / 24 GB / macOS、100% 本地壓測服務）下，對比 GetCat（原生 Rust + GPUI）與 **「某產品」**（基於 Electron 技術打造的主流桌面 API 用戶端），彙整完整程序樹實體記憶體（`phys_footprint`）與 CPU：
+
+- **50 MB 大 JSON 峰值記憶體低 11.0×**（`337 MB` vs. `3,705 MB`，CPU 峰值 `58.8%` vs. `544.8%`），關閉頁籤 20s 後恢復記憶體低 **9.5×**（`126 MB` vs. `1,202 MB`）。
+- **應用程式體積小 6.6×**（`55.2 MB` vs. `365.6 MB`），**冷啟動完成快 3.3×**（`1.45 s` vs. `4.73 s`），**20 個請求開啟並全部關閉後穩態記憶體低 2.9×**（`181 MB` / `0.00%` CPU vs. `532 MB`）。
+
+<p align="center">
+  <a href="https://getcat.io/zh-TW/benchmark">
+    <img src="assets/benchmark-overview-zh.webp" width="900" alt="GetCat 與某產品效能對比概覽">
+  </a>
+</p>
+
+<p align="center">
+  <a href="https://getcat.io/zh-TW/benchmark">
+    <img src="assets/benchmark-stress-zh.webp" width="900" alt="GetCat 與某產品 50 MB 與 SSE 串流動態曲線">
+  </a>
+</p>
+
+👉 **[前往官網檢視完整三套互動式效能評測報告 →](https://getcat.io/zh-TW/benchmark)**
 
 ## 安裝
 

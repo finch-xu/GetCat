@@ -21,7 +21,7 @@ GPU-rendered · Light on resources · No account · Your data stays local · No 
 [![Linux](https://img.shields.io/badge/Linux-FCC624?style=flat-square&logo=linux&logoColor=black)](https://github.com/finch-xu/GetCat/releases)
 [![Windows](https://img.shields.io/badge/Windows-0078D6?style=flat-square&logo=windows&logoColor=white)](https://github.com/finch-xu/GetCat/releases)
 
-[DeepWiki Docs](https://deepwiki.com/finch-xu/GetCat) · [Official Site](https://getcat.io/)
+[DeepWiki Docs](https://deepwiki.com/finch-xu/GetCat) · [Official Site](https://getcat.io/) · [Benchmark](https://getcat.io/benchmark)
 
 <img src="assets/screenshot.webp" width="900" alt="GetCat main window: request builder on the left, response viewer on the right">
 
@@ -44,6 +44,27 @@ GPU-rendered · Light on resources · No account · Your data stays local · No 
 - **Your data is yours**: no account, nothing uploaded anywhere. Saved requests, folders, variables, history, and settings are pretty-printed JSON files you can hand-edit and track in Git; storing response bodies in history is opt-in.
 - **Theme and language follow the system**, or pin them to light / dark and English / Simplified Chinese / Traditional Chinese / Japanese / French. The title bar is custom-drawn, so all three platforms look the same.
 - **Accessible**: every control has an accessible name and works with screen readers.
+
+## Performance
+
+Measured side-by-side on Apple M5 (24 GB RAM, macOS) against **Product X** (a mainstream desktop API client built with Electron) over a 100% local test server, aggregating full process-tree memory (`phys_footprint`) and CPU:
+
+- **11.0× less peak memory on a 50 MB JSON response** (`337 MB` vs. `3,705 MB`, CPU peak `58.8%` vs. `544.8%`) and **9.5× less memory after closing the tab** (`126 MB` vs. `1,202 MB`).
+- **6.6× smaller app bundle** (`55.2 MB` vs. `365.6 MB`), **3.3× faster cold start to ready** (`1.45 s` vs. `4.73 s`), and **2.9× less steady-state memory after opening & closing 20 requests** (`181 MB` / `0.00%` CPU vs. `532 MB`).
+
+<p align="center">
+  <a href="https://getcat.io/benchmark">
+    <img src="assets/benchmark-overview.webp" width="900" alt="GetCat vs. Product X performance overview">
+  </a>
+</p>
+
+<p align="center">
+  <a href="https://getcat.io/benchmark">
+    <img src="assets/benchmark-stress.webp" width="900" alt="GetCat vs. Product X 50 MB JSON and SSE streaming curve">
+  </a>
+</p>
+
+👉 **[View the full interactive 3-suite benchmark report & methodology →](https://getcat.io/benchmark)**
 
 ## Install
 

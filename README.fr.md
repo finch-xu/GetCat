@@ -21,7 +21,7 @@ Rendu GPU · Léger en ressources · Sans compte · Vos données restent en loca
 [![Linux](https://img.shields.io/badge/Linux-FCC624?style=flat-square&logo=linux&logoColor=black)](https://github.com/finch-xu/GetCat/releases)
 [![Windows](https://img.shields.io/badge/Windows-0078D6?style=flat-square&logo=windows&logoColor=white)](https://github.com/finch-xu/GetCat/releases)
 
-[Documentation DeepWiki](https://deepwiki.com/finch-xu/GetCat) · [Site officiel](https://getcat.io/)
+[Documentation DeepWiki](https://deepwiki.com/finch-xu/GetCat) · [Site officiel](https://getcat.io/fr/) · [Benchmarks](https://getcat.io/fr/benchmark)
 
 <img src="assets/screenshot-fr.webp" width="900" alt="Fenêtre principale de GetCat : construction de la requête à gauche, réponse à droite">
 
@@ -44,6 +44,27 @@ Rendu GPU · Léger en ressources · Sans compte · Vos données restent en loca
 - **Vos données vous appartiennent** : pas de compte, rien n’est envoyé nulle part. Les requêtes enregistrées, dossiers, variables, l’historique et les paramètres sont des fichiers JSON indentés, modifiables à la main et versionnables avec Git ; l’enregistrement des corps de réponse dans l’historique est facultatif.
 - **Le thème et la langue suivent le système**, ou se fixent sur clair / sombre et English / chinois simplifié / chinois traditionnel / japonais / français. La barre de titre est dessinée par l’application, donc les trois plateformes ont le même aspect.
 - **Accessible** : chaque contrôle a un nom accessible et fonctionne avec les lecteurs d’écran.
+
+## Performances mesurées
+
+Mesuré côte à côte sur Apple M5 (24 Go RAM, macOS) face à **Product X** (un client API desktop courant basé sur Electron) sur un serveur local déterministe, en agrégeant tout l’arbre de processus (`phys_footprint` et CPU) :
+
+- **11,0× moins de mémoire de pointe sur un JSON de 50 Mo** (`337 Mo` vs `3 705 Mo`, pic CPU `58,8 %` vs `544,8 %`) et **9,5× moins de mémoire après fermeture** (`126 Mo` vs `1 202 Mo`).
+- **6,6× plus léger sur disque** (`55,2 Mo` vs `365,6 Mo`), **3,3× plus rapide au démarrage** (`1,45 s` vs `4,73 s`) et **2,9× moins de mémoire stable après ouverture/fermeture de 20 requêtes** (`181 Mo` / `0,00 %` CPU vs `532 Mo`).
+
+<p align="center">
+  <a href="https://getcat.io/fr/benchmark">
+    <img src="assets/benchmark-overview.webp" width="900" alt="Vue d’ensemble des performances GetCat vs Product X">
+  </a>
+</p>
+
+<p align="center">
+  <a href="https://getcat.io/fr/benchmark">
+    <img src="assets/benchmark-stress.webp" width="900" alt="Courbe 50 Mo JSON et flux SSE GetCat vs Product X">
+  </a>
+</p>
+
+👉 **[Consulter le rapport interactif complet (3 suites) →](https://getcat.io/fr/benchmark)**
 
 ## Installation
 

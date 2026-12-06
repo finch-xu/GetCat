@@ -21,7 +21,7 @@ GPU レンダリング · 低リソース · アカウント不要 · データ�
 [![Linux](https://img.shields.io/badge/Linux-FCC624?style=flat-square&logo=linux&logoColor=black)](https://github.com/finch-xu/GetCat/releases)
 [![Windows](https://img.shields.io/badge/Windows-0078D6?style=flat-square&logo=windows&logoColor=white)](https://github.com/finch-xu/GetCat/releases)
 
-[DeepWiki ドキュメント](https://deepwiki.com/finch-xu/GetCat) · [公式サイト](https://getcat.io/)
+[DeepWiki ドキュメント](https://deepwiki.com/finch-xu/GetCat) · [公式サイト](https://getcat.io/ja/) · [ベンチマーク](https://getcat.io/ja/benchmark)
 
 <img src="assets/screenshot-ja.webp" width="900" alt="GetCat のメインウィンドウ：左がリクエストビルダー、右がレスポンスビューア">
 
@@ -44,6 +44,27 @@ GPU レンダリング · 低リソース · アカウント不要 · データ�
 - **データはあなたのもの**：アカウント不要で、どこにもアップロードしません。保存したリクエスト・フォルダ・変数・履歴・設定は、手で編集でき Git で管理できる整形済み JSON ファイルです。履歴にレスポンス本文を保存するのはオプトインです。
 - **テーマと言語はシステムに追従**。ライト / ダーク、English / 簡体字中国語 / 繁体字中国語 / 日本語 / フランス語に固定することもできます。タイトルバーは自前で描画しているので、3 つのプラットフォームで見た目が揃います。
 - **アクセシビリティ**：すべてのコントロールにアクセシブルな名前が付いており、スクリーンリーダーで操作できます。
+
+## パフォーマンス実測
+
+Apple M5（24 GB RAM / macOS）の同一ローカル環境にて、GetCat（ネイティブ Rust + GPUI）と **「製品 X」**（Electron 技術で構築された主流デスクトップ API クライアント）のプロセスツリー全体（`phys_footprint` / CPU）を比較しました：
+
+- **50 MB JSON レスポンスのピークメモリが 11.0 倍省メモリ**（`337 MB` vs. `3,705 MB`、CPU ピーク `58.8%` vs. `544.8%`）、タブ閉鎖 20 秒後の回復メモリも **9.5 倍省メモリ**（`126 MB` vs. `1,202 MB`）。
+- **アプリ容量 6.6 倍軽量**（`55.2 MB` vs. `365.6 MB`）、**コールドスタート 3.3 倍高速**（`1.45 s` vs. `4.73 s`）、**20 リクエスト開閉後の定常メモリ 2.9 倍省メモリ**（`181 MB` / `0.00%` CPU vs. `532 MB`）。
+
+<p align="center">
+  <a href="https://getcat.io/ja/benchmark">
+    <img src="assets/benchmark-overview.webp" width="900" alt="GetCat と製品 X のパフォーマンス概要">
+  </a>
+</p>
+
+<p align="center">
+  <a href="https://getcat.io/ja/benchmark">
+    <img src="assets/benchmark-stress.webp" width="900" alt="GetCat と製品 X の 50 MB JSON・SSE 負荷曲線">
+  </a>
+</p>
+
+👉 **[全 3 セットのインタラクティブ計測レポートを見る →](https://getcat.io/ja/benchmark)**
 
 ## インストール
 
