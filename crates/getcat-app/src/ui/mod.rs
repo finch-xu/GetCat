@@ -40,10 +40,12 @@ pub mod ws_view;
 use std::rc::Rc;
 use std::time::Duration;
 
-use getcat_core::model::{Method, RequestBadge};
+use getcat_core::model::{Method, RequestBadge, utc_second_label, utc_ymd};
 use gpui_kit::base::{ResizablePanelGroup, ResizeHandleState};
 use gpui_kit::component::{ActiveTheme, resizable::resize_handle_appearance};
-use gpui_kit::{App, Axis, Div, ElementId, Hsla, Styled as _, div};
+use gpui_kit::{App, Axis, Div, ElementId, Hsla, SharedString, Styled as _, div};
+
+use crate::i18n::tr;
 
 use crate::theme::palette;
 
@@ -70,6 +72,46 @@ pub fn format_duration(d: Duration) -> String {
     } else {
         format!("{:.2} s", ms / 1000.0)
     }
+}
+
+/// Elapsed time of a running item: `3.2s`, `42s`, `05:18`, `1:02:03`.
+pub fn format_elapsed_clock(d: Duration) -> String {
+    let secs = d.as_secs();
+    if secs < 10 {
+        format!("{:.1}s", d.as_secs_f64())
+    } else if secs < 60 {
+        format!("{secs}s")
+    } else if secs < 3600 {
+        format!("{:02}:{:02}", secs / 60, secs % 60)
+    } else {
+        format!("{}:{:02}:{:02}", secs / 3600, secs % 3600 / 60, secs % 60)
+    }
+}
+
+/// Last-run time of a history row: a compact label (`just now`, `5m`, `3h`, `2d`, `12-03`,
+/// `2025-12-03`) and the exact UTC time for the tooltip.
+pub fn format_history_time(timestamp_ms: i64, now_ms: i64) -> (SharedString, SharedString) {
+    const MIN: i64 = 60_000;
+    const HOUR: i64 = 60 * MIN;
+    const DAY: i64 = 24 * HOUR;
+    let diff = now_ms.saturating_sub(timestamp_ms);
+    let compact: SharedString = if diff < MIN {
+        tr!("sidebar.history.time_just_now")
+    } else if diff < HOUR {
+        tr!("sidebar.history.time_mins", n = diff / MIN)
+    } else if diff < DAY {
+        tr!("sidebar.history.time_hours", n = diff / HOUR)
+    } else if diff < 7 * DAY {
+        tr!("sidebar.history.time_days", n = diff / DAY)
+    } else {
+        match (utc_ymd(timestamp_ms), utc_ymd(now_ms)) {
+            (Some((y, m, d)), Some((now_y, _, _))) if y == now_y => format!("{m:02}-{d:02}").into(),
+            (Some((y, m, d)), _) => format!("{y:04}-{m:02}-{d:02}").into(),
+            _ => SharedString::default(),
+        }
+    };
+    let full = utc_second_label(timestamp_ms).unwrap_or_default().into();
+    (compact, full)
 }
 
 /// 压在窗口底上的卡片：请求、响应与侧栏面板都用它，圆角取主题的 `radius_lg`。
@@ -145,6 +187,41 @@ mod tests {
     use gpui_kit::TestAppContext;
     use gpui_kit::component::{Theme, ThemeMode};
     use std::time::Duration;
+
+    #[test]
+    fn elapsed_clock_formats() {
+        assert_eq!(format_elapsed_clock(Duration::from_millis(3200)), "3.2s");
+        assert_eq!(format_elapsed_clock(Duration::from_secs(42)), "42s");
+        assert_eq!(format_elapsed_clock(Duration::from_secs(318)), "05:18");
+        assert_eq!(format_elapsed_clock(Duration::from_secs(3723)), "1:02:03");
+    }
+
+    #[test]
+    fn history_time_labels() {
+        let _lock = crate::i18n::locale_test_lock();
+        rust_i18n::set_locale("en");
+        let now: i64 = 1_700_000_000_000; // 2023-11-14 UTC
+        let (label, full) = format_history_time(now - 30_000, now);
+        assert_eq!(label.as_ref(), "just now");
+        assert!(full.ends_with("UTC"));
+        assert_eq!(format_history_time(now - 5 * 60_000, now).0.as_ref(), "5m");
+        assert_eq!(
+            format_history_time(now - 3 * 3_600_000, now).0.as_ref(),
+            "3h"
+        );
+        assert_eq!(
+            format_history_time(now - 2 * 86_400_000, now).0.as_ref(),
+            "2d"
+        );
+        assert_eq!(
+            format_history_time(now - 10 * 86_400_000, now).0.as_ref(),
+            "11-04"
+        );
+        assert_eq!(
+            format_history_time(now - 400 * 86_400_000, now).0.as_ref(),
+            "2022-10-10"
+        );
+    }
 
     fn hex(color: Hsla) -> u32 {
         let rgba = gpui_kit::Rgba::from(color);

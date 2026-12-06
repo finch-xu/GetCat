@@ -5,14 +5,209 @@
 //! - 方法名：`get`、`POST` …
 //! - 状态：`200`、`4xx`、`status:5xx`；`failed` 表示网络错误（没有状态码）
 //! - 时间窗：`30m`、`1h`、`24h`、`7d`（最近这么久以内）
+//! - 协议：`type:http|sse|graphql|ws|mcp|diag`（`sse` / `gql` / `ws` / `mcp` / `diag` 可省略前缀）
+//! - 环境：`env:prod`、`env:none`（没用环境）
+//! - 来源：`saved`（来自已保存请求）、`temp`（临时 Tab）
 
-use crate::model::{HistoryEntry, Method};
+use crate::model::{BodyKind, HistoryEntry, Method, RequestKind};
+
+/// Protocol family of a history entry, derived from the stored draft.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HistoryProtocol {
+    Http,
+    Sse,
+    GraphQl,
+    WebSocket,
+    Mcp,
+    Diagnostics,
+}
+
+impl HistoryProtocol {
+    pub const ALL: [HistoryProtocol; 6] = [
+        HistoryProtocol::Http,
+        HistoryProtocol::Sse,
+        HistoryProtocol::GraphQl,
+        HistoryProtocol::WebSocket,
+        HistoryProtocol::Mcp,
+        HistoryProtocol::Diagnostics,
+    ];
+
+    pub fn classify(entry: &HistoryEntry) -> HistoryProtocol {
+        match entry.draft.kind {
+            RequestKind::WebSocket => HistoryProtocol::WebSocket,
+            RequestKind::Mcp => HistoryProtocol::Mcp,
+            RequestKind::Diagnostics => HistoryProtocol::Diagnostics,
+            RequestKind::Http => {
+                if entry.is_sse {
+                    HistoryProtocol::Sse
+                } else if matches!(entry.draft.body, BodyKind::GraphQl { .. }) {
+                    HistoryProtocol::GraphQl
+                } else {
+                    HistoryProtocol::Http
+                }
+            }
+        }
+    }
+
+    pub fn parse(token: &str) -> Option<HistoryProtocol> {
+        match token {
+            "http" => Some(HistoryProtocol::Http),
+            "sse" => Some(HistoryProtocol::Sse),
+            "graphql" | "gql" => Some(HistoryProtocol::GraphQl),
+            "ws" | "websocket" => Some(HistoryProtocol::WebSocket),
+            "mcp" => Some(HistoryProtocol::Mcp),
+            "diag" | "diagnostics" => Some(HistoryProtocol::Diagnostics),
+            _ => None,
+        }
+    }
+
+    pub fn matches(self, entry: &HistoryEntry) -> bool {
+        Self::classify(entry) == self
+    }
+}
+
+/// Whether the request came from a saved request or a temporary tab.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HistorySource {
+    Saved,
+    Temporary,
+}
+
+impl HistorySource {
+    pub fn matches(self, entry: &HistoryEntry) -> bool {
+        match self {
+            HistorySource::Saved => entry.saved_id.is_some(),
+            HistorySource::Temporary => entry.saved_id.is_none(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HistoryStatusGroup {
+    /// 2xx.
+    Success,
+    /// 4xx / 5xx or no response at all.
+    Error,
+}
+
+impl HistoryStatusGroup {
+    pub fn matches(self, entry: &HistoryEntry) -> bool {
+        match self {
+            HistoryStatusGroup::Success => entry.status.is_some_and(|c| (200..300).contains(&c)),
+            HistoryStatusGroup::Error => entry.status.is_none_or(|c| c >= 400),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub enum HistoryEnvFilter {
+    #[default]
+    Any,
+    /// Sent without an environment.
+    None,
+    Named(String),
+}
+
+impl HistoryEnvFilter {
+    pub fn matches(&self, entry: &HistoryEntry) -> bool {
+        match self {
+            HistoryEnvFilter::Any => true,
+            HistoryEnvFilter::None => entry.env_id.is_none() && entry.env_name.is_none(),
+            HistoryEnvFilter::Named(name) => entry
+                .env_name
+                .as_deref()
+                .is_some_and(|e| e.eq_ignore_ascii_case(name)),
+        }
+    }
+}
+
+/// The structured filters picked in the sidebar's filter bar (combined with the text query).
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct HistoryFilter {
+    pub protocol: Option<HistoryProtocol>,
+    pub env: HistoryEnvFilter,
+    pub source: Option<HistorySource>,
+    pub status: Option<HistoryStatusGroup>,
+}
+
+impl HistoryFilter {
+    pub fn is_empty(&self) -> bool {
+        *self == HistoryFilter::default()
+    }
+
+    /// How many dimensions are narrowed (badge on the filter button).
+    pub fn active_count(&self) -> usize {
+        usize::from(self.protocol.is_some())
+            + usize::from(self.env != HistoryEnvFilter::Any)
+            + usize::from(self.source.is_some())
+            + usize::from(self.status.is_some())
+    }
+
+    pub fn matches(&self, entry: &HistoryEntry) -> bool {
+        self.protocol.is_none_or(|p| p.matches(entry))
+            && self.env.matches(entry)
+            && self.source.is_none_or(|s| s.matches(entry))
+            && self.status.is_none_or(|s| s.matches(entry))
+    }
+}
+
+const DAY_MS: i64 = 86_400_000;
+
+/// What the "clear history" dialog can remove.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HistoryRetention {
+    OlderThan7Days,
+    OlderThan30Days,
+    OlderThan90Days,
+    All,
+}
+
+impl HistoryRetention {
+    pub const ALL: [HistoryRetention; 4] = [
+        HistoryRetention::OlderThan7Days,
+        HistoryRetention::OlderThan30Days,
+        HistoryRetention::OlderThan90Days,
+        HistoryRetention::All,
+    ];
+
+    /// Entries older than this timestamp are removed; `None` = everything.
+    pub fn cutoff_ms(self, now_ms: i64) -> Option<i64> {
+        let days = match self {
+            HistoryRetention::OlderThan7Days => 7,
+            HistoryRetention::OlderThan30Days => 30,
+            HistoryRetention::OlderThan90Days => 90,
+            HistoryRetention::All => return None,
+        };
+        Some(now_ms.saturating_sub(days * DAY_MS))
+    }
+
+    pub fn removes(self, entry: &HistoryEntry, now_ms: i64) -> bool {
+        self.cutoff_ms(now_ms)
+            .is_none_or(|cutoff| entry.timestamp < cutoff)
+    }
+
+    pub fn removal_count(self, entries: &[HistoryEntry], now_ms: i64) -> usize {
+        entries.iter().filter(|e| self.removes(e, now_ms)).count()
+    }
+
+    /// The entries that survive the clean-up, order preserved.
+    pub fn retain(self, entries: &[HistoryEntry], now_ms: i64) -> Vec<HistoryEntry> {
+        entries
+            .iter()
+            .filter(|e| !self.removes(e, now_ms))
+            .cloned()
+            .collect()
+    }
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct HistoryQuery {
     words: Vec<String>,
     methods: Vec<Method>,
     statuses: Vec<StatusFilter>,
+    protocols: Vec<HistoryProtocol>,
+    envs: Vec<HistoryEnvFilter>,
+    sources: Vec<HistorySource>,
     /// 只要最近这么多毫秒以内的。
     within_ms: Option<i64>,
 }
@@ -36,6 +231,34 @@ impl HistoryQuery {
                 }
                 continue;
             }
+            if let Some(value) = lower
+                .strip_prefix("type:")
+                .or_else(|| lower.strip_prefix("proto:"))
+            {
+                if let Some(p) = HistoryProtocol::parse(value) {
+                    q.protocols.push(p);
+                } else if !value.is_empty() {
+                    q.words.push(lower.clone());
+                }
+                continue;
+            }
+            if let Some(value) = lower.strip_prefix("env:") {
+                match value {
+                    "" => {}
+                    "none" => q.envs.push(HistoryEnvFilter::None),
+                    name => q.envs.push(HistoryEnvFilter::Named(name.to_string())),
+                }
+                continue;
+            }
+            if let Some(value) = lower.strip_prefix("source:") {
+                match value {
+                    "saved" => q.sources.push(HistorySource::Saved),
+                    "temp" | "temporary" => q.sources.push(HistorySource::Temporary),
+                    "" => {}
+                    _ => q.words.push(lower.clone()),
+                }
+                continue;
+            }
             let status_token = lower.strip_prefix("status:").unwrap_or(&lower);
             if let Some(status) = parse_status(status_token) {
                 q.statuses.push(status);
@@ -48,6 +271,24 @@ impl HistoryQuery {
             if let Some(ms) = parse_window(&lower) {
                 q.within_ms = Some(q.within_ms.map_or(ms, |cur| cur.min(ms)));
                 continue;
+            }
+            // Bare `http` stays a plain word (it is part of every URL); use `type:http`.
+            if lower != "http"
+                && let Some(p) = HistoryProtocol::parse(&lower)
+            {
+                q.protocols.push(p);
+                continue;
+            }
+            match lower.as_str() {
+                "saved" => {
+                    q.sources.push(HistorySource::Saved);
+                    continue;
+                }
+                "temp" | "temporary" => {
+                    q.sources.push(HistorySource::Temporary);
+                    continue;
+                }
+                _ => {}
             }
             q.words.push(lower);
         }
@@ -68,6 +309,15 @@ impl HistoryQuery {
         if let Some(window) = self.within_ms
             && now_ms.saturating_sub(entry.timestamp) > window
         {
+            return false;
+        }
+        if !self.protocols.is_empty() && !self.protocols.iter().any(|p| p.matches(entry)) {
+            return false;
+        }
+        if !self.envs.is_empty() && !self.envs.iter().any(|e| e.matches(entry)) {
+            return false;
+        }
+        if !self.sources.is_empty() && !self.sources.iter().any(|s| s.matches(entry)) {
             return false;
         }
         if self.words.is_empty() {
@@ -128,6 +378,10 @@ fn haystack(entry: &HistoryEntry) -> String {
         text.push('=');
         text.push_str(&p.value.to_lowercase());
     }
+    for extra in [&entry.saved_name, &entry.env_name].into_iter().flatten() {
+        text.push(' ');
+        text.push_str(&extra.to_lowercase());
+    }
     text
 }
 
@@ -154,6 +408,11 @@ mod tests {
             error: None,
             folder: None,
             response: None,
+            saved_id: None,
+            saved_name: None,
+            env_id: None,
+            env_name: None,
+            is_sse: false,
         }
     }
 
@@ -218,5 +477,127 @@ mod tests {
         // 多个时间窗取最严的
         assert!(!hit("7d 1h", &failed));
         assert!(!hit("1h 7d", &failed));
+    }
+
+    fn tagged(f: impl FnOnce(&mut HistoryEntry)) -> HistoryEntry {
+        let mut e = entry(Method::Get, "https://a", Some(200), 0);
+        f(&mut e);
+        e
+    }
+
+    #[test]
+    fn protocol_classification() {
+        use crate::model::BodyKind;
+        assert_eq!(
+            HistoryProtocol::classify(&tagged(|_| {})),
+            HistoryProtocol::Http
+        );
+        assert_eq!(
+            HistoryProtocol::classify(&tagged(|e| e.is_sse = true)),
+            HistoryProtocol::Sse
+        );
+        assert_eq!(
+            HistoryProtocol::classify(&tagged(|e| {
+                e.draft.body = BodyKind::GraphQl {
+                    query: "{a}".into(),
+                    variables: String::new(),
+                }
+            })),
+            HistoryProtocol::GraphQl
+        );
+        assert_eq!(
+            HistoryProtocol::classify(&tagged(|e| e.draft.kind = RequestKind::WebSocket)),
+            HistoryProtocol::WebSocket
+        );
+        assert_eq!(
+            HistoryProtocol::classify(&tagged(|e| e.draft.kind = RequestKind::Mcp)),
+            HistoryProtocol::Mcp
+        );
+    }
+
+    #[test]
+    fn query_protocol_env_and_source_tokens() {
+        let sse = tagged(|e| {
+            e.is_sse = true;
+            e.env_name = Some("Prod".into());
+            e.saved_id = Some(Ulid::generate());
+            e.saved_name = Some("Chat stream".into());
+        });
+        let plain = tagged(|_| {});
+        assert!(hit("type:sse", &sse));
+        assert!(hit("sse", &sse));
+        assert!(!hit("sse", &plain));
+        assert!(hit("type:http", &plain));
+        assert!(!hit("type:http", &sse));
+        // bare `http` is still a URL word
+        assert!(hit("http", &plain));
+        assert!(hit("env:prod", &sse));
+        assert!(!hit("env:prod", &plain));
+        assert!(hit("env:none", &plain));
+        assert!(!hit("env:none", &sse));
+        assert!(hit("saved", &sse));
+        assert!(!hit("saved", &plain));
+        assert!(hit("temp", &plain));
+        assert!(hit("source:temp", &plain));
+        // saved / environment names are searchable as free text
+        assert!(hit("chat", &sse));
+        assert!(hit("type:sse env:prod saved", &sse));
+    }
+
+    #[test]
+    fn structured_filter_combines_dimensions() {
+        let saved_ok = tagged(|e| e.saved_id = Some(Ulid::generate()));
+        let temp_fail = tagged(|e| e.status = None);
+        let filter = HistoryFilter {
+            source: Some(HistorySource::Saved),
+            status: Some(HistoryStatusGroup::Success),
+            ..Default::default()
+        };
+        assert_eq!(filter.active_count(), 2);
+        assert!(filter.matches(&saved_ok));
+        assert!(!filter.matches(&temp_fail));
+        assert!(HistoryFilter::default().is_empty());
+        assert!(HistoryStatusGroup::Error.matches(&temp_fail));
+        let env = HistoryFilter {
+            env: HistoryEnvFilter::None,
+            ..Default::default()
+        };
+        assert!(env.matches(&saved_ok));
+    }
+
+    #[test]
+    fn retention_counts_and_retains() {
+        let day = 86_400_000;
+        let entries = vec![
+            entry(Method::Get, "https://a/new", Some(200), day),
+            entry(Method::Get, "https://a/10d", Some(200), 10 * day),
+            entry(Method::Get, "https://a/40d", Some(200), 40 * day),
+            entry(Method::Get, "https://a/100d", Some(200), 100 * day),
+        ];
+        assert_eq!(
+            HistoryRetention::OlderThan7Days.removal_count(&entries, NOW),
+            3
+        );
+        assert_eq!(
+            HistoryRetention::OlderThan30Days.removal_count(&entries, NOW),
+            2
+        );
+        assert_eq!(
+            HistoryRetention::OlderThan90Days.removal_count(&entries, NOW),
+            1
+        );
+        assert_eq!(HistoryRetention::All.removal_count(&entries, NOW), 4);
+        let kept = HistoryRetention::OlderThan30Days.retain(&entries, NOW);
+        assert_eq!(kept.len(), 2);
+        assert!(HistoryRetention::All.retain(&entries, NOW).is_empty());
+    }
+
+    #[test]
+    fn legacy_entries_without_new_fields_still_load() {
+        let json = r#"{"id":"01ARZ3NDEKTSV4RRFFQ69G5FAV","timestamp":1,"draft":{"method":"GET","url":"https://a"}}"#;
+        let e: HistoryEntry = serde_json::from_str(json).unwrap();
+        assert!(e.saved_id.is_none() && e.env_name.is_none() && !e.is_sse);
+        let back = serde_json::to_string(&e).unwrap();
+        assert!(!back.contains("saved_id") && !back.contains("is_sse"));
     }
 }

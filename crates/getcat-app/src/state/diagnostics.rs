@@ -10,7 +10,7 @@ use tokio::sync::mpsc;
 
 use crate::bridge;
 use crate::i18n::tr;
-use crate::state::request_tab::{RequestTab, SendPulse};
+use crate::state::request_tab::{RequestTab, SendPulse, bump_activity_pulse};
 use crate::state::{collections, variables};
 
 const ELAPSED_TICK: Duration = Duration::from_millis(100);
@@ -176,6 +176,7 @@ impl RequestTab {
         self.diag.detail_scroll.set_offset(point(px(0.), px(0.)));
         self.diag.phase = DiagPhase::Running { started };
         cx.default_global::<SendPulse>().0 += 1;
+        bump_activity_pulse(cx);
 
         let settings: DiagSettings = self.diag_settings.clone();
         let proxy = bridge::resolved_proxy(cx);
@@ -209,6 +210,9 @@ impl RequestTab {
                             this.diag.snapshot.apply(other);
                         }
                     }
+                    if stop_loop {
+                        bump_activity_pulse(cx);
+                    }
                     cx.notify();
                 });
                 if updated.is_err() || stop_loop {
@@ -221,6 +225,7 @@ impl RequestTab {
                     this.diag.phase = DiagPhase::Done {
                         duration: started.elapsed(),
                     };
+                    bump_activity_pulse(cx);
                     cx.notify();
                 }
             });
@@ -251,12 +256,14 @@ impl RequestTab {
     /// Cancel an in-progress diagnostics run by dropping its foreground & tokio tasks.
     pub fn diag_stop(&mut self, cx: &mut Context<Self>) {
         self.diag.stop();
+        bump_activity_pulse(cx);
         cx.notify();
     }
 
     /// Reset diagnostics state when leaving `RequestKind::Diagnostics` or loading a new draft.
     pub(crate) fn diag_reset(&mut self, cx: &mut Context<Self>) {
         self.diag.reset();
+        bump_activity_pulse(cx);
         cx.notify();
     }
 

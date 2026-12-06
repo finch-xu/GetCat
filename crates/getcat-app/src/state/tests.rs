@@ -5470,6 +5470,326 @@ fn restore_scrolls_active_tab_into_view_in_single_row(cx: &mut TestAppContext) {
     });
 }
 
+/// Closing a tab on another page must not pull the strip back to the active tab (multi-row);
+/// clicking the page indicator does that on demand, and closing the active tab reveals the new one.
+#[gpui_kit::test]
+fn closing_inactive_tab_keeps_current_page_in_multi_row(cx: &mut TestAppContext) {
+    let (cx, store, _dir) = init_with_store(cx);
+    const ACTIVE: usize = 13;
+    write_tabs_with_active(&store, 16, ACTIVE, MAX_TAB_ROWS);
+    let loaded = store.load_all();
+    let ws = cx.update(|window, cx| cx.new(|cx| Workspace::restore(loaded, window, cx)));
+    cx.update(|window, cx| window.blur(cx));
+    pump_frames(&ws, 4, cx);
+
+    cx.update(|_, cx| {
+        ws.update(cx, |ws, cx| {
+            for _ in 0..10 {
+                ws.step_tabs(-1, cx);
+            }
+        })
+    });
+    cx.read(|app| assert_eq!(ws.read(app).tab_page(), 0, "browsing page 1"));
+
+    cx.update(|window, cx| ws.update(cx, |ws, cx| ws.close_tab(0, window, cx)));
+    cx.read(|app| {
+        let ws = ws.read(app);
+        assert_eq!(ws.tab_count(), 15);
+        assert_eq!(
+            ws.tab_page(),
+            0,
+            "closing an inactive tab must not change the page"
+        );
+    });
+
+    cx.update(|_, cx| ws.update(cx, |ws, cx| ws.reveal_active_tab_now(cx)));
+    cx.read(|app| {
+        let ws = ws.read(app);
+        let per_page = tabs_per_page(ws.strip_width(), MAX_TAB_ROWS);
+        assert!(ws.tab_page() > 0);
+        assert_eq!(ws.tab_page(), ws.active_index() / per_page);
+    });
+
+    // Closing the active tab itself still reveals the tab that becomes active.
+    cx.update(|_, cx| ws.update(cx, |ws, cx| ws.step_tabs(-1, cx)));
+    cx.update(|window, cx| {
+        ws.update(cx, |ws, cx| {
+            let active = ws.active_index();
+            ws.close_tab(active, window, cx)
+        })
+    });
+    cx.read(|app| {
+        let ws = ws.read(app);
+        let per_page = tabs_per_page(ws.strip_width(), MAX_TAB_ROWS);
+        assert_eq!(ws.tab_page(), ws.active_index() / per_page);
+    });
+}
+
+/// Single-row version: closing an inactive tab leaves the horizontal scroll where it is.
+#[gpui_kit::test]
+fn closing_inactive_tab_keeps_scroll_in_single_row(cx: &mut TestAppContext) {
+    let (cx, store, _dir) = init_with_store(cx);
+    write_tabs_with_active(&store, 16, 13, 1);
+    let loaded = store.load_all();
+    let ws = cx.update(|window, cx| cx.new(|cx| Workspace::restore(loaded, window, cx)));
+    cx.update(|window, cx| window.blur(cx));
+    pump_frames(&ws, 4, cx);
+
+    cx.read(|app| ws.read(app).tab_scroll().set_offset(point(px(0.), px(0.))));
+    cx.update(|window, cx| ws.update(cx, |ws, cx| ws.close_tab(0, window, cx)));
+    pump_frames(&ws, 3, cx);
+    cx.read(|app| {
+        let offset = ws.read(app).tab_scroll().offset().x;
+        assert!(
+            offset.abs() < px(1.),
+            "scroll must stay at the left edge, got {offset:?}"
+        );
+    });
+}
+
+fn history_entry_with(
+    f: impl FnOnce(&mut getcat_core::model::HistoryEntry),
+) -> getcat_core::model::HistoryEntry {
+    let mut e = history_fixture(Method::Get, "https://api.test/x", Some(200));
+    f(&mut e);
+    e
+}
+
+/// Protocol / environment / source / status filters combine with the text query, and the
+/// clear-history retention options remove only what they promise.
+#[gpui_kit::test]
+fn history_structured_filters_and_retention(cx: &mut TestAppContext) {
+    use getcat_core::history::{
+        HistoryEnvFilter, HistoryProtocol, HistoryRetention, HistorySource, HistoryStatusGroup,
+    };
+    let (cx, store, _dir) = init_with_store(cx);
+    let ws = cx.update(|window, cx| cx.new(|cx| Workspace::new(window, cx)));
+    let day = 86_400_000_i64;
+    let now = getcat_core::model::now_ms();
+    let sse = history_entry_with(|e| {
+        e.is_sse = true;
+        e.env_name = Some("Prod".into());
+        e.saved_id = Some(Ulid::generate());
+        e.saved_name = Some("Chat".into());
+    });
+    let temp_fail = history_entry_with(|e| {
+        e.status = None;
+        e.timestamp = now - 10 * day;
+    });
+    let old = history_entry_with(|e| e.timestamp = now - 40 * day);
+    let very_old = history_entry_with(|e| e.timestamp = now - 100 * day);
+    cx.update(|window, cx| {
+        ws.update(cx, |ws, cx| {
+            for e in [&sse, &temp_fail, &old, &very_old] {
+                ws.record_history(e.clone(), cx);
+            }
+            ws.open_sidebar_section(SidebarSection::History, cx);
+            ws.toggle_history_filters(cx);
+            let _ = window;
+        })
+    });
+    let ids = |cx: &mut VisualTestContext| {
+        cx.read(|app| {
+            ws.read(app)
+                .visible_history()
+                .iter()
+                .map(|h| h.id)
+                .collect::<Vec<_>>()
+        })
+    };
+    assert_eq!(ids(cx).len(), 4);
+
+    cx.update(|_, cx| {
+        ws.update(cx, |ws, cx| {
+            ws.set_history_protocol_filter(Some(HistoryProtocol::Sse), cx)
+        })
+    });
+    assert_eq!(ids(cx), vec![sse.id]);
+    cx.update(|_, cx| ws.update(cx, |ws, cx| ws.reset_history_filters(cx)));
+    cx.update(|_, cx| {
+        ws.update(cx, |ws, cx| {
+            ws.set_history_env_filter(HistoryEnvFilter::Named("prod".into()), cx)
+        })
+    });
+    assert_eq!(ids(cx), vec![sse.id]);
+    cx.update(|_, cx| {
+        ws.update(cx, |ws, cx| {
+            ws.set_history_env_filter(HistoryEnvFilter::None, cx)
+        })
+    });
+    assert_eq!(ids(cx).len(), 3);
+    cx.update(|_, cx| ws.update(cx, |ws, cx| ws.reset_history_filters(cx)));
+    cx.update(|_, cx| {
+        ws.update(cx, |ws, cx| {
+            ws.set_history_source_filter(Some(HistorySource::Saved), cx)
+        })
+    });
+    assert_eq!(ids(cx), vec![sse.id]);
+    cx.update(|_, cx| {
+        ws.update(cx, |ws, cx| {
+            ws.set_history_source_filter(Some(HistorySource::Temporary), cx);
+            ws.set_history_status_filter(Some(HistoryStatusGroup::Error), cx);
+        })
+    });
+    assert_eq!(ids(cx), vec![temp_fail.id]);
+    // Structured filters AND the text query.
+    cx.update(|window, cx| {
+        ws.update(cx, |ws, cx| {
+            ws.set_history_status_filter(None, cx);
+            ws.set_history_filter("failed", window, cx);
+        })
+    });
+    assert_eq!(ids(cx), vec![temp_fail.id]);
+    cx.read(|app| assert_eq!(ws.read(app).history_filter().active_count(), 1));
+
+    // Render smoke test with the filter bar open, in both themes.
+    cx.update(|window, cx| {
+        ws.update(cx, |ws, cx| {
+            ws.set_history_filter("", window, cx);
+            ws.reset_history_filters(cx);
+        })
+    });
+    for mode in [
+        gpui_kit::component::ThemeMode::Light,
+        gpui_kit::component::ThemeMode::Dark,
+    ] {
+        cx.update(|_, cx| Theme::change(mode, None, cx));
+        let element = ws.clone();
+        cx.draw(point(px(0.), px(0.)), size(px(1200.), px(760.)), |_, _| {
+            element.into_any_element()
+        });
+    }
+
+    // Each retention option removes only its own slice.
+    let count = |cx: &mut VisualTestContext| cx.read(|app| ws.read(app).history().len());
+    cx.update(|_, cx| {
+        ws.update(cx, |ws, cx| {
+            ws.clear_history_by_retention(HistoryRetention::OlderThan90Days, cx)
+        })
+    });
+    assert_eq!(count(cx), 3);
+    cx.update(|_, cx| {
+        ws.update(cx, |ws, cx| {
+            ws.clear_history_by_retention(HistoryRetention::OlderThan30Days, cx)
+        })
+    });
+    assert_eq!(count(cx), 2);
+    cx.update(|_, cx| {
+        ws.update(cx, |ws, cx| {
+            ws.clear_history_by_retention(HistoryRetention::OlderThan7Days, cx)
+        })
+    });
+    assert_eq!(count(cx), 1);
+    cx.update(|_, cx| ws.update(cx, |ws, cx| ws.clear_history(cx)));
+    assert_eq!(count(cx), 0);
+    assert!(store.flush());
+    assert!(store.load_all().history.is_empty());
+}
+
+/// The clear-history dialog needs entries to offer anything, opens over the workspace and draws.
+#[gpui_kit::test]
+fn clear_history_dialog_opens_and_draws(cx: &mut TestAppContext) {
+    init_globals(cx);
+    let slot: Rc<RefCell<Option<Entity<Workspace>>>> = Rc::new(RefCell::new(None));
+    let slot_for_root = slot.clone();
+    let (_, cx) = cx.add_window_view(move |window, cx| {
+        let ws = cx.new(|cx| Workspace::new(window, cx));
+        *slot_for_root.borrow_mut() = Some(ws.clone());
+        Root::new(ws, window, cx)
+    });
+    let ws = slot
+        .borrow_mut()
+        .take()
+        .expect("workspace created in the root");
+
+    // Nothing to clear: no dialog.
+    cx.update(|window, cx| ws.update(cx, |ws, cx| ws.open_clear_history_dialog(window, cx)));
+    cx.update(|window, cx| assert!(!window.has_active_dialog(cx)));
+
+    let old = history_entry_with(|e| e.timestamp = getcat_core::model::now_ms() - 40 * 86_400_000);
+    cx.update(|window, cx| {
+        ws.update(cx, |ws, cx| {
+            ws.record_history(old.clone(), cx);
+            ws.open_clear_history_dialog(window, cx);
+        })
+    });
+    cx.update(|window, cx| {
+        let _ = window.draw(cx);
+        assert!(window.has_active_dialog(cx));
+    });
+}
+
+/// An in-flight request shows up in the running list, can be stopped from it, and the activity
+/// pulse tells the workspace to refresh.
+#[gpui_kit::test]
+fn running_activities_list_and_stop_in_flight_requests(cx: &mut TestAppContext) {
+    use crate::state::request_tab::ActivityPulse;
+    use crate::state::response::CancelFlag;
+    use crate::state::workspace::{HistoryViewMode, RunningActivity};
+    let (cx, _store, _dir) = init_with_store(cx);
+    let ws = cx.update(|window, cx| cx.new(|cx| Workspace::new(window, cx)));
+    cx.read(|app| assert!(ws.read(app).running_activities(app).is_empty()));
+
+    let tab = cx.read(|app| ws.read(app).active_tab());
+    let id = cx.read(|app| tab.read(app).id);
+    cx.update(|_, cx| {
+        tab.update(cx, |t, cx| {
+            t.response = ResponseState::InFlight {
+                started: Instant::now(),
+                received: 2048,
+                total: None,
+                live: None,
+                timeline: None,
+                _tasks: Vec::new(),
+                _cancel: CancelFlag::new(),
+            };
+            cx.notify();
+        })
+    });
+    cx.read(|app| {
+        let running = ws.read(app).running_activities(app);
+        assert_eq!(running.len(), 1);
+        match &running[0] {
+            RunningActivity::Tab {
+                id: got, detail, ..
+            } => {
+                assert_eq!(*got, id);
+                assert!(detail.contains("KB"), "{detail}");
+            }
+            other => panic!("unexpected {other:?}"),
+        }
+    });
+
+    // Render the panel in the "All" and "Running" views.
+    cx.update(|_, cx| {
+        ws.update(cx, |ws, cx| {
+            ws.open_sidebar_section(SidebarSection::History, cx)
+        })
+    });
+    for view in [HistoryViewMode::All, HistoryViewMode::Running] {
+        cx.update(|_, cx| ws.update(cx, |ws, cx| ws.set_history_view(view, cx)));
+        let element = ws.clone();
+        cx.draw(point(px(0.), px(0.)), size(px(1200.), px(760.)), |_, _| {
+            element.into_any_element()
+        });
+    }
+
+    cx.update(|_, cx| ws.update(cx, |ws, cx| ws.stop_running_tab(id, cx)));
+    cx.read(|app| {
+        assert!(ws.read(app).running_activities(app).is_empty());
+        assert!(matches!(
+            tab.read(app).response,
+            ResponseState::Failed {
+                error: RequestError::Cancelled,
+                ..
+            }
+        ));
+        assert!(app.try_global::<ActivityPulse>().is_some_and(|p| p.0 > 0));
+    });
+    // Stopping with nothing running is a no-op.
+    cx.update(|_, cx| ws.update(cx, |ws, cx| ws.stop_all_running(cx)));
+}
+
 /// 粘一条 curl → 解析 → 导入成新 Tab。整条链路走一遍。
 #[gpui_kit::test]
 fn importing_a_curl_command_opens_a_new_tab(cx: &mut TestAppContext) {
@@ -7428,6 +7748,11 @@ fn history_records_persists_opens_and_clears(cx: &mut TestAppContext) {
         error: None,
         folder: None,
         response: None,
+        saved_id: None,
+        saved_name: None,
+        env_id: None,
+        env_name: None,
+        is_sse: false,
     };
 
     cx.update(|_, cx| {
@@ -8251,6 +8576,11 @@ fn history_fixture(
         error: None,
         folder: None,
         response: None,
+        saved_id: None,
+        saved_name: None,
+        env_id: None,
+        env_name: None,
+        is_sse: false,
     }
 }
 

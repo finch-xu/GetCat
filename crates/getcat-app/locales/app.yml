@@ -631,6 +631,258 @@ sidebar:
       zh-TW: 傳送過的請求會自動記錄在這裡
       ja: 送信したリクエストがここに自動で記録されます
       fr: Les requêtes envoyées apparaîtront ici automatiquement
+    view_all:
+      en: "All"
+      zh-CN: "全部"
+      zh-TW: "全部"
+      ja: "すべて"
+      fr: "Tout"
+    view_running:
+      en: "Running (%{count})"
+      zh-CN: "运行中（%{count}）"
+      zh-TW: "執行中（%{count}）"
+      ja: "実行中（%{count}）"
+      fr: "En cours (%{count})"
+    view_history:
+      en: "History"
+      zh-CN: "历史"
+      zh-TW: "歷史"
+      ja: "履歴"
+      fr: "Historique"
+    running_header:
+      en: "Running (%{count})"
+      zh-CN: "运行中（%{count}）"
+      zh-TW: "執行中（%{count}）"
+      ja: "実行中（%{count}）"
+      fr: "En cours (%{count})"
+    running_empty:
+      en: "Nothing is running"
+      zh-CN: "没有正在运行的任务"
+      zh-TW: "沒有正在執行的任務"
+      ja: "実行中のものはありません"
+      fr: "Rien en cours d’exécution"
+    running_more:
+      en: "%{count} more running · View all"
+      zh-CN: "还有 %{count} 个运行中 · 查看全部"
+      zh-TW: "還有 %{count} 個執行中 · 檢視全部"
+      ja: "ほか %{count} 件実行中 · すべて表示"
+      fr: "%{count} autres en cours · Tout afficher"
+    stop_all:
+      en: "Stop all"
+      zh-CN: "全部停止"
+      zh-TW: "全部停止"
+      ja: "すべて停止"
+      fr: "Tout arrêter"
+    stop_item:
+      en: "Stop %{name}"
+      zh-CN: "停止 %{name}"
+      zh-TW: "停止 %{name}"
+      ja: "%{name} を停止"
+      fr: "Arrêter %{name}"
+    running_badge_tooltip:
+      en: "%{count} running"
+      zh-CN: "%{count} 个运行中"
+      zh-TW: "%{count} 個執行中"
+      ja: "%{count} 件実行中"
+      fr: "%{count} en cours"
+    runner_badge:
+      en: "RUN"
+      zh-CN: "RUN"
+      zh-TW: "RUN"
+      ja: "RUN"
+      fr: "RUN"
+    runner_iter:
+      en: "Round %{current}/%{total}"
+      zh-CN: "第 %{current}/%{total} 轮"
+      zh-TW: "第 %{current}/%{total} 輪"
+      ja: "%{current}/%{total} 周目"
+      fr: "Tour %{current}/%{total}"
+    filter_toggle:
+      en: "Filters"
+      zh-CN: "筛选"
+      zh-TW: "篩選"
+      ja: "フィルター"
+      fr: "Filtres"
+    filter_reset:
+      en: "Reset filters"
+      zh-CN: "重置筛选"
+      zh-TW: "重設篩選"
+      ja: "フィルターをリセット"
+      fr: "Réinitialiser les filtres"
+    filter_protocol:
+      en: "Protocol"
+      zh-CN: "协议"
+      zh-TW: "通訊協定"
+      ja: "プロトコル"
+      fr: "Protocole"
+    filter_env:
+      en: "Environment"
+      zh-CN: "环境"
+      zh-TW: "環境"
+      ja: "環境"
+      fr: "Environnement"
+    filter_source:
+      en: "Source"
+      zh-CN: "来源"
+      zh-TW: "來源"
+      ja: "ソース"
+      fr: "Source"
+    filter_status:
+      en: "Status"
+      zh-CN: "状态"
+      zh-TW: "狀態"
+      ja: "ステータス"
+      fr: "Statut"
+    filter_all:
+      en: "All"
+      zh-CN: "全部"
+      zh-TW: "全部"
+      ja: "すべて"
+      fr: "Tous"
+    filter_env_none:
+      en: "No environment"
+      zh-CN: "无环境"
+      zh-TW: "無環境"
+      ja: "環境なし"
+      fr: "Aucun environnement"
+    filter_saved:
+      en: "Saved"
+      zh-CN: "已保存"
+      zh-TW: "已儲存"
+      ja: "保存済み"
+      fr: "Enregistrées"
+    filter_temp:
+      en: "Temporary"
+      zh-CN: "临时"
+      zh-TW: "臨時"
+      ja: "一時"
+      fr: "Temporaires"
+    filter_status_ok:
+      en: "Success (2xx)"
+      zh-CN: "成功（2xx）"
+      zh-TW: "成功（2xx）"
+      ja: "成功（2xx）"
+      fr: "Succès (2xx)"
+    filter_status_err:
+      en: "Error / failed"
+      zh-CN: "错误 / 失败"
+      zh-TW: "錯誤 / 失敗"
+      ja: "エラー / 失敗"
+      fr: "Erreur / échec"
+    proto_http:
+      en: "HTTP"
+      zh-CN: "HTTP"
+      zh-TW: "HTTP"
+      ja: "HTTP"
+      fr: "HTTP"
+    proto_sse:
+      en: "SSE"
+      zh-CN: "SSE"
+      zh-TW: "SSE"
+      ja: "SSE"
+      fr: "SSE"
+    proto_graphql:
+      en: "GraphQL"
+      zh-CN: "GraphQL"
+      zh-TW: "GraphQL"
+      ja: "GraphQL"
+      fr: "GraphQL"
+    proto_ws:
+      en: "WebSocket"
+      zh-CN: "WebSocket"
+      zh-TW: "WebSocket"
+      ja: "WebSocket"
+      fr: "WebSocket"
+    proto_mcp:
+      en: "MCP"
+      zh-CN: "MCP"
+      zh-TW: "MCP"
+      ja: "MCP"
+      fr: "MCP"
+    proto_diag:
+      en: "Diagnostics"
+      zh-CN: "诊断"
+      zh-TW: "診斷"
+      ja: "診断"
+      fr: "Diagnostic"
+    source_saved:
+      en: "Saved"
+      zh-CN: "已保存"
+      zh-TW: "已儲存"
+      ja: "保存済み"
+      fr: "Enregistrée"
+    source_temp:
+      en: "Temp"
+      zh-CN: "临时"
+      zh-TW: "臨時"
+      ja: "一時"
+      fr: "Temp."
+    menu_reveal_saved:
+      en: "Reveal saved request"
+      zh-CN: "在已保存中定位"
+      zh-TW: "在已儲存中定位"
+      ja: "保存済みで表示"
+      fr: "Afficher dans les enregistrées"
+    time_just_now:
+      en: "just now"
+      zh-CN: "刚刚"
+      zh-TW: "剛剛"
+      ja: "たった今"
+      fr: "à l’instant"
+    time_mins:
+      en: "%{n}m"
+      zh-CN: "%{n} 分钟前"
+      zh-TW: "%{n} 分鐘前"
+      ja: "%{n} 分前"
+      fr: "%{n} min"
+    time_hours:
+      en: "%{n}h"
+      zh-CN: "%{n} 小时前"
+      zh-TW: "%{n} 小時前"
+      ja: "%{n} 時間前"
+      fr: "%{n} h"
+    time_days:
+      en: "%{n}d"
+      zh-CN: "%{n} 天前"
+      zh-TW: "%{n} 天前"
+      ja: "%{n} 日前"
+      fr: "%{n} j"
+    status_connecting:
+      en: "Connecting…"
+      zh-CN: "连接中…"
+      zh-TW: "連線中…"
+      ja: "接続中…"
+      fr: "Connexion…"
+    status_connected:
+      en: "Connected"
+      zh-CN: "已连接"
+      zh-TW: "已連線"
+      ja: "接続済み"
+      fr: "Connecté"
+    status_calling:
+      en: "Calling…"
+      zh-CN: "调用中…"
+      zh-TW: "呼叫中…"
+      ja: "呼び出し中…"
+      fr: "Appel en cours…"
+    status_closing:
+      en: "Closing…"
+      zh-CN: "关闭中…"
+      zh-TW: "關閉中…"
+      ja: "切断中…"
+      fr: "Fermeture…"
+    status_diagnosing:
+      en: "Diagnosing…"
+      zh-CN: "诊断中…"
+      zh-TW: "診斷中…"
+      ja: "診断中…"
+      fr: "Diagnostic en cours…"
+    sse_events:
+      en: "%{count} events"
+      zh-CN: "%{count} 个事件"
+      zh-TW: "%{count} 個事件"
+      ja: "%{count} イベント"
+      fr: "%{count} événements"
     clear_all:
       en: Clear history
       zh-CN: 清空历史
@@ -971,6 +1223,12 @@ tab:
     zh-TW: "%{count} 個標籤"
     ja: "タブ %{count} 個"
     fr: "%{count} onglets"
+  reveal_active:
+    en: "Go to the active tab"
+    zh-CN: "回到当前标签所在页"
+    zh-TW: "回到目前標籤所在頁"
+    ja: "アクティブなタブへ移動"
+    fr: "Aller à l’onglet actif"
   page_aria:
     en: "Page %{page} of %{pages}, %{count} tabs"
     zh-CN: "第 %{page} 页，共 %{pages} 页，%{count} 个标签"
@@ -3067,6 +3325,55 @@ dialog:
       zh-TW: 此操作無法復原。
       ja: この操作は元に戻せません。
       fr: Cette action est irréversible.
+  clear_history:
+    title:
+      en: "Clear history"
+      zh-CN: "清空历史记录"
+      zh-TW: "清空歷史紀錄"
+      ja: "履歴をクリア"
+      fr: "Vider l’historique"
+    description:
+      en: "Choose which history entries to remove. This cannot be undone."
+      zh-CN: "选择要清除的历史记录，此操作无法撤销。"
+      zh-TW: "選擇要清除的歷史紀錄，此操作無法復原。"
+      ja: "削除する履歴を選択してください。この操作は元に戻せません。"
+      fr: "Choisissez les entrées à supprimer. Cette action est irréversible."
+    older_7d:
+      en: "Older than a week"
+      zh-CN: "一周前的记录"
+      zh-TW: "一週前的紀錄"
+      ja: "1 週間より前"
+      fr: "Plus d’une semaine"
+    older_30d:
+      en: "Older than a month"
+      zh-CN: "一个月前的记录"
+      zh-TW: "一個月前的紀錄"
+      ja: "1 か月より前"
+      fr: "Plus d’un mois"
+    older_90d:
+      en: "Older than three months"
+      zh-CN: "三个月前的记录"
+      zh-TW: "三個月前的紀錄"
+      ja: "3 か月より前"
+      fr: "Plus de trois mois"
+    all:
+      en: "All history"
+      zh-CN: "全部历史记录"
+      zh-TW: "全部歷史紀錄"
+      ja: "すべての履歴"
+      fr: "Tout l’historique"
+    preview:
+      en: "Remove %{remove} · keep %{keep}"
+      zh-CN: "删除 %{remove} 条 · 保留 %{keep} 条"
+      zh-TW: "刪除 %{remove} 筆 · 保留 %{keep} 筆"
+      ja: "%{remove} 件削除 · %{keep} 件保持"
+      fr: "Supprimer %{remove} · garder %{keep}"
+    confirm:
+      en: "Clear"
+      zh-CN: "清空"
+      zh-TW: "清空"
+      ja: "クリア"
+      fr: "Vider"
   save_request:
     title:
       en: Save request
@@ -4491,6 +4798,18 @@ palette:
       zh-TW: "產生程式碼"
       ja: "コードを生成"
       fr: "Générer du code"
+    open_history:
+      en: "Open history"
+      zh-CN: "打开历史记录"
+      zh-TW: "開啟歷史紀錄"
+      ja: "履歴を開く"
+      fr: "Ouvrir l’historique"
+    clear_history:
+      en: "Clear history…"
+      zh-CN: "清空历史记录…"
+      zh-TW: "清空歷史紀錄…"
+      ja: "履歴をクリア…"
+      fr: "Vider l’historique…"
 
 # 集合运行器抽屉
 runner:

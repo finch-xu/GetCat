@@ -5,6 +5,7 @@
 //! 供后续调用复用（会话版的会话 id 存在客户端里）。
 
 use std::sync::Arc;
+use std::time::Instant;
 
 use getcat_core::body::pretty::pretty_json;
 use getcat_core::mcp::schema::{self, FieldKind, FormFieldSpec};
@@ -19,7 +20,7 @@ use tokio::sync::Mutex;
 
 use crate::bridge::HttpClient;
 use crate::i18n::tr;
-use crate::state::request_tab::RequestTab;
+use crate::state::request_tab::{RequestTab, bump_activity_pulse};
 use crate::state::{collections, settings, variables};
 use crate::ui::result_viewer::{
     PreparedResult, ResultFormat, ResultViewerState, ViewMode, looks_like_markdown, prepare_result,
@@ -130,6 +131,8 @@ pub struct McpSession {
     pub viewer: ResultViewerState,
     /// Search box over the capability list.
     pub list_filter: Entity<InputState>,
+    /// When the current connection attempt began; `Some` while connecting or connected.
+    pub connected_at: Option<Instant>,
     client: Option<Arc<Mutex<McpClient>>>,
     /// 每次连接自增；旧连接的结果回来时丢弃
     generation: u64,
@@ -189,6 +192,7 @@ impl McpSession {
             generation: 0,
             connect_task: None,
             call_task: None,
+            connected_at: None,
         }
     }
 
@@ -320,6 +324,14 @@ impl McpSession {
         self.client.is_some()
     }
 
+    /// Connecting, connected or running a call: shown in the sidebar's running list.
+    pub fn is_active(&self) -> bool {
+        matches!(
+            self.phase,
+            McpPhase::Connecting | McpPhase::Connected { .. }
+        ) || matches!(self.call, CallState::Running)
+    }
+
     pub fn is_connected(&self) -> bool {
         matches!(self.phase, McpPhase::Connected { .. })
     }
@@ -331,7 +343,9 @@ impl McpSession {
         self.connect_task = None;
         self.call_task = None;
         self.phase = McpPhase::Idle;
+        self.connected_at = None;
         self.reset_lists();
+        bump_activity_pulse(cx);
         cx.notify();
     }
 
@@ -381,12 +395,16 @@ impl McpSession {
             Err(e) => {
                 self.client = None;
                 self.phase = McpPhase::Failed(mcp_error_text(&e));
+                self.connected_at = None;
+                bump_activity_pulse(cx);
                 cx.notify();
                 return;
             }
         };
         self.client = Some(client.clone());
         self.phase = McpPhase::Connecting;
+        self.connected_at = Some(Instant::now());
+        bump_activity_pulse(cx);
         let work = Tokio::spawn(cx, async move {
             let mut c = client.lock().await;
             let info = c.initialize().await?;
@@ -429,6 +447,10 @@ impl McpSession {
                         this.phase = McpPhase::Failed(e.to_string().into());
                     }
                 }
+                if !matches!(this.phase, McpPhase::Connected { .. }) {
+                    this.connected_at = None;
+                }
+                bump_activity_pulse(cx);
                 cx.notify();
             });
         }));
@@ -549,6 +571,7 @@ impl McpSession {
         };
         self.form_error = None;
         self.call = CallState::Running;
+        bump_activity_pulse(cx);
         let generation = self.generation;
         let work = Tokio::spawn(cx, async move {
             let mut c = client.lock().await;
@@ -584,6 +607,7 @@ impl McpSession {
                         response: None,
                     },
                 };
+                bump_activity_pulse(cx);
                 cx.notify();
             });
         }));

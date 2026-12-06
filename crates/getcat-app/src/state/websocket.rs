@@ -1,6 +1,6 @@
 //! Tab 的 WebSocket 会话：连接状态、消息时间线（会话内，不落盘）与消息模板（随请求落盘）。
 
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use getcat_core::body::pretty::{is_valid_json, pretty_json};
 use getcat_core::model::WsTemplate;
@@ -12,7 +12,7 @@ use gpui_tokio::Tokio;
 use tokio::sync::mpsc;
 
 use crate::i18n::tr;
-use crate::state::request_tab::RequestTab;
+use crate::state::request_tab::{RequestTab, bump_activity_pulse};
 use crate::state::{collections, settings, variables};
 
 /// 时间线最多保留的消息数；超出后成批丢掉最早的（避免每条消息都整体搬移）
@@ -67,6 +67,8 @@ pub struct WsConn {
     /// 因超出上限被丢掉的早期消息条数
     pub dropped: usize,
     pub selected: Option<usize>,
+    /// When the current connection attempt began; `Some` while the session is active.
+    pub started_at: Option<Instant>,
     pub handshake_headers: Vec<(String, String)>,
     outgoing: Option<mpsc::Sender<WsOutgoing>>,
     /// 接收事件的前台任务；drop 即丢弃事件接收端，后台连接随之收尾
@@ -152,6 +154,7 @@ impl WsConn {
         self.outgoing = None;
         self.task = None;
         self.phase = WsPhase::Idle;
+        self.started_at = None;
     }
 }
 
@@ -228,6 +231,8 @@ impl RequestTab {
         self.ws.handshake_headers.clear();
         self.ws_timeline_scroll.set_offset(point(px(0.), px(0.)));
         self.ws.phase = WsPhase::Connecting;
+        self.ws.started_at = Some(Instant::now());
+        bump_activity_pulse(cx);
         let connect = Tokio::spawn(cx, ws::connect(req));
         self.ws.task = Some(cx.spawn(async move |this, cx| {
             let session = match connect.await {
@@ -275,6 +280,8 @@ impl RequestTab {
                         code: None,
                         reason: String::new(),
                     };
+                    t.ws.started_at = None;
+                    bump_activity_pulse(cx);
                     cx.notify();
                 }
             });
@@ -288,6 +295,8 @@ impl RequestTab {
         }
         self.ws.outgoing = None;
         self.ws.phase = WsPhase::Failed(text);
+        self.ws.started_at = None;
+        bump_activity_pulse(cx);
         cx.notify();
     }
 
@@ -300,6 +309,8 @@ impl RequestTab {
         if self.ws.generation != generation {
             return false;
         }
+        // Only state transitions matter to the running list, not every message.
+        let transition = !matches!(ev, WsEvent::Message(_));
         match ev {
             WsEvent::Opened { status, headers } => {
                 self.ws.phase = WsPhase::Open { status };
@@ -324,11 +335,16 @@ impl RequestTab {
             WsEvent::Closed { code, reason } => {
                 self.ws.outgoing = None;
                 self.ws.phase = WsPhase::Closed { code, reason };
+                self.ws.started_at = None;
             }
             WsEvent::Error(e) => {
                 self.ws.outgoing = None;
                 self.ws.phase = WsPhase::Failed(e.into());
+                self.ws.started_at = None;
             }
+        }
+        if transition {
+            bump_activity_pulse(cx);
         }
         cx.notify();
         true
@@ -387,6 +403,7 @@ impl RequestTab {
             WsPhase::Connecting | WsPhase::Closing => self.ws.teardown(),
             _ => return,
         }
+        bump_activity_pulse(cx);
         cx.notify();
     }
 

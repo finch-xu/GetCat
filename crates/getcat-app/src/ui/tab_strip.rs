@@ -830,6 +830,9 @@ impl Workspace {
             count = total
         );
 
+        let reveal_tip = tr!("tab.reveal_active");
+        let hover_bg = cx.theme().secondary_hover;
+        let radius = cx.theme().radius;
         let indicator = if multi_row {
             v_flex()
                 .id("tabs-page")
@@ -841,6 +844,14 @@ impl Workspace {
                 .px_1()
                 .items_center()
                 .justify_center()
+                .cursor_pointer()
+                .rounded(radius)
+                .hover(move |s| s.bg(hover_bg))
+                .tooltip(move |window, cx| {
+                    gpui_kit::component::tooltip::Tooltip::new(reveal_tip.clone()).build(window, cx)
+                })
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .on_click(cx.listener(|this, _, _, cx| this.reveal_active_tab_now(cx)))
                 .child(
                     div()
                         .text_sm()
@@ -867,6 +878,14 @@ impl Workspace {
                 .text_xs()
                 .whitespace_nowrap()
                 .text_color(cx.theme().muted_foreground)
+                .cursor_pointer()
+                .rounded(radius)
+                .hover(move |s| s.bg(hover_bg))
+                .tooltip(move |window, cx| {
+                    gpui_kit::component::tooltip::Tooltip::new(reveal_tip.clone()).build(window, cx)
+                })
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .on_click(cx.listener(|this, _, _, cx| this.reveal_active_tab_now(cx)))
                 .child(format!("{}/{pages} · {total}", page + 1))
         };
 

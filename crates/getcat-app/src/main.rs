@@ -45,7 +45,9 @@ actions!(
         ToggleResponseWrap,
         ToggleResponsePretty,
         OpenSettings,
-        OpenCommandPalette
+        OpenCommandPalette,
+        OpenHistory,
+        OpenClearHistory
     ]
 );
 
@@ -123,6 +125,16 @@ fn main() {
             KeyBinding::new("alt-shift-f", ToggleResponsePretty, None),
             KeyBinding::new(primary!(","), OpenSettings, None),
             KeyBinding::new(primary!("k"), OpenCommandPalette, None),
+            // History panel / clear history: browser conventions (Cmd+Y on macOS, Ctrl+H elsewhere;
+            // Cmd+Shift+Backspace / Ctrl+Shift+Delete to clear). Cmd+H is the system "Hide".
+            #[cfg(target_os = "macos")]
+            KeyBinding::new("cmd-y", OpenHistory, None),
+            #[cfg(not(target_os = "macos"))]
+            KeyBinding::new("ctrl-h", OpenHistory, None),
+            #[cfg(target_os = "macos")]
+            KeyBinding::new("cmd-shift-backspace", OpenClearHistory, None),
+            #[cfg(not(target_os = "macos"))]
+            KeyBinding::new("ctrl-shift-delete", OpenClearHistory, None),
             // B/C 档行视图：⌘A 全选响应体（⌘C 由 gpui-component 的 Root 统一处理窗口选区）
             KeyBinding::new(
                 primary!("a"),

@@ -343,6 +343,18 @@ pub struct SendPulse(pub u64);
 
 impl Global for SendPulse {}
 
+/// Bumped whenever something that counts as "running" starts or stops (a request goes in flight
+/// or finishes, a WebSocket / MCP session opens or closes, diagnostics start or stop). The
+/// workspace observes it to refresh the sidebar's running list and its elapsed-time ticker.
+#[derive(Default)]
+pub struct ActivityPulse(pub u64);
+
+impl Global for ActivityPulse {}
+
+pub(crate) fn bump_activity_pulse(cx: &mut App) {
+    cx.default_global::<ActivityPulse>().0 += 1;
+}
+
 /// 最近一次已结束（成功或非取消失败）的请求历史队列：与 [`SendPulse`] 同款机制，
 /// 任意 Tab 在 `apply_outcome` 里写入，`Workspace` 观察一次全局并通过只读引用
 /// (`try_global` + `RefCell::borrow_mut`) 排空，避免 `global_mut` 再次触发 `observe_global` 死循环。
@@ -1727,6 +1739,7 @@ impl RequestTab {
             _tasks: vec![progress_task, tick_task, completion_task],
             _cancel: cancel,
         };
+        bump_activity_pulse(cx);
         cx.notify();
     }
 
@@ -1774,6 +1787,15 @@ impl RequestTab {
         let sent_draft = self.sent_draft.take();
         let sent_at = self.sent_at.take();
         let sent_env = self.sent_env.take();
+        let sent_env_name = sent_env.and_then(|id| {
+            variables::variables(cx)
+                .environments
+                .iter()
+                .find(|e| e.id == id)
+                .map(|e| e.name.clone())
+        });
+        let saved_id = self.saved_id;
+        let saved_name = self.saved_name.as_ref().map(|s| s.to_string());
         let mut history_entry = None;
         match outcome {
             Ok((body, mut view, report)) => {
@@ -1788,6 +1810,11 @@ impl RequestTab {
                         error: None,
                         folder: self.saved_folder,
                         response: None,
+                        saved_id,
+                        saved_name: saved_name.clone(),
+                        env_id: sent_env,
+                        env_name: sent_env_name.clone(),
+                        is_sse: view.sse.is_some(),
                     });
                 }
                 if let Some(entry) = history_entry.as_mut() {
@@ -1857,6 +1884,11 @@ impl RequestTab {
                             error: Some(error.to_string()),
                             folder: self.saved_folder,
                             response: None,
+                            saved_id,
+                            saved_name,
+                            env_id: sent_env,
+                            env_name: sent_env_name,
+                            is_sse: false,
                         });
                     }
                     let post = ops::skip_all(&sent_post_ops);
@@ -1884,6 +1916,7 @@ impl RequestTab {
                 .borrow_mut()
                 .push(entry);
         }
+        bump_activity_pulse(cx);
         self.reset_filter_source(window, cx);
         cx.notify();
     }
@@ -1905,6 +1938,7 @@ impl RequestTab {
             timeline: None,
             ops: None,
         };
+        bump_activity_pulse(cx);
         cx.notify();
     }
 
@@ -1921,7 +1955,11 @@ impl RequestTab {
         // 必须先自增：在途的进度 / 完成回调靠 generation 判断自己是否过期（见 apply_outcome），
         // 先把号改掉，换 response 时被 drop 的任务就再也写不回来了
         self.generation += 1;
+        let was_in_flight = self.response.is_in_flight();
         self.response = ResponseState::Idle;
+        if was_in_flight {
+            bump_activity_pulse(cx);
+        }
         // 在途请求的前置结果与后置快照随它一起作废（完成回调已因 generation 失效，不会再来取）
         self.pre_results.clear();
         self.sent_post_ops.clear();

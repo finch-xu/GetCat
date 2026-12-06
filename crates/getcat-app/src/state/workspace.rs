@@ -6,10 +6,14 @@
 use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
+use std::time::{Duration, Instant};
 
 use getcat_core::export::postman::{self as postman_export, PostmanExport};
 use getcat_core::folders::{Collections, Folder, normalize_folder_name};
-use getcat_core::history::HistoryQuery;
+use getcat_core::history::{
+    HistoryEnvFilter, HistoryFilter, HistoryProtocol, HistoryQuery, HistoryRetention,
+    HistorySource, HistoryStatusGroup,
+};
 use getcat_core::import::bundle::{ImportBundle, ImportFormat};
 use getcat_core::import::openapi::sync::{self as spec_sync, DiffLine, ParamPlace, SyncPlan};
 use getcat_core::model::{
@@ -18,7 +22,7 @@ use getcat_core::model::{
 };
 use getcat_core::store::Loaded;
 use gpui_kit::component::{
-    ActiveTheme, IndexPath, Placement, Sizable, Theme, ThemeMode, TitleBar, WindowExt,
+    ActiveTheme, Disableable, IndexPath, Placement, Sizable, Theme, ThemeMode, TitleBar, WindowExt,
     alert::Alert,
     button::{Button, ButtonVariant, ButtonVariants},
     dialog::{DialogAction, DialogButtonProps, DialogClose, DialogFooter},
@@ -47,16 +51,20 @@ use crate::brand::APP_NAME;
 use crate::i18n::tr;
 use crate::state::collections;
 use crate::state::cookies;
+use crate::state::diagnostics::DiagPhase;
 use crate::state::dock_sync::{self, PaneInfo};
 use crate::state::folder_tree::{self, TreeRow};
+use crate::state::mcp::{CallState, McpPhase};
 use crate::state::oauth;
 use crate::state::palette::{Candidate, PaletteCommand, PaletteGroup, PaletteItem};
-use crate::state::request_tab::{CompletedRequest, RequestTab, SendPulse};
+use crate::state::request_tab::{ActivityPulse, CompletedRequest, RequestTab, SendPulse};
 use crate::state::response::ResponseState;
+use crate::state::runner::RunPhase;
 use crate::state::settings;
 use crate::state::store::{banner, store};
 use crate::state::update;
 use crate::state::variables;
+use crate::state::websocket::WsPhase;
 use crate::templates;
 use crate::ui::card_gap_resizable;
 use crate::ui::code_sheet::CodeSheet;
@@ -76,8 +84,8 @@ use crate::ui::tab_strip::{
 use crate::ui::variables_sheet::{SheetScope, VariablesSheet};
 use crate::{
     CloseTab, CopyResponse, DiagnoseActiveTab, DuplicateTab, FindInResponse, NewTab,
-    OpenCommandPalette, OpenSettings, SaveRequest, SendRequest, ToggleResponsePretty,
-    ToggleResponseWrap, ToggleSidebar,
+    OpenClearHistory, OpenCommandPalette, OpenHistory, OpenSettings, SaveRequest, SendRequest,
+    ToggleResponsePretty, ToggleResponseWrap, ToggleSidebar,
 };
 
 /// 侧栏默认宽度（spec §4.3：两栏主从式分类列上线后加宽，容纳分类列 + 请求列）。
@@ -142,6 +150,45 @@ impl ToolSection {
     ];
 }
 
+/// What the History panel shows: running items and history together, or either alone.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum HistoryViewMode {
+    #[default]
+    All,
+    Running,
+    History,
+}
+
+/// The "All" view lists this many running items inline; the rest fold into "View all".
+pub(crate) const MAX_INLINE_RUNNING: usize = 4;
+
+/// Refresh interval of the elapsed-time readouts in the running list.
+const ACTIVITY_TICK: Duration = Duration::from_millis(500);
+
+/// One row of the running list: a collection run (shown as a single aggregate) or a tab.
+#[derive(Debug, Clone)]
+pub(crate) enum RunningActivity {
+    Runner {
+        folder_label: SharedString,
+        done: usize,
+        total: usize,
+        iteration: u32,
+        iterations: u32,
+        passed: usize,
+        failed: usize,
+        current_item: Option<SharedString>,
+        started: Option<Instant>,
+    },
+    Tab {
+        id: TabId,
+        badge: RequestBadge,
+        is_sse: bool,
+        title: SharedString,
+        started: Option<Instant>,
+        detail: SharedString,
+    },
+}
+
 /// Where [`Workspace::place_tab`] puts a tab in the dock area.
 #[derive(Debug, Clone, Copy)]
 enum TabPlacement {
@@ -196,6 +243,14 @@ pub struct Workspace {
     /// 历史面板顶部的搜索框；内容只是会话状态，不落盘。
     pub(crate) history_search: Entity<InputState>,
     history_query: HistoryQuery,
+    /// Structured filters picked in the filter bar (combined with `history_query`).
+    history_filter: HistoryFilter,
+    history_filters_open: bool,
+    history_view: HistoryViewMode,
+    running_scroll: ScrollHandle,
+    /// Drives the elapsed-time readouts while the History panel shows running items.
+    activity_tick_task: Option<Task<()>>,
+    activity_ticking: bool,
     /// 按 `history_query` 过滤后的列表；查询为空时与 `history` 共用同一个 Rc。
     /// 只在历史或查询变化时重算，侧栏每帧（光标闪烁也算）只 clone 指针。
     visible_history: Rc<Vec<HistoryEntry>>,
@@ -400,6 +455,12 @@ impl Workspace {
                 InputState::new(window, cx).placeholder(tr!("sidebar.history.search_placeholder"))
             }),
             history_query: HistoryQuery::default(),
+            history_filter: HistoryFilter::default(),
+            history_filters_open: false,
+            history_view: HistoryViewMode::default(),
+            running_scroll: ScrollHandle::new(),
+            activity_tick_task: None,
+            activity_ticking: false,
             history_limit_task: None,
             tab_scroll: ScrollHandle::new(),
             tab_rows: state.tab_rows.clamp(1, MAX_TAB_ROWS),
@@ -495,6 +556,17 @@ impl Workspace {
             },
         ));
 
+        // Anything starting or stopping (requests, sessions, diagnostics) refreshes the running list.
+        ws._subs
+            .push(cx.observe_global::<ActivityPulse>(|this, cx| {
+                this.sync_activity_ticker(cx);
+                cx.notify();
+            }));
+        let runner_state = ws.runner_sheet.read(cx).state.clone();
+        ws._subs.push(cx.observe(&runner_state, |this, _, cx| {
+            this.sync_activity_ticker(cx);
+            cx.notify();
+        }));
         // 任意 Tab 发出请求 → 重绘图标栏，让 logo 晃一下（见 `ui::sidebar::render_logo`）
         ws._subs
             .push(cx.observe_global::<SendPulse>(|_, cx| cx.notify()));
@@ -631,6 +703,7 @@ impl Workspace {
             self.sidebar_collapsed = false;
             self.reset_workspace_panels(cx);
         }
+        self.sync_activity_ticker(cx);
         self.persist_workspace(cx);
         cx.notify();
     }
@@ -817,6 +890,7 @@ impl Workspace {
         let per_page = tabs_per_page(self.strip_width.get(), self.tab_rows);
         let pages = page_count(self.primary_tabs(cx).len(), per_page);
         self.tab_page = self.tab_page.min(pages.saturating_sub(1));
+        self.sync_activity_ticker(cx);
         self.persist_workspace(cx);
         cx.notify();
     }
@@ -1103,12 +1177,26 @@ impl Workspace {
         let Some(tab) = self.tabs.get(ix).cloned() else {
             return;
         };
+        // Only closing the selected tab may move the strip: closing a tab on another page
+        // must not yank the viewport back to the active tab while the user is cleaning up.
+        let closed_primary_active = self
+            .primary_tabs(cx)
+            .get(self.primary_selected_ix(cx))
+            .is_some_and(|t| *t == tab);
         // 关闭 Tab = 删草稿文件（spec §9.3）：`sync_from_dock` 发现它已不在面板里时删除；
         // 关最后一个时先删再新建
         self.dock_area
             .update(cx, |area, cx| area.remove_panel(tab, window, cx));
         self.sync_from_dock(window, cx);
+        if closed_primary_active {
+            self.reveal_active_tab(cx);
+        }
+    }
+
+    /// Scrolls / pages the strip back to the active tab (clicking the page indicator).
+    pub fn reveal_active_tab_now(&mut self, cx: &mut Context<Self>) {
         self.reveal_active_tab(cx);
+        cx.notify();
     }
 
     /// 关闭除 `keep` 之外的所有 Tab。
@@ -1450,6 +1538,7 @@ impl Workspace {
         if !self.sidebar_collapsed {
             self.reset_workspace_panels(cx);
         }
+        self.sync_activity_ticker(cx);
         self.persist_workspace(cx);
         cx.notify();
     }
@@ -1643,14 +1732,16 @@ impl Workspace {
     }
 
     fn refilter_history(&mut self) {
-        self.visible_history = if self.history_query.is_empty() {
+        self.visible_history = if self.history_query.is_empty() && self.history_filter.is_empty() {
             self.history.clone()
         } else {
             let now = now_ms();
             Rc::new(
                 self.history
                     .iter()
-                    .filter(|h| self.history_query.matches(h, now))
+                    .filter(|h| {
+                        self.history_query.matches(h, now) && self.history_filter.matches(h)
+                    })
                     .cloned()
                     .collect(),
             )
@@ -1896,6 +1987,8 @@ impl Workspace {
                 }
                 PaletteCommand::Cookies => self.open_cookies_sheet(window, cx),
                 PaletteCommand::CodeGen => self.open_code_sheet(window, cx),
+                PaletteCommand::OpenHistory => self.open_history_panel(cx),
+                PaletteCommand::ClearHistory => self.open_clear_history_dialog(window, cx),
             },
             PaletteItem::Saved(id) => self.open_saved(id, window, cx),
             PaletteItem::Folder(id) => self.reveal_folder(id, cx),
@@ -2078,12 +2171,373 @@ impl Workspace {
         self.replace_history(next, cx);
     }
 
+    // ---- History panel: running items, view mode and structured filters ----
+
+    pub(crate) fn history_view(&self) -> HistoryViewMode {
+        self.history_view
+    }
+
+    pub(crate) fn history_filter(&self) -> &HistoryFilter {
+        &self.history_filter
+    }
+
+    pub(crate) fn history_filters_open(&self) -> bool {
+        self.history_filters_open
+    }
+
+    pub(crate) fn running_scroll(&self) -> &ScrollHandle {
+        &self.running_scroll
+    }
+
+    pub fn set_history_view(&mut self, view: HistoryViewMode, cx: &mut Context<Self>) {
+        if self.history_view != view {
+            self.history_view = view;
+            cx.notify();
+        }
+    }
+
+    pub fn toggle_history_filters(&mut self, cx: &mut Context<Self>) {
+        self.history_filters_open = !self.history_filters_open;
+        cx.notify();
+    }
+
+    fn update_history_filter(
+        &mut self,
+        change: impl FnOnce(&mut HistoryFilter),
+        cx: &mut Context<Self>,
+    ) {
+        let before = self.history_filter.clone();
+        change(&mut self.history_filter);
+        if self.history_filter != before {
+            self.refilter_history();
+            cx.notify();
+        }
+    }
+
+    pub fn set_history_protocol_filter(
+        &mut self,
+        protocol: Option<HistoryProtocol>,
+        cx: &mut Context<Self>,
+    ) {
+        self.update_history_filter(|f| f.protocol = protocol, cx);
+    }
+
+    pub fn set_history_env_filter(&mut self, env: HistoryEnvFilter, cx: &mut Context<Self>) {
+        self.update_history_filter(|f| f.env = env, cx);
+    }
+
+    pub fn set_history_source_filter(
+        &mut self,
+        source: Option<HistorySource>,
+        cx: &mut Context<Self>,
+    ) {
+        self.update_history_filter(|f| f.source = source, cx);
+    }
+
+    pub fn set_history_status_filter(
+        &mut self,
+        status: Option<HistoryStatusGroup>,
+        cx: &mut Context<Self>,
+    ) {
+        self.update_history_filter(|f| f.status = status, cx);
+    }
+
+    pub fn reset_history_filters(&mut self, cx: &mut Context<Self>) {
+        self.update_history_filter(|f| *f = HistoryFilter::default(), cx);
+    }
+
+    /// Environment names offered by the filter bar: those seen in the history plus the current
+    /// environments, sorted and de-duplicated.
+    pub(crate) fn history_env_options(&self, cx: &App) -> Vec<String> {
+        let mut names: Vec<String> = self
+            .history
+            .iter()
+            .filter_map(|h| h.env_name.clone())
+            .chain(
+                variables::variables(cx)
+                    .environments
+                    .iter()
+                    .map(|e| e.name.clone()),
+            )
+            .collect();
+        names.sort_by_key(|n| n.to_lowercase());
+        names.dedup_by(|a, b| a.eq_ignore_ascii_case(b));
+        names
+    }
+
+    /// Everything that is running right now: the collection run (one aggregate row) first, then
+    /// every tab with a request in flight, an open WebSocket / MCP session or a diagnostics run.
+    pub(crate) fn running_activities(&self, cx: &App) -> Vec<RunningActivity> {
+        let mut out = Vec::new();
+        let runner = self.runner_sheet.read(cx).state.read(cx);
+        if let RunPhase::Running { done, total } = runner.phase {
+            out.push(RunningActivity::Runner {
+                folder_label: runner
+                    .folder
+                    .map(|id| collections::collections(cx).path_label(id))
+                    .unwrap_or_default()
+                    .into(),
+                done,
+                total,
+                iteration: runner.current_iteration,
+                iterations: runner.iteration_count(),
+                passed: runner.passed_count(),
+                failed: runner.failed_count(),
+                current_item: runner.current_item.clone().map(SharedString::from),
+                started: runner.started_at(),
+            });
+        }
+        for tab in &self.tabs {
+            let t = tab.read(cx);
+            let running = match t.kind {
+                getcat_core::model::RequestKind::Http => match &t.response {
+                    ResponseState::InFlight {
+                        started,
+                        received,
+                        live,
+                        ..
+                    } => {
+                        let mut detail = crate::ui::format_bytes(*received);
+                        if let Some(live) = live {
+                            detail = tr!("sidebar.history.sse_events", count = live.event_count)
+                                .to_string();
+                        }
+                        Some((Some(*started), SharedString::from(detail), live.is_some()))
+                    }
+                    _ => None,
+                },
+                getcat_core::model::RequestKind::WebSocket if t.ws.is_active() => {
+                    let detail = match &t.ws.phase {
+                        WsPhase::Connecting => tr!("sidebar.history.status_connecting"),
+                        WsPhase::Closing => tr!("sidebar.history.status_closing"),
+                        _ => {
+                            let stats = t.ws.stats();
+                            SharedString::from(format!(
+                                "\u{2191}{} \u{2193}{}",
+                                stats.sent, stats.received
+                            ))
+                        }
+                    };
+                    Some((t.ws.started_at, detail, false))
+                }
+                getcat_core::model::RequestKind::Mcp => {
+                    let mcp = t.mcp.read(cx);
+                    mcp.is_active().then(|| {
+                        let detail = if matches!(mcp.call, CallState::Running) {
+                            tr!("sidebar.history.status_calling")
+                        } else if matches!(mcp.phase, McpPhase::Connecting) {
+                            tr!("sidebar.history.status_connecting")
+                        } else {
+                            tr!("sidebar.history.status_connected")
+                        };
+                        (mcp.connected_at, detail, false)
+                    })
+                }
+                getcat_core::model::RequestKind::Diagnostics => match t.diag.phase {
+                    DiagPhase::Running { started } => Some((
+                        Some(started),
+                        tr!("sidebar.history.status_diagnosing"),
+                        false,
+                    )),
+                    _ => None,
+                },
+                _ => None,
+            };
+            if let Some((started, detail, is_sse)) = running {
+                out.push(RunningActivity::Tab {
+                    id: t.id,
+                    badge: t.badge(cx),
+                    is_sse,
+                    title: t.title(cx),
+                    started,
+                    detail,
+                });
+            }
+        }
+        out
+    }
+
+    pub(crate) fn running_activity_count(&self, cx: &App) -> usize {
+        self.running_activities(cx).len()
+    }
+
+    /// Starts or stops the elapsed-time ticker: it only runs while the History panel is visible
+    /// and something is running, so an idle app never wakes up for it.
+    fn sync_activity_ticker(&mut self, cx: &mut Context<Self>) {
+        let wanted = self.activity_ticker_wanted(cx);
+        if !wanted {
+            self.activity_tick_task = None;
+            self.activity_ticking = false;
+            return;
+        }
+        if self.activity_ticking {
+            return;
+        }
+        self.activity_ticking = true;
+        self.activity_tick_task = Some(cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(ACTIVITY_TICK).await;
+                let keep = this
+                    .update(cx, |this, cx| {
+                        let keep = this.activity_ticker_wanted(cx);
+                        if !keep {
+                            this.activity_ticking = false;
+                        }
+                        // Redraw once more on the way out so a finished item leaves the list.
+                        cx.notify();
+                        keep
+                    })
+                    .unwrap_or(false);
+                if !keep {
+                    break;
+                }
+            }
+        }));
+    }
+
+    fn activity_ticker_wanted(&self, cx: &App) -> bool {
+        !self.sidebar_collapsed
+            && self.sidebar_section == SidebarSection::History
+            && self.running_activity_count(cx) > 0
+    }
+
+    /// Opens (or, when already showing, closes) the History panel.
+    pub fn open_history_panel(&mut self, cx: &mut Context<Self>) {
+        self.open_sidebar_section(SidebarSection::History, cx);
+    }
+
+    /// Activates the tab behind a running row.
+    pub fn focus_running_tab(&mut self, id: TabId, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(ix) = self.tab_index(id, cx) {
+            self.activate(ix, window, cx);
+        }
+    }
+
+    /// Cancels the request, disconnects the session or stops the diagnostics of tab `id`.
+    pub fn stop_running_tab(&mut self, id: TabId, cx: &mut Context<Self>) {
+        let Some(tab) = self.tab_by_id(id, cx) else {
+            return;
+        };
+        tab.update(cx, |t, cx| {
+            if t.response.is_in_flight() {
+                t.cancel(cx);
+            }
+            if t.ws.is_active() {
+                t.ws_disconnect(cx);
+            }
+            if t.mcp.read(cx).is_active() {
+                t.mcp.update(cx, |m, cx| m.reset(cx));
+            }
+            if t.diag.phase.is_running() {
+                t.diag_stop(cx);
+            }
+        });
+    }
+
+    /// Stops the collection run and every running tab.
+    pub fn stop_all_running(&mut self, cx: &mut Context<Self>) {
+        let runner = self.runner_sheet.read(cx).state.clone();
+        runner.update(cx, |r, cx| r.stop(cx));
+        let ids: Vec<TabId> = self
+            .running_activities(cx)
+            .into_iter()
+            .filter_map(|a| match a {
+                RunningActivity::Tab { id, .. } => Some(id),
+                RunningActivity::Runner { .. } => None,
+            })
+            .collect();
+        for id in ids {
+            self.stop_running_tab(id, cx);
+        }
+    }
+
+    /// Stops the collection run only.
+    pub fn stop_runner(&mut self, cx: &mut Context<Self>) {
+        let runner = self.runner_sheet.read(cx).state.clone();
+        runner.update(cx, |r, cx| r.stop(cx));
+    }
+
     /// 清空全部历史记录。
     pub fn clear_history(&mut self, cx: &mut Context<Self>) {
+        self.clear_history_by_retention(HistoryRetention::All, cx);
+    }
+
+    /// Removes the history entries `retention` selects (older than N days, or everything).
+    pub fn clear_history_by_retention(
+        &mut self,
+        retention: HistoryRetention,
+        cx: &mut Context<Self>,
+    ) {
+        let next = retention.retain(&self.history, now_ms());
+        if next.len() == self.history.len() {
+            return;
+        }
+        self.replace_history(next, cx);
+    }
+
+    /// Asks which part of the history to clear: everything, or entries older than a week /
+    /// a month / three months. Each option shows how many entries it would remove.
+    pub fn open_clear_history_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.history.is_empty() {
             return;
         }
-        self.replace_history(Vec::new(), cx);
+        let history = self.history.clone();
+        let now = now_ms();
+        let initial = HistoryRetention::ALL
+            .into_iter()
+            .find(|r| r.removal_count(&history, now) > 0)
+            .unwrap_or(HistoryRetention::All);
+        let selected: Entity<HistoryRetention> = cx.new(|_| initial);
+        let weak = cx.entity().downgrade();
+        window.open_dialog(cx, move |dialog, _, cx| {
+            let removable = selected.read(cx).removal_count(&history, now);
+            let selected_for_ok = selected.clone();
+            let selected_for_rows = selected.clone();
+            let history_for_rows = history.clone();
+            let weak = weak.clone();
+            dialog
+                .title(tr!("dialog.clear_history.title"))
+                .content(move |content, _, cx| {
+                    content
+                        .child(
+                            div()
+                                .text_sm()
+                                .text_color(cx.theme().muted_foreground)
+                                .child(tr!("dialog.clear_history.description")),
+                        )
+                        .child(clear_history_options(
+                            &selected_for_rows,
+                            &history_for_rows,
+                            now,
+                            cx,
+                        ))
+                })
+                .footer(
+                    DialogFooter::new()
+                        .child(
+                            DialogClose::new().child(
+                                Button::new("cancel-clear-history")
+                                    .outline()
+                                    .label(tr!("common.cancel")),
+                            ),
+                        )
+                        .child(
+                            DialogAction::new().child(
+                                Button::new("ok-clear-history")
+                                    .danger()
+                                    .disabled(removable == 0)
+                                    .label(tr!("dialog.clear_history.confirm")),
+                            ),
+                        ),
+                )
+                .on_ok(move |_, _, cx| {
+                    let retention = *selected_for_ok.read(cx);
+                    if let Some(ws) = weak.upgrade() {
+                        ws.update(cx, |ws, cx| ws.clear_history_by_retention(retention, cx));
+                    }
+                    true
+                })
+        });
     }
 
     /// 组织操作共用：`retag` 返回 None = 这条不动，Some(f) = 把所在文件夹设为 f。
@@ -4129,6 +4583,10 @@ impl Render for Workspace {
                 this.close_tab(ix, window, cx)
             }))
             .on_action(cx.listener(|this, _: &ToggleSidebar, _, cx| this.toggle_sidebar(cx)))
+            .on_action(cx.listener(|this, _: &OpenHistory, _, cx| this.open_history_panel(cx)))
+            .on_action(cx.listener(|this, _: &OpenClearHistory, window, cx| {
+                this.open_clear_history_dialog(window, cx)
+            }))
             .on_action(cx.listener(|this, _: &SendRequest, window, cx| {
                 this.active_tab().update(cx, |tab, cx| tab.send(window, cx))
             }))
@@ -4264,6 +4722,73 @@ const HISTORY_LIMIT_DEBOUNCE: std::time::Duration = std::time::Duration::from_mi
 /// 当前设置下的历史保留条数。
 fn history_limit(cx: &App) -> usize {
     settings::settings(cx).history.clamped().max_entries
+}
+
+/// The radio-like option rows of the clear-history dialog.
+fn clear_history_options(
+    selected: &Entity<HistoryRetention>,
+    history: &[HistoryEntry],
+    now: i64,
+    cx: &App,
+) -> impl IntoElement {
+    let chosen = *selected.read(cx);
+    v_flex()
+        .gap_2()
+        .children(HistoryRetention::ALL.into_iter().map(|option| {
+            let remove = option.removal_count(history, now);
+            let keep = history.len() - remove;
+            let label = match option {
+                HistoryRetention::OlderThan7Days => tr!("dialog.clear_history.older_7d"),
+                HistoryRetention::OlderThan30Days => tr!("dialog.clear_history.older_30d"),
+                HistoryRetention::OlderThan90Days => tr!("dialog.clear_history.older_90d"),
+                HistoryRetention::All => tr!("dialog.clear_history.all"),
+            };
+            let is_selected = option == chosen;
+            let state = selected.clone();
+            h_flex()
+                .id(("clear-history-option", option as usize))
+                .role(Role::RadioButton)
+                .aria_label(label.clone())
+                .aria_selected(is_selected)
+                .gap_2()
+                .px_3()
+                .py_2()
+                .items_center()
+                .rounded(cx.theme().radius)
+                .border_1()
+                .border_color(if is_selected {
+                    cx.theme().primary
+                } else {
+                    cx.theme().border
+                })
+                .when(is_selected, |d| d.bg(cx.theme().list_active))
+                .hover(|d| d.bg(cx.theme().list_hover))
+                .on_click(move |_, window, cx| {
+                    state.update(cx, |s, cx| {
+                        *s = option;
+                        cx.notify();
+                    });
+                    window.refresh();
+                })
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .text_sm()
+                        .font_weight(FontWeight::MEDIUM)
+                        .child(label),
+                )
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(cx.theme().muted_foreground)
+                        .child(tr!(
+                            "dialog.clear_history.preview",
+                            remove = remove,
+                            keep = keep
+                        )),
+                )
+        }))
 }
 
 #[cfg(test)]

@@ -82,6 +82,10 @@ pub struct RunnerState {
     pub summary: Option<RunSummary>,
     /// 后台运行本身出错（tokio 任务 panic 等）。
     pub error: Option<String>,
+    /// Name of the request being sent right now (live progress for the sidebar).
+    pub current_item: Option<String>,
+    /// Zero-based iteration of that request.
+    pub current_iteration: u32,
     iteration_count: u32,
     started: Option<Instant>,
     cancel: Arc<AtomicBool>,
@@ -107,6 +111,8 @@ impl Default for RunnerState {
             results: Vec::new(),
             summary: None,
             error: None,
+            current_item: None,
+            current_iteration: 0,
             iteration_count: 1,
             started: None,
             cancel: Arc::new(AtomicBool::new(false)),
@@ -119,6 +125,22 @@ impl Default for RunnerState {
 impl RunnerState {
     pub fn is_running(&self) -> bool {
         matches!(self.phase, RunPhase::Running { .. })
+    }
+
+    pub fn started_at(&self) -> Option<Instant> {
+        self.started
+    }
+
+    pub fn iteration_count(&self) -> u32 {
+        self.iteration_count
+    }
+
+    pub fn passed_count(&self) -> usize {
+        self.results.iter().filter(|r| r.passed()).count()
+    }
+
+    pub fn failed_count(&self) -> usize {
+        self.results.len() - self.passed_count()
     }
 
     /// 换文件夹：按侧栏顺序重建列表（全部勾选），清掉上次的结果。运行中不允许换。
@@ -262,6 +284,7 @@ impl RunnerState {
         if items.is_empty() {
             return;
         }
+        let item_names: Vec<String> = items.iter().map(|i| i.name.clone()).collect();
         let opts = self.options();
         let base = variables::variables(cx).clone();
         let scope = base
@@ -293,24 +316,32 @@ impl RunnerState {
         self.summary = None;
         self.error = None;
         self.started = Some(Instant::now());
+        self.current_item = None;
+        self.current_iteration = 0;
 
-        let (tx, mut rx) = mpsc::unbounded_channel::<RequestResult>();
+        let (tx, mut rx) = mpsc::unbounded_channel::<RunEvent>();
         let run = Tokio::spawn_result(cx, async move {
             let summary = runner::run(&items, &opts, &mut env, &cancel, move |event| {
-                if let RunEvent::Finished(result) = event {
-                    let _ = tx.send(result);
-                }
+                let _ = tx.send(event);
             })
             .await;
             Ok((summary, env.sets))
         });
         self.task = Some(cx.spawn(async move |this, cx| {
-            while let Some(result) = rx.recv().await {
+            while let Some(event) = rx.recv().await {
                 let alive = this.update(cx, |s, cx| {
-                    s.sync_session_state(cx);
-                    s.results.push(result);
-                    if let RunPhase::Running { done, .. } = &mut s.phase {
-                        *done += 1;
+                    match event {
+                        RunEvent::Started { iteration, index } => {
+                            s.current_iteration = iteration;
+                            s.current_item = item_names.get(index).cloned();
+                        }
+                        RunEvent::Finished(result) => {
+                            s.sync_session_state(cx);
+                            s.results.push(result);
+                            if let RunPhase::Running { done, .. } = &mut s.phase {
+                                *done += 1;
+                            }
+                        }
                     }
                     cx.notify();
                 });
@@ -363,6 +394,7 @@ impl RunnerState {
         self.sync_session_state(cx);
         self.cookies = None;
         self.phase = RunPhase::Done;
+        self.current_item = None;
         self.task = None;
         cx.emit(RunFinished);
         cx.notify();
@@ -393,6 +425,7 @@ impl RunnerState {
         self.cookies = None;
         self.summary = Some(self.partial_summary(true));
         self.phase = RunPhase::Done;
+        self.current_item = None;
         cx.emit(RunFinished);
         cx.notify();
     }

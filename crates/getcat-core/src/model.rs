@@ -35,6 +35,26 @@ pub fn utc_minute_label(ms: i64) -> Option<String> {
     ))
 }
 
+/// Unix 毫秒 → `YYYY-MM-DD HH:MM:SS UTC`（历史记录的精确时间提示）；超出范围时为 None。
+pub fn utc_second_label(ms: i64) -> Option<String> {
+    let at = time::OffsetDateTime::from_unix_timestamp(ms.div_euclid(1000)).ok()?;
+    Some(format!(
+        "{:04}-{:02}-{:02} {:02}:{:02}:{:02} UTC",
+        at.year(),
+        u8::from(at.month()),
+        at.day(),
+        at.hour(),
+        at.minute(),
+        at.second()
+    ))
+}
+
+/// Unix 毫秒 → UTC 的 `(年, 月, 日)`；超出范围时为 None。
+pub fn utc_ymd(ms: i64) -> Option<(i32, u8, u8)> {
+    let at = time::OffsetDateTime::from_unix_timestamp(ms.div_euclid(1000)).ok()?;
+    Some((at.year(), u8::from(at.month()), at.day()))
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
 #[serde(rename_all = "UPPERCASE")]
 pub enum Method {
@@ -964,6 +984,21 @@ pub struct HistoryEntry {
     /// 开了「保存响应」时才有。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub response: Option<HistoryResponse>,
+    /// Saved request the tab came from when it was sent; `None` = a temporary tab.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub saved_id: Option<Ulid>,
+    /// Name of that saved request at send time (kept even if the request is deleted later).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub saved_name: Option<String>,
+    /// Environment the request was sent with.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub env_id: Option<Ulid>,
+    /// Name of that environment at send time.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub env_name: Option<String>,
+    /// The response was a Server-Sent Events stream.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub is_sse: bool,
 }
 
 /// 历史记录文件（`history.json`）的顶层对象：走版本化包装要求顶层是结构体而非裸数组。

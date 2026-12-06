@@ -415,6 +415,11 @@ mod tests {
             error: None,
             folder: None,
             response: None,
+            saved_id: None,
+            saved_name: None,
+            env_id: None,
+            env_name: None,
+            is_sse: false,
         };
         store.write_history(vec![entry.clone()]);
         assert!(store.flush());

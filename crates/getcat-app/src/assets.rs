@@ -113,7 +113,10 @@ const ASSETS: &[(&str, &[u8])] = &[
 // `gpui_kit::assets::IconName` exposes the full Lucide catalog, while the default
 // `Assets` source embeds only the component subset. Embed extra icons referenced via
 // `gpui_kit::assets::IconName` on demand so we avoid bundling `AllAssets` or duplicating SVGs.
-icon_assets!(ExtraIcons, [SlidersHorizontal]);
+icon_assets!(
+    ExtraIcons,
+    [SlidersHorizontal, Funnel, Bookmark, CircleStop]
+);
 
 pub struct AppAssets;
 
@@ -220,6 +223,9 @@ mod tests {
         for icon in [
             gpui_kit::assets::IconName::SlidersHorizontal,
             gpui_kit::assets::IconName::Lock,
+            gpui_kit::assets::IconName::Funnel,
+            gpui_kit::assets::IconName::Bookmark,
+            gpui_kit::assets::IconName::CircleStop,
         ] {
             let path = icon.path();
             let bytes = AppAssets

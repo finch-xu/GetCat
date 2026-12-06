@@ -26,10 +26,12 @@ pub enum PaletteCommand {
     Variables,
     Cookies,
     CodeGen,
+    OpenHistory,
+    ClearHistory,
 }
 
 impl PaletteCommand {
-    pub const ALL: [PaletteCommand; 11] = [
+    pub const ALL: [PaletteCommand; 13] = [
         PaletteCommand::NewTab,
         PaletteCommand::Save,
         PaletteCommand::Send,
@@ -41,6 +43,8 @@ impl PaletteCommand {
         PaletteCommand::Variables,
         PaletteCommand::Cookies,
         PaletteCommand::CodeGen,
+        PaletteCommand::OpenHistory,
+        PaletteCommand::ClearHistory,
     ];
 
     pub fn title(self) -> SharedString {
@@ -56,6 +60,8 @@ impl PaletteCommand {
             PaletteCommand::Variables => tr!("palette.cmd.variables"),
             PaletteCommand::Cookies => tr!("palette.cmd.cookies"),
             PaletteCommand::CodeGen => tr!("palette.cmd.code_gen"),
+            PaletteCommand::OpenHistory => tr!("palette.cmd.open_history"),
+            PaletteCommand::ClearHistory => tr!("palette.cmd.clear_history"),
         }
     }
 }
