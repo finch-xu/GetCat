@@ -261,7 +261,7 @@ impl Render for CookiesSheet {
             .active_env()
             .map(|e| tr!("cookies.scope_env", name = e.name.clone()))
             .unwrap_or_else(|| tr!("cookies.scope_global"));
-        let disabled = !crate::state::settings::settings(cx).request.cookies_enabled;
+        let disabled = !crate::state::settings::current(cx).request.cookies_enabled;
 
         let mut list = v_flex().gap_3();
         let mut current_domain: Option<String> = None;

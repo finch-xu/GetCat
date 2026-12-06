@@ -920,7 +920,7 @@ fn general_groups(workspace: WeakEntity<Workspace>) -> Vec<GroupSpec> {
             tr!("settings.language"),
             Some(tr!("settings.language_desc")),
             |_, cx| {
-                let current = language_key(settings::settings(cx).language);
+                let current = language_key(settings::current(cx).language);
                 setting_dropdown(
                     "settings-language",
                     tr!("settings.language"),
@@ -949,7 +949,7 @@ fn general_groups(workspace: WeakEntity<Workspace>) -> Vec<GroupSpec> {
             tr!("settings.editor_font_size"),
             Some(tr!("settings.editor_font_size_desc")),
             |window, cx| {
-                let value = settings::settings(cx).editor_font_size as f64;
+                let value = settings::current(cx).editor_font_size as f64;
                 setting_number_input(
                     "settings-editor-font-size",
                     tr!("settings.editor_font_size"),
@@ -991,7 +991,7 @@ impl SelectItem for EditorFontChoice {
 }
 
 fn editor_font_picker(window: &mut Window, cx: &mut App) -> impl IntoElement + use<> {
-    let preferred = settings::settings(cx).editor_font_family;
+    let preferred = settings::current(cx).editor_font_family.clone();
     let families = theme::editor_font_families(cx);
     let selected_index = match preferred.as_deref() {
         None => Some(IndexPath::default()),
@@ -1081,7 +1081,7 @@ fn request_groups() -> Vec<GroupSpec> {
                 tr!("settings.timeout_total"),
                 Some(tr!("settings.timeout_desc")),
                 |window, cx| {
-                    let value = settings::settings(cx).request.timeout_secs as f64;
+                    let value = settings::current(cx).request.timeout_secs as f64;
                     setting_number_input(
                         "settings-timeout",
                         tr!("settings.timeout_total"),
@@ -1110,7 +1110,7 @@ fn request_groups() -> Vec<GroupSpec> {
                     setting_switch(
                         "settings-follow-redirects",
                         tr!("settings.follow_redirects"),
-                        settings::settings(cx).request.follow_redirects,
+                        settings::current(cx).request.follow_redirects,
                         |value, cx| settings::update(cx, |s| s.request.follow_redirects = value),
                     )
                 },
@@ -1119,7 +1119,7 @@ fn request_groups() -> Vec<GroupSpec> {
                 tr!("settings.max_redirects"),
                 None,
                 |window, cx| {
-                    let value = settings::settings(cx).request.max_redirects as f64;
+                    let value = settings::current(cx).request.max_redirects as f64;
                     setting_number_input(
                         "settings-max-redirects",
                         tr!("settings.max_redirects"),
@@ -1148,7 +1148,7 @@ fn request_groups() -> Vec<GroupSpec> {
                     setting_switch(
                         "settings-verify-tls",
                         tr!("settings.verify_tls"),
-                        settings::settings(cx).request.verify_tls,
+                        settings::current(cx).request.verify_tls,
                         |value, cx| settings::update(cx, |s| s.request.verify_tls = value),
                     )
                 },
@@ -1162,7 +1162,7 @@ fn request_groups() -> Vec<GroupSpec> {
                     setting_switch(
                         "settings-cookies-enabled",
                         tr!("settings.cookies_enabled"),
-                        settings::settings(cx).request.cookies_enabled,
+                        settings::current(cx).request.cookies_enabled,
                         |value, cx| settings::update(cx, |s| s.request.cookies_enabled = value),
                     )
                 },
@@ -1199,7 +1199,7 @@ fn proxy_group() -> GroupSpec {
             tr!("settings.proxy_mode"),
             Some(tr!("settings.proxy_mode_desc")),
             |_, cx| {
-                let current = proxy_mode_key(settings::settings(cx).request.proxy.mode);
+                let current = proxy_mode_key(settings::current(cx).request.proxy.mode);
                 setting_dropdown(
                     "settings-proxy-mode",
                     tr!("settings.proxy_mode"),
@@ -1223,7 +1223,7 @@ fn proxy_group() -> GroupSpec {
             tr!("settings.proxy_url"),
             Some(tr!("settings.proxy_url_desc")),
             |window, cx| {
-                let value: SharedString = settings::settings(cx).request.proxy.url.into();
+                let value: SharedString = settings::current(cx).request.proxy.url.clone().into();
                 setting_text_input(
                     "settings-proxy-url",
                     tr!("settings.proxy_url"),
@@ -1238,7 +1238,8 @@ fn proxy_group() -> GroupSpec {
             tr!("settings.proxy_no_proxy"),
             Some(tr!("settings.proxy_no_proxy_desc")),
             |window, cx| {
-                let value: SharedString = settings::settings(cx).request.proxy.no_proxy.into();
+                let value: SharedString =
+                    settings::current(cx).request.proxy.no_proxy.clone().into();
                 setting_text_input(
                     "settings-proxy-no-proxy",
                     tr!("settings.proxy_no_proxy"),
@@ -1254,7 +1255,7 @@ fn proxy_group() -> GroupSpec {
         .item(ItemSpec::custom(
             tr!("settings.proxy_url").to_string(),
             |_, cx| {
-                let error = settings::settings(cx).request.proxy.validate().err();
+                let error = settings::current(cx).request.proxy.validate().err();
                 let Some(err) = error else {
                     return div().id("proxy-error").into_any_element();
                 };
@@ -1301,7 +1302,7 @@ fn history_group(workspace: WeakEntity<Workspace>) -> GroupSpec {
             tr!("settings.history_max_entries"),
             None,
             |window, cx| {
-                let value = settings::settings(cx).history.clamped().max_entries as f64;
+                let value = settings::current(cx).history.clamped().max_entries as f64;
                 setting_number_input(
                     "settings-history-max-entries",
                     tr!("settings.history_max_entries"),
@@ -1329,7 +1330,7 @@ fn history_group(workspace: WeakEntity<Workspace>) -> GroupSpec {
                 setting_switch(
                     "settings-history-save-responses",
                     tr!("settings.history_save_responses"),
-                    settings::settings(cx).history.save_responses,
+                    settings::current(cx).history.save_responses,
                     |value, cx| settings::update(cx, |s| s.history.save_responses = value),
                 )
             },
@@ -1338,7 +1339,7 @@ fn history_group(workspace: WeakEntity<Workspace>) -> GroupSpec {
             tr!("settings.history_max_body_kb"),
             None,
             |window, cx| {
-                let value = settings::settings(cx).history.clamped().max_body_kb as f64;
+                let value = settings::current(cx).history.clamped().max_body_kb as f64;
                 setting_number_input(
                     "settings-history-max-body-kb",
                     tr!("settings.history_max_body_kb"),
@@ -1414,7 +1415,7 @@ fn updates_groups() -> Vec<GroupSpec> {
                     setting_switch(
                         "settings-check-on-launch",
                         tr!("settings.check_on_launch"),
-                        settings::settings(cx).check_updates_on_launch,
+                        settings::current(cx).check_updates_on_launch,
                         |value, cx| settings::update(cx, |s| s.check_updates_on_launch = value),
                     )
                 },
@@ -1423,7 +1424,7 @@ fn updates_groups() -> Vec<GroupSpec> {
                 tr!("settings.update_source"),
                 Some(tr!("settings.update_source_desc")),
                 |_, cx| {
-                    let current = update_source_key(settings::settings(cx).update_source);
+                    let current = update_source_key(settings::current(cx).update_source);
                     setting_dropdown(
                         "settings-update-source",
                         tr!("settings.update_source"),

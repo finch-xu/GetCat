@@ -499,7 +499,7 @@ impl RequestTab {
                 .map(SharedString::from),
             _ => None,
         };
-        let expanded = settings::settings(cx).timeline_expanded;
+        let expanded = settings::current(cx).timeline_expanded;
         Some(render_timeline(
             timeline,
             now,

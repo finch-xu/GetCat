@@ -558,9 +558,7 @@ impl RequestTab {
                         t.read(cx)
                             .headers
                             .read(cx)
-                            .values(cx)
-                            .iter()
-                            .any(|h| h.enabled && h.key.trim().eq_ignore_ascii_case(name))
+                            .has_enabled_key_ignore_ascii_case(name, cx)
                     })
                 })
         });
@@ -880,9 +878,7 @@ impl RequestTab {
     fn has_user_content_type(&self, cx: &App) -> bool {
         self.headers
             .read(cx)
-            .values(cx)
-            .iter()
-            .any(|h| h.enabled && h.key.trim().eq_ignore_ascii_case("content-type"))
+            .has_enabled_key_ignore_ascii_case("content-type", cx)
     }
 
     /// 打开或收起常用 HTTP 请求头浮层面板。打开时聚焦搜索框，方便直接键入筛选。

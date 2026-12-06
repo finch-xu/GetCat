@@ -216,7 +216,7 @@ impl RequestTab {
     /// 值固定不可编辑，只能整条开关；开关是**全局**的（落在 settings.json 的 request
     /// 段），所以标题旁挂了「全局」标签，避免被当成本请求的参数。
     fn render_default_headers(&self, cx: &mut Context<Self>) -> AnyElement {
-        let disabled = settings::settings(cx).request.disabled_default_headers;
+        let disabled = &settings::current(cx).request.disabled_default_headers;
         // 本请求自己填了同名 header 时，默认那条不会生效——reqwest 是以 vacant-entry
         // 语义合并 client 级默认头的。界面上得说清楚，否则「我明明把 Accept 改成
         // application/json 了，上面怎么还写 */*」。
@@ -260,7 +260,7 @@ impl RequestTab {
                             .enumerate()
                             .map(|(ix, (key, value))| {
                                 let key_name = *key;
-                                let enabled = default_header_enabled(&disabled, key_name);
+                                let enabled = default_header_enabled(disabled, key_name);
                                 let is_overridden = enabled
                                     && table.has_enabled_key_ignore_ascii_case(key_name, cx);
                                 // 关掉的和被覆盖的都发不出去，一律淡化；被覆盖的额外加删除线
@@ -363,7 +363,7 @@ impl RequestTab {
     pub fn render_body_section(&self, cx: &mut Context<Self>) -> AnyElement {
         let mode = self.body_mode;
         let current_format = self.raw_format;
-        let wrap_request = settings::settings(cx).wrap_request_body;
+        let wrap_request = settings::current(cx).wrap_request_body;
         v_flex()
             .size_full()
             .gap_3()

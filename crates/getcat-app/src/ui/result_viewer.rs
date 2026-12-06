@@ -178,7 +178,7 @@ pub struct ResultViewerState {
 
 impl ResultViewerState {
     pub fn new(_window: &mut Window, cx: &mut App) -> Self {
-        let wrap = settings::settings(cx).wrap_response_body;
+        let wrap = settings::current(cx).wrap_response_body;
         Self {
             json_editor: None,
             text_editor: None,

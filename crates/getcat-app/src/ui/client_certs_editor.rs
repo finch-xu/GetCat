@@ -231,7 +231,7 @@ fn describe(cert: &ClientCert) -> String {
 impl Render for ClientCertsEditor {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let muted = cx.theme().muted_foreground;
-        let certs = settings::settings(cx).request.client_certs;
+        let certs = &settings::current(cx).request.client_certs;
         let mut list = v_flex().gap_1();
         for (ix, cert) in certs.iter().enumerate() {
             let host = cert.host.clone();
