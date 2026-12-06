@@ -60,6 +60,8 @@ mod tests {
                 id: env_id,
                 name: "dev".into(),
                 variables: vec![Variable::new("x", "1")],
+                color: None,
+                protected: false,
             }],
             active_environment: Some(env_id),
             ..Default::default()

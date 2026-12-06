@@ -195,6 +195,12 @@ impl<'a> Resolver<'a> {
     }
 
     fn dynamic_value(&mut self, name: &str) -> Option<String> {
+        if let Some(env_var) = name.strip_prefix("$env.") {
+            if env_var.is_empty() {
+                return None;
+            }
+            return std::env::var(env_var).ok();
+        }
         Some(match name {
             "$timestamp" => self.now().to_string(),
             "$isoTimestamp" => iso_utc(self.now()),
@@ -329,6 +335,175 @@ pub fn resolve_draft(draft: RequestDraft, ctx: &VarContext) -> Resolved {
     Resolved {
         draft: out,
         unresolved: r.finish(),
+    }
+}
+
+/// Parses a standard `.env` file (`KEY=VALUE`, optional `export ` prefix, single/double quotes,
+/// `#` comments) into secret-flagged [`Variable`] rows ready for local vault import.
+pub fn parse_dotenv(text: &str) -> Vec<Variable> {
+    let mut vars = Vec::new();
+    for raw_line in text.lines() {
+        let line = raw_line.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let line = line.strip_prefix("export ").map(str::trim).unwrap_or(line);
+        let Some((k, v)) = line.split_once('=') else {
+            continue;
+        };
+        let key = k.trim();
+        if !valid_name(key) {
+            continue;
+        }
+        let val = unquote_dotenv_value(v.trim());
+        let mut var = Variable::new(key, val);
+        var.secret = true;
+        vars.push(var);
+    }
+    vars
+}
+
+fn unquote_dotenv_value(v: &str) -> String {
+    if v.len() >= 2 && v.starts_with('"') && v.ends_with('"') {
+        let inner = &v[1..v.len() - 1];
+        return inner
+            .replace("\\n", "\n")
+            .replace("\\r", "\r")
+            .replace("\\t", "\t")
+            .replace("\\\"", "\"")
+            .replace("\\\\", "\\");
+    }
+    if v.len() >= 2 && v.starts_with('\'') && v.ends_with('\'') {
+        return v[1..v.len() - 1].to_string();
+    }
+    // Strip unquoted trailing comment ` # ...`
+    match v.find(" #") {
+        Some(ix) => v[..ix].trim_end().to_string(),
+        None => v.to_string(),
+    }
+}
+
+/// Result of overlaying three-state local overrides, local encrypted secrets, and team encrypted
+/// secrets onto shared [`VariableSets`].
+#[derive(Debug, Clone)]
+pub struct EffectiveVariableSets {
+    pub sets: crate::model::VariableSets,
+    /// Secret keys declared (`secret: true`) with an empty value in all local/team vaults.
+    pub missing_secrets: Vec<String>,
+    /// Team secret keys blocked because the target URL did not match their `allowed_hosts`.
+    pub blocked_team_secrets: Vec<String>,
+}
+
+/// Produces an effective [`VariableSets`] by layering:
+/// Shared -> Team encrypted secrets (host-checked if `target_url` is provided) -> Local secrets
+/// -> Machine-local overrides (highest local precedence).
+pub fn compose_effective_variables(
+    shared: &crate::model::VariableSets,
+    local_overrides: &crate::workspace::LocalVariableOverrides,
+    local_secrets: &crate::crypto::vault::LocalSecrets,
+    team_secrets: &crate::crypto::vault::TeamSecrets,
+    target_url: Option<&str>,
+) -> EffectiveVariableSets {
+    let mut out = shared.clone();
+    let mut missing = BTreeSet::new();
+    let mut blocked = BTreeSet::new();
+
+    // 1. Apply team encrypted secrets.
+    let apply_team = |list: &mut Vec<Variable>,
+                      entries: &[crate::crypto::vault::TeamSecretEntry],
+                      blocked: &mut BTreeSet<String>| {
+        for entry in entries {
+            if let Some(url) = target_url
+                && !entry.is_allowed_for_url(url)
+            {
+                blocked.insert(entry.key.clone());
+                continue;
+            }
+            upsert_effective_var(list, &entry.key, &entry.value, true);
+        }
+    };
+    apply_team(&mut out.globals, &team_secrets.globals, &mut blocked);
+    for (env_id, entries) in &team_secrets.environments {
+        if let Some(env) = out.environments.iter_mut().find(|e| e.id == *env_id) {
+            apply_team(&mut env.variables, entries, &mut blocked);
+        }
+    }
+    for (folder_id, entries) in &team_secrets.folders {
+        let list = out.folders.entry(*folder_id).or_default();
+        apply_team(list, entries, &mut blocked);
+    }
+
+    // 2. Apply machine-local encrypted secrets (overrides team secret if user set personal one).
+    for (k, v) in &local_secrets.globals {
+        upsert_effective_var(&mut out.globals, k, v, true);
+    }
+    for (env_id, map) in &local_secrets.environments {
+        if let Some(env) = out.environments.iter_mut().find(|e| e.id == *env_id) {
+            for (k, v) in map {
+                upsert_effective_var(&mut env.variables, k, v, true);
+            }
+        }
+    }
+    for (folder_id, map) in &local_secrets.folders {
+        let list = out.folders.entry(*folder_id).or_default();
+        for (k, v) in map {
+            upsert_effective_var(list, k, v, true);
+        }
+    }
+
+    // 3. Apply machine-local overrides (highest local precedence; never dirties shared files).
+    for (k, v) in &local_overrides.globals {
+        upsert_effective_var(&mut out.globals, k, v, false);
+    }
+    for (env_id, map) in &local_overrides.environments {
+        if let Some(env) = out.environments.iter_mut().find(|e| e.id == *env_id) {
+            for (k, v) in map {
+                upsert_effective_var(&mut env.variables, k, v, false);
+            }
+        }
+    }
+    for (folder_id, map) in &local_overrides.folders {
+        let list = out.folders.entry(*folder_id).or_default();
+        for (k, v) in map {
+            upsert_effective_var(list, k, v, false);
+        }
+    }
+
+    // 4. Identify secret variables that still have empty values (for UI "missing N secrets" banner).
+    for v in out
+        .globals
+        .iter()
+        .filter(|v| v.enabled && v.secret && v.value.is_empty())
+    {
+        missing.insert(v.key.clone());
+    }
+    if let Some(active_env) = out.active_env() {
+        for v in active_env
+            .variables
+            .iter()
+            .filter(|v| v.enabled && v.secret && v.value.is_empty())
+        {
+            missing.insert(v.key.clone());
+        }
+    }
+
+    EffectiveVariableSets {
+        sets: out,
+        missing_secrets: missing.into_iter().collect(),
+        blocked_team_secrets: blocked.into_iter().collect(),
+    }
+}
+
+fn upsert_effective_var(list: &mut Vec<Variable>, key: &str, value: &str, force_secret: bool) {
+    if let Some(existing) = list.iter_mut().find(|v| v.enabled && v.key == key) {
+        existing.value = value.to_string();
+        if force_secret {
+            existing.secret = true;
+        }
+    } else {
+        let mut var = Variable::new(key, value);
+        var.secret = force_secret;
+        list.push(var);
     }
 }
 
@@ -811,5 +986,74 @@ mod tests {
         assert!(!valid_name("a{b"));
         assert!(!valid_name("a\nb"));
         assert!(!valid_name(&"x".repeat(MAX_NAME_LEN + 1)));
+    }
+
+    #[test]
+    fn parse_dotenv_and_three_state_composition_enforce_allowed_hosts() {
+        let parsed = parse_dotenv(
+            "# comment\nexport API_KEY=\"sk-123\"\nPLAIN=hello # inline\nSINGLE='a=b'\n",
+        );
+        assert_eq!(parsed.len(), 3);
+        assert_eq!(parsed[0].key, "API_KEY");
+        assert_eq!(parsed[0].value, "sk-123");
+        assert!(parsed[0].secret);
+        assert_eq!(parsed[1].value, "hello");
+        assert_eq!(parsed[2].value, "a=b");
+
+        let mut env = crate::model::Environment::new("prod");
+        let env_id = env.id;
+        let mut missing_var = Variable::new("NEEDS_LOCAL", "");
+        missing_var.secret = true;
+        env.variables
+            .push(Variable::new("HOST", "https://prod.example.com"));
+        env.variables.push(missing_var);
+        let shared = crate::model::VariableSets {
+            environments: vec![env],
+            active_environment: Some(env_id),
+            ..Default::default()
+        };
+        let mut overrides = crate::workspace::LocalVariableOverrides::default();
+        overrides
+            .environments
+            .entry(env_id)
+            .or_default()
+            .insert("HOST".into(), "http://localhost:8080".into());
+        let mut team = crate::crypto::vault::TeamSecrets::default();
+        team.environments
+            .entry(env_id)
+            .or_default()
+            .push(crate::crypto::vault::TeamSecretEntry {
+                key: "TEAM_KEY".into(),
+                value: "team-secret".into(),
+                allowed_hosts: vec!["*.example.com".into()],
+                conceal_in_ui: true,
+                description: String::new(),
+            });
+        let local_secrets = crate::crypto::vault::LocalSecrets::default();
+
+        let allowed = compose_effective_variables(
+            &shared,
+            &overrides,
+            &local_secrets,
+            &team,
+            Some("https://api.example.com/v1"),
+        );
+        assert!(allowed.blocked_team_secrets.is_empty());
+        assert_eq!(allowed.missing_secrets, vec!["NEEDS_LOCAL"]);
+        let ctx = allowed.sets.context(&[]);
+        assert_eq!(
+            Resolver::new(&ctx).resolve("{{HOST}}"),
+            "http://localhost:8080"
+        );
+        assert_eq!(Resolver::new(&ctx).resolve("{{TEAM_KEY}}"), "team-secret");
+
+        let blocked = compose_effective_variables(
+            &shared,
+            &overrides,
+            &local_secrets,
+            &team,
+            Some("https://httpbin.org/anything"),
+        );
+        assert_eq!(blocked.blocked_team_secrets, vec!["TEAM_KEY"]);
     }
 }

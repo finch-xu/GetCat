@@ -307,6 +307,12 @@ pub struct Environment {
     pub name: String,
     #[serde(default)]
     pub variables: Vec<Variable>,
+    /// Optional badge color (e.g. `#EF4444` for production).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color: Option<String>,
+    /// Production guard: prompts before sending mutating HTTP methods when active.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub protected: bool,
 }
 
 impl Environment {
@@ -315,6 +321,8 @@ impl Environment {
             id: Ulid::generate(),
             name: name.into(),
             variables: Vec::new(),
+            color: None,
+            protected: false,
         }
     }
 }
@@ -1593,6 +1601,10 @@ pub struct WorkspaceState {
     /// `active` stay written so an older build still restores every tab.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub dock_layout: Option<SavedDockNode>,
+    /// Last active environment id for this workspace (persisted in local UI state so switching
+    /// environments never dirties shared Git environment files).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub active_environment: Option<Ulid>,
 }
 
 /// 标签栏多行模式的行数上限。再多行标签栏就该自己占半屏了。
@@ -1618,6 +1630,7 @@ impl Default for WorkspaceState {
             tab_rows: default_tab_rows(),
             expanded_folders: Vec::new(),
             dock_layout: None,
+            active_environment: None,
         }
     }
 }

@@ -58,6 +58,12 @@ uuid = { version = "1.29.3", features = ["v4"] }
 # TLS 证书体检：解析对端叶子证书（纯 Rust，无 C 依赖）；sha2 只用来算指纹
 x509-parser = "0.18.1"
 sha2 = "0.11.3"
+# Post-quantum cryptography (FIPS 203 ML-KEM, FIPS 204 ML-DSA, X25519, ChaCha20-Poly1305, HKDF)
+aws-lc-rs = { version = "1.19.0", default-features = false, features = ["aws-lc-sys"] }
+base64 = "0.22.1"
+zeroize = { version = "1.9.2", features = ["derive"] }
+# External workspace file watcher
+notify = "9.0.0"
 # Digest 鉴权的 MD5 / MD5-sess（RFC 7616 仍要求支持）
 md-5 = "0.11.0"
 # mTLS：读取 PKCS#12 客户端证书（reqwest 的 rustls 后端只认 PEM）

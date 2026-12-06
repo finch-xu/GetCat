@@ -88,6 +88,15 @@ impl OAuth2Config {
         let digest = Sha256::digest(raw.as_bytes());
         crate::encode_hex(&digest[..16])
     }
+
+    /// Environment-scoped cache key so `dev` and `prod` tokens stay isolated even when sharing
+    /// an authorization server URL.
+    pub fn scoped_fingerprint(&self, env_id: Option<crate::model::Ulid>) -> String {
+        match env_id {
+            Some(id) => format!("{id}:{}", self.fingerprint()),
+            None => self.fingerprint(),
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]

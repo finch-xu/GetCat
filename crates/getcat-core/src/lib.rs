@@ -5,6 +5,7 @@ pub mod body;
 pub mod client_cert;
 pub mod codegen;
 pub mod cookies;
+pub mod crypto;
 pub mod detect;
 pub mod diag;
 pub mod diff;
@@ -28,9 +29,11 @@ pub mod runner;
 pub mod save_name;
 pub mod sse;
 pub mod store;
+pub mod sync;
 pub mod tls;
 pub mod url;
 pub mod vars;
+pub mod workspace;
 pub mod ws;
 
 /// Encodes `bytes` as lowercase hexadecimal in a single allocation.

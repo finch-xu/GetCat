@@ -6,81 +6,192 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use serde::de::DeserializeOwned;
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use tempfile::NamedTempFile;
 use tracing::warn;
 
 use crate::auth::oauth2::TokenFile;
 use crate::cookies::CookieFile;
-use crate::folders::Collections;
+use crate::folders::{Collections, Folder};
 use crate::model::{
-    AppSettings, HistoryEntry, HistoryLog, SavedRequest, TabDraft, TabId, Ulid, VariableSets,
-    WorkspaceState, now_ms,
+    AppSettings, Environment, HistoryEntry, HistoryLog, SavedRequest, TabDraft, TabId, Ulid,
+    Variable, VariableSets, WorkspaceState, now_ms,
 };
 use crate::store::codec::{StoreError, decode};
+use crate::workspace::{LocalVariableOverrides, WorkspaceMeta, WorkspaceOverrides, git};
 
 pub const WORKSPACE_FILE: &str = "workspace.json";
+pub const UI_STATE_FILE: &str = "ui-state.json";
+pub const WORKSPACE_META_FILE: &str = "workspace.meta.json";
 pub const SETTINGS_FILE: &str = "settings.json";
 pub const VARIABLES_FILE: &str = "variables.json";
+pub const GLOBALS_FILE: &str = "globals.json";
 pub const HISTORY_FILE: &str = "history.json";
 pub const COLLECTIONS_FILE: &str = "collections.json";
 pub const COOKIES_FILE: &str = "cookies.json";
 pub const OAUTH_TOKENS_FILE: &str = "oauth_tokens.json";
+pub const SECRETS_LOCAL_FILE: &str = "secrets.enc";
+pub const SECRETS_SHARED_FILE: &str = "secrets.shared.enc";
+pub const LOCAL_OVERRIDES_FILE: &str = "local-overrides.json";
+pub const WORKSPACE_OVERRIDES_FILE: &str = "workspace-overrides.json";
+pub const SYNC_STATE_FILE: &str = "sync-state.json";
+pub const FOLDERS_DIR: &str = "folders";
+pub const ENVIRONMENTS_DIR: &str = "environments";
 pub const REQUESTS_DIR: &str = "requests";
 pub const DRAFTS_DIR: &str = "drafts";
 /// 历史条目保存的响应正文：`history/<id>.body`。
 pub const HISTORY_DIR: &str = "history";
 pub const HISTORY_BODY_EXT: &str = "body";
 
-/// 数据目录布局（spec §9.2）：`workspace.json`、`settings.json`、`variables.json`、`requests/<ulid>.json`、`drafts/<tab-id>.json`。
+/// On-disk entity-per-file representation of a folder (`folders/<id>.json`), keeping folder
+/// metadata and folder-scoped variables together for minimal Git/S3 conflicts.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FolderFile {
+    #[serde(flatten)]
+    pub folder: Folder,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub variables: Vec<Variable>,
+}
+
+/// On-disk representation of workspace-shared globals (`globals.json`).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GlobalsFile {
+    #[serde(default)]
+    pub globals: Vec<Variable>,
+}
+
+/// Dual-root directory layout:
+/// - `shared_root`: shareable workspace definition (requests, folders, environments, globals, meta).
+/// - `local_root`: machine-local private/runtime state (cookies, tokens, secrets, drafts, history, UI state).
+///
+/// For legacy single-root layouts (`Layout::new`), `shared_root == local_root` and `external == false`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Layout {
-    root: PathBuf,
+    shared_root: PathBuf,
+    local_root: PathBuf,
+    external: bool,
 }
 
 impl Layout {
     pub fn new(root: PathBuf) -> Layout {
-        Layout { root }
+        Layout {
+            shared_root: root.clone(),
+            local_root: root,
+            external: false,
+        }
+    }
+
+    /// Creates a three-layer split layout separating shareable files from machine-local state.
+    pub fn split(shared_root: PathBuf, local_root: PathBuf, external: bool) -> Layout {
+        Layout {
+            shared_root,
+            local_root,
+            external,
+        }
     }
 
     pub fn root(&self) -> &Path {
-        &self.root
+        &self.shared_root
+    }
+
+    pub fn shared_root(&self) -> &Path {
+        &self.shared_root
+    }
+
+    pub fn local_root(&self) -> &Path {
+        &self.local_root
+    }
+
+    pub fn is_split(&self) -> bool {
+        self.shared_root != self.local_root
+    }
+
+    pub fn is_external(&self) -> bool {
+        self.external
+    }
+
+    pub fn workspace_meta_path(&self) -> PathBuf {
+        self.shared_root.join(WORKSPACE_META_FILE)
+    }
+
+    pub fn globals_path(&self) -> PathBuf {
+        self.shared_root.join(GLOBALS_FILE)
+    }
+
+    pub fn folders_dir(&self) -> PathBuf {
+        self.shared_root.join(FOLDERS_DIR)
+    }
+
+    pub fn folder_path(&self, id: Ulid) -> PathBuf {
+        self.folders_dir().join(format!("{id}.json"))
+    }
+
+    pub fn environments_dir(&self) -> PathBuf {
+        self.shared_root.join(ENVIRONMENTS_DIR)
+    }
+
+    pub fn environment_path(&self, id: Ulid) -> PathBuf {
+        self.environments_dir().join(format!("{id}.json"))
+    }
+
+    pub fn secrets_shared_path(&self) -> PathBuf {
+        self.shared_root.join(SECRETS_SHARED_FILE)
     }
 
     pub fn workspace_path(&self) -> PathBuf {
-        self.root.join(WORKSPACE_FILE)
+        if self.is_split() {
+            self.local_root.join(UI_STATE_FILE)
+        } else {
+            self.local_root.join(WORKSPACE_FILE)
+        }
     }
 
     pub fn settings_path(&self) -> PathBuf {
-        self.root.join(SETTINGS_FILE)
+        self.local_root.join(SETTINGS_FILE)
     }
 
     pub fn variables_path(&self) -> PathBuf {
-        self.root.join(VARIABLES_FILE)
+        self.shared_root.join(VARIABLES_FILE)
     }
 
     pub fn history_path(&self) -> PathBuf {
-        self.root.join(HISTORY_FILE)
+        self.local_root.join(HISTORY_FILE)
     }
 
     pub fn collections_path(&self) -> PathBuf {
-        self.root.join(COLLECTIONS_FILE)
+        self.shared_root.join(COLLECTIONS_FILE)
     }
 
     pub fn cookies_path(&self) -> PathBuf {
-        self.root.join(COOKIES_FILE)
+        self.local_root.join(COOKIES_FILE)
     }
 
     pub fn oauth_tokens_path(&self) -> PathBuf {
-        self.root.join(OAUTH_TOKENS_FILE)
+        self.local_root.join(OAUTH_TOKENS_FILE)
+    }
+
+    pub fn secrets_local_path(&self) -> PathBuf {
+        self.local_root.join(SECRETS_LOCAL_FILE)
+    }
+
+    pub fn local_overrides_path(&self) -> PathBuf {
+        self.local_root.join(LOCAL_OVERRIDES_FILE)
+    }
+
+    pub fn workspace_overrides_path(&self) -> PathBuf {
+        self.local_root.join(WORKSPACE_OVERRIDES_FILE)
+    }
+
+    pub fn sync_state_path(&self) -> PathBuf {
+        self.local_root.join(SYNC_STATE_FILE)
     }
 
     pub fn requests_dir(&self) -> PathBuf {
-        self.root.join(REQUESTS_DIR)
+        self.shared_root.join(REQUESTS_DIR)
     }
 
     pub fn drafts_dir(&self) -> PathBuf {
-        self.root.join(DRAFTS_DIR)
+        self.local_root.join(DRAFTS_DIR)
     }
 
     pub fn request_path(&self, id: Ulid) -> PathBuf {
@@ -92,35 +203,56 @@ impl Layout {
     }
 
     pub fn history_dir(&self) -> PathBuf {
-        self.root.join(HISTORY_DIR)
+        self.local_root.join(HISTORY_DIR)
     }
 
     pub fn history_body_path(&self, id: Ulid) -> PathBuf {
         self.history_dir().join(format!("{id}.{HISTORY_BODY_EXT}"))
     }
 
-    /// 创建三级目录并做一次真实写入探测；任何失败都归为"数据目录不可写"（spec §9.4）。
+    /// Creates required directories and runs a real write probe; any failure reports unwritable.
     pub fn ensure(&self) -> Result<(), StoreError> {
-        for dir in [
-            self.root.clone(),
+        let mut dirs = vec![
+            self.shared_root.clone(),
             self.requests_dir(),
+            self.local_root.clone(),
             self.drafts_dir(),
             self.history_dir(),
-        ] {
+        ];
+        if self.is_split() {
+            dirs.push(self.folders_dir());
+            dirs.push(self.environments_dir());
+        }
+        for dir in dirs {
             fs::create_dir_all(&dir).map_err(|e| self.unwritable(e))?;
         }
-        // 独占创建随机临时文件；不能覆盖/删除用户目录里的固定同名文件。
-        let mut probe =
-            temp_file_in(&self.root, FilePerms::Private).map_err(|e| self.unwritable(e))?;
+        let perms = if self.external {
+            FilePerms::User
+        } else {
+            FilePerms::Private
+        };
+        let mut probe = temp_file_in(&self.shared_root, perms).map_err(|e| self.unwritable(e))?;
         probe.write_all(b"probe").map_err(|e| self.unwritable(e))?;
         probe.as_file().sync_all().map_err(|e| self.unwritable(e))?;
         probe.close().map_err(|e| self.unwritable(e))?;
+        if self.is_split() {
+            let mut local_probe = temp_file_in(&self.local_root, FilePerms::Private)
+                .map_err(|e| self.unwritable(e))?;
+            local_probe
+                .write_all(b"probe")
+                .map_err(|e| self.unwritable(e))?;
+            local_probe
+                .as_file()
+                .sync_all()
+                .map_err(|e| self.unwritable(e))?;
+            local_probe.close().map_err(|e| self.unwritable(e))?;
+        }
         Ok(())
     }
 
     fn unwritable(&self, source: io::Error) -> StoreError {
         StoreError::Unwritable {
-            path: self.root.clone(),
+            path: self.shared_root.clone(),
             source,
         }
     }
@@ -240,12 +372,17 @@ pub fn remove_if_exists(path: &Path) -> io::Result<()> {
 pub struct LoadError {
     pub path: PathBuf,
     pub message: String,
+    /// True when the file contains Git merge conflict markers (`<<<<<<<`).
+    pub is_git_conflict: bool,
 }
 
 /// 一次启动读取的全部结果。
 #[derive(Debug, Default)]
 pub struct Loaded {
     pub workspace: Option<WorkspaceState>,
+    pub workspace_meta: Option<WorkspaceMeta>,
+    pub workspace_overrides: Option<WorkspaceOverrides>,
+    pub local_overrides: Option<LocalVariableOverrides>,
     pub settings: Option<AppSettings>,
     pub variables: Option<VariableSets>,
     /// 文件夹树；已 [`Collections::repair`]。文件不存在或损坏时为 None。
@@ -261,6 +398,7 @@ pub struct Loaded {
 }
 
 /// 一次性读取数据目录内全部文件（spec §9.4）。不存在的目录 / 文件视为空；损坏文件改名隔离并继续。
+/// For external Git workspaces, shared files are never renamed/quarantined.
 pub fn load_all(layout: &Layout) -> Loaded {
     load(layout, true)
 }
@@ -270,30 +408,105 @@ pub fn load_all_readonly(layout: &Layout) -> Loaded {
     load(layout, false)
 }
 
-fn load(layout: &Layout, isolate: bool) -> Loaded {
-    let mut ctx = LoadCtx {
+fn load(layout: &Layout, isolate_local: bool) -> Loaded {
+    let mut local_ctx = LoadCtx {
         errors: Vec::new(),
-        isolate,
+        isolate: isolate_local,
     };
-    let errors = &mut ctx;
-    let workspace = load_file(&layout.workspace_path(), errors);
-    let settings = load_file(&layout.settings_path(), errors);
-    let variables = load_file(&layout.variables_path(), errors);
-    let collections = load_file::<Collections>(&layout.collections_path(), errors).map(|mut c| {
+    // External directories (e.g. Git repos) must never have files quarantined/renamed.
+    let mut shared_ctx = LoadCtx {
+        errors: Vec::new(),
+        isolate: isolate_local && !layout.is_external(),
+    };
+
+    let workspace =
+        load_file::<WorkspaceState>(&layout.workspace_path(), &mut local_ctx).or_else(|| {
+            if layout.is_split() {
+                load_file(&layout.local_root().join(WORKSPACE_FILE), &mut local_ctx)
+            } else {
+                None
+            }
+        });
+    let workspace_meta = load_file(&layout.workspace_meta_path(), &mut shared_ctx);
+    let workspace_overrides = load_file(&layout.workspace_overrides_path(), &mut local_ctx);
+    let local_overrides = load_file(&layout.local_overrides_path(), &mut local_ctx);
+    let settings = load_file(&layout.settings_path(), &mut local_ctx);
+
+    // Load folders: prefer entity-per-file `folders/*.json`, fall back to legacy `collections.json`.
+    let mut folder_files: Vec<FolderFile> = Vec::new();
+    let has_split_folders = dir_has_json(&layout.folders_dir());
+    if has_split_folders {
+        load_dir(&layout.folders_dir(), &mut folder_files, &mut shared_ctx);
+    }
+    let mut split_folder_vars = std::collections::BTreeMap::new();
+    let collections = if has_split_folders {
+        let mut folders = Vec::with_capacity(folder_files.len());
+        for ff in folder_files {
+            if !ff.variables.is_empty() {
+                split_folder_vars.insert(ff.folder.id, ff.variables);
+            }
+            folders.push(ff.folder);
+        }
+        let mut c = Collections { folders };
         c.repair();
-        c
-    });
-    let cookies = load_file(&layout.cookies_path(), errors);
-    let oauth_tokens = load_file(&layout.oauth_tokens_path(), errors);
-    let history = load_file::<HistoryLog>(&layout.history_path(), errors)
+        Some(c)
+    } else {
+        load_file::<Collections>(&layout.collections_path(), &mut shared_ctx).map(|mut c| {
+            c.repair();
+            c
+        })
+    };
+
+    // Load variables: prefer `globals.json` + `environments/*.json`, fall back to legacy `variables.json`.
+    let has_split_envs = dir_has_json(&layout.environments_dir());
+    let has_split_globals = layout.globals_path().is_file();
+    let variables = if has_split_envs || has_split_globals || !split_folder_vars.is_empty() {
+        let globals = load_file::<GlobalsFile>(&layout.globals_path(), &mut shared_ctx)
+            .map(|g| g.globals)
+            .unwrap_or_default();
+        let mut environments: Vec<Environment> = Vec::new();
+        if has_split_envs {
+            load_dir(
+                &layout.environments_dir(),
+                &mut environments,
+                &mut shared_ctx,
+            );
+        }
+        let active_environment = workspace.as_ref().and_then(|w| w.active_environment);
+        Some(VariableSets {
+            globals,
+            environments,
+            active_environment,
+            folders: split_folder_vars,
+            groups: std::collections::BTreeMap::new(),
+        })
+    } else {
+        let mut loaded_vars = load_file::<VariableSets>(&layout.variables_path(), &mut shared_ctx);
+        if let Some(ref mut sets) = loaded_vars
+            && sets.active_environment.is_none()
+        {
+            sets.active_environment = workspace.as_ref().and_then(|w| w.active_environment);
+        }
+        loaded_vars
+    };
+
+    let cookies = load_file(&layout.cookies_path(), &mut local_ctx);
+    let oauth_tokens = load_file(&layout.oauth_tokens_path(), &mut local_ctx);
+    let history = load_file::<HistoryLog>(&layout.history_path(), &mut local_ctx)
         .map(|log| log.entries)
         .unwrap_or_default();
     let mut requests = Vec::new();
-    load_dir(&layout.requests_dir(), &mut requests, errors);
+    load_dir(&layout.requests_dir(), &mut requests, &mut shared_ctx);
     let mut drafts = Vec::new();
-    load_dir(&layout.drafts_dir(), &mut drafts, errors);
+    load_dir(&layout.drafts_dir(), &mut drafts, &mut local_ctx);
+
+    let mut errors = shared_ctx.errors;
+    errors.extend(local_ctx.errors);
     Loaded {
         workspace,
+        workspace_meta,
+        workspace_overrides,
+        local_overrides,
         settings,
         variables,
         collections,
@@ -302,8 +515,16 @@ fn load(layout: &Layout, isolate: bool) -> Loaded {
         history,
         drafts,
         requests,
-        errors: ctx.errors,
+        errors,
     }
+}
+
+fn dir_has_json(dir: &Path) -> bool {
+    fs::read_dir(dir).ok().is_some_and(|entries| {
+        entries
+            .flatten()
+            .any(|e| e.path().extension().is_some_and(|ext| ext == "json") && e.path().is_file())
+    })
 }
 
 struct LoadCtx {
@@ -350,6 +571,16 @@ fn load_file<T: DeserializeOwned>(path: &Path, ctx: &mut LoadCtx) -> Option<T> {
     };
     match decode::<T>(&bytes) {
         Ok(value) => Some(value),
+        Err(err) if git::has_git_conflict_markers(&bytes) => {
+            // Never rename Git-conflicted files; report clearly so user can resolve in Git.
+            record_with_conflict(
+                path,
+                format!("File contains Git merge conflict markers: {err}"),
+                true,
+                &mut ctx.errors,
+            );
+            None
+        }
         Err(err) if ctx.isolate => {
             quarantine(path, &err, &mut ctx.errors);
             None
@@ -362,10 +593,20 @@ fn load_file<T: DeserializeOwned>(path: &Path, ctx: &mut LoadCtx) -> Option<T> {
 }
 
 fn record(path: &Path, message: String, errors: &mut Vec<LoadError>) {
-    warn!(path = %path.display(), "{message}");
+    record_with_conflict(path, message, false, errors);
+}
+
+fn record_with_conflict(
+    path: &Path,
+    message: String,
+    is_git_conflict: bool,
+    errors: &mut Vec<LoadError>,
+) {
+    warn!(path = %path.display(), is_git_conflict, "{message}");
     errors.push(LoadError {
         path: path.to_path_buf(),
         message,
+        is_git_conflict,
     });
 }
 

@@ -78,6 +78,8 @@ mod tests {
             id: Ulid::generate(),
             name: "dev".into(),
             variables: vec![Variable::new("host", "env.example")],
+            color: None,
+            protected: false,
         };
         VariableSets {
             globals: vec![Variable::new("host", "global.example")],
@@ -159,6 +161,8 @@ mod tests {
             id: Ulid::generate(),
             name: "prod".into(),
             variables: vec![Variable::new("host", "prod.example")],
+            color: None,
+            protected: false,
         };
         let other_id = other.id;
         base.environments.push(other);
@@ -178,6 +182,8 @@ mod tests {
             id: Ulid::generate(),
             name: "prod".into(),
             variables: Vec::new(),
+            color: None,
+            protected: false,
         };
         let other_id = other.id;
         base.environments.push(other);

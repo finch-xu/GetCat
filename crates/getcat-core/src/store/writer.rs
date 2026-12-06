@@ -15,7 +15,7 @@ use std::{
 use tracing::{debug, warn};
 
 use crate::store::codec::StoreError;
-use crate::store::disk::{remove_if_exists, write_atomic};
+use crate::store::disk::{remove_if_exists, write_atomic, write_atomic_user};
 
 /// 同一路径的合并窗口（spec §9.3）。
 pub const COALESCE_WINDOW: Duration = Duration::from_millis(500);
@@ -25,7 +25,7 @@ pub const FLUSH_TIMEOUT: Duration = Duration::from_secs(2);
 type Encode = Box<dyn FnOnce() -> Result<Vec<u8>, StoreError> + Send>;
 
 enum Op {
-    Write(Encode),
+    Write { encode: Encode, user_perms: bool },
     Delete,
 }
 
@@ -89,7 +89,25 @@ impl StoreWriter {
     ) {
         self.send(Msg::Op {
             path,
-            op: Op::Write(Box::new(encode)),
+            op: Op::Write {
+                encode: Box::new(encode),
+                user_perms: false,
+            },
+        });
+    }
+
+    /// Queues an atomic write using the system umask (for external shared workspace files).
+    pub fn write_user(
+        &self,
+        path: PathBuf,
+        encode: impl FnOnce() -> Result<Vec<u8>, StoreError> + Send + 'static,
+    ) {
+        self.send(Msg::Op {
+            path,
+            op: Op::Write {
+                encode: Box::new(encode),
+                user_perms: true,
+            },
         });
     }
 
@@ -225,10 +243,14 @@ fn perform_all(pending: &mut Vec<Pending>, stats: &Stats) -> bool {
 fn perform(job: Pending, stats: &Stats) -> bool {
     let path = job.path.clone();
     let result = catch_unwind(AssertUnwindSafe(|| match job.op {
-        Op::Write(encode) => {
+        Op::Write { encode, user_perms } => {
             stats.writes.fetch_add(1, Ordering::Relaxed);
             let bytes = encode()?;
-            write_atomic(&job.path, &bytes).map_err(StoreError::Io)
+            if user_perms {
+                write_atomic_user(&job.path, &bytes).map_err(StoreError::Io)
+            } else {
+                write_atomic(&job.path, &bytes).map_err(StoreError::Io)
+            }
         }
         Op::Delete => {
             stats.deletes.fetch_add(1, Ordering::Relaxed);

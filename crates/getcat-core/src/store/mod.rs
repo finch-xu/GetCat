@@ -13,10 +13,12 @@ use std::{
 
 pub use codec::{FORMAT_VERSION, StoreError};
 pub use disk::{
-    COLLECTIONS_FILE, COOKIES_FILE, DRAFTS_DIR, HISTORY_BODY_EXT, HISTORY_DIR, HISTORY_FILE,
-    Layout, LoadError, Loaded, OAUTH_TOKENS_FILE, REQUESTS_DIR, SETTINGS_FILE, VARIABLES_FILE,
-    WORKSPACE_FILE, copy_atomic, copy_atomic_user, load_all, load_all_readonly, write_atomic,
-    write_atomic_user,
+    COLLECTIONS_FILE, COOKIES_FILE, DRAFTS_DIR, ENVIRONMENTS_DIR, FOLDERS_DIR, FolderFile,
+    GLOBALS_FILE, GlobalsFile, HISTORY_BODY_EXT, HISTORY_DIR, HISTORY_FILE, LOCAL_OVERRIDES_FILE,
+    Layout, LoadError, Loaded, OAUTH_TOKENS_FILE, REQUESTS_DIR, SECRETS_LOCAL_FILE,
+    SECRETS_SHARED_FILE, SETTINGS_FILE, SYNC_STATE_FILE, UI_STATE_FILE, VARIABLES_FILE,
+    WORKSPACE_FILE, WORKSPACE_META_FILE, WORKSPACE_OVERRIDES_FILE, copy_atomic, copy_atomic_user,
+    load_all, load_all_readonly, write_atomic, write_atomic_user,
 };
 pub use writer::{COALESCE_WINDOW, FLUSH_TIMEOUT, StoreWriter};
 
@@ -24,9 +26,10 @@ use crate::auth::oauth2::TokenFile;
 use crate::cookies::CookieFile;
 use crate::folders::Collections;
 use crate::model::{
-    AppSettings, HistoryEntry, HistoryLog, SavedRequest, TabDraft, TabId, Ulid, VariableSets,
-    WorkspaceState,
+    AppSettings, Environment, HistoryEntry, HistoryLog, SavedRequest, TabDraft, TabId, Ulid,
+    Variable, VariableSets, WorkspaceState,
 };
+use crate::workspace::{LocalVariableOverrides, WorkspaceMeta, WorkspaceOverrides};
 
 /// 持久化门面：路径布局 + 写入线程。可 Clone（共享同一线程）。
 #[derive(Clone)]
@@ -48,12 +51,32 @@ impl Store {
 
     /// 创建目录、探测可写性、启动写入线程。`delay` 是合并窗口（测试用 `Duration::ZERO`）。
     pub fn open_with_delay(root: PathBuf, delay: Duration) -> Result<Store, StoreError> {
-        let layout = Layout::new(root);
+        Self::open_layout_with_delay(Layout::new(root), delay)
+    }
+
+    /// Opens a Store with an explicit dual-root [`Layout`] (managed or external workspace).
+    pub fn open_layout(layout: Layout) -> Result<Store, StoreError> {
+        Self::open_layout_with_delay(layout, COALESCE_WINDOW)
+    }
+
+    pub fn open_layout_with_delay(layout: Layout, delay: Duration) -> Result<Store, StoreError> {
         layout.ensure()?;
         Ok(Store {
             layout,
             writer: StoreWriter::spawn(delay),
         })
+    }
+
+    fn write_shared(
+        &self,
+        path: PathBuf,
+        encode_fn: impl FnOnce() -> Result<Vec<u8>, StoreError> + Send + 'static,
+    ) {
+        if self.layout.is_external() {
+            self.writer.write_user(path, encode_fn);
+        } else {
+            self.writer.write(path, encode_fn);
+        }
     }
 
     pub fn layout(&self) -> &Layout {
@@ -71,7 +94,7 @@ impl Store {
 
     pub fn write_request(&self, request: SavedRequest) {
         let path = self.layout.request_path(request.id);
-        self.writer.write(path, move || codec::encode(&request));
+        self.write_shared(path, move || codec::encode(&request));
     }
 
     pub fn write_draft(&self, draft: TabDraft) {
@@ -84,19 +107,139 @@ impl Store {
         self.writer.write(path, move || codec::encode(&state));
     }
 
+    pub fn write_workspace_meta(&self, meta: WorkspaceMeta) {
+        let path = self.layout.workspace_meta_path();
+        self.write_shared(path, move || codec::encode(&meta));
+    }
+
+    pub fn write_workspace_overrides(&self, overrides: WorkspaceOverrides) {
+        let path = self.layout.workspace_overrides_path();
+        self.writer.write(path, move || codec::encode(&overrides));
+    }
+
+    pub fn write_local_overrides(&self, overrides: LocalVariableOverrides) {
+        let path = self.layout.local_overrides_path();
+        self.writer.write(path, move || codec::encode(&overrides));
+    }
+
     pub fn write_settings(&self, settings: AppSettings) {
         let path = self.layout.settings_path();
         self.writer.write(path, move || codec::encode(&settings));
     }
 
     pub fn write_variables(&self, sets: VariableSets) {
-        let path = self.layout.variables_path();
-        self.writer.write(path, move || codec::encode(&sets));
+        if self.layout.is_split() {
+            self.write_variables_split(sets, false);
+        } else {
+            let path = self.layout.variables_path();
+            self.write_shared(path, move || codec::encode(&sets));
+        }
+    }
+
+    /// Persists globals and environments as individual files (`globals.json` + `environments/<id>.json`).
+    /// When `strip_secret_values` is true (encrypted workspaces), variables marked `secret: true`
+    /// have their values blanked out in the shared files so secrets never leak to Git/S3/WebDAV.
+    pub fn write_variables_split(&self, sets: VariableSets, strip_secret_values: bool) {
+        let sanitize = |vars: &[Variable]| -> Vec<Variable> {
+            vars.iter()
+                .map(|v| {
+                    let mut copy = v.clone();
+                    if strip_secret_values && copy.secret {
+                        copy.value.clear();
+                    }
+                    copy
+                })
+                .collect()
+        };
+
+        let globals = GlobalsFile {
+            globals: sanitize(&sets.globals),
+        };
+        let globals_path = self.layout.globals_path();
+        self.write_shared(globals_path, move || codec::encode(&globals));
+
+        let mut keep_env_ids = std::collections::HashSet::with_capacity(sets.environments.len());
+        for env in &sets.environments {
+            keep_env_ids.insert(env.id);
+            let sanitized_env = Environment {
+                id: env.id,
+                name: env.name.clone(),
+                variables: sanitize(&env.variables),
+                color: env.color.clone(),
+                protected: env.protected,
+            };
+            let env_path = self.layout.environment_path(env.id);
+            self.write_shared(env_path, move || codec::encode(&sanitized_env));
+        }
+
+        // Remove stale environment files that were deleted.
+        if let Ok(entries) = std::fs::read_dir(self.layout.environments_dir()) {
+            for entry in entries.flatten() {
+                let path = entry.path();
+                if path.extension().is_some_and(|e| e == "json")
+                    && let Some(stem) = path.file_stem().and_then(|s| s.to_str())
+                    && let Ok(id) = stem.parse::<Ulid>()
+                    && !keep_env_ids.contains(&id)
+                {
+                    self.writer.delete(path);
+                }
+            }
+        }
     }
 
     pub fn write_collections(&self, collections: Collections) {
-        let path = self.layout.collections_path();
-        self.writer.write(path, move || codec::encode(&collections));
+        if self.layout.is_split() {
+            self.write_collections_split(collections, &std::collections::BTreeMap::new(), false);
+        } else {
+            let path = self.layout.collections_path();
+            self.write_shared(path, move || codec::encode(&collections));
+        }
+    }
+
+    /// Persists each folder (and its folder-scoped variables) into `folders/<id>.json`.
+    pub fn write_collections_split(
+        &self,
+        collections: Collections,
+        folder_vars: &std::collections::BTreeMap<Ulid, Vec<Variable>>,
+        strip_secret_values: bool,
+    ) {
+        let mut keep_ids = std::collections::HashSet::with_capacity(collections.folders.len());
+        for folder in collections.folders {
+            keep_ids.insert(folder.id);
+            let vars: Vec<Variable> = folder_vars
+                .get(&folder.id)
+                .map(|list| {
+                    list.iter()
+                        .map(|v| {
+                            let mut c = v.clone();
+                            if strip_secret_values && c.secret {
+                                c.value.clear();
+                            }
+                            c
+                        })
+                        .collect()
+                })
+                .unwrap_or_default();
+            let id = folder.id;
+            let file = FolderFile {
+                folder,
+                variables: vars,
+            };
+            let path = self.layout.folder_path(id);
+            self.write_shared(path, move || codec::encode(&file));
+        }
+        if let Ok(entries) = std::fs::read_dir(self.layout.folders_dir()) {
+            for entry in entries.flatten() {
+                let path = entry.path();
+                if path.extension().is_some_and(|e| e == "json")
+                    && let Some(stem) = path.file_stem().and_then(|s| s.to_str())
+                    && let Ok(id) = stem.parse::<Ulid>()
+                    && !keep_ids.contains(&id)
+                {
+                    self.writer.delete(path);
+                }
+            }
+        }
     }
 
     pub fn write_cookies(&self, cookies: CookieFile) {
@@ -452,6 +595,95 @@ mod tests {
         assert!(dir.path().join("history/notes.txt").is_file());
         store.delete_history_body(keep);
         assert!(store.read_history_body(keep).is_err());
+    }
+
+    #[test]
+    fn split_layout_separates_shared_and_local_and_strips_secrets() {
+        let dir = tempfile::tempdir().unwrap();
+        let shared = dir.path().join("shared");
+        let local = dir.path().join("local");
+        let layout = Layout::split(shared.clone(), local.clone(), true);
+        let store = Store::open_layout_with_delay(layout.clone(), Duration::ZERO).unwrap();
+
+        let folder = crate::folders::Folder::new("Orders", None);
+        let mut fvars = std::collections::BTreeMap::new();
+        fvars.insert(folder.id, vec![Variable::new("f_key", "f_val")]);
+        store.write_collections_split(
+            Collections {
+                folders: vec![folder.clone()],
+            },
+            &fvars,
+            true,
+        );
+
+        let mut env = Environment::new("prod");
+        env.protected = true;
+        env.color = Some("#EF4444".into());
+        let mut secret_var = Variable::new("API_TOKEN", "should-not-hit-shared");
+        secret_var.secret = true;
+        env.variables.push(secret_var);
+        env.variables
+            .push(Variable::new("BASE_URL", "https://prod.example.com"));
+        let env_id = env.id;
+        store.write_variables_split(
+            VariableSets {
+                globals: vec![Variable::new("APP", "getcat")],
+                environments: vec![env],
+                active_environment: Some(env_id),
+                folders: fvars,
+                groups: std::collections::BTreeMap::new(),
+            },
+            true,
+        );
+        store.write_workspace(WorkspaceState {
+            active_environment: Some(env_id),
+            ..Default::default()
+        });
+        assert!(store.flush());
+
+        // Shared files exist in shared root, never in local root; secret value was stripped.
+        assert!(
+            shared
+                .join("folders")
+                .join(format!("{}.json", folder.id))
+                .is_file()
+        );
+        let env_raw =
+            std::fs::read_to_string(shared.join("environments").join(format!("{env_id}.json")))
+                .unwrap();
+        assert!(!env_raw.contains("should-not-hit-shared"));
+        assert!(env_raw.contains("API_TOKEN"));
+        // UI state lives in local root only.
+        assert!(local.join(UI_STATE_FILE).is_file());
+        assert!(!shared.join(UI_STATE_FILE).exists());
+
+        // External Git conflict file is reported without renaming/quarantining.
+        let conflicted = shared.join("requests/01CONFLICT.json");
+        std::fs::write(
+            &conflicted,
+            "{\n<<<<<<< HEAD\n\"a\":1\n=======\n\"a\":2\n>>>>>>> main\n}\n",
+        )
+        .unwrap();
+        let loaded = load_all(&layout);
+        assert!(
+            conflicted.exists(),
+            "external conflicted file must not be renamed"
+        );
+        assert!(
+            loaded
+                .errors
+                .iter()
+                .any(|e| e.path == conflicted && e.is_git_conflict)
+        );
+        let loaded_vars = loaded.variables.unwrap();
+        assert_eq!(loaded_vars.active_environment, Some(env_id));
+        assert_eq!(loaded_vars.globals.len(), 1);
+        assert_eq!(loaded_vars.environments.len(), 1);
+        assert!(loaded_vars.environments[0].protected);
+        assert_eq!(
+            loaded_vars.folders.get(&folder.id).unwrap()[0].value,
+            "f_val"
+        );
     }
 
     #[cfg(unix)]
