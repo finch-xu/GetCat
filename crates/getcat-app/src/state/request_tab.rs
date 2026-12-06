@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 
 use getcat_core::body::pretty::{is_valid_json, pretty_json};
 use getcat_core::body::tier::{ViewTier, mib_label};
-use getcat_core::detect::ContentKind;
+use getcat_core::detect::SNIFF_LEN;
 use getcat_core::folders::effective::EffectiveSources;
 use getcat_core::graphql;
 use getcat_core::http::{self, BodyStore, HttpResponse, RequestError, guess_content_type};
@@ -19,6 +19,7 @@ use getcat_core::model::{
     TabDraft, TabEnvironment, TabId, Ulid, WsTemplate, now_ms,
 };
 use getcat_core::ops::{self, OpOutcome};
+use getcat_core::save_name;
 use getcat_core::url::extract_path_params;
 use getcat_core::ws;
 // 显式导入而非 `use gpui_kit::*`：本文件内 `#[cfg(test)] mod tests { use super::*; #[test] .. }`
@@ -2261,26 +2262,31 @@ impl RequestTab {
 
     /// "保存到文件"：弹系统保存对话框（从上次保存的目录打开），选中后在 tokio 上原子写入 / 拷贝，
     /// 完成后在工具栏显示结果并记住目录。
+    ///
+    /// The suggested name comes from `Content-Disposition`, the URL, or
+    /// `response-<local time>.<ext>`; if the user drops the extension in the dialog, the
+    /// bridge appends it back.
     pub fn save_body(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let ResponseState::Done { body, view, .. } = &self.response else {
             return;
         };
         let body = body.clone();
-        let suggested = format!("response.{}", file_extension(view.kind));
+        let stamp = chrono::Local::now().format("%Y%m%d-%H%M%S").to_string();
+        let suggested = save_name::suggested_name(&view.meta, body.head(SNIFF_LEN), &stamp);
         let generation = self.generation;
         let dir = save_dialog_dir(cx);
         let rx = cx.prompt_for_new_path(&dir, Some(suggested.as_str()));
         cx.spawn_in(window, async move |this, cx| {
             // 对话框取消 / 出错都静默返回
-            let Ok(Ok(Some(dest))) = rx.await else {
+            let Ok(Ok(Some(chosen))) = rx.await else {
                 return;
             };
-            let result = match cx.update(|_, cx| bridge::save_body(cx, body, dest.clone())) {
+            let result = match cx.update(|_, cx| bridge::save_body(cx, body, chosen, suggested)) {
                 Ok(task) => task.await,
                 Err(e) => Err(e),
             };
             let _ = this.update(cx, |this, cx| {
-                if result.is_ok() {
+                if let Ok(dest) = &result {
                     cx.set_global(LastSaveDir(dest.parent().map(Path::to_path_buf)));
                 }
                 // 已重发：不再展示旧响应的保存结果
@@ -2288,7 +2294,7 @@ impl RequestTab {
                     return;
                 }
                 this.notice = Some(match result {
-                    Ok(()) => Notice::SavedTo(dest),
+                    Ok(dest) => Notice::SavedTo(dest),
                     Err(e) => Notice::SaveFailed(e.to_string()),
                 });
                 cx.notify();
@@ -2812,17 +2818,6 @@ impl Render for RequestTab {
                     )
                 },
             )
-    }
-}
-
-/// 保存对话框的建议扩展名。
-fn file_extension(kind: ContentKind) -> &'static str {
-    match kind {
-        ContentKind::Json => "json",
-        ContentKind::Xml => "xml",
-        ContentKind::Html => "html",
-        ContentKind::Text => "txt",
-        ContentKind::Binary => "bin",
     }
 }
 
