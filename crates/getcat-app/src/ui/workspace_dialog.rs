@@ -1,9 +1,9 @@
-//! Workspace management dialog: create/open/move/relink local workspaces, post-quantum
-//! security policy & team recipients (`ML-KEM-768 + X25519`, `ML-DSA-65`), BYOS S3/WebDAV
-//! sync & conflict resolution, and per-workspace network overrides.
+//! Workspace management dialog: create/open/move/relink local workspaces, safe deletion with
+//! confirmation, post-quantum security policy & team recipients (`ML-KEM-768 + X25519`,
+//! `ML-DSA-65`), BYOS S3/WebDAV sync & conflict resolution, and per-workspace network overrides.
 
 use getcat_core::crypto::vault::TeamSecretEntry;
-use getcat_core::model::{ProxyMode, ProxySettings};
+use getcat_core::model::{ProxyMode, ProxySettings, Ulid};
 use getcat_core::sync::engine::ConflictResolution;
 use getcat_core::sync::{
     S3SyncConfig, SyncConfig, SyncCredentials, SyncTriggerMode, WebDavSyncConfig,
@@ -16,9 +16,11 @@ use gpui_kit::component::{
     ActiveTheme, Disableable, Icon, IconName, Sizable, WindowExt,
     alert::Alert,
     button::{Button, ButtonVariants},
+    checkbox::Checkbox,
     dialog::DialogFooter,
     h_flex,
     input::{Input, InputState},
+    scroll::ScrollableElement as _,
     switch::Switch,
     tab::TabBar,
     tag::Tag,
@@ -26,7 +28,7 @@ use gpui_kit::component::{
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AnyElement, App, AppContext as _, ClipboardItem, Context, Entity, FontWeight,
+    AnyElement, App, AppContext as _, ClipboardItem, Context, Div, Entity, FontWeight,
     InteractiveElement, IntoElement, ParentElement, PathPromptOptions, Render, Role, SharedString,
     StatefulInteractiveElement as _, Styled, WeakEntity, Window, div, px,
 };
@@ -35,8 +37,8 @@ use crate::i18n::tr;
 use crate::state::workspace::Workspace;
 use crate::state::workspaces::{self, SyncUiStatus};
 
-const DIALOG_WIDTH: f32 = 780.;
-const CONTENT_HEIGHT: f32 = 520.;
+const DIALOG_WIDTH: f32 = 820.;
+const CONTENT_HEIGHT: f32 = 540.;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum WorkspaceDialogTab {
@@ -71,6 +73,20 @@ enum SyncBackendKind {
     WebDav,
 }
 
+/// Pending deletion confirmation state shown inside the workspace dialog.
+#[derive(Debug, Clone)]
+struct PendingDelete {
+    id: Ulid,
+    name: String,
+    path: String,
+    is_external: bool,
+    has_remote_sync: bool,
+    /// True only for purely local, app-managed, non-synced workspaces.
+    can_permanently_delete_files: bool,
+    /// Opt-in flag (always defaults to false) to also delete local files on disk.
+    delete_files: bool,
+}
+
 /// Opens the Local Workspaces management dialog.
 pub fn open_workspaces_dialog(
     workspace: Entity<Workspace>,
@@ -97,6 +113,166 @@ pub fn open_workspaces_dialog(
                         .on_click(|_, window, cx| window.close_dialog(cx)),
                 ),
             )
+    });
+}
+
+/// Standard two-column form row: fixed left label + flexible right control.
+fn form_row(label: impl Into<SharedString>, control: impl IntoElement, cx: &App) -> Div {
+    h_flex()
+        .w_full()
+        .gap_3()
+        .items_center()
+        .child(
+            div()
+                .w(px(168.))
+                .flex_none()
+                .text_xs()
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(cx.theme().muted_foreground)
+                .child(label.into()),
+        )
+        .child(div().flex_1().min_w_0().child(control))
+}
+
+/// Grouped settings card with consistent padding, border, and section title.
+fn section_card(title: impl Into<SharedString>, cx: &App) -> Div {
+    v_flex()
+        .w_full()
+        .p_3p5()
+        .gap_2p5()
+        .rounded(cx.theme().radius)
+        .border_1()
+        .border_color(cx.theme().border)
+        .child(
+            div()
+                .text_xs()
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(cx.theme().foreground)
+                .child(title.into()),
+        )
+}
+
+struct DeleteWorkspaceConfirmView {
+    pending: PendingDelete,
+    parent: WeakEntity<WorkspacesDialogView>,
+    host: WeakEntity<Workspace>,
+}
+
+impl Render for DeleteWorkspaceConfirmView {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let body: SharedString = if self.pending.is_external {
+            tr!(
+                "workspaces.confirm_delete_external_body",
+                path = self.pending.path
+            )
+        } else if self.pending.has_remote_sync {
+            tr!("workspaces.confirm_delete_synced_body")
+        } else {
+            tr!(
+                "workspaces.confirm_delete_managed_body",
+                path = self.pending.path
+            )
+        };
+        let confirm_label: SharedString =
+            if self.pending.can_permanently_delete_files && self.pending.delete_files {
+                tr!("workspaces.confirm_delete_permanently_action")
+            } else {
+                tr!("workspaces.confirm_remove_action")
+            };
+
+        v_flex()
+            .id("ws-delete-confirm-modal")
+            .role(Role::Group)
+            .aria_label(tr!(
+                "workspaces.confirm_delete_title",
+                name = self.pending.name
+            ))
+            .gap_3()
+            .child(
+                div()
+                    .text_sm()
+                    .text_color(cx.theme().foreground)
+                    .child(body),
+            )
+            .when(self.pending.can_permanently_delete_files, |col| {
+                let checked = self.pending.delete_files;
+                col.child(
+                    Checkbox::new("ws-delete-files-checkbox")
+                        .checked(checked)
+                        .label(tr!("workspaces.delete_files_checkbox"))
+                        .on_click(cx.listener(|this, val, _, cx| {
+                            this.pending.delete_files = *val;
+                            cx.notify();
+                        })),
+                )
+            })
+            .child(
+                h_flex()
+                    .pt_2()
+                    .justify_end()
+                    .gap_2()
+                    .child(
+                        Button::new("ws-delete-cancel")
+                            .outline()
+                            .small()
+                            .label(tr!("common.cancel"))
+                            .on_click(|_, window, cx| {
+                                window.close_dialog(cx);
+                            }),
+                    )
+                    .child(
+                        Button::new("ws-delete-confirm")
+                            .danger()
+                            .small()
+                            .label(confirm_label)
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                let Some(ws) = this.host.upgrade() else {
+                                    window.close_dialog(cx);
+                                    return;
+                                };
+                                let delete_files = this.pending.can_permanently_delete_files
+                                    && this.pending.delete_files;
+                                let result = workspaces::remove_workspace(
+                                    this.pending.id,
+                                    delete_files,
+                                    ws,
+                                    window,
+                                    cx,
+                                );
+                                window.close_dialog(cx);
+                                if let Some(parent) = this.parent.upgrade() {
+                                    parent.update(cx, |view, cx| match result {
+                                        Ok(()) => view.set_notice(false, tr!("common.done"), cx),
+                                        Err(e) => view.set_notice(true, e.to_string(), cx),
+                                    });
+                                }
+                            })),
+                    ),
+            )
+    }
+}
+
+fn open_delete_confirm_dialog(
+    pending: PendingDelete,
+    parent: WeakEntity<WorkspacesDialogView>,
+    host: WeakEntity<Workspace>,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let title = tr!("workspaces.confirm_delete_title", name = pending.name);
+    let view = cx.new(|_| DeleteWorkspaceConfirmView {
+        pending,
+        parent,
+        host,
+    });
+    window.open_dialog(cx, move |dialog, _, _| {
+        dialog
+            .title(title.clone())
+            .w(px(460.))
+            .close_button(true)
+            .keyboard(true)
+            .overlay_closable(true)
+            .child(view.clone())
     });
 }
 
@@ -128,6 +304,7 @@ struct WorkspacesDialogView {
     sync_read_only: bool,
     // Network override inputs
     override_proxy: Entity<InputState>,
+    override_timeout: Entity<InputState>,
     notice: Option<(bool, SharedString)>,
 }
 
@@ -147,6 +324,7 @@ impl WorkspacesDialogView {
         let mut sync_e2ee = false;
         let mut sync_read_only = false;
         let mut proxy_val = String::new();
+        let mut timeout_val = String::new();
 
         if let Some(entry) = workspaces::active_entry(cx)
             && let WorkspaceSyncConfig::Remote(ref cfg) = entry.sync
@@ -169,11 +347,15 @@ impl WorkspacesDialogView {
                 }
             }
         }
-        if let Some(h) = workspaces::handle(cx)
-            && let Some(ref p) = h.overrides.proxy
-            && p.mode == ProxyMode::Manual
-        {
-            proxy_val = p.url.clone();
+        if let Some(h) = workspaces::handle(cx) {
+            if let Some(ref p) = h.overrides.proxy
+                && p.mode == ProxyMode::Manual
+            {
+                proxy_val = p.url.clone();
+            }
+            if let Some(t) = h.overrides.timeout_secs {
+                timeout_val = t.to_string();
+            }
         }
 
         let new_name = cx
@@ -217,10 +399,10 @@ impl WorkspacesDialogView {
             s.set_value(s3_region_val, window, cx);
             s
         });
-        let s3_ak = cx.new(|cx| InputState::new(window, cx).placeholder("Access Key ID"));
+        let s3_ak = cx.new(|cx| InputState::new(window, cx).placeholder("AKIA..."));
         let s3_sk = cx.new(|cx| {
             InputState::new(window, cx)
-                .placeholder("Secret Access Key")
+                .placeholder("••••••••••••••••")
                 .masked(true)
         });
         let dav_url = cx.new(|cx| {
@@ -229,16 +411,22 @@ impl WorkspacesDialogView {
             s.set_value(dav_url_val, window, cx);
             s
         });
-        let dav_user = cx.new(|cx| InputState::new(window, cx).placeholder("Username"));
+        let dav_user = cx.new(|cx| InputState::new(window, cx).placeholder("alice"));
         let dav_pass = cx.new(|cx| {
             InputState::new(window, cx)
-                .placeholder("Password / App Password")
+                .placeholder("••••••••••••••••")
                 .masked(true)
         });
         let override_proxy = cx.new(|cx| {
             let mut s = InputState::new(window, cx)
                 .placeholder(tr!("workspaces.overrides_proxy_placeholder"));
             s.set_value(proxy_val, window, cx);
+            s
+        });
+        let override_timeout = cx.new(|cx| {
+            let mut s = InputState::new(window, cx)
+                .placeholder(tr!("workspaces.overrides_timeout_placeholder"));
+            s.set_value(timeout_val, window, cx);
             s
         });
 
@@ -266,6 +454,7 @@ impl WorkspacesDialogView {
             sync_e2ee,
             sync_read_only,
             override_proxy,
+            override_timeout,
             notice: None,
         }
     }
@@ -298,7 +487,7 @@ impl WorkspacesDialogView {
         };
         let name = self.new_name.read(cx).value().to_string();
         if name.trim().is_empty() {
-            self.set_notice(true, "Workspace name cannot be empty", cx);
+            self.set_notice(true, tr!("workspaces.name_required"), cx);
             return;
         }
         let color =
@@ -364,7 +553,6 @@ impl WorkspacesDialogView {
                             v.set_notice(false, tr!("common.done"), cx);
                         }
                         Ok(OpenExternalOutcome::DuplicateWorkspaceId { .. }) => {
-                            // Open as independent copy with fresh local-state slot.
                             match workspaces::open_external(&path, true, ws, window, cx) {
                                 Ok(_) => v.set_notice(false, tr!("common.done"), cx),
                                 Err(e) => v.set_notice(true, e.to_string(), cx),
@@ -492,24 +680,21 @@ impl WorkspacesDialogView {
         let active_id = h.registry.active_workspace_id;
         let entries = h.registry.workspaces.clone();
         let app_root = h.app_root.clone();
-        let can_delete = entries.len() > 1;
         let host = self.host.clone();
 
         v_flex()
             .gap_3()
             .child(
-                // Create workspace row
-                v_flex()
-                    .p_3()
-                    .gap_2()
-                    .rounded(cx.theme().radius)
-                    .border_1()
-                    .border_color(cx.theme().border)
+                section_card(tr!("workspaces.create_section_title"), cx)
+                    .child(form_row(
+                        tr!("workspaces.field_name"),
+                        Input::new(&self.new_name).small(),
+                        cx,
+                    ))
                     .child(
                         h_flex()
                             .gap_2()
                             .items_center()
-                            .child(div().flex_1().child(Input::new(&self.new_name).small()))
                             .child(
                                 Button::new("ws-create-managed")
                                     .primary()
@@ -527,12 +712,7 @@ impl WorkspacesDialogView {
                                     .on_click(cx.listener(|this, _, window, cx| {
                                         this.create_external(window, cx)
                                     })),
-                            ),
-                    )
-                    .child(
-                        h_flex()
-                            .gap_2()
-                            .items_center()
+                            )
                             .child(
                                 Button::new("ws-open-existing")
                                     .ghost()
@@ -543,6 +723,7 @@ impl WorkspacesDialogView {
                                         this.open_existing(window, cx)
                                     })),
                             )
+                            .child(div().flex_1())
                             .child(
                                 Button::new("ws-move-active")
                                     .ghost()
@@ -563,108 +744,134 @@ impl WorkspacesDialogView {
                             ),
                     ),
             )
-            .children(entries.into_iter().enumerate().map(|(ix, entry)| {
-                let is_active = Some(entry.local_state_id) == active_id;
-                let storage_label: SharedString = match &entry.storage {
-                    WorkspaceStorage::LegacyRoot => tr!("workspaces.storage_legacy"),
-                    WorkspaceStorage::Managed => tr!("workspaces.storage_managed"),
-                    WorkspaceStorage::External { path } => {
-                        format!("{}: {}", tr!("workspaces.storage_external"), path.display()).into()
-                    }
-                };
-                let full_path = entry.shared_root(&app_root).display().to_string();
-                let id = entry.local_state_id;
-                let read_only = entry.read_only;
-                let switch_host = host.clone();
-                let del_host = host.clone();
-                h_flex()
-                    .id(("ws-row", ix))
-                    .p_3()
-                    .gap_2()
-                    .items_center()
-                    .rounded(cx.theme().radius)
-                    .border_1()
-                    .border_color(if is_active {
-                        cx.theme().primary
-                    } else {
-                        cx.theme().border
-                    })
-                    .child(
-                        v_flex()
-                            .flex_1()
-                            .min_w_0()
-                            .gap_0p5()
+            .child(
+                section_card(tr!("workspaces.list_section_title"), cx).children(
+                    entries.into_iter().enumerate().map(|(ix, entry)| {
+                        let is_active = Some(entry.local_state_id) == active_id;
+                        let is_default = entry.is_default_workspace();
+                        let is_external = entry.is_external();
+                        let has_remote_sync = entry.has_remote_sync();
+                        let can_perm_delete = entry.can_permanently_delete_files();
+                        let storage_label: SharedString = match &entry.storage {
+                            WorkspaceStorage::LegacyRoot => tr!("workspaces.storage_legacy"),
+                            WorkspaceStorage::Managed => tr!("workspaces.storage_managed"),
+                            WorkspaceStorage::External { .. } => tr!("workspaces.storage_external"),
+                        };
+                        let full_path = entry.shared_root(&app_root).display().to_string();
+                        let id = entry.local_state_id;
+                        let name = entry.name.clone();
+                        let read_only = entry.read_only;
+                        let switch_host = host.clone();
+                        let delete_btn_label: SharedString = if can_perm_delete {
+                            tr!("common.delete")
+                        } else {
+                            tr!("workspaces.remove_from_list")
+                        };
+
+                        let pending_payload = PendingDelete {
+                            id,
+                            name: name.clone(),
+                            path: full_path.clone(),
+                            is_external,
+                            has_remote_sync,
+                            can_permanently_delete_files: can_perm_delete,
+                            delete_files: false,
+                        };
+
+                        h_flex()
+                            .id(("ws-row", ix))
+                            .p_2p5()
+                            .gap_2()
+                            .items_center()
+                            .rounded(cx.theme().radius)
+                            .border_1()
+                            .border_color(if is_active {
+                                cx.theme().primary
+                            } else {
+                                cx.theme().border
+                            })
                             .child(
-                                h_flex()
-                                    .gap_2()
-                                    .items_center()
+                                v_flex()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .gap_0p5()
+                                    .child(
+                                        h_flex()
+                                            .gap_2()
+                                            .items_center()
+                                            .child(
+                                                div()
+                                                    .text_sm()
+                                                    .font_weight(FontWeight::SEMIBOLD)
+                                                    .child(name),
+                                            )
+                                            .when(is_active, |row| {
+                                                row.child(
+                                                    Tag::primary()
+                                                        .xsmall()
+                                                        .child(tr!("workspaces.active_badge")),
+                                                )
+                                            })
+                                            .when(read_only, |row| {
+                                                row.child(
+                                                    Tag::secondary()
+                                                        .xsmall()
+                                                        .child(tr!("workspaces.read_only_badge")),
+                                                )
+                                            }),
+                                    )
                                     .child(
                                         div()
-                                            .text_sm()
-                                            .font_weight(FontWeight::SEMIBOLD)
-                                            .child(entry.name.clone()),
-                                    )
-                                    .when(is_active, |row| {
-                                        row.child(
-                                            Tag::primary()
-                                                .xsmall()
-                                                .child(tr!("workspaces.active_badge")),
-                                        )
-                                    })
-                                    .when(read_only, |row| {
-                                        row.child(
-                                            Tag::secondary()
-                                                .xsmall()
-                                                .child(tr!("workspaces.read_only_badge")),
-                                        )
-                                    }),
+                                            .text_xs()
+                                            .text_color(cx.theme().muted_foreground)
+                                            .truncate()
+                                            .child(format!("{storage_label} · {full_path}")),
+                                    ),
                             )
                             .child(
-                                div()
-                                    .text_xs()
-                                    .text_color(cx.theme().muted_foreground)
-                                    .truncate()
-                                    .child(format!("{storage_label} · {full_path}")),
-                            ),
-                    )
-                    .child(
-                        Button::new(("ws-ro", ix))
-                            .ghost()
-                            .xsmall()
-                            .label(tr!("workspaces.read_only_badge"))
-                            .on_click(move |_, _, cx| {
-                                workspaces::set_read_only(id, !read_only, cx);
-                            }),
-                    )
-                    .when(!is_active, |row| {
-                        row.child(
-                            Button::new(("ws-switch", ix))
-                                .primary()
-                                .xsmall()
-                                .label(tr!("workspaces.switch_action"))
-                                .on_click(move |_, window, cx| {
-                                    if let Some(ws) = switch_host.upgrade() {
-                                        workspaces::switch_to(id, ws, window, cx);
-                                    }
-                                }),
-                        )
-                    })
-                    .when(can_delete, |row| {
-                        row.child(
-                            Button::new(("ws-delete", ix))
-                                .ghost()
-                                .xsmall()
-                                .icon(Icon::new(IconName::Delete).size_4())
-                                .accessibility_label(tr!("common.delete"))
-                                .on_click(move |_, window, cx| {
-                                    if let Some(ws) = del_host.upgrade() {
-                                        let _ =
-                                            workspaces::remove_workspace(id, false, ws, window, cx);
-                                    }
-                                }),
-                        )
-                    })
-            }))
+                                Button::new(("ws-ro", ix))
+                                    .ghost()
+                                    .xsmall()
+                                    .label(tr!("workspaces.read_only_badge"))
+                                    .on_click(move |_, _, cx| {
+                                        workspaces::set_read_only(id, !read_only, cx);
+                                    }),
+                            )
+                            .when(!is_active, |row| {
+                                row.child(
+                                    Button::new(("ws-switch", ix))
+                                        .primary()
+                                        .xsmall()
+                                        .label(tr!("workspaces.switch_action"))
+                                        .on_click(move |_, window, cx| {
+                                            if let Some(ws) = switch_host.upgrade() {
+                                                workspaces::switch_to(id, ws, window, cx);
+                                            }
+                                        }),
+                                )
+                            })
+                            // Default workspace is protected and never shows a delete/remove action.
+                            .when(!is_default, |row| {
+                                row.child(
+                                    Button::new(("ws-delete", ix))
+                                        .ghost()
+                                        .xsmall()
+                                        .label(delete_btn_label)
+                                        .on_click(cx.listener(move |this, _, window, cx| {
+                                            let parent = cx.entity().downgrade();
+                                            open_delete_confirm_dialog(
+                                                pending_payload.clone(),
+                                                parent,
+                                                this.host.clone(),
+                                                window,
+                                                cx,
+                                            );
+                                        })),
+                                )
+                            })
+                    }),
+                ),
+            )
             .into_any_element()
     }
 
@@ -705,7 +912,7 @@ impl WorkspacesDialogView {
             .child(policy_banner)
             .child(
                 h_flex()
-                    .p_3()
+                    .p_3p5()
                     .justify_between()
                     .items_center()
                     .rounded(cx.theme().radius)
@@ -742,7 +949,7 @@ impl WorkspacesDialogView {
             .when_some(my_key_info, |col, (pub_b64, fp)| {
                 col.child(
                     h_flex()
-                        .p_3()
+                        .p_3p5()
                         .justify_between()
                         .items_center()
                         .rounded(cx.theme().radius)
@@ -775,25 +982,16 @@ impl WorkspacesDialogView {
                                 .small()
                                 .label(tr!("workspaces.copy_public_key"))
                                 .on_click(cx.listener(move |this, _, _, cx| {
-                                    cx.write_to_clipboard(ClipboardItem::new_string(pub_b64.clone()));
+                                    cx.write_to_clipboard(ClipboardItem::new_string(
+                                        pub_b64.clone(),
+                                    ));
                                     this.set_notice(false, tr!("workspaces.copied_notice"), cx);
                                 })),
                         ),
                 )
             })
             .child(
-                v_flex()
-                    .p_3()
-                    .gap_2()
-                    .rounded(cx.theme().radius)
-                    .border_1()
-                    .border_color(cx.theme().border)
-                    .child(
-                        div()
-                            .text_sm()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child(tr!("workspaces.recipients_title")),
-                    )
+                section_card(tr!("workspaces.recipients_title"), cx)
                     .children(recipients.into_iter().enumerate().map(|(ix, r)| {
                         let rid = r.id;
                         let role_tag = match r.role {
@@ -803,21 +1001,21 @@ impl WorkspacesDialogView {
                         h_flex()
                             .justify_between()
                             .items_center()
-                            .child(
-                                div()
-                                    .text_xs()
-                                    .child(format!("{} [{}] · {}", r.label, role_tag, r.fingerprint)),
-                            )
+                            .child(div().text_xs().child(format!(
+                                "{} [{}] · {}",
+                                r.label, role_tag, r.fingerprint
+                            )))
                             .when(is_admin, |row| {
                                 row.child(
                                     Button::new(("ws-rm-rcpt", ix))
                                         .ghost()
                                         .xsmall()
-                                        .icon(Icon::new(IconName::Delete).size_3())
-                                        .accessibility_label(tr!("common.delete"))
+                                        .label(tr!("common.delete"))
                                         .on_click(cx.listener(move |this, _, _, cx| {
                                             match workspaces::remove_team_recipient(cx, rid) {
-                                                Ok(_) => this.set_notice(false, tr!("common.done"), cx),
+                                                Ok(_) => {
+                                                    this.set_notice(false, tr!("common.done"), cx)
+                                                }
                                                 Err(e) => this.set_notice(true, e.to_string(), cx),
                                             }
                                         })),
@@ -825,25 +1023,36 @@ impl WorkspacesDialogView {
                             })
                     }))
                     .when(is_admin, |box_el| {
-                        box_el.child(
-                            h_flex()
-                                .gap_2()
-                                .child(div().w_40().child(Input::new(&self.recipient_label).small()))
-                                .child(div().flex_1().child(Input::new(&self.recipient_key).small()))
-                                .child(
+                        box_el
+                            .child(form_row(
+                                tr!("workspaces.field_recipient_label"),
+                                Input::new(&self.recipient_label).small(),
+                                cx,
+                            ))
+                            .child(form_row(
+                                tr!("workspaces.field_recipient_key"),
+                                Input::new(&self.recipient_key).small(),
+                                cx,
+                            ))
+                            .child(
+                                h_flex().justify_end().child(
                                     Button::new("ws-add-rcpt")
                                         .primary()
                                         .small()
                                         .label(tr!("workspaces.add_recipient"))
                                         .on_click(cx.listener(|this, _, window, cx| {
-                                            let label = this.recipient_label.read(cx).value().to_string();
-                                            let key = this.recipient_key.read(cx).value().to_string();
+                                            let label =
+                                                this.recipient_label.read(cx).value().to_string();
+                                            let key =
+                                                this.recipient_key.read(cx).value().to_string();
                                             let role = if this.recipient_is_ci {
                                                 RecipientRole::Ci
                                             } else {
                                                 RecipientRole::Member
                                             };
-                                            match workspaces::add_team_recipient(cx, &label, &key, role) {
+                                            match workspaces::add_team_recipient(
+                                                cx, &label, &key, role,
+                                            ) {
                                                 Ok(_) => {
                                                     this.recipient_label.update(cx, |s, cx| {
                                                         s.set_value(String::new(), window, cx)
@@ -857,73 +1066,73 @@ impl WorkspacesDialogView {
                                             }
                                         })),
                                 ),
-                        )
+                            )
                     }),
             )
             .child(
-                v_flex()
-                    .p_3()
-                    .gap_2()
-                    .rounded(cx.theme().radius)
-                    .border_1()
-                    .border_color(cx.theme().border)
+                section_card(tr!("workspaces.team_secret_title"), cx)
+                    .child(form_row(
+                        tr!("workspaces.field_secret_key"),
+                        Input::new(&self.secret_key).small(),
+                        cx,
+                    ))
+                    .child(form_row(
+                        tr!("workspaces.field_secret_value"),
+                        Input::new(&self.secret_value).small(),
+                        cx,
+                    ))
+                    .child(form_row(
+                        tr!("workspaces.field_allowed_hosts"),
+                        Input::new(&self.secret_hosts).small(),
+                        cx,
+                    ))
                     .child(
-                        div()
-                            .text_sm()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child(tr!("workspaces.team_secret_title")),
-                    )
-                    .child(
-                        h_flex()
-                            .gap_2()
-                            .child(div().w_40().child(Input::new(&self.secret_key).small()))
-                            .child(div().flex_1().child(Input::new(&self.secret_value).small())),
-                    )
-                    .child(
-                        h_flex()
-                            .gap_2()
-                            .child(div().flex_1().child(Input::new(&self.secret_hosts).small()))
-                            .child(
-                                Button::new("ws-save-team-secret")
-                                    .primary()
-                                    .small()
-                                    .label(tr!("workspaces.save_team_secret"))
-                                    .on_click(cx.listener(|this, _, window, cx| {
-                                        let key = this.secret_key.read(cx).value().trim().to_string();
-                                        let val = this.secret_value.read(cx).value().to_string();
-                                        let hosts: Vec<String> = this
-                                            .secret_hosts
-                                            .read(cx)
-                                            .value()
-                                            .split(',')
-                                            .map(|s| s.trim().to_string())
-                                            .filter(|s| !s.is_empty())
-                                            .collect();
-                                        if key.is_empty() {
-                                            this.set_notice(true, "Key cannot be empty", cx);
-                                            return;
+                        h_flex().justify_end().child(
+                            Button::new("ws-save-team-secret")
+                                .primary()
+                                .small()
+                                .label(tr!("workspaces.save_team_secret"))
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    let key =
+                                        this.secret_key.read(cx).value().trim().to_string();
+                                    let val = this.secret_value.read(cx).value().to_string();
+                                    let hosts: Vec<String> = this
+                                        .secret_hosts
+                                        .read(cx)
+                                        .value()
+                                        .split(',')
+                                        .map(|s| s.trim().to_string())
+                                        .filter(|s| !s.is_empty())
+                                        .collect();
+                                    if key.is_empty() {
+                                        this.set_notice(
+                                            true,
+                                            tr!("workspaces.secret_key_required"),
+                                            cx,
+                                        );
+                                        return;
+                                    }
+                                    let entry = TeamSecretEntry {
+                                        key,
+                                        value: val,
+                                        allowed_hosts: hosts,
+                                        conceal_in_ui: true,
+                                        description: String::new(),
+                                    };
+                                    match workspaces::upsert_team_secret(cx, None, entry) {
+                                        Ok(()) => {
+                                            this.secret_key.update(cx, |s, cx| {
+                                                s.set_value(String::new(), window, cx)
+                                            });
+                                            this.secret_value.update(cx, |s, cx| {
+                                                s.set_value(String::new(), window, cx)
+                                            });
+                                            this.set_notice(false, tr!("common.done"), cx);
                                         }
-                                        let entry = TeamSecretEntry {
-                                            key,
-                                            value: val,
-                                            allowed_hosts: hosts,
-                                            conceal_in_ui: true,
-                                            description: String::new(),
-                                        };
-                                        match workspaces::upsert_team_secret(cx, None, entry) {
-                                            Ok(()) => {
-                                                this.secret_key.update(cx, |s, cx| {
-                                                    s.set_value(String::new(), window, cx)
-                                                });
-                                                this.secret_value.update(cx, |s, cx| {
-                                                    s.set_value(String::new(), window, cx)
-                                                });
-                                                this.set_notice(false, tr!("common.done"), cx);
-                                            }
-                                            Err(e) => this.set_notice(true, e.to_string(), cx),
-                                        }
-                                    })),
-                            ),
+                                        Err(e) => this.set_notice(true, e.to_string(), cx),
+                                    }
+                                })),
+                        ),
                     ),
             )
             .into_any_element()
@@ -959,70 +1168,106 @@ impl WorkspacesDialogView {
             }
         };
 
+        let s3_btn = {
+            let b = Button::new("ws-sync-s3")
+                .small()
+                .label("S3 / MinIO / R2 / OSS")
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.sync_backend = SyncBackendKind::S3;
+                    cx.notify();
+                }));
+            if self.sync_backend == SyncBackendKind::S3 {
+                b.primary()
+            } else {
+                b.outline()
+            }
+        };
+        let dav_btn = {
+            let b = Button::new("ws-sync-dav")
+                .small()
+                .label("WebDAV (Nextcloud / NAS)")
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.sync_backend = SyncBackendKind::WebDav;
+                    cx.notify();
+                }));
+            if self.sync_backend == SyncBackendKind::WebDav {
+                b.primary()
+            } else {
+                b.outline()
+            }
+        };
+
+        let backend_fields: AnyElement = match self.sync_backend {
+            SyncBackendKind::S3 => v_flex()
+                .gap_2p5()
+                .child(form_row(
+                    tr!("workspaces.field_s3_endpoint"),
+                    Input::new(&self.s3_endpoint).small(),
+                    cx,
+                ))
+                .child(form_row(
+                    tr!("workspaces.field_s3_bucket"),
+                    Input::new(&self.s3_bucket).small(),
+                    cx,
+                ))
+                .child(form_row(
+                    tr!("workspaces.field_s3_prefix"),
+                    Input::new(&self.s3_prefix).small(),
+                    cx,
+                ))
+                .child(form_row(
+                    tr!("workspaces.field_s3_region"),
+                    Input::new(&self.s3_region).small(),
+                    cx,
+                ))
+                .child(form_row(
+                    tr!("workspaces.field_s3_access_key"),
+                    Input::new(&self.s3_ak).small(),
+                    cx,
+                ))
+                .child(form_row(
+                    tr!("workspaces.field_s3_secret_key"),
+                    Input::new(&self.s3_sk).small(),
+                    cx,
+                ))
+                .into_any_element(),
+            SyncBackendKind::WebDav => v_flex()
+                .gap_2p5()
+                .child(form_row(
+                    tr!("workspaces.field_dav_url"),
+                    Input::new(&self.dav_url).small(),
+                    cx,
+                ))
+                .child(form_row(
+                    tr!("workspaces.field_dav_user"),
+                    Input::new(&self.dav_user).small(),
+                    cx,
+                ))
+                .child(form_row(
+                    tr!("workspaces.field_dav_pass"),
+                    Input::new(&self.dav_pass).small(),
+                    cx,
+                ))
+                .into_any_element(),
+        };
+
         v_flex()
             .gap_3()
             .children(status_line)
             .child(
-                h_flex()
-                    .gap_2()
-                    .child(
-                        Button::new("ws-sync-s3")
-                            .small()
-                            .outline()
-                            .label("S3 / MinIO / R2 / OSS")
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.sync_backend = SyncBackendKind::S3;
-                                cx.notify();
-                            })),
-                    )
-                    .child(
-                        Button::new("ws-sync-dav")
-                            .small()
-                            .outline()
-                            .label("WebDAV (Nextcloud / NAS)")
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.sync_backend = SyncBackendKind::WebDav;
-                                cx.notify();
-                            })),
-                    ),
-            )
-            .child(match self.sync_backend {
-                SyncBackendKind::S3 => v_flex()
-                    .gap_2()
-                    .child(Input::new(&self.s3_endpoint).small())
+                section_card(tr!("workspaces.tab_sync"), cx)
+                    .child(form_row(
+                        tr!("workspaces.field_sync_backend"),
+                        h_flex().gap_2().child(s3_btn).child(dav_btn),
+                        cx,
+                    ))
+                    .child(backend_fields)
                     .child(
                         h_flex()
-                            .gap_2()
-                            .child(div().flex_1().child(Input::new(&self.s3_bucket).small()))
-                            .child(div().flex_1().child(Input::new(&self.s3_prefix).small()))
-                            .child(div().w_32().child(Input::new(&self.s3_region).small())),
-                    )
-                    .child(
-                        h_flex()
-                            .gap_2()
-                            .child(div().flex_1().child(Input::new(&self.s3_ak).small()))
-                            .child(div().flex_1().child(Input::new(&self.s3_sk).small())),
-                    )
-                    .into_any_element(),
-                SyncBackendKind::WebDav => v_flex()
-                    .gap_2()
-                    .child(Input::new(&self.dav_url).small())
-                    .child(
-                        h_flex()
-                            .gap_2()
-                            .child(div().flex_1().child(Input::new(&self.dav_user).small()))
-                            .child(div().flex_1().child(Input::new(&self.dav_pass).small())),
-                    )
-                    .into_any_element(),
-            })
-            .child(
-                h_flex()
-                    .gap_4()
-                    .items_center()
-                    .child(
-                        h_flex()
-                            .gap_2()
+                            .pt_1()
+                            .justify_between()
                             .items_center()
+                            .child(div().text_xs().child(tr!("workspaces.sync_e2ee")))
                             .child(
                                 Switch::new("ws-sync-e2ee")
                                     .checked(self.sync_e2ee)
@@ -1030,13 +1275,13 @@ impl WorkspacesDialogView {
                                         this.sync_e2ee = *v;
                                         cx.notify();
                                     })),
-                            )
-                            .child(div().text_xs().child(tr!("workspaces.sync_e2ee"))),
+                            ),
                     )
                     .child(
                         h_flex()
-                            .gap_2()
+                            .justify_between()
                             .items_center()
+                            .child(div().text_xs().child(tr!("workspaces.sync_read_only")))
                             .child(
                                 Switch::new("ws-sync-ro")
                                     .checked(self.sync_read_only)
@@ -1044,48 +1289,55 @@ impl WorkspacesDialogView {
                                         this.sync_read_only = *v;
                                         cx.notify();
                                     })),
+                            ),
+                    )
+                    .child(
+                        h_flex()
+                            .pt_1()
+                            .gap_2()
+                            .child(
+                                Button::new("ws-sync-save")
+                                    .primary()
+                                    .small()
+                                    .label(tr!("workspaces.sync_save_config"))
+                                    .on_click(
+                                        cx.listener(|this, _, _, cx| this.save_sync_config(cx)),
+                                    ),
                             )
-                            .child(div().text_xs().child(tr!("workspaces.sync_read_only"))),
-                    ),
-            )
-            .child(
-                h_flex()
-                    .gap_2()
-                    .child(
-                        Button::new("ws-sync-save")
-                            .primary()
-                            .small()
-                            .label(tr!("workspaces.sync_save_config"))
-                            .on_click(cx.listener(|this, _, _, cx| this.save_sync_config(cx))),
-                    )
-                    .child(
-                        Button::new("ws-sync-run")
-                            .outline()
-                            .small()
-                            .label(tr!("workspaces.sync_now"))
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                if let Some(ws) = this.host.upgrade() {
-                                    workspaces::trigger_remote_sync(ws, window, cx);
-                                }
-                            })),
-                    )
-                    .child(
-                        Button::new("ws-sync-copy-tpl")
-                            .ghost()
-                            .small()
-                            .label(tr!("workspaces.sync_copy_template"))
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                if let Some(tpl) = workspaces::export_sync_template(cx) {
-                                    cx.write_to_clipboard(ClipboardItem::new_string(tpl));
-                                    this.set_notice(false, tr!("workspaces.copied_notice"), cx);
-                                }
-                            })),
+                            .child(
+                                Button::new("ws-sync-run")
+                                    .outline()
+                                    .small()
+                                    .label(tr!("workspaces.sync_now"))
+                                    .on_click(cx.listener(|this, _, window, cx| {
+                                        if let Some(ws) = this.host.upgrade() {
+                                            workspaces::trigger_remote_sync(ws, window, cx);
+                                        }
+                                    })),
+                            )
+                            .child(div().flex_1())
+                            .child(
+                                Button::new("ws-sync-copy-tpl")
+                                    .ghost()
+                                    .small()
+                                    .label(tr!("workspaces.sync_copy_template"))
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        if let Some(tpl) = workspaces::export_sync_template(cx) {
+                                            cx.write_to_clipboard(ClipboardItem::new_string(tpl));
+                                            this.set_notice(
+                                                false,
+                                                tr!("workspaces.copied_notice"),
+                                                cx,
+                                            );
+                                        }
+                                    })),
+                            ),
                     ),
             )
             .when(!conflicts.is_empty(), |col| {
                 col.child(
                     v_flex()
-                        .p_3()
+                        .p_3p5()
                         .gap_2()
                         .rounded(cx.theme().radius)
                         .border_1()
@@ -1170,61 +1422,96 @@ impl WorkspacesDialogView {
         v_flex()
             .gap_3()
             .child(
-                h_flex()
-                    .p_3()
-                    .justify_between()
-                    .items_center()
-                    .rounded(cx.theme().radius)
-                    .border_1()
-                    .border_color(cx.theme().border)
-                    .child(div().text_sm().child(tr!("workspaces.overrides_tls")))
-                    .child(Switch::new("ws-ov-tls").checked(eff_verify_tls).on_click(
-                        |checked, _, cx| {
-                            let v = *checked;
-                            workspaces::update_overrides(cx, |o| o.verify_tls = Some(v));
-                        },
-                    )),
-            )
-            .child(
-                h_flex()
-                    .gap_2()
+                section_card(tr!("workspaces.tab_network"), cx)
                     .child(
-                        div()
-                            .flex_1()
-                            .child(Input::new(&self.override_proxy).small()),
+                        h_flex()
+                            .justify_between()
+                            .items_center()
+                            .child(div().text_xs().child(tr!("workspaces.overrides_tls")))
+                            .child(Switch::new("ws-ov-tls").checked(eff_verify_tls).on_click(
+                                |checked, _, cx| {
+                                    let v = *checked;
+                                    workspaces::update_overrides(cx, |o| o.verify_tls = Some(v));
+                                },
+                            )),
                     )
+                    .child(form_row(
+                        tr!("workspaces.field_override_proxy"),
+                        Input::new(&self.override_proxy).small(),
+                        cx,
+                    ))
+                    .child(form_row(
+                        tr!("workspaces.field_override_timeout"),
+                        Input::new(&self.override_timeout).small(),
+                        cx,
+                    ))
                     .child(
-                        Button::new("ws-ov-save-proxy")
-                            .primary()
-                            .small()
-                            .label(tr!("common.save"))
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                let url = this.override_proxy.read(cx).value().trim().to_string();
-                                workspaces::update_overrides(cx, |o| {
-                                    o.proxy = if url.is_empty() {
-                                        None
-                                    } else {
-                                        Some(ProxySettings {
-                                            mode: ProxyMode::Manual,
-                                            url,
-                                            no_proxy: String::new(),
-                                        })
-                                    };
-                                });
-                                this.set_notice(false, tr!("common.done"), cx);
-                            })),
-                    )
-                    .child(
-                        Button::new("ws-ov-clear")
-                            .ghost()
-                            .small()
-                            .label(tr!("workspaces.overrides_clear"))
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                this.override_proxy
-                                    .update(cx, |s, cx| s.set_value(String::new(), window, cx));
-                                workspaces::update_overrides(cx, |o| *o = Default::default());
-                                this.set_notice(false, tr!("common.done"), cx);
-                            })),
+                        h_flex()
+                            .pt_1()
+                            .justify_end()
+                            .gap_2()
+                            .child(
+                                Button::new("ws-ov-clear")
+                                    .ghost()
+                                    .small()
+                                    .label(tr!("workspaces.overrides_clear"))
+                                    .on_click(cx.listener(|this, _, window, cx| {
+                                        this.override_proxy.update(cx, |s, cx| {
+                                            s.set_value(String::new(), window, cx)
+                                        });
+                                        this.override_timeout.update(cx, |s, cx| {
+                                            s.set_value(String::new(), window, cx)
+                                        });
+                                        workspaces::update_overrides(cx, |o| {
+                                            *o = Default::default()
+                                        });
+                                        this.set_notice(false, tr!("common.done"), cx);
+                                    })),
+                            )
+                            .child(
+                                Button::new("ws-ov-save")
+                                    .primary()
+                                    .small()
+                                    .label(tr!("common.save"))
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        let url =
+                                            this.override_proxy.read(cx).value().trim().to_string();
+                                        let timeout_raw = this
+                                            .override_timeout
+                                            .read(cx)
+                                            .value()
+                                            .trim()
+                                            .to_string();
+                                        let timeout_parsed = if timeout_raw.is_empty() {
+                                            None
+                                        } else {
+                                            match timeout_raw.parse::<u64>() {
+                                                Ok(v) => Some(v),
+                                                Err(_) => {
+                                                    this.set_notice(
+                                                        true,
+                                                        tr!("workspaces.invalid_timeout"),
+                                                        cx,
+                                                    );
+                                                    return;
+                                                }
+                                            }
+                                        };
+                                        workspaces::update_overrides(cx, |o| {
+                                            o.proxy = if url.is_empty() {
+                                                None
+                                            } else {
+                                                Some(ProxySettings {
+                                                    mode: ProxyMode::Manual,
+                                                    url,
+                                                    no_proxy: String::new(),
+                                                })
+                                            };
+                                            o.timeout_secs = timeout_parsed;
+                                        });
+                                        this.set_notice(false, tr!("common.done"), cx);
+                                    })),
+                            ),
                     ),
             )
             .into_any_element()
@@ -1263,6 +1550,13 @@ impl Render for WorkspacesDialogView {
                     Alert::info("ws-notice-ok", msg)
                 })
             })
-            .child(div().flex_1().min_h_0().overflow_hidden().child(body))
+            .child(
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .pr_2()
+                    .overflow_y_scrollbar()
+                    .child(body),
+            )
     }
 }

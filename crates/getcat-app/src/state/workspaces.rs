@@ -101,6 +101,7 @@ pub fn open_initial(app_root: PathBuf, prefer_os_keystore: bool) -> InitialWorks
                     storage: getcat_core::workspace::WorkspaceStorage::LegacyRoot,
                     sync: WorkspaceSyncConfig::None,
                     read_only: false,
+                    is_default: true,
                     last_opened_at: getcat_core::model::now_ms(),
                 }],
             }
