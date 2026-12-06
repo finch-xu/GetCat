@@ -843,9 +843,44 @@ impl VariablesSheet {
         let missing_count = crate::state::workspaces::effective_variables(cx, None)
             .missing_secrets
             .len();
+        let vaults_locked = crate::state::workspaces::has_locked_vaults(cx);
         v_flex()
             .flex_none()
             .gap_2()
+            .when(vaults_locked, |v| {
+                v.child(
+                    h_flex()
+                        .px_3()
+                        .py_2()
+                        .gap_2()
+                        .items_center()
+                        .justify_between()
+                        .rounded(cx.theme().radius)
+                        .border_1()
+                        .border_color(cx.theme().warning)
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .text_xs()
+                                .text_color(cx.theme().foreground)
+                                .child(tr!("workspaces.vault_locked_banner")),
+                        )
+                        .child(
+                            Button::new("vars-unlock-vaults")
+                                .outline()
+                                .xsmall()
+                                .accessibility_label(tr!("workspaces.unlock_vault_action"))
+                                .label(tr!("workspaces.unlock_vault_action"))
+                                .on_click(|_, _, cx| {
+                                    crate::state::workspaces::unlock_workspace_vaults(
+                                        cx,
+                                        |_, _| {},
+                                    );
+                                }),
+                        ),
+                )
+            })
             .when(missing_count > 0, |v| {
                 v.child(
                     Alert::warning(

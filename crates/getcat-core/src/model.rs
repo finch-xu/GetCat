@@ -1537,6 +1537,11 @@ pub struct AppSettings {
     pub timeline_expanded: bool,
     #[serde(default)]
     pub history: HistorySettings,
+    /// Opt-in integration with the host OS keychain (macOS Keychain / Windows DPAPI).
+    /// Disabled by default so GetCat never triggers OS keychain permission prompts unless
+    /// explicitly enabled; when disabled, keys stay in a strict `0600` local file.
+    #[serde(default)]
+    pub use_os_keychain: bool,
 }
 
 pub const EDITOR_FONT_SIZE_RANGE: std::ops::RangeInclusive<u32> = 10..=24;
@@ -1558,6 +1563,7 @@ impl Default for AppSettings {
             wrap_response_body: false,
             timeline_expanded: false,
             history: HistorySettings::default(),
+            use_os_keychain: false,
         }
     }
 }

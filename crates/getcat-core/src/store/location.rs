@@ -5,6 +5,8 @@ use super::{
     Layout, OAUTH_TOKENS_FILE, REQUESTS_DIR, SETTINGS_FILE, StoreError, VARIABLES_FILE,
     WORKSPACE_FILE, write_atomic,
 };
+use crate::crypto::keystore::{FALLBACK_KEYFILE_NAME, IDENTITY_PUBLIC_FILE};
+use crate::workspace::{APP_SETTINGS_FILE, WORKSPACES_REGISTRY_FILE};
 use serde::{Deserialize, Serialize};
 use std::{
     fs, io,
@@ -15,14 +17,18 @@ const CONFIG_FILE: &str = "storage-location.json";
 const PORTABLE_CONFIG_FILE: &str = "getcat-storage.json";
 const PORTABLE_DATA_DIR: &str = "GetCatData";
 const MIGRATION_MARKER: &str = ".getcat-migration-in-progress";
-const ROOT_FILES: [&str; 7] = [
+const ROOT_FILES: [&str; 11] = [
     WORKSPACE_FILE,
     SETTINGS_FILE,
+    APP_SETTINGS_FILE,
+    WORKSPACES_REGISTRY_FILE,
     VARIABLES_FILE,
     HISTORY_FILE,
     COLLECTIONS_FILE,
     COOKIES_FILE,
     OAUTH_TOKENS_FILE,
+    FALLBACK_KEYFILE_NAME,
+    IDENTITY_PUBLIC_FILE,
 ];
 /// 数据目录下要整体迁移的子目录，以及其中算作数据的文件扩展名。
 const DATA_DIRS: [(&str, &str); 3] = [

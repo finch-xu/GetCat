@@ -13208,17 +13208,22 @@ fn workspace_pq_security_policy_recipients_and_dotenv_import(cx: &mut TestAppCon
 
     visual_cx.update(|_, cx| {
         let h = workspaces::handle(cx).unwrap();
-        assert_eq!(h.policy_verification, PolicyVerification::Valid);
+        // Fresh workspace stays unsigned until the user explicitly initializes an identity or
+        // configures security policy (never eagerly touches the keystore on creation).
+        assert_eq!(h.policy_verification, PolicyVerification::Unsigned);
         assert!(workspaces::should_strip_shared_secrets(cx));
         assert!(workspaces::is_current_user_admin(cx));
 
-        // Admin can toggle encryption off for small teams and back on.
+        // Admin can toggle encryption off for small teams and back on (lazily creates & caches identity).
         workspaces::toggle_workspace_encryption(cx, false).unwrap();
         assert!(!workspaces::should_strip_shared_secrets(cx));
         assert_eq!(
             workspaces::handle(cx).unwrap().policy_verification,
             PolicyVerification::Valid
         );
+        assert!(workspaces::personal_kem_public_info(cx).is_some());
+        assert!(workspaces::personal_admin_public_info(cx).is_some());
+        assert!(workspaces::is_current_user_admin(cx));
         workspaces::toggle_workspace_encryption(cx, true).unwrap();
         assert!(workspaces::should_strip_shared_secrets(cx));
 
@@ -13252,4 +13257,181 @@ fn workspace_pq_security_policy_recipients_and_dotenv_import(cx: &mut TestAppCon
         assert_eq!(workspaces::active_entry(cx).unwrap().name, "Team API v2");
     });
     visual_cx.run_until_parked();
+}
+
+#[gpui_kit::test]
+fn os_keychain_defaults_off_and_lazy_operations_do_not_touch_keystore(cx: &mut TestAppContext) {
+    use crate::state::workspaces::{self, VaultUnlockState};
+    use getcat_core::crypto::keystore::{FALLBACK_KEYFILE_NAME, IDENTITY_PUBLIC_FILE};
+    use getcat_core::model::Variable;
+    use getcat_core::workspace::PolicyVerification;
+
+    cx.executor().allow_parking();
+    let dir = tempfile::tempdir().unwrap();
+    // Even with `allow_os_keychain = true` (production launch path), OS keychain stays off
+    // by default until the user explicitly enables `AppSettings::use_os_keychain`.
+    let initial = workspaces::open_initial(dir.path().to_path_buf(), true);
+    assert!(!initial.handle.keystore.uses_os_keychain());
+    assert_eq!(initial.handle.local_vault_state, VaultUnlockState::Empty);
+    assert_eq!(initial.handle.team_vault_state, VaultUnlockState::Empty);
+    assert!(!dir.path().join(FALLBACK_KEYFILE_NAME).exists());
+    assert!(!dir.path().join(IDENTITY_PUBLIC_FILE).exists());
+
+    let mut loaded = initial.loaded;
+    let store_res = initial.store;
+    let handle = initial.handle;
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+        crate::theme::install(cx);
+        crate::bridge::init(cx);
+        cx.set_global(handle);
+        crate::state::store::install(cx, store_res);
+        crate::state::settings::install(cx, initial.app_settings);
+        variables::install(cx, loaded.variables.take(), true);
+        collections::install(cx, loaded.collections.take(), true);
+        crate::state::cookies::load(cx, loaded.cookies.take(), true);
+        crate::state::oauth::load(cx, loaded.oauth_tokens.take(), true);
+    });
+
+    let (ws, visual_cx) = cx.add_window_view(|window, cx| Workspace::restore(loaded, window, cx));
+    visual_cx.run_until_parked();
+
+    // Reading public identity info or admin status in UI render never generates keys.
+    visual_cx.update(|_, cx| {
+        assert!(!crate::state::settings::current(cx).use_os_keychain);
+        assert!(workspaces::personal_kem_public_info(cx).is_none());
+        assert!(workspaces::personal_admin_public_info(cx).is_none());
+        assert!(workspaces::is_current_user_admin(cx));
+        assert!(!workspaces::has_locked_vaults(cx));
+
+        // Editing a normal (non-secret) variable must not create a master key or secrets.enc.
+        variables::update(cx, |sets| {
+            sets.globals.push(Variable {
+                key: "BASE_URL".into(),
+                value: "https://api.example.com".into(),
+                secret: false,
+                enabled: true,
+                description: String::new(),
+            });
+        });
+    });
+    visual_cx.run_until_parked();
+
+    assert!(!dir.path().join(FALLBACK_KEYFILE_NAME).exists());
+    let layout = visual_cx.update(|_, cx| workspaces::active_layout(cx).unwrap());
+    assert!(!layout.secrets_local_path().exists());
+
+    // Creating a new workspace before generating an identity also avoids touching the keystore.
+    visual_cx.update(|window, cx| {
+        workspaces::create_managed("Local Sandbox", None, ws.clone(), window, cx).unwrap();
+    });
+    visual_cx.run_until_parked();
+    assert!(!dir.path().join(FALLBACK_KEYFILE_NAME).exists());
+
+    // Explicit identity initialization generates keys and caches public info on disk.
+    let done = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let done_flag = done.clone();
+    visual_cx.update(|_, cx| {
+        workspaces::initialize_personal_identity(cx, move |res, _| {
+            assert!(res.is_ok());
+            done_flag.store(true, std::sync::atomic::Ordering::SeqCst);
+        });
+    });
+    visual_cx.run_until_parked();
+    assert!(done.load(std::sync::atomic::Ordering::SeqCst));
+    assert!(dir.path().join(FALLBACK_KEYFILE_NAME).is_file());
+    assert!(dir.path().join(IDENTITY_PUBLIC_FILE).is_file());
+
+    // Subsequent workspace creation silently signs using the already-initialized local identity.
+    visual_cx.update(|window, cx| {
+        assert!(workspaces::personal_kem_public_info(cx).is_some());
+        assert!(workspaces::personal_admin_public_info(cx).is_some());
+        workspaces::create_managed("Signed Workspace", None, ws.clone(), window, cx).unwrap();
+    });
+    visual_cx.run_until_parked();
+    visual_cx.update(|_, cx| {
+        assert_eq!(
+            workspaces::handle(cx).unwrap().policy_verification,
+            PolicyVerification::Valid
+        );
+    });
+}
+
+#[gpui_kit::test]
+fn locked_local_vault_is_never_clobbered_when_master_key_is_missing(cx: &mut TestAppContext) {
+    use crate::state::workspaces::{self, VaultUnlockState};
+    use getcat_core::crypto::random_bytes;
+    use getcat_core::crypto::vault::LocalSecrets;
+
+    cx.executor().allow_parking();
+    let dir = tempfile::tempdir().unwrap();
+
+    // First initialize workspace layout so we know where `secrets.enc` lives.
+    let first = workspaces::open_initial(dir.path().to_path_buf(), false);
+    let active = first.handle.registry.active().unwrap().clone();
+    let layout = active.layout(dir.path());
+    drop(first);
+
+    // Plant an existing `secrets.enc` encrypted with a key not present in `.keystore.local.json`
+    // (simulating a vault previously encrypted with an OS keychain master key).
+    let external_master = random_bytes::<32>().unwrap();
+    let mut original = LocalSecrets::default();
+    original.set_global("EXISTING_TOKEN", "keep-me-safe");
+    original
+        .save_encrypted(&layout.secrets_local_path(), &external_master)
+        .unwrap();
+    let original_ciphertext = std::fs::read(layout.secrets_local_path()).unwrap();
+
+    // Reopening with OS keychain disabled marks the vault Locked without touching OS keychain.
+    let initial = workspaces::open_initial(dir.path().to_path_buf(), true);
+    assert_eq!(initial.handle.local_vault_state, VaultUnlockState::Locked);
+
+    let mut loaded = initial.loaded;
+    let store_res = initial.store;
+    let handle = initial.handle;
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+        crate::theme::install(cx);
+        crate::bridge::init(cx);
+        cx.set_global(handle);
+        crate::state::store::install(cx, store_res);
+        crate::state::settings::install(cx, initial.app_settings);
+        variables::install(cx, loaded.variables.take(), true);
+        collections::install(cx, loaded.collections.take(), true);
+        crate::state::cookies::load(cx, loaded.cookies.take(), true);
+        crate::state::oauth::load(cx, loaded.oauth_tokens.take(), true);
+    });
+
+    // Attempting to save a new secret while the vault is locked must NOT overwrite `secrets.enc`.
+    cx.update(|cx| {
+        assert!(workspaces::has_locked_vaults(cx));
+        let imported = workspaces::import_dotenv(cx, None, "NEW_SECRET=abc\n");
+        assert_eq!(imported, 1);
+    });
+    cx.run_until_parked();
+
+    let after_ciphertext = std::fs::read(layout.secrets_local_path()).unwrap();
+    assert_eq!(after_ciphertext, original_ciphertext);
+    let decrypted =
+        LocalSecrets::load_encrypted(&layout.secrets_local_path(), &external_master).unwrap();
+    assert_eq!(decrypted.get_global("EXISTING_TOKEN"), Some("keep-me-safe"));
+}
+
+#[gpui_kit::test]
+fn settings_reset_preserves_use_os_keychain_choice(cx: &mut TestAppContext) {
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+        crate::theme::install(cx);
+        crate::bridge::init(cx);
+        crate::state::settings::install(cx, None);
+        crate::state::settings::update(cx, |s| {
+            s.use_os_keychain = true;
+            s.editor_font_size = 18;
+        });
+        assert!(crate::state::settings::current(cx).use_os_keychain);
+
+        crate::state::settings::reset(cx);
+        assert_eq!(crate::state::settings::current(cx).editor_font_size, 13);
+        assert!(crate::state::settings::current(cx).use_os_keychain);
+    });
 }

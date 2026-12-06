@@ -95,8 +95,14 @@ pub fn update(cx: &mut App, f: impl FnOnce(&mut AppSettings)) {
 }
 
 /// 恢复默认并落盘（设置对话框的"恢复默认"）。
+/// Keeps `use_os_keychain` unchanged because switching key storage backends requires explicit
+/// key migration and must not silently strand encrypted secrets.
 pub fn reset(cx: &mut App) {
-    update(cx, |s| *s = AppSettings::default());
+    let keep_keychain = current(cx).use_os_keychain;
+    update(cx, |s| {
+        *s = AppSettings::default();
+        s.use_os_keychain = keep_keychain;
+    });
 }
 
 /// Apply the stored preferences before the first window renders.

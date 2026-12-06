@@ -6,8 +6,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use getcat_core::crypto::{
-    AdminSigningKeyPair, HybridKemKeyPair,
-    keystore::{KeyStore, OsKeyStore},
+    AdminSigningKeyPair, CryptoError, HybridKemKeyPair,
+    keystore::{KeyStore, MASTER_KEY_ACCOUNT, OsKeyStore, PublicIdentity},
     vault::{LocalSecrets, TeamSecretEntry, TeamSecrets},
 };
 use getcat_core::model::{AppSettings, RequestSettings, Ulid, Variable, VariableSets};
@@ -46,6 +46,29 @@ pub enum SyncUiStatus {
     Error(String),
 }
 
+/// Unlock state of an encrypted vault file (`secrets.enc` or `secrets.shared.enc`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum VaultUnlockState {
+    /// No encrypted vault file exists on disk for this workspace.
+    #[default]
+    Empty,
+    /// Vault was decrypted and loaded into memory.
+    Unlocked,
+    /// Vault exists on disk but could not be decrypted non-interactively (e.g., OS keychain
+    /// requires interaction or key lives in another backend). Never overwritten while locked.
+    Locked,
+}
+
+/// Progress/result of toggling OS keychain integration and migrating existing keys.
+#[derive(Debug, Clone, Default)]
+pub enum KeychainMigrationStatus {
+    #[default]
+    Idle,
+    Migrating,
+    Done(usize),
+    Error(String),
+}
+
 /// Global workspace session state.
 pub struct WorkspacesHandle {
     pub app_root: PathBuf,
@@ -56,8 +79,12 @@ pub struct WorkspacesHandle {
     pub overrides: WorkspaceOverrides,
     pub local_overrides: LocalVariableOverrides,
     pub local_secrets: LocalSecrets,
+    pub local_vault_state: VaultUnlockState,
     pub team_secrets: TeamSecrets,
+    pub team_vault_state: VaultUnlockState,
+    pub public_identity: PublicIdentity,
     pub keystore: Arc<OsKeyStore>,
+    pub keychain_migration: KeychainMigrationStatus,
     pub git_branch: Option<String>,
     pub load_errors: Vec<LoadError>,
     pub external_change_pending: bool,
@@ -81,10 +108,20 @@ pub struct InitialWorkspaceOpen {
 
 /// Loads `app-settings.json` (falling back to legacy `settings.json`), initializes `workspaces.json`,
 /// and opens the active workspace's layout + vaults on a background thread.
-pub fn open_initial(app_root: PathBuf, prefer_os_keystore: bool) -> InitialWorkspaceOpen {
+///
+/// OS keychain integration is opt-in via `AppSettings::use_os_keychain` (default `false`);
+/// passing `allow_os_keychain = false` (used in tests) always disables OS keychain access.
+pub fn open_initial(app_root: PathBuf, allow_os_keychain: bool) -> InitialWorkspaceOpen {
     let manager = WorkspaceManager::new(app_root.clone());
-    let keystore = Arc::new(OsKeyStore::new(&app_root, prefer_os_keystore));
     let app_settings = load_app_settings(&app_root);
+    let use_os_keychain =
+        allow_os_keychain && app_settings.as_ref().is_some_and(|s| s.use_os_keychain);
+    let keystore = Arc::new(OsKeyStore::new(&app_root, use_os_keychain));
+
+    let mut public_identity = PublicIdentity::load(&app_root);
+    if !public_identity.is_complete() {
+        try_backfill_public_identity_silent(&app_root, &keystore, &mut public_identity);
+    }
 
     let registry = match manager.load_or_init() {
         Ok(reg) => reg,
@@ -120,7 +157,9 @@ pub fn open_initial(app_root: PathBuf, prefer_os_keystore: bool) -> InitialWorks
         overrides,
         local_overrides,
         local_secrets,
+        local_vault_state,
         team_secrets,
+        team_vault_state,
         git_branch,
     ) = open_workspace_bundle(&app_root, &active, &keystore);
     let load_errors = loaded.errors.clone();
@@ -135,8 +174,12 @@ pub fn open_initial(app_root: PathBuf, prefer_os_keystore: bool) -> InitialWorks
         overrides,
         local_overrides,
         local_secrets,
+        local_vault_state,
         team_secrets,
+        team_vault_state,
+        public_identity,
         keystore,
+        keychain_migration: KeychainMigrationStatus::Idle,
         git_branch,
         load_errors,
         external_change_pending: false,
@@ -169,7 +212,9 @@ fn open_workspace_bundle(
     WorkspaceOverrides,
     LocalVariableOverrides,
     LocalSecrets,
+    VaultUnlockState,
     TeamSecrets,
+    VaultUnlockState,
     Option<String>,
 ) {
     let layout = entry.layout(app_root);
@@ -189,29 +234,63 @@ fn open_workspace_bundle(
     let overrides = loaded.workspace_overrides.clone().unwrap_or_default();
     let local_overrides = loaded.local_overrides.clone().unwrap_or_default();
 
-    let local_secrets = match keystore.get_or_create_master_key() {
-        Ok(master) => LocalSecrets::load_encrypted(&layout.secrets_local_path(), &master)
-            .unwrap_or_else(|e| {
-                tracing::warn!(%e, "failed to decrypt local secrets.enc");
-                LocalSecrets::default()
-            }),
-        Err(e) => {
-            tracing::warn!(%e, "failed to obtain master key for local vault");
-            LocalSecrets::default()
-        }
-    };
-
-    let team_secrets = if layout.secrets_shared_path().is_file() {
-        match load_personal_kem(keystore) {
-            Ok(Some(kem)) => TeamSecrets::load_encrypted(&layout.secrets_shared_path(), None, &kem)
-                .unwrap_or_else(|e| {
-                    tracing::debug!(%e, "unable to decrypt secrets.shared.enc with current identity");
-                    TeamSecrets::default()
-                }),
-            _ => TeamSecrets::default(),
+    // Never touch the keystore or create keys when `secrets.enc` does not exist on disk.
+    // When it does exist, only attempt a non-interactive read so launching/switching never pops
+    // an OS password prompt.
+    let (local_secrets, local_vault_state) = if layout.secrets_local_path().is_file() {
+        match keystore.get_master_key_silent() {
+            Ok(Some(master)) => {
+                match LocalSecrets::load_encrypted(&layout.secrets_local_path(), &master) {
+                    Ok(secrets) => (secrets, VaultUnlockState::Unlocked),
+                    Err(e) => {
+                        tracing::warn!(%e, "failed to decrypt local secrets.enc; keeping vault locked");
+                        (LocalSecrets::default(), VaultUnlockState::Locked)
+                    }
+                }
+            }
+            Ok(None) => {
+                tracing::info!(
+                    "secrets.enc present but no master key available in active keystore; keeping vault locked"
+                );
+                (LocalSecrets::default(), VaultUnlockState::Locked)
+            }
+            Err(CryptoError::KeystoreInteractionRequired | CryptoError::KeystoreAccessDenied) => {
+                tracing::debug!(
+                    "OS keychain requires interaction to decrypt secrets.enc; deferring unlock"
+                );
+                (LocalSecrets::default(), VaultUnlockState::Locked)
+            }
+            Err(e) => {
+                tracing::warn!(%e, "failed to read master key for local vault; keeping vault locked");
+                (LocalSecrets::default(), VaultUnlockState::Locked)
+            }
         }
     } else {
-        TeamSecrets::default()
+        (LocalSecrets::default(), VaultUnlockState::Empty)
+    };
+
+    let (team_secrets, team_vault_state) = if layout.secrets_shared_path().is_file() {
+        match load_personal_kem_silent(keystore) {
+            Ok(Some(kem)) => {
+                match TeamSecrets::load_encrypted(&layout.secrets_shared_path(), None, &kem) {
+                    Ok(secrets) => (secrets, VaultUnlockState::Unlocked),
+                    Err(e) => {
+                        tracing::debug!(%e, "unable to decrypt secrets.shared.enc with current identity");
+                        (TeamSecrets::default(), VaultUnlockState::Locked)
+                    }
+                }
+            }
+            Ok(None)
+            | Err(CryptoError::KeystoreInteractionRequired | CryptoError::KeystoreAccessDenied) => {
+                (TeamSecrets::default(), VaultUnlockState::Locked)
+            }
+            Err(e) => {
+                tracing::debug!(%e, "failed to probe personal KEM identity for secrets.shared.enc");
+                (TeamSecrets::default(), VaultUnlockState::Locked)
+            }
+        }
+    } else {
+        (TeamSecrets::default(), VaultUnlockState::Empty)
     };
 
     let git_branch = git::current_git_branch(layout.shared_root());
@@ -223,7 +302,9 @@ fn open_workspace_bundle(
         overrides,
         local_overrides,
         local_secrets,
+        local_vault_state,
         team_secrets,
+        team_vault_state,
         git_branch,
     )
 }
@@ -323,10 +404,8 @@ pub fn suppress_watcher(cx: &App) {
     }
 }
 
-/// Ensures the current user has a persistent post-quantum KEM identity in the OS keystore.
-pub fn ensure_personal_kem(
-    keystore: &OsKeyStore,
-) -> Result<HybridKemKeyPair, getcat_core::crypto::CryptoError> {
+/// Ensures the current user has a persistent post-quantum KEM identity in the keystore.
+pub fn ensure_personal_kem(keystore: &OsKeyStore) -> Result<HybridKemKeyPair, CryptoError> {
     if let Some(kp) = load_personal_kem(keystore)? {
         return Ok(kp);
     }
@@ -336,10 +415,17 @@ pub fn ensure_personal_kem(
     Ok(kp)
 }
 
-fn load_personal_kem(
-    keystore: &OsKeyStore,
-) -> Result<Option<HybridKemKeyPair>, getcat_core::crypto::CryptoError> {
+fn load_personal_kem(keystore: &OsKeyStore) -> Result<Option<HybridKemKeyPair>, CryptoError> {
     match keystore.get_secret(PERSONAL_KEM_ACCOUNT)? {
+        Some(bytes) => Ok(Some(HybridKemKeyPair::from_secret_bytes(&bytes)?)),
+        None => Ok(None),
+    }
+}
+
+fn load_personal_kem_silent(
+    keystore: &OsKeyStore,
+) -> Result<Option<HybridKemKeyPair>, CryptoError> {
+    match keystore.get_secret_silent(PERSONAL_KEM_ACCOUNT)? {
         Some(bytes) => Ok(Some(HybridKemKeyPair::from_secret_bytes(&bytes)?)),
         None => Ok(None),
     }
@@ -348,31 +434,108 @@ fn load_personal_kem(
 /// Ensures the current user has a persistent post-quantum `ML-DSA-65` admin signing identity.
 pub fn ensure_personal_admin_sig(
     keystore: &OsKeyStore,
-) -> Result<AdminSigningKeyPair, getcat_core::crypto::CryptoError> {
-    if let Some(bytes) = keystore.get_secret(PERSONAL_ADMIN_SIG_ACCOUNT)?
-        && bytes.len() == 32
-    {
-        let mut seed = [0u8; 32];
-        seed.copy_from_slice(&bytes);
-        return AdminSigningKeyPair::from_seed(seed);
+) -> Result<AdminSigningKeyPair, CryptoError> {
+    if let Some(kp) = load_personal_admin_sig(keystore)? {
+        return Ok(kp);
     }
     let kp = AdminSigningKeyPair::generate()?;
     keystore.set_secret(PERSONAL_ADMIN_SIG_ACCOUNT, kp.seed_bytes())?;
     Ok(kp)
 }
 
+fn load_personal_admin_sig(
+    keystore: &OsKeyStore,
+) -> Result<Option<AdminSigningKeyPair>, CryptoError> {
+    let raw = keystore.get_secret(PERSONAL_ADMIN_SIG_ACCOUNT)?;
+    decode_admin_sig(raw.as_deref().map(Vec::as_slice))
+}
+
+fn load_personal_admin_sig_silent(
+    keystore: &OsKeyStore,
+) -> Result<Option<AdminSigningKeyPair>, CryptoError> {
+    let raw = keystore.get_secret_silent(PERSONAL_ADMIN_SIG_ACCOUNT)?;
+    decode_admin_sig(raw.as_deref().map(Vec::as_slice))
+}
+
+fn decode_admin_sig(raw: Option<&[u8]>) -> Result<Option<AdminSigningKeyPair>, CryptoError> {
+    match raw {
+        Some(bytes) if bytes.len() == 32 => {
+            let mut seed = [0u8; 32];
+            seed.copy_from_slice(bytes);
+            Ok(Some(AdminSigningKeyPair::from_seed(seed)?))
+        }
+        Some(_) => Err(CryptoError::InvalidEncoding(
+            "admin signing key seed has unexpected length".into(),
+        )),
+        None => Ok(None),
+    }
+}
+
+/// Populates missing public identity fields using non-interactive probes only.
+/// Never triggers an OS keychain prompt or generates new keys.
+fn try_backfill_public_identity_silent(
+    app_root: &Path,
+    keystore: &OsKeyStore,
+    pub_id: &mut PublicIdentity,
+) {
+    let mut changed = false;
+    if pub_id.kem_public_key_b64.is_none()
+        && let Ok(Some(kem)) = load_personal_kem_silent(keystore)
+    {
+        pub_id.kem_public_key_b64 = Some(kem.public_key_b64());
+        pub_id.kem_fingerprint = Some(kem.fingerprint());
+        changed = true;
+    }
+    if pub_id.admin_verify_key_b64.is_none()
+        && let Ok(Some(admin)) = load_personal_admin_sig_silent(keystore)
+    {
+        pub_id.admin_verify_key_b64 = Some(admin.public_key_b64());
+        pub_id.admin_fingerprint = Some(admin.fingerprint());
+        changed = true;
+    }
+    if changed {
+        let _ = pub_id.save(app_root);
+    }
+}
+
+fn record_public_identity(
+    cx: &mut App,
+    kem: Option<&HybridKemKeyPair>,
+    admin: Option<&AdminSigningKeyPair>,
+) {
+    if !cx.has_global::<WorkspacesHandle>() {
+        return;
+    }
+    let (app_root, pub_id, changed) = {
+        let h = cx.global_mut::<WorkspacesHandle>();
+        let before = h.public_identity.clone();
+        if let Some(kp) = kem {
+            h.public_identity.kem_public_key_b64 = Some(kp.public_key_b64());
+            h.public_identity.kem_fingerprint = Some(kp.fingerprint());
+        }
+        if let Some(kp) = admin {
+            h.public_identity.admin_verify_key_b64 = Some(kp.public_key_b64());
+            h.public_identity.admin_fingerprint = Some(kp.fingerprint());
+        }
+        let changed = h.public_identity != before;
+        (h.app_root.clone(), h.public_identity.clone(), changed)
+    };
+    if changed {
+        let _ = pub_id.save(&app_root);
+    }
+}
+
+/// Pure in-memory read of cached KEM `(public_key_b64, fingerprint)` — never touches the keystore.
 pub fn personal_kem_public_info(cx: &App) -> Option<(String, String)> {
-    let ks = &handle(cx)?.keystore;
-    let kp = ensure_personal_kem(ks).ok()?;
-    Some((kp.public_key_b64(), kp.fingerprint()))
+    handle(cx)?.public_identity.kem_info()
 }
 
+/// Pure in-memory read of cached admin `(verify_key_b64, fingerprint)` — never touches the keystore.
 pub fn personal_admin_public_info(cx: &App) -> Option<(String, String)> {
-    let ks = &handle(cx)?.keystore;
-    let kp = ensure_personal_admin_sig(ks).ok()?;
-    Some((kp.public_key_b64(), kp.fingerprint()))
+    handle(cx)?.public_identity.admin_info()
 }
 
+/// Pure in-memory admin check against cached public identity — never touches the keystore.
 pub fn is_current_user_admin(cx: &App) -> bool {
     let Some(h) = handle(cx) else {
         return false;
@@ -384,9 +547,313 @@ pub fn is_current_user_admin(cx: &App) -> bool {
     if meta.security_policy.admins.is_empty() {
         return true;
     }
-    ensure_personal_admin_sig(&h.keystore)
-        .ok()
-        .is_some_and(|kp| meta.admin_id_for_key(&kp).is_some())
+    h.public_identity
+        .admin_verify_key_b64
+        .as_deref()
+        .is_some_and(|key| {
+            meta.security_policy
+                .admins
+                .iter()
+                .any(|a| a.verify_key == key)
+        })
+}
+
+/// Returns true if either the local or team encrypted vault on disk is currently locked.
+pub fn has_locked_vaults(cx: &App) -> bool {
+    handle(cx).is_some_and(|h| {
+        h.local_vault_state == VaultUnlockState::Locked
+            || h.team_vault_state == VaultUnlockState::Locked
+    })
+}
+
+/// Explicitly generates (or loads) the device's personal post-quantum KEM + admin signing
+/// identities on a background thread and caches their non-secret public metadata on disk.
+pub fn initialize_personal_identity(
+    cx: &mut App,
+    on_done: impl FnOnce(Result<(), String>, &mut App) + 'static,
+) {
+    let Some((app_root, keystore, layout, team_locked)) = handle(cx).and_then(|h| {
+        let layout = h.registry.active().map(|e| e.layout(&h.app_root))?;
+        Some((
+            h.app_root.clone(),
+            h.keystore.clone(),
+            layout,
+            h.team_vault_state == VaultUnlockState::Locked,
+        ))
+    }) else {
+        on_done(Err("Workspace state unavailable".into()), cx);
+        return;
+    };
+
+    cx.spawn(async move |cx| {
+        let outcome = cx
+            .background_spawn(async move {
+                let kem = ensure_personal_kem(&keystore).map_err(|e| e.to_string())?;
+                let admin = ensure_personal_admin_sig(&keystore).map_err(|e| e.to_string())?;
+                let pub_id = PublicIdentity {
+                    kem_public_key_b64: Some(kem.public_key_b64()),
+                    kem_fingerprint: Some(kem.fingerprint()),
+                    admin_verify_key_b64: Some(admin.public_key_b64()),
+                    admin_fingerprint: Some(admin.fingerprint()),
+                };
+                let _ = pub_id.save(&app_root);
+                let unlocked_team = if team_locked && layout.secrets_shared_path().is_file() {
+                    TeamSecrets::load_encrypted(&layout.secrets_shared_path(), None, &kem).ok()
+                } else {
+                    None
+                };
+                Ok::<_, String>((pub_id, unlocked_team))
+            })
+            .await;
+
+        cx.update(|cx| match outcome {
+            Ok((pub_id, unlocked_team)) => {
+                if cx.has_global::<WorkspacesHandle>() {
+                    let h = cx.global_mut::<WorkspacesHandle>();
+                    h.public_identity = pub_id;
+                    if let Some(team) = unlocked_team {
+                        h.team_secrets = team;
+                        h.team_vault_state = VaultUnlockState::Unlocked;
+                    }
+                }
+                cx.refresh_windows();
+                on_done(Ok(()), cx);
+            }
+            Err(err) => {
+                on_done(Err(err), cx);
+            }
+        });
+    })
+    .detach();
+}
+
+/// Explicitly unlocks any locked local (`secrets.enc`) and/or team (`secrets.shared.enc`) vaults
+/// for the active workspace on a background thread.
+pub fn unlock_workspace_vaults(
+    cx: &mut App,
+    on_done: impl FnOnce(Result<(), String>, &mut App) + 'static,
+) {
+    let Some((app_root, keystore, layout, local_locked, team_locked)) = handle(cx).and_then(|h| {
+        let layout = h.registry.active().map(|e| e.layout(&h.app_root))?;
+        Some((
+            h.app_root.clone(),
+            h.keystore.clone(),
+            layout,
+            h.local_vault_state == VaultUnlockState::Locked,
+            h.team_vault_state == VaultUnlockState::Locked,
+        ))
+    }) else {
+        on_done(Err("Workspace state unavailable".into()), cx);
+        return;
+    };
+
+    cx.spawn(async move |cx| {
+        let outcome = cx
+            .background_spawn(async move {
+                let mut local_result: Option<LocalSecrets> = None;
+                let mut team_result: Option<TeamSecrets> = None;
+                let mut pub_kem: Option<(String, String)> = None;
+                let mut first_err: Option<String> = None;
+
+                if local_locked && layout.secrets_local_path().is_file() {
+                    match keystore.get_master_key() {
+                        Ok(Some(master)) => {
+                            match LocalSecrets::load_encrypted(
+                                &layout.secrets_local_path(),
+                                &master,
+                            ) {
+                                Ok(secrets) => local_result = Some(secrets),
+                                Err(e) => first_err = Some(e.to_string()),
+                            }
+                        }
+                        Ok(None) => {
+                            first_err = Some(
+                                "Master key not found in the active keystore backend".to_string(),
+                            );
+                        }
+                        Err(e) => first_err = Some(e.to_string()),
+                    }
+                }
+
+                if team_locked && layout.secrets_shared_path().is_file() {
+                    match load_personal_kem(&keystore) {
+                        Ok(Some(kem)) => {
+                            pub_kem = Some((kem.public_key_b64(), kem.fingerprint()));
+                            match TeamSecrets::load_encrypted(
+                                &layout.secrets_shared_path(),
+                                None,
+                                &kem,
+                            ) {
+                                Ok(team) => team_result = Some(team),
+                                Err(e) => {
+                                    if first_err.is_none() {
+                                        first_err = Some(e.to_string());
+                                    }
+                                }
+                            }
+                        }
+                        Ok(None) => {
+                            if first_err.is_none() {
+                                first_err = Some(
+                                    "Personal KEM identity not found in the active keystore"
+                                        .to_string(),
+                                );
+                            }
+                        }
+                        Err(e) => {
+                            if first_err.is_none() {
+                                first_err = Some(e.to_string());
+                            }
+                        }
+                    }
+                }
+
+                (app_root, local_result, team_result, pub_kem, first_err)
+            })
+            .await;
+
+        cx.update(|cx| {
+            let (app_root, local_result, team_result, pub_kem, first_err) = outcome;
+            if cx.has_global::<WorkspacesHandle>() {
+                let h = cx.global_mut::<WorkspacesHandle>();
+                if let Some(local) = local_result {
+                    h.local_secrets = local;
+                    h.local_vault_state = VaultUnlockState::Unlocked;
+                }
+                if let Some(team) = team_result {
+                    h.team_secrets = team;
+                    h.team_vault_state = VaultUnlockState::Unlocked;
+                }
+                if let Some((pub_b64, fp)) = pub_kem
+                    && h.public_identity.kem_public_key_b64.is_none()
+                {
+                    h.public_identity.kem_public_key_b64 = Some(pub_b64);
+                    h.public_identity.kem_fingerprint = Some(fp);
+                    let _ = h.public_identity.save(&app_root);
+                }
+            }
+            cx.refresh_windows();
+            match first_err {
+                Some(err) => on_done(Err(err), cx),
+                None => on_done(Ok(()), cx),
+            }
+        });
+    })
+    .detach();
+}
+
+/// Enumerates all known keystore account names for key migration between backends.
+pub fn known_keystore_accounts(registry: &WorkspaceRegistry) -> Vec<String> {
+    let mut accounts = vec![
+        MASTER_KEY_ACCOUNT.to_string(),
+        PERSONAL_KEM_ACCOUNT.to_string(),
+        PERSONAL_ADMIN_SIG_ACCOUNT.to_string(),
+    ];
+    for entry in &registry.workspaces {
+        accounts.push(sync_cred_account(entry.local_state_id));
+    }
+    accounts
+}
+
+/// Toggles opt-in OS keychain integration (`AppSettings::use_os_keychain`), migrating existing
+/// keys safely on a background thread before committing the preference change.
+pub fn set_use_os_keychain(enabled: bool, cx: &mut App) {
+    let Some((keystore, known_accounts, app_root, active_layout, local_locked, team_locked)) =
+        handle(cx).and_then(|h| {
+            if matches!(h.keychain_migration, KeychainMigrationStatus::Migrating) {
+                return None;
+            }
+            Some((
+                h.keystore.clone(),
+                known_keystore_accounts(&h.registry),
+                h.app_root.clone(),
+                h.registry.active().map(|e| e.layout(&h.app_root)),
+                h.local_vault_state == VaultUnlockState::Locked,
+                h.team_vault_state == VaultUnlockState::Locked,
+            ))
+        })
+    else {
+        return;
+    };
+
+    if settings::current(cx).use_os_keychain == enabled && keystore.uses_os_keychain() == enabled {
+        return;
+    }
+
+    cx.global_mut::<WorkspacesHandle>().keychain_migration = KeychainMigrationStatus::Migrating;
+    cx.refresh_windows();
+
+    cx.spawn(async move |cx| {
+        let outcome = cx
+            .background_spawn(async move {
+                let migrated = if enabled {
+                    keystore.migrate_to_os_keychain()
+                } else {
+                    keystore.migrate_to_local_file(&known_accounts)
+                }
+                .map_err(|e| e.to_string())?;
+
+                // After switching backends, try non-interactively unlocking any locked vaults
+                // and backfilling public identity metadata.
+                let mut unlocked_local = None;
+                let mut unlocked_team = None;
+                let mut pub_id = PublicIdentity::load(&app_root);
+                if !pub_id.is_complete() {
+                    try_backfill_public_identity_silent(&app_root, &keystore, &mut pub_id);
+                }
+                if let Some(ref layout) = active_layout {
+                    if local_locked
+                        && layout.secrets_local_path().is_file()
+                        && let Ok(Some(master)) = keystore.get_master_key_silent()
+                        && let Ok(local) =
+                            LocalSecrets::load_encrypted(&layout.secrets_local_path(), &master)
+                    {
+                        unlocked_local = Some(local);
+                    }
+                    if team_locked
+                        && layout.secrets_shared_path().is_file()
+                        && let Ok(Some(kem)) = load_personal_kem_silent(&keystore)
+                        && let Ok(team) =
+                            TeamSecrets::load_encrypted(&layout.secrets_shared_path(), None, &kem)
+                    {
+                        unlocked_team = Some(team);
+                    }
+                }
+                Ok::<_, String>((migrated, pub_id, unlocked_local, unlocked_team))
+            })
+            .await;
+
+        cx.update(|cx| {
+            match outcome {
+                Ok((migrated, pub_id, unlocked_local, unlocked_team)) => {
+                    settings::update(cx, |s| s.use_os_keychain = enabled);
+                    if cx.has_global::<WorkspacesHandle>() {
+                        let h = cx.global_mut::<WorkspacesHandle>();
+                        h.keychain_migration = KeychainMigrationStatus::Done(migrated);
+                        if !pub_id.is_empty() {
+                            h.public_identity = pub_id;
+                        }
+                        if let Some(local) = unlocked_local {
+                            h.local_secrets = local;
+                            h.local_vault_state = VaultUnlockState::Unlocked;
+                        }
+                        if let Some(team) = unlocked_team {
+                            h.team_secrets = team;
+                            h.team_vault_state = VaultUnlockState::Unlocked;
+                        }
+                    }
+                }
+                Err(err) => {
+                    if cx.has_global::<WorkspacesHandle>() {
+                        cx.global_mut::<WorkspacesHandle>().keychain_migration =
+                            KeychainMigrationStatus::Error(err);
+                    }
+                }
+            }
+            cx.refresh_windows();
+        });
+    })
+    .detach();
 }
 
 /// Updates machine-local per-workspace network/TLS overrides and rebuilds HTTP clients.
@@ -482,7 +949,24 @@ pub fn set_local_var_override(
     cx.refresh_windows();
 }
 
+fn merge_local_secrets(base: &mut LocalSecrets, overlay: &LocalSecrets) {
+    for (k, v) in &overlay.globals {
+        base.set_global(k.clone(), v.clone());
+    }
+    for (env_id, map) in &overlay.environments {
+        for (k, v) in map {
+            base.set_env(*env_id, k.clone(), v.clone());
+        }
+    }
+    for (folder_id, map) in &overlay.folders {
+        for (k, v) in map {
+            base.set_folder(*folder_id, k.clone(), v.clone());
+        }
+    }
+}
+
 /// Persists secret variable values into the encrypted machine-local vault (`secrets.enc`).
+/// Skips touching the keystore entirely when no secret values were added or modified.
 pub fn sync_local_secrets_from_sets(cx: &mut App, sets: &VariableSets) {
     if !cx.has_global::<WorkspacesHandle>() {
         return;
@@ -490,46 +974,78 @@ pub fn sync_local_secrets_from_sets(cx: &mut App, sets: &VariableSets) {
     let Some(layout) = active_layout(cx) else {
         return;
     };
-    let (secrets, keystore) = {
+    let (secrets, keystore, was_locked) = {
         let h = cx.global_mut::<WorkspacesHandle>();
+        let mut next = h.local_secrets.clone();
         for v in sets
             .globals
             .iter()
-            .filter(|v| v.secret && !v.key.is_empty())
+            .filter(|v| v.secret && !v.key.is_empty() && !v.value.is_empty())
         {
-            if !v.value.is_empty() {
-                h.local_secrets.set_global(v.key.clone(), v.value.clone());
-            }
+            next.set_global(v.key.clone(), v.value.clone());
         }
         for env in &sets.environments {
             for v in env
                 .variables
                 .iter()
-                .filter(|v| v.secret && !v.key.is_empty())
+                .filter(|v| v.secret && !v.key.is_empty() && !v.value.is_empty())
             {
-                if !v.value.is_empty() {
-                    h.local_secrets
-                        .set_env(env.id, v.key.clone(), v.value.clone());
-                }
+                next.set_env(env.id, v.key.clone(), v.value.clone());
             }
         }
         for (fid, vars_list) in &sets.folders {
-            for v in vars_list.iter().filter(|v| v.secret && !v.key.is_empty()) {
-                if !v.value.is_empty() {
-                    h.local_secrets
-                        .set_folder(*fid, v.key.clone(), v.value.clone());
-                }
+            for v in vars_list
+                .iter()
+                .filter(|v| v.secret && !v.key.is_empty() && !v.value.is_empty())
+            {
+                next.set_folder(*fid, v.key.clone(), v.value.clone());
             }
         }
-        (h.local_secrets.clone(), h.keystore.clone())
+        if next == h.local_secrets {
+            return;
+        }
+        h.local_secrets = next.clone();
+        (
+            next,
+            h.keystore.clone(),
+            h.local_vault_state == VaultUnlockState::Locked,
+        )
     };
     let path = layout.secrets_local_path();
-    cx.background_spawn(async move {
-        if let Ok(master) = keystore.get_or_create_master_key()
-            && let Err(e) = secrets.save_encrypted(&path, &master)
-        {
-            tracing::warn!(%e, "failed to save encrypted secrets.enc");
-        }
+    cx.spawn(async move |cx| {
+        let saved = cx
+            .background_spawn(async move {
+                if was_locked && path.is_file() {
+                    // Never clobber an existing locked vault: decrypt and merge first.
+                    let Some(master) = keystore.get_master_key()? else {
+                        return Err(CryptoError::Keystore(
+                            "existing secrets.enc is locked; refusing to overwrite".into(),
+                        ));
+                    };
+                    let mut existing = LocalSecrets::load_encrypted(&path, &master)?;
+                    merge_local_secrets(&mut existing, &secrets);
+                    existing.save_encrypted(&path, &master)?;
+                    Ok(existing)
+                } else {
+                    let master = keystore.get_or_create_master_key()?;
+                    secrets.save_encrypted(&path, &master)?;
+                    Ok(secrets)
+                }
+            })
+            .await;
+
+        cx.update(|cx| match saved {
+            Ok(merged) => {
+                if cx.has_global::<WorkspacesHandle>() {
+                    let h = cx.global_mut::<WorkspacesHandle>();
+                    h.local_secrets = merged;
+                    h.local_vault_state = VaultUnlockState::Unlocked;
+                }
+            }
+            Err(e) => {
+                tracing::warn!(%e, "failed to save encrypted secrets.enc");
+            }
+        });
     })
     .detach();
 }
@@ -561,33 +1077,39 @@ pub fn import_dotenv(cx: &mut App, env_id: Option<Ulid>, text: &str) -> usize {
 
 /// Admin-only toggle of workspace encryption policy (re-signed with `ML-DSA-65`).
 pub fn toggle_workspace_encryption(cx: &mut App, enabled: bool) -> Result<(), WorkspaceError> {
-    let (mut meta, ks) = {
+    let (existing_meta, entry_opt, ks) = {
         let h = cx.global::<WorkspacesHandle>();
-        let ks = h.keystore.clone();
-        let meta = match &h.active_meta {
-            Some(m) => m.clone(),
-            None => {
-                let entry = h.registry.active().ok_or(WorkspaceError::AdminRequired)?;
-                let admin_sig = ensure_personal_admin_sig(&ks)?;
-                let kem = ensure_personal_kem(&ks)?;
-                let mut m = WorkspaceMeta::new_signed(&entry.name, "Owner", &admin_sig, &kem)?;
-                m.id = entry.workspace_id;
-                m.sign_policy(m.security_policy.admins[0].id, &admin_sig)?;
-                m
-            }
-        };
-        (meta, ks)
+        (
+            h.active_meta.clone(),
+            h.registry.active().cloned(),
+            h.keystore.clone(),
+        )
     };
     let admin_sig = ensure_personal_admin_sig(&ks)?;
-    if meta.security_policy.admins.is_empty() {
-        let kem = ensure_personal_kem(&ks)?;
-        let mut signed = WorkspaceMeta::new_signed(&meta.name, "Owner", &admin_sig, &kem)?;
-        signed.id = meta.id;
-        signed.description = meta.description.clone();
-        signed.default_request = meta.default_request.clone();
-        signed.sign_policy(signed.security_policy.admins[0].id, &admin_sig)?;
-        meta = signed;
-    }
+    let mut created_kem: Option<HybridKemKeyPair> = None;
+    let mut meta = match existing_meta {
+        Some(m) if !m.security_policy.admins.is_empty() => m,
+        Some(m) => {
+            let kem = ensure_personal_kem(&ks)?;
+            let mut signed = WorkspaceMeta::new_signed(&m.name, "Owner", &admin_sig, &kem)?;
+            signed.id = m.id;
+            signed.description = m.description;
+            signed.default_request = m.default_request;
+            signed.sign_policy(signed.security_policy.admins[0].id, &admin_sig)?;
+            created_kem = Some(kem);
+            signed
+        }
+        None => {
+            let entry = entry_opt.ok_or(WorkspaceError::AdminRequired)?;
+            let kem = ensure_personal_kem(&ks)?;
+            let mut m = WorkspaceMeta::new_signed(&entry.name, "Owner", &admin_sig, &kem)?;
+            m.id = entry.workspace_id;
+            m.sign_policy(m.security_policy.admins[0].id, &admin_sig)?;
+            created_kem = Some(kem);
+            m
+        }
+    };
+    record_public_identity(cx, created_kem.as_ref(), Some(&admin_sig));
     meta.set_encryption_enabled(enabled, &admin_sig)?;
     persist_updated_meta(cx, meta);
     Ok(())
@@ -600,24 +1122,46 @@ pub fn add_team_recipient(
     kem_public_key_b64: &str,
     role: RecipientRole,
 ) -> Result<Ulid, WorkspaceError> {
-    let (mut meta, ks, team_secrets, layout) = {
+    let (existing_meta, entry, ks, team_secrets, layout) = {
         let h = cx.global::<WorkspacesHandle>();
-        let entry = h.registry.active().ok_or(WorkspaceError::AdminRequired)?;
-        let ks = h.keystore.clone();
-        let meta = match &h.active_meta {
-            Some(m) if !m.security_policy.admins.is_empty() => m.clone(),
-            _ => {
-                let admin_sig = ensure_personal_admin_sig(&ks)?;
-                let kem = ensure_personal_kem(&ks)?;
-                let mut m = WorkspaceMeta::new_signed(&entry.name, "Owner", &admin_sig, &kem)?;
-                m.id = entry.workspace_id;
-                m.sign_policy(m.security_policy.admins[0].id, &admin_sig)?;
-                m
-            }
-        };
-        (meta, ks, h.team_secrets.clone(), entry.layout(&h.app_root))
+        let entry = h
+            .registry
+            .active()
+            .cloned()
+            .ok_or(WorkspaceError::AdminRequired)?;
+        let layout = entry.layout(&h.app_root);
+        (
+            h.active_meta.clone(),
+            entry,
+            h.keystore.clone(),
+            h.team_secrets.clone(),
+            layout,
+        )
     };
     let admin_sig = ensure_personal_admin_sig(&ks)?;
+    let mut created_kem: Option<HybridKemKeyPair> = None;
+    let mut meta = match existing_meta {
+        Some(m) if !m.security_policy.admins.is_empty() => m,
+        Some(m) => {
+            let kem = ensure_personal_kem(&ks)?;
+            let mut signed = WorkspaceMeta::new_signed(&m.name, "Owner", &admin_sig, &kem)?;
+            signed.id = m.id;
+            signed.description = m.description;
+            signed.default_request = m.default_request;
+            signed.sign_policy(signed.security_policy.admins[0].id, &admin_sig)?;
+            created_kem = Some(kem);
+            signed
+        }
+        None => {
+            let kem = ensure_personal_kem(&ks)?;
+            let mut m = WorkspaceMeta::new_signed(&entry.name, "Owner", &admin_sig, &kem)?;
+            m.id = entry.workspace_id;
+            m.sign_policy(m.security_policy.admins[0].id, &admin_sig)?;
+            created_kem = Some(kem);
+            m
+        }
+    };
+    record_public_identity(cx, created_kem.as_ref(), Some(&admin_sig));
     let id = meta.add_recipient(label, kem_public_key_b64, role, &admin_sig)?;
     if !team_secrets.is_empty() {
         let recipients = meta.decoded_recipients()?;
@@ -646,6 +1190,7 @@ pub fn remove_team_recipient(cx: &mut App, recipient_id: Ulid) -> Result<bool, W
         )
     };
     let admin_sig = ensure_personal_admin_sig(&ks)?;
+    record_public_identity(cx, None, Some(&admin_sig));
     let removed = meta.remove_recipient(recipient_id, &admin_sig)?;
     if removed && !team_secrets.is_empty() {
         let recipients = meta.decoded_recipients()?;
@@ -691,7 +1236,9 @@ pub fn upsert_team_secret(
         &recipients,
         layout.is_external(),
     )?;
-    cx.global_mut::<WorkspacesHandle>().team_secrets = team;
+    let h = cx.global_mut::<WorkspacesHandle>();
+    h.team_secrets = team;
+    h.team_vault_state = VaultUnlockState::Unlocked;
     cx.refresh_windows();
     Ok(())
 }
@@ -758,7 +1305,9 @@ pub fn switch_to(target_id: Ulid, workspace: Entity<Workspace>, window: &mut Win
                 overrides,
                 local_overrides,
                 local_secrets,
+                local_vault_state,
                 team_secrets,
+                team_vault_state,
                 git_branch,
             ) = bundle;
             let load_errors = loaded.errors.clone();
@@ -776,7 +1325,9 @@ pub fn switch_to(target_id: Ulid, workspace: Entity<Workspace>, window: &mut Win
                 h.overrides = overrides;
                 h.local_overrides = local_overrides;
                 h.local_secrets = local_secrets;
+                h.local_vault_state = local_vault_state;
                 h.team_secrets = team_secrets;
+                h.team_vault_state = team_vault_state;
                 h.git_branch = git_branch;
                 h.load_errors = load_errors;
             }
@@ -816,6 +1367,9 @@ pub fn switch_to(target_id: Ulid, workspace: Entity<Workspace>, window: &mut Win
 }
 
 /// Creates a new managed workspace and immediately switches to it.
+/// Signs `workspace.meta.json` only if the device already has an unlocked/silent identity;
+/// otherwise creates an unsigned workspace (upgraded lazily when security policy is configured)
+/// so creating a workspace never triggers unexpected OS keychain prompts.
 pub fn create_managed(
     name: &str,
     color: Option<String>,
@@ -823,12 +1377,23 @@ pub fn create_managed(
     window: &mut Window,
     cx: &mut App,
 ) -> Result<WorkspaceEntry, WorkspaceError> {
-    let (manager, mut reg, ks) = {
+    let (manager, mut reg, ks, has_identity) = {
         let h = cx.global::<WorkspacesHandle>();
-        (h.manager.clone(), h.registry.clone(), h.keystore.clone())
+        (
+            h.manager.clone(),
+            h.registry.clone(),
+            h.keystore.clone(),
+            h.public_identity.is_complete(),
+        )
     };
-    let admin_sig = ensure_personal_admin_sig(&ks).ok();
-    let kem = ensure_personal_kem(&ks).ok();
+    let (admin_sig, kem) = if has_identity {
+        (
+            load_personal_admin_sig_silent(&ks).ok().flatten(),
+            load_personal_kem_silent(&ks).ok().flatten(),
+        )
+    } else {
+        (None, None)
+    };
     let entry = manager.create_managed(
         &mut reg,
         name,
@@ -850,6 +1415,7 @@ pub fn create_managed(
 }
 
 /// Creates a new external folder-backed workspace and immediately switches to it.
+/// Uses the same non-interactive lazy-signing policy as [`create_managed`].
 pub fn create_external(
     name: &str,
     color: Option<String>,
@@ -858,12 +1424,23 @@ pub fn create_external(
     window: &mut Window,
     cx: &mut App,
 ) -> Result<WorkspaceEntry, WorkspaceError> {
-    let (manager, mut reg, ks) = {
+    let (manager, mut reg, ks, has_identity) = {
         let h = cx.global::<WorkspacesHandle>();
-        (h.manager.clone(), h.registry.clone(), h.keystore.clone())
+        (
+            h.manager.clone(),
+            h.registry.clone(),
+            h.keystore.clone(),
+            h.public_identity.is_complete(),
+        )
     };
-    let admin_sig = ensure_personal_admin_sig(&ks).ok();
-    let kem = ensure_personal_kem(&ks).ok();
+    let (admin_sig, kem) = if has_identity {
+        (
+            load_personal_admin_sig_silent(&ks).ok().flatten(),
+            load_personal_kem_silent(&ks).ok().flatten(),
+        )
+    } else {
+        (None, None)
+    };
     let entry = manager.create_external(
         &mut reg,
         name,

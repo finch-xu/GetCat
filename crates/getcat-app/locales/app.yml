@@ -4030,7 +4030,61 @@ settings:
     zh-CN: 已保存请求、草稿与设置都以 JSON 文件形式放在这里，可直接备份或用 Git 管理
     zh-TW: 已儲存的請求、草稿與設定都以 JSON 檔案形式放在這裡，可直接備份或用 Git 管理
     ja: 保存済みリクエスト、下書き、設定はここに JSON ファイルとして置かれます。そのままバックアップしたり Git で管理したりできます
-    fr: Les requêtes enregistrées, les brouillons et les paramètres sont stockés ici sous forme de fichiers JSON ; sauvegardez-les ou gérez-les avec Git
+    fr: Les requêtes enregistrées, les brouillons et les paramètres sont stockés ici sous forme de fichiers JSON ; sauvegardez-les ou gérez-les avec Git
+  key_storage:
+    en: Key storage
+    zh-CN: 密钥存储
+    zh-TW: 金鑰儲存
+    ja: キーストレージ
+    fr: Stockage des clés
+  key_storage_desc:
+    en: Choose where GetCat stores local vault keys, encryption identities, and sync credentials
+    zh-CN: 选择 GetCat 保存本地加密密钥、本机身份私钥与同步凭证的位置
+    zh-TW: 選擇 GetCat 儲存本地加密金鑰、本機身分私鑰與同步憑證的位置
+    ja: ローカルボールト鍵、暗号化アイデンティティ、同期認証情報の保存先を選択します
+    fr: Choisissez où GetCat enregistre les clés locales, identités de chiffrement et identifiants de synchronisation
+  use_os_keychain:
+    en: Use OS keychain
+    zh-CN: 使用系统钥匙串
+    zh-TW: 使用系統鑰匙圈
+    ja: OS キーチェーンを使用
+    fr: Utiliser le trousseau système
+  use_os_keychain_desc:
+    en: "Off by default: keys stay in a restricted (0600) local file inside your data directory and never request OS keychain permissions. Enable to store keys in macOS Keychain or Windows DPAPI."
+    zh-CN: "默认关闭：密钥仅保存在数据目录下的受限权限（0600）本地文件中，不连接系统钥匙串、不会弹出系统密码框。开启后将密钥托管至 macOS 钥匙串或 Windows DPAPI。"
+    zh-TW: "預設關閉：金鑰僅儲存在資料目錄下受限權限（0600）的本地檔案中，不連接系統鑰匙圈、不會彈出系統密碼視窗。開啟後將金鑰託管至 macOS 鑰匙圈或 Windows DPAPI。"
+    ja: "既定でオフ：鍵はデータディレクトリ内の制限権限（0600）ローカルファイルに保存され、OS キーチェーン権限を要求しません。オンにすると macOS キーチェーンまたは Windows DPAPI に保存します。"
+    fr: "Désactivé par défaut : les clés restent dans un fichier local restreint (0600) du dossier de données sans demander l’accès au trousseau système. Activez pour utiliser le trousseau macOS ou Windows DPAPI."
+  use_os_keychain_unsupported:
+    en: "OS keychain integration is not supported on this platform; keys stay in a restricted (0600) local file inside your data directory."
+    zh-CN: "当前平台暂不支持系统钥匙串，密钥将保存在数据目录下的受限权限（0600）本地文件中。"
+    zh-TW: "目前平台暫不支援系統鑰匙圈，金鑰將儲存在資料目錄下受限權限（0600）的本地檔案中。"
+    ja: "このプラットフォームでは OS キーチェーン連携に未対応のため、鍵はデータディレクトリ内の制限権限（0600）ファイルに保存されます。"
+    fr: "Le trousseau système n’est pas pris en charge sur cette plateforme ; les clés restent dans un fichier local restreint (0600)."
+  keychain_migrating:
+    en: "Migrating keys…"
+    zh-CN: "正在迁移密钥…"
+    zh-TW: "正在遷移金鑰…"
+    ja: "キーを移行中…"
+    fr: "Migration des clés…"
+  keychain_migrated:
+    en: "Key storage updated (%{count} key(s) migrated)"
+    zh-CN: "密钥存储方式已更新（已迁移 %{count} 项密钥）"
+    zh-TW: "金鑰儲存方式已更新（已遷移 %{count} 項金鑰）"
+    ja: "キーストレージを更新しました（%{count} 件を移行）"
+    fr: "Stockage des clés mis à jour (%{count} clé(s) migrée(s))"
+  keychain_switched:
+    en: "Key storage updated"
+    zh-CN: "密钥存储方式已更新"
+    zh-TW: "金鑰儲存方式已更新"
+    ja: "キーストレージを更新しました"
+    fr: "Stockage des clés mis à jour"
+  keychain_migration_failed:
+    en: "Could not switch key storage: %{error}"
+    zh-CN: "切换密钥存储方式失败：%{error}"
+    zh-TW: "切換金鑰儲存方式失敗：%{error}"
+    ja: "キーストレージを切り替えられませんでした：%{error}"
+    fr: "Impossible de changer le stockage des clés : %{error}"
   data_dir:
     en: Data directory
     zh-CN: 数据目录
@@ -7482,6 +7536,48 @@ workspaces:
     zh-TW: "缺少 %{count} 個本地金鑰"
     ja: "ローカルシークレットが %{count} 件未設定"
     fr: "%{count} secret(s) local(aux) manquant(s)"
+  key_storage_local:
+    en: "Key storage: Local file (OS keychain off — configurable in Settings → Data)"
+    zh-CN: "当前密钥存储：本地文件（未连接系统钥匙串，可在「设置 → 数据」中开启）"
+    zh-TW: "目前金鑰儲存：本地檔案（未連接系統鑰匙圈，可在「設定 → 資料」中開啟）"
+    ja: "キーストレージ：ローカルファイル（OS キーチェーン無効 — 設定 → データで変更可能）"
+    fr: "Stockage des clés : fichier local (trousseau système désactivé — configurable dans Paramètres → Données)"
+  key_storage_os:
+    en: "Key storage: OS keychain (configurable in Settings → Data)"
+    zh-CN: "当前密钥存储：系统钥匙串（可在「设置 → 数据」中关闭）"
+    zh-TW: "目前金鑰儲存：系統鑰匙圈（可在「設定 → 資料」中關閉）"
+    ja: "キーストレージ：OS キーチェーン（設定 → データで変更可能）"
+    fr: "Stockage des clés : trousseau système (configurable dans Paramètres → Données)"
+  identity_not_initialized:
+    en: "Device encryption identity not created yet"
+    zh-CN: "尚未生成本机加密身份"
+    zh-TW: "尚未產生本機加密身分"
+    ja: "デバイスの暗号化アイデンティティは未作成です"
+    fr: "Identité de chiffrement de l’appareil non créée"
+  identity_not_initialized_desc:
+    en: "Generate a local ML-KEM-768 + ML-DSA-65 identity only when you need team shared secrets or signed security policies."
+    zh-CN: "仅在需要使用团队共享密钥或策略签名时，再生成本机 ML-KEM-768 + ML-DSA-65 加密身份。"
+    zh-TW: "僅在需要使用團隊共享金鑰或策略簽章時，再產生本機 ML-KEM-768 + ML-DSA-65 加密身分。"
+    ja: "チーム共有シークレットや署名付きセキュリティポリシーが必要なときにのみ、ローカルの ML-KEM-768 + ML-DSA-65 鍵を生成します。"
+    fr: "Générez une identité locale ML-KEM-768 + ML-DSA-65 uniquement si vous utilisez des secrets d’équipe ou des politiques signées."
+  generate_identity:
+    en: "Generate identity"
+    zh-CN: "生成本机身份"
+    zh-TW: "產生本機身分"
+    ja: "アイデンティティを生成"
+    fr: "Générer l’identité"
+  vault_locked_banner:
+    en: "Encrypted secrets vault is locked. Unlock to read stored secrets, or enable OS keychain in Settings → Data if keys were previously saved there."
+    zh-CN: "加密密钥库处于锁定状态。点击解锁以读取已保存密钥；若密钥曾保存在系统钥匙串中，请先在「设置 → 数据」中开启系统钥匙串。"
+    zh-TW: "加密金鑰庫處於鎖定狀態。點擊解鎖以讀取已儲存金鑰；若金鑰曾儲存在系統鑰匙圈中，請先在「設定 → 資料」中開啟系統鑰匙圈。"
+    ja: "暗号化シークレットボールトはロックされています。ロック解除して読み込むか、以前 OS キーチェーンに保存していた場合は「設定 → データ」で有効にしてください。"
+    fr: "Le coffre de secrets chiffré est verrouillé. Déverrouillez-le pour lire les secrets, ou activez le trousseau système dans Paramètres → Données si les clés y étaient stockées."
+  unlock_vault_action:
+    en: "Unlock vault"
+    zh-CN: "解锁密钥库"
+    zh-TW: "解鎖金鑰庫"
+    ja: "ロック解除"
+    fr: "Déverrouiller"
   remove_from_list:
     en: "Remove"
     zh-CN: "移除"

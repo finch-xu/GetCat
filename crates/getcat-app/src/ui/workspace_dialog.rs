@@ -919,6 +919,8 @@ impl WorkspacesDialogView {
             .unwrap_or_default();
         let my_key_info = workspaces::personal_kem_public_info(cx);
         let my_admin_info = workspaces::personal_admin_public_info(cx);
+        let using_os_keychain = h.keystore.uses_os_keychain();
+        let vaults_locked = workspaces::has_locked_vaults(cx);
 
         let policy_banner = match verification {
             PolicyVerification::Valid => {
@@ -933,9 +935,152 @@ impl WorkspacesDialogView {
             ),
         };
 
+        let identity_card: AnyElement = match my_key_info {
+            Some((pub_b64, fp)) => h_flex()
+                .p_3p5()
+                .justify_between()
+                .items_center()
+                .rounded(cx.theme().radius)
+                .border_1()
+                .border_color(cx.theme().border)
+                .child(
+                    v_flex()
+                        .gap_0p5()
+                        .child(
+                            div()
+                                .text_sm()
+                                .font_weight(FontWeight::MEDIUM)
+                                .child(tr!("workspaces.my_public_key")),
+                        )
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(cx.theme().muted_foreground)
+                                .child(match &my_admin_info {
+                                    Some((_, admin_fp)) => format!(
+                                        "ML-KEM-768+X25519 · {fp}  |  ML-DSA-65 · {admin_fp}"
+                                    ),
+                                    None => format!("ML-KEM-768+X25519 · {fp}"),
+                                }),
+                        ),
+                )
+                .child(
+                    Button::new("ws-copy-my-kem")
+                        .outline()
+                        .small()
+                        .accessibility_label(tr!("workspaces.copy_public_key"))
+                        .label(tr!("workspaces.copy_public_key"))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            cx.write_to_clipboard(ClipboardItem::new_string(pub_b64.clone()));
+                            this.set_notice(false, tr!("workspaces.copied_notice"), cx);
+                        })),
+                )
+                .into_any_element(),
+            None => h_flex()
+                .p_3p5()
+                .gap_3()
+                .justify_between()
+                .items_center()
+                .rounded(cx.theme().radius)
+                .border_1()
+                .border_color(cx.theme().border)
+                .child(
+                    v_flex()
+                        .flex_1()
+                        .min_w_0()
+                        .gap_0p5()
+                        .child(
+                            div()
+                                .text_sm()
+                                .font_weight(FontWeight::MEDIUM)
+                                .child(tr!("workspaces.identity_not_initialized")),
+                        )
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(cx.theme().muted_foreground)
+                                .child(tr!("workspaces.identity_not_initialized_desc")),
+                        ),
+                )
+                .child(
+                    Button::new("ws-generate-identity")
+                        .outline()
+                        .small()
+                        .accessibility_label(tr!("workspaces.generate_identity"))
+                        .label(tr!("workspaces.generate_identity"))
+                        .on_click(cx.listener(|_, _, _, cx| {
+                            let this = cx.entity().downgrade();
+                            workspaces::initialize_personal_identity(cx, move |res, cx| {
+                                if let Some(view) = this.upgrade() {
+                                    view.update(cx, |v, cx| match res {
+                                        Ok(()) => v.set_notice(false, tr!("common.done"), cx),
+                                        Err(e) => v.set_notice(true, e, cx),
+                                    });
+                                }
+                            });
+                        })),
+                )
+                .into_any_element(),
+        };
+
         v_flex()
             .gap_3()
             .child(policy_banner)
+            .child(
+                div()
+                    .px_3()
+                    .py_2()
+                    .rounded(cx.theme().radius)
+                    .border_1()
+                    .border_color(cx.theme().border)
+                    .text_xs()
+                    .text_color(cx.theme().muted_foreground)
+                    .child(if using_os_keychain {
+                        tr!("workspaces.key_storage_os")
+                    } else {
+                        tr!("workspaces.key_storage_local")
+                    }),
+            )
+            .when(vaults_locked, |col| {
+                col.child(
+                    h_flex()
+                        .p_3()
+                        .gap_3()
+                        .justify_between()
+                        .items_center()
+                        .rounded(cx.theme().radius)
+                        .border_1()
+                        .border_color(cx.theme().warning)
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .text_xs()
+                                .text_color(cx.theme().foreground)
+                                .child(tr!("workspaces.vault_locked_banner")),
+                        )
+                        .child(
+                            Button::new("ws-unlock-vaults")
+                                .outline()
+                                .small()
+                                .accessibility_label(tr!("workspaces.unlock_vault_action"))
+                                .label(tr!("workspaces.unlock_vault_action"))
+                                .on_click(cx.listener(|_, _, _, cx| {
+                                    let this = cx.entity().downgrade();
+                                    workspaces::unlock_workspace_vaults(cx, move |res, cx| {
+                                        if let Some(view) = this.upgrade() {
+                                            view.update(cx, |v, cx| match res {
+                                                Ok(()) => {
+                                                    v.set_notice(false, tr!("common.done"), cx)
+                                                }
+                                                Err(e) => v.set_notice(true, e, cx),
+                                            });
+                                        }
+                                    });
+                                })),
+                        ),
+                )
+            })
             .child(
                 h_flex()
                     .p_3p5()
@@ -962,6 +1107,7 @@ impl WorkspacesDialogView {
                     )
                     .child(
                         Switch::new("ws-encryption-switch")
+                            .accessibility_label(tr!("workspaces.encryption_toggle"))
                             .checked(enc_enabled)
                             .disabled(!is_admin)
                             .on_click(cx.listener(move |this, checked, _, cx| {
@@ -972,50 +1118,7 @@ impl WorkspacesDialogView {
                             })),
                     ),
             )
-            .when_some(my_key_info, |col, (pub_b64, fp)| {
-                col.child(
-                    h_flex()
-                        .p_3p5()
-                        .justify_between()
-                        .items_center()
-                        .rounded(cx.theme().radius)
-                        .border_1()
-                        .border_color(cx.theme().border)
-                        .child(
-                            v_flex()
-                                .gap_0p5()
-                                .child(
-                                    div()
-                                        .text_sm()
-                                        .font_weight(FontWeight::MEDIUM)
-                                        .child(tr!("workspaces.my_public_key")),
-                                )
-                                .child(
-                                    div()
-                                        .text_xs()
-                                        .text_color(cx.theme().muted_foreground)
-                                        .child(match &my_admin_info {
-                                            Some((_, admin_fp)) => format!(
-                                                "ML-KEM-768+X25519 · {fp}  |  ML-DSA-65 · {admin_fp}"
-                                            ),
-                                            None => format!("ML-KEM-768+X25519 · {fp}"),
-                                        }),
-                                ),
-                        )
-                        .child(
-                            Button::new("ws-copy-my-kem")
-                                .outline()
-                                .small()
-                                .label(tr!("workspaces.copy_public_key"))
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    cx.write_to_clipboard(ClipboardItem::new_string(
-                                        pub_b64.clone(),
-                                    ));
-                                    this.set_notice(false, tr!("workspaces.copied_notice"), cx);
-                                })),
-                        ),
-                )
-            })
+            .child(identity_card)
             .child(
                 section_card(tr!("workspaces.recipients_title"), cx)
                     .children(recipients.into_iter().enumerate().map(|(ix, r)| {
@@ -1027,10 +1130,12 @@ impl WorkspacesDialogView {
                         h_flex()
                             .justify_between()
                             .items_center()
-                            .child(div().text_xs().child(format!(
-                                "{} [{}] · {}",
-                                r.label, role_tag, r.fingerprint
-                            )))
+                            .child(
+                                div().text_xs().child(format!(
+                                    "{} [{}] · {}",
+                                    r.label, role_tag, r.fingerprint
+                                )),
+                            )
                             .when(is_admin, |row| {
                                 row.child(
                                     Button::new(("ws-rm-rcpt", ix))
@@ -1119,8 +1224,7 @@ impl WorkspacesDialogView {
                                 .small()
                                 .label(tr!("workspaces.save_team_secret"))
                                 .on_click(cx.listener(|this, _, window, cx| {
-                                    let key =
-                                        this.secret_key.read(cx).value().trim().to_string();
+                                    let key = this.secret_key.read(cx).value().trim().to_string();
                                     let val = this.secret_value.read(cx).value().to_string();
                                     let hosts: Vec<String> = this
                                         .secret_hosts

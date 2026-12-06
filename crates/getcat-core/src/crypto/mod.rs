@@ -54,6 +54,10 @@ pub enum CryptoError {
     NoMatchingRecipient,
     #[error("Keystore error: {0}")]
     Keystore(String),
+    #[error("OS keychain access was denied or canceled")]
+    KeystoreAccessDenied,
+    #[error("OS keychain requires user interaction to unlock")]
+    KeystoreInteractionRequired,
     #[error("I/O error: {0}")]
     Io(#[from] std::io::Error),
     #[error("JSON error: {0}")]

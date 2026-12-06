@@ -42,6 +42,7 @@ use crate::i18n::{Locale, tr};
 use crate::state::settings;
 use crate::state::update::{self, InstallKind};
 use crate::state::workspace::Workspace;
+use crate::state::workspaces::{self, KeychainMigrationStatus};
 use crate::theme;
 use crate::ui::client_certs_editor::ClientCertsEditor;
 use crate::ui::data_directory;
@@ -1299,8 +1300,81 @@ fn data_groups(workspace: WeakEntity<Workspace>) -> Vec<GroupSpec> {
                         .into_any_element()
                 },
             )),
+        key_storage_group(),
         history_group(workspace),
     ]
+}
+
+fn key_storage_group() -> GroupSpec {
+    let supported = getcat_core::crypto::keystore::OsKeyStore::supports_os_keychain();
+    let desc = if supported {
+        tr!("settings.use_os_keychain_desc")
+    } else {
+        tr!("settings.use_os_keychain_unsupported")
+    };
+    GroupSpec::new()
+        .title(tr!("settings.key_storage"))
+        .description(tr!("settings.key_storage_desc"))
+        .item(ItemSpec::labeled(
+            tr!("settings.use_os_keychain"),
+            Some(desc),
+            move |_, cx| {
+                let migrating = workspaces::handle(cx).is_some_and(|h| {
+                    matches!(h.keychain_migration, KeychainMigrationStatus::Migrating)
+                });
+                let checked = settings::current(cx).use_os_keychain;
+                Switch::new("settings-use-os-keychain")
+                    .small()
+                    .accessibility_label(tr!("settings.use_os_keychain"))
+                    .checked(checked)
+                    .disabled(!supported || migrating)
+                    .on_click(|value: &bool, _, cx| {
+                        workspaces::set_use_os_keychain(*value, cx);
+                    })
+                    .into_any_element()
+            },
+        ))
+        .item(ItemSpec::custom(
+            format!(
+                "{} {}",
+                tr!("settings.key_storage"),
+                tr!("settings.use_os_keychain")
+            ),
+            |_, cx| {
+                let status = workspaces::handle(cx).map(|h| h.keychain_migration.clone());
+                match status {
+                    Some(KeychainMigrationStatus::Migrating) => div()
+                        .w_full()
+                        .px_3p5()
+                        .py_2()
+                        .text_xs()
+                        .text_color(cx.theme().muted_foreground)
+                        .child(tr!("settings.keychain_migrating"))
+                        .into_any_element(),
+                    Some(KeychainMigrationStatus::Done(count)) => div()
+                        .w_full()
+                        .px_3p5()
+                        .py_2()
+                        .text_xs()
+                        .text_color(cx.theme().success)
+                        .child(if count > 0 {
+                            tr!("settings.keychain_migrated", count = count)
+                        } else {
+                            tr!("settings.keychain_switched")
+                        })
+                        .into_any_element(),
+                    Some(KeychainMigrationStatus::Error(err)) => div()
+                        .w_full()
+                        .px_3p5()
+                        .py_2()
+                        .text_xs()
+                        .text_color(cx.theme().danger)
+                        .child(tr!("settings.keychain_migration_failed", error = err))
+                        .into_any_element(),
+                    Some(KeychainMigrationStatus::Idle) | None => div().into_any_element(),
+                }
+            },
+        ))
 }
 
 fn history_group(workspace: WeakEntity<Workspace>) -> GroupSpec {
