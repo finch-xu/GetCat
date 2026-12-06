@@ -7,6 +7,7 @@ use getcat_core::client_cert::ClientSet;
 use getcat_core::cookies::SharedJar;
 use getcat_core::http::{self, BodyStore, HttpRequest, HttpResponse, RequestError, StreamEvent};
 use getcat_core::model::{RequestOptions, RequestSettings, Ulid, VariableSets};
+use getcat_core::save_name;
 use getcat_core::store::{copy_atomic_user, write_atomic_user};
 use getcat_core::vars;
 use gpui_kit::{App, Global, Task};
@@ -184,19 +185,32 @@ pub fn send_since_with_env(
     })
 }
 
-/// 在 tokio 的阻塞线程池上把响应体**原子**写到 `dest`：Memory 走 `write_atomic_user`，
+/// 在 tokio 的阻塞线程池上把响应体**原子**写到最终路径：Memory 走 `write_atomic_user`，
 /// Spilled 走 `copy_atomic_user`（同目录临时文件 → fsync → rename）。中途失败不会留下半个目标文件；
 /// drop 返回的 Task 只是不再等待结果（阻塞任务本身无法打断），目标路径仍然要么完整要么不变。
 /// 用 `*_user` 变体：用户显式选择的"另存为"目标按系统 umask 创建（通常 0644），
 /// 不继承数据目录内部文件的 0600（见 Ruling P4-3）。
-pub fn save_body(cx: &App, body: BodyStore, dest: PathBuf) -> Task<anyhow::Result<()>> {
+///
+/// The final path is resolved here rather than on the UI thread because it stats the file
+/// system: a chosen name without an extension gets `suggested`'s (see
+/// `save_name::resolve_save_path`). Returns the path actually written.
+pub fn save_body(
+    cx: &App,
+    body: BodyStore,
+    chosen: PathBuf,
+    suggested: String,
+) -> Task<anyhow::Result<PathBuf>> {
     Tokio::spawn_result(cx, async move {
-        tokio::task::spawn_blocking(move || match &body {
-            BodyStore::Memory(bytes) => write_atomic_user(&dest, bytes),
-            // `body` 持有 Arc<SpillFile>，拷贝期间临时文件不会被删除
-            BodyStore::Spilled { file, .. } => copy_atomic_user(file.path(), &dest),
+        let dest = tokio::task::spawn_blocking(move || {
+            let dest = save_name::resolve_save_path(chosen, &suggested);
+            match &body {
+                BodyStore::Memory(bytes) => write_atomic_user(&dest, bytes),
+                // `body` 持有 Arc<SpillFile>，拷贝期间临时文件不会被删除
+                BodyStore::Spilled { file, .. } => copy_atomic_user(file.path(), &dest),
+            }
+            .map(|()| dest)
         })
         .await??;
-        Ok(())
+        Ok(dest)
     })
 }

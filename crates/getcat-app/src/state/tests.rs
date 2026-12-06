@@ -980,6 +980,37 @@ fn save_body_copies_spilled_file(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn save_body_appends_missing_extension(cx: &mut TestAppContext) {
+    cx.executor().allow_parking();
+    let cx = init(cx);
+    let tab = new_tab(cx);
+    install_done_with(
+        &tab,
+        "image/png",
+        BodyStore::in_memory(&b"\x89PNG\r\n\x1a\n"[..]),
+        cx,
+    );
+    let dir = tempfile::tempdir().unwrap();
+    // The user typed a bare name in the dialog, dropping the suggested extension
+    let chosen = dir.path().join("logo");
+
+    cx.update(|window, cx| tab.update(cx, |t, cx| t.save_body(window, cx)));
+    cx.simulate_new_path_selection(move |_| Some(chosen));
+    wait_until(cx, |cx| cx.read(|app| tab.read(app).notice.is_some()));
+
+    let expected = dir.path().join("logo.png");
+    cx.read(|app| {
+        let notice = tab.read(app).notice.clone().unwrap();
+        assert!(
+            matches!(&notice, Notice::SavedTo(p) if *p == expected),
+            "{notice:?}"
+        );
+    });
+    assert_eq!(std::fs::read(&expected).unwrap(), b"\x89PNG\r\n\x1a\n");
+    assert!(!dir.path().join("logo").exists());
+}
+
+#[gpui_kit::test]
 fn cancelled_save_dialog_leaves_no_notice(cx: &mut TestAppContext) {
     let cx = init(cx);
     let tab = new_tab(cx);

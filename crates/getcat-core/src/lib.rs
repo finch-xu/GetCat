@@ -25,6 +25,7 @@ pub mod pipeline;
 pub mod postman_env;
 pub mod release_notes;
 pub mod runner;
+pub mod save_name;
 pub mod sse;
 pub mod store;
 pub mod tls;

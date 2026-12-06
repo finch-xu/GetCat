@@ -31,6 +31,8 @@ sys-locale.workspace = true
 lsp-types.workspace = true
 # Tab ids in the dock layout's per-panel state
 serde_json.workspace = true
+# Local timestamp in the default "save response" file name
+chrono.workspace = true
 
 [dev-dependencies]
 # TestAppContext / #[gpui_kit::test] 需要 test-support；只在测试构建启用（官方 test 文档的写法）

@@ -34,6 +34,8 @@ url = "2.5.9"
 # Cookie 罐：与 reqwest `cookies` feature 用的是同一份 cookie_store；time 用来换算过期时间
 cookie_store = "0.22.1"
 time = "0.3.55"
+# Local wall-clock time for default file names; already in the tree via gpui, so only `clock`
+chrono = { version = "0.4.45", default-features = false, features = ["clock"] }
 percent-encoding = "2.3.2"
 bytes = "1.12.2"
 futures = "0.3.34"
