@@ -12,7 +12,7 @@ use getcat_core::store::codec::decode;
 use getcat_core::store::{Loaded, Store};
 use gpui_kit::{App, Global};
 
-use crate::state::{store::store, variables};
+use crate::state::{store::store, variables, workspaces};
 
 pub struct CollectionsHandle {
     collections: Collections,
@@ -54,8 +54,18 @@ pub fn update(cx: &mut App, f: impl FnOnce(&mut Collections)) {
         return;
     }
     let persist = persist(cx);
-    if persist && let Some(store) = store(cx) {
-        store.write_collections(next.clone());
+    if persist
+        && !workspaces::is_read_only(cx)
+        && let Some(store) = store(cx)
+    {
+        workspaces::suppress_watcher(cx);
+        if store.layout().is_split() {
+            let strip = workspaces::should_strip_shared_secrets(cx);
+            let fvars = variables::variables(cx).folders.clone();
+            store.write_collections_split(next.clone(), &fvars, strip);
+        } else {
+            store.write_collections(next.clone());
+        }
     }
     cx.set_global(CollectionsHandle {
         collections: next,

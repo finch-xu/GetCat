@@ -164,14 +164,17 @@ fn main() {
         });
         cx.spawn(async move |cx| {
             // 启动读取在后台线程完成（spec §9.4）；数据目录不可写时仍以只读方式恢复已有数据，只显示横幅
-            let (directory, opened, mut loaded) = cx
-                .background_spawn(async move { state::data_directory::open() })
+            let (directory, workspaces_handle, opened, mut loaded, app_settings) = cx
+                .background_spawn(async move { state::data_directory::open_with_workspaces() })
                 .await;
             let opened_window = cx.update(|cx| {
                 cx.set_global(directory);
+                if let Some(ws_handle) = workspaces_handle {
+                    cx.set_global(ws_handle);
+                }
                 install(cx, opened);
                 // 设置在开窗前生效：HTTP client、编辑器字号与界面语言都要在第一帧就是用户的值
-                settings::install(cx, loaded.settings.take());
+                settings::install(cx, app_settings.or_else(|| loaded.settings.take()));
                 // 变量在开窗前装好：首帧的环境切换器与第一次发送都要读它
                 // variables.json 在但读不出来（例如权限问题）时只改内存，免得覆盖用户的环境与 secret
                 let persist = state::store::store(cx).is_none_or(|store| {
@@ -283,6 +286,7 @@ fn open_main_window(loaded: Loaded, cx: &mut App) -> anyhow::Result<AnyWindowHan
         // TitlebarOptions.title 为 None（标题由 TitleBar 自绘）；OS 层的窗口标题给 Dock / 任务栏 / 屏幕阅读器
         window.set_window_title(crate::brand::APP_NAME);
         let workspace = cx.new(|cx| Workspace::restore(loaded, window, cx));
+        state::workspaces::start_external_watcher(workspace.clone(), window, cx);
         // 关窗先把每个 Tab 的草稿快照投递出去，再等待写入线程清空队列（≤ 2 s）；
         // 之后注销登记，Dock 重开时从磁盘恢复出来的就是刚落盘的这份
         window.on_window_should_close(cx, {
@@ -315,14 +319,17 @@ fn reopen_main_window(cx: &mut App) {
     main.opening = true;
     // 与冷启动一样从磁盘恢复：关窗时草稿与布局已经落盘，重开的效果等同于退出后再启动
     cx.spawn(async move |cx| {
-        // 重开窗口沿用本次启动的目录，待启用目录只在整个进程重启时生效。
-        let root =
-            cx.update(|cx| state::data_directory::state(cx).and_then(|state| state.active.clone()));
-        let loaded = cx
-            .background_spawn(async move {
-                root.map(|root| load_all(&Layout::new(root)))
-                    .unwrap_or_default()
+        let layout = cx.update(|cx| {
+            state::workspaces::active_layout(cx).or_else(|| {
+                state::data_directory::state(cx)
+                    .and_then(|state| state.active.clone())
+                    .map(Layout::new)
             })
+        });
+        let loaded = cx
+            .background_spawn(
+                async move { layout.map(|layout| load_all(&layout)).unwrap_or_default() },
+            )
             .await;
         cx.update(|cx| {
             cx.global_mut::<MainWindow>().opening = false;

@@ -10,6 +10,7 @@ use crate::i18n;
 use crate::state::store::store;
 use crate::state::update;
 use crate::state::variables::VariablesHandle;
+use crate::state::workspaces;
 use crate::theme;
 
 pub struct SettingsHandle {
@@ -27,9 +28,9 @@ pub fn install(cx: &mut App, loaded: Option<AppSettings>) {
     cx.set_global(SettingsHandle { settings });
     // 代理地址引用了变量时，变量（含切换环境）一变就重建 client
     cx.observe_global::<VariablesHandle>(|cx| {
-        if bridge::proxy_uses_variables(&current(cx).request) {
-            let request = current(cx).request.clone();
-            bridge::rebuild_client(cx, &request);
+        let effective = workspaces::effective_request_settings(cx);
+        if bridge::proxy_uses_variables(&effective) {
+            bridge::rebuild_client(cx, &effective);
         }
     })
     .detach();
@@ -60,7 +61,15 @@ pub fn update(cx: &mut App, f: impl FnOnce(&mut AppSettings)) {
         return;
     }
     if next.request != before.request {
-        bridge::rebuild_client(cx, &next.request);
+        let effective = if let Some(h) = workspaces::handle(cx) {
+            h.overrides.apply(
+                &next.request,
+                h.active_meta.as_ref().map(|m| &m.default_request),
+            )
+        } else {
+            next.request.clone()
+        };
+        bridge::rebuild_client(cx, &effective);
     }
     if next.editor_font_family != before.editor_font_family
         || next.editor_font_size != before.editor_font_size
@@ -74,7 +83,9 @@ pub fn update(cx: &mut App, f: impl FnOnce(&mut AppSettings)) {
     // 必须在 set_global 之后调，sync_source 要读到新设置。
     let source_inputs_changed =
         next.update_source != before.update_source || next.language != before.language;
-    if let Some(store) = store(cx) {
+    if workspaces::handle(cx).is_some() {
+        workspaces::write_global_app_settings(cx, &next);
+    } else if let Some(store) = store(cx) {
         store.write_settings(next.clone());
     }
     cx.set_global(SettingsHandle { settings: next });
@@ -90,7 +101,15 @@ pub fn reset(cx: &mut App) {
 
 /// Apply the stored preferences before the first window renders.
 fn apply(settings: &AppSettings, cx: &mut App) {
-    bridge::rebuild_client(cx, &settings.request);
+    let effective = if let Some(h) = workspaces::handle(cx) {
+        h.overrides.apply(
+            &settings.request,
+            h.active_meta.as_ref().map(|m| &m.default_request),
+        )
+    } else {
+        settings.request.clone()
+    };
+    bridge::rebuild_client(cx, &effective);
     apply_editor_font(settings, cx);
     i18n::apply(settings.language, cx);
 }

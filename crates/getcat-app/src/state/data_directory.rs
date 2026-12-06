@@ -67,7 +67,83 @@ impl DirectoryState {
     }
 }
 
+/// Resolves the app data root and opens the active workspace from `workspaces.json`.
+pub fn open_with_workspaces() -> (
+    DirectoryState,
+    Option<crate::state::workspaces::WorkspacesHandle>,
+    Result<Store, StoreError>,
+    Loaded,
+    Option<getcat_core::model::AppSettings>,
+) {
+    let Some(system_root) = Store::default_root() else {
+        return (
+            DirectoryState {
+                location: None,
+                active: None,
+                selected: None,
+                busy: false,
+                migration_error: None,
+                notice: None,
+            },
+            None,
+            Err(StoreError::NoDataDir),
+            Loaded::default(),
+            None,
+        );
+    };
+    let portable_dir =
+        if cfg!(windows) && update::windows_package() == update::WindowsPackage::Portable {
+            std::env::current_exe()
+                .ok()
+                .and_then(|exe| exe.parent().map(|dir| dir.to_path_buf()))
+        } else {
+            None
+        };
+    let location = DataLocation::new(system_root, portable_dir);
+    match location.resolve() {
+        Ok(root) => {
+            let canonical = root.canonicalize().unwrap_or(root);
+            let migration_error = location.migration_available(&canonical).err();
+            let initial = crate::state::workspaces::open_initial(canonical.clone(), true);
+            let state = DirectoryState {
+                location: Some(location),
+                active: Some(canonical.clone()),
+                selected: Some(canonical),
+                busy: false,
+                migration_error,
+                notice: None,
+            };
+            (
+                state,
+                Some(initial.handle),
+                initial.store,
+                initial.loaded,
+                initial.app_settings,
+            )
+        }
+        Err(error) => {
+            let message = error.to_string();
+            let state = DirectoryState {
+                location: Some(location),
+                active: None,
+                selected: None,
+                busy: false,
+                migration_error: None,
+                notice: Some(Notice::Failed(error)),
+            };
+            (
+                state,
+                None,
+                Err(StoreError::Io(io::Error::other(message))),
+                Loaded::default(),
+                None,
+            )
+        }
+    }
+}
+
 /// 在启动后台线程调用；MSI 与免安装的判定复用更新器，避免两套规则分叉。
+#[allow(dead_code)]
 pub fn open() -> (DirectoryState, Result<Store, StoreError>, Loaded) {
     let Some(system_root) = Store::default_root() else {
         return (

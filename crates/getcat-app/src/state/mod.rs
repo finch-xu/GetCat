@@ -19,6 +19,7 @@ pub mod update;
 pub mod variables;
 pub mod websocket;
 pub mod workspace;
+pub mod workspaces;
 
 #[cfg(test)]
 mod tests;

@@ -13,6 +13,7 @@ use getcat_core::vars::{self, Resolved};
 use gpui_kit::{App, Global};
 
 use crate::state::store::store;
+use crate::state::workspaces;
 
 pub struct VariablesHandle {
     sets: VariableSets,
@@ -76,8 +77,21 @@ pub fn update(cx: &mut App, f: impl FnOnce(&mut VariableSets)) {
     }
     // 没安装全局（只有测试会这样）时按可写处理
     let persist = cx.try_global::<VariablesHandle>().is_none_or(|h| h.persist);
-    if persist && let Some(store) = store(cx) {
-        store.write_variables(next.clone());
+    let maybe_store = if persist { store(cx).cloned() } else { None };
+    if let Some(store) = maybe_store {
+        if store.layout().is_split() {
+            let strip = workspaces::should_strip_shared_secrets(cx);
+            if strip {
+                workspaces::sync_local_secrets_from_sets(cx, &next);
+            }
+            if !workspaces::is_read_only(cx) {
+                workspaces::suppress_watcher(cx);
+                store.write_variables_split(next.clone(), strip);
+            }
+        } else if !workspaces::is_read_only(cx) {
+            workspaces::suppress_watcher(cx);
+            store.write_variables(next.clone());
+        }
     }
     cx.set_global(VariablesHandle {
         sets: next,
@@ -106,7 +120,8 @@ pub fn resolve_for_env(
     env_id: Option<Ulid>,
     draft: RequestDraft,
 ) -> Resolved {
-    vars::resolve_draft(draft, &variables(cx).context_for_env(chain, env_id))
+    let eff = workspaces::effective_variables(cx, Some(&draft.url));
+    vars::resolve_draft(draft, &eff.sets.context_for_env(chain, env_id))
 }
 
 pub use getcat_core::pipeline::PreparedSend;
@@ -120,7 +135,8 @@ pub fn prepare_send_for_env(
     env_id: Option<Ulid>,
     draft: RequestDraft,
 ) -> PreparedSend {
-    getcat_core::pipeline::prepare_send_with_env(draft, variables(cx), chain, env_id, &[])
+    let eff = workspaces::effective_variables(cx, Some(&draft.url));
+    getcat_core::pipeline::prepare_send_with_env(draft, &eff.sets, chain, env_id, &[])
 }
 
 /// 把后置提取的值写进变量表（环境作用域写进 `env_id`），并把写不进去的提取行改写为「跳过」。

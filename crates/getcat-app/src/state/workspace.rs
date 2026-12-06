@@ -329,6 +329,9 @@ impl Workspace {
         // 只是保留字段供 UI 将来展示（目前只用于测试断言 `loaded.errors.is_empty()`）。
         let Loaded {
             workspace: state,
+            workspace_meta: _,
+            workspace_overrides: _,
+            local_overrides: _,
             // 设置在开窗前已由 main 取走安装；这里不再用
             settings: _,
             // 变量由全局句柄管理，这里不用
@@ -1642,6 +1645,7 @@ impl Workspace {
                 ids
             },
             dock_layout,
+            active_environment: variables::variables(cx).active_environment,
         }
     }
 
@@ -3238,14 +3242,176 @@ impl Workspace {
         );
     }
 
+    /// Hot-reloads the entire Workspace view in-place after switching to another local workspace.
+    pub fn reload_from_loaded(
+        &mut self,
+        loaded: Loaded,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Loaded {
+            workspace: state,
+            mut history,
+            drafts,
+            requests,
+            ..
+        } = loaded;
+        let mut saved = requests;
+        sort_saved(&mut saved);
+        let history_limit = settings::current(cx).history.clamped().max_entries;
+        if history.len() > history_limit {
+            history.truncate(history_limit);
+            if let Some(store) = store(cx) {
+                store.write_history(history.clone());
+            }
+        }
+        let state = state.unwrap_or_default();
+        let saved = Rc::new(saved);
+        let split = state.split;
+        let (drafts, active) = order_drafts(&state, drafts);
+
+        let mut tab_list: Vec<Entity<RequestTab>> = drafts
+            .into_iter()
+            .map(|d| {
+                let saved_request = d.saved_id.and_then(|id| saved.iter().find(|r| r.id == id));
+                let saved_name: Option<SharedString> =
+                    saved_request.map(|r| SharedString::from(r.name.clone()));
+                let saved_folder = match saved_request {
+                    Some(r) => r.folder,
+                    None => d.folder,
+                };
+                let still_saved = saved_name.is_some();
+                cx.new(|cx| {
+                    let mut tab = RequestTab::new(d.id, window, cx);
+                    tab.load_draft(&d.draft, window, cx);
+                    tab.split = split;
+                    tab.saved_id = d.saved_id.filter(|_| still_saved);
+                    tab.saved_name = saved_name;
+                    tab.saved_folder = saved_folder;
+                    tab.dirty = d.dirty || (d.saved_id.is_some() && !still_saved);
+                    tab.environment = d.environment;
+                    tab.auth
+                        .update(cx, |auth, _| auth.set_environment(d.environment));
+                    tab
+                })
+            })
+            .collect();
+        if tab_list.is_empty() {
+            tab_list.push(Self::make_blank_tab(split, window, cx));
+        }
+
+        let valid: Vec<TabId> = tab_list.iter().map(|t| t.read(cx).id).collect();
+        let active_id = active.or_else(|| valid.first().copied());
+        let by_id: HashMap<TabId, Entity<RequestTab>> = tab_list
+            .iter()
+            .map(|t| (t.read(cx).id, t.clone()))
+            .collect();
+        let saved_layout = state
+            .dock_layout
+            .clone()
+            .and_then(|layout| layout.reconcile(&valid))
+            .unwrap_or_else(|| SavedDockNode::single(valid.clone(), active_id));
+        let layout = dock_sync::dock_layout_from_saved(&saved_layout, &by_id, cx);
+        self.dock_area
+            .update(cx, |area, cx| area.set_center(layout, window, cx));
+
+        let (primary_node, focused_node) = {
+            let panes = self
+                .dock_area
+                .read(cx)
+                .layout(DockPlacement::Center)
+                .map(dock_sync::panes)
+                .unwrap_or_default();
+            let holding = |tab_id: Option<TabId>| {
+                let pid = PanelId::from(by_id.get(&tab_id?)?.entity_id());
+                panes
+                    .iter()
+                    .find(|p| p.panels.contains(&pid))
+                    .map(|p| p.node)
+            };
+            let primary = holding(dock_sync::primary_tab_of(&saved_layout))
+                .or_else(|| panes.first().map(|p| p.node));
+            (primary, holding(active_id).or(primary))
+        };
+        if let (Some(primary_node), Some(focused_node)) = (primary_node, focused_node) {
+            self.primary_node = primary_node;
+            self.focused_node = focused_node;
+        }
+
+        self.tabs = tab_list;
+        self.active = active_id
+            .and_then(|id| self.tabs.iter().position(|t| t.read(cx).id == id))
+            .unwrap_or(0);
+        self.saved = saved;
+        self.history = Rc::new(history);
+        self.expanded_folders = state.expanded_folders.iter().copied().collect();
+        self.split = split;
+        self.tab_rows = state.tab_rows.clamp(1, MAX_TAB_ROWS);
+        self.tab_page = 0;
+        *self.last_persisted_workspace.borrow_mut() = None;
+        self.rebuild_tree_rows(cx);
+        self.refilter_history();
+        cx.notify();
+    }
+
+    /// Hot-reloads shared requests after an external Git pull or BYOS sync pass.
+    /// Clean open tabs bound to updated saved requests refresh immediately; dirty tabs are preserved.
+    pub fn refresh_shared_from_disk(
+        &mut self,
+        mut requests: Vec<SavedRequest>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        sort_saved(&mut requests);
+        let saved = Rc::new(requests);
+        for tab in &self.tabs {
+            let (saved_id, dirty) = {
+                let r = tab.read(cx);
+                (r.saved_id, r.dirty)
+            };
+            let Some(id) = saved_id else {
+                continue;
+            };
+            if let Some(req) = saved.iter().find(|r| r.id == id) {
+                if !dirty {
+                    let draft = req.draft.clone();
+                    let name: SharedString = req.name.clone().into();
+                    let folder = req.folder;
+                    tab.update(cx, |t, cx| {
+                        t.load_draft(&draft, window, cx);
+                        t.saved_name = Some(name);
+                        t.saved_folder = folder;
+                        t.mark_clean(cx);
+                    });
+                }
+            } else {
+                // Request was deleted externally: detach tab as dirty unsaved draft.
+                tab.update(cx, |t, cx| {
+                    t.saved_id = None;
+                    t.saved_name = None;
+                    t.saved_folder = None;
+                    t.dirty = true;
+                    cx.notify();
+                });
+            }
+        }
+        self.saved = saved;
+        self.rebuild_tree_rows(cx);
+        cx.notify();
+    }
+
     /// 删除已保存请求：移出列表、删文件；正打开着它的 Tab 退化为未保存、有改动。
     pub fn delete_saved(&mut self, id: Ulid, cx: &mut Context<Self>) {
+        if crate::state::workspaces::is_read_only(cx) {
+            return;
+        }
         let list = Rc::make_mut(&mut self.saved);
         let before = list.len();
         list.retain(|r| r.id != id);
         if list.len() == before {
             return;
         }
+        crate::state::workspaces::suppress_watcher(cx);
         if let Some(store) = store(cx) {
             store.delete_request(id);
         }
@@ -3638,9 +3804,88 @@ impl Workspace {
         });
     }
 
+    /// Opens the Local Workspaces management dialog.
+    pub fn open_workspaces_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        crate::ui::workspace_dialog::open_workspaces_dialog(
+            cx.entity(),
+            crate::ui::workspace_dialog::WorkspaceDialogTab::List,
+            window,
+            cx,
+        );
+    }
+
     /// ⌘S / "保存"按钮：保存过的 Tab 直接覆盖；否则弹名字对话框。
     pub fn save_active(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let tab = self.active_tab();
+        let is_shared_ws = crate::state::workspaces::active_entry(cx).is_some_and(|e| {
+            e.is_external()
+                || matches!(
+                    e.sync,
+                    getcat_core::workspace::WorkspaceSyncConfig::Remote(_)
+                )
+        });
+        if is_shared_ws && !window.has_active_dialog(cx) {
+            let draft = tab.read(cx).draft(cx);
+            let findings = getcat_core::crypto::leak_guard::scan_request_draft(&draft);
+            if !findings.is_empty() {
+                let summary: String = findings
+                    .iter()
+                    .take(3)
+                    .map(|f| format!("{} ({})", f.location, f.preview))
+                    .collect::<Vec<_>>()
+                    .join(" · ");
+                let weak_ws = cx.entity().downgrade();
+                let tab_clone = tab.clone();
+                window.open_dialog(cx, move |dialog, _, _| {
+                    let weak_ws = weak_ws.clone();
+                    let tab_clone = tab_clone.clone();
+                    let summary = summary.clone();
+                    dialog
+                        .title(tr!("workspaces.leak_guard_title"))
+                        .child(
+                            v_flex()
+                                .gap_2()
+                                .child(div().text_sm().child(tr!("workspaces.leak_guard_body")))
+                                .child(div().text_xs().child(summary)),
+                        )
+                        .footer(
+                            DialogFooter::new()
+                                .w_full()
+                                .justify_end()
+                                .gap_2()
+                                .child(
+                                    Button::new("leak-guard-cancel")
+                                        .ghost()
+                                        .label(tr!("common.cancel"))
+                                        .on_click(|_, window, cx| window.close_dialog(cx)),
+                                )
+                                .child(
+                                    Button::new("leak-guard-confirm")
+                                        .danger()
+                                        .label(tr!("workspaces.leak_guard_save_anyway"))
+                                        .on_click(move |_, window, cx| {
+                                            window.close_dialog(cx);
+                                            if let Some(ws) = weak_ws.upgrade() {
+                                                ws.update(cx, |ws, cx| {
+                                                    match tab_clone.read(cx).saved_id {
+                                                        Some(id) => {
+                                                            ws.overwrite_saved(&tab_clone, id, cx)
+                                                        }
+                                                        None => ws.prompt_save_name(
+                                                            tab_clone.clone(),
+                                                            window,
+                                                            cx,
+                                                        ),
+                                                    }
+                                                });
+                                            }
+                                        }),
+                                ),
+                        )
+                });
+                return;
+            }
+        }
         match tab.read(cx).saved_id {
             Some(id) => self.overwrite_saved(&tab, id, cx),
             None => self.prompt_save_name(tab, window, cx),
@@ -3711,6 +3956,9 @@ impl Workspace {
 
     /// 插入或替换列表项、保持排序，并写文件。
     fn upsert_saved(&mut self, request: SavedRequest, cx: &App) {
+        if crate::state::workspaces::is_read_only(cx) {
+            return;
+        }
         let list = Rc::make_mut(&mut self.saved);
         match list.iter_mut().find(|r| r.id == request.id) {
             Some(slot) => *slot = request.clone(),
@@ -3718,6 +3966,7 @@ impl Workspace {
         }
         sort_saved(list);
         self.rebuild_tree_rows(cx);
+        crate::state::workspaces::suppress_watcher(cx);
         if let Some(store) = store(cx) {
             store.write_request(request);
         }

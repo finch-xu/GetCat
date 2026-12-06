@@ -1830,6 +1830,7 @@ fn restore_rebuilds_tabs_from_prepared_root(cx: &mut TestAppContext) {
         tab_rows: 1,
         expanded_folders: Vec::new(),
         dock_layout: None,
+        active_environment: None,
     });
     assert!(store.flush());
     let loaded = store.load_all();
@@ -5561,6 +5562,7 @@ fn write_tabs_with_active(store: &Store, count: usize, active: usize, tab_rows: 
         tab_rows,
         expanded_folders: Vec::new(),
         dock_layout: None,
+        active_environment: None,
     });
     assert!(store.flush());
     ids
@@ -7327,6 +7329,7 @@ fn variables_persist_only_when_the_file_is_not_left_unreadable() {
     let err = |p: &std::path::Path| LoadError {
         path: p.to_path_buf(),
         message: "Couldn't read file".into(),
+        is_git_conflict: false,
     };
     // 没有错误
     assert!(variables::should_persist(&path, &[]));
@@ -9303,6 +9306,8 @@ fn palette_switches_environment(cx: &mut TestAppContext) {
         id: Ulid::generate(),
         name: "Staging".into(),
         variables: Vec::new(),
+        color: None,
+        protected: false,
     };
     let id = env.id;
     cx.update(|_, cx| variables::update(cx, |s| s.environments.push(env)));
@@ -9958,11 +9963,15 @@ fn runner_cookies_stay_in_the_starting_environment_and_persist(cx: &mut TestAppC
         id: Ulid::generate(),
         name: "dev".into(),
         variables: vec![],
+        color: None,
+        protected: false,
     };
     let prod = Environment {
         id: Ulid::generate(),
         name: "prod".into(),
         variables: vec![],
+        color: None,
+        protected: false,
     };
     let (dev_id, prod_id) = (dev.id, prod.id);
     cx.update(|_, cx| {
@@ -12543,6 +12552,8 @@ fn tabs_pinned_to_different_environments_stay_isolated(cx: &mut TestAppContext) 
         id: Ulid::generate(),
         name: name.into(),
         variables: vec![Variable::new("base", base)],
+        color: None,
+        protected: false,
     };
     let (dev, prod, staging) = (
         env("dev", &dev_base),
@@ -12959,4 +12970,197 @@ fn closing_the_active_tab_selects_its_neighbour(cx: &mut TestAppContext) {
     assert_eq!(url_of_active(&ws, cx), "https://t/2");
     cx.update(|window, cx| ws.update(cx, |ws, cx| ws.close_tab(1, window, cx)));
     assert_eq!(url_of_active(&ws, cx), "https://t/0");
+}
+
+/// Creating, configuring, and hot-switching local workspaces keeps requests, variables,
+/// local overrides, encrypted secrets, and network TLS overrides completely isolated.
+#[gpui_kit::test]
+fn workspace_hot_switch_isolates_requests_variables_and_overrides(cx: &mut TestAppContext) {
+    use crate::state::workspaces;
+    use getcat_core::model::VarScope;
+
+    cx.executor().allow_parking();
+    let dir = tempfile::tempdir().unwrap();
+    let initial = workspaces::open_initial(dir.path().to_path_buf(), false);
+    let default_id = initial.handle.registry.active().unwrap().local_state_id;
+
+    let mut loaded = initial.loaded;
+    let store_res = initial.store;
+    let handle = initial.handle;
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+        crate::theme::install(cx);
+        crate::bridge::init(cx);
+        cx.set_global(handle);
+        crate::state::store::install(cx, store_res);
+        crate::state::settings::install(cx, initial.app_settings);
+        variables::install(cx, loaded.variables.take(), true);
+        collections::install(cx, loaded.collections.take(), true);
+        crate::state::cookies::load(cx, loaded.cookies.take(), true);
+        crate::state::oauth::load(cx, loaded.oauth_tokens.take(), true);
+    });
+
+    let (ws, visual_cx) = cx.add_window_view(|window, cx| Workspace::restore(loaded, window, cx));
+    visual_cx.run_until_parked();
+
+    // Create and hot-switch to "Project B".
+    let proj_b = visual_cx.update(|window, cx| {
+        workspaces::create_managed("Project B", None, ws.clone(), window, cx).unwrap()
+    });
+    visual_cx.run_until_parked();
+
+    visual_cx.update(|window, cx| {
+        assert_eq!(
+            workspaces::active_entry(cx).unwrap().local_state_id,
+            proj_b.local_state_id
+        );
+        // Save a request, a variable, a local override, and a TLS override inside Project B.
+        let tab = ws.read(cx).active_tab();
+        tab.update(cx, |t, cx| {
+            t.load_draft(
+                &RequestDraft {
+                    url: "https://b.example.com/items".into(),
+                    ..Default::default()
+                },
+                window,
+                cx,
+            );
+        });
+        ws.update(cx, |w, cx| {
+            w.finish_save(tab, "List Items".into(), None, cx)
+        });
+        variables::update(cx, |s| {
+            s.globals.push(Variable::new("HOST", "b.example.com"));
+        });
+        workspaces::set_local_var_override(
+            cx,
+            VarScope::Global,
+            None,
+            None,
+            "HOST".into(),
+            Some("localhost:9000".into()),
+        );
+        workspaces::update_overrides(cx, |o| o.verify_tls = Some(false));
+        assert!(!workspaces::effective_request_settings(cx).verify_tls);
+        assert_eq!(
+            workspaces::effective_variables(cx, None).sets.globals[0].value,
+            "localhost:9000"
+        );
+    });
+    visual_cx.run_until_parked();
+
+    // Switch back to Default -> Project B's requests, overrides, and variables must not leak.
+    visual_cx.update(|window, cx| {
+        workspaces::switch_to(default_id, ws.clone(), window, cx);
+    });
+    visual_cx.run_until_parked();
+    visual_cx.update(|_, cx| {
+        assert_eq!(
+            workspaces::active_entry(cx).unwrap().local_state_id,
+            default_id
+        );
+        assert!(ws.read(cx).saved().is_empty());
+        assert!(variables::variables(cx).globals.is_empty());
+        assert!(workspaces::effective_request_settings(cx).verify_tls);
+    });
+
+    // Switch back to Project B -> everything is restored cleanly from disk.
+    visual_cx.update(|window, cx| {
+        workspaces::switch_to(proj_b.local_state_id, ws.clone(), window, cx);
+    });
+    visual_cx.run_until_parked();
+    visual_cx.update(|_, cx| {
+        assert_eq!(ws.read(cx).saved().len(), 1);
+        assert_eq!(ws.read(cx).saved()[0].name, "List Items");
+        assert!(!workspaces::effective_request_settings(cx).verify_tls);
+        assert_eq!(
+            workspaces::effective_variables(cx, None).sets.globals[0].value,
+            "localhost:9000"
+        );
+    });
+}
+
+/// Post-quantum workspace encryption policy defaults ON with valid ML-DSA-65 signature,
+/// allows admins to toggle OFF/ON, add recipients, encrypt team secrets with allowed_hosts,
+/// and import `.env` into local encrypted secrets.
+#[gpui_kit::test]
+fn workspace_pq_security_policy_recipients_and_dotenv_import(cx: &mut TestAppContext) {
+    use crate::state::workspaces;
+    use getcat_core::crypto::{HybridKemKeyPair, vault::TeamSecretEntry};
+    use getcat_core::workspace::{PolicyVerification, RecipientRole};
+
+    cx.executor().allow_parking();
+    let dir = tempfile::tempdir().unwrap();
+    let initial = workspaces::open_initial(dir.path().to_path_buf(), false);
+    let mut loaded = initial.loaded;
+    let store_res = initial.store;
+    let handle = initial.handle;
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+        crate::theme::install(cx);
+        crate::bridge::init(cx);
+        cx.set_global(handle);
+        crate::state::store::install(cx, store_res);
+        crate::state::settings::install(cx, initial.app_settings);
+        variables::install(cx, loaded.variables.take(), true);
+        collections::install(cx, loaded.collections.take(), true);
+        crate::state::cookies::load(cx, loaded.cookies.take(), true);
+        crate::state::oauth::load(cx, loaded.oauth_tokens.take(), true);
+    });
+
+    let (ws, visual_cx) = cx.add_window_view(|window, cx| Workspace::restore(loaded, window, cx));
+    visual_cx.run_until_parked();
+
+    let ext_dir = dir.path().join("team-repo/.getcat");
+    let created = visual_cx.update(|window, cx| {
+        workspaces::create_external("Team API", None, &ext_dir, ws.clone(), window, cx).unwrap()
+    });
+    visual_cx.run_until_parked();
+
+    visual_cx.update(|_, cx| {
+        let h = workspaces::handle(cx).unwrap();
+        assert_eq!(h.policy_verification, PolicyVerification::Valid);
+        assert!(workspaces::should_strip_shared_secrets(cx));
+        assert!(workspaces::is_current_user_admin(cx));
+
+        // Admin can toggle encryption off for small teams and back on.
+        workspaces::toggle_workspace_encryption(cx, false).unwrap();
+        assert!(!workspaces::should_strip_shared_secrets(cx));
+        assert_eq!(
+            workspaces::handle(cx).unwrap().policy_verification,
+            PolicyVerification::Valid
+        );
+        workspaces::toggle_workspace_encryption(cx, true).unwrap();
+        assert!(workspaces::should_strip_shared_secrets(cx));
+
+        // Add teammate PQ key and save a host-restricted team secret.
+        let bob = HybridKemKeyPair::generate().unwrap();
+        let bob_id =
+            workspaces::add_team_recipient(cx, "Bob", &bob.public_key_b64(), RecipientRole::Member)
+                .unwrap();
+        workspaces::upsert_team_secret(
+            cx,
+            None,
+            TeamSecretEntry {
+                key: "TEAM_API_KEY".into(),
+                value: "pq-secret-value".into(),
+                allowed_hosts: vec!["*.company.com".into()],
+                conceal_in_ui: true,
+                description: "Shared staging key".into(),
+            },
+        )
+        .unwrap();
+        let allowed = workspaces::effective_variables(cx, Some("https://api.company.com/v1"));
+        assert!(allowed.blocked_team_secrets.is_empty());
+        let blocked = workspaces::effective_variables(cx, Some("https://httpbin.org/anything"));
+        assert_eq!(blocked.blocked_team_secrets, vec!["TEAM_API_KEY"]);
+        assert!(workspaces::remove_team_recipient(cx, bob_id).unwrap());
+
+        // Import .env into encrypted local vault and rename workspace.
+        let imported = workspaces::import_dotenv(cx, None, "STRIPE_KEY=sk_test_123456\n");
+        assert_eq!(imported, 1);
+        workspaces::rename_workspace(created.local_state_id, "Team API v2", None, cx).unwrap();
+        assert_eq!(workspaces::active_entry(cx).unwrap().name, "Team API v2");
+    });
+    visual_cx.run_until_parked();
 }

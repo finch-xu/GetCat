@@ -678,6 +678,53 @@ impl VariablesSheet {
         .detach();
     }
 
+    fn import_dotenv_file(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let env_id = (self.scope == SheetScope::Environment)
+            .then_some(self.env_id)
+            .flatten();
+        let rx = cx.prompt_for_paths(PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: false,
+            prompt: Some(tr!("common.choose")),
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let Ok(Ok(Some(paths))) = rx.await else {
+                return;
+            };
+            let Some(path) = paths.into_iter().next() else {
+                return;
+            };
+            let text = cx
+                .background_spawn(async move {
+                    std::fs::read_to_string(&path).map_err(|e| ImportError::Io(e.to_string()))
+                })
+                .await;
+            let _ = this.update_in(cx, |this, window, cx| match text {
+                Ok(content) => {
+                    let count = crate::state::workspaces::import_dotenv(cx, env_id, &content);
+                    this.fill_table(window, cx);
+                    this.notice = Some(Notice::Imported(count));
+                    cx.notify();
+                }
+                Err(error) => this.fail_import(error, cx),
+            });
+        })
+        .detach();
+    }
+
+    fn toggle_env_protected(&mut self, cx: &mut Context<Self>) {
+        let Some(id) = self.env_id else {
+            return;
+        };
+        variables::update(cx, |sets| {
+            if let Some(env) = sets.env_mut(Some(id)) {
+                env.protected = !env.protected;
+            }
+        });
+        cx.notify();
+    }
+
     fn export_file(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some((suggested, text)) = self.export_text(cx) else {
             return;
@@ -758,6 +805,15 @@ impl VariablesSheet {
             .gap_2()
             .justify_end()
             .child(
+                Button::new("vars-import-dotenv")
+                    .ghost()
+                    .small()
+                    .label(tr!("workspaces.import_dotenv"))
+                    .on_click(
+                        cx.listener(|this, _, window, cx| this.import_dotenv_file(window, cx)),
+                    ),
+            )
+            .child(
                 Button::new("vars-import")
                     .outline()
                     .small()
@@ -780,9 +836,26 @@ impl VariablesSheet {
     fn render_env_toolbar(&self, cx: &mut Context<Self>) -> AnyElement {
         let has_env = self.env_id.is_some();
         let is_active = has_env && variables::variables(cx).active_environment == self.env_id;
+        let is_protected = self
+            .env_id
+            .and_then(|id| variables::variables(cx).env(Some(id)))
+            .is_some_and(|e| e.protected);
+        let missing_count = crate::state::workspaces::effective_variables(cx, None)
+            .missing_secrets
+            .len();
         v_flex()
             .flex_none()
             .gap_2()
+            .when(missing_count > 0, |v| {
+                v.child(
+                    Alert::warning(
+                        "vars-missing-secrets",
+                        tr!("workspaces.missing_secrets_badge", count = missing_count),
+                    )
+                    .banner()
+                    .xsmall(),
+                )
+            })
             .child(
                 h_flex()
                     .gap_2()
@@ -843,6 +916,20 @@ impl VariablesSheet {
                                 this.confirm_delete_env(window, cx)
                             })),
                     )
+                    .when(has_env, |h| {
+                        h.child(
+                            Button::new("vars-prod-guard")
+                                .outline()
+                                .small()
+                                .label(tr!("workspaces.prod_guard_label"))
+                                .on_click(
+                                    cx.listener(|this, _, _, cx| this.toggle_env_protected(cx)),
+                                ),
+                        )
+                    })
+                    .when(is_protected, |h| {
+                        h.child(Tag::danger().xsmall().child("PROD"))
+                    })
                     .child(div().flex_1())
                     .child(self.render_import_export(cx)),
             )
