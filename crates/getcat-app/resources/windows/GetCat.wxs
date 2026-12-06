@@ -36,7 +36,7 @@
     <!-- 覆盖安装即升级：先装新版再卸旧版，失败时回滚 -->
     <MajorUpgrade DowngradeErrorMessage="A newer version of [ProductName] is already installed." />
 
-    <MediaTemplate EmbedCab="yes" />
+    <MediaTemplate EmbedCab="yes" CompressionLevel="high" />
 
     <!--
       Remember a user-chosen install folder across upgrades (including silent/passive

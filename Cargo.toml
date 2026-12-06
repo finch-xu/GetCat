@@ -22,7 +22,7 @@ gpui-tokio = { path = "crates/gpui-tokio" }
 # GPUI Entity<Updater> 适配层直接放在 crates/getcat-app/src/state/update.rs，不再 vendor 上游。
 gpui-updater-core = "0.4.4"
 
-reqwest = { version = "0.13.5", default-features = false, features = ["rustls", "http2", "charset", "system-proxy", "socks", "cookies", "stream", "gzip", "brotli", "zstd", "json", "multipart"] }
+reqwest = { version = "0.13.5", default-features = false, features = ["rustls", "http2", "system-proxy", "socks", "cookies", "stream", "gzip", "brotli", "zstd", "multipart"] }
 tokio = { version = "1.54.1", features = ["rt-multi-thread", "macros", "sync", "time", "fs", "io-util", "net"] }
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
@@ -114,3 +114,5 @@ smol = { opt-level = 3 }
 
 [profile.release]
 lto = "thin"
+codegen-units = 1
+strip = "symbols"

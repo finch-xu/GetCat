@@ -33,7 +33,7 @@ chmod 755 "$stage/getcat"
 
 tarball="$OUT_DIR/GetCat-linux-$ARCH_LABEL.tar.gz"
 rm -f "$tarball"
-tar -C "$stage" -czf "$tarball" getcat LICENSE THIRD-PARTY.md
+tar -C "$stage" -cf - getcat LICENSE THIRD-PARTY.md | gzip -9 > "$tarball"
 rm -rf "$stage"
 
 echo "已生成 ${tarball}："

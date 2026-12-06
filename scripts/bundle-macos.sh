@@ -158,7 +158,7 @@ ditto "$app" "$dmg_root/$app_name.app"       # ditto 保留签名与 staple tick
 ln -s /Applications "$dmg_root/Applications"
 
 log "hdiutil create $dmg"
-hdiutil create -volname "$app_name" -srcfolder "$dmg_root" -ov -format UDZO -fs HFS+ "$dmg" >/dev/null
+hdiutil create -volname "$app_name" -srcfolder "$dmg_root" -ov -format ULMO -fs HFS+ "$dmg" >/dev/null
 rm -rf "$dmg_root"
 
 log "codesign dmg"

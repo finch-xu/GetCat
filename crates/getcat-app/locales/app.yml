@@ -2679,12 +2679,6 @@ response:
     zh-TW: 原始碼
     ja: 原文
     fr: Brut
-  toggle_format:
-    en: Toggle formatted / raw view
-    zh-CN: 切换美化 / 源码视图
-    zh-TW: 切換美化 / 原始碼檢視
-    ja: 整形 / 生表示を切り替え
-    fr: Basculer entre vue formatée et brute
   copy_body_preview:
     en: Copy the previewed part
     zh-CN: 复制预览部分
