@@ -3,6 +3,8 @@
 //! 候选项在打开时由 Workspace 快照进来（`set_candidates`），之后每次按键只重排，不再碰
 //! Workspace。执行与关闭通过事件交给 Workspace（面板挂在对话框里，自己关不了）。
 
+use std::rc::Rc;
+
 use gpui_kit::component::{
     ActiveTheme, h_flex,
     input::{Input, InputEvent, InputState},
@@ -29,7 +31,7 @@ impl EventEmitter<PaletteEvent> for CommandPalette {}
 pub struct CommandPalette {
     pub input: Entity<InputState>,
     candidates: Vec<Candidate>,
-    pub results: Vec<PaletteEntry>,
+    pub results: Rc<Vec<PaletteEntry>>,
     pub selected: usize,
     scroll: UniformListScrollHandle,
     _subs: Vec<Subscription>,
@@ -55,7 +57,7 @@ impl CommandPalette {
         Self {
             input,
             candidates: Vec::new(),
-            results: Vec::new(),
+            results: Rc::new(Vec::new()),
             selected: 0,
             scroll: UniformListScrollHandle::new(),
             _subs: subs,
@@ -82,7 +84,7 @@ impl CommandPalette {
     }
 
     fn rerank(&mut self, query: &str, cx: &mut Context<Self>) {
-        self.results = palette::rank(&self.candidates, query);
+        self.results = Rc::new(palette::rank(&self.candidates, query));
         self.selected = 0;
         self.scroll.scroll_to_item(0, ScrollStrategy::Top);
         cx.notify();
@@ -135,6 +137,9 @@ impl CommandPalette {
 
 /// 标题里命中的字符加粗着色。
 fn highlighted(title: &SharedString, positions: &[usize], accent: Hsla) -> StyledText {
+    if positions.is_empty() {
+        return StyledText::new(title.clone());
+    }
     let mut highlights = Vec::new();
     for (ix, (offset, ch)) in title.char_indices().enumerate() {
         if positions.contains(&ix) {

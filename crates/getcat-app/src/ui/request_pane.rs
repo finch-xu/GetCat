@@ -25,18 +25,10 @@ use crate::i18n::tr;
 use crate::state::graphql::SchemaStatus;
 use crate::state::request_tab::{BodyMode, RequestSection, RequestTab};
 use crate::state::{collections, settings};
-use crate::ui::format_bytes;
 use crate::ui::kv_table::{DEFAULT_COLUMN_FRACTIONS, TABLE_SIZE};
+use crate::ui::{format_bytes, section_label};
 
 const HEADER_PRESETS_SLIDE_DURATION: Duration = Duration::from_millis(140);
-
-fn section_label(text: SharedString, cx: &App) -> impl IntoElement {
-    div()
-        .text_xs()
-        .font_weight(FontWeight::SEMIBOLD)
-        .text_color(cx.theme().muted_foreground)
-        .child(text)
-}
 
 /// 增删全局的默认头禁用清单。存禁用项而非启用项，往 `DEFAULT_HEADERS` 里加条目时
 /// 老的 settings.json 不必迁移。
@@ -229,12 +221,6 @@ impl RequestTab {
         // 语义合并 client 级默认头的。界面上得说清楚，否则「我明明把 Accept 改成
         // application/json 了，上面怎么还写 */*」。
         let table = self.headers.read(cx);
-        let overridden: Vec<String> = table
-            .values(cx)
-            .into_iter()
-            .filter(|kv| kv.enabled && !kv.key.trim().is_empty())
-            .map(|kv| kv.key.trim().to_ascii_lowercase())
-            .collect();
 
         let muted = cx.theme().muted_foreground;
         let row_border = cx.theme().table_row_border;
@@ -273,9 +259,10 @@ impl RequestTab {
                             .iter()
                             .enumerate()
                             .map(|(ix, (key, value))| {
-                                let key_lower = key.to_ascii_lowercase();
-                                let enabled = default_header_enabled(&disabled, key);
-                                let is_overridden = enabled && overridden.contains(&key_lower);
+                                let key_name = *key;
+                                let enabled = default_header_enabled(&disabled, key_name);
+                                let is_overridden = enabled
+                                    && table.has_enabled_key_ignore_ascii_case(key_name, cx);
                                 // 关掉的和被覆盖的都发不出去，一律淡化；被覆盖的额外加删除线
                                 let inactive = !enabled || is_overridden;
 
@@ -299,6 +286,8 @@ impl RequestTab {
                                                     .tooltip(tr!("kv.enabled"))
                                                     .on_click(cx.listener(
                                                         move |_, checked: &bool, _, cx| {
+                                                            let key_lower =
+                                                                key_name.to_ascii_lowercase();
                                                             toggle_default_header(
                                                                 &key_lower, *checked, cx,
                                                             );

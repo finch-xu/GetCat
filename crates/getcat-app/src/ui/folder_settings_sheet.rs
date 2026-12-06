@@ -19,6 +19,7 @@ use crate::state::request_tab::inherited_auth_note;
 use crate::ui::auth_editor::{AuthEditor, AuthEditorEvent};
 use crate::ui::kv_table::{KvPlaceholder, KvTable, KvTableEvent};
 use crate::ui::ops_table::{OpsMode, OpsTable, OpsTableEvent};
+use crate::ui::section_label;
 
 /// 抽屉宽度：请求头表与操作表要和请求编辑器里差不多宽才好用。
 pub const FOLDER_SETTINGS_SHEET_WIDTH: f32 = 720.;
@@ -55,9 +56,7 @@ impl FolderSettingsSheet {
                         s.read(cx)
                             .headers
                             .read(cx)
-                            .values(cx)
-                            .iter()
-                            .any(|h| h.enabled && h.key.trim().eq_ignore_ascii_case(name))
+                            .has_enabled_key_ignore_ascii_case(name, cx)
                     })
                 })
         });
@@ -149,14 +148,6 @@ impl FolderSettingsSheet {
         });
         cx.notify();
     }
-}
-
-fn section_label(text: SharedString, cx: &App) -> impl IntoElement {
-    div()
-        .text_xs()
-        .font_weight(FontWeight::SEMIBOLD)
-        .text_color(cx.theme().muted_foreground)
-        .child(text)
 }
 
 impl Render for FolderSettingsSheet {

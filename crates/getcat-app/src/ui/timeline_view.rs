@@ -156,9 +156,10 @@ pub fn render_timeline(
         })
         .on_click(on_toggle);
 
-    let summary: Vec<String> = sums(&d)
-        .into_iter()
-        .map(|(kind, sum)| format!("{} {}", phase_label(kind), format_duration(sum)))
+    let totals = sums(&d);
+    let summary: Vec<String> = totals
+        .iter()
+        .map(|&(kind, sum)| format!("{} {}", phase_label(kind), format_duration(sum)))
         .collect();
     let status = if let Some(kind) = failed {
         Some((tr!("timeline.failed_at", phase = phase_label(kind)), danger))
@@ -201,32 +202,6 @@ pub fn render_timeline(
                 .child(format_duration(d.total)),
         )
         .child(toggle);
-
-    let legend = h_flex()
-        .flex_wrap()
-        .gap_x_3()
-        .gap_y_0p5()
-        .text_xs()
-        .text_color(muted)
-        .children(sums(&d).into_iter().map(|(kind, sum)| {
-            h_flex()
-                .gap_1()
-                .items_center()
-                .child(
-                    div()
-                        .size(px(7.))
-                        .rounded_full()
-                        .bg(if failed == Some(kind) {
-                            danger
-                        } else {
-                            phase_color(kind, cx)
-                        }),
-                )
-                .child(format!("{} {}", phase_label(kind), format_duration(sum)))
-        }))
-        .when_some(status.clone().filter(|_| !expanded), |h, (text, color)| {
-            h.child(div().text_color(color).child(text))
-        });
 
     let mut root = v_flex()
         .id("response-timeline")
@@ -290,6 +265,31 @@ pub fn render_timeline(
                 .when_some(remote_addr, |h, addr| h.child(addr)),
         );
     } else {
+        let legend = h_flex()
+            .flex_wrap()
+            .gap_x_3()
+            .gap_y_0p5()
+            .text_xs()
+            .text_color(muted)
+            .children(totals.into_iter().map(|(kind, sum)| {
+                h_flex()
+                    .gap_1()
+                    .items_center()
+                    .child(
+                        div()
+                            .size(px(7.))
+                            .rounded_full()
+                            .bg(if failed == Some(kind) {
+                                danger
+                            } else {
+                                phase_color(kind, cx)
+                            }),
+                    )
+                    .child(format!("{} {}", phase_label(kind), format_duration(sum)))
+            }))
+            .when_some(status, |h, (text, color)| {
+                h.child(div().text_color(color).child(text))
+            });
         root = root.child(legend);
     }
     root.into_any_element()

@@ -212,13 +212,12 @@ pub fn render_app_license_view(
 /// 展示所有第三方依赖的虚拟化可搜索列表。
 pub fn render_third_party_view(
     search: &Entity<InputState>,
+    indices: Arc<Vec<usize>>,
     scroll: &UniformListScrollHandle,
     on_back: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     cx: &App,
 ) -> AnyElement {
     let cat = catalog();
-    let query = search.read(cx).value();
-    let indices = Arc::new(cat.filter(&query));
     let shown = indices.len();
     let total = cat.entries.len();
 
@@ -339,7 +338,8 @@ pub fn render_third_party_view(
                 })
                 .collect::<Vec<_>>()
         })
-        .size_full();
+        .size_full()
+        .track_scroll(scroll);
 
         div()
             .relative()

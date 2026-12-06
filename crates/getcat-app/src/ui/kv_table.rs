@@ -321,10 +321,16 @@ impl KvTable {
     }
 
     pub fn count(&self, cx: &App) -> usize {
-        self.values(cx)
+        self.rows
             .iter()
-            .filter(|kv| kv.enabled && !kv.key.is_empty())
+            .filter(|r| r.enabled && !r.key.read(cx).value().is_empty())
             .count()
+    }
+
+    pub fn has_enabled_key_ignore_ascii_case(&self, key: &str, cx: &App) -> bool {
+        self.rows
+            .iter()
+            .any(|r| r.enabled && r.key.read(cx).value().trim().eq_ignore_ascii_case(key))
     }
 
     /// 按 key（不区分大小写）写入或更新一行：

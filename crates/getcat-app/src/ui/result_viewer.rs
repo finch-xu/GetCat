@@ -145,9 +145,10 @@ pub fn prepare_result(raw: &str, mode: ViewMode, is_binary: bool) -> PreparedRes
             render_markdown: false,
         };
     }
-    if let Some(pretty) = try_pretty_json(raw) {
+    let trimmed = raw.trim();
+    if (trimmed.starts_with('{') || trimmed.starts_with('[')) && is_valid_json(trimmed.as_bytes()) {
         let displayed = if mode == ViewMode::Formatted {
-            pretty
+            String::from_utf8_lossy(&pretty_json(trimmed.as_bytes())).into_owned()
         } else {
             raw.to_string()
         };
@@ -166,39 +167,42 @@ pub fn prepare_result(raw: &str, mode: ViewMode, is_binary: bool) -> PreparedRes
 
 /// Reusable read-only editor pair + scroll handle for MCP and WebSocket result panes.
 pub struct ResultViewerState {
-    pub json_editor: Entity<EditorState>,
-    pub text_editor: Entity<EditorState>,
+    json_editor: Option<Entity<EditorState>>,
+    text_editor: Option<Entity<EditorState>>,
     pub md_scroll: ScrollHandle,
     last_text: SharedString,
     last_is_json: bool,
+    last_was_markdown: bool,
     applied_wrap: bool,
 }
 
 impl ResultViewerState {
-    pub fn new(window: &mut Window, cx: &mut App) -> Self {
+    pub fn new(_window: &mut Window, cx: &mut App) -> Self {
         let wrap = settings::settings(cx).wrap_response_body;
-        let json_editor = cx.new(|cx| {
-            EditorState::new(window, cx)
-                .language("json")
-                .line_number(true)
-                .soft_wrap(wrap)
-                .searchable(true)
-        });
-        let text_editor = cx.new(|cx| {
-            EditorState::new(window, cx)
-                .language("text")
-                .line_number(true)
-                .soft_wrap(wrap)
-                .searchable(true)
-        });
         Self {
-            json_editor,
-            text_editor,
+            json_editor: None,
+            text_editor: None,
             md_scroll: ScrollHandle::new(),
             last_text: SharedString::default(),
             last_is_json: false,
+            last_was_markdown: false,
             applied_wrap: wrap,
         }
+    }
+
+    fn new_editor(
+        language: &'static str,
+        wrap: bool,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Entity<EditorState> {
+        cx.new(|cx| {
+            EditorState::new(window, cx)
+                .language(language)
+                .line_number(true)
+                .soft_wrap(wrap)
+                .searchable(true)
+        })
     }
 
     pub fn sync(
@@ -209,28 +213,63 @@ impl ResultViewerState {
         cx: &mut App,
     ) {
         if wrap != self.applied_wrap {
-            self.json_editor
-                .update(cx, |e, cx| e.set_soft_wrap(wrap, window, cx));
-            self.text_editor
-                .update(cx, |e, cx| e.set_soft_wrap(wrap, window, cx));
+            if let Some(editor) = &self.json_editor {
+                editor.update(cx, |e, cx| e.set_soft_wrap(wrap, window, cx));
+            }
+            if let Some(editor) = &self.text_editor {
+                editor.update(cx, |e, cx| e.set_soft_wrap(wrap, window, cx));
+            }
             self.applied_wrap = wrap;
         }
         let Some(p) = prepared else {
+            if !self.last_text.is_empty() || self.last_is_json || self.last_was_markdown {
+                if !self.last_was_markdown {
+                    let editor = if self.last_is_json {
+                        self.json_editor.as_ref()
+                    } else {
+                        self.text_editor.as_ref()
+                    };
+                    if let Some(editor) = editor {
+                        editor.update(cx, |e, cx| e.set_value("", window, cx));
+                    }
+                }
+                self.last_text = SharedString::default();
+                self.last_is_json = false;
+                self.last_was_markdown = false;
+            }
             return;
         };
+        if p.render_markdown {
+            if p.displayed != self.last_text || !self.last_was_markdown {
+                self.md_scroll
+                    .set_offset(point(gpui_kit::px(0.), gpui_kit::px(0.)));
+                self.last_text = p.displayed.clone();
+                self.last_is_json = false;
+                self.last_was_markdown = true;
+            }
+            return;
+        }
         let is_json = p.format == ResultFormat::Json;
-        if p.displayed != self.last_text || is_json != self.last_is_json {
+        let (slot, language) = if is_json {
+            (&mut self.json_editor, "json")
+        } else {
+            (&mut self.text_editor, "text")
+        };
+        let just_created = slot.is_none();
+        let editor =
+            slot.get_or_insert_with(|| Self::new_editor(language, self.applied_wrap, window, cx));
+        if just_created
+            || p.displayed != self.last_text
+            || is_json != self.last_is_json
+            || self.last_was_markdown
+        {
             let text = p.displayed.clone();
-            let editor = if is_json {
-                &self.json_editor
-            } else {
-                &self.text_editor
-            };
             editor.update(cx, |e, cx| e.set_value(text, window, cx));
             self.md_scroll
                 .set_offset(point(gpui_kit::px(0.), gpui_kit::px(0.)));
             self.last_text = p.displayed.clone();
             self.last_is_json = is_json;
+            self.last_was_markdown = false;
         }
     }
 
@@ -241,10 +280,12 @@ impl ResultViewerState {
         window: &mut Window,
         cx: &mut App,
     ) {
-        let editor = if is_json {
+        let Some(editor) = (if is_json {
             self.json_editor.clone()
         } else {
             self.text_editor.clone()
+        }) else {
+            return;
         };
         editor.update(cx, |e, cx| e.focus(window, cx));
         if switched_from_markdown {
@@ -275,10 +316,12 @@ impl ResultViewerState {
                 aria_label,
             );
         }
-        let editor = if prepared.format == ResultFormat::Json {
-            &self.json_editor
+        let Some(editor) = (if prepared.format == ResultFormat::Json {
+            self.json_editor.as_ref()
         } else {
-            &self.text_editor
+            self.text_editor.as_ref()
+        }) else {
+            return div().into_any_element();
         };
         Editor::new(editor)
             .bordered(false)
@@ -498,5 +541,52 @@ mod tests {
         let bin = prepare_result("00 01 02", ViewMode::Formatted, true);
         assert_eq!(bin.format, ResultFormat::Plain);
         assert!(!bin.render_markdown);
+    }
+
+    #[gpui_kit::test]
+    fn result_viewer_lazily_creates_editors_and_clears_on_none(cx: &mut gpui_kit::TestAppContext) {
+        use super::ResultViewerState;
+        use gpui_kit::Empty;
+
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            crate::theme::install(cx);
+        });
+        let (_, cx) = cx.add_window_view(|_, _| Empty);
+        cx.update(|window, cx| {
+            let mut viewer = ResultViewerState::new(window, cx);
+            assert!(viewer.json_editor.is_none());
+            assert!(viewer.text_editor.is_none());
+
+            // Markdown mode renders without allocating either EditorState.
+            let md = prepare_result("# Title", ViewMode::Formatted, false);
+            viewer.sync(Some(&md), false, window, cx);
+            assert!(viewer.json_editor.is_none());
+            assert!(viewer.text_editor.is_none());
+
+            // Switching the same text from Markdown to Raw lazily creates and populates text_editor.
+            let raw_md = prepare_result("# Title", ViewMode::Raw, false);
+            viewer.sync(Some(&raw_md), false, window, cx);
+            assert!(viewer.json_editor.is_none());
+            let text_ed = viewer
+                .text_editor
+                .as_ref()
+                .expect("text_editor created on Raw");
+            assert_eq!(text_ed.read(cx).text().to_string(), "# Title");
+
+            // Syncing JSON lazily creates json_editor and updates it.
+            let json = prepare_result(r#"{"a":1}"#, ViewMode::Formatted, false);
+            viewer.sync(Some(&json), true, window, cx);
+            let json_ed = viewer
+                .json_editor
+                .clone()
+                .expect("json_editor created on Json");
+            assert_eq!(json_ed.read(cx).text().to_string(), "{\n  \"a\": 1\n}");
+
+            // Syncing None clears cached text and the active editor buffer.
+            viewer.sync(None, true, window, cx);
+            assert!(viewer.last_text.is_empty());
+            assert_eq!(json_ed.read(cx).text().to_string(), "");
+        });
     }
 }

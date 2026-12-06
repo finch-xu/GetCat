@@ -24,6 +24,7 @@ use crate::bridge;
 use crate::i18n::{Locale, tr};
 use crate::state::request_tab::AuthMode;
 use crate::state::{oauth, variables};
+use crate::ui::section_label;
 use crate::ui::text::oauth_error_text;
 use getcat_core::auth::oauth2_flow;
 use getcat_core::model::HttpVersionPref;
@@ -694,14 +695,6 @@ impl AuthEditor {
                 menu
             })
     }
-}
-
-fn section_label(text: SharedString, cx: &App) -> impl IntoElement {
-    div()
-        .text_xs()
-        .font_weight(FontWeight::SEMIBOLD)
-        .text_color(cx.theme().muted_foreground)
-        .child(text)
 }
 
 impl Render for AuthEditor {

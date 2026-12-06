@@ -43,7 +43,9 @@ use std::time::Duration;
 use getcat_core::model::{Method, RequestBadge, utc_second_label, utc_ymd};
 use gpui_kit::base::{ResizablePanelGroup, ResizeHandleState};
 use gpui_kit::component::{ActiveTheme, resizable::resize_handle_appearance};
-use gpui_kit::{App, Axis, Div, ElementId, Hsla, SharedString, Styled as _, div};
+use gpui_kit::{
+    App, Axis, Div, ElementId, FontWeight, Hsla, ParentElement as _, SharedString, Styled as _, div,
+};
 
 use crate::i18n::tr;
 
@@ -179,6 +181,25 @@ pub fn status_color(status: u16, cx: &App) -> Hsla {
     palette(cx)
         .status(status)
         .unwrap_or(cx.theme().muted_foreground)
+}
+
+/// Muted semibold section heading shared across request, auth, folder settings, and diagnostics views.
+pub(crate) fn section_label(text: SharedString, cx: &App) -> Div {
+    div()
+        .text_xs()
+        .font_weight(FontWeight::SEMIBOLD)
+        .text_color(cx.theme().muted_foreground)
+        .child(text)
+}
+
+/// 发送快捷键的显示文字，与 `main.rs` 里 `primary("enter")` 的绑定一致。
+/// 是按键符号不是文案，不走 i18n。
+pub(crate) fn send_shortcut_label() -> &'static str {
+    if cfg!(target_os = "macos") {
+        "⌘↩"
+    } else {
+        "Ctrl+↩"
+    }
 }
 
 #[cfg(test)]

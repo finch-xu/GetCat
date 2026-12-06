@@ -17,21 +17,11 @@ use crate::i18n::tr;
 use crate::state::collections;
 use crate::state::request_tab::{RequestTab, UrlKindHint};
 use crate::state::response::ResponseState;
-use crate::ui::format_duration;
 use crate::ui::request_options::render_request_options;
 use crate::ui::text::{prepare_error_line, unresolved_vars_line};
+use crate::ui::{format_duration, send_shortcut_label};
 use crate::{DuplicateTab, SaveRequest};
 use getcat_core::model::RequestKind;
-
-/// 发送快捷键的显示文字，与 `main.rs` 里 `primary("enter")` 的绑定一致。
-/// 是按键符号不是文案，不走 i18n。
-fn send_shortcut_label() -> &'static str {
-    if cfg!(target_os = "macos") {
-        "⌘↩"
-    } else {
-        "Ctrl+↩"
-    }
-}
 
 impl RequestTab {
     /// 标题行：已保存请求显示「文件夹路径 › 请求名」（未归类只有名字），未保存的显示 URL 末段；
@@ -51,10 +41,12 @@ impl RequestTab {
             .saved_folder
             .filter(|id| collections::collections(cx).get(*id).is_some())
             .map(|id| collections::collections(cx).path_label(id));
-        let base_url = self.inheritance_preview(cx).base_url_from.and_then(|id| {
-            collections::collections(cx)
-                .get(id)
-                .map(|f| f.config.base_url.trim().to_string())
+        let base_url = self.saved_folder.and_then(|_| {
+            self.inheritance_preview(cx).base_url_from.and_then(|id| {
+                collections::collections(cx)
+                    .get(id)
+                    .map(|f| f.config.base_url.trim().to_string())
+            })
         });
         h_flex()
             .h_7()

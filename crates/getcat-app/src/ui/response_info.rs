@@ -53,7 +53,7 @@ impl SelectableOrder {
 fn kv_row_custom(
     id: &'static str,
     label_width: DefiniteLength,
-    label: impl Into<SharedString>,
+    label: SharedString,
     label_order: u64,
     value: AnyElement,
     cx: &App,
@@ -81,6 +81,26 @@ pub(crate) fn kv_row(
     label_width: DefiniteLength,
     label: impl Into<SharedString>,
     value: impl Into<SharedString>,
+    mono_value: bool,
+    order: &mut SelectableOrder,
+    cx: &App,
+) -> AnyElement {
+    kv_row_inner(
+        id,
+        label_width,
+        label.into(),
+        value.into(),
+        mono_value,
+        order,
+        cx,
+    )
+}
+
+fn kv_row_inner(
+    id: &'static str,
+    label_width: DefiniteLength,
+    label: SharedString,
+    value: SharedString,
     mono_value: bool,
     order: &mut SelectableOrder,
     cx: &App,

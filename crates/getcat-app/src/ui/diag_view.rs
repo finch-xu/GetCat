@@ -27,8 +27,8 @@ use gpui_kit::*;
 use crate::i18n::tr;
 use crate::state::diagnostics::{DiagPhase, DiagSubTab};
 use crate::state::request_tab::RequestTab;
-use crate::ui::format_duration;
 use crate::ui::text::cert_warning_label;
+use crate::ui::{format_duration, section_label, send_shortcut_label};
 
 const PUBLIC_DNS_PRESETS: [(&str, &str); 4] = [
     ("1.1.1.1", "Cloudflare (1.1.1.1)"),
@@ -38,14 +38,6 @@ const PUBLIC_DNS_PRESETS: [(&str, &str); 4] = [
 ];
 
 const MAX_HOP_PRESETS: [u8; 3] = [20, 30, 64];
-
-fn shortcut_label() -> &'static str {
-    if cfg!(target_os = "macos") {
-        "⌘↩"
-    } else {
-        "Ctrl+↩"
-    }
-}
 
 fn format_ms(ms: f64) -> String {
     if ms < 10.0 {
@@ -100,7 +92,7 @@ impl RequestTab {
                 .label(tr!("diag.start"))
                 .accessibility_label(tr!("diag.start"))
                 .icon(IconName::Play)
-                .child(div().text_xs().opacity(0.75).child(shortcut_label()))
+                .child(div().text_xs().opacity(0.75).child(send_shortcut_label()))
                 .on_click(cx.listener(|this, _, _, cx| this.diag_start(cx)))
                 .into_any_element()
         }
@@ -191,7 +183,7 @@ impl RequestTab {
         }
 
         let snap = &self.diag.snapshot;
-        let report_md: SharedString = format_report(snap).into();
+        let tab = cx.entity();
 
         let status_badge = match &self.diag.phase {
             DiagPhase::Running { started } => h_flex()
@@ -290,7 +282,9 @@ impl RequestTab {
                     .child(
                         h_flex().flex_none().gap_1().items_center().child(
                             Clipboard::new("copy-diag-report")
-                                .value(report_md)
+                                .value_fn(move |_, cx| {
+                                    format_report(&tab.read(cx).diag.snapshot).into()
+                                })
                                 .tooltip(tr!("diag.copy_report")),
                         ),
                     ),
@@ -761,14 +755,6 @@ fn render_warning_banner(ix: usize, warning: &DiagWarning) -> AnyElement {
     }
 }
 
-fn section_heading(title: SharedString, cx: &App) -> Div {
-    div()
-        .text_xs()
-        .font_weight(FontWeight::SEMIBOLD)
-        .text_color(cx.theme().muted_foreground)
-        .child(title)
-}
-
 fn render_overview_tab(snap: &DiagSnapshot, cx: &App) -> AnyElement {
     let egress_box = if let Some(egress) = &snap.egress {
         v_flex()
@@ -777,7 +763,7 @@ fn render_overview_tab(snap: &DiagSnapshot, cx: &App) -> AnyElement {
             .rounded(cx.theme().radius)
             .border_1()
             .border_color(cx.theme().border)
-            .child(section_heading(tr!("diag.section_egress"), cx))
+            .child(section_label(tr!("diag.section_egress"), cx))
             .child(kv_line(
                 "egress-proxy",
                 tr!("diag.label_proxy"),
@@ -916,7 +902,7 @@ fn render_reachability_box(reach: &ReachabilityReport, cx: &App) -> AnyElement {
         .rounded(cx.theme().radius)
         .border_1()
         .border_color(cx.theme().border)
-        .child(section_heading(
+        .child(section_label(
             tr!("diag.section_reachability", port = reach.port),
             cx,
         ))
@@ -948,7 +934,7 @@ fn render_dns_tab(snap: &DiagSnapshot, cx: &App) -> AnyElement {
             h_flex()
                 .justify_between()
                 .items_center()
-                .child(section_heading(tr!("diag.section_dns_records"), cx))
+                .child(section_label(tr!("diag.section_dns_records"), cx))
                 .when_some(dns.records_source.clone(), |h, src| {
                     h.child(
                         div()
@@ -1046,7 +1032,7 @@ fn render_dns_compare_card(dns: &DnsReport, cx: &App) -> AnyElement {
         .rounded(cx.theme().radius)
         .border_1()
         .border_color(cx.theme().border)
-        .child(section_heading(tr!("diag.section_dns_compare"), cx))
+        .child(section_label(tr!("diag.section_dns_compare"), cx))
         .child(kv_line(
             "dns-sys",
             tr!(
@@ -1307,7 +1293,7 @@ fn render_tls_details(tls: &TlsDiagReport, cx: &App) -> AnyElement {
         .rounded(cx.theme().radius)
         .border_1()
         .border_color(cx.theme().border)
-        .child(section_heading(tr!("diag.section_protocols"), cx))
+        .child(section_label(tr!("diag.section_protocols"), cx))
         .child(proto_row(
             "tls-13",
             SharedString::from("TLS 1.3"),
@@ -1336,7 +1322,7 @@ fn render_tls_details(tls: &TlsDiagReport, cx: &App) -> AnyElement {
 
     let certs = v_flex()
         .gap_2()
-        .child(section_heading(tr!("diag.section_cert_chain"), cx))
+        .child(section_label(tr!("diag.section_cert_chain"), cx))
         .when(tls.cert_chain.is_empty(), |v| {
             v.child(
                 div()

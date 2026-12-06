@@ -4,6 +4,7 @@
 //! 主题偏好仍记在 [`Workspace`]（它属于布局状态，写进 `workspace.json`）。
 
 use std::rc::Rc;
+use std::sync::Arc;
 
 use getcat_core::model::{
     EDITOR_FONT_SIZE_RANGE, HISTORY_BODY_KB_RANGE, HISTORY_ENTRIES_RANGE, LanguagePref, ProxyMode,
@@ -164,6 +165,7 @@ pub(crate) struct SettingsDialogView {
     about_subview: AboutSubview,
     search_input: Entity<InputState>,
     third_party_search: Entity<InputState>,
+    third_party_cache: Option<(SharedString, Arc<Vec<usize>>)>,
     content_scroll: ScrollHandle,
     license_scroll: ScrollHandle,
     third_party_scroll: UniformListScrollHandle,
@@ -203,6 +205,7 @@ impl SettingsDialogView {
             about_subview: AboutSubview::None,
             search_input,
             third_party_search,
+            third_party_cache: None,
             content_scroll: ScrollHandle::new(),
             license_scroll: ScrollHandle::new(),
             third_party_scroll: UniformListScrollHandle::new(),
@@ -227,6 +230,18 @@ impl SettingsDialogView {
             AboutSubview::None => {}
         }
         cx.notify();
+    }
+
+    fn third_party_indices(&mut self, cx: &App) -> Arc<Vec<usize>> {
+        let query = self.third_party_search.read(cx).value();
+        if let Some((cached_query, indices)) = &self.third_party_cache
+            && *cached_query == query
+        {
+            return indices.clone();
+        }
+        let indices = Arc::new(third_party::catalog().filter(&query));
+        self.third_party_cache = Some((query, indices.clone()));
+        indices
     }
 
     fn page_groups(&self, page: SettingsPage) -> Vec<GroupSpec> {
@@ -384,12 +399,18 @@ impl Render for SettingsDialogView {
                     cx.listener(|this, _, _, cx| this.open_about_subview(AboutSubview::None, cx)),
                     cx,
                 ),
-                AboutSubview::ThirdParty => third_party::render_third_party_view(
-                    &self.third_party_search,
-                    &self.third_party_scroll,
-                    cx.listener(|this, _, _, cx| this.open_about_subview(AboutSubview::None, cx)),
-                    cx,
-                ),
+                AboutSubview::ThirdParty => {
+                    let indices = self.third_party_indices(cx);
+                    third_party::render_third_party_view(
+                        &self.third_party_search,
+                        indices,
+                        &self.third_party_scroll,
+                        cx.listener(|this, _, _, cx| {
+                            this.open_about_subview(AboutSubview::None, cx)
+                        }),
+                        cx,
+                    )
+                }
                 AboutSubview::None => unreachable!(),
             }
         } else {
@@ -526,7 +547,14 @@ impl ItemSpec {
         description: Option<SharedString>,
         control: impl FnOnce(&mut Window, &mut Context<SettingsDialogView>) -> AnyElement + 'static,
     ) -> Self {
-        let title: SharedString = title.into();
+        Self::labeled_inner(title.into(), description, Box::new(control))
+    }
+
+    fn labeled_inner(
+        title: SharedString,
+        description: Option<SharedString>,
+        control: RenderItemFn,
+    ) -> Self {
         let mut search_text = title.to_string();
         if let Some(desc) = &description {
             search_text.push(' ');
@@ -639,11 +667,25 @@ fn render_group_card(
 // 通用控件构造器（与 gpui-component SettingField 等价，直接适配自建卡片行）
 // ---------------------------------------------------------------------------
 
+type BoolChangeFn = Box<dyn Fn(bool, &mut App)>;
+type DropdownChangeFn = Rc<dyn Fn(SharedString, &mut App)>;
+type NumberChangeFn = Box<dyn Fn(f64, &mut App)>;
+type StringChangeFn = Box<dyn Fn(SharedString, &mut App)>;
+
 fn setting_switch(
     id: &'static str,
     title: SharedString,
     checked: bool,
     on_change: impl Fn(bool, &mut App) + 'static,
+) -> AnyElement {
+    setting_switch_inner(id, title, checked, Box::new(on_change))
+}
+
+fn setting_switch_inner(
+    id: &'static str,
+    title: SharedString,
+    checked: bool,
+    on_change: BoolChangeFn,
 ) -> AnyElement {
     Switch::new(id)
         .small()
@@ -660,12 +702,21 @@ fn setting_dropdown(
     current: SharedString,
     on_change: impl Fn(SharedString, &mut App) + 'static,
 ) -> AnyElement {
+    setting_dropdown_inner(id, title, options, current, Rc::new(on_change))
+}
+
+fn setting_dropdown_inner(
+    id: &'static str,
+    title: SharedString,
+    options: Vec<(SharedString, SharedString)>,
+    current: SharedString,
+    on_change: DropdownChangeFn,
+) -> AnyElement {
     let current_label = options
         .iter()
         .find(|(value, _)| *value == current)
         .map(|(_, label)| label.clone())
         .unwrap_or_else(|| current.clone());
-    let on_change = Rc::new(on_change);
     Button::new(id)
         .small()
         .outline()
@@ -711,6 +762,18 @@ fn setting_number_input(
     window: &mut Window,
     cx: &mut App,
 ) -> AnyElement {
+    setting_number_input_inner(key, title, value, bounds, Box::new(on_change), window, cx)
+}
+
+fn setting_number_input_inner(
+    key: &'static str,
+    title: SharedString,
+    value: f64,
+    bounds: NumberBounds,
+    on_change: NumberChangeFn,
+    window: &mut Window,
+    cx: &mut App,
+) -> AnyElement {
     let state_entity = window.use_keyed_state(SharedString::from(key), cx, |window, cx| {
         let input = cx.new(|cx| {
             InputState::new(window, cx)
@@ -745,19 +808,14 @@ fn setting_number_input(
         }
     });
 
-    state_entity.update(cx, |state, cx| {
-        state.input.update(cx, |input, cx| {
-            input.set_step(Some(bounds.step.into()), window, cx);
-            input.set_min(Some(bounds.min), window, cx);
-            input.set_max(Some(bounds.max), window, cx);
-        });
-        if state.last_value != value {
+    if state_entity.read(cx).last_value != value {
+        state_entity.update(cx, |state, cx| {
             state.last_value = value;
             state.input.update(cx, |input, cx| {
                 input.set_value(SharedString::from(value.to_string()), window, cx);
             });
-        }
-    });
+        });
+    }
 
     let input = state_entity.read(cx).input.clone();
     NumberInput::new(&input)
@@ -777,6 +835,17 @@ fn setting_text_input(
     title: SharedString,
     value: SharedString,
     on_change: impl Fn(SharedString, &mut App) + 'static,
+    window: &mut Window,
+    cx: &mut App,
+) -> AnyElement {
+    setting_text_input_inner(key, title, value, Box::new(on_change), window, cx)
+}
+
+fn setting_text_input_inner(
+    key: &'static str,
+    title: SharedString,
+    value: SharedString,
+    on_change: StringChangeFn,
     window: &mut Window,
     cx: &mut App,
 ) -> AnyElement {

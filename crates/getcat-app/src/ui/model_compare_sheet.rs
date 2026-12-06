@@ -36,8 +36,14 @@ pub const MAX_COLUMNS: usize = 4;
 #[derive(Debug, Clone, PartialEq)]
 pub enum ColumnRun {
     Idle,
-    Running { text: String, ttft_ms: Option<u64> },
-    Done { metrics: Metrics, status: u16 },
+    Running {
+        text: SharedString,
+        ttft_ms: Option<u64>,
+    },
+    Done {
+        metrics: Metrics,
+        status: u16,
+    },
     Failed(SharedString),
 }
 
@@ -47,6 +53,7 @@ pub struct Column {
     pub price_in: Entity<InputState>,
     pub price_out: Entity<InputState>,
     pub run: ColumnRun,
+    done_text: SharedString,
     builder: Option<MetricsBuilder>,
     started: Option<Instant>,
     /// 进度 + 完成两个前台任务；drop 即放弃这一列的请求（底层 tokio 任务随之 abort）
@@ -106,7 +113,8 @@ impl ModelCompareSheet {
                 draft: r.draft.clone(),
             })
             .collect();
-        self.candidates.sort_by_key(|c| c.name.to_lowercase());
+        self.candidates
+            .sort_by_cached_key(|c| c.name.to_lowercase());
         let known: Vec<Ulid> = self.candidates.iter().map(|c| c.id).collect();
         self.columns.retain(|c| known.contains(&c.id));
         for col in &mut self.columns {
@@ -175,6 +183,7 @@ impl ModelCompareSheet {
             price_in,
             price_out,
             run: ColumnRun::Idle,
+            done_text: SharedString::default(),
             builder: None,
             started: None,
             tasks: Vec::new(),
@@ -210,6 +219,7 @@ impl ModelCompareSheet {
             col.builder = None;
             if matches!(col.run, ColumnRun::Running { .. }) {
                 col.run = ColumnRun::Idle;
+                col.done_text = SharedString::default();
             }
         }
         cx.notify();
@@ -262,13 +272,33 @@ impl ModelCompareSheet {
             let request = bridge::send(cx, req, RequestOptions::default(), tx);
             let progress = cx.spawn(async move |this, cx| {
                 while let Some(ev) = rx.recv().await {
-                    if let StreamEvent::Chunk(chunk) = ev {
-                        let alive = this
-                            .update(cx, |t, cx| t.on_chunk(generation, id, &chunk, cx))
-                            .unwrap_or(false);
-                        if !alive {
-                            break;
+                    let first = match ev {
+                        StreamEvent::Chunk(chunk) => Some(chunk),
+                        _ => None,
+                    };
+                    let mut batch = Vec::new();
+                    while let Ok(next) = rx.try_recv() {
+                        if let StreamEvent::Chunk(chunk) = next {
+                            if batch.is_empty()
+                                && let Some(ref f) = first
+                            {
+                                batch.extend_from_slice(f);
+                            }
+                            batch.extend_from_slice(&chunk);
                         }
+                    }
+                    let slice: &[u8] = if !batch.is_empty() {
+                        &batch
+                    } else if let Some(ref f) = first {
+                        f
+                    } else {
+                        continue;
+                    };
+                    let alive = this
+                        .update(cx, |t, cx| t.on_chunk(generation, id, slice, cx))
+                        .unwrap_or(false);
+                    if !alive {
+                        break;
                     }
                 }
             });
@@ -281,9 +311,10 @@ impl ModelCompareSheet {
             });
             if let Some(col) = self.columns.iter_mut().find(|c| c.id == id) {
                 col.run = ColumnRun::Running {
-                    text: String::new(),
+                    text: SharedString::default(),
                     ttft_ms: None,
                 };
+                col.done_text = SharedString::default();
                 col.builder = Some(MetricsBuilder::new());
                 col.started = Some(Instant::now());
                 col.tasks = vec![progress, done];
@@ -308,10 +339,16 @@ impl ModelCompareSheet {
         let (Some(builder), Some(started)) = (col.builder.as_mut(), col.started) else {
             return false;
         };
+        let prev_len = builder.text().len();
+        let prev_ttft = builder.ttft_ms();
         builder.push_chunk(chunk, started.elapsed().as_millis() as u64);
+        let next_ttft = builder.ttft_ms();
+        if builder.text().len() == prev_len && next_ttft == prev_ttft {
+            return true;
+        }
         col.run = ColumnRun::Running {
-            text: builder.text().to_string(),
-            ttft_ms: builder.ttft_ms(),
+            text: SharedString::from(builder.text().to_string()),
+            ttft_ms: next_ttft,
         };
         cx.notify();
         true
@@ -350,12 +387,16 @@ impl ModelCompareSheet {
                     (true, None) => live.finish(duration_ms, None),
                     (false, body) => MetricsBuilder::new().finish(duration_ms, body),
                 };
+                col.done_text = SharedString::from(metrics.text.clone());
                 ColumnRun::Done {
                     metrics,
                     status: resp.meta.status,
                 }
             }
-            Err(e) => ColumnRun::Failed(error_detail(&e)),
+            Err(e) => {
+                col.done_text = SharedString::default();
+                ColumnRun::Failed(error_detail(&e))
+            }
         };
         col.tasks.clear();
         cx.notify();
@@ -485,7 +526,7 @@ impl ModelCompareSheet {
                 div()
                     .text_sm()
                     .child(if text.is_empty() {
-                        tr!("model_compare.waiting").to_string()
+                        tr!("model_compare.waiting")
                     } else {
                         text.clone()
                     })
@@ -496,11 +537,11 @@ impl ModelCompareSheet {
                 Some(*status),
                 div()
                     .text_sm()
-                    .when(metrics.text.is_empty(), |d| d.text_color(muted))
-                    .child(if metrics.text.is_empty() {
-                        tr!("model_compare.no_text").to_string()
+                    .when(col.done_text.is_empty(), |d| d.text_color(muted))
+                    .child(if col.done_text.is_empty() {
+                        tr!("model_compare.no_text")
                     } else {
-                        metrics.text.clone()
+                        col.done_text.clone()
                     })
                     .into_any_element(),
                 Some(metrics),
