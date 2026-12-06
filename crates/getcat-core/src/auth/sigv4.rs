@@ -35,11 +35,7 @@ impl std::fmt::Debug for SigV4Config {
 pub const UNSIGNED_PAYLOAD: &str = "UNSIGNED-PAYLOAD";
 
 pub fn sha256_hex(data: &[u8]) -> String {
-    hex(&Sha256::digest(data))
-}
-
-fn hex(bytes: &[u8]) -> String {
-    bytes.iter().map(|b| format!("{b:02x}")).collect()
+    crate::encode_hex(&Sha256::digest(data))
 }
 
 fn hmac(key: &[u8], data: &[u8]) -> [u8; 32] {
@@ -195,7 +191,7 @@ pub fn authorization(
     let k_region = hmac(&k_date, config.region.as_bytes());
     let k_service = hmac(&k_region, config.service.as_bytes());
     let k_signing = hmac(&k_service, b"aws4_request");
-    let signature = hex(&hmac(&k_signing, string_to_sign.as_bytes()));
+    let signature = crate::encode_hex(&hmac(&k_signing, string_to_sign.as_bytes()));
     format!(
         "AWS4-HMAC-SHA256 Credential={}/{scope}, SignedHeaders={signed_headers}, Signature={signature}",
         config.access_key
@@ -384,7 +380,7 @@ mod tests {
     #[test]
     fn hmac_matches_rfc4231_case_2() {
         assert_eq!(
-            hex(&hmac(b"Jefe", b"what do ya want for nothing?")),
+            crate::encode_hex(&hmac(b"Jefe", b"what do ya want for nothing?")),
             "5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843"
         );
     }

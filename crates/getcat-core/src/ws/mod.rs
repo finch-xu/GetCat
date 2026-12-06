@@ -78,9 +78,9 @@ pub struct WsSession {
 
 /// URL 是否 WebSocket 地址（按原文判断，不展开变量）。
 pub fn is_websocket_url(url: &str) -> bool {
-    let head: String = url.trim_start().chars().take(6).collect();
-    let lower = head.to_ascii_lowercase();
-    lower.starts_with("ws://") || lower.starts_with("wss://")
+    let bytes = url.trim_start().as_bytes();
+    (bytes.len() >= 5 && bytes[..5].eq_ignore_ascii_case(b"ws://"))
+        || (bytes.len() >= 6 && bytes[..6].eq_ignore_ascii_case(b"wss://"))
 }
 
 /// 从（已合成并展开变量的）草稿得到握手参数：URL、查询参数、请求头与鉴权头沿用 HTTP 的规则，
@@ -206,7 +206,11 @@ async fn pump<S>(
         tokio::select! {
             // UI 丢弃了接收端（关 Tab / 改 URL）：没人看了，收尾退出
             _ = events.closed() => break,
-            _ = tokio::time::sleep_until(close_deadline.unwrap_or_else(tokio::time::Instant::now)), if closing => {
+            _ = async {
+                if let Some(deadline) = close_deadline {
+                    tokio::time::sleep_until(deadline).await;
+                }
+            }, if closing => {
                 let _ = events.send(WsEvent::Closed { code: None, reason: String::new() }).await;
                 return;
             }
@@ -288,7 +292,16 @@ async fn pump<S>(
 /// 与 reqwest 同一套 rustls（aws-lc-rs）；校验开启时用平台根证书（与 reqwest 行为一致）
 fn tls_connector(verify: bool) -> Result<std::sync::Arc<rustls::ClientConfig>, WsError> {
     use rustls_platform_verifier::BuilderVerifierExt;
-    let provider = std::sync::Arc::new(rustls::crypto::aws_lc_rs::default_provider());
+    use std::sync::{Arc, OnceLock};
+
+    static VERIFIED: OnceLock<Arc<rustls::ClientConfig>> = OnceLock::new();
+    static UNVERIFIED: OnceLock<Arc<rustls::ClientConfig>> = OnceLock::new();
+    let cache = if verify { &VERIFIED } else { &UNVERIFIED };
+    if let Some(config) = cache.get() {
+        return Ok(config.clone());
+    }
+
+    let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
     let builder = rustls::ClientConfig::builder_with_provider(provider.clone())
         .with_safe_default_protocol_versions()
         .map_err(|e| WsError::Connect(e.to_string()))?;
@@ -300,10 +313,12 @@ fn tls_connector(verify: bool) -> Result<std::sync::Arc<rustls::ClientConfig>, W
     } else {
         builder
             .dangerous()
-            .with_custom_certificate_verifier(std::sync::Arc::new(crate::http::NoVerify(provider)))
+            .with_custom_certificate_verifier(Arc::new(crate::http::NoVerify(provider)))
             .with_no_client_auth()
     };
-    Ok(std::sync::Arc::new(config))
+    let config = Arc::new(config);
+    let _ = cache.set(config.clone());
+    Ok(config)
 }
 
 #[cfg(test)]

@@ -367,7 +367,7 @@ impl<'a> Cx<'a> {
         };
         if is_json(&essence) {
             if essence != "application/json" {
-                headers.push(KeyValue::new("Content-Type", media_type.clone()));
+                headers.push(KeyValue::new("Content-Type", media_type));
             }
             let example = self.media_example(media);
             let text = if example.is_null() {
@@ -425,11 +425,11 @@ impl<'a> Cx<'a> {
             {
                 BodyKind::Binary {
                     path: Default::default(),
-                    content_type: Some(media_type.clone()),
+                    content_type: Some(media_type),
                 }
             }
             _ => {
-                self.warn(location, WarningKind::UnsupportedBody(media_type.clone()));
+                self.warn(location, WarningKind::UnsupportedBody(media_type));
                 BodyKind::None
             }
         }

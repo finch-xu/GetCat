@@ -47,6 +47,12 @@ impl CertificateInfo {
 ///
 /// 解析失败返回 `None`：拿不到证书细节只是少一块展示，不该让整个响应失败。
 pub fn inspect(der: &[u8], host: &str) -> Option<CertificateInfo> {
+    inspect_with_not_after(der, host).map(|(info, _)| info)
+}
+
+/// Same as [`inspect`], also returning the certificate's `not_after` Unix timestamp (seconds)
+/// so callers avoid parsing the DER twice.
+pub(crate) fn inspect_with_not_after(der: &[u8], host: &str) -> Option<(CertificateInfo, i64)> {
     let (_, cert) = X509Certificate::from_der(der).ok()?;
 
     let san = collect_san(&cert);
@@ -68,17 +74,21 @@ pub fn inspect(der: &[u8], host: &str) -> Option<CertificateInfo> {
         warnings.push(CertWarning::SelfSigned);
     }
 
-    Some(CertificateInfo {
-        subject: cert.subject().to_string(),
-        issuer: cert.issuer().to_string(),
-        not_before: validity.not_before.to_string(),
-        not_after: validity.not_after.to_string(),
-        san,
-        serial: cert.raw_serial_as_string(),
-        signature_algorithm: signature_algorithm(&cert),
-        sha256_fingerprint: fingerprint(der),
-        warnings,
-    })
+    let not_after_ts = validity.not_after.timestamp();
+    Some((
+        CertificateInfo {
+            subject: cert.subject().to_string(),
+            issuer: cert.issuer().to_string(),
+            not_before: validity.not_before.to_string(),
+            not_after: validity.not_after.to_string(),
+            san,
+            serial: cert.raw_serial_as_string(),
+            signature_algorithm: signature_algorithm(&cert),
+            sha256_fingerprint: fingerprint(der),
+            warnings,
+        },
+        not_after_ts,
+    ))
 }
 
 fn collect_san(cert: &X509Certificate<'_>) -> Vec<String> {
@@ -107,7 +117,7 @@ fn format_ip(bytes: &[u8]) -> String {
             octets.copy_from_slice(bytes);
             std::net::Ipv6Addr::from(octets).to_string()
         }
-        _ => bytes.iter().map(|b| format!("{b:02x}")).collect(),
+        _ => crate::encode_hex(bytes),
     }
 }
 

@@ -85,11 +85,8 @@ impl OAuth2Config {
             self.client_id.trim(),
             self.scope.trim()
         );
-        Sha256::digest(raw.as_bytes())
-            .iter()
-            .take(16)
-            .map(|b| format!("{b:02x}"))
-            .collect()
+        let digest = Sha256::digest(raw.as_bytes());
+        crate::encode_hex(&digest[..16])
     }
 }
 

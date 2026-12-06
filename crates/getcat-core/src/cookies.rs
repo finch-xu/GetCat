@@ -140,10 +140,8 @@ impl SharedJar {
         }
     }
 
-    fn effective_scope(&self, state: &State) -> String {
-        self.pinned_scope
-            .clone()
-            .unwrap_or_else(|| state.active.clone())
+    fn effective_scope<'a>(&'a self, state: &'a State) -> &'a str {
+        self.pinned_scope.as_deref().unwrap_or(&state.active)
     }
 
     /// 用落盘内容整体替换（启动读取完成后调用；罐早已挂在 client 上，不能换实例）。
@@ -167,7 +165,7 @@ impl SharedJar {
 
     pub fn scope(&self) -> String {
         let state = self.lock();
-        self.effective_scope(&state)
+        self.effective_scope(&state).to_string()
     }
 
     /// 关闭后既不存也不发；已有内容保留。
@@ -294,7 +292,7 @@ impl reqwest::cookie::CookieStore for SharedJar {
         if cookies.is_empty() {
             return;
         }
-        let scope = self.effective_scope(&state);
+        let scope = self.effective_scope(&state).to_string();
         state
             .jar_mut(&scope)
             .store_response_cookies(cookies.into_iter(), url);
@@ -306,12 +304,16 @@ impl reqwest::cookie::CookieStore for SharedJar {
         if !state.enabled {
             return None;
         }
-        let jar = state.jars.get(&self.effective_scope(&state))?;
-        let value = jar
-            .get_request_values(url)
-            .map(|(name, value)| format!("{name}={value}"))
-            .collect::<Vec<_>>()
-            .join("; ");
+        let jar = state.jars.get(self.effective_scope(&state))?;
+        let mut value = String::new();
+        for (name, val) in jar.get_request_values(url) {
+            if !value.is_empty() {
+                value.push_str("; ");
+            }
+            value.push_str(name);
+            value.push('=');
+            value.push_str(val);
+        }
         if value.is_empty() {
             return None;
         }

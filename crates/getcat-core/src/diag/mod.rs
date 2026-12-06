@@ -86,19 +86,19 @@ impl DiagSnapshot {
                 dns,
                 chosen_ip,
             } => {
-                self.target = Some(target);
-                self.egress = Some(egress);
-                self.dns = Some(dns);
+                self.target = Some(*target);
+                self.egress = Some(*egress);
+                self.dns = Some(*dns);
                 self.chosen_ip = chosen_ip;
             }
             DiagEvent::DnsUpdated(dns) => {
-                self.dns = Some(dns);
+                self.dns = Some(*dns);
             }
             DiagEvent::ReachabilityUpdated(reach) => {
-                self.reachability = Some(reach);
+                self.reachability = Some(*reach);
             }
             DiagEvent::TlsUpdated(tls) => {
-                self.tls = Some(tls);
+                self.tls = Some(*tls);
             }
             DiagEvent::HopProbe {
                 ttl,
@@ -138,14 +138,14 @@ impl DiagSnapshot {
 #[derive(Debug, Clone)]
 pub enum DiagEvent {
     TargetResolved {
-        target: DiagTarget,
-        egress: EgressInfo,
-        dns: DnsReport,
+        target: Box<DiagTarget>,
+        egress: Box<EgressInfo>,
+        dns: Box<DnsReport>,
         chosen_ip: Option<IpAddr>,
     },
-    DnsUpdated(DnsReport),
-    ReachabilityUpdated(ReachabilityReport),
-    TlsUpdated(TlsDiagReport),
+    DnsUpdated(Box<DnsReport>),
+    ReachabilityUpdated(Box<ReachabilityReport>),
+    TlsUpdated(Box<TlsDiagReport>),
     HopProbe {
         ttl: u8,
         addr: Option<IpAddr>,
@@ -298,9 +298,9 @@ pub async fn run(
 
     let _ = tx
         .send(DiagEvent::TargetResolved {
-            target: target.clone(),
-            egress,
-            dns: initial_dns.clone(),
+            target: Box::new(target.clone()),
+            egress: Box::new(egress),
+            dns: Box::new(initial_dns.clone()),
             chosen_ip,
         })
         .await;
@@ -315,7 +315,7 @@ pub async fn run(
         async move {
             let enriched =
                 dns::enrich_dns_report(initial_dns, &host, ip_literal, resolve_ptr).await;
-            let _ = tx.send(DiagEvent::DnsUpdated(enriched)).await;
+            let _ = tx.send(DiagEvent::DnsUpdated(Box::new(enriched))).await;
         }
     };
 
@@ -367,13 +367,15 @@ pub async fn run(
                 },
             );
             let _ = tx
-                .send(DiagEvent::ReachabilityUpdated(ReachabilityReport {
-                    port,
-                    tcp_v4,
-                    tcp_v6,
-                    icmp_v4,
-                    icmp_v6,
-                }))
+                .send(DiagEvent::ReachabilityUpdated(Box::new(
+                    ReachabilityReport {
+                        port,
+                        tcp_v4,
+                        tcp_v6,
+                        icmp_v4,
+                        icmp_v6,
+                    },
+                )))
                 .await;
         }
     };
@@ -383,12 +385,12 @@ pub async fn run(
         let host = target.host.clone();
         let port = target.port;
         let run_tls = target.tls_candidate;
-        async move {
+        Box::pin(async move {
             if run_tls && let Some(report) = tls_check::run_tls_check(&host, primary_ip, port).await
             {
-                let _ = tx.send(DiagEvent::TlsUpdated(report)).await;
+                let _ = tx.send(DiagEvent::TlsUpdated(Box::new(report))).await;
             }
-        }
+        })
     };
 
     let trace_task = {
@@ -414,6 +416,15 @@ pub async fn run(
             let forward_fut = async {
                 let mut seen_ptr = HashSet::new();
                 let mut ptr_tasks = Vec::new();
+                let ptr_server = resolve_ptr
+                    .then(|| {
+                        dns::system_nameservers()
+                            .into_iter()
+                            .next()
+                            .map(|s| SocketAddr::new(s, 53))
+                            .or(ptr_fallback)
+                    })
+                    .flatten();
                 while let Some(ev) = hop_rx.recv().await {
                     if let DiagEvent::HopProbe { addr: Some(ip), .. } = &ev
                         && resolve_ptr
@@ -421,13 +432,8 @@ pub async fn run(
                     {
                         let ip = *ip;
                         let ptr_tx = tx.clone();
-                        let server = dns::system_nameservers()
-                            .into_iter()
-                            .next()
-                            .map(|s| SocketAddr::new(s, 53))
-                            .or(ptr_fallback);
                         ptr_tasks.push(tokio::spawn(async move {
-                            if let Some(hostname) = dns::lookup_ptr(ip, server).await {
+                            if let Some(hostname) = dns::lookup_ptr(ip, ptr_server).await {
                                 let _ = ptr_tx.send(DiagEvent::HopPtr { ip, hostname }).await;
                             }
                         }));
@@ -465,9 +471,8 @@ pub async fn run_guarded(
     use std::panic::AssertUnwindSafe;
 
     let err_tx = tx.clone();
-    if let Err(payload) = AssertUnwindSafe(run(raw_target, settings, proxy, tx))
-        .catch_unwind()
-        .await
+    if let Err(payload) =
+        Box::pin(AssertUnwindSafe(run(raw_target, settings, proxy, tx)).catch_unwind()).await
     {
         let msg = payload
             .downcast_ref::<&str>()

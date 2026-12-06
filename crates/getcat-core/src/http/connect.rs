@@ -1,7 +1,6 @@
 //! reqwest 连接器的两处埋点：DNS 解析器与连接器层。只计时、原样转发，见 [`super::trace`]。
 
 use std::future::Future;
-use std::net::SocketAddr;
 use std::pin::Pin;
 use std::task::{Context, Poll};
 
@@ -19,10 +18,9 @@ impl Resolve for TracingResolver {
         Box::pin(async move {
             trace::dns_start();
             // 端口无关紧要：连接器会换成 URL 里的端口
-            let result = tokio::net::lookup_host((host.as_str(), 0)).await;
+            let result = tokio::net::lookup_host((host, 0)).await;
             trace::dns_end();
-            let addrs: Vec<SocketAddr> = result?.collect();
-            Ok(Box::new(addrs.into_iter()) as Addrs)
+            Ok(Box::new(result?) as Addrs)
         })
     }
 }

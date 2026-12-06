@@ -18,21 +18,32 @@ pub struct RunItem {
 /// The HTTP requests to run, in sidebar order. WebSocket and MCP requests are interactive
 /// sessions the runner cannot execute, so they are left out (see [`skipped_non_http`]).
 pub fn plan_folder(c: &Collections, requests: &[SavedRequest], root: Ulid) -> Vec<RunItem> {
-    let mut items = plan_all(c, requests, root);
-    items.retain(|i| i.draft.resolved_kind().is_http());
-    items
+    plan_refs(c, requests, root)
+        .into_iter()
+        .filter(|(_, r)| r.draft.resolved_kind().is_http())
+        .map(|(folder, r)| RunItem {
+            id: r.id,
+            name: r.name.clone(),
+            draft: r.draft.clone(),
+            folder: Some(folder),
+        })
+        .collect()
 }
 
 /// How many requests under `root` [`plan_folder`] leaves out because they are not HTTP.
 pub fn skipped_non_http(c: &Collections, requests: &[SavedRequest], root: Ulid) -> usize {
-    plan_all(c, requests, root)
-        .iter()
-        .filter(|i| !i.draft.resolved_kind().is_http())
+    plan_refs(c, requests, root)
+        .into_iter()
+        .filter(|(_, r)| !r.draft.resolved_kind().is_http())
         .count()
 }
 
-fn plan_all(c: &Collections, requests: &[SavedRequest], root: Ulid) -> Vec<RunItem> {
-    let mut by_folder: HashMap<Ulid, Vec<&SavedRequest>> = HashMap::new();
+fn plan_refs<'a>(
+    c: &Collections,
+    requests: &'a [SavedRequest],
+    root: Ulid,
+) -> Vec<(Ulid, &'a SavedRequest)> {
+    let mut by_folder: HashMap<Ulid, Vec<&'a SavedRequest>> = HashMap::new();
     for r in requests {
         if let Some(f) = r.folder.filter(|f| c.get(*f).is_some()) {
             by_folder.entry(f).or_default().push(r);
@@ -40,10 +51,7 @@ fn plan_all(c: &Collections, requests: &[SavedRequest], root: Ulid) -> Vec<RunIt
     }
     for list in by_folder.values_mut() {
         list.sort_by(|a, b| {
-            a.name
-                .to_lowercase()
-                .cmp(&b.name.to_lowercase())
-                .then(a.id.cmp(&b.id))
+            crate::folders::cmp_ignore_case(&a.name, &b.name).then(a.id.cmp(&b.id))
         });
     }
     let mut out = Vec::new();
@@ -54,12 +62,12 @@ fn plan_all(c: &Collections, requests: &[SavedRequest], root: Ulid) -> Vec<RunIt
     out
 }
 
-fn walk(
+fn walk<'a>(
     c: &Collections,
     folder: Ulid,
-    by_folder: &HashMap<Ulid, Vec<&SavedRequest>>,
+    by_folder: &HashMap<Ulid, Vec<&'a SavedRequest>>,
     seen: &mut HashSet<Ulid>,
-    out: &mut Vec<RunItem>,
+    out: &mut Vec<(Ulid, &'a SavedRequest)>,
 ) {
     if !seen.insert(folder) {
         return;
@@ -68,12 +76,7 @@ fn walk(
         walk(c, child.id, by_folder, seen, out);
     }
     if let Some(list) = by_folder.get(&folder) {
-        out.extend(list.iter().map(|r| RunItem {
-            id: r.id,
-            name: r.name.clone(),
-            draft: r.draft.clone(),
-            folder: Some(folder),
-        }));
+        out.extend(list.iter().map(|r| (folder, *r)));
     }
 }
 

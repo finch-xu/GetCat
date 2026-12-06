@@ -323,6 +323,16 @@ impl HistoryQuery {
         if self.words.is_empty() {
             return true;
         }
+        if self
+            .words
+            .iter()
+            .all(|w| w.is_ascii() && !w.as_bytes().contains(&b'='))
+        {
+            return self
+                .words
+                .iter()
+                .all(|w| entry_contains_plain_ascii_word(entry, w));
+        }
         let haystack = haystack(entry);
         self.words.iter().all(|w| haystack.contains(w.as_str()))
     }
@@ -369,18 +379,58 @@ fn parse_window(token: &str) -> Option<i64> {
     Some(n.saturating_mul(per))
 }
 
+fn contains_ci_ascii_word(text: &str, needle_lower_ascii: &str) -> bool {
+    if text.is_ascii() {
+        let h = text.as_bytes();
+        let n = needle_lower_ascii.as_bytes();
+        if n.len() > h.len() {
+            return false;
+        }
+        return h.windows(n.len()).any(|w| w.eq_ignore_ascii_case(n));
+    }
+    text.to_lowercase().contains(needle_lower_ascii)
+}
+
+fn entry_contains_plain_ascii_word(entry: &HistoryEntry, word_lower_ascii: &str) -> bool {
+    if contains_ci_ascii_word(&entry.draft.url, word_lower_ascii) {
+        return true;
+    }
+    for p in entry.draft.params.iter().filter(|p| p.enabled) {
+        if contains_ci_ascii_word(&p.key, word_lower_ascii)
+            || contains_ci_ascii_word(&p.value, word_lower_ascii)
+        {
+            return true;
+        }
+    }
+    for extra in [&entry.saved_name, &entry.env_name].into_iter().flatten() {
+        if contains_ci_ascii_word(extra, word_lower_ascii) {
+            return true;
+        }
+    }
+    false
+}
+
+fn push_lowercased(out: &mut String, s: &str) {
+    for c in s.chars() {
+        for lc in c.to_lowercase() {
+            out.push(lc);
+        }
+    }
+}
+
 /// 被普通词搜索的文本：URL 加上启用的查询参数，统一小写。
 fn haystack(entry: &HistoryEntry) -> String {
-    let mut text = entry.draft.url.to_lowercase();
+    let mut text = String::with_capacity(entry.draft.url.len() + 32);
+    push_lowercased(&mut text, &entry.draft.url);
     for p in entry.draft.params.iter().filter(|p| p.enabled) {
         text.push(' ');
-        text.push_str(&p.key.to_lowercase());
+        push_lowercased(&mut text, &p.key);
         text.push('=');
-        text.push_str(&p.value.to_lowercase());
+        push_lowercased(&mut text, &p.value);
     }
     for extra in [&entry.saved_name, &entry.env_name].into_iter().flatten() {
         text.push(' ');
-        text.push_str(&extra.to_lowercase());
+        push_lowercased(&mut text, extra);
     }
     text
 }
@@ -445,6 +495,14 @@ mod tests {
         let g = entry(Method::Post, "https://a/get-items", Some(200), 0);
         assert!(!hit("get", &g));
         assert!(hit("url:get", &g));
+        // Mixed ASCII and Unicode names/queries match identically across fast & fallback paths.
+        let mut uni = entry(Method::Get, "https://API.example.com/items", Some(200), 0);
+        uni.saved_name = Some("获取Users列表".into());
+        uni.env_name = Some("Prod环境".into());
+        assert!(hit("users", &uni));
+        assert!(hit("获取", &uni));
+        assert!(hit("prod page=2", &uni));
+        assert!(!hit("missing", &uni));
     }
 
     #[test]

@@ -195,7 +195,7 @@ fn run(args: RunArgs) -> Result<ExitCode, UsageError> {
     if items.is_empty() {
         eprintln!("warning: folder \"{}\" has no requests", args.folder);
     }
-    let runtime = tokio::runtime::Builder::new_multi_thread()
+    let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()?;
     let cancel = AtomicBool::new(false);

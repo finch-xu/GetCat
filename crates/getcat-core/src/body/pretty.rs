@@ -3,11 +3,15 @@
 //! 只追踪"是否在字符串内 / 是否在转义中 / 嵌套深度"，O(n) 时间、O(1) 额外状态，
 //! 不校验合法性（非法输入尽力缩进、绝不 panic）。
 
-const INDENT: &[u8] = b"  ";
 pub const CHECK_INTERVAL: usize = 1 << 20;
 /// 缩进深度上限：更深的层级不再增加缩进。没有上限时，10 万层嵌套的 `[[[[…` 会让输出按深度平方膨胀
 /// （每层一行、每行 2·深度 个空格），远超 1.5× 的预分配与 3× 的内存预算。
 pub const MAX_INDENT_DEPTH: usize = 64;
+const NEWLINE_SPACES: [u8; 1 + MAX_INDENT_DEPTH * 2] = {
+    let mut buf = [b' '; 1 + MAX_INDENT_DEPTH * 2];
+    buf[0] = b'\n';
+    buf
+};
 
 /// 输入是否是合法 JSON。走 serde 的解析器，但用 `IgnoredAny` 丢弃所有值：不建 DOM、不分配。
 ///
@@ -32,76 +36,92 @@ pub fn pretty_json_cancellable(
     // 刚读到 `{` / `[`，尚未决定它是空容器（紧凑输出）还是需要换行缩进
     let mut pending_open: Option<u8> = None;
     // 单调递增的取消检查点：无论索引如何推进，每 CHECK_INTERVAL 字节至少检查一次（含 i = 0）
-    let mut next_check = 0usize;
+    let mut chunk_start = 0usize;
 
-    for (i, &b) in input.iter().enumerate() {
-        if i >= next_check {
-            if should_cancel() {
-                return None;
-            }
-            next_check = i + CHECK_INTERVAL;
+    while chunk_start < input.len() {
+        if should_cancel() {
+            return None;
         }
+        let chunk_end = (chunk_start + CHECK_INTERVAL).min(input.len());
+        let mut i = chunk_start;
 
-        if in_str {
-            out.push(b);
-            if escaped {
-                escaped = false;
-            } else if b == b'\\' {
-                escaped = true;
-            } else if b == b'"' {
-                in_str = false;
-            }
-            continue;
-        }
-
-        if b.is_ascii_whitespace() {
-            continue;
-        }
-
-        if let Some(closer) = pending_open.take() {
-            if b == closer {
-                out.push(b);
+        while i < chunk_end {
+            if in_str {
+                if escaped {
+                    out.push(input[i]);
+                    escaped = false;
+                    i += 1;
+                    continue;
+                }
+                match memchr::memchr2(b'"', b'\\', &input[i..chunk_end]) {
+                    Some(rel) => {
+                        let hit = i + rel;
+                        out.extend_from_slice(&input[i..=hit]);
+                        if input[hit] == b'\\' {
+                            escaped = true;
+                        } else {
+                            in_str = false;
+                        }
+                        i = hit + 1;
+                    }
+                    None => {
+                        out.extend_from_slice(&input[i..chunk_end]);
+                        i = chunk_end;
+                    }
+                }
                 continue;
             }
-            depth += 1;
-            newline(&mut out, depth);
-        }
 
-        match b {
-            b'"' => {
-                in_str = true;
-                out.push(b);
+            let b = input[i];
+            i += 1;
+
+            if b.is_ascii_whitespace() {
+                continue;
             }
-            b'{' => {
-                out.push(b);
-                pending_open = Some(b'}');
-            }
-            b'[' => {
-                out.push(b);
-                pending_open = Some(b']');
-            }
-            b'}' | b']' => {
-                depth = depth.saturating_sub(1);
-                newline(&mut out, depth);
-                out.push(b);
-            }
-            b',' => {
-                out.push(b);
+
+            if let Some(closer) = pending_open.take() {
+                if b == closer {
+                    out.push(b);
+                    continue;
+                }
+                depth += 1;
                 newline(&mut out, depth);
             }
-            b':' => out.extend_from_slice(b": "),
-            _ => out.push(b),
+
+            match b {
+                b'"' => {
+                    in_str = true;
+                    out.push(b);
+                }
+                b'{' => {
+                    out.push(b);
+                    pending_open = Some(b'}');
+                }
+                b'[' => {
+                    out.push(b);
+                    pending_open = Some(b']');
+                }
+                b'}' | b']' => {
+                    depth = depth.saturating_sub(1);
+                    newline(&mut out, depth);
+                    out.push(b);
+                }
+                b',' => {
+                    out.push(b);
+                    newline(&mut out, depth);
+                }
+                b':' => out.extend_from_slice(b": "),
+                _ => out.push(b),
+            }
         }
+        chunk_start = chunk_end;
     }
     Some(out)
 }
 
 #[inline]
 fn newline(out: &mut Vec<u8>, depth: usize) {
-    out.push(b'\n');
-    for _ in 0..depth.min(MAX_INDENT_DEPTH) {
-        out.extend_from_slice(INDENT);
-    }
+    out.extend_from_slice(&NEWLINE_SPACES[..1 + depth.min(MAX_INDENT_DEPTH) * 2]);
 }
 
 #[cfg(test)]
@@ -220,5 +240,21 @@ mod tests {
         assert_eq!(out.matches('[').count(), depth);
         assert_eq!(out.matches(']').count(), depth);
         assert_eq!(pretty(&out), out);
+    }
+
+    #[test]
+    fn escape_spanning_check_interval_boundary_is_preserved() {
+        // Place a `\"` escape right across the CHECK_INTERVAL chunk boundary.
+        let prefix = "{\"s\":\"";
+        let pad_len = CHECK_INTERVAL - prefix.len() - 1;
+        let mut input = String::with_capacity(CHECK_INTERVAL + 16);
+        input.push_str(prefix);
+        input.extend(std::iter::repeat_n('a', pad_len));
+        input.push('\\'); // index CHECK_INTERVAL - 1
+        input.push('"'); // index CHECK_INTERVAL (escaped quote, must NOT close string)
+        input.push_str("tail\",\"b\":1}");
+        let out = pretty(&input);
+        assert!(out.contains("\\\"tail\","), "escaped quote split string");
+        assert!(out.ends_with("\"b\": 1\n}"));
     }
 }

@@ -13,9 +13,7 @@
 mod curl;
 mod python;
 
-use crate::http::{
-    DEFAULT_HEADERS, HttpRequest, OutboundBody, RequestError, default_header_enabled, prepare,
-};
+use crate::http::{RequestError, merge_effective_headers, prepare};
 use crate::model::RequestDraft;
 
 /// URL 还没填时代入的占位。用 RFC 2606 保留给文档示例的域名，
@@ -100,7 +98,17 @@ pub fn generate(
     };
 
     let req = prepare(draft)?;
-    let headers = merge_headers(&req, disabled_default_headers);
+    // 这次请求实际会发出去的完整 header 列表，顺序与 reqwest 的行为一致
+    // （见 `http::execute_with_threshold` 里的同名处理）：
+    //
+    // 1. 用户自己填的头，但丢掉 `Content-Length` / `Transfer-Encoding` / `Host`
+    //    （由 hyper 按实际 body 与连接计算）；body 是 multipart 时连 `Content-Type` 也丢掉
+    //    （boundary 只能由库生成）。
+    // 2. 用户没填 `Content-Type` 时，补上 Body 自带的那个（`OutboundBody::File` 只在
+    //    content_type 是 Some 时才发这个头，binary 且用户没选类型时不发 Content-Type）。
+    // 3. 最后补默认头：跳过被用户关掉的，也跳过用户已经写过的同名头
+    //    （reqwest 以 vacant-entry 语义合并 client 级默认头）。
+    let headers = merge_effective_headers(&req, disabled_default_headers, false);
     Ok(match target {
         CodeTarget::Curl => curl::render(&req, &headers, &draft.options, curl::Shell::Posix),
         CodeTarget::CurlWindows => {
@@ -108,63 +116,6 @@ pub fn generate(
         }
         CodeTarget::PythonRequests => python::render_requests(&req, &headers),
     })
-}
-
-/// 这次请求实际会发出去的完整 header 列表，顺序与 reqwest 的行为一致
-/// （见 `http::execute_with_threshold` 里的同名处理）：
-///
-/// 1. 用户自己填的头，但丢掉 `Content-Length` / `Transfer-Encoding` / `Host`
-///    （由 hyper 按实际 body 与连接计算）；body 是 multipart 时连 `Content-Type` 也丢掉
-///    （boundary 只能由库生成）。
-/// 2. 用户没填 `Content-Type` 时，补上 Body 自带的那个。
-/// 3. 最后补默认头：跳过被用户关掉的，也跳过用户已经写过的同名头
-///    （reqwest 以 vacant-entry 语义合并 client 级默认头）。
-fn merge_headers(req: &HttpRequest, disabled: &[String]) -> Vec<(String, String)> {
-    let is_multipart = matches!(req.body, OutboundBody::Multipart { .. });
-    let mut out: Vec<(String, String)> =
-        Vec::with_capacity(req.headers.len() + DEFAULT_HEADERS.len());
-    let mut has_content_type = false;
-
-    for (key, value) in &req.headers {
-        if key.eq_ignore_ascii_case("content-type") {
-            if is_multipart {
-                continue;
-            }
-            has_content_type = true;
-        }
-        if key.eq_ignore_ascii_case("content-length")
-            || key.eq_ignore_ascii_case("transfer-encoding")
-            || key.eq_ignore_ascii_case("host")
-        {
-            continue;
-        }
-        out.push((key.clone(), value.clone()));
-    }
-
-    if !has_content_type {
-        // `OutboundBody::File` 只在 content_type 是 Some 时才发这个头（binary 且用户没选类型
-        // 时 GetCat 压根不发 Content-Type），这里如实复刻。
-        let body_content_type = match &req.body {
-            OutboundBody::Bytes { content_type, .. } => Some(content_type.clone()),
-            OutboundBody::File { content_type, .. } => content_type.clone(),
-            OutboundBody::Empty | OutboundBody::Multipart { .. } => None,
-        };
-        if let Some(ct) = body_content_type {
-            out.push(("Content-Type".to_string(), ct));
-        }
-    }
-
-    for (key, value) in DEFAULT_HEADERS {
-        if !default_header_enabled(disabled, key) {
-            continue;
-        }
-        if out.iter().any(|(k, _)| k.eq_ignore_ascii_case(key)) {
-            continue;
-        }
-        out.push((key.to_string(), value.to_string()));
-    }
-
-    out
 }
 
 #[cfg(test)]

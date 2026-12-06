@@ -33,6 +33,7 @@ use url::Url;
 pub use diagnostics::{HstsInfo, HstsStatus, ResponseDiagnostics};
 pub use error::RequestError;
 pub use probe::{ProbeError, ProbeOutcome, ProbeReport, goes_direct, probe as probe_tls};
+pub(crate) use probe::{ProbeVariant, probe_tls_variant};
 pub(crate) use tls_config::NoVerify;
 pub use tls_config::{TlsOptions, client_config, traced_provider};
 pub use trace::{ConnTrace, Hop, Phase, PhaseKind, Timeline, TlsDetails, is_post_quantum_group};
@@ -210,11 +211,14 @@ impl BodyStore {
     }
 }
 
+/// Buffer size for spilled response writes to amortize tokio `spawn_blocking` dispatches.
+const SPILL_WRITE_BUF_BYTES: usize = 256 * 1024;
+
 /// 接收端：先进内存，超过阈值时把已收内容写入临时文件并继续追加。
 enum Sink {
     Memory(BytesMut),
     Disk {
-        file: tokio::fs::File,
+        file: tokio::io::BufWriter<tokio::fs::File>,
         guard: SpillFile,
         head: Vec<u8>,
         len: u64,
@@ -249,7 +253,10 @@ impl Sink {
                 unreachable!("checked above");
             };
             let (guard, file) = SpillFile::create().map_err(spill_err)?;
-            let mut file = tokio::fs::File::from_std(file);
+            let mut file = tokio::io::BufWriter::with_capacity(
+                SPILL_WRITE_BUF_BYTES,
+                tokio::fs::File::from_std(file),
+            );
             file.write_all(&buf).await.map_err(spill_err)?;
             let head = buf[..buf.len().min(HEAD_BYTES)].to_vec();
             *self = Sink::Disk {
@@ -817,25 +824,40 @@ pub fn prepare(draft: &RequestDraft) -> Result<HttpRequest, RequestError> {
 /// Content-Length / Transfer-Encoding / Host 由 hyper 计算，不在这里；Cookie 由罐在发送时附加，
 /// SigV4 / OAuth 2.0 的头在发送前才算出，也不在这里。
 pub fn effective_headers(req: &HttpRequest, settings: &RequestSettings) -> Vec<(String, String)> {
+    merge_effective_headers(req, &settings.disabled_default_headers, true)
+}
+
+/// Shared effective-header merging for request preview ([`effective_headers`]) and codegen
+/// (`codegen::generate`). Drops hop-by-hop/computed headers (`Content-Length` / `Transfer-Encoding`
+/// / `Host`, plus `Content-Type` for multipart), fills the body's `Content-Type` when absent, and
+/// appends enabled [`DEFAULT_HEADERS`] with vacant-entry semantics.
+pub(crate) fn merge_effective_headers(
+    req: &HttpRequest,
+    disabled_default_headers: &[String],
+    multipart_placeholder: bool,
+) -> Vec<(String, String)> {
     let skip = |k: &str| {
         k.eq_ignore_ascii_case("content-length")
             || k.eq_ignore_ascii_case("transfer-encoding")
             || k.eq_ignore_ascii_case("host")
     };
     let is_multipart = matches!(req.body, OutboundBody::Multipart { .. });
-    let mut out: Vec<(String, String)> = req
-        .headers
-        .iter()
-        .filter(|(k, _)| !skip(k))
-        .filter(|(k, _)| !(is_multipart && k.eq_ignore_ascii_case("content-type")))
-        .cloned()
-        .collect();
+    let mut out: Vec<(String, String)> =
+        Vec::with_capacity(req.headers.len() + DEFAULT_HEADERS.len());
+    for (k, v) in &req.headers {
+        if skip(k) || (is_multipart && k.eq_ignore_ascii_case("content-type")) {
+            continue;
+        }
+        out.push((k.clone(), v.clone()));
+    }
     let has =
         |out: &[(String, String)], key: &str| out.iter().any(|(k, _)| k.eq_ignore_ascii_case(key));
     let body_ct = match &req.body {
         OutboundBody::Bytes { content_type, .. } => Some(content_type.clone()),
         OutboundBody::File { content_type, .. } => content_type.clone(),
-        OutboundBody::Multipart { .. } => Some("multipart/form-data; boundary=…".to_string()),
+        OutboundBody::Multipart { .. } => {
+            multipart_placeholder.then(|| "multipart/form-data; boundary=…".to_string())
+        }
         OutboundBody::Empty => None,
     };
     if let Some(ct) = body_ct
@@ -844,7 +866,7 @@ pub fn effective_headers(req: &HttpRequest, settings: &RequestSettings) -> Vec<(
         out.push(("Content-Type".to_string(), ct));
     }
     for (key, value) in DEFAULT_HEADERS {
-        if default_header_enabled(&settings.disabled_default_headers, key) && !has(&out, key) {
+        if default_header_enabled(disabled_default_headers, key) && !has(&out, key) {
             out.push((key.to_string(), value.to_string()));
         }
     }
@@ -1146,11 +1168,13 @@ async fn hash_file(path: &Path) -> std::io::Result<String> {
         }
         hasher.update(&buf[..n]);
     }
-    Ok(hasher
-        .finalize()
-        .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect())
+    Ok(crate::encode_hex(&hasher.finalize()))
+}
+
+#[derive(serde::Deserialize)]
+struct StreamFlag {
+    #[serde(default)]
+    stream: bool,
 }
 
 /// 请求是否预期 SSE 流式响应：
@@ -1171,9 +1195,9 @@ fn expects_sse(req: &HttpRequest) -> bool {
     if let OutboundBody::Bytes { data, .. } = &req.body
         && data.len() <= MAX_SNIFF_BODY
         && data.windows(8).any(|w| w == b"\"stream\"")
-        && let Ok(val) = serde_json::from_slice::<serde_json::Value>(data)
+        && let Ok(flag) = serde_json::from_slice::<StreamFlag>(data)
     {
-        return val.get("stream").and_then(|s| s.as_bool()) == Some(true);
+        return flag.stream;
     }
     false
 }
@@ -1276,7 +1300,7 @@ async fn send_once(client: &Client, req: HttpRequest) -> Result<Incoming, Reques
 
     trace::begin_hop(req.url.as_str());
     let resp = match &client.h3 {
-        Some(h3) => h3.send(builder.build()?).await?,
+        Some(h3) => Box::pin(h3.send(builder.build()?)).await?,
         None => Incoming::from_reqwest(builder.send().await?),
     };
     trace::response_headers(resp.status.as_u16());

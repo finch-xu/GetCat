@@ -788,8 +788,10 @@ fn default_diag_probes_per_hop() -> u8 {
     3
 }
 
+const DEFAULT_PUBLIC_DNS: &str = "1.1.1.1";
+
 fn default_public_dns() -> String {
-    "1.1.1.1".to_string()
+    DEFAULT_PUBLIC_DNS.to_string()
 }
 
 /// Per-request network diagnostics configuration.
@@ -821,7 +823,11 @@ impl Default for DiagSettings {
 
 impl DiagSettings {
     pub fn is_default(&self) -> bool {
-        *self == Self::default()
+        self.ip_family == DiagIpFamily::Auto
+            && self.max_hops == default_diag_max_hops()
+            && self.probes_per_hop == default_diag_probes_per_hop()
+            && self.resolve_ptr
+            && self.public_dns == DEFAULT_PUBLIC_DNS
     }
 }
 

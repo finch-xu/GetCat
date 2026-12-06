@@ -166,7 +166,7 @@ pub fn client_config(
         .map_err(|e| e.to_string())?;
     let builder = if opts.verify {
         let verifier =
-            rustls_platform_verifier::Verifier::new(provider.clone()).map_err(|e| e.to_string())?;
+            rustls_platform_verifier::Verifier::new(provider).map_err(|e| e.to_string())?;
         builder
             .dangerous()
             .with_custom_certificate_verifier(Arc::new(verifier))

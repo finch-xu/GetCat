@@ -19,11 +19,11 @@ pub fn query(value: &Value, expr: &str) -> Result<Vec<Value>, String> {
 
 /// 过滤结果的展示文本：只命中一个节点时直接显示它，否则显示数组。
 pub fn render(matches: &[Value]) -> String {
-    let shown = match matches {
-        [one] => one.clone(),
-        many => Value::Array(many.to_vec()),
-    };
-    serde_json::to_string_pretty(&shown).unwrap_or_default()
+    match matches {
+        [one] => serde_json::to_string_pretty(one),
+        many => serde_json::to_string_pretty(many),
+    }
+    .unwrap_or_default()
 }
 
 /// 表达式只由名字 / 下标段组成（`$.a.b[0]['k']`）时原样返回，能直接用作后置操作的取值路径；

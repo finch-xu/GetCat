@@ -105,6 +105,19 @@ fn with_suffix(name: &str, i: u64) -> String {
     format!("{base}{suffix}")
 }
 
+/// Zero-allocation case-insensitive string comparison matching `a.to_lowercase().cmp(&b.to_lowercase())`.
+pub(crate) fn cmp_ignore_case(a: &str, b: &str) -> std::cmp::Ordering {
+    if a.is_ascii() && b.is_ascii() {
+        return a
+            .bytes()
+            .map(|c| c.to_ascii_lowercase())
+            .cmp(b.bytes().map(|c| c.to_ascii_lowercase()));
+    }
+    a.chars()
+        .flat_map(char::to_lowercase)
+        .cmp(b.chars().flat_map(char::to_lowercase))
+}
+
 impl Collections {
     pub fn get(&self, id: Ulid) -> Option<&Folder> {
         self.folders.iter().find(|f| f.id == id)
@@ -120,7 +133,7 @@ impl Collections {
         out.sort_by(|a, b| {
             a.order
                 .cmp(&b.order)
-                .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
+                .then_with(|| cmp_ignore_case(&a.name, &b.name))
         });
         out
     }
@@ -220,10 +233,7 @@ impl Collections {
             // 父级不存在，或沿父链走回自己（在环上）→ 挂到根；逐个处理，环被第一个节点打断
             let id = self.folders[ix].id;
             let dangling = !ids.contains(&parent);
-            if dangling
-                || self.chain(Some(parent)).contains(&id)
-                || self.chain(Some(parent)).is_empty()
-            {
+            if dangling || self.chain(Some(parent)).contains(&id) {
                 self.folders[ix].parent = None;
                 changed = true;
             }

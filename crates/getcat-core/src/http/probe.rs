@@ -93,10 +93,30 @@ pub async fn probe(url: &Url, proxy: &ProxySettings) -> Result<ProbeReport, Prob
         .to_owned();
     let target = format!("{host}:{port}");
 
-    let tls12 = handshake(&host, port, name.clone(), Variant::Tls12);
-    let tls13 = handshake(&host, port, name.clone(), Variant::Tls13);
-    let pq = handshake(&host, port, name.clone(), Variant::PostQuantum);
-    let h2 = handshake(&host, port, name, Variant::Http2);
+    let tls12 = probe_tls_variant(
+        (host.as_str(), port),
+        name.clone(),
+        ProbeVariant::Tls12,
+        PROBE_TIMEOUT,
+    );
+    let tls13 = probe_tls_variant(
+        (host.as_str(), port),
+        name.clone(),
+        ProbeVariant::Tls13,
+        PROBE_TIMEOUT,
+    );
+    let pq = probe_tls_variant(
+        (host.as_str(), port),
+        name.clone(),
+        ProbeVariant::PostQuantum,
+        PROBE_TIMEOUT,
+    );
+    let h2 = probe_tls_variant(
+        (host.as_str(), port),
+        name,
+        ProbeVariant::Http2,
+        PROBE_TIMEOUT,
+    );
     let (tls12, tls13, post_quantum, http2) = tokio::join!(tls12, tls13, pq, h2);
     Ok(ProbeReport {
         target,
@@ -108,26 +128,26 @@ pub async fn probe(url: &Url, proxy: &ProxySettings) -> Result<ProbeReport, Prob
 }
 
 #[derive(Debug, Clone, Copy)]
-enum Variant {
+pub(crate) enum ProbeVariant {
     Tls12,
     Tls13,
     PostQuantum,
     Http2,
 }
 
-fn config(variant: Variant) -> Result<rustls::ClientConfig, String> {
+fn config(variant: ProbeVariant) -> Result<rustls::ClientConfig, String> {
     let base = traced_provider(true);
     let provider = match variant {
-        Variant::PostQuantum => Arc::new(rustls::crypto::CryptoProvider {
+        ProbeVariant::PostQuantum => Arc::new(rustls::crypto::CryptoProvider {
             kx_groups: vec![rustls::crypto::aws_lc_rs::kx_group::X25519MLKEM768],
             ..(*base).clone()
         }),
         _ => base,
     };
     let versions: &[&'static rustls::SupportedProtocolVersion] = match variant {
-        Variant::Tls12 => &[&rustls::version::TLS12],
-        Variant::Tls13 | Variant::PostQuantum => &[&rustls::version::TLS13],
-        Variant::Http2 => &[&rustls::version::TLS13, &rustls::version::TLS12],
+        ProbeVariant::Tls12 => &[&rustls::version::TLS12],
+        ProbeVariant::Tls13 | ProbeVariant::PostQuantum => &[&rustls::version::TLS13],
+        ProbeVariant::Http2 => &[&rustls::version::TLS13, &rustls::version::TLS12],
     };
     let mut config = rustls::ClientConfig::builder_with_provider(provider.clone())
         .with_protocol_versions(versions)
@@ -136,7 +156,7 @@ fn config(variant: Variant) -> Result<rustls::ClientConfig, String> {
         .with_custom_certificate_verifier(Arc::new(NoVerify(provider)))
         .with_no_client_auth();
     config.alpn_protocols = match variant {
-        Variant::Http2 => vec![b"h2".to_vec()],
+        ProbeVariant::Http2 => vec![b"h2".to_vec()],
         _ => vec![b"h2".to_vec(), b"http/1.1".to_vec()],
     };
     // 每项探测都要完整握手，不能用上一项留下的会话恢复
@@ -144,18 +164,18 @@ fn config(variant: Variant) -> Result<rustls::ClientConfig, String> {
     Ok(config)
 }
 
-async fn handshake(
-    host: &str,
-    port: u16,
+pub(crate) async fn probe_tls_variant(
+    target: impl tokio::net::ToSocketAddrs,
     name: ServerName<'static>,
-    variant: Variant,
+    variant: ProbeVariant,
+    timeout: Duration,
 ) -> ProbeOutcome {
     let config = match config(variant) {
         Ok(c) => Arc::new(c),
         Err(e) => return ProbeOutcome::Failed(e),
     };
     let attempt = async {
-        let tcp = tokio::net::TcpStream::connect((host, port))
+        let tcp = tokio::net::TcpStream::connect(target)
             .await
             .map_err(|e| (false, e.to_string()))?;
         let tls = tokio_rustls::TlsConnector::from(config)
@@ -164,7 +184,7 @@ async fn handshake(
             .map_err(|e| (true, e.to_string()))?;
         Ok::<_, (bool, String)>(tls)
     };
-    match tokio::time::timeout(PROBE_TIMEOUT, attempt).await {
+    match tokio::time::timeout(timeout, attempt).await {
         Err(_) => ProbeOutcome::Failed("timed out".to_string()),
         // TCP 都连不上：判断不了支不支持
         Ok(Err((false, e))) => ProbeOutcome::Failed(e),
@@ -173,15 +193,15 @@ async fn handshake(
         Ok(Ok(stream)) => {
             let (_, conn) = stream.get_ref();
             let detail = match variant {
-                Variant::Tls12 | Variant::Tls13 => conn
+                ProbeVariant::Tls12 | ProbeVariant::Tls13 => conn
                     .negotiated_cipher_suite()
                     .map(|s| format!("{:?}", s.suite()))
                     .unwrap_or_default(),
-                Variant::PostQuantum => conn
+                ProbeVariant::PostQuantum => conn
                     .negotiated_key_exchange_group()
                     .map(|g| format!("{:?}", g.name()))
                     .unwrap_or_default(),
-                Variant::Http2 => {
+                ProbeVariant::Http2 => {
                     if conn.alpn_protocol() != Some(b"h2") {
                         return ProbeOutcome::Unsupported("ALPN did not select h2".to_string());
                     }

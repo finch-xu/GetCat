@@ -182,12 +182,16 @@ impl ConnTrace {
 
     /// 请求结束（正文收完，或失败）。
     pub fn finish(&self, failed: bool) -> Timeline {
-        self.with(|s| {
+        let (tx, timeline) = self.with(|s| {
             s.end.get_or_insert_with(Instant::now);
             s.failed = failed;
+            (s.events.clone(), build_timeline(s, Instant::now()))
         });
-        self.publish();
-        self.timeline()
+        if let Some(tx) = tx {
+            // 可丢：UI 只关心最新一份，结束时响应 / 失败状态里还会带上最终时间轴
+            let _ = tx.try_send(StreamEvent::Timeline(Box::new(timeline.clone())));
+        }
+        timeline
     }
 
     /// 最后一跳新建连接时握手得到的 TLS 参数；复用连接时为 None（由调用方查缓存）。
@@ -230,48 +234,23 @@ impl ConnTrace {
 
 /// 在当前任务的记录器上做点什么；不在追踪上下文里（后台任务、没开追踪）就什么都不做。
 /// 状态有变化才推快照：随机数源等回调在一次握手里会被调用很多次。
-fn record(f: impl FnOnce(&mut State)) {
+fn record(f: impl FnOnce(&mut State) -> bool) {
     let _ = TRACE.try_with(|t| {
-        let changed = t.with(|s| {
-            let before = fingerprint(s);
-            f(s);
-            fingerprint(s) != before
-        });
-        if changed {
+        if t.with(f) {
             t.publish();
         }
     });
 }
 
-/// 时间轴形状的指纹：哪些时刻已经记下。只比较「有没有」，不比较具体时刻。
-fn fingerprint(s: &State) -> Vec<u16> {
-    s.hops
-        .iter()
-        .map(|h| {
-            [
-                h.dns_start.is_some(),
-                h.dns_end.is_some(),
-                h.connect_start.is_some(),
-                h.connect_end.is_some(),
-                h.tls_start.is_some(),
-                h.headers.is_some(),
-                h.connect_ok,
-            ]
-            .iter()
-            .enumerate()
-            .fold(0u16, |acc, (i, b)| acc | ((*b as u16) << i))
-        })
-        .collect()
-}
-
-fn current_hop(s: &mut State) -> &mut HopTrace {
-    if s.hops.is_empty() {
+fn current_hop(s: &mut State) -> (&mut HopTrace, bool) {
+    let created = s.hops.is_empty();
+    if created {
         s.hops.push(HopTrace {
             start: Some(s.origin),
             ..Default::default()
         });
     }
-    s.hops.last_mut().expect("just ensured")
+    (s.hops.last_mut().expect("just ensured"), created)
 }
 
 // ---- 埋点入口：由发送流程 / 解析器 / 连接器层 / rustls 包装 / 跳转策略调用 ----
@@ -283,72 +262,88 @@ pub(crate) fn begin_hop(url: &str) {
             url: url.to_string(),
             start: Some(Instant::now()),
             ..Default::default()
-        })
+        });
+        true
     });
 }
 
 /// 响应头到达（`send()` 返回）。
 pub(crate) fn response_headers(status: u16) {
     record(|s| {
-        let hop = current_hop(s);
+        let (hop, created) = current_hop(s);
+        let was_none = hop.headers.is_none();
         hop.headers.get_or_insert_with(Instant::now);
         hop.status = Some(status);
+        created || was_none
     });
 }
 
 pub(crate) fn dns_start() {
     record(|s| {
-        let hop = current_hop(s);
+        let (hop, created) = current_hop(s);
+        let was_none = hop.dns_start.is_none();
         // 一次建连可能解析多次（代理主机等），只记第一段的开始与最后一段的结束
         hop.dns_start.get_or_insert_with(Instant::now);
+        created || was_none
     });
 }
 
 pub(crate) fn dns_end() {
-    record(|s| current_hop(s).dns_end = Some(Instant::now()));
+    record(|s| {
+        let (hop, created) = current_hop(s);
+        hop.dns_end.replace(Instant::now()).is_none() || created
+    });
 }
 
 pub(crate) fn connect_start() {
     record(|s| {
-        let hop = current_hop(s);
+        let (hop, created) = current_hop(s);
+        let was_none = hop.connect_start.is_none();
         hop.connect_start.get_or_insert_with(Instant::now);
+        created || was_none
     });
 }
 
 pub(crate) fn connect_end(ok: bool) {
     record(|s| {
-        let hop = current_hop(s);
-        hop.connect_end = Some(Instant::now());
-        hop.connect_ok = ok;
+        let (hop, created) = current_hop(s);
+        let was_none = hop.connect_end.replace(Instant::now()).is_none();
+        let ok_changed = std::mem::replace(&mut hop.connect_ok, ok) != ok;
+        created || was_none || ok_changed
     });
 }
 
 /// rustls 开始握手（生成 ClientHello 时取随机数，或开始密钥交换）。只认建连过程中的第一次。
 pub(crate) fn tls_start() {
     record(|s| {
-        let hop = current_hop(s);
-        if hop.connect_start.is_some() && hop.connect_end.is_none() {
-            hop.tls_start.get_or_insert_with(Instant::now);
+        let (hop, created) = current_hop(s);
+        let mut changed = created;
+        if hop.connect_start.is_some() && hop.connect_end.is_none() && hop.tls_start.is_none() {
+            hop.tls_start = Some(Instant::now());
+            changed = true;
         }
+        changed
     });
 }
 
 pub(crate) fn key_exchange(group: String) {
     record(|s| {
-        let hop = current_hop(s);
+        let (hop, created) = current_hop(s);
         if hop.connect_end.is_none() {
             hop.key_exchange = Some(group);
         }
+        created
     });
 }
 
 pub(crate) fn cipher_suite(suite: String, tls13: bool) {
     record(|s| {
-        let hop = current_hop(s);
+        let (hop, created) = current_hop(s);
         if hop.connect_end.is_none() {
             hop.cipher_suite = Some(suite);
             hop.tls13 = Some(tls13);
         }
+        created
     });
 }
 
@@ -356,7 +351,7 @@ pub(crate) fn cipher_suite(suite: String, tls13: bool) {
 pub(crate) fn redirect(status: u16, next: &str) {
     record(|s| {
         let now = Instant::now();
-        let hop = current_hop(s);
+        let (hop, _) = current_hop(s);
         hop.headers.get_or_insert(now);
         hop.status = Some(status);
         s.hops.push(HopTrace {
@@ -364,6 +359,7 @@ pub(crate) fn redirect(status: u16, next: &str) {
             start: Some(now),
             ..Default::default()
         });
+        true
     });
 }
 

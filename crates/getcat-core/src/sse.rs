@@ -33,7 +33,8 @@ pub struct SseParser {
     /// 尚未凑齐一行的字节余量。
     buf: Vec<u8>,
     event: Option<String>,
-    data: Vec<String>,
+    data: String,
+    has_data: bool,
 }
 
 impl SseParser {
@@ -50,9 +51,10 @@ impl SseParser {
             if line_end > start && self.buf[line_end - 1] == b'\r' {
                 line_end -= 1;
             }
-            let line = String::from_utf8_lossy(&self.buf[start..line_end]).into_owned();
+            let line = String::from_utf8_lossy(&self.buf[start..line_end]);
+            let ev = take_line(&mut self.event, &mut self.data, &mut self.has_data, &line);
             start += pos + 1;
-            if let Some(ev) = self.take_line(&line) {
+            if let Some(ev) = ev {
                 out.push(ev);
             }
         }
@@ -64,43 +66,61 @@ impl SseParser {
     /// 一个空行，宽容地把残留 data 也派发出来。
     pub fn finish(&mut self) -> Option<SseEvent> {
         if !self.buf.is_empty() {
-            let line = String::from_utf8_lossy(&self.buf).into_owned();
+            let line = String::from_utf8_lossy(&self.buf);
+            let ev = take_line(&mut self.event, &mut self.data, &mut self.has_data, &line);
             self.buf.clear();
-            if let Some(ev) = self.take_line(&line) {
+            if let Some(ev) = ev {
                 return Some(ev);
             }
         }
-        self.dispatch()
+        dispatch(&mut self.event, &mut self.data, &mut self.has_data)
     }
+}
 
-    fn take_line(&mut self, line: &str) -> Option<SseEvent> {
-        if line.is_empty() {
-            return self.dispatch();
-        }
-        // `:` 开头是注释（常被用作 keep-alive）
-        let (field, value) = match line.split_once(':') {
-            Some((f, v)) => (f, v.strip_prefix(' ').unwrap_or(v)),
-            None => (line, ""),
-        };
-        match field {
-            "data" => self.data.push(value.to_string()),
-            "event" => self.event = Some(value.to_string()),
-            // id / retry / 注释（field 为空）/ 未知字段：忽略
-            _ => {}
-        }
-        None
+fn take_line(
+    event: &mut Option<String>,
+    data: &mut String,
+    has_data: &mut bool,
+    line: &str,
+) -> Option<SseEvent> {
+    if line.is_empty() {
+        return dispatch(event, data, has_data);
     }
+    // `:` 开头是注释（常被用作 keep-alive）
+    let (field, value) = match line.split_once(':') {
+        Some((f, v)) => (f, v.strip_prefix(' ').unwrap_or(v)),
+        None => (line, ""),
+    };
+    match field {
+        "data" => {
+            if *has_data {
+                data.push('\n');
+            } else {
+                *has_data = true;
+            }
+            data.push_str(value);
+        }
+        "event" => *event = Some(value.to_string()),
+        // id / retry / 注释（field 为空）/ 未知字段：忽略
+        _ => {}
+    }
+    None
+}
 
-    fn dispatch(&mut self) -> Option<SseEvent> {
-        let event = self.event.take();
-        if self.data.is_empty() {
-            return None;
-        }
-        Some(SseEvent {
-            event,
-            data: std::mem::take(&mut self.data).join("\n"),
-        })
+fn dispatch(
+    event: &mut Option<String>,
+    data: &mut String,
+    has_data: &mut bool,
+) -> Option<SseEvent> {
+    let event = event.take();
+    if !*has_data {
+        return None;
     }
+    *has_data = false;
+    Some(SseEvent {
+        event,
+        data: std::mem::take(data),
+    })
 }
 
 /// 一次性解析整份响应体（Done 视图的重放路径）。
@@ -280,6 +300,13 @@ mod tests {
     fn empty_event_dispatches_nothing() {
         let mut p = SseParser::new();
         assert!(p.push(b"event: ping\n\n: comment\n\n").is_empty());
+    }
+
+    #[test]
+    fn empty_data_lines_still_dispatch_and_join_newlines() {
+        let mut p = SseParser::new();
+        let events = p.push(b"data:\n\ndata:\ndata:\n\n");
+        assert_eq!(events, vec![ev(None, ""), ev(None, "\n")]);
     }
 
     #[test]

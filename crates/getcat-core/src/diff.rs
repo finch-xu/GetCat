@@ -1,5 +1,7 @@
 //! 两次响应的逐行对比。两边都是 JSON 时先统一美化，比的是内容而不是空白与换行。
 
+use std::borrow::Cow;
+
 use similar::{ChangeTag, TextDiff};
 
 /// 单边超过这个大小不比：逐行 diff 是 O(N·D)，几 MB 的正文会卡住几秒，结果也没法看。
@@ -36,7 +38,7 @@ pub fn lines(old: &str, new: &str) -> Result<Vec<DiffLine>, DiffError> {
         }
     }
     let (old, new) = normalize_pair(old, new);
-    let diff = TextDiff::from_lines(old.as_str(), new.as_str());
+    let diff = TextDiff::from_lines(old.as_ref(), new.as_ref());
     Ok(diff
         .iter_all_changes()
         .map(|c| DiffLine {
@@ -62,16 +64,21 @@ pub fn counts(diff: &[DiffLine]) -> (usize, usize) {
 }
 
 /// 两边都能解析成 JSON 时都美化；否则原样（只有一边是 JSON 时美化反而制造差异）。
-fn normalize_pair(old: &str, new: &str) -> (String, String) {
-    let pretty = |s: &str| {
-        serde_json::from_str::<serde_json::Value>(s)
-            .ok()
-            .and_then(|v| serde_json::to_string_pretty(&v).ok())
-    };
-    match (pretty(old), pretty(new)) {
-        (Some(a), Some(b)) => (a, b),
-        _ => (old.to_string(), new.to_string()),
+fn normalize_pair<'a>(old: &'a str, new: &'a str) -> (Cow<'a, str>, Cow<'a, str>) {
+    if crate::body::pretty::is_valid_json(old.as_bytes())
+        && crate::body::pretty::is_valid_json(new.as_bytes())
+        && let (Ok(a), Ok(b)) = (
+            serde_json::from_str::<serde_json::Value>(old),
+            serde_json::from_str::<serde_json::Value>(new),
+        )
+        && let (Ok(a), Ok(b)) = (
+            serde_json::to_string_pretty(&a),
+            serde_json::to_string_pretty(&b),
+        )
+    {
+        return (Cow::Owned(a), Cow::Owned(b));
     }
+    (Cow::Borrowed(old), Cow::Borrowed(new))
 }
 
 #[cfg(test)]

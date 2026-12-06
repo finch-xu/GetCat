@@ -240,7 +240,7 @@ fn merge(current: &SavedRequest, incoming: &SavedRequest) -> (SavedRequest, Vec<
         if !cur.path_params.iter().any(|p| p.key == name) {
             diff.push(DiffLine::ParamAdded {
                 place: ParamPlace::Path,
-                key: name.clone(),
+                key: name,
             });
         }
         path_params.push(row);

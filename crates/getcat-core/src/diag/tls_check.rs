@@ -6,9 +6,10 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use rustls::pki_types::ServerName;
-use x509_parser::prelude::FromDer;
 
-use crate::http::{NoVerify, ProbeOutcome, ProbeReport, traced_provider};
+use crate::http::{
+    NoVerify, ProbeOutcome, ProbeReport, ProbeVariant, probe_tls_variant, traced_provider,
+};
 use crate::tls::{self, CertificateInfo};
 
 const TLS_PROBE_TIMEOUT: Duration = Duration::from_secs(5);
@@ -33,14 +34,6 @@ pub struct TlsDiagReport {
     pub cert_chain: Vec<CertChainEntry>,
 }
 
-#[derive(Debug, Clone, Copy)]
-enum Variant {
-    Tls12,
-    Tls13,
-    PostQuantum,
-    Http2,
-}
-
 /// Run concurrent TLS 1.2 / 1.3 / PQ / HTTP/2 / HTTP/3 probes and extract the peer cert chain.
 pub async fn run_tls_check(host: &str, ip: IpAddr, port: u16) -> Option<TlsDiagReport> {
     let name = ServerName::try_from(host.to_string()).ok()?.to_owned();
@@ -48,10 +41,15 @@ pub async fn run_tls_check(host: &str, ip: IpAddr, port: u16) -> Option<TlsDiagR
     let target = format!("{host}:{port}");
 
     let (tls12, tls13, post_quantum, http2, http3, cert_chain) = tokio::join!(
-        handshake(addr, name.clone(), Variant::Tls12),
-        handshake(addr, name.clone(), Variant::Tls13),
-        handshake(addr, name.clone(), Variant::PostQuantum),
-        handshake(addr, name.clone(), Variant::Http2),
+        probe_tls_variant(addr, name.clone(), ProbeVariant::Tls12, TLS_PROBE_TIMEOUT),
+        probe_tls_variant(addr, name.clone(), ProbeVariant::Tls13, TLS_PROBE_TIMEOUT),
+        probe_tls_variant(
+            addr,
+            name.clone(),
+            ProbeVariant::PostQuantum,
+            TLS_PROBE_TIMEOUT
+        ),
+        probe_tls_variant(addr, name.clone(), ProbeVariant::Http2, TLS_PROBE_TIMEOUT),
         probe_http3(addr, host),
         fetch_cert_chain(addr, name, host),
     );
@@ -68,76 +66,6 @@ pub async fn run_tls_check(host: &str, ip: IpAddr, port: u16) -> Option<TlsDiagR
         http3,
         cert_chain,
     })
-}
-
-fn build_client_config(variant: Variant) -> Result<rustls::ClientConfig, String> {
-    let base = traced_provider(true);
-    let provider = match variant {
-        Variant::PostQuantum => Arc::new(rustls::crypto::CryptoProvider {
-            kx_groups: vec![rustls::crypto::aws_lc_rs::kx_group::X25519MLKEM768],
-            ..(*base).clone()
-        }),
-        _ => base,
-    };
-    let versions: &[&'static rustls::SupportedProtocolVersion] = match variant {
-        Variant::Tls12 => &[&rustls::version::TLS12],
-        Variant::Tls13 | Variant::PostQuantum => &[&rustls::version::TLS13],
-        Variant::Http2 => &[&rustls::version::TLS13, &rustls::version::TLS12],
-    };
-    let mut cfg = rustls::ClientConfig::builder_with_provider(provider.clone())
-        .with_protocol_versions(versions)
-        .map_err(|e| e.to_string())?
-        .dangerous()
-        .with_custom_certificate_verifier(Arc::new(NoVerify(provider)))
-        .with_no_client_auth();
-    cfg.alpn_protocols = match variant {
-        Variant::Http2 => vec![b"h2".to_vec()],
-        _ => vec![b"h2".to_vec(), b"http/1.1".to_vec()],
-    };
-    cfg.resumption = rustls::client::Resumption::disabled();
-    Ok(cfg)
-}
-
-async fn handshake(addr: SocketAddr, name: ServerName<'static>, variant: Variant) -> ProbeOutcome {
-    let cfg = match build_client_config(variant) {
-        Ok(c) => Arc::new(c),
-        Err(e) => return ProbeOutcome::Failed(e),
-    };
-    let attempt = async {
-        let tcp = tokio::net::TcpStream::connect(addr)
-            .await
-            .map_err(|e| (false, e.to_string()))?;
-        let tls = tokio_rustls::TlsConnector::from(cfg)
-            .connect(name, tcp)
-            .await
-            .map_err(|e| (true, e.to_string()))?;
-        Ok::<_, (bool, String)>(tls)
-    };
-    match tokio::time::timeout(TLS_PROBE_TIMEOUT, attempt).await {
-        Err(_) => ProbeOutcome::Failed("timed out".to_string()),
-        Ok(Err((false, e))) => ProbeOutcome::Failed(e),
-        Ok(Err((true, e))) => ProbeOutcome::Unsupported(e),
-        Ok(Ok(stream)) => {
-            let (_, conn) = stream.get_ref();
-            let detail = match variant {
-                Variant::Tls12 | Variant::Tls13 => conn
-                    .negotiated_cipher_suite()
-                    .map(|s| format!("{:?}", s.suite()))
-                    .unwrap_or_default(),
-                Variant::PostQuantum => conn
-                    .negotiated_key_exchange_group()
-                    .map(|g| format!("{:?}", g.name()))
-                    .unwrap_or_default(),
-                Variant::Http2 => {
-                    if conn.alpn_protocol() != Some(b"h2") {
-                        return ProbeOutcome::Unsupported("ALPN did not select h2".to_string());
-                    }
-                    "h2".to_string()
-                }
-            };
-            ProbeOutcome::Supported(detail)
-        }
-    }
 }
 
 /// Probe UDP QUIC + HTTP/3 ALPN support directly using `quinn`.
@@ -222,14 +150,9 @@ async fn fetch_cert_chain(
         for (depth, cert) in certs.iter().enumerate() {
             // Only the leaf certificate is checked against the target hostname.
             let check_host = if depth == 0 { host } else { "" };
-            if let Some(info) = tls::inspect(cert.as_ref(), check_host) {
-                let days_remaining =
-                    x509_parser::certificate::X509Certificate::from_der(cert.as_ref())
-                        .ok()
-                        .map(|(_, parsed)| {
-                            let not_after = parsed.validity().not_after.timestamp();
-                            (not_after - now_ts).div_euclid(86_400)
-                        });
+            if let Some((info, not_after)) = tls::inspect_with_not_after(cert.as_ref(), check_host)
+            {
+                let days_remaining = Some((not_after - now_ts).div_euclid(86_400));
                 chain.push(CertChainEntry {
                     depth,
                     info,
