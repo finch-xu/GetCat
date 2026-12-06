@@ -710,7 +710,7 @@ impl RequestTab {
                 }
             },
         ));
-        // 占位符驻留在 InputState 里，切换界面语言时要自己刷新
+        // Refresh placeholders cached inside InputState entities on runtime locale switches.
         subs.push(cx.observe_global_in::<Locale>(window, |this, window, cx| {
             this.sync_url_placeholder(window, cx);
             this.filter.input.update(cx, |state, cx| {
@@ -718,6 +718,9 @@ impl RequestTab {
             });
             this.header_preset_search.update(cx, |state, cx| {
                 state.set_placeholder(tr!("headers_presets.search_placeholder"), window, cx)
+            });
+            this.ws_filter_input.update(cx, |state, cx| {
+                state.set_placeholder(tr!("ws.filter_placeholder"), window, cx)
             });
         }));
         // body 编辑器内的 ⌘⏎ 由全局 SendRequest 动作处理（见 main.rs 的 bind_keys），不在此订阅

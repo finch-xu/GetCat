@@ -38,7 +38,7 @@ use gpui_updater_core::UpdateStatus;
 
 use crate::assets::logo_path;
 use crate::brand;
-use crate::i18n::tr;
+use crate::i18n::{Locale, tr};
 use crate::state::settings;
 use crate::state::update::{self, InstallKind};
 use crate::state::workspace::Workspace;
@@ -197,6 +197,14 @@ impl SettingsDialogView {
                         .scroll_to_item(0, ScrollStrategy::Top);
                     cx.notify();
                 }
+            }),
+            cx.observe_global_in::<Locale>(window, |this, window, cx| {
+                this.search_input.update(cx, |s, cx| {
+                    s.set_placeholder(tr!("settings.search_placeholder"), window, cx)
+                });
+                this.third_party_search.update(cx, |s, cx| {
+                    s.set_placeholder(tr!("settings.third_party_search"), window, cx)
+                });
             }),
         ];
         Self {
@@ -2127,5 +2135,45 @@ mod tests {
         cx.draw(point(px(0.), px(0.)), size(px(840.), px(600.)), |_, _| {
             view.clone().into_any_element()
         });
+    }
+
+    #[gpui_kit::test]
+    fn settings_dialog_updates_search_placeholders_on_locale_change(cx: &mut TestAppContext) {
+        let _locale = crate::i18n::locale_test_lock();
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            crate::theme::install(cx);
+            crate::bridge::init(cx);
+            settings::install(cx, None);
+        });
+        let (view, cx) = cx.add_window_view(|window, cx| {
+            SettingsDialogView::new(WeakEntity::new_invalid(), SettingsPage::General, window, cx)
+        });
+
+        cx.update(|_, cx| settings::update(cx, |s| s.language = LanguagePref::Chinese));
+        cx.run_until_parked();
+        cx.read(|app| {
+            assert_eq!(
+                view.read(app)
+                    .search_input
+                    .read(app)
+                    .presentation()
+                    .placeholder()
+                    .as_ref(),
+                rust_i18n::t!("settings.search_placeholder", locale = "zh-CN").as_ref()
+            );
+            assert_eq!(
+                view.read(app)
+                    .third_party_search
+                    .read(app)
+                    .presentation()
+                    .placeholder()
+                    .as_ref(),
+                rust_i18n::t!("settings.third_party_search", locale = "zh-CN").as_ref()
+            );
+        });
+
+        cx.update(|_, cx| settings::update(cx, |s| s.language = LanguagePref::English));
+        cx.run_until_parked();
     }
 }

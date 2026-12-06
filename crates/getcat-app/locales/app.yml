@@ -7656,6 +7656,12 @@ workspaces:
     zh-TW: "留空則繼承全域逾時設定"
     ja: "空欄で全体設定を継承"
     fr: "Vide pour hériter du réglage global"
+  s3_endpoint_placeholder:
+    en: "https://s3.us-east-1.amazonaws.com or http://127.0.0.1:9000"
+    zh-CN: "https://s3.us-east-1.amazonaws.com 或 http://127.0.0.1:9000"
+    zh-TW: "https://s3.us-east-1.amazonaws.com 或 http://127.0.0.1:9000"
+    ja: "https://s3.us-east-1.amazonaws.com または http://127.0.0.1:9000"
+    fr: "https://s3.us-east-1.amazonaws.com ou http://127.0.0.1:9000"
   name_required:
     en: "Workspace name cannot be empty"
     zh-CN: "工作区名称不能为空"

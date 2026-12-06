@@ -1,0 +1,89 @@
+# French translations extending upstream `gpui-component` built-in UI strings.
+# Registered via `rust_i18n::extend!(gpui_component)` in `i18n::init()`.
+# Other supported locales (`en`, `zh-CN`, `zh-TW`, `ja`) are already provided
+# by `gpui-component` itself and fall through automatically.
+_version: 2
+
+gpui_component:
+  Input:
+    Decrement:
+      fr: "Diminuer"
+    Increment:
+      fr: "Augmenter"
+    Replace:
+      fr: "Remplacer"
+    Replace All:
+      fr: "Tout remplacer"
+    Clear:
+      fr: "Effacer"
+    Cut:
+      fr: "Couper"
+    Copy:
+      fr: "Copier"
+    Paste:
+      fr: "Coller"
+    Select All:
+      fr: "Tout sélectionner"
+    No Guesses Found:
+      fr: "Aucune suggestion"
+    Learn Spelling:
+      fr: "Mémoriser l’orthographe"
+    Go to Definition:
+      fr: "Aller à la définition"
+    Show Code Actions:
+      fr: "Afficher les actions de code"
+    Show Password:
+      fr: "Afficher le mot de passe"
+    Hide Password:
+      fr: "Masquer le mot de passe"
+  Dialog:
+    ok:
+      fr: "OK"
+    cancel:
+      fr: "Annuler"
+  Select:
+    placeholder:
+      fr: "Sélectionner"
+  List:
+    search_placeholder:
+      fr: "Rechercher…"
+  Dock:
+    Unnamed:
+      fr: "Sans nom"
+    Close:
+      fr: "Fermer"
+    Zoom In:
+      fr: "Agrandir"
+    Zoom Out:
+      fr: "Réduire"
+    Collapse:
+      fr: "Replier"
+    Expand:
+      fr: "Déplier"
+    Unavailable Panel:
+      fr: "Ce panneau n’est pas disponible dans cette version."
+  Table:
+    SortBy:
+      fr: "Trier par %{column}"
+  DropdownButton:
+    more_options:
+      fr: "Plus d’options"
+  Settings:
+    search_placeholder:
+      fr: "Rechercher…"
+    no_results:
+      fr: "Aucun paramètre correspondant"
+    no_results_description:
+      fr: "Essayez un autre mot-clé."
+    Reset All:
+      fr: "Tout réinitialiser"
+  Command:
+    placeholder:
+      fr: "Saisissez une commande ou recherchez…"
+    empty:
+      fr: "Aucun résultat."
+  Attachment:
+    Remove:
+      fr: "Retirer"
+    Retry:
+      fr: "Réessayer"

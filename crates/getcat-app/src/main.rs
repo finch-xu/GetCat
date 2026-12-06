@@ -90,6 +90,7 @@ fn main() {
     // 由系统回调到这里，重新开一个主窗口。其它平台关完窗口就退出，不会走到这条路
     app.on_reopen(reopen_main_window);
     app.run(|cx| {
+        i18n::init();
         gpui_kit::init(cx);
         theme::install(cx);
         bridge::init_runtime(cx);

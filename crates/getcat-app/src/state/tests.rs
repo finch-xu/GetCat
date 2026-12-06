@@ -72,6 +72,7 @@ pub(crate) fn init(cx: &mut TestAppContext) -> &mut VisualTestContext {
 /// 只装全局（组件库、主题、bridge），窗口由调用方决定怎么开。
 pub(crate) fn init_globals(cx: &mut TestAppContext) {
     cx.update(|cx| {
+        crate::i18n::init();
         gpui_kit::init(cx);
         crate::theme::install(cx);
         crate::bridge::init(cx);
@@ -4821,6 +4822,94 @@ fn switching_language_updates_placeholders_immediately(cx: &mut TestAppContext) 
                 .key_placeholder(0, app)
                 .as_ref(),
             "Name"
+        );
+    });
+}
+
+#[gpui_kit::test]
+fn switching_language_updates_all_persistent_placeholders(cx: &mut TestAppContext) {
+    let _locale = crate::i18n::locale_test_lock();
+    let cx = init(cx);
+    cx.update(|_, cx| settings::install(cx, None));
+    let ws = cx.update(|window, cx| cx.new(|cx| Workspace::new(window, cx)));
+    let tab = ws.read_with(cx, |ws, _| ws.active_tab().clone());
+
+    cx.update(|_, cx| settings::update(cx, |s| s.language = LanguagePref::Chinese));
+    cx.run_until_parked();
+    cx.read(|app| {
+        assert_eq!(
+            tab.read(app)
+                .ws_filter_input
+                .read(app)
+                .presentation()
+                .placeholder()
+                .as_ref(),
+            rust_i18n::t!("ws.filter_placeholder", locale = "zh-CN").as_ref()
+        );
+        assert_eq!(
+            tab.read(app)
+                .mcp
+                .read(app)
+                .list_filter
+                .read(app)
+                .presentation()
+                .placeholder()
+                .as_ref(),
+            rust_i18n::t!("mcp.search_placeholder", locale = "zh-CN").as_ref()
+        );
+        assert_eq!(
+            ws.read(app)
+                .history_search
+                .read(app)
+                .presentation()
+                .placeholder()
+                .as_ref(),
+            rust_i18n::t!("sidebar.history.search_placeholder", locale = "zh-CN").as_ref()
+        );
+        assert_eq!(
+            ws.read(app)
+                .palette
+                .read(app)
+                .input
+                .read(app)
+                .presentation()
+                .placeholder()
+                .as_ref(),
+            rust_i18n::t!("palette.placeholder", locale = "zh-CN").as_ref()
+        );
+        assert_eq!(
+            ws.read(app)
+                .curl_sheet
+                .read(app)
+                .input_placeholder(app)
+                .as_ref(),
+            rust_i18n::t!("tools.import_curl.placeholder", locale = "zh-CN").as_ref()
+        );
+    });
+
+    cx.update(|_, cx| settings::update(cx, |s| s.language = LanguagePref::English));
+    cx.run_until_parked();
+}
+
+#[gpui_kit::test]
+fn applying_language_overrides_rtl_system_layout_direction(cx: &mut TestAppContext) {
+    let _locale = crate::i18n::locale_test_lock();
+    let cx = init(cx);
+    // Simulate a host OS whose system locale is RTL (e.g. Arabic) before GetCat
+    // resolves its own supported LTR language preference.
+    cx.update(|_, cx| {
+        gpui_kit::base::LayoutDirection::Rtl.set_global(cx);
+        assert_eq!(
+            gpui_kit::base::LayoutDirection::global(cx),
+            gpui_kit::base::LayoutDirection::Rtl
+        );
+        settings::install(cx, None);
+    });
+    cx.read(|app| {
+        assert_eq!(app.global::<Locale>().0, "en");
+        assert_eq!(
+            gpui_kit::base::LayoutDirection::global(app),
+            gpui_kit::base::LayoutDirection::Ltr
         );
     });
 }

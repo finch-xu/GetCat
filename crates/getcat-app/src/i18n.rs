@@ -1,16 +1,20 @@
-//! 界面语言：把设置里的偏好解析成 rust-i18n 的 locale，并在运行时切换。
+//! UI localization: resolves user language preferences to `rust-i18n` locales and applies
+//! runtime switches across GPUI windows and entities.
 //!
-//! - 文案放在 `crates/getcat-app/locales/app.yml`（rust-i18n v2 格式，一个 key 下并列
-//!   `en` / `zh-CN` / `zh-TW` / `ja` / `fr`）；`rust_i18n::i18n!` 在 `main.rs` 注册，`fallback = "en"`。
-//! - `rust_i18n::set_locale` 是跨 crate 的全局：gpui-component 自带的「确定 / 取消 / 搜索设置…」
-//!   用的是同一个 rust-i18n，切换后一起生效，不需要我们补它的翻译。但它自带的 `ui.yml` 只有
-//!   `en` / `zh-CN` / `zh-HK` / `zh-TW` / `it`——界面切到日文或法文时那几条组件内置文案会按
-//!   fallback 回落成英文，这是上游的覆盖范围，`app.yml` 无法替它补。繁体选 `zh-TW` 而不是
-//!   `zh-Hant`，就是为了命中组件库的 `zh-TW` 文案（它缺的只有 GetCat 没用到的 Diff / DatePicker）。
-//! - 渲染期取文案（`tr!`）的地方切换后随 `refresh_windows` 自动更新；驻留在实体里的字符串
-//!   （输入框占位符等）通过 `cx.observe_global_in::<Locale>` 自己刷新。
+//! - App strings live in `crates/getcat-app/locales/app.yml` (`rust-i18n` v2 format with
+//!   `en` / `zh-CN` / `zh-TW` / `ja` / `fr` side by side); `rust_i18n::i18n!` is registered in
+//!   `main.rs` with `fallback = "en"`.
+//! - `rust_i18n::set_locale` is process-wide across crates, so `gpui-component` built-in strings
+//!   follow automatically. Upstream `gpui-component` already ships `en` / `zh-CN` / `zh-TW` /
+//!   `ja`, while missing French (`fr`) strings are supplied via `locales/gpui_component.yml` and
+//!   registered once in [`init`] through `rust_i18n::extend!(gpui_component)`.
+//! - Render-time lookups (`tr!`) update automatically via `refresh_windows`; strings cached inside
+//!   entities (such as `InputState` placeholders) refresh through `cx.observe_global_in::<Locale>`.
+
+use std::sync::Once;
 
 use getcat_core::model::LanguagePref;
+use gpui_kit::base::LayoutDirection;
 use gpui_kit::{App, Global};
 
 /// 英文（也是兜底语言）。
@@ -117,7 +121,18 @@ pub fn system_locales() -> Vec<String> {
     sys_locale::get_locales().collect()
 }
 
-/// 按偏好切换语言并通知所有窗口重绘；locale 没变时什么都不做。
+/// Registers GetCat's `gpui_component` locale overrides (such as French built-in component
+/// strings) once per process. Must be called before `gpui_kit::init(cx)`.
+pub fn init() {
+    static EXTENDED: Once = Once::new();
+    EXTENDED.call_once(|| {
+        use gpui_kit::component as gpui_component;
+        rust_i18n::extend!(gpui_component);
+    });
+}
+
+/// Applies the resolved language preference, syncs `gpui_base`'s global `LayoutDirection`, and
+/// refreshes all windows when the active locale changes.
 pub fn apply(pref: LanguagePref, cx: &mut App) {
     let code = resolve(pref, system_locales());
     let unchanged = cx.try_global::<Locale>().is_some_and(|l| l.0 == code);
@@ -127,6 +142,9 @@ pub fn apply(pref: LanguagePref, cx: &mut App) {
     if &*rust_i18n::locale() != code {
         rust_i18n::set_locale(code);
     }
+    // Keep component layout direction aligned with GetCat's active UI locale rather than the
+    // host OS locale initialized by `gpui_base::init` (e.g. an RTL OS falling back to English).
+    LayoutDirection::from_locale(code).set_global(cx);
     cx.set_global(Locale(code));
     cx.refresh_windows();
 }
@@ -248,5 +266,41 @@ mod tests {
     fn unsupported_or_empty_system_list_falls_back_to_english() {
         assert_eq!(resolve(LanguagePref::System, ["ko-KR", "de-DE"]), EN);
         assert_eq!(resolve(LanguagePref::System, Vec::<String>::new()), EN);
+    }
+
+    #[test]
+    fn gpui_component_french_overrides_are_registered_and_idempotent() {
+        init();
+        // Second call must be a no-op instead of panicking on OnceLock::set.
+        init();
+        assert_eq!(
+            gpui_kit::component::_rust_i18n_translate(FR, "Dialog.cancel").as_ref(),
+            "Annuler"
+        );
+        assert_eq!(
+            gpui_kit::component::_rust_i18n_translate(FR, "Input.Copy").as_ref(),
+            "Copier"
+        );
+        assert_eq!(
+            gpui_kit::component::_rust_i18n_translate(FR, "Select.placeholder").as_ref(),
+            "Sélectionner"
+        );
+        assert_eq!(
+            gpui_kit::component::_rust_i18n_translate(FR, "Dock.Close").as_ref(),
+            "Fermer"
+        );
+        // Existing upstream translations remain intact via deep-merge fallback.
+        assert_eq!(
+            gpui_kit::component::_rust_i18n_translate(EN, "Dialog.cancel").as_ref(),
+            "Cancel"
+        );
+        assert_eq!(
+            gpui_kit::component::_rust_i18n_translate(JA, "Dialog.cancel").as_ref(),
+            "キャンセル"
+        );
+        assert_eq!(
+            gpui_kit::component::_rust_i18n_translate(ZH_CN, "Dialog.cancel").as_ref(),
+            "取消"
+        );
     }
 }

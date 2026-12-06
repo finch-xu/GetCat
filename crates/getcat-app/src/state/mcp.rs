@@ -19,7 +19,7 @@ use gpui_tokio::Tokio;
 use tokio::sync::Mutex;
 
 use crate::bridge::HttpClient;
-use crate::i18n::tr;
+use crate::i18n::{Locale, tr};
 use crate::state::request_tab::{RequestTab, bump_activity_pulse};
 use crate::state::settings;
 use crate::ui::result_viewer::{
@@ -172,6 +172,12 @@ impl McpSession {
         cx.observe(&list_filter, |this, _, cx| {
             this.selected = None;
             cx.notify();
+        })
+        .detach();
+        cx.observe_global_in::<Locale>(window, |this, window, cx| {
+            this.list_filter.update(cx, |s, cx| {
+                s.set_placeholder(tr!("mcp.search_placeholder"), window, cx)
+            });
         })
         .detach();
         let viewer = ResultViewerState::new(window, cx);

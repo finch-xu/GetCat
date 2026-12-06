@@ -48,7 +48,7 @@ use gpui_kit::{
 use gpui_updater_core::UpdateStatus;
 
 use crate::brand::APP_NAME;
-use crate::i18n::tr;
+use crate::i18n::{Locale, tr};
 use crate::state::collections;
 use crate::state::cookies;
 use crate::state::diagnostics::DiagPhase;
@@ -571,6 +571,12 @@ impl Workspace {
                 }
             },
         ));
+        ws._subs
+            .push(cx.observe_global_in::<Locale>(window, |this, window, cx| {
+                this.history_search.update(cx, |s, cx| {
+                    s.set_placeholder(tr!("sidebar.history.search_placeholder"), window, cx)
+                });
+            }));
 
         // Anything starting or stopping (requests, sessions, diagnostics) refreshes the running list.
         ws._subs

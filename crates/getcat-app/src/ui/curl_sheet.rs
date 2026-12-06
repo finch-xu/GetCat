@@ -21,7 +21,7 @@ use gpui_kit::*;
 use getcat_core::import::curl::{self, CurlParseError, CurlWarning};
 use getcat_core::model::{BodyKind, RequestDraft};
 
-use crate::i18n::tr;
+use crate::i18n::{Locale, tr};
 
 /// 抽屉起始宽度。与「生成代码」同宽：一条 curl 命令折行后大致需要这么多。
 pub const CURL_SHEET_WIDTH: f32 = 560.;
@@ -54,6 +54,11 @@ impl CurlSheet {
                 if matches!(event, InputEvent::Change) {
                     this.reparse(cx);
                 }
+            }),
+            cx.observe_global_in::<Locale>(window, |this, window, cx| {
+                this.input.update(cx, |s, cx| {
+                    s.set_placeholder(tr!("tools.import_curl.placeholder"), window, cx)
+                });
             }),
         ];
         Self {
@@ -118,6 +123,11 @@ impl CurlSheet {
     #[cfg(test)]
     pub fn error(&self) -> Option<&CurlParseError> {
         self.error.as_ref()
+    }
+
+    #[cfg(test)]
+    pub fn input_placeholder(&self, cx: &App) -> SharedString {
+        self.input.read(cx).presentation().placeholder().clone()
     }
 
     #[cfg(test)]

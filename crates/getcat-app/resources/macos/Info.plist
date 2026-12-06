@@ -4,7 +4,15 @@
 <dict>
 	<!-- 模板：@VERSION@ 由 scripts/bundle-macos.sh 在打包时替换为 [workspace.package].version -->
 	<key>CFBundleDevelopmentRegion</key>
-	<string>zh_CN</string>
+	<string>en</string>
+	<key>CFBundleLocalizations</key>
+	<array>
+		<string>en</string>
+		<string>zh-Hans</string>
+		<string>zh-Hant</string>
+		<string>ja</string>
+		<string>fr</string>
+	</array>
 	<key>CFBundleExecutable</key>
 	<string>getcat</string>
 	<key>CFBundleIconFile</key>

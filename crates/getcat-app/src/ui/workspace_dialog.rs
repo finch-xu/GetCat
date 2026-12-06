@@ -33,7 +33,7 @@ use gpui_kit::{
     StatefulInteractiveElement as _, Styled, WeakEntity, Window, div, px,
 };
 
-use crate::i18n::tr;
+use crate::i18n::{Locale, tr};
 use crate::state::workspace::Workspace;
 use crate::state::workspaces::{self, SyncUiStatus};
 
@@ -379,8 +379,8 @@ impl WorkspacesDialogView {
         });
 
         let s3_endpoint = cx.new(|cx| {
-            let mut s = InputState::new(window, cx)
-                .placeholder("https://s3.us-east-1.amazonaws.com or http://127.0.0.1:9000");
+            let mut s =
+                InputState::new(window, cx).placeholder(tr!("workspaces.s3_endpoint_placeholder"));
             s.set_value(s3_ep_val, window, cx);
             s
         });
@@ -429,6 +429,32 @@ impl WorkspacesDialogView {
             s.set_value(timeout_val, window, cx);
             s
         });
+
+        cx.observe_global_in::<Locale>(window, |this, window, cx| {
+            for (input, key) in [
+                (&this.new_name, "workspaces.name_placeholder"),
+                (
+                    &this.recipient_label,
+                    "workspaces.recipient_label_placeholder",
+                ),
+                (&this.recipient_key, "workspaces.recipient_key_placeholder"),
+                (&this.secret_key, "workspaces.secret_key_placeholder"),
+                (&this.secret_value, "workspaces.secret_value_placeholder"),
+                (&this.secret_hosts, "workspaces.allowed_hosts_placeholder"),
+                (&this.s3_endpoint, "workspaces.s3_endpoint_placeholder"),
+                (
+                    &this.override_proxy,
+                    "workspaces.overrides_proxy_placeholder",
+                ),
+                (
+                    &this.override_timeout,
+                    "workspaces.overrides_timeout_placeholder",
+                ),
+            ] {
+                input.update(cx, |s, cx| s.set_placeholder(tr!(key), window, cx));
+            }
+        })
+        .detach();
 
         Self {
             host,

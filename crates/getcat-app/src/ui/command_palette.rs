@@ -13,7 +13,7 @@ use gpui_kit::component::{
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
-use crate::i18n::tr;
+use crate::i18n::{Locale, tr};
 use crate::state::palette::{self, Candidate, PaletteEntry, PaletteItem};
 use crate::ui::badge_color;
 
@@ -41,8 +41,8 @@ impl CommandPalette {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let input =
             cx.new(|cx| InputState::new(window, cx).placeholder(tr!("palette.placeholder")));
-        let subs =
-            vec![cx.subscribe_in(
+        let subs = vec![
+            cx.subscribe_in(
                 &input,
                 window,
                 |this, input, ev: &InputEvent, _, cx| match ev {
@@ -53,7 +53,13 @@ impl CommandPalette {
                     InputEvent::PressEnter { .. } => this.confirm(cx),
                     _ => {}
                 },
-            )];
+            ),
+            cx.observe_global_in::<Locale>(window, |this, window, cx| {
+                this.input.update(cx, |s, cx| {
+                    s.set_placeholder(tr!("palette.placeholder"), window, cx)
+                });
+            }),
+        ];
         Self {
             input,
             candidates: Vec::new(),
