@@ -1063,9 +1063,9 @@ impl RequestTab {
             },
             KeyValue {
                 key: "format".into(),
-                value: "sse".into(),
+                value: "ascii".into(),
                 enabled: true,
-                description: "sse | json | ascii".into(),
+                description: "ascii | json | sse".into(),
             },
         ];
         self.params

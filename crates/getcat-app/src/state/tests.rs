@@ -10155,7 +10155,7 @@ fn get_cat_preset_configures_http_get_and_query_params(cx: &mut TestAppContext) 
             .collect();
         assert_eq!(
             kv,
-            vec![("breed", "auto"), ("treat", "fish"), ("format", "sse")]
+            vec![("breed", "auto"), ("treat", "fish"), ("format", "ascii")]
         );
     });
 }

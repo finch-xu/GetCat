@@ -52,7 +52,7 @@ const ALL_PICKS: [KindPick; 12] = [
     KindPick::GetCat,
 ];
 
-const PANEL_WIDTH: f32 = 312.;
+const PANEL_WIDTH: f32 = 580.;
 
 /// Keyboard navigation state for an open kind menu popover.
 struct KindMenuNav {
@@ -302,32 +302,10 @@ fn render_panel(
     let key_popover = popover.clone();
     let key_tab = tab.clone();
 
-    v_flex()
-        .id("kind-menu-panel")
-        .w(px(PANEL_WIDTH))
+    let left_col = v_flex()
+        .flex_1()
+        .min_w_0()
         .gap_2p5()
-        .track_focus(&focus_handle)
-        .on_key_down(move |ev: &KeyDownEvent, window, cx| {
-            let m = &ev.keystroke.modifiers;
-            if m.control || m.alt || m.platform {
-                return;
-            }
-            let key = ev.keystroke.key.as_str();
-            if let Some(next) = step_index(key_nav.read(cx).highlighted.unwrap_or(active_idx), key)
-            {
-                key_nav.update(cx, |state, cx| {
-                    state.highlighted = Some(next);
-                    cx.notify();
-                });
-                cx.stop_propagation();
-            } else if matches!(key, "enter" | "space") {
-                let target = key_nav.read(cx).highlighted.unwrap_or(active_idx);
-                if let Some(&pick) = ALL_PICKS.get(target) {
-                    apply_and_dismiss(pick, &key_popover, &key_tab, window, cx);
-                }
-                cx.stop_propagation();
-            }
-        })
         .child(
             v_flex()
                 .gap_1p5()
@@ -377,8 +355,12 @@ fn render_panel(
                             cx,
                         )),
                 ),
-        )
-        .child(divider(cx))
+        );
+
+    let right_col = v_flex()
+        .flex_1()
+        .min_w_0()
+        .gap_2p5()
         .child(
             v_flex()
                 .gap_1p5()
@@ -441,7 +423,38 @@ fn render_panel(
                 tab,
             },
             cx,
-        ))
+        ));
+
+    h_flex()
+        .id("kind-menu-panel")
+        .w(px(PANEL_WIDTH))
+        .items_stretch()
+        .gap_3()
+        .track_focus(&focus_handle)
+        .on_key_down(move |ev: &KeyDownEvent, window, cx| {
+            let m = &ev.keystroke.modifiers;
+            if m.control || m.alt || m.platform {
+                return;
+            }
+            let key = ev.keystroke.key.as_str();
+            if let Some(next) = step_index(key_nav.read(cx).highlighted.unwrap_or(active_idx), key)
+            {
+                key_nav.update(cx, |state, cx| {
+                    state.highlighted = Some(next);
+                    cx.notify();
+                });
+                cx.stop_propagation();
+            } else if matches!(key, "enter" | "space") {
+                let target = key_nav.read(cx).highlighted.unwrap_or(active_idx);
+                if let Some(&pick) = ALL_PICKS.get(target) {
+                    apply_and_dismiss(pick, &key_popover, &key_tab, window, cx);
+                }
+                cx.stop_propagation();
+            }
+        })
+        .child(left_col)
+        .child(div().w(px(1.)).bg(cx.theme().border))
+        .child(right_col)
         .into_any_element()
 }
 
