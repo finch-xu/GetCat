@@ -12,11 +12,14 @@ pub mod keystore;
 pub mod leak_guard;
 pub mod vault;
 
+use std::num::NonZeroU32;
+
 use aws_lc_rs::{
     aead::{Aad, CHACHA20_POLY1305, LessSafeKey, Nonce, UnboundKey},
     agreement::{self, PrivateKey as AgreementPrivateKey, UnparsedPublicKey, X25519},
     hkdf::{self, HKDF_SHA256},
     kem::{Ciphertext, DecapsulationKey, EncapsulationKey, ML_KEM_768},
+    pbkdf2::{self, PBKDF2_HMAC_SHA256},
     rand::{SecureRandom, SystemRandom},
     signature::{self, KeyPair, ML_DSA_65, ML_DSA_65_SIGNING, PqdsaKeyPair},
 };
@@ -31,16 +34,20 @@ use crate::model::Ulid;
 pub const KEM_ALG_MLKEM768_X25519: &str = "mlkem768x25519";
 pub const SIG_ALG_ML_DSA_65: &str = "ml-dsa-65";
 pub const ENVELOPE_ALG_V1: &str = "mlkem768x25519+chacha20poly1305";
+pub const PASSPHRASE_ENVELOPE_ALG_V1: &str = "pbkdf2-sha256+chacha20poly1305";
+pub const PASSPHRASE_KDF_ITERATIONS: u32 = 210_000;
 
 const ML_KEM_768_PUB_LEN: usize = 1184;
 const ML_KEM_768_CT_LEN: usize = 1088;
 const X25519_LEN: usize = 32;
 const NONCE_LEN: usize = 12;
 const KEY_LEN: usize = 32;
+const SALT_LEN: usize = 16;
 const ML_DSA_65_SIG_LEN: usize = 3309;
 
 const HYBRID_KEM_INFO: &[u8] = b"getcat-pq-kem-mlkem768x25519-v1";
 const ENVELOPE_AAD_PREFIX: &[u8] = b"getcat-envelope-v1:";
+const PASSPHRASE_CHECK_TOKEN: &[u8] = b"getcat-passphrase-check-v1";
 
 #[derive(Debug, Error)]
 pub enum CryptoError {
@@ -591,6 +598,114 @@ pub fn encode_b64(bytes: &[u8]) -> String {
     B64.encode(bytes)
 }
 
+/// Passphrase-encrypted envelope using PBKDF2-HMAC-SHA256 + 256-bit `ChaCha20-Poly1305`.
+///
+/// Used when a small team selects shared-passphrase encryption (`WorkspaceEncryptionMode::Passphrase`)
+/// instead of per-member public-key exchange.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PassphraseEnvelope {
+    pub alg: String,
+    pub workspace_id: Ulid,
+    pub salt_b64: String,
+    pub iterations: u32,
+    pub payload_b64: String,
+}
+
+fn passphrase_aad(workspace_id: Ulid, salt: &[u8], iterations: u32) -> Vec<u8> {
+    let mut aad = format!("getcat-passphrase-v1:{workspace_id}:{iterations}:").into_bytes();
+    aad.extend_from_slice(salt);
+    aad
+}
+
+/// Derives a 256-bit AEAD key from `passphrase` and `salt` via PBKDF2-HMAC-SHA256.
+pub fn derive_passphrase_key(
+    passphrase: &str,
+    salt: &[u8],
+    iterations: u32,
+) -> Result<Zeroizing<[u8; KEY_LEN]>, CryptoError> {
+    if passphrase.is_empty() {
+        return Err(CryptoError::InvalidEncoding(
+            "passphrase cannot be empty".into(),
+        ));
+    }
+    let iters = NonZeroU32::new(iterations).ok_or_else(|| {
+        CryptoError::InvalidEncoding("KDF iteration count must be non-zero".into())
+    })?;
+    let mut key = Zeroizing::new([0u8; KEY_LEN]);
+    pbkdf2::derive(
+        PBKDF2_HMAC_SHA256,
+        iters,
+        salt,
+        passphrase.as_bytes(),
+        key.as_mut(),
+    );
+    Ok(key)
+}
+
+/// Encrypts `plaintext` with a passphrase-derived 256-bit key (`PBKDF2-HMAC-SHA256 + ChaCha20-Poly1305`).
+pub fn seal_passphrase_envelope(
+    workspace_id: Ulid,
+    passphrase: &str,
+    plaintext: &[u8],
+) -> Result<PassphraseEnvelope, CryptoError> {
+    let salt: [u8; SALT_LEN] = random_bytes()?;
+    let key = derive_passphrase_key(passphrase, &salt, PASSPHRASE_KDF_ITERATIONS)?;
+    let aad = passphrase_aad(workspace_id, &salt, PASSPHRASE_KDF_ITERATIONS);
+    let payload = aead_seal(&key, &aad, plaintext)?;
+    Ok(PassphraseEnvelope {
+        alg: PASSPHRASE_ENVELOPE_ALG_V1.into(),
+        workspace_id,
+        salt_b64: B64.encode(salt),
+        iterations: PASSPHRASE_KDF_ITERATIONS,
+        payload_b64: B64.encode(&payload),
+    })
+}
+
+/// Decrypts a [`PassphraseEnvelope`] using `passphrase`.
+pub fn open_passphrase_envelope(
+    envelope: &PassphraseEnvelope,
+    passphrase: &str,
+) -> Result<Zeroizing<Vec<u8>>, CryptoError> {
+    if envelope.alg != PASSPHRASE_ENVELOPE_ALG_V1 {
+        return Err(CryptoError::InvalidEncoding(format!(
+            "unsupported passphrase envelope algorithm: {}",
+            envelope.alg
+        )));
+    }
+    let salt = decode_b64(&envelope.salt_b64)?;
+    if salt.len() < 8 {
+        return Err(CryptoError::InvalidEncoding(
+            "passphrase salt too short".into(),
+        ));
+    }
+    let payload = decode_b64(&envelope.payload_b64)?;
+    let key = derive_passphrase_key(passphrase, &salt, envelope.iterations)?;
+    let aad = passphrase_aad(envelope.workspace_id, &salt, envelope.iterations);
+    aead_open(&key, &aad, &payload)
+}
+
+/// Creates a verification check envelope stored in `workspace.meta.json` so opening an existing
+/// passphrase-encrypted workspace can verify the passphrase immediately.
+pub fn create_passphrase_check(
+    workspace_id: Ulid,
+    passphrase: &str,
+) -> Result<PassphraseEnvelope, CryptoError> {
+    seal_passphrase_envelope(workspace_id, passphrase, PASSPHRASE_CHECK_TOKEN)
+}
+
+/// Verifies `passphrase` against a stored passphrase check envelope.
+pub fn verify_passphrase_check(
+    envelope: &PassphraseEnvelope,
+    workspace_id: Ulid,
+    passphrase: &str,
+) -> bool {
+    if envelope.workspace_id != workspace_id {
+        return false;
+    }
+    open_passphrase_envelope(envelope, passphrase)
+        .is_ok_and(|plain| plain.as_slice() == PASSPHRASE_CHECK_TOKEN)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -675,6 +790,24 @@ mod tests {
         assert!(matches!(
             open_envelope(&env, None, &mallory),
             Err(CryptoError::NoMatchingRecipient)
+        ));
+    }
+
+    #[test]
+    fn passphrase_envelope_roundtrip_and_check_verification() {
+        let ws = Ulid::generate();
+        let env = seal_passphrase_envelope(ws, "correct-horse-battery", b"secret-json").unwrap();
+        let plain = open_passphrase_envelope(&env, "correct-horse-battery").unwrap();
+        assert_eq!(plain.as_slice(), b"secret-json");
+        assert!(open_passphrase_envelope(&env, "wrong-passphrase").is_err());
+
+        let check = create_passphrase_check(ws, "team-pass-42").unwrap();
+        assert!(verify_passphrase_check(&check, ws, "team-pass-42"));
+        assert!(!verify_passphrase_check(&check, ws, "wrong"));
+        assert!(!verify_passphrase_check(
+            &check,
+            Ulid::generate(),
+            "team-pass-42"
         ));
     }
 }

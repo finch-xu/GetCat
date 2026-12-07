@@ -1,0 +1,2007 @@
+//! Unified "Create Workspace / Open Existing Workspace" wizard modal.
+//!
+//! - **Create mode**: basic info (name, description, color, creator display name), storage
+//!   location (managed vs external local folder with pre-flight inspection, plus optional initial
+//!   OSS/S3/WebDAV sync), and explicit per-workspace encryption mode selection (Post-Quantum Team,
+//!   Team Passphrase, Local-Only, Plaintext).
+//! - **Open Existing mode**: supports both local folder and remote OSS/S3/WebDAV (with one-click
+//!   sanitized template paste). Runs a strictly read-only inspection first and displays encryption
+//!   mode (read-only), `ML-DSA-65` signature verification, user role/permissions, passphrase check,
+//!   and duplicate workspace ID handling before mounting.
+
+use std::path::PathBuf;
+
+use getcat_core::sync::engine::{RemoteE2eeKind, RemoteProbeResult};
+use getcat_core::sync::{
+    S3ProviderPreset, S3SyncConfig, SyncConfig, SyncConnectionTemplate, SyncCredentials,
+    SyncTriggerMode, WebDavSyncConfig,
+};
+use getcat_core::workspace::{
+    CreateWorkspaceOptions, DuplicateStrategy, InspectedDirKind, OpenExternalOptions,
+    PolicyVerification, UserWorkspaceRole, WORKSPACE_COLORS, WorkspaceEncryptionMode,
+    WorkspaceInspection,
+};
+use gpui_kit::component::{
+    ActiveTheme, Disableable, Icon, IconName, Sizable, WindowExt,
+    alert::Alert,
+    button::{Button, ButtonVariants},
+    checkbox::Checkbox,
+    h_flex,
+    input::{Input, InputState},
+    scroll::ScrollableElement as _,
+    switch::Switch,
+    tag::Tag,
+    v_flex,
+};
+use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::{
+    AnyElement, App, AppContext as _, ClipboardItem, Context, Entity, FontWeight,
+    InteractiveElement, IntoElement, ParentElement, PathPromptOptions, Render, Role, SharedString,
+    StatefulInteractiveElement as _, Styled, WeakEntity, Window, div, px,
+};
+
+use crate::i18n::{Locale, tr};
+use crate::state::workspace::Workspace;
+use crate::state::workspaces;
+
+use super::{
+    WorkspacesDialogView, encryption_mode_desc, encryption_mode_label, form_row, parse_hex_color,
+    provider_preset_label, role_label, section_card,
+};
+
+const WIZARD_WIDTH: f32 = 680.;
+const WIZARD_HEIGHT: f32 = 560.;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WizardMode {
+    Create,
+    OpenExisting,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum CreateStorageChoice {
+    Managed,
+    External,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum OpenSourceChoice {
+    LocalFolder,
+    RemoteStorage,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum RemoteBackendKind {
+    S3,
+    WebDav,
+}
+
+fn default_creator_name() -> String {
+    std::env::var("USER")
+        .or_else(|_| std::env::var("USERNAME"))
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "Owner".to_string())
+}
+
+/// Opens the stacked Create / Open Existing Workspace wizard modal.
+pub fn open_workspace_wizard_dialog(
+    initial_mode: WizardMode,
+    host: WeakEntity<Workspace>,
+    parent: WeakEntity<WorkspacesDialogView>,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let view = cx.new(|cx| WorkspaceWizardView::new(initial_mode, host, parent, window, cx));
+    let title = match initial_mode {
+        WizardMode::Create => tr!("workspaces.wizard_create_title"),
+        WizardMode::OpenExisting => tr!("workspaces.wizard_open_title"),
+    };
+    window.open_dialog(cx, move |dialog, _, _| {
+        dialog
+            .title(title.clone())
+            .w(px(WIZARD_WIDTH))
+            .close_button(true)
+            .keyboard(true)
+            .overlay_closable(false)
+            .child(view.clone())
+    });
+}
+
+struct WorkspaceWizardView {
+    mode: WizardMode,
+    host: WeakEntity<Workspace>,
+    parent: WeakEntity<WorkspacesDialogView>,
+
+    // --- Create mode fields ---
+    create_name: Entity<InputState>,
+    create_desc: Entity<InputState>,
+    create_creator: Entity<InputState>,
+    create_color: usize,
+    create_storage: CreateStorageChoice,
+    create_ext_dir: Option<PathBuf>,
+    create_ext_has_existing: bool,
+    create_ext_git_branch: Option<String>,
+    create_encryption: WorkspaceEncryptionMode,
+    create_passphrase: Entity<InputState>,
+    create_passphrase_confirm: Entity<InputState>,
+    create_bind_remote: bool,
+    create_switch_after: bool,
+
+    // --- Open Existing mode fields ---
+    open_source: OpenSourceChoice,
+    open_local_dir: Option<PathBuf>,
+    open_local_inspection: Option<WorkspaceInspection>,
+    open_duplicate_strategy: DuplicateStrategy,
+    open_alias: Entity<InputState>,
+    open_color: usize,
+    open_read_only: bool,
+    open_passphrase: Entity<InputState>,
+
+    // --- Shared remote sync fields (used by Create optional remote & Open remote) ---
+    remote_backend: RemoteBackendKind,
+    s3_preset: S3ProviderPreset,
+    s3_path_style: bool,
+    s3_endpoint: Entity<InputState>,
+    s3_bucket: Entity<InputState>,
+    s3_prefix: Entity<InputState>,
+    s3_region: Entity<InputState>,
+    s3_ak: Entity<InputState>,
+    s3_sk: Entity<InputState>,
+    dav_url: Entity<InputState>,
+    dav_user: Entity<InputState>,
+    dav_pass: Entity<InputState>,
+    remote_e2ee: bool,
+    remote_read_only: bool,
+    remote_local_storage: CreateStorageChoice,
+    remote_local_dir: Option<PathBuf>,
+    remote_probing: bool,
+    remote_probe_result: Option<Result<RemoteProbeResult, String>>,
+
+    notice: Option<(bool, SharedString)>,
+}
+
+impl WorkspaceWizardView {
+    fn new(
+        initial_mode: WizardMode,
+        host: WeakEntity<Workspace>,
+        parent: WeakEntity<WorkspacesDialogView>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let create_name = cx
+            .new(|cx| InputState::new(window, cx).placeholder(tr!("workspaces.name_placeholder")));
+        let create_desc = cx
+            .new(|cx| InputState::new(window, cx).placeholder(tr!("workspaces.desc_placeholder")));
+        let creator_default = default_creator_name();
+        let create_creator = cx.new(|cx| {
+            let mut s = InputState::new(window, cx)
+                .placeholder(tr!("workspaces.creator_label_placeholder"));
+            s.set_value(creator_default, window, cx);
+            s
+        });
+        let create_passphrase = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder(tr!("workspaces.passphrase_placeholder"))
+                .masked(true)
+        });
+        let create_passphrase_confirm = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder(tr!("workspaces.passphrase_confirm_placeholder"))
+                .masked(true)
+        });
+
+        let open_alias = cx
+            .new(|cx| InputState::new(window, cx).placeholder(tr!("workspaces.alias_placeholder")));
+        let open_passphrase = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder(tr!("workspaces.passphrase_unlock_placeholder"))
+                .masked(true)
+        });
+
+        let default_preset = S3ProviderPreset::AliyunOss;
+        let s3_endpoint = cx.new(|cx| {
+            InputState::new(window, cx).placeholder(default_preset.endpoint_placeholder())
+        });
+        let s3_bucket = cx.new(|cx| InputState::new(window, cx).placeholder("my-team-bucket"));
+        let s3_prefix = cx.new(|cx| InputState::new(window, cx).placeholder("getcat/payment-api"));
+        let s3_region = cx.new(|cx| {
+            let mut s =
+                InputState::new(window, cx).placeholder(default_preset.region_placeholder());
+            s.set_value(default_preset.region_placeholder(), window, cx);
+            s
+        });
+        let s3_ak = cx.new(|cx| InputState::new(window, cx).placeholder("LTAI... / AKIA..."));
+        let s3_sk = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder("••••••••••••••••")
+                .masked(true)
+        });
+        let dav_url = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder("https://dav.company.com/remote.php/dav/files/team/api")
+        });
+        let dav_user = cx.new(|cx| InputState::new(window, cx).placeholder("alice"));
+        let dav_pass = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder("••••••••••••••••")
+                .masked(true)
+        });
+
+        cx.observe_global_in::<Locale>(window, |this, window, cx| {
+            for (input, key) in [
+                (&this.create_name, "workspaces.name_placeholder"),
+                (&this.create_desc, "workspaces.desc_placeholder"),
+                (&this.create_creator, "workspaces.creator_label_placeholder"),
+                (&this.create_passphrase, "workspaces.passphrase_placeholder"),
+                (
+                    &this.create_passphrase_confirm,
+                    "workspaces.passphrase_confirm_placeholder",
+                ),
+                (&this.open_alias, "workspaces.alias_placeholder"),
+                (
+                    &this.open_passphrase,
+                    "workspaces.passphrase_unlock_placeholder",
+                ),
+            ] {
+                input.update(cx, |s, cx| s.set_placeholder(tr!(key), window, cx));
+            }
+        })
+        .detach();
+
+        Self {
+            mode: initial_mode,
+            host,
+            parent,
+            create_name,
+            create_desc,
+            create_creator,
+            create_color: 0,
+            create_storage: CreateStorageChoice::Managed,
+            create_ext_dir: None,
+            create_ext_has_existing: false,
+            create_ext_git_branch: None,
+            create_encryption: WorkspaceEncryptionMode::PostQuantumTeam,
+            create_passphrase,
+            create_passphrase_confirm,
+            create_bind_remote: false,
+            create_switch_after: true,
+            open_source: OpenSourceChoice::LocalFolder,
+            open_local_dir: None,
+            open_local_inspection: None,
+            open_duplicate_strategy: DuplicateStrategy::RelinkExisting,
+            open_alias,
+            open_color: 1,
+            open_read_only: false,
+            open_passphrase,
+            remote_backend: RemoteBackendKind::S3,
+            s3_preset: default_preset,
+            s3_path_style: default_preset.default_path_style(),
+            s3_endpoint,
+            s3_bucket,
+            s3_prefix,
+            s3_region,
+            s3_ak,
+            s3_sk,
+            dav_url,
+            dav_user,
+            dav_pass,
+            remote_e2ee: false,
+            remote_read_only: false,
+            remote_local_storage: CreateStorageChoice::Managed,
+            remote_local_dir: None,
+            remote_probing: false,
+            remote_probe_result: None,
+            notice: None,
+        }
+    }
+
+    fn set_notice(&mut self, is_err: bool, msg: impl Into<SharedString>, cx: &mut Context<Self>) {
+        self.notice = Some((is_err, msg.into()));
+        cx.notify();
+    }
+
+    fn apply_s3_preset(
+        &mut self,
+        preset: S3ProviderPreset,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.s3_preset = preset;
+        self.s3_path_style = preset.default_path_style();
+        self.s3_endpoint.update(cx, |s, cx| {
+            s.set_placeholder(preset.endpoint_placeholder(), window, cx);
+        });
+        self.s3_region.update(cx, |s, cx| {
+            s.set_placeholder(preset.region_placeholder(), window, cx);
+            if s.value().trim().is_empty()
+                || S3ProviderPreset::ALL
+                    .iter()
+                    .any(|p| p.region_placeholder() == s.value().trim())
+            {
+                s.set_value(preset.region_placeholder(), window, cx);
+            }
+        });
+        cx.notify();
+    }
+
+    fn build_remote_config_and_creds(
+        &self,
+        cx: &App,
+    ) -> Result<(SyncConfig, SyncCredentials), SharedString> {
+        match self.remote_backend {
+            RemoteBackendKind::S3 => {
+                let endpoint = self.s3_endpoint.read(cx).value().trim().to_string();
+                let bucket = self.s3_bucket.read(cx).value().trim().to_string();
+                if endpoint.is_empty() || bucket.is_empty() {
+                    return Err(tr!("workspaces.sync_endpoint_bucket_required"));
+                }
+                let cfg = SyncConfig::S3(S3SyncConfig {
+                    provider_preset: self.s3_preset,
+                    endpoint,
+                    bucket,
+                    prefix: self.s3_prefix.read(cx).value().trim().to_string(),
+                    region: self.s3_region.read(cx).value().trim().to_string(),
+                    path_style: self.s3_path_style,
+                    e2ee: self.remote_e2ee,
+                    read_only: self.remote_read_only,
+                    trigger: SyncTriggerMode::Manual,
+                });
+                let creds = SyncCredentials::S3 {
+                    access_key: self.s3_ak.read(cx).value().trim().to_string(),
+                    secret_key: self.s3_sk.read(cx).value().to_string(),
+                    session_token: String::new(),
+                };
+                Ok((cfg, creds))
+            }
+            RemoteBackendKind::WebDav => {
+                let base_url = self.dav_url.read(cx).value().trim().to_string();
+                if base_url.is_empty() {
+                    return Err(tr!("workspaces.sync_dav_url_required"));
+                }
+                let cfg = SyncConfig::WebDav(WebDavSyncConfig {
+                    base_url,
+                    e2ee: self.remote_e2ee,
+                    read_only: self.remote_read_only,
+                    trigger: SyncTriggerMode::Manual,
+                });
+                let creds = SyncCredentials::WebDav {
+                    username: self.dav_user.read(cx).value().trim().to_string(),
+                    password: self.dav_pass.read(cx).value().to_string(),
+                };
+                Ok((cfg, creds))
+            }
+        }
+    }
+
+    fn paste_sync_template(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) else {
+            self.set_notice(true, tr!("workspaces.sync_template_clipboard_empty"), cx);
+            return;
+        };
+        match SyncConnectionTemplate::from_json(&text) {
+            Ok(tpl) => {
+                if !tpl.workspace_name.trim().is_empty() {
+                    self.open_alias.update(cx, |s, cx| {
+                        s.set_value(tpl.workspace_name.clone(), window, cx)
+                    });
+                }
+                match tpl.config {
+                    SyncConfig::S3(s3) => {
+                        self.remote_backend = RemoteBackendKind::S3;
+                        self.s3_preset = s3.provider_preset;
+                        self.s3_path_style = s3.path_style;
+                        self.s3_endpoint
+                            .update(cx, |s, cx| s.set_value(s3.endpoint, window, cx));
+                        self.s3_bucket
+                            .update(cx, |s, cx| s.set_value(s3.bucket, window, cx));
+                        self.s3_prefix
+                            .update(cx, |s, cx| s.set_value(s3.prefix, window, cx));
+                        self.s3_region
+                            .update(cx, |s, cx| s.set_value(s3.region, window, cx));
+                        self.remote_e2ee = s3.e2ee;
+                        self.remote_read_only = s3.read_only;
+                    }
+                    SyncConfig::WebDav(dav) => {
+                        self.remote_backend = RemoteBackendKind::WebDav;
+                        self.dav_url
+                            .update(cx, |s, cx| s.set_value(dav.base_url, window, cx));
+                        self.remote_e2ee = dav.e2ee;
+                        self.remote_read_only = dav.read_only;
+                    }
+                }
+                self.remote_probe_result = None;
+                self.set_notice(false, tr!("workspaces.sync_template_pasted"), cx);
+            }
+            Err(e) => self.set_notice(
+                true,
+                tr!("workspaces.sync_template_invalid", error = e.to_string()),
+                cx,
+            ),
+        }
+    }
+
+    fn probe_remote(&mut self, cx: &mut Context<Self>) {
+        let (cfg, creds) = match self.build_remote_config_and_creds(cx) {
+            Ok(pair) => pair,
+            Err(msg) => {
+                self.set_notice(true, msg, cx);
+                return;
+            }
+        };
+        let pass = {
+            let p = self.open_passphrase.read(cx).value().to_string();
+            if p.is_empty() { None } else { Some(p) }
+        };
+        self.remote_probing = true;
+        self.remote_probe_result = None;
+        self.notice = None;
+        cx.notify();
+
+        let this = cx.entity().downgrade();
+        workspaces::probe_remote_sync(cfg, creds, pass, cx, move |res, cx| {
+            if let Some(view) = this.upgrade() {
+                view.update(cx, |v, cx| {
+                    v.remote_probing = false;
+                    if let Ok(ref probe) = res {
+                        if probe.e2ee_kind != RemoteE2eeKind::None {
+                            v.remote_e2ee = true;
+                        }
+                        if let Some(ref meta) = probe.meta
+                            && v.open_alias.read(cx).value().trim().is_empty()
+                        {
+                            // Name is shown in preview; user can override alias if desired.
+                            let _ = meta;
+                        }
+                    }
+                    v.remote_probe_result = Some(res);
+                    cx.notify();
+                });
+            }
+        });
+    }
+
+    fn choose_create_external_dir(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let rx = cx.prompt_for_paths(PathPromptOptions {
+            files: false,
+            directories: true,
+            multiple: false,
+            prompt: Some(tr!("common.choose")),
+        });
+        let this = cx.entity().downgrade();
+        let wh = window.window_handle();
+        cx.spawn(async move |_, cx| {
+            let path = match rx.await {
+                Ok(Ok(Some(paths))) => paths.into_iter().next(),
+                _ => None,
+            };
+            let Some(path) = path else {
+                return;
+            };
+            let _ = wh.update(cx, |_, _, cx| {
+                let insp = workspaces::inspect_external_directory(cx, &path).ok();
+                if let Some(view) = this.upgrade() {
+                    view.update(cx, |v, cx| {
+                        v.create_ext_has_existing = insp
+                            .as_ref()
+                            .is_some_and(|i| !matches!(i.kind, InspectedDirKind::EmptyOrUnknown));
+                        v.create_ext_git_branch = insp.as_ref().and_then(|i| i.git_branch.clone());
+                        v.create_ext_dir = Some(path);
+                        v.notice = None;
+                        cx.notify();
+                    });
+                }
+            });
+        })
+        .detach();
+    }
+
+    fn choose_open_local_dir(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let rx = cx.prompt_for_paths(PathPromptOptions {
+            files: false,
+            directories: true,
+            multiple: false,
+            prompt: Some(tr!("common.choose")),
+        });
+        let this = cx.entity().downgrade();
+        let wh = window.window_handle();
+        cx.spawn(async move |_, cx| {
+            let path = match rx.await {
+                Ok(Ok(Some(paths))) => paths.into_iter().next(),
+                _ => None,
+            };
+            let Some(path) = path else {
+                return;
+            };
+            let _ = wh.update(cx, |_, window, cx| {
+                let insp_res = workspaces::inspect_external_directory(cx, &path);
+                if let Some(view) = this.upgrade() {
+                    view.update(cx, |v, cx| match insp_res {
+                        Ok(insp) => {
+                            v.apply_local_inspection(path, insp, window, cx);
+                        }
+                        Err(e) => {
+                            v.set_notice(true, e.to_string(), cx);
+                        }
+                    });
+                }
+            });
+        })
+        .detach();
+    }
+
+    fn choose_remote_local_dir(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let rx = cx.prompt_for_paths(PathPromptOptions {
+            files: false,
+            directories: true,
+            multiple: false,
+            prompt: Some(tr!("common.choose")),
+        });
+        let this = cx.entity().downgrade();
+        let wh = window.window_handle();
+        cx.spawn(async move |_, cx| {
+            let path = match rx.await {
+                Ok(Ok(Some(paths))) => paths.into_iter().next(),
+                _ => None,
+            };
+            let Some(path) = path else {
+                return;
+            };
+            let _ = wh.update(cx, |_, _, cx| {
+                if let Some(view) = this.upgrade() {
+                    view.update(cx, |v, cx| {
+                        v.remote_local_dir = Some(path);
+                        cx.notify();
+                    });
+                }
+            });
+        })
+        .detach();
+    }
+
+    fn apply_local_inspection(
+        &mut self,
+        path: PathBuf,
+        insp: WorkspaceInspection,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let default_name = match &insp.kind {
+            InspectedDirKind::Workspace(meta) => meta.name.clone(),
+            InspectedDirKind::LegacyData { guessed_name } => guessed_name.clone(),
+            InspectedDirKind::EmptyOrUnknown => String::new(),
+        };
+        if !default_name.is_empty() {
+            self.open_alias
+                .update(cx, |s, cx| s.set_value(default_name, window, cx));
+        }
+        // Fail-closed: tampered policy or non-writable folder forces read-only by default.
+        self.open_read_only =
+            !insp.writable || matches!(insp.policy_verification, PolicyVerification::Invalid(_));
+        self.open_duplicate_strategy = DuplicateStrategy::RelinkExisting;
+        self.open_local_dir = Some(path);
+        self.open_local_inspection = Some(insp);
+        self.notice = None;
+        cx.notify();
+    }
+
+    fn switch_create_dir_to_open(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(dir) = self.create_ext_dir.clone() else {
+            return;
+        };
+        if let Ok(insp) = workspaces::inspect_external_directory(cx, &dir) {
+            self.mode = WizardMode::OpenExisting;
+            self.open_source = OpenSourceChoice::LocalFolder;
+            self.apply_local_inspection(dir, insp, window, cx);
+        }
+    }
+
+    fn switch_open_dir_to_create(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(dir) = self.open_local_dir.clone() else {
+            return;
+        };
+        let suggested = dir
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("")
+            .to_string();
+        if self.create_name.read(cx).value().trim().is_empty() && !suggested.is_empty() {
+            self.create_name
+                .update(cx, |s, cx| s.set_value(suggested, window, cx));
+        }
+        self.mode = WizardMode::Create;
+        self.create_storage = CreateStorageChoice::External;
+        self.create_ext_dir = Some(dir);
+        self.create_ext_has_existing = false;
+        self.notice = None;
+        cx.notify();
+    }
+
+    fn submit_create(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(ws) = self.host.upgrade() else {
+            return;
+        };
+        let name = self.create_name.read(cx).value().trim().to_string();
+        if name.is_empty() {
+            self.set_notice(true, tr!("workspaces.name_required"), cx);
+            return;
+        }
+        let external_dir = match self.create_storage {
+            CreateStorageChoice::Managed => None,
+            CreateStorageChoice::External => {
+                let Some(ref dir) = self.create_ext_dir else {
+                    self.set_notice(true, tr!("workspaces.select_folder_required"), cx);
+                    return;
+                };
+                if self.create_ext_has_existing {
+                    self.set_notice(true, tr!("workspaces.dir_already_has_workspace"), cx);
+                    return;
+                }
+                Some(dir.clone())
+            }
+        };
+
+        let passphrase = if self.create_encryption == WorkspaceEncryptionMode::Passphrase {
+            let p1 = self.create_passphrase.read(cx).value().to_string();
+            let p2 = self.create_passphrase_confirm.read(cx).value().to_string();
+            if p1.is_empty() {
+                self.set_notice(true, tr!("workspaces.passphrase_required"), cx);
+                return;
+            }
+            if p1 != p2 {
+                self.set_notice(true, tr!("workspaces.passphrase_mismatch"), cx);
+                return;
+            }
+            Some(p1)
+        } else {
+            None
+        };
+
+        let initial_sync = if self.create_bind_remote {
+            match self.build_remote_config_and_creds(cx) {
+                Ok(pair) => Some(pair),
+                Err(msg) => {
+                    self.set_notice(true, msg, cx);
+                    return;
+                }
+            }
+        } else {
+            None
+        };
+
+        let opts = CreateWorkspaceOptions {
+            name,
+            description: self.create_desc.read(cx).value().trim().to_string(),
+            color: Some(WORKSPACE_COLORS[self.create_color % WORKSPACE_COLORS.len()].to_string()),
+            creator_label: self.create_creator.read(cx).value().trim().to_string(),
+            encryption_mode: self.create_encryption,
+            passphrase,
+        };
+
+        match workspaces::create_workspace_with_options(
+            opts,
+            external_dir.as_deref(),
+            initial_sync,
+            self.create_switch_after,
+            ws,
+            window,
+            cx,
+        ) {
+            Ok(_) => {
+                if let Some(parent) = self.parent.upgrade() {
+                    parent.update(cx, |p, cx| p.set_notice(false, tr!("common.done"), cx));
+                }
+                window.close_dialog(cx);
+            }
+            Err(e) => self.set_notice(true, e.to_string(), cx),
+        }
+    }
+
+    fn submit_open(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(ws) = self.host.upgrade() else {
+            return;
+        };
+        match self.open_source {
+            OpenSourceChoice::LocalFolder => {
+                let Some(ref dir) = self.open_local_dir else {
+                    self.set_notice(true, tr!("workspaces.select_folder_required"), cx);
+                    return;
+                };
+                if let Some(ref insp) = self.open_local_inspection
+                    && matches!(insp.kind, InspectedDirKind::EmptyOrUnknown)
+                {
+                    self.set_notice(true, tr!("workspaces.not_a_workspace_dir"), cx);
+                    return;
+                }
+                let alias = {
+                    let v = self.open_alias.read(cx).value().trim().to_string();
+                    if v.is_empty() { None } else { Some(v) }
+                };
+                let passphrase = {
+                    let v = self.open_passphrase.read(cx).value().to_string();
+                    if v.is_empty() { None } else { Some(v) }
+                };
+                let opts = OpenExternalOptions {
+                    dir: dir.clone(),
+                    display_name: alias,
+                    color: Some(
+                        WORKSPACE_COLORS[self.open_color % WORKSPACE_COLORS.len()].to_string(),
+                    ),
+                    read_only: self.open_read_only,
+                    duplicate_strategy: self.open_duplicate_strategy,
+                };
+                match workspaces::open_external_with_options(opts, passphrase, ws, window, cx) {
+                    Ok(_) => {
+                        if let Some(parent) = self.parent.upgrade() {
+                            parent.update(cx, |p, cx| p.set_notice(false, tr!("common.done"), cx));
+                        }
+                        window.close_dialog(cx);
+                    }
+                    Err(e) => self.set_notice(true, e.to_string(), cx),
+                }
+            }
+            OpenSourceChoice::RemoteStorage => {
+                let (cfg, creds) = match self.build_remote_config_and_creds(cx) {
+                    Ok(pair) => pair,
+                    Err(msg) => {
+                        self.set_notice(true, msg, cx);
+                        return;
+                    }
+                };
+                if let Some(Ok(ref probe)) = self.remote_probe_result
+                    && probe.e2ee_locked
+                {
+                    self.set_notice(true, tr!("workspaces.remote_e2ee_locked_error"), cx);
+                    return;
+                }
+                let remote_meta = self
+                    .remote_probe_result
+                    .as_ref()
+                    .and_then(|r| r.as_ref().ok())
+                    .and_then(|p| p.meta.clone());
+                let name = {
+                    let alias = self.open_alias.read(cx).value().trim().to_string();
+                    if !alias.is_empty() {
+                        alias
+                    } else if let Some(ref m) = remote_meta {
+                        m.name.clone()
+                    } else {
+                        cfg.summary()
+                    }
+                };
+                let external_dir = match self.remote_local_storage {
+                    CreateStorageChoice::Managed => None,
+                    CreateStorageChoice::External => {
+                        let Some(ref dir) = self.remote_local_dir else {
+                            self.set_notice(true, tr!("workspaces.select_folder_required"), cx);
+                            return;
+                        };
+                        Some(dir.clone())
+                    }
+                };
+                let passphrase = {
+                    let v = self.open_passphrase.read(cx).value().to_string();
+                    if v.is_empty() { None } else { Some(v) }
+                };
+                match workspaces::open_remote_workspace(
+                    &name,
+                    Some(WORKSPACE_COLORS[self.open_color % WORKSPACE_COLORS.len()].to_string()),
+                    external_dir.as_deref(),
+                    cfg,
+                    creds,
+                    remote_meta.as_ref(),
+                    passphrase,
+                    self.open_read_only || self.remote_read_only,
+                    ws,
+                    window,
+                    cx,
+                ) {
+                    Ok(_) => {
+                        if let Some(parent) = self.parent.upgrade() {
+                            parent.update(cx, |p, cx| p.set_notice(false, tr!("common.done"), cx));
+                        }
+                        window.close_dialog(cx);
+                    }
+                    Err(e) => self.set_notice(true, e.to_string(), cx),
+                }
+            }
+        }
+    }
+
+    fn render_color_row(
+        &self,
+        id_prefix: &'static str,
+        selected: usize,
+        is_create: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        h_flex()
+            .gap_2()
+            .items_center()
+            .children(WORKSPACE_COLORS.iter().enumerate().map(|(ix, hex)| {
+                let is_sel = ix == selected % WORKSPACE_COLORS.len();
+                let color = parse_hex_color(hex);
+                div()
+                    .id((id_prefix, ix))
+                    .role(Role::Button)
+                    .aria_label(format!("Color {hex}"))
+                    .size_5()
+                    .rounded_full()
+                    .cursor_pointer()
+                    .bg(color)
+                    .when(is_sel, |d| d.border_2().border_color(cx.theme().foreground))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        if is_create {
+                            this.create_color = ix;
+                        } else {
+                            this.open_color = ix;
+                        }
+                        cx.notify();
+                    }))
+            }))
+            .into_any_element()
+    }
+
+    fn render_remote_fields(&self, show_probe_btn: bool, cx: &mut Context<Self>) -> AnyElement {
+        let s3_btn = {
+            let b = Button::new("wiz-rem-s3")
+                .xsmall()
+                .label("S3 / OSS / COS / R2 / MinIO")
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.remote_backend = RemoteBackendKind::S3;
+                    this.remote_probe_result = None;
+                    cx.notify();
+                }));
+            if self.remote_backend == RemoteBackendKind::S3 {
+                b.primary()
+            } else {
+                b.outline()
+            }
+        };
+        let dav_btn = {
+            let b = Button::new("wiz-rem-dav")
+                .xsmall()
+                .label("WebDAV")
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.remote_backend = RemoteBackendKind::WebDav;
+                    this.remote_probe_result = None;
+                    cx.notify();
+                }));
+            if self.remote_backend == RemoteBackendKind::WebDav {
+                b.primary()
+            } else {
+                b.outline()
+            }
+        };
+
+        let fields: AnyElement = match self.remote_backend {
+            RemoteBackendKind::S3 => v_flex()
+                .gap_2()
+                .child(form_row(
+                    tr!("workspaces.field_s3_provider"),
+                    h_flex().gap_1p5().flex_wrap().children(
+                        S3ProviderPreset::ALL
+                            .iter()
+                            .enumerate()
+                            .map(|(ix, &preset)| {
+                                let active = self.s3_preset == preset;
+                                let b = Button::new(("wiz-preset", ix))
+                                    .xsmall()
+                                    .label(provider_preset_label(preset))
+                                    .on_click(cx.listener(move |this, _, window, cx| {
+                                        this.apply_s3_preset(preset, window, cx);
+                                    }));
+                                if active { b.primary() } else { b.outline() }
+                            }),
+                    ),
+                    cx,
+                ))
+                .child(form_row(
+                    tr!("workspaces.field_s3_endpoint"),
+                    Input::new(&self.s3_endpoint).small(),
+                    cx,
+                ))
+                .child(form_row(
+                    tr!("workspaces.field_s3_bucket"),
+                    Input::new(&self.s3_bucket).small(),
+                    cx,
+                ))
+                .child(form_row(
+                    tr!("workspaces.field_s3_prefix"),
+                    Input::new(&self.s3_prefix).small(),
+                    cx,
+                ))
+                .child(form_row(
+                    tr!("workspaces.field_s3_region"),
+                    Input::new(&self.s3_region).small(),
+                    cx,
+                ))
+                .child(form_row(
+                    tr!("workspaces.field_s3_access_key"),
+                    Input::new(&self.s3_ak).small(),
+                    cx,
+                ))
+                .child(form_row(
+                    tr!("workspaces.field_s3_secret_key"),
+                    Input::new(&self.s3_sk).small(),
+                    cx,
+                ))
+                .child(
+                    h_flex()
+                        .justify_between()
+                        .items_center()
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(cx.theme().muted_foreground)
+                                .child(tr!("workspaces.field_s3_path_style")),
+                        )
+                        .child(
+                            Switch::new("wiz-s3-path-style")
+                                .small()
+                                .accessibility_label(tr!("workspaces.field_s3_path_style"))
+                                .checked(self.s3_path_style)
+                                .on_click(cx.listener(|this, v, _, cx| {
+                                    this.s3_path_style = *v;
+                                    cx.notify();
+                                })),
+                        ),
+                )
+                .into_any_element(),
+            RemoteBackendKind::WebDav => v_flex()
+                .gap_2()
+                .child(form_row(
+                    tr!("workspaces.field_dav_url"),
+                    Input::new(&self.dav_url).small(),
+                    cx,
+                ))
+                .child(form_row(
+                    tr!("workspaces.field_dav_user"),
+                    Input::new(&self.dav_user).small(),
+                    cx,
+                ))
+                .child(form_row(
+                    tr!("workspaces.field_dav_pass"),
+                    Input::new(&self.dav_pass).small(),
+                    cx,
+                ))
+                .into_any_element(),
+        };
+
+        v_flex()
+            .gap_2()
+            .child(form_row(
+                tr!("workspaces.field_sync_backend"),
+                h_flex().gap_2().child(s3_btn).child(dav_btn),
+                cx,
+            ))
+            .child(fields)
+            .child(
+                h_flex()
+                    .justify_between()
+                    .items_center()
+                    .child(div().text_xs().child(tr!("workspaces.sync_e2ee")))
+                    .child(
+                        Switch::new("wiz-rem-e2ee")
+                            .small()
+                            .accessibility_label(tr!("workspaces.sync_e2ee"))
+                            .checked(self.remote_e2ee)
+                            .on_click(cx.listener(|this, v, _, cx| {
+                                this.remote_e2ee = *v;
+                                cx.notify();
+                            })),
+                    ),
+            )
+            .child(
+                h_flex()
+                    .justify_between()
+                    .items_center()
+                    .child(div().text_xs().child(tr!("workspaces.sync_read_only")))
+                    .child(
+                        Switch::new("wiz-rem-ro")
+                            .small()
+                            .accessibility_label(tr!("workspaces.sync_read_only"))
+                            .checked(self.remote_read_only)
+                            .on_click(cx.listener(|this, v, _, cx| {
+                                this.remote_read_only = *v;
+                                cx.notify();
+                            })),
+                    ),
+            )
+            .when(show_probe_btn, |col| {
+                col.child(
+                    h_flex().pt_1().justify_end().child(
+                        Button::new("wiz-probe-remote")
+                            .outline()
+                            .small()
+                            .disabled(self.remote_probing)
+                            .label(if self.remote_probing {
+                                tr!("workspaces.sync_probing")
+                            } else {
+                                tr!("workspaces.sync_probe_action")
+                            })
+                            .on_click(cx.listener(|this, _, _, cx| this.probe_remote(cx))),
+                    ),
+                )
+            })
+            .into_any_element()
+    }
+
+    fn render_create_body(&self, cx: &mut Context<Self>) -> AnyElement {
+        let muted = cx.theme().muted_foreground;
+        let using_os_keychain =
+            workspaces::handle(cx).is_some_and(|h| h.keystore.uses_os_keychain());
+        let has_identity = workspaces::personal_kem_public_info(cx).is_some();
+        let app_root_preview = workspaces::handle(cx)
+            .map(|h| h.app_root.join("workspaces/<id>").display().to_string())
+            .unwrap_or_default();
+
+        let storage_managed_btn = {
+            let b = Button::new("wiz-store-managed")
+                .small()
+                .label(tr!("workspaces.storage_managed"))
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.create_storage = CreateStorageChoice::Managed;
+                    cx.notify();
+                }));
+            if self.create_storage == CreateStorageChoice::Managed {
+                b.primary()
+            } else {
+                b.outline()
+            }
+        };
+        let storage_ext_btn = {
+            let b = Button::new("wiz-store-external")
+                .small()
+                .label(tr!("workspaces.storage_external"))
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.create_storage = CreateStorageChoice::External;
+                    cx.notify();
+                }));
+            if self.create_storage == CreateStorageChoice::External {
+                b.primary()
+            } else {
+                b.outline()
+            }
+        };
+
+        v_flex()
+            .gap_3()
+            // 1. Basic Info
+            .child(
+                section_card(tr!("workspaces.wizard_basic_info"), cx)
+                    .child(form_row(
+                        tr!("workspaces.field_name"),
+                        Input::new(&self.create_name).small(),
+                        cx,
+                    ))
+                    .child(form_row(
+                        tr!("workspaces.field_description"),
+                        Input::new(&self.create_desc).small(),
+                        cx,
+                    ))
+                    .child(form_row(
+                        tr!("workspaces.field_color"),
+                        self.render_color_row("wiz-c-color", self.create_color, true, cx),
+                        cx,
+                    ))
+                    .when(
+                        self.create_encryption == WorkspaceEncryptionMode::PostQuantumTeam,
+                        |card| {
+                            card.child(form_row(
+                                tr!("workspaces.field_creator_label"),
+                                Input::new(&self.create_creator).small(),
+                                cx,
+                            ))
+                        },
+                    ),
+            )
+            // 2. Storage & Sync
+            .child(
+                section_card(tr!("workspaces.wizard_storage_section"), cx)
+                    .child(form_row(
+                        tr!("workspaces.field_storage_location"),
+                        h_flex().gap_2().child(storage_managed_btn).child(storage_ext_btn),
+                        cx,
+                    ))
+                    .when(self.create_storage == CreateStorageChoice::Managed, |card| {
+                        card.child(
+                            div()
+                                .text_xs()
+                                .text_color(muted)
+                                .child(tr!(
+                                    "workspaces.managed_path_hint",
+                                    path = app_root_preview
+                                )),
+                        )
+                    })
+                    .when(
+                        self.create_storage == CreateStorageChoice::External,
+                        |card| {
+                            let chosen = self
+                                .create_ext_dir
+                                .as_ref()
+                                .map(|p| p.display().to_string())
+                                .unwrap_or_else(|| tr!("workspaces.no_folder_selected").to_string());
+                            card.child(
+                                h_flex()
+                                    .gap_2()
+                                    .items_center()
+                                    .child(
+                                        div()
+                                            .flex_1()
+                                            .min_w_0()
+                                            .truncate()
+                                            .text_xs()
+                                            .text_color(muted)
+                                            .child(chosen),
+                                    )
+                                    .child(
+                                        Button::new("wiz-choose-create-dir")
+                                            .outline()
+                                            .small()
+                                            .label(tr!("common.choose"))
+                                            .on_click(cx.listener(|this, _, window, cx| {
+                                                this.choose_create_external_dir(window, cx)
+                                            })),
+                                    ),
+                            )
+                            .when_some(self.create_ext_git_branch.clone(), |c, branch| {
+                                c.child(
+                                    div()
+                                        .text_xs()
+                                        .text_color(cx.theme().success)
+                                        .child(tr!("workspaces.git_detected_hint", branch = branch)),
+                                )
+                            })
+                            .when(self.create_ext_has_existing, |c| {
+                                c.child(
+                                    h_flex()
+                                        .p_2()
+                                        .gap_2()
+                                        .items_center()
+                                        .justify_between()
+                                        .rounded(cx.theme().radius)
+                                        .border_1()
+                                        .border_color(cx.theme().warning)
+                                        .child(
+                                            div()
+                                                .flex_1()
+                                                .min_w_0()
+                                                .text_xs()
+                                                .child(tr!("workspaces.dir_already_has_workspace")),
+                                        )
+                                        .child(
+                                            Button::new("wiz-switch-to-open")
+                                                .outline()
+                                                .xsmall()
+                                                .label(tr!("workspaces.switch_to_open_existing"))
+                                                .on_click(cx.listener(|this, _, window, cx| {
+                                                    this.switch_create_dir_to_open(window, cx)
+                                                })),
+                                        ),
+                                )
+                            })
+                        },
+                    )
+                    .child(
+                        h_flex()
+                            .pt_1()
+                            .justify_between()
+                            .items_center()
+                            .child(div().text_xs().child(tr!("workspaces.bind_remote_sync_now")))
+                            .child(
+                                Switch::new("wiz-bind-remote")
+                                    .small()
+                                    .accessibility_label(tr!("workspaces.bind_remote_sync_now"))
+                                    .checked(self.create_bind_remote)
+                                    .on_click(cx.listener(|this, v, _, cx| {
+                                        this.create_bind_remote = *v;
+                                        cx.notify();
+                                    })),
+                            ),
+                    )
+                    .when(self.create_bind_remote, |card| {
+                        card.child(self.render_remote_fields(true, cx))
+                            .when_some(self.remote_probe_result.clone(), |c, res| {
+                                c.child(match res {
+                                    Ok(probe) => Alert::success(
+                                        "wiz-create-probe-ok",
+                                        tr!(
+                                            "workspaces.sync_test_ok",
+                                            count = probe.object_count
+                                        ),
+                                    ),
+                                    Err(err) => Alert::error("wiz-create-probe-err", err),
+                                })
+                            })
+                    }),
+            )
+            // 3. Encryption Mode (all 4 modes)
+            .child(
+                section_card(tr!("workspaces.wizard_encryption_section"), cx)
+                    .children(WorkspaceEncryptionMode::ALL.iter().enumerate().map(|(ix, &mode)| {
+                        let selected = self.create_encryption == mode;
+                        h_flex()
+                            .id(("wiz-enc-mode", ix))
+                            .role(Role::Button)
+                            .aria_label(encryption_mode_label(mode))
+                            .p_2p5()
+                            .gap_2p5()
+                            .items_start()
+                            .rounded(cx.theme().radius)
+                            .border_1()
+                            .border_color(if selected {
+                                cx.theme().primary
+                            } else {
+                                cx.theme().border
+                            })
+                            .cursor_pointer()
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.create_encryption = mode;
+                                cx.notify();
+                            }))
+                            .child(
+                                div()
+                                    .mt_0p5()
+                                    .size_3p5()
+                                    .flex_none()
+                                    .rounded_full()
+                                    .border_2()
+                                    .border_color(if selected {
+                                        cx.theme().primary
+                                    } else {
+                                        cx.theme().muted_foreground
+                                    })
+                                    .when(selected, |d| d.bg(cx.theme().primary)),
+                            )
+                            .child(
+                                v_flex()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .gap_0p5()
+                                    .child(
+                                        h_flex()
+                                            .gap_2()
+                                            .items_center()
+                                            .child(
+                                                div()
+                                                    .text_xs()
+                                                    .font_weight(FontWeight::SEMIBOLD)
+                                                    .child(encryption_mode_label(mode)),
+                                            )
+                                            .when(
+                                                mode == WorkspaceEncryptionMode::PostQuantumTeam,
+                                                |row| {
+                                                    row.child(
+                                                        Tag::primary()
+                                                            .xsmall()
+                                                            .child(tr!("workspaces.recommended_badge")),
+                                                    )
+                                                },
+                                            ),
+                                    )
+                                    .child(
+                                        div()
+                                            .text_xs()
+                                            .text_color(muted)
+                                            .child(encryption_mode_desc(mode)),
+                                    ),
+                            )
+                    }))
+                    .when(
+                        self.create_encryption == WorkspaceEncryptionMode::PostQuantumTeam
+                            && !has_identity,
+                        |card| {
+                            card.child(Alert::info(
+                                "wiz-pq-autogen",
+                                tr!("workspaces.pq_identity_autogen_hint"),
+                            ))
+                        },
+                    )
+                    .when(
+                        self.create_encryption == WorkspaceEncryptionMode::Passphrase,
+                        |card| {
+                            card.child(form_row(
+                                tr!("workspaces.field_passphrase"),
+                                Input::new(&self.create_passphrase).small(),
+                                cx,
+                            ))
+                            .child(form_row(
+                                tr!("workspaces.field_passphrase_confirm"),
+                                Input::new(&self.create_passphrase_confirm).small(),
+                                cx,
+                            ))
+                        },
+                    )
+                    .when(
+                        self.create_encryption == WorkspaceEncryptionMode::Plaintext,
+                        |card| {
+                            card.child(Alert::warning(
+                                "wiz-plain-warn",
+                                tr!("workspaces.plaintext_warning"),
+                            ))
+                        },
+                    )
+                    .child(div().text_xs().text_color(muted).child(if using_os_keychain {
+                        tr!("workspaces.key_storage_os")
+                    } else {
+                        tr!("workspaces.key_storage_local")
+                    })),
+            )
+            .child(
+                Checkbox::new("wiz-switch-after")
+                    .checked(self.create_switch_after)
+                    .label(tr!("workspaces.switch_after_create"))
+                    .on_click(cx.listener(|this, v, _, cx| {
+                        this.create_switch_after = *v;
+                        cx.notify();
+                    })),
+            )
+            .into_any_element()
+    }
+
+    fn render_inspection_preview(
+        &self,
+        insp: &WorkspaceInspection,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let muted = cx.theme().muted_foreground;
+        if matches!(insp.kind, InspectedDirKind::EmptyOrUnknown) {
+            return section_card(tr!("workspaces.inspect_preview_title"), cx)
+                .child(Alert::warning(
+                    "wiz-empty-dir",
+                    tr!("workspaces.not_a_workspace_dir"),
+                ))
+                .child(
+                    h_flex().justify_end().child(
+                        Button::new("wiz-empty-to-create")
+                            .outline()
+                            .small()
+                            .label(tr!("workspaces.switch_to_create_here"))
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.switch_open_dir_to_create(window, cx)
+                            })),
+                    ),
+                )
+                .into_any_element();
+        }
+
+        let (ws_name, ws_id_text, ws_desc, meta_opt) = match &insp.kind {
+            InspectedDirKind::Workspace(meta) => (
+                meta.name.clone(),
+                meta.id.to_string(),
+                meta.description.clone(),
+                Some(meta.as_ref()),
+            ),
+            InspectedDirKind::LegacyData { guessed_name } => (
+                guessed_name.clone(),
+                tr!("workspaces.legacy_no_id").to_string(),
+                String::new(),
+                None,
+            ),
+            InspectedDirKind::EmptyOrUnknown => unreachable!(),
+        };
+
+        let policy_alert = match &insp.policy_verification {
+            PolicyVerification::Valid => {
+                Alert::success("wiz-insp-ok", tr!("workspaces.policy_valid"))
+            }
+            PolicyVerification::Unsigned => {
+                Alert::info("wiz-insp-unsigned", tr!("workspaces.policy_unsigned"))
+            }
+            PolicyVerification::Invalid(detail) => Alert::error(
+                "wiz-insp-bad",
+                tr!("workspaces.policy_tampered", detail = detail),
+            ),
+        };
+
+        let my_kem = workspaces::personal_kem_public_info(cx);
+        let pass_val = self.open_passphrase.read(cx).value().to_string();
+        let pass_verified = meta_opt.is_some_and(|m| {
+            insp.encryption_mode == WorkspaceEncryptionMode::Passphrase
+                && !pass_val.is_empty()
+                && m.verify_passphrase(&pass_val)
+        });
+
+        let mut summary = tr!(
+            "workspaces.inspect_stats",
+            requests = insp.request_count,
+            envs = insp.environment_count,
+            folders = insp.folder_count
+        )
+        .to_string();
+        if let Some(ref b) = insp.git_branch {
+            summary.push_str(&format!(" · Git: {b}"));
+        }
+
+        section_card(tr!("workspaces.inspect_preview_title"), cx)
+            .child(
+                v_flex()
+                    .gap_0p5()
+                    .child(
+                        h_flex()
+                            .gap_2()
+                            .items_center()
+                            .child(
+                                div()
+                                    .text_sm()
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .child(ws_name),
+                            )
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(muted)
+                                    .child(format!("ID: {ws_id_text}")),
+                            ),
+                    )
+                    .when(!ws_desc.is_empty(), |col| {
+                        col.child(div().text_xs().text_color(muted).child(ws_desc))
+                    })
+                    .child(div().text_xs().text_color(muted).child(summary)),
+            )
+            // Read-only encryption mode & policy verification
+            .child(
+                h_flex()
+                    .gap_2()
+                    .items_center()
+                    .flex_wrap()
+                    .child(
+                        div()
+                            .text_xs()
+                            .font_weight(FontWeight::MEDIUM)
+                            .child(tr!("workspaces.inspect_encryption_readonly")),
+                    )
+                    .child(
+                        Tag::secondary()
+                            .xsmall()
+                            .child(encryption_mode_label(insp.encryption_mode)),
+                    )
+                    .child(
+                        Tag::primary()
+                            .xsmall()
+                            .child(role_label(insp.user_role)),
+                    )
+                    .child(if insp.writable {
+                        Tag::success()
+                            .xsmall()
+                            .child(tr!("workspaces.perm_writable"))
+                    } else {
+                        Tag::warning()
+                            .xsmall()
+                            .child(tr!("workspaces.perm_readonly_disk"))
+                    }),
+            )
+            .child(policy_alert)
+            // Unauthorized member helper: copy public key to send to admin
+            .when(
+                insp.user_role == UserWorkspaceRole::UnauthorizedMember,
+                |card| {
+                    card.child(
+                        h_flex()
+                            .p_2p5()
+                            .gap_2()
+                            .items_center()
+                            .justify_between()
+                            .rounded(cx.theme().radius)
+                            .border_1()
+                            .border_color(cx.theme().warning)
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .text_xs()
+                                    .child(tr!("workspaces.inspect_unauthorized_hint")),
+                            )
+                            .child(match my_kem.clone() {
+                                Some((pub_b64, _)) => Button::new("wiz-copy-my-kem")
+                                    .outline()
+                                    .xsmall()
+                                    .label(tr!("workspaces.copy_public_key"))
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        cx.write_to_clipboard(ClipboardItem::new_string(
+                                            pub_b64.clone(),
+                                        ));
+                                        this.set_notice(false, tr!("workspaces.copied_notice"), cx);
+                                    }))
+                                    .into_any_element(),
+                                None => Button::new("wiz-gen-identity")
+                                    .outline()
+                                    .xsmall()
+                                    .label(tr!("workspaces.generate_identity"))
+                                    .on_click(cx.listener(|_, _, _, cx| {
+                                        let this = cx.entity().downgrade();
+                                        workspaces::initialize_personal_identity(
+                                            cx,
+                                            move |res, cx| {
+                                                if let Some(v) = this.upgrade() {
+                                                    v.update(cx, |v, cx| match res {
+                                                        Ok(()) => {
+                                                            if let Some((pub_b64, _)) =
+                                                                workspaces::personal_kem_public_info(
+                                                                    cx,
+                                                                )
+                                                            {
+                                                                cx.write_to_clipboard(
+                                                                    ClipboardItem::new_string(
+                                                                        pub_b64,
+                                                                    ),
+                                                                );
+                                                            }
+                                                            v.set_notice(
+                                                                false,
+                                                                tr!("workspaces.copied_notice"),
+                                                                cx,
+                                                            );
+                                                        }
+                                                        Err(e) => v.set_notice(true, e, cx),
+                                                    });
+                                                }
+                                            },
+                                        );
+                                    }))
+                                    .into_any_element(),
+                            }),
+                    )
+                },
+            )
+            // Passphrase workspace unlock input
+            .when(
+                insp.encryption_mode == WorkspaceEncryptionMode::Passphrase,
+                |card| {
+                    card.child(form_row(
+                        tr!("workspaces.field_passphrase"),
+                        Input::new(&self.open_passphrase).small(),
+                        cx,
+                    ))
+                    .when(!pass_val.is_empty(), |c| {
+                        c.child(div().text_xs().text_color(if pass_verified {
+                            cx.theme().success
+                        } else {
+                            cx.theme().danger
+                        }).child(if pass_verified {
+                            tr!("workspaces.passphrase_verified")
+                        } else {
+                            tr!("workspaces.passphrase_invalid")
+                        }))
+                    })
+                },
+            )
+            // Duplicate Workspace ID resolution
+            .when_some(insp.duplicate_of.clone(), |card, dup| {
+                let relink_sel = self.open_duplicate_strategy == DuplicateStrategy::RelinkExisting;
+                card.child(
+                    v_flex()
+                        .p_2p5()
+                        .gap_1p5()
+                        .rounded(cx.theme().radius)
+                        .border_1()
+                        .border_color(cx.theme().warning)
+                        .child(div().text_xs().font_weight(FontWeight::SEMIBOLD).child(tr!(
+                            "workspaces.duplicate_id_title",
+                            name = dup.existing_name,
+                            path = dup.existing_path.display().to_string()
+                        )))
+                        .child(
+                            h_flex()
+                                .gap_2()
+                                .child({
+                                    let b = Button::new("wiz-dup-relink")
+                                        .xsmall()
+                                        .label(tr!("workspaces.duplicate_relink_action"))
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            this.open_duplicate_strategy =
+                                                DuplicateStrategy::RelinkExisting;
+                                            cx.notify();
+                                        }));
+                                    if relink_sel { b.primary() } else { b.outline() }
+                                })
+                                .child({
+                                    let b = Button::new("wiz-dup-copy")
+                                        .xsmall()
+                                        .label(tr!("workspaces.duplicate_copy_action"))
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            this.open_duplicate_strategy =
+                                                DuplicateStrategy::OpenAsIndependentCopy;
+                                            cx.notify();
+                                        }));
+                                    if !relink_sel { b.primary() } else { b.outline() }
+                                }),
+                        ),
+                )
+            })
+            .into_any_element()
+    }
+
+    fn render_open_body(&self, cx: &mut Context<Self>) -> AnyElement {
+        let muted = cx.theme().muted_foreground;
+        let local_btn = {
+            let b = Button::new("wiz-src-local")
+                .small()
+                .icon(Icon::new(IconName::FolderOpen).size_3p5())
+                .label(tr!("workspaces.open_source_local"))
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.open_source = OpenSourceChoice::LocalFolder;
+                    this.notice = None;
+                    cx.notify();
+                }));
+            if self.open_source == OpenSourceChoice::LocalFolder {
+                b.primary()
+            } else {
+                b.outline()
+            }
+        };
+        let remote_btn = {
+            let b = Button::new("wiz-src-remote")
+                .small()
+                .icon(Icon::new(IconName::Globe).size_3p5())
+                .label(tr!("workspaces.open_source_remote"))
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.open_source = OpenSourceChoice::RemoteStorage;
+                    this.notice = None;
+                    cx.notify();
+                }));
+            if self.open_source == OpenSourceChoice::RemoteStorage {
+                b.primary()
+            } else {
+                b.outline()
+            }
+        };
+
+        let mut col = v_flex().gap_3().child(
+            h_flex()
+                .gap_2()
+                .items_center()
+                .child(local_btn)
+                .child(remote_btn),
+        );
+
+        match self.open_source {
+            OpenSourceChoice::LocalFolder => {
+                let chosen = self
+                    .open_local_dir
+                    .as_ref()
+                    .map(|p| p.display().to_string())
+                    .unwrap_or_else(|| tr!("workspaces.no_folder_selected").to_string());
+                col = col.child(
+                    section_card(tr!("workspaces.open_local_section"), cx).child(
+                        h_flex()
+                            .gap_2()
+                            .items_center()
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .truncate()
+                                    .text_xs()
+                                    .text_color(muted)
+                                    .child(chosen),
+                            )
+                            .child(
+                                Button::new("wiz-choose-open-dir")
+                                    .primary()
+                                    .small()
+                                    .label(tr!("common.choose"))
+                                    .on_click(cx.listener(|this, _, window, cx| {
+                                        this.choose_open_local_dir(window, cx)
+                                    })),
+                            ),
+                    ),
+                );
+                if let Some(ref insp) = self.open_local_inspection {
+                    col = col.child(self.render_inspection_preview(insp, cx));
+                    if !matches!(insp.kind, InspectedDirKind::EmptyOrUnknown) {
+                        let forced_ro = !insp.writable;
+                        col = col.child(
+                            section_card(tr!("workspaces.open_local_display_section"), cx)
+                                .child(form_row(
+                                    tr!("workspaces.field_local_alias"),
+                                    Input::new(&self.open_alias).small(),
+                                    cx,
+                                ))
+                                .child(form_row(
+                                    tr!("workspaces.field_color"),
+                                    self.render_color_row(
+                                        "wiz-o-color",
+                                        self.open_color,
+                                        false,
+                                        cx,
+                                    ),
+                                    cx,
+                                ))
+                                .child(
+                                    Checkbox::new("wiz-open-ro")
+                                        .checked(self.open_read_only || forced_ro)
+                                        .disabled(forced_ro)
+                                        .label(tr!("workspaces.open_as_readonly"))
+                                        .on_click(cx.listener(|this, v, _, cx| {
+                                            this.open_read_only = *v;
+                                            cx.notify();
+                                        })),
+                                ),
+                        );
+                    }
+                }
+            }
+            OpenSourceChoice::RemoteStorage => {
+                let pub_id = workspaces::handle(cx)
+                    .map(|h| h.public_identity.clone())
+                    .unwrap_or_default();
+                col = col
+                    .child(
+                        section_card(tr!("workspaces.open_remote_section"), cx)
+                            .child(
+                                h_flex()
+                                    .justify_between()
+                                    .items_center()
+                                    .child(
+                                        div()
+                                            .text_xs()
+                                            .text_color(muted)
+                                            .child(tr!("workspaces.sync_paste_template_hint")),
+                                    )
+                                    .child(
+                                        Button::new("wiz-paste-tpl")
+                                            .outline()
+                                            .xsmall()
+                                            .label(tr!("workspaces.sync_paste_template"))
+                                            .on_click(cx.listener(|this, _, window, cx| {
+                                                this.paste_sync_template(window, cx)
+                                            })),
+                                    ),
+                            )
+                            .child(self.render_remote_fields(true, cx))
+                            .child(form_row(
+                                tr!("workspaces.field_passphrase_optional"),
+                                Input::new(&self.open_passphrase).small(),
+                                cx,
+                            )),
+                    )
+                    .when_some(self.remote_probe_result.clone(), |c, res| {
+                        c.child(match res {
+                            Ok(probe) => {
+                                let mut card =
+                                    section_card(tr!("workspaces.inspect_preview_title"), cx)
+                                        .child(Alert::success(
+                                            "wiz-rem-probe-ok",
+                                            tr!(
+                                                "workspaces.sync_probe_summary",
+                                                objects = probe.object_count,
+                                                requests = probe.request_count,
+                                                envs = probe.environment_count,
+                                                folders = probe.folder_count
+                                            ),
+                                        ));
+                                if probe.e2ee_locked {
+                                    let msg = match probe.e2ee_kind {
+                                        RemoteE2eeKind::Passphrase => {
+                                            tr!("workspaces.remote_e2ee_passphrase_needed")
+                                        }
+                                        _ => tr!("workspaces.remote_e2ee_pq_unauthorized"),
+                                    };
+                                    card = card.child(Alert::error("wiz-rem-e2ee-locked", msg));
+                                } else if let Some(ref meta) = probe.meta {
+                                    let enc_mode = meta.security_policy.effective_encryption_mode();
+                                    let role = meta.role_for_identity(&pub_id);
+                                    let verif = meta.verify_policy();
+                                    card = card
+                                        .child(
+                                            h_flex()
+                                                .gap_2()
+                                                .items_center()
+                                                .flex_wrap()
+                                                .child(
+                                                    div()
+                                                        .text_xs()
+                                                        .font_weight(FontWeight::SEMIBOLD)
+                                                        .child(meta.name.clone()),
+                                                )
+                                                .child(
+                                                    Tag::secondary()
+                                                        .xsmall()
+                                                        .child(encryption_mode_label(enc_mode)),
+                                                )
+                                                .child(
+                                                    Tag::primary().xsmall().child(role_label(role)),
+                                                ),
+                                        )
+                                        .child(match verif {
+                                            PolicyVerification::Valid => Alert::success(
+                                                "wiz-rem-pol-ok",
+                                                tr!("workspaces.policy_valid"),
+                                            ),
+                                            PolicyVerification::Unsigned => Alert::info(
+                                                "wiz-rem-pol-u",
+                                                tr!("workspaces.policy_unsigned"),
+                                            ),
+                                            PolicyVerification::Invalid(d) => Alert::error(
+                                                "wiz-rem-pol-bad",
+                                                tr!("workspaces.policy_tampered", detail = d),
+                                            ),
+                                        });
+                                }
+                                card.into_any_element()
+                            }
+                            Err(err) => Alert::error("wiz-rem-probe-err", err).into_any_element(),
+                        })
+                    })
+                    .child(
+                        section_card(tr!("workspaces.open_local_display_section"), cx)
+                            .child(form_row(
+                                tr!("workspaces.field_local_alias"),
+                                Input::new(&self.open_alias).small(),
+                                cx,
+                            ))
+                            .child(form_row(
+                                tr!("workspaces.field_color"),
+                                self.render_color_row("wiz-r-color", self.open_color, false, cx),
+                                cx,
+                            ))
+                            .child(form_row(
+                                tr!("workspaces.field_local_cache_dir"),
+                                h_flex()
+                                    .gap_2()
+                                    .child({
+                                        let b = Button::new("wiz-rl-managed")
+                                            .xsmall()
+                                            .label(tr!("workspaces.storage_managed"))
+                                            .on_click(cx.listener(|this, _, _, cx| {
+                                                this.remote_local_storage =
+                                                    CreateStorageChoice::Managed;
+                                                cx.notify();
+                                            }));
+                                        if self.remote_local_storage == CreateStorageChoice::Managed
+                                        {
+                                            b.primary()
+                                        } else {
+                                            b.outline()
+                                        }
+                                    })
+                                    .child({
+                                        let b = Button::new("wiz-rl-ext")
+                                            .xsmall()
+                                            .label(tr!("workspaces.storage_external"))
+                                            .on_click(cx.listener(|this, _, window, cx| {
+                                                this.remote_local_storage =
+                                                    CreateStorageChoice::External;
+                                                this.choose_remote_local_dir(window, cx);
+                                            }));
+                                        if self.remote_local_storage
+                                            == CreateStorageChoice::External
+                                        {
+                                            b.primary()
+                                        } else {
+                                            b.outline()
+                                        }
+                                    }),
+                                cx,
+                            ))
+                            .when_some(
+                                (self.remote_local_storage == CreateStorageChoice::External)
+                                    .then(|| self.remote_local_dir.clone())
+                                    .flatten(),
+                                |card, path| {
+                                    card.child(
+                                        div()
+                                            .text_xs()
+                                            .text_color(muted)
+                                            .truncate()
+                                            .child(path.display().to_string()),
+                                    )
+                                },
+                            ),
+                    );
+            }
+        }
+
+        col.into_any_element()
+    }
+}
+
+impl Render for WorkspaceWizardView {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let create_tab = {
+            let b = Button::new("wiz-mode-create")
+                .small()
+                .label(tr!("workspaces.wizard_tab_create"))
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.mode = WizardMode::Create;
+                    this.notice = None;
+                    cx.notify();
+                }));
+            if self.mode == WizardMode::Create {
+                b.primary()
+            } else {
+                b.outline()
+            }
+        };
+        let open_tab = {
+            let b = Button::new("wiz-mode-open")
+                .small()
+                .label(tr!("workspaces.wizard_tab_open"))
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.mode = WizardMode::OpenExisting;
+                    this.notice = None;
+                    cx.notify();
+                }));
+            if self.mode == WizardMode::OpenExisting {
+                b.primary()
+            } else {
+                b.outline()
+            }
+        };
+
+        let body = match self.mode {
+            WizardMode::Create => self.render_create_body(cx),
+            WizardMode::OpenExisting => self.render_open_body(cx),
+        };
+
+        let submit_label = match (self.mode, self.open_source) {
+            (WizardMode::Create, _) => tr!("workspaces.wizard_submit_create"),
+            (WizardMode::OpenExisting, OpenSourceChoice::LocalFolder) => {
+                tr!("workspaces.wizard_submit_open")
+            }
+            (WizardMode::OpenExisting, OpenSourceChoice::RemoteStorage) => {
+                tr!("workspaces.wizard_submit_pull_open")
+            }
+        };
+
+        v_flex()
+            .id("workspace-wizard-modal")
+            .role(Role::Group)
+            .aria_label(tr!("workspaces.wizard_create_title"))
+            .h(px(WIZARD_HEIGHT))
+            .gap_3()
+            .child(
+                h_flex()
+                    .gap_2()
+                    .pb_2()
+                    .border_b_1()
+                    .border_color(cx.theme().border)
+                    .child(create_tab)
+                    .child(open_tab),
+            )
+            .when_some(self.notice.clone(), |col, (is_err, msg)| {
+                col.child(if is_err {
+                    Alert::error("wiz-notice-err", msg)
+                } else {
+                    Alert::info("wiz-notice-ok", msg)
+                })
+            })
+            .child(
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .pr_2()
+                    .overflow_y_scrollbar()
+                    .child(body),
+            )
+            .child(
+                h_flex()
+                    .pt_2()
+                    .border_t_1()
+                    .border_color(cx.theme().border)
+                    .justify_end()
+                    .gap_2()
+                    .child(
+                        Button::new("wiz-cancel")
+                            .outline()
+                            .small()
+                            .label(tr!("common.cancel"))
+                            .on_click(|_, window, cx| window.close_dialog(cx)),
+                    )
+                    .child(
+                        Button::new("wiz-submit")
+                            .primary()
+                            .small()
+                            .label(submit_label)
+                            .on_click(cx.listener(|this, _, window, cx| match this.mode {
+                                WizardMode::Create => this.submit_create(window, cx),
+                                WizardMode::OpenExisting => this.submit_open(window, cx),
+                            })),
+                    ),
+            )
+    }
+}

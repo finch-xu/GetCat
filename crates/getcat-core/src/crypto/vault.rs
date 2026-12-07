@@ -9,8 +9,8 @@ use url::Url;
 
 use crate::client_cert::host_matches;
 use crate::crypto::{
-    CryptoError, EncryptedEnvelope, HybridKemKeyPair, aead_open, aead_seal, open_envelope,
-    seal_envelope,
+    CryptoError, EncryptedEnvelope, HybridKemKeyPair, PassphraseEnvelope, aead_open, aead_seal,
+    open_envelope, open_passphrase_envelope, seal_envelope, seal_passphrase_envelope,
 };
 use crate::model::Ulid;
 use crate::store::codec::{decode, encode};
@@ -181,6 +181,19 @@ impl TeamSecrets {
         self.globals.iter().find(|e| e.key == key)
     }
 
+    pub fn remove(&mut self, env_id: Option<Ulid>, key: &str) -> bool {
+        let list = match env_id {
+            Some(eid) => match self.environments.get_mut(&eid) {
+                Some(l) => l,
+                None => return false,
+            },
+            None => &mut self.globals,
+        };
+        let before = list.len();
+        list.retain(|e| e.key != key);
+        list.len() != before
+    }
+
     /// Encrypts team secrets into a multi-recipient post-quantum envelope and saves it to `path`.
     pub fn save_encrypted(
         &self,
@@ -214,6 +227,38 @@ impl TeamSecrets {
         let envelope: EncryptedEnvelope =
             decode(&bytes).map_err(|e| CryptoError::InvalidEncoding(e.to_string()))?;
         let plain = open_envelope(&envelope, recipient_id, identity)?;
+        Ok(serde_json::from_slice(&plain)?)
+    }
+
+    /// Encrypts team secrets into a passphrase-derived envelope and saves it to `path`.
+    pub fn save_passphrase_encrypted(
+        &self,
+        path: &Path,
+        workspace_id: Ulid,
+        passphrase: &str,
+        external: bool,
+    ) -> Result<(), CryptoError> {
+        let plaintext = serde_json::to_vec(self)?;
+        let envelope = seal_passphrase_envelope(workspace_id, passphrase, &plaintext)?;
+        let bytes = encode(&envelope).map_err(|e| CryptoError::Crypto(e.to_string()))?;
+        if external {
+            write_atomic_user(path, &bytes)?;
+        } else {
+            write_atomic(path, &bytes)?;
+        }
+        Ok(())
+    }
+
+    /// Reads and decrypts a passphrase-encrypted `secrets.shared.enc`. Missing file returns empty.
+    pub fn load_passphrase_encrypted(path: &Path, passphrase: &str) -> Result<Self, CryptoError> {
+        let bytes = match std::fs::read(path) {
+            Ok(bytes) => bytes,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Self::default()),
+            Err(e) => return Err(e.into()),
+        };
+        let envelope: PassphraseEnvelope =
+            decode(&bytes).map_err(|e| CryptoError::InvalidEncoding(e.to_string()))?;
+        let plain = open_passphrase_envelope(&envelope, passphrase)?;
         Ok(serde_json::from_slice(&plain)?)
     }
 }
@@ -291,5 +336,31 @@ mod tests {
 
         let loaded = TeamSecrets::load_encrypted(&path, Some(bob_id), &bob).unwrap();
         assert_eq!(loaded, secrets);
+    }
+
+    #[test]
+    fn team_secrets_passphrase_envelope_roundtrip_and_remove() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("secrets.shared.enc");
+        let ws_id = Ulid::generate();
+        let mut secrets = TeamSecrets::default();
+        secrets.globals.push(TeamSecretEntry {
+            key: "OSS_KEY".into(),
+            value: "secret-val".into(),
+            allowed_hosts: vec![],
+            conceal_in_ui: true,
+            description: String::new(),
+        });
+        secrets
+            .save_passphrase_encrypted(&path, ws_id, "my-team-pass", false)
+            .unwrap();
+        let loaded = TeamSecrets::load_passphrase_encrypted(&path, "my-team-pass").unwrap();
+        assert_eq!(loaded, secrets);
+        assert!(TeamSecrets::load_passphrase_encrypted(&path, "wrong-pass").is_err());
+
+        let mut mut_secrets = loaded;
+        assert!(mut_secrets.remove(None, "OSS_KEY"));
+        assert!(!mut_secrets.remove(None, "OSS_KEY"));
+        assert!(mut_secrets.is_empty());
     }
 }

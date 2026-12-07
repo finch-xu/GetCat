@@ -11,7 +11,10 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
 
-use crate::crypto::{EncryptedEnvelope, HybridKemKeyPair, open_envelope, seal_envelope};
+use crate::crypto::{
+    EncryptedEnvelope, HybridKemKeyPair, PassphraseEnvelope, open_envelope,
+    open_passphrase_envelope, seal_envelope, seal_passphrase_envelope,
+};
 use crate::model::{Ulid, now_ms};
 use crate::store::codec::{decode, encode};
 use crate::store::disk::{
@@ -19,6 +22,7 @@ use crate::store::disk::{
     SECRETS_SHARED_FILE, VARIABLES_FILE, WORKSPACE_META_FILE, write_atomic, write_atomic_user,
 };
 use crate::sync::{RemoteObject, SyncBackend, SyncError};
+use crate::workspace::WorkspaceMeta;
 
 /// Per-file base snapshot recorded in `local-state/<id>/sync-state.json`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -86,11 +90,119 @@ pub struct SyncReport {
 }
 
 /// Optional client-side E2EE parameters for zero-knowledge remote buckets.
-pub struct SyncE2eeContext<'a> {
-    pub workspace_id: Ulid,
-    pub recipients: &'a [(Ulid, Vec<u8>)],
-    pub identity: &'a HybridKemKeyPair,
-    pub recipient_id: Option<Ulid>,
+pub enum SyncE2eeContext<'a> {
+    Pq {
+        workspace_id: Ulid,
+        recipients: &'a [(Ulid, Vec<u8>)],
+        identity: &'a HybridKemKeyPair,
+        recipient_id: Option<Ulid>,
+    },
+    Passphrase {
+        workspace_id: Ulid,
+        passphrase: &'a str,
+    },
+}
+
+/// Detected client-side encryption wrapper on a remote bucket/WebDAV directory.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum RemoteE2eeKind {
+    #[default]
+    None,
+    PostQuantum,
+    Passphrase,
+}
+
+/// Read-only remote workspace inspection result returned by [`probe_remote_workspace`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RemoteProbeResult {
+    pub object_count: usize,
+    pub request_count: usize,
+    pub environment_count: usize,
+    pub folder_count: usize,
+    pub has_meta: bool,
+    pub has_shared_secrets: bool,
+    pub e2ee_kind: RemoteE2eeKind,
+    /// True when remote objects are E2EE-encrypted and could not be decrypted with the supplied
+    /// identity or passphrase.
+    pub e2ee_locked: bool,
+    pub meta: Option<WorkspaceMeta>,
+}
+
+/// Performs a strictly read-only probe of a remote sync backend (`LIST` + optional `GET` of
+/// `workspace.meta.json`) to verify connectivity, detect E2EE format, and preview workspace
+/// metadata without writing any objects.
+pub async fn probe_remote_workspace<B: SyncBackend>(
+    backend: &B,
+    pq_identity: Option<&HybridKemKeyPair>,
+    passphrase: Option<&str>,
+) -> Result<RemoteProbeResult, SyncError> {
+    let listed = backend.list().await?;
+    let syncable: Vec<RemoteObject> = listed
+        .into_iter()
+        .filter(|obj| is_syncable_shared_path(&obj.path))
+        .collect();
+
+    let mut request_count = 0usize;
+    let mut environment_count = 0usize;
+    let mut folder_count = 0usize;
+    let mut has_meta = false;
+    let mut has_shared_secrets = false;
+    for obj in &syncable {
+        if obj.path == WORKSPACE_META_FILE {
+            has_meta = true;
+        } else if obj.path == SECRETS_SHARED_FILE {
+            has_shared_secrets = true;
+        } else if obj.path.starts_with("requests/") {
+            request_count += 1;
+        } else if obj.path.starts_with("environments/") {
+            environment_count += 1;
+        } else if obj.path.starts_with("folders/") {
+            folder_count += 1;
+        }
+    }
+
+    let mut e2ee_kind = RemoteE2eeKind::None;
+    let mut e2ee_locked = false;
+    let mut meta = None;
+
+    if has_meta {
+        let (wire, _) = backend.get(WORKSPACE_META_FILE).await?;
+        if let Ok(parsed_meta) = decode::<WorkspaceMeta>(&wire) {
+            meta = Some(parsed_meta);
+        } else if let Ok(env) = decode::<EncryptedEnvelope>(&wire) {
+            e2ee_kind = RemoteE2eeKind::PostQuantum;
+            if let Some(id) = pq_identity
+                && let Ok(plain) = open_envelope(&env, None, id)
+                && let Ok(parsed_meta) = decode::<WorkspaceMeta>(&plain)
+            {
+                meta = Some(parsed_meta);
+            } else {
+                e2ee_locked = true;
+            }
+        } else if let Ok(env) = decode::<PassphraseEnvelope>(&wire) {
+            e2ee_kind = RemoteE2eeKind::Passphrase;
+            if let Some(pass) = passphrase.filter(|p| !p.is_empty())
+                && let Ok(plain) = open_passphrase_envelope(&env, pass)
+                && let Ok(parsed_meta) = decode::<WorkspaceMeta>(&plain)
+            {
+                meta = Some(parsed_meta);
+            } else {
+                e2ee_locked = true;
+            }
+        }
+    }
+
+    Ok(RemoteProbeResult {
+        object_count: syncable.len(),
+        request_count,
+        environment_count,
+        folder_count,
+        has_meta,
+        has_shared_secrets,
+        e2ee_kind,
+        e2ee_locked,
+        meta,
+    })
 }
 
 /// Options controlling one sync pass.
@@ -492,18 +604,47 @@ fn wrap_wire(plain: &[u8], e2ee: Option<&SyncE2eeContext<'_>>) -> Result<Vec<u8>
     let Some(ctx) = e2ee else {
         return Ok(plain.to_vec());
     };
-    let env = seal_envelope(ctx.workspace_id, ctx.recipients, plain)?;
-    encode(&env).map_err(|e| SyncError::InvalidConfig(e.to_string()))
+    match ctx {
+        SyncE2eeContext::Pq {
+            workspace_id,
+            recipients,
+            ..
+        } => {
+            let env = seal_envelope(*workspace_id, recipients, plain)?;
+            encode(&env).map_err(|e| SyncError::InvalidConfig(e.to_string()))
+        }
+        SyncE2eeContext::Passphrase {
+            workspace_id,
+            passphrase,
+        } => {
+            let env = seal_passphrase_envelope(*workspace_id, passphrase, plain)?;
+            encode(&env).map_err(|e| SyncError::InvalidConfig(e.to_string()))
+        }
+    }
 }
 
 fn unwrap_wire(wire: &[u8], e2ee: Option<&SyncE2eeContext<'_>>) -> Result<Vec<u8>, SyncError> {
     let Some(ctx) = e2ee else {
         return Ok(wire.to_vec());
     };
-    let env: EncryptedEnvelope =
-        decode(wire).map_err(|e| SyncError::InvalidConfig(e.to_string()))?;
-    let plain = open_envelope(&env, ctx.recipient_id, ctx.identity)?;
-    Ok(plain.to_vec())
+    match ctx {
+        SyncE2eeContext::Pq {
+            identity,
+            recipient_id,
+            ..
+        } => {
+            let env: EncryptedEnvelope =
+                decode(wire).map_err(|e| SyncError::InvalidConfig(e.to_string()))?;
+            let plain = open_envelope(&env, *recipient_id, identity)?;
+            Ok(plain.to_vec())
+        }
+        SyncE2eeContext::Passphrase { passphrase, .. } => {
+            let env: PassphraseEnvelope =
+                decode(wire).map_err(|e| SyncError::InvalidConfig(e.to_string()))?;
+            let plain = open_passphrase_envelope(&env, passphrase)?;
+            Ok(plain.to_vec())
+        }
+    }
 }
 
 fn write_shared_file(
@@ -745,7 +886,7 @@ mod tests {
             local_root: &local,
             external_perms: false,
             read_only: false,
-            e2ee: Some(SyncE2eeContext {
+            e2ee: Some(SyncE2eeContext::Pq {
                 workspace_id: ws_id,
                 recipients: &recipients,
                 identity: &alice,
@@ -780,5 +921,44 @@ mod tests {
         let r_ro = run_sync(&ro_backend, &opts_ro).await.unwrap();
         assert!(r_ro.read_only_fallback);
         assert_eq!(r_ro.pulled, vec!["globals.json"]);
+    }
+
+    #[tokio::test]
+    async fn probe_remote_workspace_detects_plain_pq_and_passphrase_e2ee() {
+        let ws_id = Ulid::generate();
+        let meta = WorkspaceMeta::new_unsigned(ws_id, "Remote API");
+        let meta_bytes = encode(&meta).unwrap();
+
+        // Plaintext remote bucket
+        let plain_backend = MemoryBackend::default();
+        plain_backend.insert_raw(WORKSPACE_META_FILE, &meta_bytes, "e-meta");
+        plain_backend.insert_raw("requests/01A.json", b"{}", "e-req");
+        let res = probe_remote_workspace(&plain_backend, None, None)
+            .await
+            .unwrap();
+        assert_eq!(res.object_count, 2);
+        assert_eq!(res.request_count, 1);
+        assert_eq!(res.e2ee_kind, RemoteE2eeKind::None);
+        assert!(!res.e2ee_locked);
+        assert_eq!(res.meta.as_ref().unwrap().name, "Remote API");
+
+        // Passphrase E2EE remote bucket
+        let pass_env = seal_passphrase_envelope(ws_id, "team-secret", &meta_bytes).unwrap();
+        let pass_wire = encode(&pass_env).unwrap();
+        let pass_backend = MemoryBackend::default();
+        pass_backend.insert_raw(WORKSPACE_META_FILE, &pass_wire, "e-pass");
+        let locked = probe_remote_workspace(&pass_backend, None, Some("wrong"))
+            .await
+            .unwrap();
+        assert_eq!(locked.e2ee_kind, RemoteE2eeKind::Passphrase);
+        assert!(locked.e2ee_locked);
+        assert!(locked.meta.is_none());
+
+        let unlocked = probe_remote_workspace(&pass_backend, None, Some("team-secret"))
+            .await
+            .unwrap();
+        assert_eq!(unlocked.e2ee_kind, RemoteE2eeKind::Passphrase);
+        assert!(!unlocked.e2ee_locked);
+        assert_eq!(unlocked.meta.as_ref().unwrap().name, "Remote API");
     }
 }

@@ -13435,3 +13435,227 @@ fn settings_reset_preserves_use_os_keychain_choice(cx: &mut TestAppContext) {
         assert!(crate::state::settings::current(cx).use_os_keychain);
     });
 }
+
+#[gpui_kit::test]
+fn workspace_detail_operations_work_directly_on_inactive_workspaces_and_passphrase_mode(
+    cx: &mut TestAppContext,
+) {
+    use crate::state::workspaces;
+    use getcat_core::crypto::AdminSigningKeyPair;
+    use getcat_core::crypto::vault::TeamSecretEntry;
+    use getcat_core::sync::{
+        S3ProviderPreset, S3SyncConfig, SyncConfig, SyncCredentials, SyncTriggerMode,
+    };
+    use getcat_core::workspace::{
+        CreateWorkspaceOptions, PolicyVerification, UserWorkspaceRole, WorkspaceEncryptionMode,
+        WorkspaceRequestDefaults,
+    };
+
+    cx.executor().allow_parking();
+    let dir = tempfile::tempdir().unwrap();
+    let initial = workspaces::open_initial(dir.path().to_path_buf(), false);
+    let default_id = initial.handle.registry.active().unwrap().local_state_id;
+    let mut loaded = initial.loaded;
+    let store_res = initial.store;
+    let handle = initial.handle;
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+        crate::theme::install(cx);
+        crate::bridge::init(cx);
+        cx.set_global(handle);
+        crate::state::store::install(cx, store_res);
+        crate::state::settings::install(cx, initial.app_settings);
+        variables::install(cx, loaded.variables.take(), true);
+        collections::install(cx, loaded.collections.take(), true);
+        crate::state::cookies::load(cx, loaded.cookies.take(), true);
+        crate::state::oauth::load(cx, loaded.oauth_tokens.take(), true);
+    });
+
+    let (ws, visual_cx) = cx.add_window_view(|window, cx| Workspace::restore(loaded, window, cx));
+    visual_cx.run_until_parked();
+
+    // Create a Passphrase-encrypted workspace WITHOUT switching away from Default.
+    let pass_entry = visual_cx.update(|window, cx| {
+        let opts = CreateWorkspaceOptions {
+            name: "OSS Partner".into(),
+            description: "Shared via Aliyun OSS".into(),
+            color: Some("#10B981".into()),
+            creator_label: "Alice".into(),
+            encryption_mode: WorkspaceEncryptionMode::Passphrase,
+            passphrase: Some("team-secret-pass".into()),
+        };
+        workspaces::create_workspace_with_options(opts, None, None, false, ws.clone(), window, cx)
+            .unwrap()
+    });
+    visual_cx.run_until_parked();
+
+    visual_cx.update(|_, cx| {
+        // Active workspace is still Default!
+        assert_eq!(
+            workspaces::active_entry(cx).unwrap().local_state_id,
+            default_id
+        );
+
+        // Inspect & mutate the INACTIVE workspace directly from Details.
+        let detail = workspaces::inspect_entry_detail(cx, pass_entry.local_state_id).unwrap();
+        assert!(!detail.is_active);
+        assert_eq!(
+            detail.snapshot.encryption_mode,
+            WorkspaceEncryptionMode::Passphrase
+        );
+        assert!(detail.has_saved_passphrase);
+
+        // 1. Update overview metadata on inactive workspace.
+        workspaces::update_workspace_overview(
+            pass_entry.local_state_id,
+            "OSS Partner v2",
+            "Updated description",
+            Some("#F59E0B".into()),
+            cx,
+        )
+        .unwrap();
+
+        // 2. Add & remove encrypted team secret in Passphrase mode on inactive workspace.
+        workspaces::upsert_workspace_team_secret(
+            pass_entry.local_state_id,
+            None,
+            TeamSecretEntry {
+                key: "PARTNER_KEY".into(),
+                value: "super-secret".into(),
+                allowed_hosts: vec!["*.partner.dev".into()],
+                conceal_in_ui: true,
+                description: String::new(),
+            },
+            cx,
+        )
+        .unwrap();
+        let detail_with_secret =
+            workspaces::inspect_entry_detail(cx, pass_entry.local_state_id).unwrap();
+        assert_eq!(detail_with_secret.team_secrets.globals.len(), 1);
+        assert_eq!(
+            detail_with_secret.team_secrets.globals[0].key,
+            "PARTNER_KEY"
+        );
+        assert!(
+            workspaces::remove_workspace_team_secret(
+                pass_entry.local_state_id,
+                None,
+                "PARTNER_KEY",
+                cx
+            )
+            .unwrap()
+        );
+
+        // 3. Configure Aliyun OSS sync (virtual-hosted style path_style = false) on inactive workspace,
+        //    then update prefix with creds = None and verify saved credentials remain intact.
+        let oss_cfg = SyncConfig::S3(S3SyncConfig {
+            provider_preset: S3ProviderPreset::AliyunOss,
+            endpoint: "https://oss-cn-hangzhou.aliyuncs.com".into(),
+            bucket: "team-api-bucket".into(),
+            prefix: "getcat/v1".into(),
+            region: "oss-cn-hangzhou".into(),
+            path_style: false,
+            e2ee: true,
+            read_only: false,
+            trigger: SyncTriggerMode::Auto { interval_secs: 300 },
+        });
+        workspaces::configure_workspace_remote_sync(
+            pass_entry.local_state_id,
+            oss_cfg,
+            Some(SyncCredentials::S3 {
+                access_key: "LTAI-TEST".into(),
+                secret_key: "SECRET-TEST".into(),
+                session_token: String::new(),
+            }),
+            cx,
+        )
+        .unwrap();
+
+        let oss_cfg_v2 = SyncConfig::S3(S3SyncConfig {
+            provider_preset: S3ProviderPreset::AliyunOss,
+            endpoint: "https://oss-cn-hangzhou.aliyuncs.com".into(),
+            bucket: "team-api-bucket".into(),
+            prefix: "getcat/v2".into(),
+            region: "oss-cn-hangzhou".into(),
+            path_style: false,
+            e2ee: true,
+            read_only: false,
+            trigger: SyncTriggerMode::Manual,
+        });
+        workspaces::configure_workspace_remote_sync(
+            pass_entry.local_state_id,
+            oss_cfg_v2,
+            None,
+            cx,
+        )
+        .unwrap();
+        let tpl = workspaces::export_workspace_sync_template(pass_entry.local_state_id, cx)
+            .expect("template should export");
+        assert!(tpl.contains("oss-cn-hangzhou"));
+        assert!(!tpl.contains("SECRET-TEST"));
+        assert!(
+            workspaces::inspect_entry_detail(cx, pass_entry.local_state_id)
+                .unwrap()
+                .has_saved_sync_creds
+        );
+
+        // 4. Shared defaults & local overrides on inactive workspace must NOT alter active Default.
+        workspaces::update_workspace_shared_defaults(
+            pass_entry.local_state_id,
+            WorkspaceRequestDefaults {
+                timeout_secs: Some(45),
+                follow_redirects: Some(false),
+                max_redirects: Some(5),
+            },
+            cx,
+        )
+        .unwrap();
+        workspaces::update_workspace_overrides(
+            pass_entry.local_state_id,
+            |o| o.verify_tls = Some(false),
+            cx,
+        );
+        assert!(workspaces::effective_request_settings(cx).verify_tls);
+
+        // 5. Switch inactive workspace to PostQuantumTeam and add a backup admin.
+        workspaces::set_workspace_encryption_mode(
+            pass_entry.local_state_id,
+            WorkspaceEncryptionMode::PostQuantumTeam,
+            None,
+            cx,
+        )
+        .unwrap();
+        let backup = AdminSigningKeyPair::generate().unwrap();
+        let backup_id = workspaces::add_workspace_admin(
+            pass_entry.local_state_id,
+            "Bob Backup",
+            &backup.public_key_b64(),
+            cx,
+        )
+        .unwrap();
+        let snap = workspaces::inspect_entry_detail(cx, pass_entry.local_state_id).unwrap();
+        assert_eq!(snap.snapshot.policy_verification, PolicyVerification::Valid);
+        assert_eq!(snap.snapshot.user_role, UserWorkspaceRole::Admin);
+        assert_eq!(
+            snap.snapshot
+                .meta
+                .as_ref()
+                .unwrap()
+                .security_policy
+                .admins
+                .len(),
+            2
+        );
+        assert!(
+            workspaces::remove_workspace_admin(pass_entry.local_state_id, backup_id, cx).unwrap()
+        );
+
+        // 6. Disconnect remote sync cleans credentials cleanly.
+        workspaces::disconnect_workspace_remote_sync(pass_entry.local_state_id, cx).unwrap();
+        assert!(
+            !workspaces::inspect_entry_detail(cx, pass_entry.local_state_id)
+                .unwrap()
+                .has_saved_sync_creds
+        );
+    });
+}

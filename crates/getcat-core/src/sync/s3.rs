@@ -368,6 +368,7 @@ mod tests {
         let backend = S3Backend::new(
             Client::builder().no_proxy().build().unwrap(),
             S3SyncConfig {
+                provider_preset: crate::sync::S3ProviderPreset::Minio,
                 endpoint: server.uri(),
                 bucket: "my-bucket".into(),
                 prefix: "team".into(),

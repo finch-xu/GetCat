@@ -56,9 +56,68 @@ pub enum SyncTriggerMode {
     Auto { interval_secs: u64 },
 }
 
+/// S3-compatible provider presets that configure sensible defaults (especially `path_style`,
+/// which must be `false` / virtual-hosted style for Aliyun OSS, Tencent COS, and AWS S3).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum S3ProviderPreset {
+    AliyunOss,
+    TencentCos,
+    AwsS3,
+    CloudflareR2,
+    Minio,
+    #[default]
+    Custom,
+}
+
+impl S3ProviderPreset {
+    pub const ALL: [Self; 6] = [
+        Self::AliyunOss,
+        Self::TencentCos,
+        Self::AwsS3,
+        Self::CloudflareR2,
+        Self::Minio,
+        Self::Custom,
+    ];
+
+    pub fn is_custom(&self) -> bool {
+        matches!(self, Self::Custom)
+    }
+
+    /// Whether this provider prefers path-style (`<endpoint>/<bucket>/<key>`) over virtual-hosted
+    /// style (`https://<bucket>.<host>/<key>`).
+    pub const fn default_path_style(self) -> bool {
+        matches!(self, Self::Minio | Self::CloudflareR2 | Self::Custom)
+    }
+
+    pub const fn endpoint_placeholder(self) -> &'static str {
+        match self {
+            Self::AliyunOss => "https://oss-cn-hangzhou.aliyuncs.com",
+            Self::TencentCos => "https://cos.ap-shanghai.myqcloud.com",
+            Self::AwsS3 => "https://s3.us-east-1.amazonaws.com",
+            Self::CloudflareR2 => "https://<account-id>.r2.cloudflarestorage.com",
+            Self::Minio => "https://minio.internal:9000",
+            Self::Custom => "https://s3.example.com",
+        }
+    }
+
+    pub const fn region_placeholder(self) -> &'static str {
+        match self {
+            Self::AliyunOss => "oss-cn-hangzhou",
+            Self::TencentCos => "ap-shanghai",
+            Self::AwsS3 => "us-east-1",
+            Self::CloudflareR2 => "auto",
+            Self::Minio | Self::Custom => "us-east-1",
+        }
+    }
+}
+
 /// Sanitized S3-compatible sync configuration (never contains AK/SK credentials).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct S3SyncConfig {
+    /// Optional provider preset for UI hints and URL style defaults.
+    #[serde(default, skip_serializing_if = "S3ProviderPreset::is_custom")]
+    pub provider_preset: S3ProviderPreset,
     /// Base endpoint URL, e.g. `https://s3.us-east-1.amazonaws.com` or `https://minio.local:9000`.
     pub endpoint: String,
     pub bucket: String,
@@ -67,7 +126,7 @@ pub struct S3SyncConfig {
     pub prefix: String,
     #[serde(default = "default_s3_region")]
     pub region: String,
-    /// Use path-style URLs (`<endpoint>/<bucket>/<key>`); recommended for MinIO / custom endpoints.
+    /// Use path-style URLs (`<endpoint>/<bucket>/<key>`); must be `false` for Aliyun OSS / Tencent COS.
     #[serde(default = "default_true")]
     pub path_style: bool,
     /// Encrypt every uploaded file client-side before `PUT`.
@@ -130,6 +189,20 @@ impl SyncConfig {
         match self {
             SyncConfig::S3(c) => c.trigger,
             SyncConfig::WebDav(c) => c.trigger,
+        }
+    }
+
+    pub fn summary(&self) -> String {
+        match self {
+            SyncConfig::S3(c) => {
+                let prefix = c.prefix.trim().trim_matches('/');
+                if prefix.is_empty() {
+                    c.bucket.clone()
+                } else {
+                    format!("{}/{prefix}", c.bucket)
+                }
+            }
+            SyncConfig::WebDav(c) => c.base_url.clone(),
         }
     }
 }

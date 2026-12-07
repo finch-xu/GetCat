@@ -29,10 +29,10 @@ use gpui_kit::component::{
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    Anchor, AnyElement, App, AppContext as _, Context, Entity, FontWeight, InteractiveElement,
-    IntoElement, ParentElement, Render, Role, ScrollHandle, ScrollStrategy, SharedString,
-    StatefulInteractiveElement as _, Styled, Subscription, UniformListScrollHandle, WeakEntity,
-    Window, div, img, point, px, rems,
+    Anchor, AnyElement, App, AppContext as _, ClipboardItem, Context, Entity, FontWeight,
+    InteractiveElement, IntoElement, ParentElement, Render, Role, ScrollHandle, ScrollStrategy,
+    SharedString, StatefulInteractiveElement as _, Styled, Subscription, UniformListScrollHandle,
+    WeakEntity, Window, div, img, point, px, rems,
 };
 use gpui_updater_core::UpdateStatus;
 
@@ -1301,6 +1301,7 @@ fn data_groups(workspace: WeakEntity<Workspace>) -> Vec<GroupSpec> {
                 },
             )),
         key_storage_group(),
+        personal_identity_group(),
         history_group(workspace),
     ]
 }
@@ -1373,6 +1374,186 @@ fn key_storage_group() -> GroupSpec {
                         .into_any_element(),
                     Some(KeychainMigrationStatus::Idle) | None => div().into_any_element(),
                 }
+            },
+        ))
+}
+
+fn personal_identity_group() -> GroupSpec {
+    GroupSpec::new()
+        .title(tr!("workspaces.device_identity_title"))
+        .description(tr!("workspaces.device_identity_desc"))
+        .item(ItemSpec::custom(
+            format!(
+                "{} {} {}",
+                tr!("workspaces.device_identity_title"),
+                tr!("workspaces.my_public_key"),
+                tr!("workspaces.copy_public_key")
+            ),
+            |window, cx| {
+                let notice = window.use_keyed_state("settings-identity-notice", cx, |_, _| {
+                    Option::<(bool, SharedString)>::None
+                });
+                let notice_val = notice.read(cx).clone();
+                let my_kem = workspaces::personal_kem_public_info(cx);
+                let my_admin = workspaces::personal_admin_public_info(cx);
+                let muted = cx.theme().muted_foreground;
+
+                let body: AnyElement = match my_kem {
+                    Some((kem_b64, kem_fp)) => {
+                        let notice_kem = notice.clone();
+                        let notice_admin = notice.clone();
+                        v_flex()
+                            .w_full()
+                            .gap_2()
+                            .child(
+                                h_flex()
+                                    .w_full()
+                                    .gap_3()
+                                    .items_center()
+                                    .justify_between()
+                                    .child(
+                                        v_flex()
+                                            .flex_1()
+                                            .min_w_0()
+                                            .gap_0p5()
+                                            .child(div().text_sm().child(tr!("workspaces.my_public_key")))
+                                            .child(
+                                                div()
+                                                    .text_xs()
+                                                    .text_color(muted)
+                                                    .child(match &my_admin {
+                                                        Some((_, admin_fp)) => format!(
+                                                            "ML-KEM-768+X25519 · {kem_fp}  |  ML-DSA-65 · {admin_fp}"
+                                                        ),
+                                                        None => format!("ML-KEM-768+X25519 · {kem_fp}"),
+                                                    }),
+                                            ),
+                                    )
+                                    .child(
+                                        h_flex()
+                                            .gap_2()
+                                            .flex_none()
+                                            .child(
+                                                Button::new("settings-copy-kem-key")
+                                                    .outline()
+                                                    .small()
+                                                    .accessibility_label(tr!(
+                                                        "workspaces.copy_public_key"
+                                                    ))
+                                                    .label(tr!("workspaces.copy_public_key"))
+                                                    .on_click(move |_, _, cx| {
+                                                        cx.write_to_clipboard(
+                                                            ClipboardItem::new_string(
+                                                                kem_b64.clone(),
+                                                            ),
+                                                        );
+                                                        notice_kem.update(cx, |n, cx| {
+                                                            *n = Some((
+                                                                false,
+                                                                tr!("workspaces.copied_notice"),
+                                                            ));
+                                                            cx.notify();
+                                                        });
+                                                    }),
+                                            )
+                                            .when_some(my_admin, |row, (admin_b64, _)| {
+                                                row.child(
+                                                    Button::new("settings-copy-admin-key")
+                                                        .ghost()
+                                                        .small()
+                                                        .accessibility_label(tr!(
+                                                            "workspaces.copy_admin_key"
+                                                        ))
+                                                        .label(tr!("workspaces.copy_admin_key"))
+                                                        .on_click(move |_, _, cx| {
+                                                            cx.write_to_clipboard(
+                                                                ClipboardItem::new_string(
+                                                                    admin_b64.clone(),
+                                                                ),
+                                                            );
+                                                            notice_admin.update(cx, |n, cx| {
+                                                                *n = Some((
+                                                                    false,
+                                                                    tr!("workspaces.copied_notice"),
+                                                                ));
+                                                                cx.notify();
+                                                            });
+                                                        }),
+                                                )
+                                            }),
+                                    ),
+                            )
+                            .into_any_element()
+                    }
+                    None => {
+                        let notice_init = notice.clone();
+                        h_flex()
+                            .w_full()
+                            .gap_3()
+                            .items_center()
+                            .justify_between()
+                            .child(
+                                v_flex()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .gap_0p5()
+                                    .child(
+                                        div()
+                                            .text_sm()
+                                            .child(tr!("workspaces.identity_not_initialized")),
+                                    )
+                                    .child(
+                                        div()
+                                            .text_xs()
+                                            .text_color(muted)
+                                            .child(tr!("workspaces.identity_not_initialized_desc")),
+                                    ),
+                            )
+                            .child(
+                                Button::new("settings-init-identity")
+                                    .outline()
+                                    .small()
+                                    .accessibility_label(tr!("workspaces.generate_identity"))
+                                    .label(tr!("workspaces.generate_identity"))
+                                    .on_click(move |_, _, cx| {
+                                        let notice_done = notice_init.clone();
+                                        workspaces::initialize_personal_identity(
+                                            cx,
+                                            move |res, cx| {
+                                                notice_done.update(cx, |n, cx| {
+                                                    *n = Some(match res {
+                                                        Ok(()) => (false, tr!("common.done")),
+                                                        Err(e) => (true, SharedString::from(e)),
+                                                    });
+                                                    cx.notify();
+                                                });
+                                            },
+                                        );
+                                    }),
+                            )
+                            .into_any_element()
+                    }
+                };
+
+                v_flex()
+                    .w_full()
+                    .px_3p5()
+                    .py_2p5()
+                    .gap_1p5()
+                    .child(body)
+                    .when_some(notice_val, |col, (is_err, msg)| {
+                        col.child(
+                            div()
+                                .text_xs()
+                                .text_color(if is_err {
+                                    cx.theme().danger
+                                } else {
+                                    cx.theme().success
+                                })
+                                .child(msg),
+                        )
+                    })
+                    .into_any_element()
             },
         ))
 }
