@@ -66,12 +66,11 @@
                            CloseMessage="yes"
                            RebootPrompt="no" />
 
-    <!-- Add/Remove Programs metadata -->
+    <!-- Add/Remove Programs metadata (ARPNOMODIFY=1 is already defined by WixUI_InstallDir) -->
     <Icon Id="GetCatIcon" SourceFile="$(var.IconFile)" />
     <Property Id="ARPPRODUCTICON" Value="GetCatIcon" />
     <Property Id="ARPURLINFOABOUT" Value="https://getcat.io" />
     <Property Id="ARPHELPLINK" Value="https://github.com/finch-xu/GetCat" />
-    <Property Id="ARPNOMODIFY" Value="1" />
     <Property Id="ARPNOREPAIR" Value="1" />
 
     <!-- Allow silent/automated installs (e.g. winget) to opt out via CREATE_DESKTOP_SHORTCUT=0 -->
