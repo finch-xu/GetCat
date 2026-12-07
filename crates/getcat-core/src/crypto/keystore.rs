@@ -590,10 +590,10 @@ fn macos_delete_secret(account: &str) -> Result<(), CryptoError> {
 
 #[cfg(windows)]
 fn dpapi_protect(plaintext: &[u8]) -> Result<Vec<u8>, CryptoError> {
+    use windows_sys::Win32::Foundation::LocalFree;
     use windows_sys::Win32::Security::Cryptography::{
         CRYPT_INTEGER_BLOB, CRYPTPROTECT_UI_FORBIDDEN, CryptProtectData,
     };
-    use windows_sys::Win32::System::Memory::LocalFree;
 
     let input = CRYPT_INTEGER_BLOB {
         cbData: u32::try_from(plaintext.len())
@@ -610,7 +610,7 @@ fn dpapi_protect(plaintext: &[u8]) -> Result<Vec<u8>, CryptoError> {
             &input,
             std::ptr::null(),
             std::ptr::null(),
-            std::ptr::null_mut(),
+            std::ptr::null(),
             std::ptr::null(),
             CRYPTPROTECT_UI_FORBIDDEN,
             &mut output,
@@ -629,10 +629,10 @@ fn dpapi_protect(plaintext: &[u8]) -> Result<Vec<u8>, CryptoError> {
 
 #[cfg(windows)]
 fn dpapi_unprotect(ciphertext: &[u8]) -> Result<Vec<u8>, CryptoError> {
+    use windows_sys::Win32::Foundation::LocalFree;
     use windows_sys::Win32::Security::Cryptography::{
         CRYPT_INTEGER_BLOB, CRYPTPROTECT_UI_FORBIDDEN, CryptUnprotectData,
     };
-    use windows_sys::Win32::System::Memory::LocalFree;
 
     let input = CRYPT_INTEGER_BLOB {
         cbData: u32::try_from(ciphertext.len())
@@ -649,7 +649,7 @@ fn dpapi_unprotect(ciphertext: &[u8]) -> Result<Vec<u8>, CryptoError> {
             &input,
             std::ptr::null_mut(),
             std::ptr::null(),
-            std::ptr::null_mut(),
+            std::ptr::null(),
             std::ptr::null(),
             CRYPTPROTECT_UI_FORBIDDEN,
             &mut output,

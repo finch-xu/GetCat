@@ -6,6 +6,7 @@
 
 use std::collections::BTreeMap;
 use std::net::IpAddr;
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 use std::sync::atomic::{AtomicU8, Ordering};
 use std::time::{Duration, Instant};
 
@@ -15,6 +16,7 @@ use super::DiagEvent;
 use super::ping::PingSummary;
 use super::target::{IpClassTag, classify_ip};
 
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 static NEXT_RUN_TAG: AtomicU8 = AtomicU8::new(1);
 
 /// Aggregated statistics for a single traceroute hop (TTL).
