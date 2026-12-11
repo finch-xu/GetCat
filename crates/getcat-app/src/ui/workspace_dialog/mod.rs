@@ -6,6 +6,8 @@ mod detail_network;
 mod detail_overview;
 mod detail_security;
 mod detail_sync;
+mod export_dialog;
+mod migrate_dialog;
 mod wizard;
 
 use std::path::Path;
@@ -41,6 +43,8 @@ use crate::i18n::{Locale, tr};
 use crate::state::workspace::Workspace;
 use crate::state::workspaces;
 
+pub(in crate::ui) use self::export_dialog::open_export_workspace_dialog;
+pub(in crate::ui) use self::migrate_dialog::open_migrate_workspace_dialog;
 use self::wizard::open_workspace_wizard_dialog;
 pub(crate) use self::wizard::{WizardMode, open_workspace_wizard_standalone};
 

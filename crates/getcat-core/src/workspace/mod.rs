@@ -10,7 +10,18 @@
 //!    drafts, UI state, and history. Never stored inside external shared directories.
 
 pub mod git;
+pub mod migrate;
+pub mod snapshot;
 pub mod watcher;
+
+pub use migrate::{
+    InitialRecipient, MigrationMode, MigrationOptions, MigrationPreflight, MigrationReport,
+    MigrationTarget, SecretMigrationPolicy,
+};
+pub use snapshot::{
+    NormalizedWorkspaceSnapshot, PlaintextSecretRef, SecretScope, WorkspaceLeakItem,
+    sanitize_archive_stem,
+};
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -1895,7 +1906,7 @@ impl WorkspaceManager {
     }
 }
 
-fn normalize_name(name: &str) -> Result<String, WorkspaceError> {
+pub(crate) fn normalize_name(name: &str) -> Result<String, WorkspaceError> {
     let trimmed = name.trim();
     if trimmed.is_empty() {
         return Err(WorkspaceError::EmptyName);
@@ -1903,7 +1914,7 @@ fn normalize_name(name: &str) -> Result<String, WorkspaceError> {
     Ok(trimmed.to_string())
 }
 
-fn next_color(count: usize) -> String {
+pub(crate) fn next_color(count: usize) -> String {
     WORKSPACE_COLORS[count % WORKSPACE_COLORS.len()].to_string()
 }
 
@@ -1948,7 +1959,7 @@ fn count_workspace_entities(dir: &Path) -> (usize, usize, usize) {
     (reqs, envs, folders)
 }
 
-fn has_shared_workspace_data(dir: &Path) -> bool {
+pub(crate) fn has_shared_workspace_data(dir: &Path) -> bool {
     [
         WORKSPACE_META_FILE,
         GLOBALS_FILE,

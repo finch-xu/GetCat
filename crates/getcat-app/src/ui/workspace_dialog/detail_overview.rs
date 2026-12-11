@@ -23,49 +23,11 @@ use crate::i18n::tr;
 use crate::state::workspaces::{self, WorkspaceDetailInfo};
 
 use super::{
-    PendingDelete, WorkspacesDialogView, form_row, open_delete_confirm_dialog, parse_hex_color,
-    section_card,
+    PendingDelete, WorkspacesDialogView, form_row, open_delete_confirm_dialog,
+    open_export_workspace_dialog, open_migrate_workspace_dialog, parse_hex_color, section_card,
 };
 
 impl WorkspacesDialogView {
-    fn move_target_workspace(
-        &mut self,
-        target_id: getcat_core::model::Ulid,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let Some(ws) = self.host.upgrade() else {
-            return;
-        };
-        let rx = cx.prompt_for_paths(PathPromptOptions {
-            files: false,
-            directories: true,
-            multiple: false,
-            prompt: Some(tr!("common.choose")),
-        });
-        let this = cx.entity().downgrade();
-        let wh = window.window_handle();
-        cx.spawn(async move |_, cx| {
-            let path = match rx.await {
-                Ok(Ok(Some(paths))) => paths.into_iter().next(),
-                _ => None,
-            };
-            let Some(path) = path else {
-                return;
-            };
-            let _ = wh.update(cx, |_, window, cx| {
-                let res = workspaces::move_workspace_to_external(target_id, &path, ws, window, cx);
-                if let Some(view) = this.upgrade() {
-                    view.update(cx, |v, cx| match res {
-                        Ok(_) => v.set_notice(false, tr!("common.done"), cx),
-                        Err(e) => v.set_notice(true, e.to_string(), cx),
-                    });
-                }
-            });
-        })
-        .detach();
-    }
-
     fn relink_target_workspace(
         &mut self,
         target_id: getcat_core::model::Ulid,
@@ -329,17 +291,21 @@ impl WorkspacesDialogView {
                             .pt_1()
                             .gap_2()
                             .flex_wrap()
-                            .when(!is_external, |r| {
-                                r.child(
-                                    Button::new("ws-det-move")
-                                        .outline()
-                                        .small()
-                                        .label(tr!("workspaces.move_to_folder"))
-                                        .on_click(cx.listener(move |this, _, window, cx| {
-                                            this.move_target_workspace(target_id, window, cx)
-                                        })),
-                                )
-                            })
+                            .child(
+                                Button::new("ws-det-migrate")
+                                    .outline()
+                                    .small()
+                                    .label(tr!("workspaces.migrate_folder"))
+                                    .on_click(cx.listener(move |this, _, window, cx| {
+                                        open_migrate_workspace_dialog(
+                                            target_id,
+                                            Some(cx.entity().downgrade()),
+                                            this.host.clone(),
+                                            window,
+                                            cx,
+                                        );
+                                    })),
+                            )
                             .when(is_external, |r| {
                                 r.child(
                                     Button::new("ws-det-relink")
@@ -350,7 +316,22 @@ impl WorkspacesDialogView {
                                             this.relink_target_workspace(target_id, window, cx)
                                         })),
                                 )
-                            }),
+                            })
+                            .child(
+                                Button::new("ws-det-export")
+                                    .outline()
+                                    .small()
+                                    .label(tr!("workspaces.export_archive_btn"))
+                                    .on_click(cx.listener(move |this, _, window, cx| {
+                                        open_export_workspace_dialog(
+                                            target_id,
+                                            Some(cx.entity().downgrade()),
+                                            this.host.clone(),
+                                            window,
+                                            cx,
+                                        );
+                                    })),
+                            ),
                     ),
             )
             // 3. Access Protection (Read-only toggle)

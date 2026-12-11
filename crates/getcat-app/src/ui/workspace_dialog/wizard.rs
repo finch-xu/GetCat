@@ -11,15 +11,16 @@
 
 use std::path::PathBuf;
 
+use getcat_core::export::archive::{ImportArchiveOptions, InspectedArchive};
 use getcat_core::sync::engine::{RemoteE2eeKind, RemoteProbeResult};
 use getcat_core::sync::{
     S3ProviderPreset, S3SyncConfig, SyncConfig, SyncConnectionTemplate, SyncCredentials,
     SyncTriggerMode, WebDavSyncConfig,
 };
 use getcat_core::workspace::{
-    CreateWorkspaceOptions, DuplicateStrategy, InspectedDirKind, OpenExternalOptions,
-    PolicyVerification, UserWorkspaceRole, WORKSPACE_COLORS, WorkspaceEncryptionMode,
-    WorkspaceInspection,
+    CreateWorkspaceOptions, DuplicateStrategy, InspectedDirKind, MigrationTarget,
+    OpenExternalOptions, PolicyVerification, UserWorkspaceRole, WORKSPACE_COLORS,
+    WorkspaceEncryptionMode, WorkspaceInspection,
 };
 use gpui_kit::component::{
     ActiveTheme, Disableable, Icon, IconName, Sizable, WindowExt,
@@ -87,6 +88,7 @@ enum CreateDirTarget {
 enum OpenSourceChoice {
     LocalFolder,
     RemoteStorage,
+    ArchiveFile,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -169,6 +171,15 @@ struct WorkspaceWizardView {
     open_color: usize,
     open_read_only: bool,
     open_passphrase: Entity<InputState>,
+    open_archive_path: Option<PathBuf>,
+    open_archive_inspection: Option<InspectedArchive>,
+    open_archive_inspecting: bool,
+    open_archive_passphrase: Entity<InputState>,
+    open_archive_local_secrets_pass: Entity<InputState>,
+    open_archive_target_storage: CreateStorageChoice,
+    open_archive_target_dir: Option<PathBuf>,
+    open_archive_restore_local: bool,
+    open_archive_importing: bool,
 
     // --- Shared remote sync fields (used by Create optional remote & Open remote) ---
     remote_backend: RemoteBackendKind,
@@ -230,6 +241,16 @@ impl WorkspaceWizardView {
                 .placeholder(tr!("workspaces.passphrase_unlock_placeholder"))
                 .masked(true)
         });
+        let open_archive_passphrase = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder(tr!("workspaces.archive_passphrase_placeholder"))
+                .masked(true)
+        });
+        let open_archive_local_secrets_pass = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder(tr!("workspaces.archive_local_secrets_pass_placeholder"))
+                .masked(true)
+        });
 
         let default_preset = S3ProviderPreset::AliyunOss;
         let s3_endpoint = cx.new(|cx| {
@@ -275,6 +296,14 @@ impl WorkspaceWizardView {
                     &this.open_passphrase,
                     "workspaces.passphrase_unlock_placeholder",
                 ),
+                (
+                    &this.open_archive_passphrase,
+                    "workspaces.archive_passphrase_placeholder",
+                ),
+                (
+                    &this.open_archive_local_secrets_pass,
+                    "workspaces.archive_local_secrets_pass_placeholder",
+                ),
             ] {
                 input.update(cx, |s, cx| s.set_placeholder(tr!(key), window, cx));
             }
@@ -313,6 +342,15 @@ impl WorkspaceWizardView {
             open_color: 1,
             open_read_only: false,
             open_passphrase,
+            open_archive_path: None,
+            open_archive_inspection: None,
+            open_archive_inspecting: false,
+            open_archive_passphrase,
+            open_archive_local_secrets_pass,
+            open_archive_target_storage: CreateStorageChoice::Managed,
+            open_archive_target_dir: None,
+            open_archive_restore_local: true,
+            open_archive_importing: false,
             remote_backend: RemoteBackendKind::S3,
             s3_preset: default_preset,
             s3_path_style: default_preset.default_path_style(),
@@ -609,6 +647,117 @@ impl WorkspaceWizardView {
                 if let Some(view) = this.upgrade() {
                     view.update(cx, |v, cx| {
                         v.remote_local_dir = Some(path);
+                        cx.notify();
+                    });
+                }
+            });
+        })
+        .detach();
+    }
+
+    fn choose_open_archive_file(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let rx = cx.prompt_for_paths(PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: false,
+            prompt: Some(tr!("common.choose_file")),
+        });
+        let this = cx.entity().downgrade();
+        let wh = window.window_handle();
+        cx.spawn(async move |_, cx| {
+            let path = match rx.await {
+                Ok(Ok(Some(paths))) => paths.into_iter().next(),
+                _ => None,
+            };
+            let Some(path) = path else {
+                return;
+            };
+            let _ = wh.update(cx, |_, window, cx| {
+                if let Some(view) = this.upgrade() {
+                    view.update(cx, |v, cx| {
+                        v.open_archive_path = Some(path);
+                        v.open_archive_inspection = None;
+                        v.open_archive_passphrase
+                            .update(cx, |s, cx| s.set_value(String::new(), window, cx));
+                        v.open_archive_local_secrets_pass
+                            .update(cx, |s, cx| s.set_value(String::new(), window, cx));
+                        v.inspect_selected_archive(None, window, cx);
+                    });
+                }
+            });
+        })
+        .detach();
+    }
+
+    fn inspect_selected_archive(
+        &mut self,
+        passphrase: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(path) = self.open_archive_path.clone() else {
+            return;
+        };
+        self.open_archive_inspecting = true;
+        self.notice = None;
+        cx.notify();
+        let this = cx.entity().downgrade();
+        let wh = window.window_handle();
+        workspaces::inspect_archive_file(path, passphrase, cx, move |res, cx| {
+            let _ = wh.update(cx, |_, window, cx| {
+                if let Some(view) = this.upgrade() {
+                    view.update(cx, |v, cx| {
+                        v.open_archive_inspecting = false;
+                        match res {
+                            Ok(insp) => {
+                                if !insp.locked && !insp.workspace_name.trim().is_empty() {
+                                    v.open_alias.update(cx, |s, cx| {
+                                        s.set_value(insp.workspace_name.clone(), window, cx)
+                                    });
+                                }
+                                v.open_archive_restore_local = insp.has_local_backup;
+                                v.open_duplicate_strategy = if insp.duplicate_of.is_some() {
+                                    DuplicateStrategy::OpenAsIndependentCopy
+                                } else {
+                                    DuplicateStrategy::RelinkExisting
+                                };
+                                v.open_archive_inspection = Some(insp);
+                                v.notice = None;
+                            }
+                            Err(e) => {
+                                v.notice = Some((true, e.into()));
+                            }
+                        }
+                        cx.notify();
+                    });
+                }
+            });
+        });
+    }
+
+    fn choose_archive_target_dir(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let rx = cx.prompt_for_paths(PathPromptOptions {
+            files: false,
+            directories: true,
+            multiple: false,
+            prompt: Some(tr!("common.choose")),
+        });
+        let this = cx.entity().downgrade();
+        let wh = window.window_handle();
+        cx.spawn(async move |_, cx| {
+            let path = match rx.await {
+                Ok(Ok(Some(paths))) => paths.into_iter().next(),
+                _ => None,
+            };
+            let Some(path) = path else {
+                return;
+            };
+            let _ = wh.update(cx, |_, _, cx| {
+                if let Some(view) = this.upgrade() {
+                    view.update(cx, |v, cx| {
+                        v.open_archive_target_storage = CreateStorageChoice::External;
+                        v.open_archive_target_dir = Some(path);
+                        v.notice = None;
                         cx.notify();
                     });
                 }
@@ -924,6 +1073,91 @@ impl WorkspaceWizardView {
                     }
                     Err(e) => self.set_notice(true, e.to_string(), cx),
                 }
+            }
+            OpenSourceChoice::ArchiveFile => {
+                if self.open_archive_importing {
+                    return;
+                }
+                let Some(ref archive_path) = self.open_archive_path else {
+                    self.set_notice(true, tr!("workspaces.archive_select_required"), cx);
+                    return;
+                };
+                let Some(ref insp) = self.open_archive_inspection else {
+                    self.set_notice(true, tr!("workspaces.archive_select_required"), cx);
+                    return;
+                };
+                if insp.locked {
+                    self.set_notice(true, tr!("workspaces.archive_unlock_required"), cx);
+                    return;
+                }
+                let target = match self.open_archive_target_storage {
+                    CreateStorageChoice::Managed => MigrationTarget::Managed,
+                    CreateStorageChoice::External => {
+                        let Some(ref dir) = self.open_archive_target_dir else {
+                            self.set_notice(true, tr!("workspaces.select_folder_required"), cx);
+                            return;
+                        };
+                        MigrationTarget::External(dir.clone())
+                    }
+                };
+                let archive_passphrase = if insp.is_encrypted_envelope {
+                    let p = self.open_archive_passphrase.read(cx).value().to_string();
+                    if p.is_empty() { None } else { Some(p) }
+                } else {
+                    None
+                };
+                let local_secrets_passphrase =
+                    if self.open_archive_restore_local && insp.has_local_secrets_backup {
+                        let p = self
+                            .open_archive_local_secrets_pass
+                            .read(cx)
+                            .value()
+                            .to_string();
+                        if p.is_empty() { None } else { Some(p) }
+                    } else {
+                        None
+                    };
+                let alias = {
+                    let v = self.open_alias.read(cx).value().trim().to_string();
+                    if v.is_empty() { None } else { Some(v) }
+                };
+                let opts = ImportArchiveOptions {
+                    archive_path: archive_path.clone(),
+                    archive_passphrase,
+                    local_secrets_passphrase,
+                    target,
+                    display_name: alias,
+                    color: Some(
+                        WORKSPACE_COLORS[self.open_color % WORKSPACE_COLORS.len()].to_string(),
+                    ),
+                    restore_local_backup: self.open_archive_restore_local,
+                    duplicate_strategy: self.open_duplicate_strategy,
+                    read_only: self.open_read_only,
+                };
+                self.open_archive_importing = true;
+                self.notice = None;
+                cx.notify();
+                let this = cx.entity().downgrade();
+                let parent = self.parent.clone();
+                let wh = window.window_handle();
+                workspaces::import_workspace_from_archive(opts, ws, window, cx, move |res, cx| {
+                    let _ = wh.update(cx, |_, window, cx| match res {
+                        Ok(_) => {
+                            if let Some(p) = parent.as_ref().and_then(WeakEntity::upgrade) {
+                                p.update(cx, |pv, cx| pv.set_notice(false, tr!("common.done"), cx));
+                            }
+                            window.close_dialog(cx);
+                        }
+                        Err(e) => {
+                            if let Some(view) = this.upgrade() {
+                                view.update(cx, |v, cx| {
+                                    v.open_archive_importing = false;
+                                    v.set_notice(true, e, cx);
+                                });
+                            }
+                        }
+                    });
+                });
             }
         }
     }
@@ -2107,12 +2341,31 @@ impl WorkspaceWizardView {
             }
         };
 
+        let archive_btn = {
+            let b = Button::new("wiz-src-archive")
+                .small()
+                .icon(Icon::new(IconName::File).size_3p5())
+                .label(tr!("workspaces.open_source_archive"))
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.open_source = OpenSourceChoice::ArchiveFile;
+                    this.notice = None;
+                    cx.notify();
+                }));
+            if self.open_source == OpenSourceChoice::ArchiveFile {
+                b.primary()
+            } else {
+                b.outline()
+            }
+        };
+
         let mut col = v_flex().gap_3().child(
             h_flex()
                 .gap_2()
                 .items_center()
+                .flex_wrap()
                 .child(local_btn)
-                .child(remote_btn),
+                .child(remote_btn)
+                .child(archive_btn),
         );
 
         match self.open_source {
@@ -2351,6 +2604,309 @@ impl WorkspaceWizardView {
                             ),
                     );
             }
+            OpenSourceChoice::ArchiveFile => {
+                let chosen = self
+                    .open_archive_path
+                    .as_ref()
+                    .map(|p| p.display().to_string())
+                    .unwrap_or_else(|| tr!("workspaces.archive_no_file").to_string());
+                col = col.child(
+                    section_card(tr!("workspaces.archive_file_section"), cx).child(
+                        h_flex()
+                            .gap_2()
+                            .items_center()
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .truncate()
+                                    .text_xs()
+                                    .text_color(muted)
+                                    .child(chosen),
+                            )
+                            .child(
+                                Button::new("wiz-choose-archive")
+                                    .primary()
+                                    .small()
+                                    .label(tr!("common.choose_file"))
+                                    .on_click(cx.listener(|this, _, window, cx| {
+                                        this.choose_open_archive_file(window, cx)
+                                    })),
+                            ),
+                    ),
+                );
+                if self.open_archive_inspecting {
+                    col = col.child(
+                        div()
+                            .text_xs()
+                            .text_color(muted)
+                            .child(tr!("workspaces.archive_inspecting")),
+                    );
+                } else if let Some(ref insp) = self.open_archive_inspection {
+                    if insp.locked {
+                        col = col.child(
+                            section_card(tr!("workspaces.archive_unlock_section"), cx)
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .text_color(muted)
+                                        .child(tr!("workspaces.archive_encrypted_hint")),
+                                )
+                                .child(form_row(
+                                    tr!("workspaces.field_passphrase"),
+                                    Input::new(&self.open_archive_passphrase).small(),
+                                    cx,
+                                ))
+                                .child(
+                                    h_flex().justify_end().child(
+                                        Button::new("wiz-unlock-archive")
+                                            .primary()
+                                            .small()
+                                            .label(tr!("workspaces.archive_unlock_action"))
+                                            .on_click(cx.listener(|this, _, window, cx| {
+                                                let pass = this
+                                                    .open_archive_passphrase
+                                                    .read(cx)
+                                                    .value()
+                                                    .to_string();
+                                                if pass.is_empty() {
+                                                    this.set_notice(
+                                                        true,
+                                                        tr!("workspaces.passphrase_required"),
+                                                        cx,
+                                                    );
+                                                    return;
+                                                }
+                                                this.inspect_selected_archive(
+                                                    Some(pass),
+                                                    window,
+                                                    cx,
+                                                );
+                                            })),
+                                    ),
+                                ),
+                        );
+                    } else {
+                        let dup = insp.duplicate_of.clone();
+                        let ext_target = self
+                            .open_archive_target_dir
+                            .as_ref()
+                            .map(|p| p.display().to_string())
+                            .unwrap_or_else(|| tr!("workspaces.no_folder_selected").to_string());
+                        col = col
+                            .child(
+                                section_card(tr!("workspaces.inspect_preview_title"), cx)
+                                    .child(
+                                        h_flex()
+                                            .gap_2()
+                                            .items_center()
+                                            .flex_wrap()
+                                            .child(
+                                                div()
+                                                    .text_xs()
+                                                    .font_weight(FontWeight::SEMIBOLD)
+                                                    .child(insp.workspace_name.clone()),
+                                            )
+                                            .child(
+                                                Tag::secondary()
+                                                    .xsmall()
+                                                    .child(encryption_mode_label(insp.encryption_mode)),
+                                            )
+                                            .when(insp.has_shared_secrets, |r| {
+                                                r.child(
+                                                    Tag::info()
+                                                        .xsmall()
+                                                        .child(tr!("workspaces.team_secret_title")),
+                                                )
+                                            })
+                                            .when(insp.has_local_backup, |r| {
+                                                r.child(
+                                                    Tag::secondary()
+                                                        .xsmall()
+                                                        .child(tr!("workspaces.archive_has_local_backup")),
+                                                )
+                                            }),
+                                    )
+                                    .child(div().text_xs().text_color(muted).child(tr!(
+                                        "workspaces.inspect_stats",
+                                        requests = insp.request_count,
+                                        envs = insp.environment_count,
+                                        folders = insp.folder_count
+                                    ))),
+                            )
+                            .when_some(dup, |col2, d| {
+                                let copy_sel = self.open_duplicate_strategy
+                                    == DuplicateStrategy::OpenAsIndependentCopy;
+                                col2.child(
+                                    section_card(
+                                        tr!(
+                                            "workspaces.duplicate_id_title",
+                                            name = d.existing_name,
+                                            path = d.existing_path.display().to_string()
+                                        ),
+                                        cx,
+                                    )
+                                        .child(
+                                            h_flex()
+                                                .gap_2()
+                                                .child({
+                                                    let b = Button::new("wiz-arc-dup-copy")
+                                                        .xsmall()
+                                                        .label(tr!("workspaces.duplicate_copy_action"))
+                                                        .on_click(cx.listener(|this, _, _, cx| {
+                                                            this.open_duplicate_strategy =
+                                                                DuplicateStrategy::OpenAsIndependentCopy;
+                                                            cx.notify();
+                                                        }));
+                                                    if copy_sel { b.primary() } else { b.outline() }
+                                                })
+                                                .child({
+                                                    let b = Button::new("wiz-arc-dup-relink")
+                                                        .xsmall()
+                                                        .label(tr!("workspaces.duplicate_relink_action"))
+                                                        .on_click(cx.listener(|this, _, _, cx| {
+                                                            this.open_duplicate_strategy =
+                                                                DuplicateStrategy::RelinkExisting;
+                                                            cx.notify();
+                                                        }));
+                                                    if !copy_sel { b.primary() } else { b.outline() }
+                                                }),
+                                        ),
+                                )
+                            })
+                            .child(
+                                section_card(tr!("workspaces.archive_destination_section"), cx)
+                                    .child(
+                                        h_flex()
+                                            .gap_2()
+                                            .child({
+                                                let b = Button::new("wiz-arc-dst-managed")
+                                                    .xsmall()
+                                                    .label(tr!("workspaces.storage_managed"))
+                                                    .on_click(cx.listener(|this, _, _, cx| {
+                                                        this.open_archive_target_storage =
+                                                            CreateStorageChoice::Managed;
+                                                        cx.notify();
+                                                    }));
+                                                if self.open_archive_target_storage
+                                                    == CreateStorageChoice::Managed
+                                                {
+                                                    b.primary()
+                                                } else {
+                                                    b.outline()
+                                                }
+                                            })
+                                            .child({
+                                                let b = Button::new("wiz-arc-dst-ext")
+                                                    .xsmall()
+                                                    .label(tr!("workspaces.storage_external"))
+                                                    .on_click(cx.listener(|this, _, window, cx| {
+                                                        this.open_archive_target_storage =
+                                                            CreateStorageChoice::External;
+                                                        if this.open_archive_target_dir.is_none() {
+                                                            this.choose_archive_target_dir(
+                                                                window, cx,
+                                                            );
+                                                        } else {
+                                                            cx.notify();
+                                                        }
+                                                    }));
+                                                if self.open_archive_target_storage
+                                                    == CreateStorageChoice::External
+                                                {
+                                                    b.primary()
+                                                } else {
+                                                    b.outline()
+                                                }
+                                            }),
+                                    )
+                                    .when(
+                                        self.open_archive_target_storage
+                                            == CreateStorageChoice::External,
+                                        |card| {
+                                            card.child(
+                                                h_flex()
+                                                    .gap_2()
+                                                    .items_center()
+                                                    .child(
+                                                        div()
+                                                            .flex_1()
+                                                            .min_w_0()
+                                                            .truncate()
+                                                            .text_xs()
+                                                            .text_color(muted)
+                                                            .child(ext_target),
+                                                    )
+                                                    .child(
+                                                        Button::new("wiz-arc-choose-dir")
+                                                            .outline()
+                                                            .xsmall()
+                                                            .label(tr!("common.choose"))
+                                                            .on_click(cx.listener(
+                                                                |this, _, window, cx| {
+                                                                    this.choose_archive_target_dir(
+                                                                        window, cx,
+                                                                    )
+                                                                },
+                                                            )),
+                                                    ),
+                                            )
+                                        },
+                                    ),
+                            )
+                            .child(
+                                section_card(tr!("workspaces.open_local_display_section"), cx)
+                                    .child(form_row(
+                                        tr!("workspaces.field_local_alias"),
+                                        Input::new(&self.open_alias).small(),
+                                        cx,
+                                    ))
+                                    .child(form_row(
+                                        tr!("workspaces.field_color"),
+                                        self.render_color_row(
+                                            "wiz-arc-color",
+                                            self.open_color,
+                                            false,
+                                            cx,
+                                        ),
+                                        cx,
+                                    ))
+                                    .child(
+                                        Checkbox::new("wiz-arc-ro")
+                                            .checked(self.open_read_only)
+                                            .label(tr!("workspaces.open_as_readonly"))
+                                            .on_click(cx.listener(|this, v, _, cx| {
+                                                this.open_read_only = *v;
+                                                cx.notify();
+                                            })),
+                                    )
+                                    .when(insp.has_local_backup, |card| {
+                                        card.child(
+                                            Checkbox::new("wiz-arc-restore-local")
+                                                .checked(self.open_archive_restore_local)
+                                                .label(tr!("workspaces.archive_restore_local_backup"))
+                                                .on_click(cx.listener(|this, v, _, cx| {
+                                                    this.open_archive_restore_local = *v;
+                                                    cx.notify();
+                                                })),
+                                        )
+                                        .when(
+                                            self.open_archive_restore_local
+                                                && insp.has_local_secrets_backup,
+                                            |card2| {
+                                                card2.child(form_row(
+                                                    tr!("workspaces.export_local_secrets_pass"),
+                                                    Input::new(&self.open_archive_local_secrets_pass)
+                                                        .small(),
+                                                    cx,
+                                                ))
+                                            },
+                                        )
+                                    }),
+                            );
+                    }
+                }
+            }
         }
 
         col.into_any_element()
@@ -2403,6 +2959,9 @@ impl Render for WorkspaceWizardView {
             (WizardMode::OpenExisting, OpenSourceChoice::RemoteStorage) => {
                 tr!("workspaces.wizard_submit_pull_open")
             }
+            (WizardMode::OpenExisting, OpenSourceChoice::ArchiveFile) => {
+                tr!("workspaces.wizard_submit_import_archive")
+            }
         };
 
         v_flex()
@@ -2453,6 +3012,11 @@ impl Render for WorkspaceWizardView {
                         Button::new("wiz-submit")
                             .primary()
                             .small()
+                            .disabled(
+                                self.mode == WizardMode::OpenExisting
+                                    && self.open_source == OpenSourceChoice::ArchiveFile
+                                    && self.open_archive_importing,
+                            )
                             .label(submit_label)
                             .on_click(cx.listener(|this, _, window, cx| match this.mode {
                                 WizardMode::Create => this.submit_create(window, cx),

@@ -231,7 +231,7 @@ impl DataLocation {
 /// Windows 默认共享模式不含 `FILE_SHARE_DELETE`：快照持有句柄期间，写入线程对同一文件的
 /// 原子替换（`MoveFileEx`）与删除都会报 `PermissionDenied`，即迁移途中用户保存失败。
 /// Unix 上打开的文件本来就可被 rename / unlink 替换，句柄继续指向旧内容。
-fn open_shared(path: &Path) -> io::Result<fs::File> {
+pub(crate) fn open_shared(path: &Path) -> io::Result<fs::File> {
     #[cfg(windows)]
     {
         use std::os::windows::fs::OpenOptionsExt;

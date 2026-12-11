@@ -116,6 +116,17 @@ pub fn ensure_gitignore(dir: &Path) -> io::Result<()> {
     crate::store::disk::write_atomic_user(&path, out.as_bytes())
 }
 
+/// Renders the default GetCat `.gitignore` rules as UTF-8 bytes.
+pub(crate) fn default_gitignore_bytes() -> Vec<u8> {
+    let mut out = String::from(GITIGNORE_HEADER);
+    out.push('\n');
+    for entry in GITIGNORE_ENTRIES {
+        out.push_str(entry);
+        out.push('\n');
+    }
+    out.into_bytes()
+}
+
 /// Detects standard Git merge conflict markers in file contents.
 pub fn has_git_conflict_markers(bytes: &[u8]) -> bool {
     let Ok(text) = std::str::from_utf8(bytes) else {

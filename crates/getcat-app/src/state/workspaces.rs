@@ -11,6 +11,10 @@ use getcat_core::crypto::{
     keystore::{KeyStore, MASTER_KEY_ACCOUNT, OsKeyStore, PublicIdentity},
     vault::{LocalSecrets, TeamSecretEntry, TeamSecrets},
 };
+use getcat_core::export::archive::{
+    ArchivePreset, ExportArchiveReport, ImportArchiveOptions, InspectedArchive,
+    WorkspaceArchiveOptions,
+};
 use getcat_core::model::{AppSettings, RequestSettings, Ulid, Variable, VariableSets};
 use getcat_core::store::codec::{decode, encode};
 use getcat_core::store::disk::{load_all, write_atomic, write_atomic_user};
@@ -25,11 +29,13 @@ use getcat_core::sync::{SyncConfig, SyncConnectionTemplate, SyncCredentials};
 use getcat_core::vars::{self, EffectiveVariableSets};
 use getcat_core::workspace::watcher::{WorkspaceFsEvent, WorkspaceWatcher};
 use getcat_core::workspace::{
-    APP_SETTINGS_FILE, CreateWorkspaceOptions, LocalVariableOverrides, OpenExternalOptions,
-    OpenExternalOutcome, PolicyVerification, RecipientRole, WorkspaceEncryptionMode,
-    WorkspaceEntry, WorkspaceEntrySnapshot, WorkspaceError, WorkspaceInspection, WorkspaceManager,
-    WorkspaceMeta, WorkspaceOverrides, WorkspaceRegistry, WorkspaceRequestDefaults,
-    WorkspaceSyncConfig, git,
+    APP_SETTINGS_FILE, CreateWorkspaceOptions, LocalVariableOverrides, MigrationMode,
+    MigrationOptions, MigrationPreflight, MigrationReport, MigrationTarget,
+    NormalizedWorkspaceSnapshot, OpenExternalOptions, OpenExternalOutcome, PolicyVerification,
+    RecipientRole, SecretMigrationPolicy, WorkspaceEncryptionMode, WorkspaceEntry,
+    WorkspaceEntrySnapshot, WorkspaceError, WorkspaceInspection, WorkspaceLeakItem,
+    WorkspaceManager, WorkspaceMeta, WorkspaceOverrides, WorkspaceRegistry,
+    WorkspaceRequestDefaults, WorkspaceSyncConfig, git,
 };
 use gpui_kit::{App, AppContext as _, Entity, Global, Task, Window};
 use gpui_tokio::Tokio;
@@ -2322,6 +2328,7 @@ pub fn update_workspace_overview(
 }
 
 /// Moves any workspace's shared files to an external folder (active or inactive).
+#[allow(dead_code)]
 pub fn move_workspace_to_external(
     target_id: Ulid,
     target_dir: &Path,
@@ -3348,6 +3355,449 @@ pub fn resolve_workspace_remote_conflict(
                 cx.refresh_windows();
             });
         }
+    })
+    .detach();
+}
+
+/// Summary captured on a background thread before opening or submitting the Export Archive dialog.
+#[derive(Debug, Clone)]
+pub struct ExportPreflightInfo {
+    pub workspace_name: String,
+    pub encryption_mode: WorkspaceEncryptionMode,
+    pub request_count: usize,
+    pub folder_count: usize,
+    pub environment_count: usize,
+    pub plaintext_secret_count: usize,
+    pub has_shared_secrets: bool,
+    pub has_local_secrets: bool,
+    pub local_vault_state: VaultUnlockState,
+    pub leak_findings: Vec<WorkspaceLeakItem>,
+}
+
+/// Captures a read-only export preflight summary (counts, secrets, Leak Guard findings) off the UI thread.
+pub fn inspect_workspace_for_export(
+    target_id: Ulid,
+    workspace: Entity<Workspace>,
+    cx: &mut App,
+    on_done: impl FnOnce(Result<ExportPreflightInfo, String>, &mut App) + 'static,
+) {
+    let is_active = handle(cx).is_some_and(|h| h.registry.active_workspace_id == Some(target_id));
+    if is_active {
+        store::flush_on_exit(&workspace, cx);
+    }
+    let Some((layout, ws_name, local_vault_state)) = handle(cx).and_then(|h| {
+        let entry = h.registry.get(target_id)?;
+        let layout = entry.layout(&h.app_root);
+        let vault_state = if is_active {
+            h.local_vault_state
+        } else if layout.secrets_local_path().is_file() {
+            VaultUnlockState::Locked
+        } else {
+            VaultUnlockState::Empty
+        };
+        Some((layout, entry.name.clone(), vault_state))
+    }) else {
+        on_done(Err("Workspace not found".into()), cx);
+        return;
+    };
+
+    cx.spawn(async move |cx| {
+        let info = cx
+            .background_spawn(async move {
+                let snap = NormalizedWorkspaceSnapshot::capture(&layout);
+                let (request_count, environment_count, folder_count) = snap.counts();
+                let plaintext_secret_count = snap.plaintext_secrets().len();
+                let leak_findings = snap.scan_leaks();
+                let encryption_mode = snap
+                    .meta
+                    .as_ref()
+                    .map(|m| m.security_policy.effective_encryption_mode())
+                    .unwrap_or(WorkspaceEncryptionMode::LocalOnly);
+                let workspace_name = snap
+                    .meta
+                    .as_ref()
+                    .map(|m| m.name.clone())
+                    .filter(|n| !n.trim().is_empty())
+                    .unwrap_or(ws_name);
+                let has_local_secrets = layout.secrets_local_path().is_file();
+                ExportPreflightInfo {
+                    workspace_name,
+                    encryption_mode,
+                    request_count,
+                    folder_count,
+                    environment_count,
+                    plaintext_secret_count,
+                    has_shared_secrets: snap.has_shared_secrets_file,
+                    has_local_secrets,
+                    local_vault_state,
+                    leak_findings,
+                }
+            })
+            .await;
+        cx.update(|cx| on_done(Ok(info), cx));
+    })
+    .detach();
+}
+
+/// Exports any workspace (active or inactive) into a `.zip` or `.getcat.enc` archive off the UI thread.
+pub fn export_workspace_archive(
+    target_id: Ulid,
+    opts: WorkspaceArchiveOptions,
+    dest_path: PathBuf,
+    workspace: Entity<Workspace>,
+    cx: &mut App,
+    on_done: impl FnOnce(Result<ExportArchiveReport, String>, &mut App) + 'static,
+) {
+    let is_active = handle(cx).is_some_and(|h| h.registry.active_workspace_id == Some(target_id));
+    if is_active {
+        store::flush_on_exit(&workspace, cx);
+    }
+    let Some((layout, ws_id, ws_name, ks, mem_local_secrets)) = handle(cx).and_then(|h| {
+        let entry = h.registry.get(target_id)?;
+        let mem_local = if is_active && h.local_vault_state == VaultUnlockState::Unlocked {
+            Some(h.local_secrets.clone())
+        } else {
+            None
+        };
+        Some((
+            entry.layout(&h.app_root),
+            entry.workspace_id,
+            entry.name.clone(),
+            h.keystore.clone(),
+            mem_local,
+        ))
+    }) else {
+        on_done(Err("Workspace not found".into()), cx);
+        return;
+    };
+
+    cx.spawn(async move |cx| {
+        let outcome = cx
+            .background_spawn(async move {
+                let loaded_local = if opts.preset == ArchivePreset::FullPersonalBackup
+                    && opts.include_local_secrets
+                {
+                    if let Some(mem) = mem_local_secrets {
+                        Some(mem)
+                    } else if layout.secrets_local_path().is_file() {
+                        let master = ks.get_master_key().map_err(|e| e.to_string())?.ok_or_else(
+                            || {
+                                "Master key not found in active keystore to decrypt local secrets"
+                                    .to_string()
+                            },
+                        )?;
+                        Some(
+                            LocalSecrets::load_encrypted(&layout.secrets_local_path(), &master)
+                                .map_err(|e| e.to_string())?,
+                        )
+                    } else {
+                        None
+                    }
+                } else {
+                    None
+                };
+
+                getcat_core::export::archive::export_workspace_archive(
+                    &layout,
+                    ws_id,
+                    &ws_name,
+                    &opts,
+                    loaded_local.as_ref(),
+                    &dest_path,
+                )
+                .map_err(|e| e.to_string())
+            })
+            .await;
+        cx.update(|cx| on_done(outcome, cx));
+    })
+    .detach();
+}
+
+/// Runs a read-only pre-flight inspection before migrating `target_id` to `target`.
+pub fn preflight_workspace_migration(
+    target_id: Ulid,
+    target: MigrationTarget,
+    workspace: Entity<Workspace>,
+    cx: &mut App,
+    on_done: impl FnOnce(Result<MigrationPreflight, String>, &mut App) + 'static,
+) {
+    let is_active = handle(cx).is_some_and(|h| h.registry.active_workspace_id == Some(target_id));
+    if is_active {
+        store::flush_on_exit(&workspace, cx);
+    }
+    let Some((manager, reg)) = handle(cx).map(|h| (h.manager.clone(), h.registry.clone())) else {
+        on_done(Err("Workspace state unavailable".into()), cx);
+        return;
+    };
+
+    cx.spawn(async move |cx| {
+        let outcome = cx
+            .background_spawn(async move {
+                manager
+                    .preflight_migration(&reg, target_id, &target)
+                    .map_err(|e| e.to_string())
+            })
+            .await;
+        cx.update(|cx| on_done(outcome, cx));
+    })
+    .detach();
+}
+
+/// Executes a guided transactional workspace migration on a background thread, updates the
+/// workspace registry, and hot-switches/reloads when needed.
+pub fn migrate_workspace_with_options(
+    target_id: Ulid,
+    opts: MigrationOptions,
+    workspace: Entity<Workspace>,
+    window: &mut Window,
+    cx: &mut App,
+    on_done: impl FnOnce(Result<MigrationReport, String>, &mut App) + 'static,
+) {
+    let is_active = handle(cx).is_some_and(|h| h.registry.active_workspace_id == Some(target_id));
+    if is_active {
+        store::flush_on_exit(&workspace, cx);
+        suppress_watcher(cx);
+    }
+    let Some((manager, mut reg, ks, layout, meta, mem_local, mem_team, prev_active_id)) =
+        handle(cx).and_then(|h| {
+            let (entry, layout, meta) = load_target_meta(h, target_id).ok()?;
+            let _ = entry;
+            let mem_local = if is_active && h.local_vault_state == VaultUnlockState::Unlocked {
+                Some(h.local_secrets.clone())
+            } else {
+                None
+            };
+            let mem_team = if is_active && h.team_vault_state == VaultUnlockState::Unlocked {
+                Some(h.team_secrets.clone())
+            } else {
+                None
+            };
+            Some((
+                h.manager.clone(),
+                h.registry.clone(),
+                h.keystore.clone(),
+                layout,
+                meta,
+                mem_local,
+                mem_team,
+                h.registry.active_workspace_id,
+            ))
+        })
+    else {
+        on_done(Err("Workspace state unavailable".into()), cx);
+        return;
+    };
+
+    let mode = opts.mode;
+    let window_handle = window.window_handle();
+    cx.spawn(async move |cx| {
+        let outcome = cx
+            .background_spawn(async move {
+                let existing_local = if let Some(mem) = mem_local {
+                    mem
+                } else if layout.secrets_local_path().is_file() {
+                    let master =
+                        ks.get_master_key()
+                            .map_err(|e| e.to_string())?
+                            .ok_or_else(|| {
+                                "Master key not found in active keystore to decrypt local secrets"
+                                    .to_string()
+                            })?;
+                    LocalSecrets::load_encrypted(&layout.secrets_local_path(), &master)
+                        .map_err(|e| e.to_string())?
+                } else {
+                    LocalSecrets::default()
+                };
+
+                let existing_team = if let Some(mem) = mem_team {
+                    mem
+                } else {
+                    load_team_secrets_silent(&layout, meta.as_ref(), target_id, &ks).0
+                };
+
+                let needs_sig = opts.target_encryption_mode
+                    == WorkspaceEncryptionMode::PostQuantumTeam
+                    || meta
+                        .as_ref()
+                        .is_some_and(|m| !m.security_policy.admins.is_empty());
+                let admin_sig = if needs_sig {
+                    Some(ensure_personal_admin_sig(&ks).map_err(|e| e.to_string())?)
+                } else {
+                    load_personal_admin_sig_silent(&ks).ok().flatten()
+                };
+                let creator_kem =
+                    if opts.target_encryption_mode == WorkspaceEncryptionMode::PostQuantumTeam {
+                        Some(ensure_personal_kem(&ks).map_err(|e| e.to_string())?)
+                    } else {
+                        None
+                    };
+
+                let needs_local_master =
+                    matches!(opts.secret_policy, SecretMigrationPolicy::KeepLocalOnly)
+                        || !existing_local.is_empty();
+                let local_master = if needs_local_master {
+                    Some(ks.get_or_create_master_key().map_err(|e| e.to_string())?)
+                } else {
+                    ks.get_master_key().ok().flatten()
+                };
+
+                let report = manager
+                    .execute_migration(
+                        &mut reg,
+                        target_id,
+                        &opts,
+                        &existing_local,
+                        &existing_team,
+                        local_master.as_deref(),
+                        admin_sig.as_ref(),
+                        creator_kem.as_ref(),
+                    )
+                    .map_err(|e| e.to_string())?;
+
+                if opts.target_encryption_mode == WorkspaceEncryptionMode::Passphrase
+                    && let Some(ref pass) = opts.passphrase
+                    && !pass.is_empty()
+                {
+                    ks.set_secret(
+                        &passphrase_account(report.entry.local_state_id),
+                        pass.as_bytes(),
+                    )
+                    .map_err(|e| e.to_string())?;
+                }
+
+                Ok::<_, String>((report, reg, creator_kem, admin_sig))
+            })
+            .await;
+
+        cx.update(|cx| match outcome {
+            Ok((report, reg, creator_kem, admin_sig)) => {
+                record_public_identity(cx, creator_kem.as_ref(), admin_sig.as_ref());
+                let switch_target = if is_active || mode == MigrationMode::CloneAsNew {
+                    Some(report.entry.local_state_id)
+                } else {
+                    None
+                };
+                if cx.has_global::<WorkspacesHandle>() {
+                    let h = cx.global_mut::<WorkspacesHandle>();
+                    h.registry = reg;
+                    if is_active {
+                        h.registry.active_workspace_id = None;
+                    } else if mode == MigrationMode::CloneAsNew {
+                        h.registry.active_workspace_id = prev_active_id;
+                    }
+                }
+                if let Some(id) = switch_target {
+                    let _ = window_handle.update(cx, |_, window, cx| {
+                        switch_to(id, workspace, window, cx);
+                    });
+                } else {
+                    cx.refresh_windows();
+                }
+                on_done(Ok(report), cx);
+            }
+            Err(err) => {
+                on_done(Err(err), cx);
+            }
+        });
+    })
+    .detach();
+}
+
+/// Inspects a `.zip` or `.getcat.enc` archive file on a background thread.
+pub fn inspect_archive_file(
+    archive_path: PathBuf,
+    passphrase: Option<String>,
+    cx: &mut App,
+    on_done: impl FnOnce(Result<InspectedArchive, String>, &mut App) + 'static,
+) {
+    let Some((manager, reg)) = handle(cx).map(|h| (h.manager.clone(), h.registry.clone())) else {
+        on_done(Err("Workspace state unavailable".into()), cx);
+        return;
+    };
+
+    cx.spawn(async move |cx| {
+        let outcome = cx
+            .background_spawn(async move {
+                getcat_core::export::archive::inspect_workspace_archive(
+                    &manager,
+                    &reg,
+                    &archive_path,
+                    passphrase.as_deref(),
+                )
+                .map_err(|e| e.to_string())
+            })
+            .await;
+        cx.update(|cx| on_done(outcome, cx));
+    })
+    .detach();
+}
+
+/// Imports a `.zip` or `.getcat.enc` workspace archive on a background thread and switches to it.
+pub fn import_workspace_from_archive(
+    opts: ImportArchiveOptions,
+    workspace: Entity<Workspace>,
+    window: &mut Window,
+    cx: &mut App,
+    on_done: impl FnOnce(Result<WorkspaceEntry, String>, &mut App) + 'static,
+) {
+    let Some((manager, mut reg, ks, prev_active_id)) = handle(cx).map(|h| {
+        (
+            h.manager.clone(),
+            h.registry.clone(),
+            h.keystore.clone(),
+            h.registry.active_workspace_id,
+        )
+    }) else {
+        on_done(Err("Workspace state unavailable".into()), cx);
+        return;
+    };
+
+    let window_handle = window.window_handle();
+    cx.spawn(async move |cx| {
+        let outcome = cx
+            .background_spawn(async move {
+                let local_master = if opts.restore_local_backup
+                    && opts
+                        .local_secrets_passphrase
+                        .as_deref()
+                        .is_some_and(|p| !p.is_empty())
+                {
+                    Some(ks.get_or_create_master_key().map_err(|e| e.to_string())?)
+                } else {
+                    None
+                };
+                let entry = getcat_core::export::archive::import_workspace_archive(
+                    &manager,
+                    &mut reg,
+                    &opts,
+                    local_master.as_deref(),
+                )
+                .map_err(|e| e.to_string())?;
+                Ok::<_, String>((entry, reg))
+            })
+            .await;
+
+        cx.update(|cx| match outcome {
+            Ok((entry, reg)) => {
+                let target_id = entry.local_state_id;
+                if cx.has_global::<WorkspacesHandle>() {
+                    let h = cx.global_mut::<WorkspacesHandle>();
+                    h.registry = reg;
+                    h.registry.active_workspace_id = if prev_active_id == Some(target_id) {
+                        None
+                    } else {
+                        prev_active_id
+                    };
+                }
+                let _ = window_handle.update(cx, |_, window, cx| {
+                    switch_to(target_id, workspace, window, cx);
+                });
+                on_done(Ok(entry), cx);
+            }
+            Err(err) => {
+                on_done(Err(err), cx);
+            }
+        });
     })
     .detach();
 }

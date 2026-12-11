@@ -10,13 +10,13 @@ Linux、Windows 三个平台的依赖并集，已排除仅测试期使用的 dev
 > 依赖变化后请重新生成本文件：`python3 scripts/gen-third-party.py`
 
 
-共 **970** 个第三方依赖，分属 **34** 种许可证声明。
+共 **974** 个第三方依赖，分属 **34** 种许可证声明。
 
 ## 依赖清单
 
 ### Apache-2.0 OR MIT
 
-_566 个依赖_
+_567 个依赖_
 
 | 依赖 | 版本 | 来源 | 备注 |
 | --- | --- | --- | --- |
@@ -470,6 +470,7 @@ _566 个依赖_
 | `triomphe` | 0.1.17 | [github.com/Manishearth/triomphe](https://github.com/Manishearth/triomphe) |  |
 | `ttf-parser` | 0.25.1 | [github.com/harfbuzz/ttf-parser](https://github.com/harfbuzz/ttf-parser) |  |
 | `tungstenite` | 0.30.0 | [github.com/snapview/tungstenite-rs](https://github.com/snapview/tungstenite-rs) |  |
+| `typed-path` | 0.13.0 | [github.com/chipsenkbeil/typed-path](https://github.com/chipsenkbeil/typed-path) |  |
 | `typenum` | 1.20.1 | [github.com/paholg/typenum](https://github.com/paholg/typenum) |  |
 | `unarray` | 0.1.4 | [github.com/cameron1024/unarray](https://github.com/cameron1024/unarray) |  |
 | `unicase` | 2.10.0 | [github.com/seanmonstar/unicase](https://github.com/seanmonstar/unicase) |  |
@@ -589,7 +590,7 @@ _566 个依赖_
 
 ### MIT
 
-_217 个依赖_
+_219 个依赖_
 
 | 依赖 | 版本 | 来源 | 备注 |
 | --- | --- | --- | --- |
@@ -662,6 +663,7 @@ _217 个依赖_
 | `minisign-verify` | 0.2.5 | [github.com/jedisct1/rust-minisign-verify](https://github.com/jedisct1/rust-minisign-verify) |  |
 | `mio` | 1.2.5 | [github.com/tokio-rs/mio](https://github.com/tokio-rs/mio) |  |
 | `new_debug_unreachable` | 1.0.6 | [github.com/mbrubeck/rust-debug-unreachable](https://github.com/mbrubeck/rust-debug-unreachable) |  |
+| `nix` | 0.32.0 | [github.com/nix-rust/nix](https://github.com/nix-rust/nix) |  |
 | `nom` | 7.1.3 | [github.com/Geal/nom](https://github.com/Geal/nom) |  |
 | `nom` | 8.0.0 | [github.com/rust-bakery/nom](https://github.com/rust-bakery/nom) |  |
 | `noop_proc_macro` | 0.3.0 | [github.com/lu-zero/noop_proc_macro](https://github.com/lu-zero/noop_proc_macro) |  |
@@ -805,6 +807,7 @@ _217 个依赖_
 | `zcheapstr` | 1.4.0 | [github.com/z-galaxy/zcheapstr/](https://github.com/z-galaxy/zcheapstr/) |  |
 | `zed-scap` | 0.0.8-zed | [github.com/helmerapp/scap](https://github.com/helmerapp/scap) |  |
 | `zed-xim` | 0.4.0-zed | [github.com/Riey/xim-rs](https://github.com/Riey/xim-rs) |  |
+| `zip` | 9.9.0 | [github.com/zip-rs/zip2](https://github.com/zip-rs/zip2) |  |
 | `zmij` | 1.0.23 | [github.com/dtolnay/zmij](https://github.com/dtolnay/zmij) |  |
 | `zruntime` | 0.2.4 | [github.com/z-galaxy/zruntime](https://github.com/z-galaxy/zruntime) |  |
 | `zvariant` | 5.15.1 | [github.com/z-galaxy/zbus/](https://github.com/z-galaxy/zbus/) |  |
@@ -1083,6 +1086,15 @@ _2 个依赖_
 | `moxcms` | 0.8.1 | [github.com/awxkee/moxcms.git](https://github.com/awxkee/moxcms.git) |  |
 | `pxfm` | 0.1.30 | [github.com/awxkee/pxfm](https://github.com/awxkee/pxfm) |  |
 
+### Apache-2.0 OR CC0-1.0 OR MIT-0
+
+_2 个依赖_
+
+| 依赖 | 版本 | 来源 | 备注 |
+| --- | --- | --- | --- |
+| `constant_time_eq` | 0.6.2 | [codeberg.org/cesarb/constant_time_eq](https://codeberg.org/cesarb/constant_time_eq) |  |
+| `dunce` | 1.0.5 | [gitlab.com/kornelski/dunce](https://gitlab.com/kornelski/dunce) |  |
+
 ### Apache-2.0 OR LGPL-2.1-or-later OR MIT
 
 _2 个依赖_
@@ -1173,14 +1185,6 @@ _1 个依赖_
 | 依赖 | 版本 | 来源 | 备注 |
 | --- | --- | --- | --- |
 | `imgref` | 1.12.3 | [github.com/kornelski/imgref](https://github.com/kornelski/imgref) |  |
-
-### Apache-2.0 OR CC0-1.0 OR MIT-0
-
-_1 个依赖_
-
-| 依赖 | 版本 | 来源 | 备注 |
-| --- | --- | --- | --- |
-| `dunce` | 1.0.5 | [gitlab.com/kornelski/dunce](https://gitlab.com/kornelski/dunce) |  |
 
 ### Apache-2.0 OR GPL-2.0
 

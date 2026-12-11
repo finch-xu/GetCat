@@ -260,7 +260,7 @@ impl Layout {
 
 /// 落盘目标的权限意图。临时文件在**创建时**就带上目标权限，避免出现"先 0644 后收紧"的窗口。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum FilePerms {
+pub(crate) enum FilePerms {
     /// 数据目录内部文件：固定 0600，不依赖调用方 umask（可能含明文 `Authorization` 等）。
     Private,
     /// 用户显式选择的"另存为"目标：按 0666 请求，由内核套 umask（通常得到 0644）。
@@ -271,7 +271,7 @@ enum FilePerms {
 /// Unix 上把 mode 交给 `open(2)`，内核会自动套 umask：`Private` 的 0600 不受影响，
 /// `User` 的 0666 会变成 `0o666 & !umask`，与 `File::create` 的结果一致。
 /// 非 unix 平台没有 mode 概念，一律用默认。
-fn temp_file_in(dir: &Path, perms: FilePerms) -> io::Result<NamedTempFile> {
+pub(crate) fn temp_file_in(dir: &Path, perms: FilePerms) -> io::Result<NamedTempFile> {
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;

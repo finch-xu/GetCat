@@ -98,6 +98,7 @@ lsp-types = "0.97.0"
 # 命令行参数解析（getcat-cli）
 clap = { version = "4.6.10", default-features = false, features = ["std", "derive", "help", "usage", "error-context"] }
 flate2 = "1.1.11"
+zip = { version = "9.9.0", default-features = false, features = ["deflate-flate2"] }
 # Sandboxed JS pre/post script runtime (QuickJS-NG, MIT)
 rquickjs = "0.15.0"
 

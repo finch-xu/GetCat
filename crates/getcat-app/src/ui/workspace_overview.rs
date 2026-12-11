@@ -37,7 +37,8 @@ use crate::state::workspace::{FolderNameTarget, Workspace};
 use crate::state::workspaces::{self, SyncUiStatus, VaultUnlockState};
 use crate::ui::variables_sheet::SheetScope;
 use crate::ui::workspace_dialog::{
-    WorkspaceDialogTab, encryption_mode_label, parse_hex_color, provider_preset_label,
+    WorkspaceDialogTab, encryption_mode_label, open_export_workspace_dialog,
+    open_migrate_workspace_dialog, parse_hex_color, provider_preset_label,
 };
 use crate::ui::{
     badge_chip_bg, badge_color, card, format_history_time, section_label, spring_slide_animation,
@@ -327,6 +328,20 @@ impl Workspace {
                                         this.open_import_sheet(window, cx);
                                     })),
                             )
+                            .when_some(active.map(|e| e.local_state_id), |row, active_id| {
+                                row.child(
+                                    Button::new("overview-export")
+                                        .outline()
+                                        .small()
+                                        .label(tr!("workspaces.overview_export_archive"))
+                                        .on_click(cx.listener(move |_, _, window, cx| {
+                                            let host = cx.entity().downgrade();
+                                            open_export_workspace_dialog(
+                                                active_id, None, host, window, cx,
+                                            );
+                                        })),
+                                )
+                            })
                             .child(
                                 Button::new("overview-ws-settings")
                                     .outline()
@@ -1218,6 +1233,20 @@ impl Workspace {
                                             .on_click(move |_, _, cx| {
                                                 cx.reveal_path(Path::new(&p));
                                             }),
+                                    )
+                                })
+                                .when_some(active.map(|e| e.local_state_id), |r, active_id| {
+                                    r.child(
+                                        Button::new("overview-migrate-dir")
+                                            .outline()
+                                            .xsmall()
+                                            .label(tr!("workspaces.migrate_folder"))
+                                            .on_click(cx.listener(move |_, _, window, cx| {
+                                                let host = cx.entity().downgrade();
+                                                open_migrate_workspace_dialog(
+                                                    active_id, None, host, window, cx,
+                                                );
+                                            })),
                                     )
                                 }),
                         ),

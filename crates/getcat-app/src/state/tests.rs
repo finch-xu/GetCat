@@ -14198,3 +14198,332 @@ fn non_pq_workspaces_do_not_attach_admins_even_when_identity_exists(cx: &mut Tes
         }
     });
 }
+
+#[gpui_kit::test]
+fn workspace_export_and_import_archive_roundtrip_via_handle(cx: &mut TestAppContext) {
+    use crate::state::workspaces;
+    use getcat_core::export::archive::{
+        ImportArchiveOptions, InspectedArchive, WorkspaceArchiveOptions,
+    };
+    use getcat_core::workspace::{
+        CreateWorkspaceOptions, DuplicateStrategy, MigrationTarget, WorkspaceEncryptionMode,
+        WorkspaceStorage, WorkspaceSyncConfig,
+    };
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
+    cx.executor().allow_parking();
+    let dir = tempfile::tempdir().unwrap();
+    let app_root = dir.path().join("app");
+    let initial = workspaces::open_initial(app_root, false);
+    let mut loaded = initial.loaded;
+    let store_res = initial.store;
+    let handle = initial.handle;
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+        crate::theme::install(cx);
+        crate::bridge::init(cx);
+        cx.set_global(handle);
+        crate::state::store::install(cx, store_res);
+        crate::state::settings::install(cx, initial.app_settings);
+        variables::install(cx, loaded.variables.take(), true);
+        collections::install(cx, loaded.collections.take(), true);
+        crate::state::cookies::load(cx, loaded.cookies.take(), true);
+        crate::state::oauth::load(cx, loaded.oauth_tokens.take(), true);
+    });
+
+    let (ws, visual_cx) = cx.add_window_view(|window, cx| Workspace::restore(loaded, window, cx));
+    visual_cx.run_until_parked();
+
+    let created_id = visual_cx.update(|window, cx| {
+        let entry = workspaces::create_workspace_with_options(
+            CreateWorkspaceOptions {
+                name: "Export Source".into(),
+                encryption_mode: WorkspaceEncryptionMode::Plaintext,
+                ..Default::default()
+            },
+            None,
+            None,
+            true,
+            ws.clone(),
+            window,
+            cx,
+        )
+        .unwrap();
+        entry.local_state_id
+    });
+    wait_until(visual_cx, |cx| {
+        cx.read(|app| {
+            let h = workspaces::handle(app).unwrap();
+            !h.switching && h.registry.active_workspace_id == Some(created_id)
+        })
+    });
+
+    visual_cx.update(|window, cx| {
+        variables::update(cx, |sets| {
+            let mut env = Environment::new("prod");
+            let mut sec = Variable::new("API_SECRET", "plain-leak-value");
+            sec.secret = true;
+            env.variables.push(sec);
+            sets.environments.push(env);
+        });
+        let tab = ws.read(cx).active_tab();
+        tab.update(cx, |t, cx| {
+            t.load_draft(
+                &RequestDraft {
+                    url: "https://api.export.test/v1".into(),
+                    ..Default::default()
+                },
+                window,
+                cx,
+            );
+        });
+        ws.update(cx, |w, cx| w.finish_save(tab, "ExportReq".into(), None, cx));
+    });
+
+    let zip_path = dir.path().join("workspace-export.zip");
+    let export_done: Rc<RefCell<Option<Result<usize, String>>>> = Rc::new(RefCell::new(None));
+    let export_done_cb = export_done.clone();
+    let zip_path_arg = zip_path.clone();
+    visual_cx.update(|_, cx| {
+        workspaces::export_workspace_archive(
+            created_id,
+            WorkspaceArchiveOptions::default(),
+            zip_path_arg,
+            ws.clone(),
+            cx,
+            move |res, _| {
+                *export_done_cb.borrow_mut() = Some(res.map(|r| r.stripped_secret_count));
+            },
+        );
+    });
+    wait_until(visual_cx, |_| export_done.borrow().is_some());
+    assert_eq!(export_done.borrow().as_ref().unwrap(), &Ok(1));
+
+    let insp_done: Rc<RefCell<Option<Result<InspectedArchive, String>>>> =
+        Rc::new(RefCell::new(None));
+    let insp_cb = insp_done.clone();
+    visual_cx.update(|_, cx| {
+        workspaces::inspect_archive_file(zip_path.clone(), None, cx, move |res, _| {
+            *insp_cb.borrow_mut() = Some(res);
+        });
+    });
+    wait_until(visual_cx, |_| insp_done.borrow().is_some());
+    let inspected = insp_done
+        .borrow()
+        .as_ref()
+        .unwrap()
+        .as_ref()
+        .unwrap()
+        .clone();
+    assert_eq!(inspected.request_count, 1);
+    assert_eq!(inspected.environment_count, 1);
+
+    let git_repo = dir.path().join("team-repo");
+    std::fs::create_dir_all(git_repo.join(".git")).unwrap();
+    let target_dir = git_repo.join(".getcat");
+
+    let import_done: Rc<RefCell<Option<Result<Ulid, String>>>> = Rc::new(RefCell::new(None));
+    let import_cb = import_done.clone();
+    visual_cx.update(|window, cx| {
+        workspaces::import_workspace_from_archive(
+            ImportArchiveOptions {
+                archive_path: zip_path,
+                archive_passphrase: None,
+                local_secrets_passphrase: None,
+                target: MigrationTarget::External(target_dir.clone()),
+                display_name: Some("Imported Copy".into()),
+                color: None,
+                restore_local_backup: false,
+                duplicate_strategy: DuplicateStrategy::OpenAsIndependentCopy,
+                read_only: false,
+            },
+            ws.clone(),
+            window,
+            cx,
+            move |res, _| {
+                *import_cb.borrow_mut() = Some(res.map(|e| e.local_state_id));
+            },
+        );
+    });
+    wait_until(visual_cx, |_| import_done.borrow().is_some());
+    let imported_id = *import_done.borrow().as_ref().unwrap().as_ref().unwrap();
+    wait_until(visual_cx, |cx| {
+        cx.read(|app| {
+            let h = workspaces::handle(app).unwrap();
+            !h.switching && h.registry.active_workspace_id == Some(imported_id)
+        })
+    });
+
+    visual_cx.read(|app| {
+        let h = workspaces::handle(app).unwrap();
+        let entry = h.registry.get(imported_id).unwrap();
+        assert_eq!(entry.sync, WorkspaceSyncConfig::GitWatch);
+        assert!(matches!(entry.storage, WorkspaceStorage::External { .. }));
+        assert_eq!(ws.read(app).saved().len(), 1);
+        assert!(
+            variables::variables(app).environments[0].variables[0]
+                .value
+                .is_empty()
+        );
+    });
+}
+
+#[gpui_kit::test]
+fn workspace_guided_migration_updates_registry_encryption_and_switches_layout(
+    cx: &mut TestAppContext,
+) {
+    use crate::state::workspaces;
+    use getcat_core::workspace::{
+        CreateWorkspaceOptions, MigrationMode, MigrationOptions, MigrationPreflight,
+        MigrationReport, MigrationTarget, PolicyVerification, SecretMigrationPolicy,
+        WorkspaceEncryptionMode, WorkspaceStorage, WorkspaceSyncConfig,
+    };
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
+    cx.executor().allow_parking();
+    let dir = tempfile::tempdir().unwrap();
+    let app_root = dir.path().join("app");
+    let initial = workspaces::open_initial(app_root, false);
+    let mut loaded = initial.loaded;
+    let store_res = initial.store;
+    let handle = initial.handle;
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+        crate::theme::install(cx);
+        crate::bridge::init(cx);
+        cx.set_global(handle);
+        crate::state::store::install(cx, store_res);
+        crate::state::settings::install(cx, initial.app_settings);
+        variables::install(cx, loaded.variables.take(), true);
+        collections::install(cx, loaded.collections.take(), true);
+        crate::state::cookies::load(cx, loaded.cookies.take(), true);
+        crate::state::oauth::load(cx, loaded.oauth_tokens.take(), true);
+    });
+
+    let (ws, visual_cx) = cx.add_window_view(|window, cx| Workspace::restore(loaded, window, cx));
+    visual_cx.run_until_parked();
+
+    let src_id = visual_cx.update(|window, cx| {
+        workspaces::create_workspace_with_options(
+            CreateWorkspaceOptions {
+                name: "Local Scratch".into(),
+                encryption_mode: WorkspaceEncryptionMode::Plaintext,
+                ..Default::default()
+            },
+            None,
+            None,
+            true,
+            ws.clone(),
+            window,
+            cx,
+        )
+        .unwrap()
+        .local_state_id
+    });
+    wait_until(visual_cx, |cx| {
+        cx.read(|app| {
+            let h = workspaces::handle(app).unwrap();
+            !h.switching && h.registry.active_workspace_id == Some(src_id)
+        })
+    });
+
+    visual_cx.update(|_, cx| {
+        variables::update(cx, |sets| {
+            let mut sec = Variable::new("TEAM_API_KEY", "sk-promoted-999");
+            sec.secret = true;
+            sets.globals.push(sec);
+        });
+    });
+
+    let git_repo = dir.path().join("shared-repo");
+    std::fs::create_dir_all(git_repo.join(".git")).unwrap();
+    std::fs::write(git_repo.join(".git/HEAD"), "ref: refs/heads/develop\n").unwrap();
+    let target_dir = git_repo.join(".getcat");
+
+    let pf_done: Rc<RefCell<Option<Result<MigrationPreflight, String>>>> =
+        Rc::new(RefCell::new(None));
+    let pf_cb = pf_done.clone();
+    visual_cx.update(|_, cx| {
+        workspaces::preflight_workspace_migration(
+            src_id,
+            MigrationTarget::External(target_dir.clone()),
+            ws.clone(),
+            cx,
+            move |res, _| {
+                *pf_cb.borrow_mut() = Some(res);
+            },
+        );
+    });
+    wait_until(visual_cx, |_| pf_done.borrow().is_some());
+    let pf = pf_done.borrow().as_ref().unwrap().as_ref().unwrap().clone();
+    assert!(pf.is_git_repo);
+    assert_eq!(pf.git_branch.as_deref(), Some("develop"));
+    assert_eq!(pf.plaintext_secret_count, 1);
+
+    let mig_done: Rc<RefCell<Option<Result<MigrationReport, String>>>> =
+        Rc::new(RefCell::new(None));
+    let mig_cb = mig_done.clone();
+    visual_cx.update(|window, cx| {
+        workspaces::migrate_workspace_with_options(
+            src_id,
+            MigrationOptions {
+                target: MigrationTarget::External(target_dir.clone()),
+                mode: MigrationMode::MoveAndSwitch,
+                target_encryption_mode: WorkspaceEncryptionMode::PostQuantumTeam,
+                creator_label: "Alice".into(),
+                passphrase: None,
+                initial_recipients: vec![],
+                secret_policy: SecretMigrationPolicy::PromoteToTeamSecrets {
+                    allowed_hosts: vec![],
+                    include_existing_local_secrets: false,
+                },
+                enable_git_watch: true,
+                write_gitignore: true,
+                cleanup_source_managed: true,
+                new_name: None,
+            },
+            ws.clone(),
+            window,
+            cx,
+            move |res, _| {
+                *mig_cb.borrow_mut() = Some(res);
+            },
+        );
+    });
+    wait_until(visual_cx, |_| mig_done.borrow().is_some());
+    let report = mig_done
+        .borrow()
+        .as_ref()
+        .unwrap()
+        .as_ref()
+        .unwrap()
+        .clone();
+    assert_eq!(report.promoted_to_team_secrets, 1);
+    assert!(report.cleaned_source);
+
+    wait_until(visual_cx, |cx| {
+        cx.read(|app| {
+            let h = workspaces::handle(app).unwrap();
+            !h.switching
+                && h.registry.active_workspace_id == Some(src_id)
+                && matches!(
+                    h.registry.get(src_id).map(|e| &e.storage),
+                    Some(WorkspaceStorage::External { .. })
+                )
+        })
+    });
+
+    visual_cx.read(|app| {
+        let h = workspaces::handle(app).unwrap();
+        let entry = h.registry.get(src_id).unwrap();
+        assert_eq!(entry.sync, WorkspaceSyncConfig::GitWatch);
+        assert_eq!(h.git_branch.as_deref(), Some("develop"));
+        assert_eq!(h.policy_verification, PolicyVerification::Valid);
+        assert_eq!(h.team_vault_state, workspaces::VaultUnlockState::Unlocked);
+        assert_eq!(h.team_secrets.globals[0].value, "sk-promoted-999");
+        let globals_raw = std::fs::read_to_string(target_dir.join("globals.json")).unwrap();
+        assert!(!globals_raw.contains("sk-promoted-999"));
+    });
+}
