@@ -31,7 +31,10 @@ use gpui_kit::{
 use crate::i18n::tr;
 use crate::state::workspaces::{self, SyncUiStatus, WorkspaceDetailInfo};
 
-use super::{SyncBackendKind, WorkspacesDialogView, form_row, provider_preset_label, section_card};
+use super::{
+    SyncBackendKind, WorkspacesDialogView, form_row, provider_preset_label, section_card,
+    section_card_with_action,
+};
 
 impl WorkspacesDialogView {
     fn apply_detail_s3_preset(
@@ -303,118 +306,134 @@ impl WorkspacesDialogView {
                 };
                 let is_syncing = matches!(info.sync_status, SyncUiStatus::Syncing);
                 let ro = entry.read_only || cfg.read_only();
-                section_card(tr!("workspaces.sync_status_card_title"), cx)
-                    .child(
-                        h_flex()
-                            .gap_2()
-                            .items_center()
-                            .flex_wrap()
-                            .child(Tag::info().xsmall().child(provider_tag))
-                            .when(cfg.e2ee(), |r| {
-                                r.child(Tag::primary().xsmall().child("E2EE"))
-                            })
-                            .when(ro, |r| {
-                                r.child(
-                                    Tag::warning()
-                                        .xsmall()
-                                        .child(tr!("workspaces.read_only_badge")),
-                                )
-                            })
-                            .child(
-                                div()
-                                    .text_xs()
-                                    .font_family(cx.theme().mono_font_family.clone())
-                                    .truncate()
-                                    .child(cfg.summary()),
-                            ),
-                    )
-                    .child(div().text_xs().text_color(muted).child(last_sync_text))
-                    .child(
-                        h_flex()
-                            .pt_1()
-                            .gap_2()
-                            .flex_wrap()
-                            .child(
-                                Button::new("ws-det-sync-now")
-                                    .primary()
-                                    .small()
-                                    .disabled(is_syncing)
-                                    .label(if ro {
-                                        tr!("workspaces.sync_pull_only_action")
-                                    } else {
-                                        tr!("workspaces.sync_now")
-                                    })
-                                    .on_click(cx.listener(move |this, _, window, cx| {
-                                        if let Some(ws) = this.host.upgrade() {
-                                            workspaces::trigger_workspace_remote_sync(
-                                                target_id, ws, window, cx,
-                                            );
-                                        }
-                                    })),
-                            )
-                            .child(
-                                Button::new("ws-det-copy-tpl")
-                                    .outline()
-                                    .small()
-                                    .label(tr!("workspaces.sync_copy_template"))
-                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                        if let Some(tpl) =
-                                            workspaces::export_workspace_sync_template(
-                                                target_id, cx,
-                                            )
-                                        {
-                                            cx.write_to_clipboard(ClipboardItem::new_string(tpl));
-                                            this.set_notice(
-                                                false,
-                                                tr!("workspaces.copied_notice"),
-                                                cx,
-                                            );
-                                        }
-                                    })),
-                            )
-                            .child(div().flex_1())
-                            .child(
-                                Button::new("ws-det-toggle-cfg")
-                                    .ghost()
-                                    .small()
-                                    .label(if self.sync_config_expanded {
-                                        tr!("workspaces.sync_hide_config")
-                                    } else {
-                                        tr!("workspaces.sync_edit_config")
-                                    })
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        this.sync_config_expanded = !this.sync_config_expanded;
-                                        cx.notify();
-                                    })),
-                            )
-                            .child(
-                                Button::new("ws-det-disconnect-sync")
-                                    .ghost()
-                                    .small()
-                                    .label(tr!("workspaces.sync_disconnect_action"))
-                                    .on_click(cx.listener(move |this, _, window, cx| {
-                                        match workspaces::disconnect_workspace_remote_sync(
-                                            target_id, cx,
-                                        ) {
-                                            Ok(()) => {
-                                                this.load_detail_inputs(target_id, window, cx);
-                                                this.set_notice(false, tr!("common.done"), cx);
-                                            }
-                                            Err(e) => this.set_notice(true, e.to_string(), cx),
-                                        }
-                                    })),
-                            ),
-                    )
-                    .into_any_element()
-            }
-            None => section_card(tr!("workspaces.sync_status_card_title"), cx)
-                .child(
-                    div()
-                        .text_xs()
-                        .text_color(muted)
-                        .child(tr!("workspaces.sync_not_configured_hint")),
+                section_card_with_action(
+                    tr!("workspaces.sync_status_card_title"),
+                    Button::new("ws-det-sync-docs-cfg")
+                        .ghost()
+                        .xsmall()
+                        .label(tr!("workspaces.learn_sync_docs"))
+                        .on_click(|_, _, cx| {
+                            let url = crate::i18n::docs_url("sync", cx);
+                            cx.open_url(&url);
+                        }),
+                    cx,
                 )
-                .into_any_element(),
+                .child(
+                    h_flex()
+                        .gap_2()
+                        .items_center()
+                        .flex_wrap()
+                        .child(Tag::info().xsmall().child(provider_tag))
+                        .when(cfg.e2ee(), |r| {
+                            r.child(Tag::primary().xsmall().child("E2EE"))
+                        })
+                        .when(ro, |r| {
+                            r.child(
+                                Tag::warning()
+                                    .xsmall()
+                                    .child(tr!("workspaces.read_only_badge")),
+                            )
+                        })
+                        .child(
+                            div()
+                                .text_xs()
+                                .font_family(cx.theme().mono_font_family.clone())
+                                .truncate()
+                                .child(cfg.summary()),
+                        ),
+                )
+                .child(div().text_xs().text_color(muted).child(last_sync_text))
+                .child(
+                    h_flex()
+                        .pt_1()
+                        .gap_2()
+                        .flex_wrap()
+                        .child(
+                            Button::new("ws-det-sync-now")
+                                .primary()
+                                .small()
+                                .disabled(is_syncing)
+                                .label(if ro {
+                                    tr!("workspaces.sync_pull_only_action")
+                                } else {
+                                    tr!("workspaces.sync_now")
+                                })
+                                .on_click(cx.listener(move |this, _, window, cx| {
+                                    if let Some(ws) = this.host.upgrade() {
+                                        workspaces::trigger_workspace_remote_sync(
+                                            target_id, ws, window, cx,
+                                        );
+                                    }
+                                })),
+                        )
+                        .child(
+                            Button::new("ws-det-copy-tpl")
+                                .outline()
+                                .small()
+                                .label(tr!("workspaces.sync_copy_template"))
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    if let Some(tpl) =
+                                        workspaces::export_workspace_sync_template(target_id, cx)
+                                    {
+                                        cx.write_to_clipboard(ClipboardItem::new_string(tpl));
+                                        this.set_notice(false, tr!("workspaces.copied_notice"), cx);
+                                    }
+                                })),
+                        )
+                        .child(div().flex_1())
+                        .child(
+                            Button::new("ws-det-toggle-cfg")
+                                .ghost()
+                                .small()
+                                .label(if self.sync_config_expanded {
+                                    tr!("workspaces.sync_hide_config")
+                                } else {
+                                    tr!("workspaces.sync_edit_config")
+                                })
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.sync_config_expanded = !this.sync_config_expanded;
+                                    cx.notify();
+                                })),
+                        )
+                        .child(
+                            Button::new("ws-det-disconnect-sync")
+                                .ghost()
+                                .small()
+                                .label(tr!("workspaces.sync_disconnect_action"))
+                                .on_click(cx.listener(move |this, _, window, cx| {
+                                    match workspaces::disconnect_workspace_remote_sync(
+                                        target_id, cx,
+                                    ) {
+                                        Ok(()) => {
+                                            this.load_detail_inputs(target_id, window, cx);
+                                            this.set_notice(false, tr!("common.done"), cx);
+                                        }
+                                        Err(e) => this.set_notice(true, e.to_string(), cx),
+                                    }
+                                })),
+                        ),
+                )
+                .into_any_element()
+            }
+            None => section_card_with_action(
+                tr!("workspaces.sync_status_card_title"),
+                Button::new("ws-det-sync-docs-empty")
+                    .ghost()
+                    .xsmall()
+                    .label(tr!("workspaces.learn_sync_docs"))
+                    .on_click(|_, _, cx| {
+                        let url = crate::i18n::docs_url("sync", cx);
+                        cx.open_url(&url);
+                    }),
+                cx,
+            )
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(muted)
+                    .child(tr!("workspaces.sync_not_configured_hint")),
+            )
+            .into_any_element(),
         };
 
         // Connection Config card

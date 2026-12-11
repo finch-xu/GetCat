@@ -14107,3 +14107,94 @@ fn workspace_overview_preserves_tabs_and_renders_across_themes(cx: &mut TestAppC
         });
     });
 }
+
+#[gpui_kit::test]
+fn non_pq_workspaces_do_not_attach_admins_even_when_identity_exists(cx: &mut TestAppContext) {
+    use crate::state::workspaces;
+    use getcat_core::workspace::{
+        CreateWorkspaceOptions, UserWorkspaceRole, WorkspaceEncryptionMode,
+    };
+
+    cx.executor().allow_parking();
+    let dir = tempfile::tempdir().unwrap();
+    let initial = workspaces::open_initial(dir.path().to_path_buf(), false);
+    let mut loaded = initial.loaded;
+    let store_res = initial.store;
+    let handle = initial.handle;
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+        crate::theme::install(cx);
+        crate::bridge::init(cx);
+        cx.set_global(handle);
+        crate::state::store::install(cx, store_res);
+        crate::state::settings::install(cx, initial.app_settings);
+        variables::install(cx, loaded.variables.take(), true);
+        collections::install(cx, loaded.collections.take(), true);
+        crate::state::cookies::load(cx, loaded.cookies.take(), true);
+        crate::state::oauth::load(cx, loaded.oauth_tokens.take(), true);
+    });
+
+    let (ws, visual_cx) = cx.add_window_view(|window, cx| Workspace::restore(loaded, window, cx));
+    visual_cx.run_until_parked();
+
+    visual_cx.update(|window, cx| {
+        // Create a PostQuantumTeam workspace first so personal device identity is initialized.
+        let pq_opts = CreateWorkspaceOptions {
+            name: "Shared PQ".into(),
+            encryption_mode: WorkspaceEncryptionMode::PostQuantumTeam,
+            ..Default::default()
+        };
+        let pq_entry = workspaces::create_workspace_with_options(
+            pq_opts,
+            None,
+            None,
+            false,
+            ws.clone(),
+            window,
+            cx,
+        )
+        .unwrap();
+        let pq_detail = workspaces::inspect_entry_detail(cx, pq_entry.local_state_id).unwrap();
+        assert_eq!(
+            pq_detail
+                .snapshot
+                .meta
+                .as_ref()
+                .unwrap()
+                .security_policy
+                .admins[0]
+                .label,
+            "admin"
+        );
+        assert_eq!(pq_detail.snapshot.user_role, UserWorkspaceRole::Admin);
+
+        // Now create Plaintext and LocalOnly workspaces; neither should attach admins.
+        for (name, mode) in [
+            ("Local Plain", WorkspaceEncryptionMode::Plaintext),
+            ("Local Encrypted", WorkspaceEncryptionMode::LocalOnly),
+        ] {
+            let opts = CreateWorkspaceOptions {
+                name: name.into(),
+                encryption_mode: mode,
+                ..Default::default()
+            };
+            let entry = workspaces::create_workspace_with_options(
+                opts,
+                None,
+                None,
+                false,
+                ws.clone(),
+                window,
+                cx,
+            )
+            .unwrap();
+            let detail = workspaces::inspect_entry_detail(cx, entry.local_state_id).unwrap();
+            let meta = detail.snapshot.meta.as_ref().unwrap();
+            assert!(
+                meta.security_policy.admins.is_empty(),
+                "{name} should have no admins"
+            );
+            assert_eq!(detail.snapshot.user_role, UserWorkspaceRole::LocalOwner);
+        }
+    });
+}

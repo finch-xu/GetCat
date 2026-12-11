@@ -228,6 +228,36 @@ pub(super) fn section_card(title: impl Into<SharedString>, cx: &App) -> Div {
         )
 }
 
+/// Grouped settings card with a right-aligned header action (e.g. a documentation link).
+pub(super) fn section_card_with_action(
+    title: impl Into<SharedString>,
+    action: impl IntoElement,
+    cx: &App,
+) -> Div {
+    v_flex()
+        .w_full()
+        .p_3p5()
+        .gap_2p5()
+        .rounded(cx.theme().radius)
+        .border_1()
+        .border_color(cx.theme().border)
+        .child(
+            h_flex()
+                .w_full()
+                .justify_between()
+                .items_center()
+                .gap_2()
+                .child(
+                    div()
+                        .text_xs()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(cx.theme().foreground)
+                        .child(title.into()),
+                )
+                .child(action),
+        )
+}
+
 struct DeleteWorkspaceConfirmView {
     pending: PendingDelete,
     parent: WeakEntity<WorkspacesDialogView>,

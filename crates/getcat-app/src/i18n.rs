@@ -110,6 +110,31 @@ pub fn current(cx: &App) -> &'static str {
     cx.try_global::<Locale>().map(|l| l.0).unwrap_or(EN)
 }
 
+/// Builds a localized documentation URL on `getcat.io` for the given `rust-i18n` locale code.
+///
+/// An empty `slug` resolves to the docs index (`/docs` or `/<lang>/docs`), while non-empty
+/// slugs append `/docs/<slug>` (preserving optional `#anchor` suffixes).
+pub fn docs_url_for_locale(locale: &str, slug: &str) -> String {
+    let prefix = match locale {
+        ZH_CN => "/zh/",
+        ZH_TW => "/zh-TW/",
+        JA => "/ja/",
+        FR => "/fr/",
+        _ => "/",
+    };
+    let clean = slug.trim_start_matches('/');
+    if clean.is_empty() {
+        format!("{}{}docs", crate::brand::WEBSITE_URL, prefix)
+    } else {
+        format!("{}{}docs/{}", crate::brand::WEBSITE_URL, prefix, clean)
+    }
+}
+
+/// Returns the localized documentation URL for the active UI locale.
+pub fn docs_url(slug: &str, cx: &App) -> String {
+    docs_url_for_locale(current(cx), slug)
+}
+
 /// 系统首选语言列表（macOS 读「语言与地区」的顺序；Linux 读 LANG / LC_ALL）。
 ///
 /// 测试里返回空列表：`settings::install` 会按它解析语言，测试断言不能依赖宿主机的系统语言
@@ -301,6 +326,27 @@ mod tests {
         assert_eq!(
             gpui_kit::component::_rust_i18n_translate(ZH_CN, "Dialog.cancel").as_ref(),
             "取消"
+        );
+    }
+
+    #[test]
+    fn docs_urls_match_website_language_paths() {
+        assert_eq!(docs_url_for_locale(EN, ""), "https://getcat.io/docs");
+        assert_eq!(
+            docs_url_for_locale(ZH_CN, "encryption"),
+            "https://getcat.io/zh/docs/encryption"
+        );
+        assert_eq!(
+            docs_url_for_locale(ZH_TW, "/sync"),
+            "https://getcat.io/zh-TW/docs/sync"
+        );
+        assert_eq!(
+            docs_url_for_locale(JA, "encryption#post-quantum"),
+            "https://getcat.io/ja/docs/encryption#post-quantum"
+        );
+        assert_eq!(
+            docs_url_for_locale(FR, "workspaces"),
+            "https://getcat.io/fr/docs/workspaces"
         );
     }
 }

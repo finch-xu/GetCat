@@ -1147,7 +1147,7 @@ pub fn toggle_workspace_encryption(cx: &mut App, enabled: bool) -> Result<(), Wo
         Some(m) if !m.security_policy.admins.is_empty() => m,
         Some(m) => {
             let kem = ensure_personal_kem(&ks)?;
-            let mut signed = WorkspaceMeta::new_signed(&m.name, "Owner", &admin_sig, &kem)?;
+            let mut signed = WorkspaceMeta::new_signed(&m.name, "admin", &admin_sig, &kem)?;
             signed.id = m.id;
             signed.description = m.description;
             signed.default_request = m.default_request;
@@ -1158,7 +1158,7 @@ pub fn toggle_workspace_encryption(cx: &mut App, enabled: bool) -> Result<(), Wo
         None => {
             let entry = entry_opt.ok_or(WorkspaceError::AdminRequired)?;
             let kem = ensure_personal_kem(&ks)?;
-            let mut m = WorkspaceMeta::new_signed(&entry.name, "Owner", &admin_sig, &kem)?;
+            let mut m = WorkspaceMeta::new_signed(&entry.name, "admin", &admin_sig, &kem)?;
             m.id = entry.workspace_id;
             m.sign_policy(m.security_policy.admins[0].id, &admin_sig)?;
             created_kem = Some(kem);
@@ -1201,7 +1201,7 @@ pub fn add_team_recipient(
         Some(m) if !m.security_policy.admins.is_empty() => m,
         Some(m) => {
             let kem = ensure_personal_kem(&ks)?;
-            let mut signed = WorkspaceMeta::new_signed(&m.name, "Owner", &admin_sig, &kem)?;
+            let mut signed = WorkspaceMeta::new_signed(&m.name, "admin", &admin_sig, &kem)?;
             signed.id = m.id;
             signed.description = m.description;
             signed.default_request = m.default_request;
@@ -1211,7 +1211,7 @@ pub fn add_team_recipient(
         }
         None => {
             let kem = ensure_personal_kem(&ks)?;
-            let mut m = WorkspaceMeta::new_signed(&entry.name, "Owner", &admin_sig, &kem)?;
+            let mut m = WorkspaceMeta::new_signed(&entry.name, "admin", &admin_sig, &kem)?;
             m.id = entry.workspace_id;
             m.sign_policy(m.security_policy.admins[0].id, &admin_sig)?;
             created_kem = Some(kem);
@@ -1459,7 +1459,7 @@ pub fn create_managed(
         &mut reg,
         name,
         color,
-        "Owner",
+        "admin",
         admin_sig.as_ref(),
         kem.as_ref(),
     )?;
@@ -1508,7 +1508,7 @@ pub fn create_external(
         name,
         color,
         dir,
-        "Owner",
+        "admin",
         admin_sig.as_ref(),
         kem.as_ref(),
     )?;
@@ -2102,14 +2102,9 @@ pub fn create_workspace_with_options(
     window: &mut Window,
     cx: &mut App,
 ) -> Result<WorkspaceEntry, WorkspaceError> {
-    let (manager, mut reg, ks, has_identity) = {
+    let (manager, mut reg, ks) = {
         let h = cx.global::<WorkspacesHandle>();
-        (
-            h.manager.clone(),
-            h.registry.clone(),
-            h.keystore.clone(),
-            h.public_identity.is_complete(),
-        )
+        (h.manager.clone(), h.registry.clone(), h.keystore.clone())
     };
 
     let (admin_sig, kem) = match opts.encryption_mode {
@@ -2120,15 +2115,11 @@ pub fn create_workspace_with_options(
             record_public_identity(cx, Some(&kem), Some(&sig));
             (Some(sig), Some(kem))
         }
-        _ => {
-            if has_identity {
-                (
-                    load_personal_admin_sig_silent(&ks).ok().flatten(),
-                    load_personal_kem_silent(&ks).ok().flatten(),
-                )
-            } else {
-                (None, None)
-            }
+        WorkspaceEncryptionMode::Passphrase
+        | WorkspaceEncryptionMode::LocalOnly
+        | WorkspaceEncryptionMode::Plaintext => {
+            // Keep non-PQ workspaces purely LocalOwner unless upgraded later in Security settings.
+            (None, None)
         }
     };
 
@@ -2419,7 +2410,7 @@ pub fn set_workspace_encryption_mode(
                 && let Some(ref sig) = admin_sig
             {
                 let kem = ensure_personal_kem(&ks)?;
-                let mut signed = WorkspaceMeta::new_signed(&m.name, "Owner", sig, &kem)?;
+                let mut signed = WorkspaceMeta::new_signed(&m.name, "admin", sig, &kem)?;
                 signed.id = m.id;
                 signed.description = m.description;
                 signed.default_request = m.default_request;
@@ -2431,7 +2422,7 @@ pub fn set_workspace_encryption_mode(
                 && let Some(ref sig) = admin_sig
             {
                 let kem = ensure_personal_kem(&ks)?;
-                let _ = m.add_recipient("Owner", &kem.public_key_b64(), RecipientRole::Member, sig);
+                let _ = m.add_recipient("admin", &kem.public_key_b64(), RecipientRole::Member, sig);
                 created_kem = Some(kem);
             }
             m
@@ -2439,7 +2430,7 @@ pub fn set_workspace_encryption_mode(
         None => {
             if let Some(ref sig) = admin_sig {
                 let kem = ensure_personal_kem(&ks)?;
-                let mut m = WorkspaceMeta::new_signed(&entry.name, "Owner", sig, &kem)?;
+                let mut m = WorkspaceMeta::new_signed(&entry.name, "admin", sig, &kem)?;
                 m.id = entry.workspace_id;
                 m.sign_policy(m.security_policy.admins[0].id, sig)?;
                 created_kem = Some(kem);
@@ -2557,7 +2548,7 @@ pub fn add_workspace_admin(
         Some(m) if !m.security_policy.admins.is_empty() => m,
         Some(m) => {
             let kem = ensure_personal_kem(&ks)?;
-            let mut signed = WorkspaceMeta::new_signed(&m.name, "Owner", &admin_sig, &kem)?;
+            let mut signed = WorkspaceMeta::new_signed(&m.name, "admin", &admin_sig, &kem)?;
             signed.id = m.id;
             signed.description = m.description;
             signed.default_request = m.default_request;
@@ -2567,7 +2558,7 @@ pub fn add_workspace_admin(
         }
         None => {
             let kem = ensure_personal_kem(&ks)?;
-            let mut m = WorkspaceMeta::new_signed(&entry.name, "Owner", &admin_sig, &kem)?;
+            let mut m = WorkspaceMeta::new_signed(&entry.name, "admin", &admin_sig, &kem)?;
             m.id = entry.workspace_id;
             m.sign_policy(m.security_policy.admins[0].id, &admin_sig)?;
             created_kem = Some(kem);
@@ -2637,7 +2628,7 @@ pub fn add_workspace_recipient(
         Some(m) if !m.security_policy.admins.is_empty() => m,
         Some(m) => {
             let kem = ensure_personal_kem(&ks)?;
-            let mut signed = WorkspaceMeta::new_signed(&m.name, "Owner", &admin_sig, &kem)?;
+            let mut signed = WorkspaceMeta::new_signed(&m.name, "admin", &admin_sig, &kem)?;
             signed.id = m.id;
             signed.description = m.description;
             signed.default_request = m.default_request;
@@ -2647,7 +2638,7 @@ pub fn add_workspace_recipient(
         }
         None => {
             let kem = ensure_personal_kem(&ks)?;
-            let mut m = WorkspaceMeta::new_signed(&entry.name, "Owner", &admin_sig, &kem)?;
+            let mut m = WorkspaceMeta::new_signed(&entry.name, "admin", &admin_sig, &kem)?;
             m.id = entry.workspace_id;
             m.sign_policy(m.security_policy.admins[0].id, &admin_sig)?;
             created_kem = Some(kem);

@@ -46,7 +46,7 @@ use crate::state::workspaces;
 
 use super::{
     WorkspacesDialogView, encryption_mode_desc, encryption_mode_label, form_row, parse_hex_color,
-    provider_preset_label, role_label, section_card,
+    provider_preset_label, role_label, section_card, section_card_with_action,
 };
 
 const WIZARD_WIDTH: f32 = 680.;
@@ -59,9 +59,28 @@ pub enum WizardMode {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum CreateKind {
+    Local,
+    Shared,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SharedTransport {
+    GitOrFolder,
+    RemoteStorage,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum CreateStorageChoice {
     Managed,
     External,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum CreateDirTarget {
+    LocalExternal,
+    SharedFolder,
+    SharedRemoteCache,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -77,12 +96,7 @@ enum RemoteBackendKind {
 }
 
 fn default_creator_name() -> String {
-    std::env::var("USER")
-        .or_else(|_| std::env::var("USERNAME"))
-        .ok()
-        .map(|s| s.trim().to_string())
-        .filter(|s| !s.is_empty())
-        .unwrap_or_else(|| "Owner".to_string())
+    "admin".to_string()
 }
 
 /// Opens the Create / Open Existing Workspace wizard modal directly (without a parent list dialog).
@@ -125,18 +139,25 @@ struct WorkspaceWizardView {
     parent: Option<WeakEntity<WorkspacesDialogView>>,
 
     // --- Create mode fields ---
+    create_kind: CreateKind,
     create_name: Entity<InputState>,
     create_desc: Entity<InputState>,
     create_creator: Entity<InputState>,
     create_color: usize,
-    create_storage: CreateStorageChoice,
-    create_ext_dir: Option<PathBuf>,
-    create_ext_has_existing: bool,
-    create_ext_git_branch: Option<String>,
-    create_encryption: WorkspaceEncryptionMode,
+    local_storage: CreateStorageChoice,
+    local_ext_dir: Option<PathBuf>,
+    local_ext_has_existing: bool,
+    local_encryption: WorkspaceEncryptionMode,
+    shared_transport: SharedTransport,
+    shared_ext_dir: Option<PathBuf>,
+    shared_ext_has_existing: bool,
+    shared_ext_git_branch: Option<String>,
+    shared_remote_cache_storage: CreateStorageChoice,
+    shared_remote_cache_dir: Option<PathBuf>,
+    shared_remote_cache_has_existing: bool,
+    shared_encryption: WorkspaceEncryptionMode,
     create_passphrase: Entity<InputState>,
     create_passphrase_confirm: Entity<InputState>,
-    create_bind_remote: bool,
     create_switch_after: bool,
 
     // --- Open Existing mode fields ---
@@ -264,18 +285,25 @@ impl WorkspaceWizardView {
             mode: initial_mode,
             host,
             parent,
+            create_kind: CreateKind::Local,
             create_name,
             create_desc,
             create_creator,
             create_color: 0,
-            create_storage: CreateStorageChoice::Managed,
-            create_ext_dir: None,
-            create_ext_has_existing: false,
-            create_ext_git_branch: None,
-            create_encryption: WorkspaceEncryptionMode::PostQuantumTeam,
+            local_storage: CreateStorageChoice::Managed,
+            local_ext_dir: None,
+            local_ext_has_existing: false,
+            local_encryption: WorkspaceEncryptionMode::Plaintext,
+            shared_transport: SharedTransport::GitOrFolder,
+            shared_ext_dir: None,
+            shared_ext_has_existing: false,
+            shared_ext_git_branch: None,
+            shared_remote_cache_storage: CreateStorageChoice::Managed,
+            shared_remote_cache_dir: None,
+            shared_remote_cache_has_existing: false,
+            shared_encryption: WorkspaceEncryptionMode::PostQuantumTeam,
             create_passphrase,
             create_passphrase_confirm,
-            create_bind_remote: false,
             create_switch_after: true,
             open_source: OpenSourceChoice::LocalFolder,
             open_local_dir: None,
@@ -472,7 +500,12 @@ impl WorkspaceWizardView {
         });
     }
 
-    fn choose_create_external_dir(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn choose_create_external_dir(
+        &mut self,
+        target: CreateDirTarget,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let rx = cx.prompt_for_paths(PathPromptOptions {
             files: false,
             directories: true,
@@ -491,13 +524,27 @@ impl WorkspaceWizardView {
             };
             let _ = wh.update(cx, |_, _, cx| {
                 let insp = workspaces::inspect_external_directory(cx, &path).ok();
+                let has_existing = insp
+                    .as_ref()
+                    .is_some_and(|i| !matches!(i.kind, InspectedDirKind::EmptyOrUnknown));
+                let git_branch = insp.as_ref().and_then(|i| i.git_branch.clone());
                 if let Some(view) = this.upgrade() {
                     view.update(cx, |v, cx| {
-                        v.create_ext_has_existing = insp
-                            .as_ref()
-                            .is_some_and(|i| !matches!(i.kind, InspectedDirKind::EmptyOrUnknown));
-                        v.create_ext_git_branch = insp.as_ref().and_then(|i| i.git_branch.clone());
-                        v.create_ext_dir = Some(path);
+                        match target {
+                            CreateDirTarget::LocalExternal => {
+                                v.local_ext_has_existing = has_existing;
+                                v.local_ext_dir = Some(path);
+                            }
+                            CreateDirTarget::SharedFolder => {
+                                v.shared_ext_has_existing = has_existing;
+                                v.shared_ext_git_branch = git_branch;
+                                v.shared_ext_dir = Some(path);
+                            }
+                            CreateDirTarget::SharedRemoteCache => {
+                                v.shared_remote_cache_has_existing = has_existing;
+                                v.shared_remote_cache_dir = Some(path);
+                            }
+                        }
                         v.notice = None;
                         cx.notify();
                     });
@@ -597,7 +644,14 @@ impl WorkspaceWizardView {
     }
 
     fn switch_create_dir_to_open(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(dir) = self.create_ext_dir.clone() else {
+        let dir = match self.create_kind {
+            CreateKind::Local => self.local_ext_dir.clone(),
+            CreateKind::Shared => match self.shared_transport {
+                SharedTransport::GitOrFolder => self.shared_ext_dir.clone(),
+                SharedTransport::RemoteStorage => self.shared_remote_cache_dir.clone(),
+            },
+        };
+        let Some(dir) = dir else {
             return;
         };
         if let Ok(insp) = workspaces::inspect_external_directory(cx, &dir) {
@@ -611,6 +665,10 @@ impl WorkspaceWizardView {
         let Some(dir) = self.open_local_dir.clone() else {
             return;
         };
+        let git_branch = self
+            .open_local_inspection
+            .as_ref()
+            .and_then(|i| i.git_branch.clone());
         let suggested = dir
             .file_name()
             .and_then(|n| n.to_str())
@@ -621,9 +679,18 @@ impl WorkspaceWizardView {
                 .update(cx, |s, cx| s.set_value(suggested, window, cx));
         }
         self.mode = WizardMode::Create;
-        self.create_storage = CreateStorageChoice::External;
-        self.create_ext_dir = Some(dir);
-        self.create_ext_has_existing = false;
+        if git_branch.is_some() {
+            self.create_kind = CreateKind::Shared;
+            self.shared_transport = SharedTransport::GitOrFolder;
+            self.shared_ext_dir = Some(dir);
+            self.shared_ext_has_existing = false;
+            self.shared_ext_git_branch = git_branch;
+        } else {
+            self.create_kind = CreateKind::Local;
+            self.local_storage = CreateStorageChoice::External;
+            self.local_ext_dir = Some(dir);
+            self.local_ext_has_existing = false;
+        }
         self.notice = None;
         cx.notify();
     }
@@ -637,22 +704,76 @@ impl WorkspaceWizardView {
             self.set_notice(true, tr!("workspaces.name_required"), cx);
             return;
         }
-        let external_dir = match self.create_storage {
-            CreateStorageChoice::Managed => None,
-            CreateStorageChoice::External => {
-                let Some(ref dir) = self.create_ext_dir else {
-                    self.set_notice(true, tr!("workspaces.select_folder_required"), cx);
-                    return;
+
+        let (external_dir, encryption_mode, initial_sync) = match self.create_kind {
+            CreateKind::Local => {
+                let ext = match self.local_storage {
+                    CreateStorageChoice::Managed => None,
+                    CreateStorageChoice::External => {
+                        let Some(ref dir) = self.local_ext_dir else {
+                            self.set_notice(true, tr!("workspaces.select_folder_required"), cx);
+                            return;
+                        };
+                        if self.local_ext_has_existing {
+                            self.set_notice(true, tr!("workspaces.dir_already_has_workspace"), cx);
+                            return;
+                        }
+                        Some(dir.clone())
+                    }
                 };
-                if self.create_ext_has_existing {
-                    self.set_notice(true, tr!("workspaces.dir_already_has_workspace"), cx);
-                    return;
-                }
-                Some(dir.clone())
+                (ext, self.local_encryption, None)
+            }
+            CreateKind::Shared => {
+                let (ext, sync) = match self.shared_transport {
+                    SharedTransport::GitOrFolder => {
+                        let Some(ref dir) = self.shared_ext_dir else {
+                            self.set_notice(true, tr!("workspaces.select_folder_required"), cx);
+                            return;
+                        };
+                        if self.shared_ext_has_existing {
+                            self.set_notice(true, tr!("workspaces.dir_already_has_workspace"), cx);
+                            return;
+                        }
+                        (Some(dir.clone()), None)
+                    }
+                    SharedTransport::RemoteStorage => {
+                        let pair = match self.build_remote_config_and_creds(cx) {
+                            Ok(pair) => pair,
+                            Err(msg) => {
+                                self.set_notice(true, msg, cx);
+                                return;
+                            }
+                        };
+                        let ext = match self.shared_remote_cache_storage {
+                            CreateStorageChoice::Managed => None,
+                            CreateStorageChoice::External => {
+                                let Some(ref dir) = self.shared_remote_cache_dir else {
+                                    self.set_notice(
+                                        true,
+                                        tr!("workspaces.select_folder_required"),
+                                        cx,
+                                    );
+                                    return;
+                                };
+                                if self.shared_remote_cache_has_existing {
+                                    self.set_notice(
+                                        true,
+                                        tr!("workspaces.dir_already_has_workspace"),
+                                        cx,
+                                    );
+                                    return;
+                                }
+                                Some(dir.clone())
+                            }
+                        };
+                        (ext, Some(pair))
+                    }
+                };
+                (ext, self.shared_encryption, sync)
             }
         };
 
-        let passphrase = if self.create_encryption == WorkspaceEncryptionMode::Passphrase {
+        let passphrase = if encryption_mode == WorkspaceEncryptionMode::Passphrase {
             let p1 = self.create_passphrase.read(cx).value().to_string();
             let p2 = self.create_passphrase_confirm.read(cx).value().to_string();
             if p1.is_empty() {
@@ -668,24 +789,12 @@ impl WorkspaceWizardView {
             None
         };
 
-        let initial_sync = if self.create_bind_remote {
-            match self.build_remote_config_and_creds(cx) {
-                Ok(pair) => Some(pair),
-                Err(msg) => {
-                    self.set_notice(true, msg, cx);
-                    return;
-                }
-            }
-        } else {
-            None
-        };
-
         let opts = CreateWorkspaceOptions {
             name,
             description: self.create_desc.read(cx).value().trim().to_string(),
             color: Some(WORKSPACE_COLORS[self.create_color % WORKSPACE_COLORS.len()].to_string()),
             creator_label: self.create_creator.read(cx).value().trim().to_string(),
-            encryption_mode: self.create_encryption,
+            encryption_mode,
             passphrase,
         };
 
@@ -1038,46 +1147,616 @@ impl WorkspaceWizardView {
             .into_any_element()
     }
 
-    fn render_create_body(&self, cx: &mut Context<Self>) -> AnyElement {
+    fn render_docs_link_btn(
+        id: &'static str,
+        label: SharedString,
+        slug: &'static str,
+    ) -> AnyElement {
+        Button::new(id)
+            .ghost()
+            .xsmall()
+            .label(label)
+            .on_click(move |_, _, cx| {
+                let url = crate::i18n::docs_url(slug, cx);
+                cx.open_url(&url);
+            })
+            .into_any_element()
+    }
+
+    fn render_folder_picker_block(
+        &self,
+        target: CreateDirTarget,
+        chosen_dir: Option<&PathBuf>,
+        has_existing: bool,
+        git_branch: Option<&str>,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let (btn_id, warn_btn_id) = match target {
+            CreateDirTarget::LocalExternal => ("wiz-choose-local-dir", "wiz-local-switch-to-open"),
+            CreateDirTarget::SharedFolder => ("wiz-choose-shared-dir", "wiz-shared-switch-to-open"),
+            CreateDirTarget::SharedRemoteCache => {
+                ("wiz-choose-shared-cache-dir", "wiz-cache-switch-to-open")
+            }
+        };
         let muted = cx.theme().muted_foreground;
-        let using_os_keychain =
-            workspaces::handle(cx).is_some_and(|h| h.keystore.uses_os_keychain());
-        let has_identity = workspaces::personal_kem_public_info(cx).is_some();
+        let chosen = chosen_dir
+            .map(|p| p.display().to_string())
+            .unwrap_or_else(|| tr!("workspaces.no_folder_selected").to_string());
+        v_flex()
+            .gap_2()
+            .child(
+                h_flex()
+                    .gap_2()
+                    .items_center()
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .text_xs()
+                            .text_color(muted)
+                            .child(chosen),
+                    )
+                    .child(
+                        Button::new(btn_id)
+                            .outline()
+                            .small()
+                            .label(tr!("common.choose"))
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                this.choose_create_external_dir(target, window, cx)
+                            })),
+                    ),
+            )
+            .when_some(git_branch.map(str::to_string), |c, branch| {
+                c.child(
+                    div()
+                        .text_xs()
+                        .text_color(cx.theme().success)
+                        .child(tr!("workspaces.git_detected_hint", branch = branch)),
+                )
+            })
+            .when(has_existing, |c| {
+                c.child(
+                    h_flex()
+                        .p_2()
+                        .gap_2()
+                        .items_center()
+                        .justify_between()
+                        .rounded(cx.theme().radius)
+                        .border_1()
+                        .border_color(cx.theme().warning)
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .text_xs()
+                                .child(tr!("workspaces.dir_already_has_workspace")),
+                        )
+                        .child(
+                            Button::new(warn_btn_id)
+                                .outline()
+                                .xsmall()
+                                .label(tr!("workspaces.switch_to_open_existing"))
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    this.switch_create_dir_to_open(window, cx)
+                                })),
+                        ),
+                )
+            })
+            .into_any_element()
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn render_encryption_radio(
+        &self,
+        id: (&'static str, usize),
+        mode: WorkspaceEncryptionMode,
+        title: SharedString,
+        desc: SharedString,
+        badge: Option<SharedString>,
+        selected: bool,
+        is_local_tab: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let muted = cx.theme().muted_foreground;
+        h_flex()
+            .id(id)
+            .role(Role::Button)
+            .aria_label(title.clone())
+            .p_2p5()
+            .gap_2p5()
+            .items_start()
+            .rounded(cx.theme().radius)
+            .border_1()
+            .border_color(if selected {
+                cx.theme().primary
+            } else {
+                cx.theme().border
+            })
+            .cursor_pointer()
+            .on_click(cx.listener(move |this, _, _, cx| {
+                if is_local_tab {
+                    this.local_encryption = mode;
+                } else {
+                    this.shared_encryption = mode;
+                }
+                this.notice = None;
+                cx.notify();
+            }))
+            .child(
+                div()
+                    .mt_0p5()
+                    .size_3p5()
+                    .flex_none()
+                    .rounded_full()
+                    .border_2()
+                    .border_color(if selected {
+                        cx.theme().primary
+                    } else {
+                        cx.theme().muted_foreground
+                    })
+                    .when(selected, |d| d.bg(cx.theme().primary)),
+            )
+            .child(
+                v_flex()
+                    .flex_1()
+                    .min_w_0()
+                    .gap_0p5()
+                    .child(
+                        h_flex()
+                            .gap_2()
+                            .items_center()
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .child(title),
+                            )
+                            .when_some(badge, |row, b| row.child(Tag::primary().xsmall().child(b))),
+                    )
+                    .child(div().text_xs().text_color(muted).child(desc)),
+            )
+            .into_any_element()
+    }
+
+    fn render_create_kind_tabs(&self, cx: &mut Context<Self>) -> AnyElement {
+        let muted = cx.theme().muted_foreground;
+        let card = |id: &'static str,
+                    kind: CreateKind,
+                    icon: IconName,
+                    title: SharedString,
+                    desc: SharedString,
+                    badge: Option<SharedString>| {
+            let active = self.create_kind == kind;
+            v_flex()
+                .id(id)
+                .role(Role::Tab)
+                .aria_label(title.clone())
+                .flex_1()
+                .min_w_0()
+                .p_2p5()
+                .gap_1()
+                .rounded(cx.theme().radius)
+                .border_1()
+                .border_color(if active {
+                    cx.theme().primary
+                } else {
+                    cx.theme().border
+                })
+                .bg(if active {
+                    cx.theme().secondary
+                } else {
+                    cx.theme().background
+                })
+                .cursor_pointer()
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.create_kind = kind;
+                    this.notice = None;
+                    cx.notify();
+                }))
+                .child(
+                    h_flex()
+                        .gap_1p5()
+                        .items_center()
+                        .child(Icon::new(icon).size_3p5().text_color(if active {
+                            cx.theme().primary
+                        } else {
+                            muted
+                        }))
+                        .child(
+                            div()
+                                .text_xs()
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .child(title),
+                        )
+                        .when_some(badge, |row, b| {
+                            row.child(Tag::secondary().xsmall().child(b))
+                        }),
+                )
+                .child(div().text_xs().text_color(muted).child(desc))
+        };
+
+        h_flex()
+            .w_full()
+            .gap_2p5()
+            .items_stretch()
+            .child(card(
+                "wiz-create-kind-local",
+                CreateKind::Local,
+                IconName::Folder,
+                tr!("workspaces.create_tab_local"),
+                tr!("workspaces.create_tab_local_desc"),
+                Some(tr!("workspaces.default_badge")),
+            ))
+            .child(card(
+                "wiz-create-kind-shared",
+                CreateKind::Shared,
+                IconName::Globe,
+                tr!("workspaces.create_tab_shared"),
+                tr!("workspaces.create_tab_shared_desc"),
+                None,
+            ))
+            .into_any_element()
+    }
+
+    fn render_create_storage_section(&self, cx: &mut Context<Self>) -> AnyElement {
+        let muted = cx.theme().muted_foreground;
         let app_root_preview = workspaces::handle(cx)
             .map(|h| h.app_root.join("workspaces/<id>").display().to_string())
             .unwrap_or_default();
 
-        let storage_managed_btn = {
-            let b = Button::new("wiz-store-managed")
-                .small()
-                .label(tr!("workspaces.storage_managed"))
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.create_storage = CreateStorageChoice::Managed;
-                    cx.notify();
-                }));
-            if self.create_storage == CreateStorageChoice::Managed {
-                b.primary()
-            } else {
-                b.outline()
+        match self.create_kind {
+            CreateKind::Local => {
+                let managed_btn = {
+                    let b = Button::new("wiz-store-managed")
+                        .small()
+                        .label(tr!("workspaces.storage_managed"))
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.local_storage = CreateStorageChoice::Managed;
+                            cx.notify();
+                        }));
+                    if self.local_storage == CreateStorageChoice::Managed {
+                        b.primary()
+                    } else {
+                        b.outline()
+                    }
+                };
+                let ext_btn = {
+                    let b = Button::new("wiz-store-external")
+                        .small()
+                        .label(tr!("workspaces.storage_external"))
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.local_storage = CreateStorageChoice::External;
+                            cx.notify();
+                        }));
+                    if self.local_storage == CreateStorageChoice::External {
+                        b.primary()
+                    } else {
+                        b.outline()
+                    }
+                };
+                section_card(tr!("workspaces.wizard_local_storage_section"), cx)
+                    .child(form_row(
+                        tr!("workspaces.field_storage_location"),
+                        h_flex().gap_2().child(managed_btn).child(ext_btn),
+                        cx,
+                    ))
+                    .when(self.local_storage == CreateStorageChoice::Managed, |card| {
+                        card.child(div().text_xs().text_color(muted).child(tr!(
+                            "workspaces.managed_path_hint",
+                            path = app_root_preview.clone()
+                        )))
+                    })
+                    .when(
+                        self.local_storage == CreateStorageChoice::External,
+                        |card| {
+                            card.child(self.render_folder_picker_block(
+                                CreateDirTarget::LocalExternal,
+                                self.local_ext_dir.as_ref(),
+                                self.local_ext_has_existing,
+                                None,
+                                cx,
+                            ))
+                        },
+                    )
+                    .into_any_element()
             }
-        };
-        let storage_ext_btn = {
-            let b = Button::new("wiz-store-external")
-                .small()
-                .label(tr!("workspaces.storage_external"))
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.create_storage = CreateStorageChoice::External;
-                    cx.notify();
-                }));
-            if self.create_storage == CreateStorageChoice::External {
-                b.primary()
-            } else {
-                b.outline()
+            CreateKind::Shared => {
+                let folder_btn = {
+                    let b = Button::new("wiz-shared-folder")
+                        .small()
+                        .icon(Icon::new(IconName::FolderOpen).size_3p5())
+                        .label(tr!("workspaces.shared_transport_folder"))
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.shared_transport = SharedTransport::GitOrFolder;
+                            this.notice = None;
+                            cx.notify();
+                        }));
+                    if self.shared_transport == SharedTransport::GitOrFolder {
+                        b.primary()
+                    } else {
+                        b.outline()
+                    }
+                };
+                let remote_btn = {
+                    let b = Button::new("wiz-shared-remote")
+                        .small()
+                        .icon(Icon::new(IconName::Globe).size_3p5())
+                        .label(tr!("workspaces.shared_transport_remote"))
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.shared_transport = SharedTransport::RemoteStorage;
+                            this.notice = None;
+                            cx.notify();
+                        }));
+                    if self.shared_transport == SharedTransport::RemoteStorage {
+                        b.primary()
+                    } else {
+                        b.outline()
+                    }
+                };
+                section_card_with_action(
+                    tr!("workspaces.wizard_shared_sync_section"),
+                    Self::render_docs_link_btn(
+                        "wiz-sync-docs-link",
+                        tr!("workspaces.learn_sync_docs"),
+                        "sync",
+                    ),
+                    cx,
+                )
+                .child(form_row(
+                    tr!("workspaces.shared_transport_label"),
+                    h_flex()
+                        .gap_2()
+                        .flex_wrap()
+                        .child(folder_btn)
+                        .child(remote_btn),
+                    cx,
+                ))
+                .when(
+                    self.shared_transport == SharedTransport::GitOrFolder,
+                    |card| {
+                        card.child(self.render_folder_picker_block(
+                            CreateDirTarget::SharedFolder,
+                            self.shared_ext_dir.as_ref(),
+                            self.shared_ext_has_existing,
+                            self.shared_ext_git_branch.as_deref(),
+                            cx,
+                        ))
+                    },
+                )
+                .when(
+                    self.shared_transport == SharedTransport::RemoteStorage,
+                    |card| {
+                        let cache_managed_btn = {
+                            let b = Button::new("wiz-sr-managed")
+                                .xsmall()
+                                .label(tr!("workspaces.storage_managed"))
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.shared_remote_cache_storage = CreateStorageChoice::Managed;
+                                    cx.notify();
+                                }));
+                            if self.shared_remote_cache_storage == CreateStorageChoice::Managed {
+                                b.primary()
+                            } else {
+                                b.outline()
+                            }
+                        };
+                        let cache_ext_btn = {
+                            let b = Button::new("wiz-sr-external")
+                                .xsmall()
+                                .label(tr!("workspaces.storage_external"))
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.shared_remote_cache_storage =
+                                        CreateStorageChoice::External;
+                                    cx.notify();
+                                }));
+                            if self.shared_remote_cache_storage == CreateStorageChoice::External {
+                                b.primary()
+                            } else {
+                                b.outline()
+                            }
+                        };
+                        card.child(self.render_remote_fields(true, cx))
+                            .when_some(self.remote_probe_result.clone(), |c, res| {
+                                c.child(match res {
+                                    Ok(probe) => Alert::success(
+                                        "wiz-create-probe-ok",
+                                        tr!("workspaces.sync_test_ok", count = probe.object_count),
+                                    ),
+                                    Err(err) => Alert::error("wiz-create-probe-err", err),
+                                })
+                            })
+                            .child(form_row(
+                                tr!("workspaces.field_local_cache_dir"),
+                                h_flex()
+                                    .gap_2()
+                                    .child(cache_managed_btn)
+                                    .child(cache_ext_btn),
+                                cx,
+                            ))
+                            .when(
+                                self.shared_remote_cache_storage == CreateStorageChoice::External,
+                                |c| {
+                                    c.child(self.render_folder_picker_block(
+                                        CreateDirTarget::SharedRemoteCache,
+                                        self.shared_remote_cache_dir.as_ref(),
+                                        self.shared_remote_cache_has_existing,
+                                        None,
+                                        cx,
+                                    ))
+                                },
+                            )
+                    },
+                )
+                .into_any_element()
             }
-        };
+        }
+    }
+
+    fn render_create_encryption_section(&self, cx: &mut Context<Self>) -> AnyElement {
+        let muted = cx.theme().muted_foreground;
+        let using_os_keychain =
+            workspaces::handle(cx).is_some_and(|h| h.keystore.uses_os_keychain());
+        let has_identity = workspaces::personal_kem_public_info(cx).is_some();
+
+        let card = section_card_with_action(
+            tr!("workspaces.wizard_encryption_section"),
+            Self::render_docs_link_btn(
+                "wiz-enc-docs-link",
+                tr!("workspaces.learn_encryption_docs"),
+                "encryption",
+            ),
+            cx,
+        );
+
+        match self.create_kind {
+            CreateKind::Local => card
+                .child(self.render_encryption_radio(
+                    ("wiz-local-enc", 0),
+                    WorkspaceEncryptionMode::Plaintext,
+                    tr!("workspaces.local_enc_plaintext_label"),
+                    tr!("workspaces.local_enc_plaintext_desc"),
+                    Some(tr!("workspaces.default_badge")),
+                    self.local_encryption == WorkspaceEncryptionMode::Plaintext,
+                    true,
+                    cx,
+                ))
+                .child(self.render_encryption_radio(
+                    ("wiz-local-enc", 1),
+                    WorkspaceEncryptionMode::LocalOnly,
+                    encryption_mode_label(WorkspaceEncryptionMode::LocalOnly),
+                    tr!("workspaces.local_enc_local_desc"),
+                    None,
+                    self.local_encryption == WorkspaceEncryptionMode::LocalOnly,
+                    true,
+                    cx,
+                ))
+                .when(
+                    self.local_encryption == WorkspaceEncryptionMode::Plaintext,
+                    |c| {
+                        c.child(Alert::info(
+                            "wiz-local-plain-note",
+                            tr!("workspaces.local_plaintext_note"),
+                        ))
+                    },
+                )
+                .when(
+                    self.local_encryption == WorkspaceEncryptionMode::LocalOnly,
+                    |c| {
+                        c.child(
+                            div()
+                                .text_xs()
+                                .text_color(muted)
+                                .child(if using_os_keychain {
+                                    tr!("workspaces.key_storage_os")
+                                } else {
+                                    tr!("workspaces.key_storage_local")
+                                }),
+                        )
+                    },
+                )
+                .child(
+                    h_flex()
+                        .pt_0p5()
+                        .justify_between()
+                        .items_center()
+                        .gap_2()
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .text_xs()
+                                .text_color(muted)
+                                .child(tr!("workspaces.local_switch_shared_hint")),
+                        )
+                        .child(
+                            Button::new("wiz-jump-shared-tab")
+                                .ghost()
+                                .xsmall()
+                                .label(tr!("workspaces.create_tab_shared"))
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.create_kind = CreateKind::Shared;
+                                    this.notice = None;
+                                    cx.notify();
+                                })),
+                        ),
+                )
+                .into_any_element(),
+            CreateKind::Shared => card
+                .children(
+                    WorkspaceEncryptionMode::ALL
+                        .iter()
+                        .enumerate()
+                        .map(|(ix, &mode)| {
+                            self.render_encryption_radio(
+                                ("wiz-enc-mode", ix),
+                                mode,
+                                encryption_mode_label(mode),
+                                encryption_mode_desc(mode),
+                                (mode == WorkspaceEncryptionMode::PostQuantumTeam)
+                                    .then(|| tr!("workspaces.recommended_badge")),
+                                self.shared_encryption == mode,
+                                false,
+                                cx,
+                            )
+                        }),
+                )
+                .when(
+                    self.shared_encryption == WorkspaceEncryptionMode::PostQuantumTeam
+                        && !has_identity,
+                    |c| {
+                        c.child(Alert::info(
+                            "wiz-pq-autogen",
+                            tr!("workspaces.pq_identity_autogen_hint"),
+                        ))
+                    },
+                )
+                .when(
+                    self.shared_encryption == WorkspaceEncryptionMode::Passphrase,
+                    |c| {
+                        c.child(form_row(
+                            tr!("workspaces.field_passphrase"),
+                            Input::new(&self.create_passphrase).small(),
+                            cx,
+                        ))
+                        .child(form_row(
+                            tr!("workspaces.field_passphrase_confirm"),
+                            Input::new(&self.create_passphrase_confirm).small(),
+                            cx,
+                        ))
+                    },
+                )
+                .when(
+                    self.shared_encryption == WorkspaceEncryptionMode::Plaintext,
+                    |c| {
+                        c.child(Alert::warning(
+                            "wiz-plain-warn",
+                            tr!("workspaces.plaintext_warning"),
+                        ))
+                    },
+                )
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(muted)
+                        .child(if using_os_keychain {
+                            tr!("workspaces.key_storage_os")
+                        } else {
+                            tr!("workspaces.key_storage_local")
+                        }),
+                )
+                .into_any_element(),
+        }
+    }
+
+    fn render_create_body(&self, cx: &mut Context<Self>) -> AnyElement {
+        let show_admin_name = self.create_kind == CreateKind::Shared
+            && self.shared_encryption == WorkspaceEncryptionMode::PostQuantumTeam;
 
         v_flex()
             .gap_3()
+            // 0. Local Workspace vs Shared Workspace sub-tabs
+            .child(self.render_create_kind_tabs(cx))
             // 1. Basic Info
             .child(
                 section_card(tr!("workspaces.wizard_basic_info"), cx)
@@ -1096,250 +1775,18 @@ impl WorkspaceWizardView {
                         self.render_color_row("wiz-c-color", self.create_color, true, cx),
                         cx,
                     ))
-                    .when(
-                        self.create_encryption == WorkspaceEncryptionMode::PostQuantumTeam,
-                        |card| {
-                            card.child(form_row(
-                                tr!("workspaces.field_creator_label"),
-                                Input::new(&self.create_creator).small(),
-                                cx,
-                            ))
-                        },
-                    ),
-            )
-            // 2. Storage & Sync
-            .child(
-                section_card(tr!("workspaces.wizard_storage_section"), cx)
-                    .child(form_row(
-                        tr!("workspaces.field_storage_location"),
-                        h_flex().gap_2().child(storage_managed_btn).child(storage_ext_btn),
-                        cx,
-                    ))
-                    .when(self.create_storage == CreateStorageChoice::Managed, |card| {
-                        card.child(
-                            div()
-                                .text_xs()
-                                .text_color(muted)
-                                .child(tr!(
-                                    "workspaces.managed_path_hint",
-                                    path = app_root_preview
-                                )),
-                        )
-                    })
-                    .when(
-                        self.create_storage == CreateStorageChoice::External,
-                        |card| {
-                            let chosen = self
-                                .create_ext_dir
-                                .as_ref()
-                                .map(|p| p.display().to_string())
-                                .unwrap_or_else(|| tr!("workspaces.no_folder_selected").to_string());
-                            card.child(
-                                h_flex()
-                                    .gap_2()
-                                    .items_center()
-                                    .child(
-                                        div()
-                                            .flex_1()
-                                            .min_w_0()
-                                            .truncate()
-                                            .text_xs()
-                                            .text_color(muted)
-                                            .child(chosen),
-                                    )
-                                    .child(
-                                        Button::new("wiz-choose-create-dir")
-                                            .outline()
-                                            .small()
-                                            .label(tr!("common.choose"))
-                                            .on_click(cx.listener(|this, _, window, cx| {
-                                                this.choose_create_external_dir(window, cx)
-                                            })),
-                                    ),
-                            )
-                            .when_some(self.create_ext_git_branch.clone(), |c, branch| {
-                                c.child(
-                                    div()
-                                        .text_xs()
-                                        .text_color(cx.theme().success)
-                                        .child(tr!("workspaces.git_detected_hint", branch = branch)),
-                                )
-                            })
-                            .when(self.create_ext_has_existing, |c| {
-                                c.child(
-                                    h_flex()
-                                        .p_2()
-                                        .gap_2()
-                                        .items_center()
-                                        .justify_between()
-                                        .rounded(cx.theme().radius)
-                                        .border_1()
-                                        .border_color(cx.theme().warning)
-                                        .child(
-                                            div()
-                                                .flex_1()
-                                                .min_w_0()
-                                                .text_xs()
-                                                .child(tr!("workspaces.dir_already_has_workspace")),
-                                        )
-                                        .child(
-                                            Button::new("wiz-switch-to-open")
-                                                .outline()
-                                                .xsmall()
-                                                .label(tr!("workspaces.switch_to_open_existing"))
-                                                .on_click(cx.listener(|this, _, window, cx| {
-                                                    this.switch_create_dir_to_open(window, cx)
-                                                })),
-                                        ),
-                                )
-                            })
-                        },
-                    )
-                    .child(
-                        h_flex()
-                            .pt_1()
-                            .justify_between()
-                            .items_center()
-                            .child(div().text_xs().child(tr!("workspaces.bind_remote_sync_now")))
-                            .child(
-                                Switch::new("wiz-bind-remote")
-                                    .small()
-                                    .accessibility_label(tr!("workspaces.bind_remote_sync_now"))
-                                    .checked(self.create_bind_remote)
-                                    .on_click(cx.listener(|this, v, _, cx| {
-                                        this.create_bind_remote = *v;
-                                        cx.notify();
-                                    })),
-                            ),
-                    )
-                    .when(self.create_bind_remote, |card| {
-                        card.child(self.render_remote_fields(true, cx))
-                            .when_some(self.remote_probe_result.clone(), |c, res| {
-                                c.child(match res {
-                                    Ok(probe) => Alert::success(
-                                        "wiz-create-probe-ok",
-                                        tr!(
-                                            "workspaces.sync_test_ok",
-                                            count = probe.object_count
-                                        ),
-                                    ),
-                                    Err(err) => Alert::error("wiz-create-probe-err", err),
-                                })
-                            })
+                    .when(show_admin_name, |card| {
+                        card.child(form_row(
+                            tr!("workspaces.field_creator_label"),
+                            Input::new(&self.create_creator).small(),
+                            cx,
+                        ))
                     }),
             )
-            // 3. Encryption Mode (all 4 modes)
-            .child(
-                section_card(tr!("workspaces.wizard_encryption_section"), cx)
-                    .children(WorkspaceEncryptionMode::ALL.iter().enumerate().map(|(ix, &mode)| {
-                        let selected = self.create_encryption == mode;
-                        h_flex()
-                            .id(("wiz-enc-mode", ix))
-                            .role(Role::Button)
-                            .aria_label(encryption_mode_label(mode))
-                            .p_2p5()
-                            .gap_2p5()
-                            .items_start()
-                            .rounded(cx.theme().radius)
-                            .border_1()
-                            .border_color(if selected {
-                                cx.theme().primary
-                            } else {
-                                cx.theme().border
-                            })
-                            .cursor_pointer()
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                this.create_encryption = mode;
-                                cx.notify();
-                            }))
-                            .child(
-                                div()
-                                    .mt_0p5()
-                                    .size_3p5()
-                                    .flex_none()
-                                    .rounded_full()
-                                    .border_2()
-                                    .border_color(if selected {
-                                        cx.theme().primary
-                                    } else {
-                                        cx.theme().muted_foreground
-                                    })
-                                    .when(selected, |d| d.bg(cx.theme().primary)),
-                            )
-                            .child(
-                                v_flex()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .gap_0p5()
-                                    .child(
-                                        h_flex()
-                                            .gap_2()
-                                            .items_center()
-                                            .child(
-                                                div()
-                                                    .text_xs()
-                                                    .font_weight(FontWeight::SEMIBOLD)
-                                                    .child(encryption_mode_label(mode)),
-                                            )
-                                            .when(
-                                                mode == WorkspaceEncryptionMode::PostQuantumTeam,
-                                                |row| {
-                                                    row.child(
-                                                        Tag::primary()
-                                                            .xsmall()
-                                                            .child(tr!("workspaces.recommended_badge")),
-                                                    )
-                                                },
-                                            ),
-                                    )
-                                    .child(
-                                        div()
-                                            .text_xs()
-                                            .text_color(muted)
-                                            .child(encryption_mode_desc(mode)),
-                                    ),
-                            )
-                    }))
-                    .when(
-                        self.create_encryption == WorkspaceEncryptionMode::PostQuantumTeam
-                            && !has_identity,
-                        |card| {
-                            card.child(Alert::info(
-                                "wiz-pq-autogen",
-                                tr!("workspaces.pq_identity_autogen_hint"),
-                            ))
-                        },
-                    )
-                    .when(
-                        self.create_encryption == WorkspaceEncryptionMode::Passphrase,
-                        |card| {
-                            card.child(form_row(
-                                tr!("workspaces.field_passphrase"),
-                                Input::new(&self.create_passphrase).small(),
-                                cx,
-                            ))
-                            .child(form_row(
-                                tr!("workspaces.field_passphrase_confirm"),
-                                Input::new(&self.create_passphrase_confirm).small(),
-                                cx,
-                            ))
-                        },
-                    )
-                    .when(
-                        self.create_encryption == WorkspaceEncryptionMode::Plaintext,
-                        |card| {
-                            card.child(Alert::warning(
-                                "wiz-plain-warn",
-                                tr!("workspaces.plaintext_warning"),
-                            ))
-                        },
-                    )
-                    .child(div().text_xs().text_color(muted).child(if using_os_keychain {
-                        tr!("workspaces.key_storage_os")
-                    } else {
-                        tr!("workspaces.key_storage_local")
-                    })),
-            )
+            // 2. Storage (Local) or Collaboration & Sync (Shared)
+            .child(self.render_create_storage_section(cx))
+            // 3. Encryption Mode
+            .child(self.render_create_encryption_section(cx))
             .child(
                 Checkbox::new("wiz-switch-after")
                     .checked(self.create_switch_after)

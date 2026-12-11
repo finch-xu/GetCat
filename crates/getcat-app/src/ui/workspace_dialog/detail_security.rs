@@ -25,7 +25,7 @@ use crate::state::workspaces::{self, VaultUnlockState, WorkspaceDetailInfo};
 
 use super::{
     WorkspacesDialogView, encryption_mode_desc, encryption_mode_label, form_row, role_label,
-    section_card,
+    section_card, section_card_with_action,
 };
 
 impl WorkspacesDialogView {
@@ -204,114 +204,140 @@ impl WorkspacesDialogView {
             )
             // Encryption mode card (4 modes; admin-only switching)
             .child(
-                section_card(tr!("workspaces.wizard_encryption_section"), cx)
-                    .child(
-                        div()
-                            .text_xs()
-                            .text_color(muted)
-                            .child(if can_manage_policy {
-                                tr!("workspaces.encryption_admin_can_change")
-                            } else {
-                                tr!("workspaces.encryption_admin_only")
-                            }),
-                    )
-                    .children(
-                        WorkspaceEncryptionMode::ALL
-                            .iter()
-                            .enumerate()
-                            .map(|(ix, &m)| {
-                                let is_cur = mode == m;
-                                h_flex()
-                                    .id(("ws-det-enc-mode", ix))
-                                    .p_2()
-                                    .gap_2()
-                                    .items_center()
-                                    .justify_between()
-                                    .rounded(cx.theme().radius)
-                                    .border_1()
-                                    .border_color(if is_cur {
-                                        cx.theme().primary
-                                    } else {
-                                        cx.theme().border
-                                    })
-                                    .child(
-                                        v_flex()
-                                            .flex_1()
-                                            .min_w_0()
-                                            .gap_0p5()
-                                            .child(
-                                                h_flex()
-                                                    .gap_1p5()
-                                                    .items_center()
-                                                    .child(
-                                                        div()
-                                                            .text_xs()
-                                                            .font_weight(FontWeight::SEMIBOLD)
-                                                            .child(encryption_mode_label(m)),
+                section_card_with_action(
+                    tr!("workspaces.wizard_encryption_section"),
+                    Button::new("ws-det-enc-docs")
+                        .ghost()
+                        .xsmall()
+                        .label(tr!("workspaces.learn_encryption_docs"))
+                        .on_click(|_, _, cx| {
+                            let url = crate::i18n::docs_url("encryption", cx);
+                            cx.open_url(&url);
+                        }),
+                    cx,
+                )
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(muted)
+                        .child(if can_manage_policy {
+                            tr!("workspaces.encryption_admin_can_change")
+                        } else {
+                            tr!("workspaces.encryption_admin_only")
+                        }),
+                )
+                .children(
+                    WorkspaceEncryptionMode::ALL
+                        .iter()
+                        .enumerate()
+                        .map(|(ix, &m)| {
+                            let is_cur = mode == m;
+                            h_flex()
+                                .id(("ws-det-enc-mode", ix))
+                                .p_2()
+                                .gap_2()
+                                .items_center()
+                                .justify_between()
+                                .rounded(cx.theme().radius)
+                                .border_1()
+                                .border_color(if is_cur {
+                                    cx.theme().primary
+                                } else {
+                                    cx.theme().border
+                                })
+                                .child(
+                                    v_flex()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .gap_0p5()
+                                        .child(
+                                            h_flex()
+                                                .gap_1p5()
+                                                .items_center()
+                                                .child(
+                                                    div()
+                                                        .text_xs()
+                                                        .font_weight(FontWeight::SEMIBOLD)
+                                                        .child(encryption_mode_label(m)),
+                                                )
+                                                .when(is_cur, |r| {
+                                                    r.child(
+                                                        Tag::primary()
+                                                            .xsmall()
+                                                            .child(tr!("workspaces.active_badge")),
                                                     )
-                                                    .when(is_cur, |r| {
-                                                        r.child(
-                                                            Tag::primary().xsmall().child(tr!(
-                                                                "workspaces.active_badge"
-                                                            )),
-                                                        )
-                                                    }),
-                                            )
-                                            .child(
-                                                div()
-                                                    .text_xs()
-                                                    .text_color(muted)
-                                                    .child(encryption_mode_desc(m)),
-                                            ),
-                                    )
-                                    .when(!is_cur && can_manage_policy, |row| {
-                                        row.child(
-                                    Button::new(("ws-det-apply-mode", ix))
-                                        .outline()
-                                        .xsmall()
-                                        .label(tr!("workspaces.switch_mode_action"))
-                                        .on_click(cx.listener(move |this, _, window, cx| {
-                                            let pass = if m == WorkspaceEncryptionMode::Passphrase {
-                                                let p = this
-                                                    .detail_passphrase
-                                                    .read(cx)
-                                                    .value()
-                                                    .to_string();
-                                                if p.is_empty() {
-                                                    this.set_notice(
-                                                        true,
-                                                        tr!("workspaces.passphrase_required"),
-                                                        cx,
-                                                    );
-                                                    return;
-                                                }
-                                                Some(p)
-                                            } else {
-                                                None
-                                            };
-                                            match workspaces::set_workspace_encryption_mode(
-                                                target_id, m, pass, cx,
-                                            ) {
-                                                Ok(()) => {
-                                                    this.detail_passphrase.update(cx, |s, cx| {
-                                                        s.set_value(String::new(), window, cx)
-                                                    });
-                                                    this.set_notice(false, tr!("common.done"), cx);
-                                                }
-                                                Err(e) => this.set_notice(true, e.to_string(), cx),
-                                            }
-                                        })),
+                                                }),
+                                        )
+                                        .child(
+                                            div()
+                                                .text_xs()
+                                                .text_color(muted)
+                                                .child(encryption_mode_desc(m)),
+                                        ),
                                 )
-                                    })
-                            }),
-                    )
-                    .when(can_manage_policy, |card| {
-                        card.child(form_row(
-                            tr!("workspaces.field_set_passphrase"),
-                            Input::new(&self.detail_passphrase).small(),
-                            cx,
-                        ))
-                    }),
+                                .when(!is_cur && can_manage_policy, |row| {
+                                    row.child(
+                                        Button::new(("ws-det-apply-mode", ix))
+                                            .outline()
+                                            .xsmall()
+                                            .label(tr!("workspaces.switch_mode_action"))
+                                            .on_click(cx.listener(move |this, _, window, cx| {
+                                                let pass = if m
+                                                    == WorkspaceEncryptionMode::Passphrase
+                                                {
+                                                    let p = this
+                                                        .detail_passphrase
+                                                        .read(cx)
+                                                        .value()
+                                                        .to_string();
+                                                    if p.is_empty() {
+                                                        this.set_notice(
+                                                            true,
+                                                            tr!("workspaces.passphrase_required"),
+                                                            cx,
+                                                        );
+                                                        return;
+                                                    }
+                                                    Some(p)
+                                                } else {
+                                                    None
+                                                };
+                                                match workspaces::set_workspace_encryption_mode(
+                                                    target_id, m, pass, cx,
+                                                ) {
+                                                    Ok(()) => {
+                                                        this.detail_passphrase.update(
+                                                            cx,
+                                                            |s, cx| {
+                                                                s.set_value(
+                                                                    String::new(),
+                                                                    window,
+                                                                    cx,
+                                                                )
+                                                            },
+                                                        );
+                                                        this.set_notice(
+                                                            false,
+                                                            tr!("common.done"),
+                                                            cx,
+                                                        );
+                                                    }
+                                                    Err(e) => {
+                                                        this.set_notice(true, e.to_string(), cx)
+                                                    }
+                                                }
+                                            })),
+                                    )
+                                })
+                        }),
+                )
+                .when(can_manage_policy, |card| {
+                    card.child(form_row(
+                        tr!("workspaces.field_set_passphrase"),
+                        Input::new(&self.detail_passphrase).small(),
+                        cx,
+                    ))
+                }),
             )
             // Passphrase unlock / status card when workspace uses Passphrase mode
             .when(mode == WorkspaceEncryptionMode::Passphrase, |col| {

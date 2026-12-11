@@ -507,7 +507,7 @@ impl WorkspaceMeta {
         let name = normalize_name(&opts.name)?;
         let id = Ulid::generate();
         let creator = if opts.creator_label.trim().is_empty() {
-            "Owner".to_string()
+            "admin".to_string()
         } else {
             opts.creator_label.trim().to_string()
         };
@@ -977,7 +977,7 @@ impl Default for CreateWorkspaceOptions {
             name: String::new(),
             description: String::new(),
             color: None,
-            creator_label: "Owner".into(),
+            creator_label: "admin".into(),
             encryption_mode: WorkspaceEncryptionMode::PostQuantumTeam,
             passphrase: None,
         }
@@ -2374,5 +2374,21 @@ mod tests {
         assert_eq!(snap.encryption_mode, WorkspaceEncryptionMode::Passphrase);
         assert_eq!(snap.user_role, UserWorkspaceRole::Admin);
         assert!(snap.dir_exists);
+    }
+
+    #[test]
+    fn default_creator_label_is_admin() {
+        assert_eq!(CreateWorkspaceOptions::default().creator_label, "admin");
+        let opts = CreateWorkspaceOptions {
+            name: "My WS".into(),
+            creator_label: "   ".into(),
+            encryption_mode: WorkspaceEncryptionMode::PostQuantumTeam,
+            ..Default::default()
+        };
+        let sig = AdminSigningKeyPair::generate().unwrap();
+        let kem = HybridKemKeyPair::generate().unwrap();
+        let meta = WorkspaceMeta::new_with_options(&opts, Some(&sig), Some(&kem)).unwrap();
+        assert_eq!(meta.security_policy.admins[0].label, "admin");
+        assert_eq!(meta.security_policy.recipients[0].label, "admin");
     }
 }
