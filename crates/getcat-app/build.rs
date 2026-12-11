@@ -13,6 +13,8 @@
 fn main() {
     println!("cargo:rerun-if-changed=build.rs");
     println!("cargo:rerun-if-changed=src/brand.rs");
+    println!("cargo:rerun-if-changed=locales/app.yml");
+    println!("cargo:rerun-if-changed=locales/gpui_component.yml");
 
     #[cfg(windows)]
     win_resources::embed();

@@ -7426,11 +7426,11 @@ workspaces:
     ja: "ワークスペースを切り替え"
     fr: "Changer d'espace de travail"
   switcher_prefix:
-    en: "Workspace:"
-    zh-CN: "工作区："
-    zh-TW: "工作區："
-    ja: "ワークスペース："
-    fr: "Espace\u00a0:"
+    en: "Workspace"
+    zh-CN: "工作区"
+    zh-TW: "工作區"
+    ja: "ワークスペース"
+    fr: "Espace"
   tab_list:
     en: "Workspaces"
     zh-CN: "工作区"

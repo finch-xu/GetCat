@@ -401,4 +401,21 @@ mod tests {
             "Undefined variables: a, b"
         );
     }
+
+    #[test]
+    fn workspace_switcher_prefix_has_no_colon_across_locales() {
+        for (locale, expected) in [
+            ("en", "Workspace"),
+            ("zh-CN", "工作区"),
+            ("zh-TW", "工作區"),
+            ("ja", "ワークスペース"),
+            ("fr", "Espace"),
+        ] {
+            assert_eq!(
+                rust_i18n::t!("workspaces.switcher_prefix", locale = locale).as_ref(),
+                expected,
+                "{locale}"
+            );
+        }
+    }
 }
