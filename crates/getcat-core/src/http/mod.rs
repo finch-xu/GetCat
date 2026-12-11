@@ -48,7 +48,8 @@ use crate::client_cert::{self, ClientSet};
 use crate::cookies::SharedJar;
 use crate::model::{
     ApiKeyLocation, AuthConfig, BodyKind, ClientKey, ConnectionInfo, FormValue, HttpVersionPref,
-    Method, ProxyMode, ProxySettings, RequestDraft, RequestSettings, ResponseMeta, TlsVersionPref,
+    Method, ProxyMode, ProxySettings, RawFormat, RequestDraft, RequestSettings, ResponseMeta,
+    TlsVersionPref,
 };
 use crate::tls;
 use crate::url::build_url;
@@ -753,6 +754,15 @@ pub fn prepare(draft: &RequestDraft) -> Result<HttpRequest, RequestError> {
 
     let body = match &draft.body {
         BodyKind::None => OutboundBody::Empty,
+        BodyKind::Raw {
+            format: RawFormat::Json,
+            text,
+        } => OutboundBody::Bytes {
+            content_type: RawFormat::Json.content_type().to_string(),
+            data: crate::body::jsonc::strip_json_comments(text)
+                .as_bytes()
+                .to_vec(),
+        },
         BodyKind::Raw { format, text } => OutboundBody::Bytes {
             content_type: format.content_type().to_string(),
             data: text.as_bytes().to_vec(),
@@ -878,7 +888,8 @@ pub fn graphql_payload(query: &str, variables: &str) -> Result<Vec<u8>, RequestE
     let mut payload = serde_json::Map::new();
     payload.insert("query".into(), serde_json::Value::String(query.to_string()));
     if !variables.trim().is_empty() {
-        let value: serde_json::Value = serde_json::from_str(variables)
+        let stripped = crate::body::jsonc::strip_json_comments(variables);
+        let value: serde_json::Value = serde_json::from_str(&stripped)
             .map_err(|e| RequestError::InvalidGraphQlVariables(e.to_string()))?;
         match value {
             serde_json::Value::Object(_) => {
@@ -3021,5 +3032,37 @@ mod tests {
             req.url.as_str(),
             "https://api.example.com/items?page=1&api_key=k-42"
         );
+    }
+
+    #[test]
+    fn prepare_strips_jsonc_comments_only_for_json_and_graphql_variables() {
+        let mut jsonc = draft(Method::Post, "https://api.example.com/items".into());
+        jsonc.body = BodyKind::Raw {
+            format: RawFormat::Json,
+            text: "{\n  // comment\n  \"a\": 1,\n  # trailing\n}".into(),
+        };
+        let req = prepare(&jsonc).unwrap();
+        let OutboundBody::Bytes { data, .. } = req.body else {
+            panic!("expected bytes");
+        };
+        let parsed: serde_json::Value = serde_json::from_slice(&data).unwrap();
+        assert_eq!(parsed, serde_json::json!({ "a": 1 }));
+
+        // RawFormat::Text must never strip comments.
+        let mut text_body = draft(Method::Post, "https://api.example.com/items".into());
+        let raw_text = "// keep me\n# and me";
+        text_body.body = BodyKind::Raw {
+            format: RawFormat::Text,
+            text: raw_text.into(),
+        };
+        let OutboundBody::Bytes { data, .. } = prepare(&text_body).unwrap().body else {
+            panic!("expected bytes");
+        };
+        assert_eq!(data, raw_text.as_bytes());
+
+        // GraphQL variables support JSONC comments as well.
+        let payload = graphql_payload("query { ok }", "{\n  // var\n  \"id\": 7,\n}").unwrap();
+        let v: serde_json::Value = serde_json::from_slice(&payload).unwrap();
+        assert_eq!(v["variables"], serde_json::json!({ "id": 7 }));
     }
 }

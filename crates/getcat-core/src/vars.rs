@@ -13,8 +13,11 @@ use std::path::PathBuf;
 
 use memchr::memmem;
 
+use crate::body::jsonc::{comment_spans, strip_json_comments};
+use crate::body::pretty::is_valid_json;
 use crate::model::{
-    AssertOp, AuthConfig, BodyKind, FormValue, KeyValue, PostOpKind, RequestDraft, Variable,
+    AssertOp, AuthConfig, BodyKind, FormValue, KeyValue, PostOpKind, RawFormat, RequestDraft,
+    Variable,
 };
 
 /// 值里再引用变量时的最大展开层数。
@@ -48,7 +51,7 @@ impl<'a> VarContext<'a> {
     }
 
     /// 高层优先；同层取第一条启用的。
-    fn lookup(&self, name: &str) -> Option<&'a str> {
+    pub fn lookup(&self, name: &str) -> Option<&'a str> {
         self.layers.iter().rev().find_map(|layer| {
             layer
                 .iter()
@@ -136,6 +139,45 @@ impl<'a> Resolver<'a> {
         self.unresolved
     }
 
+    /// 原地替换草稿中的 JSON / JSONC 文本，仅替换注释外部的 `{{...}}`；若剥离注释后
+    /// 是合法 JSON 则保留注释原文并返回，否则退回整串替换。
+    pub fn resolve_json_with_comments(&mut self, text: &mut String) {
+        if memmem::find(text.as_bytes(), b"{{").is_none() {
+            return;
+        }
+        let spans = comment_spans(text);
+        if spans.is_empty() {
+            self.resolve_in(text);
+            return;
+        }
+        let saved_unresolved = std::mem::take(&mut self.unresolved);
+        let mut candidate = String::with_capacity(text.len());
+        let mut cursor = 0;
+        let mut stack = Vec::new();
+        for span in spans {
+            let slice = &text[cursor..span.start];
+            if memmem::find(slice.as_bytes(), b"{{").is_some() {
+                candidate.push_str(&self.expand(slice, &mut stack));
+            } else {
+                candidate.push_str(slice);
+            }
+            candidate.push_str(&text[span.clone()]);
+            cursor = span.end;
+        }
+        let tail = &text[cursor..];
+        if memmem::find(tail.as_bytes(), b"{{").is_some() {
+            candidate.push_str(&self.expand(tail, &mut stack));
+        } else {
+            candidate.push_str(tail);
+        }
+        let local_unresolved = std::mem::replace(&mut self.unresolved, saved_unresolved);
+        if is_valid_json(strip_json_comments(&candidate).as_bytes()) {
+            *text = candidate;
+            self.unresolved.extend(local_unresolved);
+        } else {
+            self.resolve_in(text);
+        }
+    }
     /// `stack` 是正在展开的名字链，用来判断循环与深度。
     fn expand(&mut self, input: &str, stack: &mut Vec<String>) -> String {
         let mut out = String::with_capacity(input.len());
@@ -307,6 +349,10 @@ pub fn resolve_draft(draft: RequestDraft, ctx: &VarContext) -> Resolved {
     }
     match &mut out.body {
         BodyKind::None => {}
+        BodyKind::Raw {
+            format: RawFormat::Json,
+            text,
+        } => r.resolve_json_with_comments(text),
         BodyKind::Raw { text, .. } => r.resolve_in(text),
         BodyKind::FormData { fields } => {
             for f in fields.iter_mut().filter(|f| f.enabled) {
@@ -321,7 +367,7 @@ pub fn resolve_draft(draft: RequestDraft, ctx: &VarContext) -> Resolved {
         BodyKind::Binary { path, .. } => resolve_path(&mut r, path),
         BodyKind::GraphQl { query, variables } => {
             r.resolve_in(query);
-            r.resolve_in(variables);
+            r.resolve_json_with_comments(variables);
         }
     }
     for post in out.post_ops.iter_mut().filter(|o| o.enabled) {
@@ -1055,5 +1101,37 @@ mod tests {
             Some("https://httpbin.org/anything"),
         );
         assert_eq!(blocked.blocked_team_secrets, vec!["TEAM_KEY"]);
+    }
+
+    #[test]
+    fn jsonc_comments_do_not_report_unresolved_vars_and_still_expand_unquoted_vars() {
+        let globals = vars(&[("count", "42"), ("name", "cat")]);
+        let ctx = VarContext::new(&globals, &[], &[]);
+        let draft = RequestDraft {
+            body: BodyKind::Raw {
+                format: RawFormat::Json,
+                text: "{\n  // \"old\": \"{{missing_in_comment}}\",\n  # hash {{another_missing}}\n  \"count\": {{count}},\n  \"name\": \"{{name}}\"\n}".into(),
+            },
+            ..Default::default()
+        };
+        let resolved = resolve_draft(draft, &ctx);
+        assert!(resolved.unresolved.is_empty(), "{:?}", resolved.unresolved);
+        let BodyKind::Raw { text, .. } = resolved.draft.body else {
+            panic!("expected raw");
+        };
+        assert!(text.contains("\"count\": 42"));
+        assert!(text.contains("\"name\": \"cat\""));
+        assert!(text.contains("{{missing_in_comment}}"));
+
+        // Non-JSON raw text still resolves everywhere and reports unresolved names.
+        let plain = RequestDraft {
+            body: BodyKind::Raw {
+                format: RawFormat::Text,
+                text: "// {{missing_in_text}}".into(),
+            },
+            ..Default::default()
+        };
+        let plain_resolved = resolve_draft(plain, &ctx);
+        assert!(plain_resolved.unresolved.contains("missing_in_text"));
     }
 }

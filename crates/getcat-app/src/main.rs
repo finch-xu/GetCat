@@ -11,6 +11,7 @@ mod brand;
 mod bridge;
 mod header_presets;
 mod i18n;
+mod script_snippets;
 mod state;
 mod templates;
 mod theme;

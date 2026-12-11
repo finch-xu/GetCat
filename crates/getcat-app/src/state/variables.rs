@@ -139,6 +139,11 @@ pub fn prepare_send_for_env(
     getcat_core::pipeline::prepare_send_with_env(draft, &eff.sets, chain, env_id, &[])
 }
 
+/// Snapshot of effective variables (globals + overrides + team secrets) for background scripts.
+pub fn effective_sets(cx: &App, url: Option<&str>) -> VariableSets {
+    workspaces::effective_variables(cx, url).sets
+}
+
 /// 把后置提取的值写进变量表（环境作用域写进 `env_id`），并把写不进去的提取行改写为「跳过」。
 /// 调用方负责先做 generation 校验；渲染「操作」页签之前必须先调它。
 pub fn apply_extracted_for_env(
@@ -147,7 +152,7 @@ pub fn apply_extracted_for_env(
     env_id: Option<Ulid>,
     report: &mut PostReport,
 ) {
-    if report.extracted.is_empty() {
+    if report.extracted.is_empty() && report.script_mutations.is_empty() {
         return;
     }
     update(cx, |sets| {

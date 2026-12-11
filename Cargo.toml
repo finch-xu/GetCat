@@ -15,7 +15,7 @@ getcat-core = { path = "crates/getcat-core" }
 # 它替我们锁定配套的 gpui（gpui-pre 系列）、gpui-base、gpui-component 与默认图标。
 # 代码里 `use gpui_kit::*` 就是 gpui，组件在 `gpui_kit::component`，平台层在 `gpui_kit::platform`，
 # 图标在 `gpui_kit::assets`。tree-sitter 语言与 inspector 等 feature 名与 gpui-component 一致。
-gpui-kit = { version = "0.12.0", features = ["tree-sitter", "tree-sitter-html", "tree-sitter-bash", "tree-sitter-python"] }
+gpui-kit = { version = "0.12.0", features = ["tree-sitter", "tree-sitter-html", "tree-sitter-bash", "tree-sitter-python", "tree-sitter-javascript"] }
 # tokio ⇄ gpui 桥接：Kit 没有对应的包（全线 smol），移植自 zed 的 gpui_tokio，见 crates/gpui-tokio
 gpui-tokio = { path = "crates/gpui-tokio" }
 # 应用内更新核心引擎（GitHub Releases + 静态 manifest + SHA-256 + minisign，零 UI 依赖）。
@@ -98,6 +98,8 @@ lsp-types = "0.97.0"
 # 命令行参数解析（getcat-cli）
 clap = { version = "4.6.10", default-features = false, features = ["std", "derive", "help", "usage", "error-context"] }
 flate2 = "1.1.11"
+# Sandboxed JS pre/post script runtime (QuickJS-NG, MIT)
+rquickjs = "0.15.0"
 
 [profile.dev]
 debug = "limited"

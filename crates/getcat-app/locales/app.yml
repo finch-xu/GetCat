@@ -208,6 +208,12 @@ tools:
       zh-TW: 產生的程式碼
       ja: 生成されたコード
       fr: Code généré
+    pre_script_notice:
+      en: Pre-request script changes (headers, query, body) are applied at send time and are not shown in this static snippet.
+      zh-CN: 前置脚本对请求头、参数或正文的动态修改在发送时执行，不会体现在静态代码片段中。
+      zh-TW: 前置指令碼對標頭、參數或內文的動態修改會在傳送時執行，不會顯示在靜態程式碼片段中。
+      ja: リクエスト前スクリプトによるヘッダー・クエリ・ボディの動的変更は送信時に実行されるため、この静的コードには反映されません。
+      fr: Les modifications dynamiques du script pré-requête (en-têtes, paramètres, corps) s’appliquent à l’envoi et ne figurent pas dans cet extrait statique.
   import_collection:
     title:
       en: Import Collection
@@ -2131,6 +2137,177 @@ request:
     zh-TW: 前後置
     ja: 前後処理
     fr: Pré/Post
+  section_scripts:
+    en: Scripts
+    zh-CN: 脚本
+    zh-TW: 指令碼
+    ja: スクリプト
+    fr: Scripts
+
+scripts:
+  pre_tab:
+    en: Pre-request
+    zh-CN: 发送前
+    zh-TW: 傳送前
+    ja: 送信前
+    fr: Pré-requête
+  post_tab:
+    en: Post-response
+    zh-CN: 响应后
+    zh-TW: 回應後
+    ja: レスポンス後
+    fr: Post-réponse
+  enabled:
+    en: Enabled
+    zh-CN: 启用
+    zh-TW: 啟用
+    ja: 有効
+    fr: Activé
+  pre_editor_aria:
+    en: Pre-request JavaScript editor
+    zh-CN: 发送前 JavaScript 脚本编辑器
+    zh-TW: 傳送前 JavaScript 指令碼編輯器
+    ja: 送信前 JavaScript エディター
+    fr: Éditeur JavaScript pré-requête
+  post_editor_aria:
+    en: Post-response JavaScript editor
+    zh-CN: 响应后 JavaScript 脚本编辑器
+    zh-TW: 回應後 JavaScript 指令碼編輯器
+    ja: レスポンス後 JavaScript エディター
+    fr: Éditeur JavaScript post-réponse
+  inherited_from:
+    en: "Inherited scripts (run first): %{folders}"
+    zh-CN: "继承的脚本（先执行）：%{folders}"
+    zh-TW: "繼承的指令碼（先執行）：%{folders}"
+    ja: "継承されたスクリプト（先に実行）: %{folders}"
+    fr: "Scripts hérités (exécutés en premier) : %{folders}"
+  pre_api_hint:
+    en: "Available: request.setHeader / setQuery / setBody / setUrl, env / globals / folder / vars, crypto, console.log"
+    zh-CN: "可用 API：request.setHeader / setQuery / setBody / setUrl、env / globals / folder / vars、crypto、console.log"
+    zh-TW: "可用 API：request.setHeader / setQuery / setBody / setUrl、env / globals / folder / vars、crypto、console.log"
+    ja: "利用可能: request.setHeader / setQuery / setBody / setUrl, env / globals / folder / vars, crypto, console.log"
+    fr: "Disponible : request.setHeader / setQuery / setBody / setUrl, env / globals / folder / vars, crypto, console.log"
+  post_api_hint:
+    en: "Available: response.status / header / text() / json(), test(name, fn), expect(...), env / globals / folder / vars, crypto, console.log"
+    zh-CN: "可用 API：response.status / header / text() / json()、test(name, fn)、expect(...)、env / globals / folder / vars、crypto、console.log"
+    zh-TW: "可用 API：response.status / header / text() / json()、test(name, fn)、expect(...)、env / globals / folder / vars、crypto、console.log"
+    ja: "利用可能: response.status / header / text() / json(), test(name, fn), expect(...), env / globals / folder / vars, crypto, console.log"
+    fr: "Disponible : response.status / header / text() / json(), test(name, fn), expect(...), env / globals / folder / vars, crypto, console.log"
+  console_title:
+    en: Console
+    zh-CN: 控制台输出
+    zh-TW: 主控台輸出
+    ja: コンソール
+    fr: Console
+  pre_error_label:
+    en: Pre-request script
+    zh-CN: 前置脚本
+    zh-TW: 前置指令碼
+    ja: 送信前スクリプト
+    fr: Script pré-requête
+  post_error_label:
+    en: Post-response script
+    zh-CN: 后置脚本
+    zh-TW: 後置指令碼
+    ja: レスポンス後スクリプト
+    fr: Script post-réponse
+  folder_pre_title:
+    en: Pre-request script
+    zh-CN: 发送前脚本
+    zh-TW: 傳送前指令碼
+    ja: 送信前スクリプト
+    fr: Script pré-requête
+  folder_post_title:
+    en: Post-response script
+    zh-CN: 响应后脚本
+    zh-TW: 回應後指令碼
+    ja: レスポンス後スクリプト
+    fr: Script post-réponse
+  snippets:
+    en: Snippets
+    zh-CN: 代码片段
+    zh-TW: 程式碼片段
+    ja: スニペット
+    fr: Extraits
+  snippets_aria:
+    en: Insert script snippet
+    zh-CN: 插入脚本代码片段
+    zh-TW: 插入指令碼程式碼片段
+    ja: スクリプトスニペットを挿入
+    fr: Insérer un extrait de script
+  snippet:
+    pre_hmac_sha256:
+      en: HMAC-SHA256 signature headers
+      zh-CN: HMAC-SHA256 签名请求头
+      zh-TW: HMAC-SHA256 簽章標頭
+      ja: HMAC-SHA256 署名ヘッダー
+      fr: En-têtes de signature HMAC-SHA256
+    pre_timestamp_nonce:
+      en: "Timestamp & Request-Id headers"
+      zh-CN: 时间戳与随机请求 ID 头
+      zh-TW: 時間戳記與隨機請求 ID 標頭
+      ja: タイムスタンプとリクエスト ID ヘッダー
+      fr: "En-têtes Timestamp & Request-Id"
+    pre_basic_auth:
+      en: Basic Auth header from env
+      zh-CN: 从环境变量生成 Basic Auth 头
+      zh-TW: 從環境變數產生 Basic Auth 標頭
+      ja: 環境変数から Basic 認証ヘッダーを生成
+      fr: En-tête Basic Auth depuis l'environnement
+    pre_set_query:
+      en: Set dynamic query parameter
+      zh-CN: 设置动态 Query 参数
+      zh-TW: 設定動態 Query 參數
+      ja: 動的クエリパラメーターを設定
+      fr: Définir un paramètre de requête dynamique
+    pre_json_body:
+      en: Mutate JSON body field
+      zh-CN: 修改 JSON 请求体字段
+      zh-TW: 修改 JSON 請求主體欄位
+      ja: JSON リクエストボディのフィールドを更新
+      fr: Modifier un champ du corps JSON
+    pre_env_var:
+      en: Increment env variable & log
+      zh-CN: 递增环境变量并打印日志
+      zh-TW: 遞增環境變數並輸出日誌
+      ja: 環境変数をインクリメントしてログ出力
+      fr: Incrémenter une variable d'environnement et journaliser
+    post_status_200:
+      en: Assert status code is 200
+      zh-CN: 断言状态码为 200
+      zh-TW: 斷言狀態碼為 200
+      ja: ステータスコード 200 を検証
+      fr: Vérifier que le statut est 200
+    post_json_field:
+      en: Assert JSON field exists
+      zh-CN: 断言响应 JSON 包含字段
+      zh-TW: 斷言回應 JSON 包含欄位
+      ja: レスポンス JSON のフィールドを検証
+      fr: Vérifier la présence d'un champ JSON
+    post_extract_token:
+      en: Save JSON token to env
+      zh-CN: 提取响应 Token 到环境变量
+      zh-TW: 擷取回應 Token 至環境變數
+      ja: レスポンスのトークンを環境変数に保存
+      fr: Enregistrer le jeton JSON dans l'environnement
+    post_response_time:
+      en: "Assert response time < 500ms"
+      zh-CN: "断言响应耗时 < 500ms"
+      zh-TW: "斷言回應耗時 < 500ms"
+      ja: "レスポンス時間 < 500ms を検証"
+      fr: "Vérifier temps de réponse < 500 ms"
+    post_header_check:
+      en: Assert Content-Type header
+      zh-CN: 断言 Content-Type 响应头
+      zh-TW: 斷言 Content-Type 回應標頭
+      ja: Content-Type ヘッダーを検証
+      fr: Vérifier l'en-tête Content-Type
+    post_log_response:
+      en: Log status and response body
+      zh-CN: 打印响应状态与正文到控制台
+      zh-TW: 輸出回應狀態與內容至主控台
+      ja: ステータスとボディをコンソールに出力
+      fr: Journaliser le statut et le corps de réponse
 
 kv:
   param_key:
@@ -3085,6 +3262,12 @@ error:
       zh-TW: OAuth 2.0 權杖錯誤
       ja: OAuth 2.0 トークンエラー
       fr: Erreur de jeton OAuth 2.0
+    pre_script:
+      en: Pre-request script error
+      zh-CN: 前置脚本错误
+      zh-TW: 前置指令碼錯誤
+      ja: リクエスト前スクリプトエラー
+      fr: Erreur de script pré-requête
     invalid_url:
       en: Invalid URL
       zh-CN: URL 无效

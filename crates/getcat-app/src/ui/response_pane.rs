@@ -53,6 +53,7 @@ use crate::{DiagnoseActiveTab, FindInResponse, SendRequest, ToggleResponseWrap};
 const STATUS_ARRIVAL_DURATION: std::time::Duration = std::time::Duration::from_millis(160);
 use getcat_core::model::{PreOpKind, Ulid, VarScope, VariableSets};
 use getcat_core::ops::OpOutcome;
+use getcat_core::script::ConsoleLevel;
 
 pub(crate) fn empty_state(text: impl Into<SharedString>, cx: &App) -> AnyElement {
     empty_state_frame(cx).child(text.into()).into_any_element()
@@ -222,16 +223,75 @@ fn render_ops_report(
                 })
         };
     let mut rows: Vec<AnyElement> = Vec::new();
-    for (ix, (op, outcome)) in report.pre.iter().enumerate() {
+    let mut row_ix = 0usize;
+    let mut next_ix = || {
+        let i = row_ix;
+        row_ix += 1;
+        i
+    };
+
+    for (op, outcome) in &report.pre {
         let PreOpKind::SetVariable { scope, key, .. } = &op.kind;
         let title = tr!(
             "ops.set_line",
             scope = scope_label(*scope),
             key = key.clone()
         );
-        rows.push(line(ix, title, outcome, None).into_any_element());
+        rows.push(line(next_ix(), title, outcome, None).into_any_element());
     }
-    let offset = report.pre.len();
+
+    for s in &report.pre_scripts {
+        if let Some(err) = &s.error {
+            let masked_err = mask_with(err, &secrets);
+            let title: SharedString = match s.folder {
+                Some(fid) => {
+                    let tree = crate::state::collections::collections(cx);
+                    format!(
+                        "{} ({})",
+                        tr!("scripts.pre_error_label"),
+                        tree.path_label(fid)
+                    )
+                    .into()
+                }
+                None => tr!("scripts.pre_error_label"),
+            };
+            rows.push(
+                v_flex()
+                    .id(("op-result", next_ix()))
+                    .py_1()
+                    .gap_0p5()
+                    .child(
+                        h_flex()
+                            .gap_2()
+                            .items_center()
+                            .child(
+                                div()
+                                    .w_2()
+                                    .h_2()
+                                    .rounded_full()
+                                    .bg(cx.theme().danger)
+                                    .flex_none(),
+                            )
+                            .child(div().text_sm().child(title))
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(cx.theme().danger)
+                                    .child(tr!("ops.result_failed")),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .pl_4()
+                            .text_xs()
+                            .text_color(cx.theme().muted_foreground)
+                            .child(masked_err),
+                    )
+                    .into_any_element(),
+            );
+        }
+    }
+
     for (ix, (op, outcome)) in report.post.results.iter().enumerate() {
         let title: SharedString =
             format!("{} · {}", PostRowKind::from_op(op).label(), row_texts(op).0).into();
@@ -251,8 +311,149 @@ fn render_ops_report(
                 };
                 tr!("ops.extracted_line", key = e.key.clone(), value = value)
             });
-        rows.push(line(offset + ix, title, outcome, extra).into_any_element());
+        rows.push(line(next_ix(), title, outcome, extra).into_any_element());
     }
+
+    for s in &report.post.script_outcomes {
+        for t in &s.tests {
+            let color = if t.passed {
+                cx.theme().success
+            } else {
+                cx.theme().danger
+            };
+            let status_label = if t.passed {
+                tr!("ops.result_passed")
+            } else {
+                tr!("ops.result_failed")
+            };
+            let test_name = mask_with(&t.name, &secrets);
+            let err_detail = t.error.as_ref().map(|e| mask_with(e, &secrets));
+            rows.push(
+                v_flex()
+                    .id(("op-result", next_ix()))
+                    .py_1()
+                    .gap_0p5()
+                    .child(
+                        h_flex()
+                            .gap_2()
+                            .items_center()
+                            .child(div().w_2().h_2().rounded_full().bg(color).flex_none())
+                            .child(div().text_sm().child(test_name))
+                            .child(div().text_xs().text_color(color).child(status_label)),
+                    )
+                    .when_some(err_detail, |v, msg| {
+                        v.child(
+                            div()
+                                .pl_4()
+                                .text_xs()
+                                .text_color(cx.theme().muted_foreground)
+                                .child(msg),
+                        )
+                    })
+                    .into_any_element(),
+            );
+        }
+        if let Some(err) = &s.error {
+            let masked_err = mask_with(err, &secrets);
+            let title: SharedString = match s.folder {
+                Some(fid) => {
+                    let tree = crate::state::collections::collections(cx);
+                    format!(
+                        "{} ({})",
+                        tr!("scripts.post_error_label"),
+                        tree.path_label(fid)
+                    )
+                    .into()
+                }
+                None => tr!("scripts.post_error_label"),
+            };
+            rows.push(
+                v_flex()
+                    .id(("op-result", next_ix()))
+                    .py_1()
+                    .gap_0p5()
+                    .child(
+                        h_flex()
+                            .gap_2()
+                            .items_center()
+                            .child(
+                                div()
+                                    .w_2()
+                                    .h_2()
+                                    .rounded_full()
+                                    .bg(cx.theme().danger)
+                                    .flex_none(),
+                            )
+                            .child(div().text_sm().child(title))
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(cx.theme().danger)
+                                    .child(tr!("ops.result_failed")),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .pl_4()
+                            .text_xs()
+                            .text_color(cx.theme().muted_foreground)
+                            .child(masked_err),
+                    )
+                    .into_any_element(),
+            );
+        }
+    }
+
+    let console_logs: Vec<(ConsoleLevel, String)> = report
+        .pre_scripts
+        .iter()
+        .chain(report.post.script_outcomes.iter())
+        .flat_map(|s| s.logs.iter())
+        .map(|entry| (entry.level, mask_with(&entry.message, &secrets)))
+        .collect();
+    if !console_logs.is_empty() {
+        let mono = cx.theme().mono_font_family.clone();
+        let muted = cx.theme().muted_foreground;
+        let log_rows: Vec<AnyElement> = console_logs
+            .into_iter()
+            .enumerate()
+            .map(|(ix, (level, msg))| {
+                let (tag, color) = match level {
+                    ConsoleLevel::Log => ("[LOG]", muted),
+                    ConsoleLevel::Warn => ("[WARN]", cx.theme().warning),
+                    ConsoleLevel::Error => ("[ERROR]", cx.theme().danger),
+                };
+                h_flex()
+                    .id(("console-log", ix))
+                    .gap_2()
+                    .items_start()
+                    .font_family(mono.clone())
+                    .text_xs()
+                    .child(div().flex_none().text_color(color).child(tag))
+                    .child(div().flex_1().min_w_0().child(msg))
+                    .into_any_element()
+            })
+            .collect();
+        rows.push(
+            v_flex()
+                .id("script-console-section")
+                .mt_3()
+                .pt_2()
+                .border_t_1()
+                .border_color(cx.theme().border)
+                .gap_1()
+                .child(
+                    div()
+                        .text_xs()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(muted)
+                        .child(tr!("scripts.console_title")),
+                )
+                .children(log_rows)
+                .into_any_element(),
+        );
+    }
+
     v_flex()
         .id("ops-section")
         .size_full()

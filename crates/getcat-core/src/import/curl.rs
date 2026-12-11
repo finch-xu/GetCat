@@ -277,6 +277,8 @@ impl Collected {
                 body,
                 pre_ops: Vec::new(),
                 post_ops: Vec::new(),
+                pre_script: Default::default(),
+                post_script: Default::default(),
                 kind: crate::model::RequestKind::Http,
                 mcp: crate::model::McpSettings::default(),
                 diag: crate::model::DiagSettings::default(),

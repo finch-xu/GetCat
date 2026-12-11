@@ -140,6 +140,8 @@ mod tests {
             },
             pre_ops: Vec::new(),
             post_ops: Vec::new(),
+            pre_script: Default::default(),
+            post_script: Default::default(),
             kind: crate::model::RequestKind::Http,
             mcp: crate::model::McpSettings::default(),
             diag: crate::model::DiagSettings::default(),
@@ -608,5 +610,23 @@ mod tests {
         };
         let py = generate(&query_draft, &[], CodeTarget::PythonRequests).unwrap();
         assert!(py.contains("api_key=secret-k"), "{py}");
+    }
+
+    #[test]
+    fn codegen_strips_jsonc_comments_from_json_body() {
+        let draft = RequestDraft {
+            method: Method::Post,
+            url: "https://api.example.com/v1/items".into(),
+            body: BodyKind::Raw {
+                format: RawFormat::Json,
+                text: "{\n  // note\n  \"id\": 1,\n}".into(),
+            },
+            ..Default::default()
+        };
+        let curl = generate(&draft, &[], CodeTarget::Curl).unwrap();
+        assert!(!curl.contains("// note"), "{curl}");
+        assert!(curl.contains("\"id\": 1"), "{curl}");
+        let py = generate(&draft, &[], CodeTarget::PythonRequests).unwrap();
+        assert!(!py.contains("// note"), "{py}");
     }
 }

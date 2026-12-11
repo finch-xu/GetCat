@@ -2,7 +2,7 @@
 
 use std::time::{Duration, Instant};
 
-use getcat_core::body::pretty::{is_valid_json, pretty_json};
+use getcat_core::body::jsonc::pretty_jsonc;
 use getcat_core::model::WsTemplate;
 use getcat_core::vars;
 use getcat_core::ws::{self, WsDir, WsError, WsEvent, WsKind, WsMessage, WsOutgoing};
@@ -568,13 +568,13 @@ impl RequestTab {
             }
             return;
         }
-        if !is_valid_json(text.as_bytes()) {
+        let Some(formatted_bytes) = pretty_jsonc(text.as_bytes()) else {
             self.ws_composer_invalid_json = true;
             cx.notify();
             return;
-        }
+        };
         self.ws_composer_invalid_json = false;
-        let formatted = String::from_utf8_lossy(&pretty_json(text.as_bytes())).into_owned();
+        let formatted = String::from_utf8_lossy(&formatted_bytes).into_owned();
         if formatted == text {
             cx.notify();
             return;

@@ -355,7 +355,7 @@ impl RunnerState {
                             }
                             RunEvent::Finished(result) => {
                                 any_finished = true;
-                                s.results.push(result);
+                                s.results.push(*result);
                                 if let RunPhase::Running { done, .. } = &mut s.phase {
                                     *done += 1;
                                 }

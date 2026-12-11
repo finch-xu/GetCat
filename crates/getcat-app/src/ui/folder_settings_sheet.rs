@@ -5,21 +5,23 @@
 //! 每次编辑把整份配置写回——树的写入经 Store 写入线程合并，不会每个按键落一次盘。
 
 use getcat_core::folders::FolderConfig;
-use getcat_core::model::Ulid;
+use getcat_core::model::{ScriptSlot, Ulid};
 use gpui_kit::component::{
-    ActiveTheme, Sizable, h_flex,
-    input::{Input, InputEvent, InputState},
+    ActiveTheme, Sizable,
+    checkbox::Checkbox,
+    h_flex,
+    input::{Editor, EditorState, Input, InputEvent, InputState},
     v_flex,
 };
 use gpui_kit::*;
 
 use crate::i18n::{Locale, tr};
 use crate::state::collections::{self, CollectionsHandle};
-use crate::state::request_tab::inherited_auth_note;
+use crate::state::request_tab::{ScriptPhase, inherited_auth_note};
 use crate::ui::auth_editor::{AuthEditor, AuthEditorEvent};
 use crate::ui::kv_table::{KvPlaceholder, KvTable, KvTableEvent};
 use crate::ui::ops_table::{OpsMode, OpsTable, OpsTableEvent};
-use crate::ui::section_label;
+use crate::ui::{section_label, snippets_dropdown_button};
 
 /// 抽屉宽度：请求头表与操作表要和请求编辑器里差不多宽才好用。
 pub const FOLDER_SETTINGS_SHEET_WIDTH: f32 = 720.;
@@ -31,6 +33,10 @@ pub struct FolderSettingsSheet {
     pub headers: Entity<KvTable>,
     pub pre_ops: Entity<OpsTable>,
     pub post_ops: Entity<OpsTable>,
+    pub pre_script_enabled: bool,
+    pub post_script_enabled: bool,
+    pub pre_script_editor: Entity<EditorState>,
+    pub post_script_editor: Entity<EditorState>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -63,6 +69,18 @@ impl FolderSettingsSheet {
         let headers = cx.new(|cx| KvTable::new(KvPlaceholder::Header, window, cx));
         let pre_ops = cx.new(|cx| OpsTable::new(OpsMode::Pre, window, cx));
         let post_ops = cx.new(|cx| OpsTable::new(OpsMode::Post, window, cx));
+        let pre_script_editor = cx.new(|cx| {
+            EditorState::new(window, cx)
+                .language("javascript")
+                .line_number(true)
+                .soft_wrap(true)
+        });
+        let post_script_editor = cx.new(|cx| {
+            EditorState::new(window, cx)
+                .language("javascript")
+                .line_number(true)
+                .soft_wrap(true)
+        });
         let subs = vec![
             cx.subscribe_in(&base_url, window, |this, _, ev: &InputEvent, _, cx| {
                 if matches!(ev, InputEvent::Change) {
@@ -81,6 +99,24 @@ impl FolderSettingsSheet {
             cx.subscribe_in(&post_ops, window, |this, _, _: &OpsTableEvent, _, cx| {
                 this.write_back(cx)
             }),
+            cx.subscribe_in(
+                &pre_script_editor,
+                window,
+                |this, _, ev: &InputEvent, _, cx| {
+                    if matches!(ev, InputEvent::Change) {
+                        this.write_back(cx);
+                    }
+                },
+            ),
+            cx.subscribe_in(
+                &post_script_editor,
+                window,
+                |this, _, ev: &InputEvent, _, cx| {
+                    if matches!(ev, InputEvent::Change) {
+                        this.write_back(cx);
+                    }
+                },
+            ),
             // 文件夹被删 / 改名：标题与「已不存在」提示跟上（配置本身只有这里会改，不必回填）
             cx.observe_global_in::<CollectionsHandle>(window, |_, _, cx| cx.notify()),
             cx.observe_global_in::<Locale>(window, |this, window, cx| {
@@ -96,6 +132,10 @@ impl FolderSettingsSheet {
             headers,
             pre_ops,
             post_ops,
+            pre_script_enabled: true,
+            post_script_enabled: true,
+            pre_script_editor,
+            post_script_editor,
             _subscriptions: subs,
         }
     }
@@ -121,6 +161,14 @@ impl FolderSettingsSheet {
             .update(cx, |t, cx| t.set_pre_ops(&config.pre_ops, window, cx));
         self.post_ops
             .update(cx, |t, cx| t.set_post_ops(&config.post_ops, window, cx));
+        self.pre_script_enabled = config.pre_script.enabled;
+        self.post_script_enabled = config.post_script.enabled;
+        self.pre_script_editor.update(cx, |e, cx| {
+            e.set_value(config.pre_script.code.clone(), window, cx)
+        });
+        self.post_script_editor.update(cx, |e, cx| {
+            e.set_value(config.post_script.code.clone(), window, cx)
+        });
         cx.notify();
     }
 
@@ -132,6 +180,14 @@ impl FolderSettingsSheet {
             headers: self.headers.read(cx).values(cx),
             pre_ops: self.pre_ops.read(cx).pre_ops(cx),
             post_ops: self.post_ops.read(cx).post_ops(cx),
+            pre_script: ScriptSlot {
+                enabled: self.pre_script_enabled,
+                code: self.pre_script_editor.read(cx).text().to_string(),
+            },
+            post_script: ScriptSlot {
+                enabled: self.post_script_enabled,
+                code: self.post_script_editor.read(cx).text().to_string(),
+            },
         }
     }
 
@@ -147,6 +203,49 @@ impl FolderSettingsSheet {
             }
         });
         cx.notify();
+    }
+
+    /// Appends a built-in JS snippet to the specified folder script editor and persists the folder.
+    pub fn insert_script_snippet(
+        &mut self,
+        phase: ScriptPhase,
+        snippet: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match phase {
+            ScriptPhase::Pre => crate::script_snippets::insert_into_editor(
+                &self.pre_script_editor,
+                &mut self.pre_script_enabled,
+                snippet,
+                window,
+                cx,
+            ),
+            ScriptPhase::Post => crate::script_snippets::insert_into_editor(
+                &self.post_script_editor,
+                &mut self.post_script_enabled,
+                snippet,
+                window,
+                cx,
+            ),
+        }
+        self.write_back(cx);
+    }
+
+    fn render_snippets_button(
+        &self,
+        id: &'static str,
+        phase: ScriptPhase,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        snippets_dropdown_button(
+            id,
+            phase,
+            move |this: &mut FolderSettingsSheet, code, window, cx| {
+                this.insert_script_snippet(phase, code, window, cx);
+            },
+            cx,
+        )
     }
 }
 
@@ -223,6 +322,98 @@ impl Render for FolderSettingsSheet {
                     .child(self.pre_ops.clone())
                     .child(section_label(tr!("ops.post_title"), cx))
                     .child(self.post_ops.clone()),
+            )
+            .child(
+                v_flex()
+                    .gap_1p5()
+                    .child(
+                        h_flex()
+                            .items_center()
+                            .justify_between()
+                            .child(section_label(tr!("scripts.folder_pre_title"), cx))
+                            .child(
+                                h_flex()
+                                    .items_center()
+                                    .gap_2()
+                                    .child(self.render_snippets_button(
+                                        "folder-pre-script-snippets",
+                                        ScriptPhase::Pre,
+                                        cx,
+                                    ))
+                                    .child(
+                                        Checkbox::new("folder-pre-script-enabled")
+                                            .checked(self.pre_script_enabled)
+                                            .label(tr!("scripts.enabled"))
+                                            .on_click(cx.listener(
+                                                |this, checked: &bool, _, cx| {
+                                                    this.pre_script_enabled = *checked;
+                                                    this.write_back(cx);
+                                                },
+                                            )),
+                                    ),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .h(px(140.))
+                            .rounded(cx.theme().radius)
+                            .border_1()
+                            .border_color(cx.theme().border)
+                            .overflow_hidden()
+                            .child(
+                                Editor::new(&self.pre_script_editor)
+                                    .aria_label(tr!("scripts.pre_editor_aria"))
+                                    .font_family(cx.theme().mono_font_family.clone())
+                                    .text_size(cx.theme().mono_font_size)
+                                    .size_full(),
+                            ),
+                    ),
+            )
+            .child(
+                v_flex()
+                    .gap_1p5()
+                    .child(
+                        h_flex()
+                            .items_center()
+                            .justify_between()
+                            .child(section_label(tr!("scripts.folder_post_title"), cx))
+                            .child(
+                                h_flex()
+                                    .items_center()
+                                    .gap_2()
+                                    .child(self.render_snippets_button(
+                                        "folder-post-script-snippets",
+                                        ScriptPhase::Post,
+                                        cx,
+                                    ))
+                                    .child(
+                                        Checkbox::new("folder-post-script-enabled")
+                                            .checked(self.post_script_enabled)
+                                            .label(tr!("scripts.enabled"))
+                                            .on_click(cx.listener(
+                                                |this, checked: &bool, _, cx| {
+                                                    this.post_script_enabled = *checked;
+                                                    this.write_back(cx);
+                                                },
+                                            )),
+                                    ),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .h(px(140.))
+                            .rounded(cx.theme().radius)
+                            .border_1()
+                            .border_color(cx.theme().border)
+                            .overflow_hidden()
+                            .child(
+                                Editor::new(&self.post_script_editor)
+                                    .aria_label(tr!("scripts.post_editor_aria"))
+                                    .font_family(cx.theme().mono_font_family.clone())
+                                    .text_size(cx.theme().mono_font_size)
+                                    .size_full(),
+                            ),
+                    ),
             )
             .child(h_flex().h_2())
             .into_any_element()

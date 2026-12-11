@@ -1,9 +1,17 @@
 //! 文件夹配置继承：按祖先链把文件夹的 base URL、鉴权、请求头、前后置操作合成进请求，
 //! 得到真正发送（以及代码生成）用的「有效请求」。纯函数，发送与代码生成共用，保证两边一致。
 
-use crate::model::{ApiKeyLocation, AuthConfig, KeyValue, RequestDraft, Ulid};
+use crate::model::{ApiKeyLocation, AuthConfig, KeyValue, RequestDraft, ScriptSlot, Ulid};
 
 use super::FolderConfig;
+
+/// A single JavaScript unit to run (inherited from a folder when `folder` is `Some`, or the
+/// request's own script when `None`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ScriptUnit {
+    pub folder: Option<Ulid>,
+    pub code: String,
+}
 
 /// 有效请求里哪些部分来自文件夹，供界面显示「继承自 …」。
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -16,6 +24,50 @@ pub struct EffectiveSources {
     pub inherited_headers: Vec<(Ulid, KeyValue)>,
     pub inherited_pre_ops: usize,
     pub inherited_post_ops: usize,
+    /// Active inherited pre-request scripts (root → leaf).
+    pub inherited_pre_scripts: Vec<(Ulid, String)>,
+    /// Active inherited post-response scripts (root → leaf).
+    pub inherited_post_scripts: Vec<(Ulid, String)>,
+}
+
+impl EffectiveSources {
+    /// Returns all active pre-request script units (inherited root → leaf, then own request script).
+    pub fn effective_pre_scripts(&self, own: &ScriptSlot) -> Vec<ScriptUnit> {
+        let mut units: Vec<ScriptUnit> = self
+            .inherited_pre_scripts
+            .iter()
+            .map(|(id, code)| ScriptUnit {
+                folder: Some(*id),
+                code: code.clone(),
+            })
+            .collect();
+        if own.is_active() {
+            units.push(ScriptUnit {
+                folder: None,
+                code: own.code.clone(),
+            });
+        }
+        units
+    }
+
+    /// Returns all active post-response script units (inherited root → leaf, then own request script).
+    pub fn effective_post_scripts(&self, own: &ScriptSlot) -> Vec<ScriptUnit> {
+        let mut units: Vec<ScriptUnit> = self
+            .inherited_post_scripts
+            .iter()
+            .map(|(id, code)| ScriptUnit {
+                folder: Some(*id),
+                code: code.clone(),
+            })
+            .collect();
+        if own.is_active() {
+            units.push(ScriptUnit {
+                folder: None,
+                code: own.code.clone(),
+            });
+        }
+        units
+    }
 }
 
 /// 沿祖先链（根 → 叶）找请求「继承」时实际生效的鉴权：从叶往根第一个非继承的配置。
@@ -97,6 +149,17 @@ pub fn compose(
         draft.post_ops = post;
         draft.post_ops.extend(own);
     }
+
+    sources.inherited_pre_scripts = chain
+        .iter()
+        .filter(|(_, c)| c.pre_script.is_active())
+        .map(|(id, c)| (*id, c.pre_script.code.clone()))
+        .collect();
+    sources.inherited_post_scripts = chain
+        .iter()
+        .filter(|(_, c)| c.post_script.is_active())
+        .map(|(id, c)| (*id, c.post_script.code.clone()))
+        .collect();
 
     (draft, sources)
 }
@@ -400,6 +463,56 @@ mod tests {
         assert_eq!(keys, ["root", "leaf", "own"]);
         assert_eq!(out.post_ops.len(), 1);
         assert_eq!((src.inherited_pre_ops, src.inherited_post_ops), (2, 1));
+    }
+
+    #[test]
+    fn scripts_inherit_root_to_leaf_skipping_disabled_or_empty() {
+        let (a, b, c) = (Ulid::generate(), Ulid::generate(), Ulid::generate());
+        let root = FolderConfig {
+            pre_script: ScriptSlot {
+                enabled: true,
+                code: "const r = 1;".into(),
+            },
+            post_script: ScriptSlot {
+                enabled: false,
+                code: "ignored".into(),
+            },
+            ..Default::default()
+        };
+        let mid = FolderConfig {
+            pre_script: ScriptSlot {
+                enabled: true,
+                code: "   ".into(),
+            },
+            post_script: ScriptSlot {
+                enabled: true,
+                code: "const m = 2;".into(),
+            },
+            ..Default::default()
+        };
+        let leaf = FolderConfig {
+            pre_script: ScriptSlot {
+                enabled: true,
+                code: "const l = 3;".into(),
+            },
+            ..Default::default()
+        };
+        let req = RequestDraft {
+            pre_script: ScriptSlot {
+                enabled: true,
+                code: "const own = 4;".into(),
+            },
+            ..draft("https://x")
+        };
+        let (_, src) = compose(req.clone(), &[(a, &root), (b, &mid), (c, &leaf)]);
+        let pre_units = src.effective_pre_scripts(&req.pre_script);
+        assert_eq!(pre_units.len(), 3);
+        assert_eq!(pre_units[0].folder, Some(a));
+        assert_eq!(pre_units[1].folder, Some(c));
+        assert_eq!(pre_units[2].folder, None);
+        let post_units = src.effective_post_scripts(&req.post_script);
+        assert_eq!(post_units.len(), 1);
+        assert_eq!(post_units[0].folder, Some(b));
     }
 
     #[test]

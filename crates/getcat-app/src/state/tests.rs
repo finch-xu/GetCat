@@ -1460,6 +1460,34 @@ fn format_body_is_idempotent_and_scoped_to_json(cx: &mut TestAppContext) {
     });
 }
 
+#[gpui_kit::test]
+fn format_body_formats_jsonc_while_preserving_comments(cx: &mut TestAppContext) {
+    let cx = init(cx);
+    let tab = new_tab(cx);
+    cx.update(|window, cx| {
+        tab.update(cx, |t, cx| {
+            t.body_mode = BodyMode::Raw;
+            t.raw_format = RawFormat::Json;
+            let editor = t.editor_for(RawFormat::Json).clone();
+            editor.update(cx, |e, cx| {
+                e.set_value("{\n// keep comment\n\"z\":1,\"a\":2,\n}", window, cx)
+            });
+            t.dirty = false;
+
+            t.format_body(window, cx);
+
+            let out = editor.read(cx).text().to_string();
+            assert!(out.contains("// keep comment"), "{out}");
+            assert!(out.contains("  \"z\": 1,"), "{out}");
+            assert!(
+                out.find("\"z\"").unwrap() < out.find("\"a\"").unwrap(),
+                "{out}"
+            );
+            assert!(t.body_hint.is_none());
+        })
+    });
+}
+
 /// F1：draft() 的 Raw 分支直接从编辑器的 Rope 拷贝一次文本，不经过 `value()`（SharedString）
 /// 这道额外的中间拷贝；这里只断言最终结果，实现细节由 request_tab.rs 里的调用决定。
 #[gpui_kit::test]
@@ -1581,6 +1609,8 @@ fn load_draft_restores_every_body_kind_without_dirtying(cx: &mut TestAppContext)
             },
             pre_ops: Vec::new(),
             post_ops: Vec::new(),
+            pre_script: Default::default(),
+            post_script: Default::default(),
             kind: Default::default(),
             mcp: Default::default(),
             diag: Default::default(),
@@ -7158,6 +7188,7 @@ fn stale_outcome_does_not_apply_extracted_variables(cx: &mut TestAppContext) {
             key: "leak".into(),
             value: "x".into(),
         }],
+        ..Default::default()
     };
     cx.update(|window, cx| {
         tab.update(cx, |t, cx| {
@@ -7368,10 +7399,11 @@ fn failed_response_still_exposes_the_ops_report(cx: &mut TestAppContext) {
             t.response = ResponseState::Failed {
                 error: RequestError::Timeout,
                 timeline: None,
-                ops: Some(OpsReport {
+                ops: Some(Box::new(OpsReport {
                     pre: vec![],
+                    pre_scripts: vec![],
                     post: getcat_core::ops::skip_all(&post_ops),
-                }),
+                })),
             };
             cx.notify();
         })
@@ -13657,5 +13689,253 @@ fn workspace_detail_operations_work_directly_on_inactive_workspaces_and_passphra
                 .unwrap()
                 .has_saved_sync_creds
         );
+    });
+}
+
+#[gpui_kit::test]
+fn scripts_tab_draws_and_draft_round_trips(cx: &mut TestAppContext) {
+    let (tab, cx) = tab_in_root_window(cx);
+    cx.update(|window, cx| {
+        tab.update(cx, |t, cx| {
+            t.request_section = RequestSection::Scripts;
+            t.pre_script_enabled = true;
+            t.post_script_enabled = false;
+            t.pre_script_editor.update(cx, |e, cx| {
+                e.set_value("request.setHeader('A', '1');", window, cx)
+            });
+            t.post_script_editor
+                .update(cx, |e, cx| e.set_value("test('ok', () => {});", window, cx));
+            let draft = t.draft(cx);
+            assert!(draft.pre_script.enabled);
+            assert_eq!(draft.pre_script.code, "request.setHeader('A', '1');");
+            assert!(!draft.post_script.enabled);
+            assert_eq!(draft.post_script.code, "test('ok', () => {});");
+
+            t.load_draft(&RequestDraft::default(), window, cx);
+            assert!(t.pre_script_enabled);
+            assert!(t.pre_script_editor.read(cx).text().to_string().is_empty());
+
+            t.load_draft(&draft, window, cx);
+            assert!(!t.post_script_enabled);
+            assert_eq!(
+                t.pre_script_editor.read(cx).text().to_string(),
+                "request.setHeader('A', '1');"
+            );
+        })
+    });
+    draw_tab(&tab, cx);
+    cx.update(|_window, cx| {
+        tab.update(cx, |t, cx| {
+            t.script_phase = crate::state::request_tab::ScriptPhase::Post;
+            cx.notify();
+        })
+    });
+    draw_tab(&tab, cx);
+}
+
+#[gpui_kit::test]
+fn send_runs_pre_and_post_scripts_off_ui_thread_and_populates_ops_report(cx: &mut TestAppContext) {
+    use std::io::{Read, Write};
+    use std::net::TcpListener;
+
+    cx.executor().allow_parking();
+    let cx = init(cx);
+    let tab = new_tab(cx);
+
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    let (hdr_tx, hdr_rx) = std::sync::mpsc::channel::<String>();
+    std::thread::spawn(move || {
+        if let Ok((mut stream, _)) = listener.accept() {
+            let mut buf = [0u8; 4096];
+            let mut req_bytes = Vec::new();
+            while let Ok(n) = stream.read(&mut buf) {
+                if n == 0 {
+                    break;
+                }
+                req_bytes.extend_from_slice(&buf[..n]);
+                if req_bytes.windows(4).any(|w| w == b"\r\n\r\n") {
+                    break;
+                }
+            }
+            let _ = hdr_tx.send(String::from_utf8_lossy(&req_bytes).into_owned());
+            let body = br#"{"token":"from-script-resp"}"#;
+            let resp = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                body.len()
+            );
+            let _ = stream.write_all(resp.as_bytes());
+            let _ = stream.write_all(body);
+            let _ = stream.flush();
+        }
+    });
+
+    cx.update(|window, cx| {
+        tab.update(cx, |t, cx| {
+            t.pre_script_enabled = true;
+            t.pre_script_editor.update(cx, |e, cx| {
+                e.set_value(
+                    "request.setHeader('X-Pre-Sig', crypto.sha256('hello')); console.log('pre-ran');",
+                    window,
+                    cx,
+                )
+            });
+            t.post_script_enabled = true;
+            t.post_script_editor.update(cx, |e, cx| {
+                e.set_value(
+                    r#"
+                    test("token matches", () => {
+                        const j = response.json();
+                        expect(j.token).toBe("from-script-resp");
+                        globals.set("gpui_tok", j.token);
+                        console.log("post-ran");
+                    });
+                    "#,
+                    window,
+                    cx,
+                )
+            });
+        })
+    });
+
+    set_url_and_send(&tab, &format!("http://{addr}/"), cx);
+    wait_until(cx, |cx| {
+        cx.read(|app| !tab.read(app).response.is_in_flight())
+    });
+
+    let raw_req = hdr_rx
+        .recv_timeout(Duration::from_secs(2))
+        .expect("server received request");
+    let expected_sig = getcat_core::script::crypto::sha256_digest(
+        b"hello",
+        getcat_core::script::crypto::DigestEncoding::Hex,
+    );
+    assert!(
+        raw_req
+            .to_ascii_lowercase()
+            .contains(&format!("x-pre-sig: {expected_sig}")),
+        "{raw_req}"
+    );
+
+    cx.read(|app| {
+        let t = tab.read(app);
+        assert!(t.response.is_done(), "{:?}", t.response.error());
+        let ops = t.ops_report().expect("ops report present");
+        assert_eq!(ops.passed(), 1);
+        assert_eq!(ops.total(), 1);
+        assert_eq!(ops.pre_scripts[0].logs[0].message, "pre-ran");
+        assert_eq!(ops.post.script_outcomes[0].logs[0].message, "post-ran");
+        assert!(
+            variables::variables(app)
+                .globals
+                .iter()
+                .any(|v| v.key == "gpui_tok" && v.value == "from-script-resp")
+        );
+    });
+}
+
+#[gpui_kit::test]
+fn pre_script_failure_leaves_variables_untouched_and_reports_error(cx: &mut TestAppContext) {
+    cx.executor().allow_parking();
+    let cx = init(cx);
+    let tab = new_tab(cx);
+
+    cx.update(|window, cx| {
+        tab.update(cx, |t, cx| {
+            t.pre_script_enabled = true;
+            t.pre_script_editor.update(cx, |e, cx| {
+                e.set_value(
+                    "globals.set('should_not_commit', '1'); throw new Error('bad sig');",
+                    window,
+                    cx,
+                )
+            });
+        })
+    });
+
+    set_url_and_send(&tab, "http://127.0.0.1:1/", cx);
+    wait_until(cx, |cx| {
+        cx.read(|app| !tab.read(app).response.is_in_flight())
+    });
+
+    cx.read(|app| {
+        let t = tab.read(app);
+        assert!(
+            matches!(t.response.error(), Some(RequestError::PreScript(msg)) if msg.contains("bad sig")),
+            "{:?}",
+            t.response.error()
+        );
+        assert!(
+            !variables::variables(app)
+                .globals
+                .iter()
+                .any(|v| v.key == "should_not_commit")
+        );
+        let ops = t.ops_report().expect("failed pre-script still surfaces ops report");
+        assert!(ops.pre_scripts[0].error.is_some());
+    });
+}
+
+#[gpui_kit::test]
+fn insert_script_snippet_appends_and_enables_empty_slot(cx: &mut TestAppContext) {
+    let cx = init(cx);
+    let tab = new_tab(cx);
+
+    let first_pre =
+        crate::script_snippets::snippets_for(crate::state::request_tab::ScriptPhase::Pre)
+            .next()
+            .unwrap()
+            .code;
+    let second_pre =
+        crate::script_snippets::snippets_for(crate::state::request_tab::ScriptPhase::Pre)
+            .nth(1)
+            .unwrap()
+            .code;
+    let first_post =
+        crate::script_snippets::snippets_for(crate::state::request_tab::ScriptPhase::Post)
+            .next()
+            .unwrap()
+            .code;
+
+    cx.update(|window, cx| {
+        tab.update(cx, |t, cx| {
+            t.pre_script_enabled = false;
+            t.dirty = false;
+            t.insert_script_snippet(
+                crate::state::request_tab::ScriptPhase::Pre,
+                first_pre,
+                window,
+                cx,
+            );
+            assert!(t.pre_script_enabled);
+            assert!(t.dirty);
+            assert_eq!(t.pre_script_editor.read(cx).text().to_string(), first_pre);
+
+            t.insert_script_snippet(
+                crate::state::request_tab::ScriptPhase::Pre,
+                second_pre,
+                window,
+                cx,
+            );
+            assert_eq!(
+                t.pre_script_editor.read(cx).text().to_string(),
+                format!("{first_pre}\n\n{second_pre}")
+            );
+
+            t.post_script_enabled = false;
+            t.post_script_editor
+                .update(cx, |e, cx| e.set_value("// existing", window, cx));
+            t.insert_script_snippet(
+                crate::state::request_tab::ScriptPhase::Post,
+                first_post,
+                window,
+                cx,
+            );
+            assert!(!t.post_script_enabled);
+            assert_eq!(
+                t.post_script_editor.read(cx).text().to_string(),
+                format!("// existing\n\n{first_post}")
+            );
+        });
     });
 }

@@ -360,3 +360,76 @@ async fn cli_runs_external_workspace_with_pq_encrypted_team_secret_and_cli_secre
         stderr(&out)
     );
 }
+
+#[tokio::test]
+async fn cli_runs_js_pre_and_post_scripts_and_reports_failing_test() {
+    let server = MockServer::start().await;
+    Mock::given(path("/signed"))
+        .and(wiremock::matchers::header("x-cli-sig", "hello-signed"))
+        .respond_with(ResponseTemplate::new(200).set_body_string(r#"{"ok":true}"#))
+        .mount(&server)
+        .await;
+
+    let dir = tempfile::tempdir().unwrap();
+    let layout = Layout::new(dir.path().to_path_buf());
+    layout.ensure().unwrap();
+    let folder = Folder::new("Scripts", None);
+    let folder_id = folder.id;
+    let collections = Collections {
+        folders: vec![folder],
+    };
+    let mut req = SavedRequest::new(
+        "check",
+        RequestDraft {
+            url: format!("{}/signed", server.uri()),
+            pre_script: getcat_core::model::ScriptSlot {
+                enabled: true,
+                code: "request.setHeader('X-Cli-Sig', 'hello-signed');".into(),
+            },
+            post_script: getcat_core::model::ScriptSlot {
+                enabled: true,
+                code: r#"
+                    test("body ok is true", () => {
+                        expect(response.json().ok).toBe(true);
+                    });
+                "#
+                .into(),
+            },
+            ..Default::default()
+        },
+    );
+    req.folder = Some(folder_id);
+    write_atomic(&layout.collections_path(), &encode(&collections).unwrap()).unwrap();
+    write_atomic(
+        &layout.variables_path(),
+        &encode(&VariableSets::default()).unwrap(),
+    )
+    .unwrap();
+    write_atomic(&layout.request_path(req.id), &encode(&req).unwrap()).unwrap();
+
+    let out = Command::new(env!("CARGO_BIN_EXE_getcat-cli"))
+        .args(["run", "Scripts", "--reporter", "json", "--data-dir"])
+        .arg(dir.path())
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(0), "stdout={}", stdout(&out));
+    let json: serde_json::Value = serde_json::from_str(&stdout(&out)).unwrap();
+    assert_eq!(json["passed"], 1);
+    assert_eq!(json["results"][0]["checks"][0]["name"], "body ok is true");
+    assert_eq!(json["results"][0]["checks"][0]["outcome"], "passed");
+
+    // Failing test flips exit code to 1 without touching disk.
+    req.draft.post_script.code = "test('must fail', () => { expect(1).toBe(2); });".into();
+    write_atomic(&layout.request_path(req.id), &encode(&req).unwrap()).unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_getcat-cli"))
+        .args(["run", "Scripts", "--data-dir"])
+        .arg(dir.path())
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(1), "stdout={}", stdout(&out));
+    assert!(
+        stdout(&out).contains("must fail"),
+        "stdout={}",
+        stdout(&out)
+    );
+}

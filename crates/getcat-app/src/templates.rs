@@ -94,6 +94,8 @@ impl RequestTemplate {
             },
             pre_ops: Vec::new(),
             post_ops: Vec::new(),
+            pre_script: Default::default(),
+            post_script: Default::default(),
             kind: Default::default(),
             mcp: Default::default(),
             diag: Default::default(),

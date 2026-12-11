@@ -46,6 +46,7 @@ pub fn error_kind(error: &RequestError) -> SharedString {
         RequestError::Cancelled => tr!("error.kind.cancelled"),
         RequestError::OAuth(_) => tr!("error.kind.oauth"),
         RequestError::ClientCert(_) => tr!("error.kind.client_cert"),
+        RequestError::PreScript(_) => tr!("error.kind.pre_script"),
         // 后台准备阶段 panic 被包成 Other（见 response::prepare_guarded）：不是网络问题，单独给标签
         RequestError::Other(s) if s.starts_with(PREPARE_PANIC_PREFIX) => {
             tr!("error.kind.background_failed")
@@ -66,7 +67,8 @@ pub fn error_detail(error: &RequestError) -> SharedString {
         | RequestError::Spill(s)
         | RequestError::FileBody(s)
         | RequestError::InvalidGraphQlVariables(s)
-        | RequestError::ClientCert(s) => s.clone().into(),
+        | RequestError::ClientCert(s)
+        | RequestError::PreScript(s) => s.clone().into(),
         RequestError::Other(s) => s
             .strip_prefix(PREPARE_PANIC_PREFIX)
             .map(|rest| rest.trim_start_matches([':', ' ']).to_string())

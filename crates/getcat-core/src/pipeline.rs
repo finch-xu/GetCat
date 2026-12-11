@@ -1,19 +1,29 @@
 //! 一次发送的准备流程，app 的单请求发送、集合运行器与 CLI 共用。
 //!
 //! 顺序：文件夹合成（[`crate::folders::effective::compose`]，调用方先做）→ 前置操作在变量表
-//! **副本**上执行 → 按副本替换草稿。副本只在请求确定能发出后由调用方提交。
+//! **副本**上执行 → 按副本替换草稿 →（若有）前置 JS 脚本 → 若脚本改动了变量再补做一次替换。
+//! 副本只在请求确定能发出后由调用方提交。
 
+use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
+
+use crate::folders::effective::ScriptUnit;
 use crate::model::{PreOp, RequestDraft, Ulid, Variable, VariableSets};
 use crate::ops::{self, OpOutcome};
+use crate::script::{self, ScriptRunOutcome};
 use crate::vars::{self, Resolved};
 
 /// [`prepare_send`] 的结果。
 pub struct PreparedSend {
-    /// 执行过前置操作的变量表副本；没有启用的前置操作时为 None（不复制、也无需提交）。
+    /// 执行过前置操作 / 前置脚本的变量表副本；都没有时为 None，或前置脚本失败时也为 None（不提交）。
     /// 调用方要等请求真正能发出（`http::prepare` 成功）后再提交——发不出去就丢掉。
     pub next: Option<VariableSets>,
     /// 每条启用的前置操作一行。
     pub pre_results: Vec<(PreOp, OpOutcome)>,
+    /// Pre-request JS script execution outcomes (root → leaf → request).
+    pub pre_scripts: Vec<ScriptRunOutcome>,
+    /// First pre-request script runtime/syntax error, if any.
+    pub pre_script_error: Option<String>,
     /// 按副本替换后的草稿；`unresolved` 已并入前置操作值里的未解析名。
     pub resolved: Resolved,
 }
@@ -41,10 +51,31 @@ pub fn prepare_send_with_env(
     env_id: Option<Ulid>,
     overlay: &[Variable],
 ) -> PreparedSend {
-    if !draft.pre_ops.iter().any(|o| o.enabled) {
+    let own_script = draft.pre_script.is_active().then(|| ScriptUnit {
+        folder: None,
+        code: draft.pre_script.code.clone(),
+    });
+    let units: &[ScriptUnit] = own_script.as_slice();
+    prepare_send_with_scripts(draft, units, sets, chain, env_id, overlay, None)
+}
+
+/// Full pre-send pipeline taking composed pre-request JS units (inherited root → leaf + request).
+pub fn prepare_send_with_scripts(
+    draft: RequestDraft,
+    pre_scripts: &[ScriptUnit],
+    sets: &VariableSets,
+    chain: &[Ulid],
+    env_id: Option<Ulid>,
+    overlay: &[Variable],
+    cancel: Option<Arc<AtomicBool>>,
+) -> PreparedSend {
+    let has_pre_ops = draft.pre_ops.iter().any(|o| o.enabled);
+    if !has_pre_ops && pre_scripts.is_empty() {
         return PreparedSend {
             next: None,
             pre_results: Vec::new(),
+            pre_scripts: Vec::new(),
+            pre_script_error: None,
             resolved: vars::resolve_draft(
                 draft,
                 &sets.context_for_env(chain, env_id).with_overlay(overlay),
@@ -54,16 +85,53 @@ pub fn prepare_send_with_env(
     let mut next = sets.clone();
     // Pre-ops address "the active environment"; point it at the tab's environment while they run.
     next.active_environment = env_id;
-    let pre = ops::run_pre_ops_with(&draft.pre_ops, &mut next, chain, overlay);
+    let pre = if has_pre_ops {
+        ops::run_pre_ops_with(&draft.pre_ops, &mut next, chain, overlay)
+    } else {
+        ops::PreReport::default()
+    };
     let mut resolved = vars::resolve_draft(
         draft,
         &next.context_for_env(chain, env_id).with_overlay(overlay),
     );
     resolved.unresolved.extend(pre.unresolved);
+
+    let mut script_outcomes = Vec::new();
+    let mut script_error = None;
+    if !pre_scripts.is_empty() {
+        let report = script::run_pre_scripts(
+            pre_scripts,
+            &mut resolved.draft,
+            &mut next,
+            chain,
+            env_id,
+            overlay,
+            cancel,
+        );
+        script_outcomes = report.outcomes;
+        script_error = report.failed;
+        if script_error.is_none() && report.vars_modified {
+            // Re-resolve any `{{var}}` placeholders whose values were set or updated by the script.
+            let second = vars::resolve_draft(
+                resolved.draft,
+                &next.context_for_env(chain, env_id).with_overlay(overlay),
+            );
+            resolved.draft = second.draft;
+            resolved.unresolved = second.unresolved;
+        }
+    }
+
     next.active_environment = sets.active_environment;
+    let next = if script_error.is_some() {
+        None
+    } else {
+        Some(next)
+    };
     PreparedSend {
-        next: Some(next),
+        next,
         pre_results: pre.results,
+        pre_scripts: script_outcomes,
+        pre_script_error: script_error,
         resolved,
     }
 }
@@ -221,5 +289,41 @@ mod tests {
                 .any(|v| v.key == "token"),
             "the globally active environment is untouched"
         );
+    }
+
+    #[test]
+    fn pre_script_modifies_vars_and_re_resolves_placeholders() {
+        let mut base = sets();
+        base.globals.push(Variable::new("secret", "topsecret"));
+        let mut d = draft("https://{{host}}/items");
+        d.headers
+            .push(crate::model::KeyValue::new("X-Signed", "{{computed_sig}}"));
+        d.pre_script = crate::model::ScriptSlot {
+            enabled: true,
+            code: "env.set('computed_sig', crypto.sha256(vars.get('secret')));".into(),
+        };
+        let p = prepare_send_with_env(d, &base, &[], base.active_environment, &[]);
+        assert_eq!(p.pre_script_error, None);
+        assert!(
+            p.resolved.unresolved.is_empty(),
+            "{:?}",
+            p.resolved.unresolved
+        );
+        let expected = crate::script::crypto::sha256_digest(
+            b"topsecret",
+            crate::script::crypto::DigestEncoding::Hex,
+        );
+        assert_eq!(p.resolved.draft.headers[0].value, expected);
+        assert!(p.next.is_some());
+
+        // Failing pre-script discards `next` so partial variable mutations are not committed.
+        let mut bad = draft("https://{{host}}/items");
+        bad.pre_script = crate::model::ScriptSlot {
+            enabled: true,
+            code: "env.set('partial', '1'); throw new Error('boom');".into(),
+        };
+        let failed = prepare_send_with_env(bad, &base, &[], base.active_environment, &[]);
+        assert!(failed.pre_script_error.as_deref().unwrap().contains("boom"));
+        assert!(failed.next.is_none());
     }
 }

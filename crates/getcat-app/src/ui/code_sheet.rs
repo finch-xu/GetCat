@@ -22,12 +22,14 @@
 
 use gpui_kit::component::{
     ActiveTheme, Sizable,
+    alert::Alert,
     clipboard::Clipboard,
     h_flex,
     input::{Editor, EditorState},
     tab::{Tab, TabBar},
     v_flex,
 };
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use getcat_core::codegen::{self, CodeTarget};
@@ -58,6 +60,7 @@ pub struct CodeSheet {
     text: SharedString,
     /// 生成失败的原因（URL 为空 / header 非法 / form-data 未选文件），替代代码显示。
     error: Option<RequestError>,
+    has_pre_script: bool,
     source: Option<Source>,
 }
 
@@ -81,6 +84,7 @@ impl CodeSheet {
                 .collect(),
             text: SharedString::default(),
             error: None,
+            has_pre_script: false,
             source: None,
         }
     }
@@ -90,9 +94,11 @@ impl CodeSheet {
         &mut self,
         draft: RequestDraft,
         disabled_default_headers: Vec<String>,
+        has_pre_script: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.has_pre_script = has_pre_script;
         self.source = Some(Source {
             draft,
             disabled_default_headers,
@@ -199,6 +205,16 @@ impl Render for CodeSheet {
                             .tooltip(tr!("tools.code.copy")),
                     ),
             )
+            .when(self.has_pre_script, |v| {
+                v.child(
+                    Alert::info(
+                        "code-pre-script-notice",
+                        tr!("tools.code.pre_script_notice"),
+                    )
+                    .banner()
+                    .xsmall(),
+                )
+            })
             .child(match self.error.as_ref() {
                 Some(error) => v_flex()
                     .flex_1()

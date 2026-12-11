@@ -8,11 +8,12 @@ use crate::auth::oauth2::TokenStore;
 use crate::client_cert::ClientSet;
 use crate::folders::Collections;
 use crate::folders::effective::compose;
-use crate::http::{self, HttpResponse};
+use crate::http::{self, HttpResponse, RequestError};
 use crate::model::{Method, PostOp, PostOpKind, PreOp, PreOpKind, Ulid, Variable, VariableSets};
 use crate::ops::{self, OpFailure, OpOutcome, PostReport};
 use crate::pipeline;
 use crate::runner::RunItem;
+use crate::script::{self, ScriptRunOutcome};
 
 #[derive(Debug, Clone)]
 pub struct RunOptions {
@@ -71,10 +72,12 @@ pub struct RequestResult {
     pub error: Option<String>,
     pub pre: Vec<(PreOp, OpOutcome)>,
     pub post: Vec<(PostOp, OpOutcome)>,
+    pub pre_scripts: Vec<ScriptRunOutcome>,
+    pub post_scripts: Vec<ScriptRunOutcome>,
 }
 
 impl RequestResult {
-    /// 失败 = 发送出错，或有前置 / 后置操作失败。4xx / 5xx 本身不算失败（要算就加断言）。
+    /// 失败 = 发送出错，有前置 / 后置操作失败，或脚本出错 / test 失败。4xx / 5xx 本身不算失败（要算就加断言）。
     pub fn passed(&self) -> bool {
         self.error.is_none()
             && !self
@@ -83,6 +86,11 @@ impl RequestResult {
                 .map(|(_, o)| o)
                 .chain(self.post.iter().map(|(_, o)| o))
                 .any(|o| matches!(o, OpOutcome::Failed(_)))
+            && self
+                .pre_scripts
+                .iter()
+                .chain(self.post_scripts.iter())
+                .all(|s| s.error.is_none() && s.failed_tests() == 0)
     }
 }
 
@@ -93,7 +101,7 @@ pub enum RunEvent {
         iteration: u32,
         index: usize,
     },
-    Finished(RequestResult),
+    Finished(Box<RequestResult>),
 }
 
 #[derive(Debug, Clone, Default)]
@@ -157,7 +165,7 @@ pub async fn run(
             mask_result(&mut result, secrets);
             let failed = !result.passed();
             summary.results.push(result.clone());
-            on_event(RunEvent::Finished(result));
+            on_event(RunEvent::Finished(Box::new(result)));
             if failed && opts.stop_on_failure {
                 summary.stopped = true;
                 break 'outer;
@@ -227,6 +235,24 @@ fn mask_result(result: &mut RequestResult, mut secrets: Vec<String>) {
         let PreOpKind::SetVariable { value, .. } = &mut op.kind;
         mask(value);
     }
+    for s in result
+        .pre_scripts
+        .iter_mut()
+        .chain(result.post_scripts.iter_mut())
+    {
+        if let Some(err) = &mut s.error {
+            mask(err);
+        }
+        for log in &mut s.logs {
+            mask(&mut log.message);
+        }
+        for t in &mut s.tests {
+            mask(&mut t.name);
+            if let Some(err) = &mut t.error {
+                mask(err);
+            }
+        }
+    }
 }
 
 async fn run_one(
@@ -236,11 +262,21 @@ async fn run_one(
     env: &mut RunEnv,
 ) -> RequestResult {
     let chain = env.collections.chain(item.folder);
-    let (effective, _) = compose(
+    let (effective, sources) = compose(
         item.draft.clone(),
         &env.collections.config_chain(item.folder),
     );
-    let prepared = pipeline::prepare_send(effective, &env.sets, &chain, row);
+    let pre_scripts = sources.effective_pre_scripts(&effective.pre_script);
+    let post_scripts = sources.effective_post_scripts(&effective.post_script);
+    let prepared = pipeline::prepare_send_with_scripts(
+        effective,
+        &pre_scripts,
+        &env.sets,
+        &chain,
+        env.sets.active_environment,
+        row,
+        None,
+    );
     let mut draft = prepared.resolved.draft;
     let mut result = RequestResult {
         iteration,
@@ -254,8 +290,15 @@ async fn run_one(
         error: None,
         pre: prepared.pre_results,
         post: Vec::new(),
+        pre_scripts: prepared.pre_scripts,
+        post_scripts: Vec::new(),
     };
     let post_ops: Vec<PostOp> = std::mem::take(&mut draft.post_ops);
+    if let Some(err) = prepared.pre_script_error {
+        result.error = Some(RequestError::PreScript(err).to_string());
+        result.post = ops::skip_all(&post_ops).results;
+        return result;
+    }
     let mut req = match http::prepare(&draft) {
         Ok(req) => req,
         Err(e) => {
@@ -291,8 +334,23 @@ async fn run_one(
             } else {
                 PostReport::default()
             };
+            if !post_scripts.is_empty() {
+                let script_report = script::run_post_scripts(
+                    &post_scripts,
+                    &meta,
+                    body.memory(),
+                    &env.sets,
+                    &chain,
+                    env.sets.active_environment,
+                    row,
+                    None,
+                );
+                report.script_outcomes = script_report.outcomes;
+                report.script_mutations = script_report.mutations;
+            }
             ops::apply_extracted(&mut report, &mut env.sets, &chain);
             result.post = report.results;
+            result.post_scripts = report.script_outcomes;
         }
         Err(e) => {
             result.error = Some(e.to_string());
@@ -569,5 +627,75 @@ mod tests {
         .await;
         assert_eq!(summary.results.len(), 2);
         assert!(t.elapsed() >= Duration::from_millis(150));
+    }
+
+    #[tokio::test]
+    async fn runner_runs_pre_and_post_scripts_chains_vars_and_masks_secrets() {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/sign"))
+            .and(header(
+                "x-sig",
+                "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+            ))
+            .respond_with(ResponseTemplate::new(200).set_body_string(r#"{"next":"tok-abc"}"#))
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/next"))
+            .and(header("authorization", "Bearer tok-abc"))
+            .respond_with(ResponseTemplate::new(200))
+            .mount(&server)
+            .await;
+
+        let mut env = env();
+        let mut sec = Variable::new("api_secret", "test");
+        sec.secret = true;
+        env.sets.globals.push(sec);
+
+        let mut first = item("sign", format!("{}/sign", server.uri()));
+        first.draft.method = Method::Post;
+        first.draft.pre_script = crate::model::ScriptSlot {
+            enabled: true,
+            code: r#"
+                const sig = crypto.sha256(vars.get("api_secret"));
+                request.setHeader("X-Sig", sig);
+                console.log("secret=" + vars.get("api_secret"));
+            "#
+            .into(),
+        };
+        first.draft.post_script = crate::model::ScriptSlot {
+            enabled: true,
+            code: r#"
+                test("got token", () => {
+                    const data = response.json();
+                    expect(data.next).toBe("tok-abc");
+                    globals.set("next_tok", data.next);
+                });
+            "#
+            .into(),
+        };
+
+        let mut second = item("next", format!("{}/next", server.uri()));
+        second
+            .draft
+            .headers
+            .push(KeyValue::new("Authorization", "Bearer {{next_tok}}"));
+
+        let summary = run(
+            &[first, second],
+            &RunOptions::default(),
+            &mut env,
+            &AtomicBool::new(false),
+            |_| {},
+        )
+        .await;
+        assert_eq!(summary.failed(), 0, "{:?}", summary.results);
+        assert_eq!(summary.results[0].post_scripts[0].tests.len(), 1);
+        assert!(summary.results[0].post_scripts[0].tests[0].passed);
+        assert_eq!(
+            summary.results[0].pre_scripts[0].logs[0].message,
+            "secret=***"
+        );
     }
 }

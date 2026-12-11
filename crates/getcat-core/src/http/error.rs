@@ -30,6 +30,8 @@ pub enum RequestError {
     ClientCert(String),
     #[error("OAuth 2.0: {0}")]
     OAuth(#[from] crate::auth::oauth2::OAuthError),
+    #[error("Pre-request script error: {0}")]
+    PreScript(String),
     #[error("Network error: {0}")]
     Other(String),
 }

@@ -10,13 +10,13 @@ Linux、Windows 三个平台的依赖并集，已排除仅测试期使用的 dev
 > 依赖变化后请重新生成本文件：`python3 scripts/gen-third-party.py`
 
 
-共 **965** 个第三方依赖，分属 **34** 种许可证声明。
+共 **970** 个第三方依赖，分属 **34** 种许可证声明。
 
 ## 依赖清单
 
 ### Apache-2.0 OR MIT
 
-_565 个依赖_
+_566 个依赖_
 
 | 依赖 | 版本 | 来源 | 备注 |
 | --- | --- | --- | --- |
@@ -375,6 +375,7 @@ _565 个依赖_
 | `regex` | 1.13.2 | [github.com/rust-lang/regex](https://github.com/rust-lang/regex) |  |
 | `regex-automata` | 0.4.19 | [github.com/rust-lang/regex](https://github.com/rust-lang/regex) |  |
 | `regex-syntax` | 0.8.12 | [github.com/rust-lang/regex](https://github.com/rust-lang/regex) |  |
+| `relative-path` | 2.0.4 | [github.com/udoprog/relative-path](https://github.com/udoprog/relative-path) |  |
 | `renderdoc-sys` | 1.1.0 | [github.com/ebkalderon/renderdoc-rs](https://github.com/ebkalderon/renderdoc-rs) |  |
 | `reqwest` | 0.13.5 | [github.com/seanmonstar/reqwest](https://github.com/seanmonstar/reqwest) |  |
 | `resvg` | 0.49.0 | [github.com/linebender/resvg](https://github.com/linebender/resvg) |  |
@@ -588,7 +589,7 @@ _565 个依赖_
 
 ### MIT
 
-_213 个依赖_
+_217 个依赖_
 
 | 依赖 | 版本 | 来源 | 备注 |
 | --- | --- | --- | --- |
@@ -707,6 +708,9 @@ _213 个依赖_
 | `redox_users` | 0.4.6 | [gitlab.redox-os.org/redox-os/users](https://gitlab.redox-os.org/redox-os/users) |  |
 | `redox_users` | 0.5.3 | [gitlab.redox-os.org/redox-os/users](https://gitlab.redox-os.org/redox-os/users) |  |
 | `rgb` | 0.8.53 | [github.com/kornelski/rust-rgb](https://github.com/kornelski/rust-rgb) |  |
+| `rquickjs` | 0.15.0 | [github.com/DelSkayn/rquickjs.git](https://github.com/DelSkayn/rquickjs.git) |  |
+| `rquickjs-core` | 0.15.0 | [github.com/DelSkayn/rquickjs.git](https://github.com/DelSkayn/rquickjs.git) |  |
+| `rquickjs-sys` | 0.15.0 | [github.com/DelSkayn/rquickjs.git](https://github.com/DelSkayn/rquickjs.git) |  |
 | `rust-embed` | 8.14.0 | [pyrossh.dev/repos/rust-embed](https://pyrossh.dev/repos/rust-embed) |  |
 | `rust-embed-impl` | 8.14.0 | [pyrossh.dev/repos/rust-embed](https://pyrossh.dev/repos/rust-embed) |  |
 | `rust-embed-utils` | 8.14.0 | [pyrossh.dev/repos/rust-embed](https://pyrossh.dev/repos/rust-embed) |  |
@@ -754,6 +758,7 @@ _213 个依赖_
 | `tree-sitter` | 0.26.13 | [github.com/tree-sitter/tree-sitter](https://github.com/tree-sitter/tree-sitter) |  |
 | `tree-sitter-bash` | 0.23.3 | [github.com/tree-sitter/tree-sitter-bash](https://github.com/tree-sitter/tree-sitter-bash) |  |
 | `tree-sitter-html` | 0.23.2 | [github.com/tree-sitter/tree-sitter-html](https://github.com/tree-sitter/tree-sitter-html) |  |
+| `tree-sitter-javascript` | 0.23.1 | [github.com/tree-sitter/tree-sitter-javascript](https://github.com/tree-sitter/tree-sitter-javascript) |  |
 | `tree-sitter-json` | 0.24.8 | [github.com/tree-sitter/tree-sitter-json](https://github.com/tree-sitter/tree-sitter-json) |  |
 | `tree-sitter-language` | 0.1.9 | [github.com/tree-sitter/tree-sitter](https://github.com/tree-sitter/tree-sitter) |  |
 | `tree-sitter-python` | 0.23.6 | [github.com/tree-sitter/tree-sitter-python](https://github.com/tree-sitter/tree-sitter-python) |  |

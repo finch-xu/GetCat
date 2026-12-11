@@ -120,7 +120,11 @@ impl Cx<'_> {
     }
 
     fn request(&mut self, request: &SavedRequest, location: &str) -> Value {
-        if !request.draft.pre_ops.is_empty() || !request.draft.post_ops.is_empty() {
+        if !request.draft.pre_ops.is_empty()
+            || !request.draft.post_ops.is_empty()
+            || !request.draft.pre_script.is_empty()
+            || !request.draft.post_script.is_empty()
+        {
             self.ops_skipped.push(location.to_string());
         }
         let configs = self.tree.config_chain(request.folder);
@@ -144,7 +148,10 @@ impl Cx<'_> {
 }
 
 fn has_ops(config: &FolderConfig) -> bool {
-    !config.pre_ops.is_empty() || !config.post_ops.is_empty()
+    !config.pre_ops.is_empty()
+        || !config.post_ops.is_empty()
+        || !config.pre_script.is_empty()
+        || !config.post_script.is_empty()
 }
 
 fn rows_json(rows: &[KeyValue]) -> Value {

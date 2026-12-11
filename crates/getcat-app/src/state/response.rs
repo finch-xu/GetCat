@@ -16,9 +16,11 @@ use getcat_core::body::spill::HEAD_BYTES;
 use getcat_core::body::text::{TextDoc, trim_partial_utf8};
 use getcat_core::body::tier::{ViewTier, select_tier};
 use getcat_core::detect::{ContentKind, SNIFF_LEN, detect};
+use getcat_core::folders::effective::ScriptUnit;
 use getcat_core::http::{BodyStore, RequestError, Timeline};
-use getcat_core::model::{PostOp, PreOp, ResponseMeta};
+use getcat_core::model::{PostOp, PreOp, ResponseMeta, Ulid, VariableSets};
 use getcat_core::ops::{self, OpOutcome, PostReport};
+use getcat_core::script::{self, ScriptRunOutcome};
 use getcat_core::sse::{self, LlmStream, SseParser, Usage};
 use gpui_kit::{SharedString, Task};
 
@@ -242,36 +244,89 @@ pub(crate) const PREPARE_PANIC_PREFIX: &str = "Background processing failed";
 /// （没有启用的后置操作时为 None）。
 pub(crate) type Prepared = (BodyStore, ResponseView, Option<PostReport>);
 
+/// Post-response script context passed to the background preparation thread.
+#[derive(Clone, Default)]
+pub(crate) struct PostScriptContext {
+    pub units: Vec<ScriptUnit>,
+    pub sets: VariableSets,
+    pub chain: Vec<Ulid>,
+    pub env_id: Option<Ulid>,
+    pub cancel: Option<Arc<AtomicBool>>,
+}
+
 /// 后台线程的总入口：`catch_unwind` 包住全部 O(n) 工作（spec §11：后台 panic 不得传播到主线程）。
 /// - `None`：已取消，调用方什么都不回写；
 /// - `Some(Err(Other("后台处理异常：…")))`：准备阶段 panic，Tab 显示为失败而不是永远停在"发送中"。
+#[cfg(test)]
 pub(crate) fn prepare_guarded(
     meta: ResponseMeta,
     body: BodyStore,
     post_ops: Vec<PostOp>,
     should_cancel: impl FnMut() -> bool,
 ) -> Option<Result<Prepared, RequestError>> {
-    prepare_guarded_with(meta, body, post_ops, ops::run_post_ops, should_cancel)
+    prepare_guarded_with(meta, body, post_ops, None, ops::run_post_ops, should_cancel)
 }
 
-/// [`prepare_guarded`] 的实现；`run_post` 是后置操作执行器（生产固定为 `ops::run_post_ops`，
+pub(crate) fn prepare_guarded_with_scripts(
+    meta: ResponseMeta,
+    body: BodyStore,
+    post_ops: Vec<PostOp>,
+    post_scripts: Option<PostScriptContext>,
+    should_cancel: impl FnMut() -> bool,
+) -> Option<Result<Prepared, RequestError>> {
+    prepare_guarded_with(
+        meta,
+        body,
+        post_ops,
+        post_scripts,
+        ops::run_post_ops,
+        should_cancel,
+    )
+}
+
+/// [`prepare_guarded_with_scripts`] 的实现；`run_post` 是后置操作执行器（生产固定为 `ops::run_post_ops`，
 /// 抽成参数是为了让测试能注入一个会 panic 的执行器）。
 fn prepare_guarded_with(
     meta: ResponseMeta,
     body: BodyStore,
     post_ops: Vec<PostOp>,
+    post_scripts: Option<PostScriptContext>,
     run_post: impl FnOnce(&[PostOp], &ResponseMeta, Option<&[u8]>) -> PostReport,
     should_cancel: impl FnMut() -> bool,
 ) -> Option<Result<Prepared, RequestError>> {
     let outcome = catch_unwind(AssertUnwindSafe(|| {
         // 后置操作先跑：它要读 meta，而 prepare_cancellable 会把 meta 移进视图。
         // 只看启用的：全部停用时与没有操作一样给 None，「操作」页签不出现（同前置操作）
-        let report = if post_ops.iter().any(|o| o.enabled) {
+        let has_ops = post_ops.iter().any(|o| o.enabled);
+        let has_scripts = post_scripts.as_ref().is_some_and(|s| !s.units.is_empty());
+        let report = if has_ops || has_scripts {
             // 单独再包一层：后置操作 panic 只丢掉操作报告，响应视图照常准备
             match catch_unwind(AssertUnwindSafe(|| {
-                run_post(&post_ops, &meta, body.memory())
+                let mut report = if has_ops {
+                    run_post(&post_ops, &meta, body.memory())
+                } else {
+                    PostReport::default()
+                };
+                if let Some(ps) = post_scripts
+                    && !ps.units.is_empty()
+                {
+                    let sr = script::run_post_scripts(
+                        &ps.units,
+                        &meta,
+                        body.memory(),
+                        &ps.sets,
+                        &ps.chain,
+                        ps.env_id,
+                        &[],
+                        ps.cancel,
+                    );
+                    report.script_outcomes = sr.outcomes;
+                    report.script_mutations = sr.mutations;
+                }
+                report
             })) {
-                Ok(report) => Some(report),
+                Ok(report) if report.has_content() => Some(report),
+                Ok(_) => None,
                 Err(payload) => {
                     let message = panic_message(payload.as_ref());
                     tracing::error!("post-ops panicked: {message}");
@@ -390,16 +445,23 @@ impl SseLive {
     }
 }
 
-/// 一次发送的前置 + 后置操作结果。
+/// 一次发送的前置 + 后置操作与脚本结果。
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct OpsReport {
     pub pre: Vec<(PreOp, OpOutcome)>,
+    pub pre_scripts: Vec<ScriptRunOutcome>,
     pub post: PostReport,
 }
 
 impl OpsReport {
     pub fn total(&self) -> usize {
-        self.pre.len() + self.post.results.len()
+        self.pre.len()
+            + self
+                .pre_scripts
+                .iter()
+                .filter(|s| s.error.is_some())
+                .count()
+            + self.post.total()
     }
 
     pub fn passed(&self) -> usize {
@@ -408,6 +470,10 @@ impl OpsReport {
             .filter(|(_, o)| *o == OpOutcome::Passed)
             .count()
             + self.post.passed()
+    }
+
+    pub fn has_content(&self) -> bool {
+        !self.pre.is_empty() || !self.pre_scripts.is_empty() || self.post.has_content()
     }
 }
 
@@ -433,7 +499,7 @@ pub enum ResponseState {
         body: BodyStore,
         view: ResponseView,
         /// 这次发送的前后置操作结果；两边都没有启用的操作时为 None，「操作」页签随之不出现。
-        ops: Option<OpsReport>,
+        ops: Option<Box<OpsReport>>,
     },
     Failed {
         error: RequestError,
@@ -441,7 +507,7 @@ pub enum ResponseState {
         timeline: Option<Box<Timeline>>,
         /// 请求失败（网络错误、后台处理异常）时仍保留的前置结果，后置操作逐条记为
         /// `Skipped(RequestFailed)`；两边都没有启用的操作、或是用户取消时为 None。
-        ops: Option<OpsReport>,
+        ops: Option<Box<OpsReport>>,
     },
 }
 
@@ -782,6 +848,7 @@ mod tests {
             meta(Some("application/json"), 7),
             mem(br#"{"a":1}"#),
             vec![op],
+            None,
             |_, _, _| panic!("boom in post ops"),
             || false,
         );

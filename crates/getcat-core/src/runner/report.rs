@@ -53,17 +53,40 @@ impl Check {
     }
 }
 
-/// 把一条结果的前后置操作整理成可读的检查项（顺序：前置在前）。
+/// 把一条结果的前后置操作与脚本测试整理成可读的检查项（顺序：前置在前）。
 pub fn checks(result: &RequestResult) -> Vec<Check> {
     let pre = result
         .pre
         .iter()
         .map(|(op, outcome)| check(describe_pre(op), outcome));
+    let pre_script_errs = result.pre_scripts.iter().filter_map(|s| {
+        s.error.as_ref().map(|msg| Check {
+            name: "pre-request script".into(),
+            outcome: "failed",
+            message: Some(msg.clone()),
+        })
+    });
     let post = result
         .post
         .iter()
         .map(|(op, outcome)| check(describe_post(op), outcome));
-    pre.chain(post).collect()
+    let post_scripts = result.post_scripts.iter().flat_map(|s| {
+        let tests = s.tests.iter().map(|t| Check {
+            name: t.name.clone(),
+            outcome: if t.passed { "passed" } else { "failed" },
+            message: t.error.clone(),
+        });
+        let err = s.error.as_ref().map(|msg| Check {
+            name: "post-response script".into(),
+            outcome: "failed",
+            message: Some(msg.clone()),
+        });
+        tests.chain(err)
+    });
+    pre.chain(pre_script_errs)
+        .chain(post)
+        .chain(post_scripts)
+        .collect()
 }
 
 fn check(name: String, outcome: &OpOutcome) -> Check {
@@ -297,6 +320,8 @@ mod tests {
             error: None,
             pre: Vec::new(),
             post,
+            pre_scripts: Vec::new(),
+            post_scripts: Vec::new(),
         }
     }
 

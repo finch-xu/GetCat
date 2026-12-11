@@ -4940,7 +4940,8 @@ impl Workspace {
         };
         // 生成的代码要等于真正发出去的请求：变量展开，但前置操作不在这里跑（它有副作用）
         let chain = collections::chain(cx, folder);
-        let (draft, _) = collections::effective_draft(cx, folder, draft);
+        let (draft, sources) = collections::effective_draft(cx, folder, draft);
+        let has_pre_script = !sources.effective_pre_scripts(&draft.pre_script).is_empty();
         let env_id = tab.read(cx).effective_environment(cx);
         let draft = variables::resolve_for_env(cx, &chain, env_id, draft).draft;
         let disabled = settings::current(cx)
@@ -4948,7 +4949,7 @@ impl Workspace {
             .disabled_default_headers
             .clone();
         self.code_sheet.update(cx, |sheet, cx| {
-            sheet.load(draft, disabled, window, cx);
+            sheet.load(draft, disabled, has_pre_script, window, cx);
         });
     }
 

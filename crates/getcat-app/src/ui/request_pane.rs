@@ -23,10 +23,10 @@ use crate::assets::ICON_WRAP_TEXT;
 use crate::header_presets::{self, HeaderCategory};
 use crate::i18n::tr;
 use crate::state::graphql::SchemaStatus;
-use crate::state::request_tab::{BodyMode, RequestSection, RequestTab};
+use crate::state::request_tab::{BodyMode, RequestSection, RequestTab, ScriptPhase};
 use crate::state::{collections, settings};
 use crate::ui::kv_table::{DEFAULT_COLUMN_FRACTIONS, TABLE_SIZE};
-use crate::ui::{format_bytes, section_label};
+use crate::ui::{format_bytes, section_label, snippets_dropdown_button};
 
 const HEADER_PRESETS_SLIDE_DURATION: Duration = Duration::from_millis(140);
 
@@ -47,6 +47,23 @@ impl RequestTab {
     pub fn render_request_pane(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let params_count = self.params.read(cx).count(cx) + self.path_params.read(cx).count(cx);
         let headers_count = self.headers.read(cx).count(cx);
+        let scripts_count = usize::from(
+            self.pre_script_enabled
+                && self
+                    .pre_script_editor
+                    .read(cx)
+                    .text()
+                    .chars()
+                    .any(|c| !c.is_whitespace()),
+        ) + usize::from(
+            self.post_script_enabled
+                && self
+                    .post_script_editor
+                    .read(cx)
+                    .text()
+                    .chars()
+                    .any(|c| !c.is_whitespace()),
+        );
         let section = self.request_section;
         let label = |name: &str, n: usize| -> SharedString {
             if n > 0 {
@@ -85,7 +102,8 @@ impl RequestTab {
                     .child(Tab::new().label(label(
                         &tr!("request.section_ops"),
                         self.pre_ops.read(cx).count(cx) + self.post_ops.read(cx).count(cx),
-                    ))),
+                    )))
+                    .child(Tab::new().label(label(&tr!("request.section_scripts"), scripts_count))),
             )
             .child(
                 div()
@@ -94,7 +112,10 @@ impl RequestTab {
                     .min_h_0()
                     .px_3()
                     .py_3()
-                    .when(section != RequestSection::Body, |d| d.overflow_y_scroll())
+                    .when(
+                        section != RequestSection::Body && section != RequestSection::Scripts,
+                        |d| d.overflow_y_scroll(),
+                    )
                     .child(match section {
                         RequestSection::Params | RequestSection::Auth | RequestSection::Headers => {
                             self.render_basic_section(section, cx)
@@ -107,6 +128,7 @@ impl RequestTab {
                             .child(section_label(tr!("ops.post_title"), cx))
                             .child(self.post_ops.clone())
                             .into_any_element(),
+                        RequestSection::Scripts => self.render_scripts_section(cx),
                     }),
             )
     }
@@ -166,7 +188,9 @@ impl RequestTab {
                     )
                     .into_any_element()
             }
-            RequestSection::Body | RequestSection::Ops => div().into_any_element(),
+            RequestSection::Body | RequestSection::Ops | RequestSection::Scripts => {
+                div().into_any_element()
+            }
         }
     }
 
@@ -357,6 +381,135 @@ impl RequestTab {
                             }),
                     ),
             )
+            .into_any_element()
+    }
+
+    fn render_scripts_section(&self, cx: &mut Context<Self>) -> AnyElement {
+        let phase = self.script_phase;
+        let enabled = match phase {
+            ScriptPhase::Pre => self.pre_script_enabled,
+            ScriptPhase::Post => self.post_script_enabled,
+        };
+        let editor = match phase {
+            ScriptPhase::Pre => &self.pre_script_editor,
+            ScriptPhase::Post => &self.post_script_editor,
+        };
+        let aria = match phase {
+            ScriptPhase::Pre => tr!("scripts.pre_editor_aria"),
+            ScriptPhase::Post => tr!("scripts.post_editor_aria"),
+        };
+        let hint = match phase {
+            ScriptPhase::Pre => tr!("scripts.pre_api_hint"),
+            ScriptPhase::Post => tr!("scripts.post_api_hint"),
+        };
+        let preview = self.inheritance_preview(cx);
+        let inherited_ids = match phase {
+            ScriptPhase::Pre => &preview.inherited_pre_scripts,
+            ScriptPhase::Post => &preview.inherited_post_scripts,
+        };
+        let inherited_label = if inherited_ids.is_empty() {
+            None
+        } else {
+            let tree = collections::collections(cx);
+            let names: Vec<String> = inherited_ids
+                .iter()
+                .map(|(id, _)| tree.path_label(*id))
+                .collect();
+            Some(tr!("scripts.inherited_from", folders = names.join(" → ")))
+        };
+        let pre_has_code = self.pre_script_enabled
+            && self
+                .pre_script_editor
+                .read(cx)
+                .text()
+                .chars()
+                .any(|c| !c.is_whitespace());
+        let post_has_code = self.post_script_enabled
+            && self
+                .post_script_editor
+                .read(cx)
+                .text()
+                .chars()
+                .any(|c| !c.is_whitespace());
+        let phase_label = |label: SharedString, active: bool| -> SharedString {
+            if active {
+                format!("{label} •").into()
+            } else {
+                label
+            }
+        };
+        let muted = cx.theme().muted_foreground;
+
+        v_flex()
+            .size_full()
+            .min_h_0()
+            .gap_2()
+            .child(
+                h_flex()
+                    .flex_none()
+                    .items_center()
+                    .justify_between()
+                    .gap_2()
+                    .child(
+                        TabBar::new("script-phase")
+                            .segmented()
+                            .small()
+                            .selected_index(phase.index())
+                            .on_click(cx.listener(|this, ix: &usize, _, cx| {
+                                this.script_phase = ScriptPhase::from_index(*ix);
+                                cx.notify();
+                            }))
+                            .child(phase_label(tr!("scripts.pre_tab"), pre_has_code))
+                            .child(phase_label(tr!("scripts.post_tab"), post_has_code)),
+                    )
+                    .child(
+                        h_flex()
+                            .items_center()
+                            .gap_2()
+                            .child(snippets_dropdown_button(
+                                "script-snippets",
+                                phase,
+                                move |this: &mut RequestTab, code, window, cx| {
+                                    this.insert_script_snippet(phase, code, window, cx);
+                                },
+                                cx,
+                            ))
+                            .child(
+                                Checkbox::new("script-enabled")
+                                    .checked(enabled)
+                                    .label(tr!("scripts.enabled"))
+                                    .on_click(cx.listener(move |this, checked: &bool, _, cx| {
+                                        match this.script_phase {
+                                            ScriptPhase::Pre => this.pre_script_enabled = *checked,
+                                            ScriptPhase::Post => {
+                                                this.post_script_enabled = *checked
+                                            }
+                                        }
+                                        this.mark_dirty(cx);
+                                    })),
+                            ),
+                    ),
+            )
+            .when_some(inherited_label, |v, text| {
+                v.child(div().flex_none().text_xs().text_color(muted).child(text))
+            })
+            .child(
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .rounded(cx.theme().radius)
+                    .border_1()
+                    .border_color(cx.theme().border)
+                    .overflow_hidden()
+                    .child(
+                        Editor::new(editor)
+                            .aria_label(aria)
+                            .font_family(cx.theme().mono_font_family.clone())
+                            .text_size(cx.theme().mono_font_size)
+                            .size_full(),
+                    ),
+            )
+            .child(div().flex_none().text_xs().text_color(muted).child(hint))
             .into_any_element()
     }
 

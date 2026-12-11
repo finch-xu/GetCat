@@ -2,24 +2,27 @@
 
 use std::cell::{Cell, RefCell};
 use std::collections::BTreeSet;
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
-use getcat_core::body::pretty::{is_valid_json, pretty_json};
+use getcat_core::body::jsonc::pretty_jsonc;
 use getcat_core::body::tier::{ViewTier, mib_label};
 use getcat_core::detect::SNIFF_LEN;
-use getcat_core::folders::effective::EffectiveSources;
+use getcat_core::folders::effective::{EffectiveSources, ScriptUnit};
 use getcat_core::graphql;
 use getcat_core::http::{self, BodyStore, HttpResponse, RequestError, guess_content_type};
 use getcat_core::model::{
     BodyKind, DiagSettings, HistoryEntry, HistoryResponse, KeyValue, McpSettings, Method, PostOp,
-    PreOp, RawFormat, RequestBadge, RequestDraft, RequestKind, RequestOptions, SplitDirection,
-    TabDraft, TabEnvironment, TabId, Ulid, WsTemplate, now_ms,
+    PreOp, RawFormat, RequestBadge, RequestDraft, RequestKind, RequestOptions, ScriptSlot,
+    SplitDirection, TabDraft, TabEnvironment, TabId, Ulid, WsTemplate, now_ms,
 };
 use getcat_core::ops::{self, OpOutcome};
+use getcat_core::pipeline;
 use getcat_core::save_name;
+use getcat_core::script::ScriptRunOutcome;
 use getcat_core::url::extract_path_params;
 use getcat_core::ws;
 // 显式导入而非 `use gpui_kit::*`：本文件内 `#[cfg(test)] mod tests { use super::*; #[test] .. }`
@@ -48,7 +51,8 @@ use crate::state::diagnostics::DiagSession;
 use crate::state::graphql::{GraphQlCompletions, SchemaSlot, SchemaStatus};
 use crate::state::mcp::{McpConnectRequested, McpSession};
 use crate::state::response::{
-    CancelFlag, OpsReport, Prepared, ResponseState, ResponseView, SseLive, prepare_guarded,
+    CancelFlag, OpsReport, PostScriptContext, Prepared, ResponseState, ResponseView, SseLive,
+    prepare_guarded_with_scripts,
 };
 use crate::state::response_filter::ResponseFilter;
 use crate::state::settings;
@@ -91,21 +95,42 @@ pub enum RequestSection {
     Headers,
     Body,
     Ops,
+    Scripts,
 }
 
 impl RequestSection {
-    pub const ALL: [RequestSection; 5] = [
+    pub const ALL: [RequestSection; 6] = [
         RequestSection::Params,
         RequestSection::Auth,
         RequestSection::Headers,
         RequestSection::Body,
         RequestSection::Ops,
+        RequestSection::Scripts,
     ];
     pub fn index(self) -> usize {
         Self::ALL.iter().position(|s| *s == self).unwrap_or(0)
     }
     pub fn from_index(ix: usize) -> Self {
         Self::ALL.get(ix).copied().unwrap_or(RequestSection::Params)
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ScriptPhase {
+    #[default]
+    Pre,
+    Post,
+}
+
+impl ScriptPhase {
+    pub const ALL: [ScriptPhase; 2] = [ScriptPhase::Pre, ScriptPhase::Post];
+
+    pub fn index(self) -> usize {
+        Self::ALL.iter().position(|p| *p == self).unwrap_or(0)
+    }
+
+    pub fn from_index(ix: usize) -> Self {
+        Self::ALL.get(ix).copied().unwrap_or(ScriptPhase::Pre)
     }
 }
 
@@ -421,12 +446,20 @@ pub struct RequestTab {
     /// 前置 / 后置操作表：与 [`crate::ui::ops_table::OpsTable`] 一一对应的子实体。
     pub pre_ops: Entity<OpsTable>,
     pub post_ops: Entity<OpsTable>,
+    /// JavaScript pre/post script state & editors.
+    pub script_phase: ScriptPhase,
+    pub pre_script_enabled: bool,
+    pub post_script_enabled: bool,
+    pub pre_script_editor: Entity<EditorState>,
+    pub post_script_editor: Entity<EditorState>,
     /// 本次发送的前置结果，等响应到达后并进 `Done.ops` / `Failed.ops`。
     pre_results: Vec<(PreOp, OpOutcome)>,
+    pre_scripts: Vec<ScriptRunOutcome>,
     /// 本次发送的后置操作快照（期望值已替换）：请求失败时 `apply_outcome` 据它把每条
     /// 标成「请求失败，未执行」。生命周期与 `pre_results` 相同（send 写入，apply_outcome /
     /// cancel / clear_response 清掉）。
     sent_post_ops: Vec<PostOp>,
+    sent_post_scripts: Vec<ScriptUnit>,
     /// 本次发送前的原始草稿快照（未展开 `{{var}}`，不落盘明文 secret）与发出的时刻，
     /// 供 `apply_outcome` 组装历史记录。
     sent_draft: Option<RequestDraft>,
@@ -547,6 +580,19 @@ impl RequestTab {
             cx.new(|cx| KvTable::new(KvPlaceholder::Field, window, cx).file_capable(true));
         let pre_ops = cx.new(|cx| OpsTable::new(OpsMode::Pre, window, cx));
         let post_ops = cx.new(|cx| OpsTable::new(OpsMode::Post, window, cx));
+        let wrap = wrap_prefs(cx);
+        let pre_script_editor = cx.new(|cx| {
+            EditorState::new(window, cx)
+                .language("javascript")
+                .line_number(true)
+                .soft_wrap(wrap.0)
+        });
+        let post_script_editor = cx.new(|cx| {
+            EditorState::new(window, cx)
+                .language("javascript")
+                .line_number(true)
+                .soft_wrap(wrap.0)
+        });
         // 「继承」说明与「手写头顶掉鉴权」都要读本 Tab 的状态：闭包里拿弱引用回读
         let me = cx.entity().downgrade();
         let me_for_headers = me.clone();
@@ -567,7 +613,6 @@ impl RequestTab {
         });
 
         // 换行是全局偏好：新建的 Tab 直接按当前设置建，不必等第一次 render 去纠正
-        let wrap = wrap_prefs(cx);
         let body_editors: Vec<(RawFormat, Entity<EditorState>)> = RawFormat::ALL
             .iter()
             .map(|f| {
@@ -689,7 +734,12 @@ impl RequestTab {
                 }
             }),
         );
-        for editor in [&gql_query, &gql_variables] {
+        for editor in [
+            &gql_query,
+            &gql_variables,
+            &pre_script_editor,
+            &post_script_editor,
+        ] {
             subs.push(
                 cx.subscribe_in(editor, window, |this, _, ev: &InputEvent, _, cx| {
                     if matches!(ev, InputEvent::Change) {
@@ -743,8 +793,15 @@ impl RequestTab {
             unresolved_vars: BTreeSet::new(),
             pre_ops,
             post_ops,
+            script_phase: ScriptPhase::Pre,
+            pre_script_enabled: true,
+            post_script_enabled: true,
+            pre_script_editor,
+            post_script_editor,
             pre_results: Vec::new(),
+            pre_scripts: Vec::new(),
             sent_post_ops: Vec::new(),
+            sent_post_scripts: Vec::new(),
             sent_draft: None,
             sent_at: None,
             sent_env: None,
@@ -1016,7 +1073,7 @@ impl RequestTab {
         if kind != RequestKind::Http
             && matches!(
                 self.request_section,
-                RequestSection::Body | RequestSection::Ops
+                RequestSection::Body | RequestSection::Ops | RequestSection::Scripts
             )
         {
             self.request_section = RequestSection::Headers;
@@ -1194,6 +1251,14 @@ impl RequestTab {
             body,
             pre_ops: self.pre_ops.read(cx).pre_ops(cx),
             post_ops: self.post_ops.read(cx).post_ops(cx),
+            pre_script: ScriptSlot {
+                enabled: self.pre_script_enabled,
+                code: self.pre_script_editor.read(cx).text().to_string(),
+            },
+            post_script: ScriptSlot {
+                enabled: self.post_script_enabled,
+                code: self.post_script_editor.read(cx).text().to_string(),
+            },
             kind: self.kind,
             mcp: self.mcp_settings,
             diag: self.diag_settings.clone(),
@@ -1327,12 +1392,12 @@ impl RequestTab {
         if text.trim().is_empty() {
             return;
         }
-        if !is_valid_json(text.as_bytes()) {
+        let Some(formatted_bytes) = pretty_jsonc(text.as_bytes()) else {
             self.body_hint = Some(BodyHint::InvalidJson);
             cx.notify();
             return;
-        }
-        let formatted = String::from_utf8_lossy(&pretty_json(text.as_bytes())).into_owned();
+        };
+        let formatted = String::from_utf8_lossy(&formatted_bytes).into_owned();
         // 已经是格式化好的：不产生一次无意义的脏标记
         if formatted == text {
             return;
@@ -1545,12 +1610,47 @@ impl RequestTab {
             .update(cx, |t, cx| t.set_pre_ops(&draft.pre_ops, window, cx));
         self.post_ops
             .update(cx, |t, cx| t.set_post_ops(&draft.post_ops, window, cx));
+        self.pre_script_enabled = draft.pre_script.enabled;
+        self.post_script_enabled = draft.post_script.enabled;
+        self.pre_script_editor.update(cx, |e, cx| {
+            e.set_value(draft.pre_script.code.clone(), window, cx)
+        });
+        self.post_script_editor.update(cx, |e, cx| {
+            e.set_value(draft.post_script.code.clone(), window, cx)
+        });
         self.ws_templates = draft.ws_messages.clone();
         self.options = draft.options;
         self.prepare_error = None;
         self.unresolved_vars.clear();
         self.refresh_body_hint(cx);
         cx.notify();
+    }
+
+    /// Appends a built-in JS snippet to the selected phase script editor.
+    pub fn insert_script_snippet(
+        &mut self,
+        phase: ScriptPhase,
+        snippet: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match phase {
+            ScriptPhase::Pre => crate::script_snippets::insert_into_editor(
+                &self.pre_script_editor,
+                &mut self.pre_script_enabled,
+                snippet,
+                window,
+                cx,
+            ),
+            ScriptPhase::Post => crate::script_snippets::insert_into_editor(
+                &self.post_script_editor,
+                &mut self.post_script_enabled,
+                snippet,
+                window,
+                cx,
+            ),
+        }
+        self.mark_dirty(cx);
     }
 
     /// 后台读取文件 Body 的大小（只用于显示）。
@@ -1668,45 +1768,225 @@ impl RequestTab {
         // 前置操作在变量表副本上执行，再按副本替换
         let chain = collections::chain(cx, self.saved_folder);
         // 先按文件夹配置合成有效请求（继承鉴权 / 请求头 / base URL / 前后置操作），再走变量
-        let (effective, _) = collections::effective_draft(cx, self.saved_folder, raw_draft.clone());
+        let (effective, sources) =
+            collections::effective_draft(cx, self.saved_folder, raw_draft.clone());
+        let pre_scripts = sources.effective_pre_scripts(&effective.pre_script);
+        let post_scripts = sources.effective_post_scripts(&effective.post_script);
         let env_id = self.effective_environment(cx);
-        let prepared = variables::prepare_send_for_env(cx, &chain, env_id, effective);
-        self.unresolved_vars = prepared.resolved.unresolved;
-        let mut draft = prepared.resolved.draft;
-        let req = match http::prepare(&draft) {
-            Ok(r) => r,
-            Err(e) => {
-                // 请求发不出去：丢掉副本，前置操作的写入不进全局、不落盘（反复点发送也不会反复写）
-                self.pre_results.clear();
-                self.sent_post_ops.clear();
-                self.sent_draft = None;
-                self.sent_env = None;
-                self.sent_at = None;
-                self.prepare_error = Some(e);
-                cx.notify();
-                return;
+
+        if pre_scripts.is_empty() {
+            let prepared = variables::prepare_send_for_env(cx, &chain, env_id, effective);
+            self.unresolved_vars = prepared.resolved.unresolved;
+            let mut draft = prepared.resolved.draft;
+            let req = match http::prepare(&draft) {
+                Ok(r) => r,
+                Err(e) => {
+                    // 请求发不出去：丢掉副本，前置操作的写入不进全局、不落盘（反复点发送也不会反复写）
+                    self.pre_results.clear();
+                    self.pre_scripts.clear();
+                    self.sent_post_ops.clear();
+                    self.sent_post_scripts.clear();
+                    self.sent_draft = None;
+                    self.sent_env = None;
+                    self.sent_at = None;
+                    self.prepare_error = Some(e);
+                    cx.notify();
+                    return;
+                }
+            };
+            self.probe = ProbeState::Idle;
+            // 请求确定会发出：提交前置操作的写入（值没变时 update 不写盘）
+            if let Some(next) = prepared.next {
+                variables::update(cx, |sets| *sets = next);
             }
-        };
-        self.probe = ProbeState::Idle;
-        // 请求确定会发出：提交前置操作的写入（值没变时 update 不写盘）
-        if let Some(next) = prepared.next {
-            variables::update(cx, |sets| *sets = next);
+            self.pre_results = prepared.pre_results;
+            self.pre_scripts.clear();
+            // 断言的期望值在上面已经替换完：一份随完成任务进后台执行，一份留给请求失败时标记「未执行」
+            let post_ops: Vec<PostOp> = std::mem::take(&mut draft.post_ops);
+            self.sent_post_ops = post_ops.clone();
+            self.sent_post_scripts = post_scripts.clone();
+            self.sent_draft = Some(raw_draft);
+            self.sent_at = Some(Instant::now());
+            self.sent_env = env_id;
+            self.prepare_error = None;
+            self.notice = None;
+            self.sse_live_scroll.set_offset(point(px(0.), px(0.)));
+            self.generation += 1;
+            let generation = self.generation;
+            self.dispatch_http_request(
+                generation,
+                origin,
+                req,
+                env_id,
+                chain,
+                post_ops,
+                post_scripts,
+                window,
+                cx,
+            );
+            return;
         }
-        self.pre_results = prepared.pre_results;
-        // 断言的期望值在上面已经替换完：一份随完成任务进后台执行，一份留给请求失败时标记「未执行」
-        let post_ops: Vec<PostOp> = std::mem::take(&mut draft.post_ops);
-        self.sent_post_ops = post_ops.clone();
-        self.sent_draft = Some(raw_draft);
-        self.sent_at = Some(Instant::now());
+
+        // With active pre-request JS scripts, run the pre-send pipeline on a background thread
+        // so slow or looping scripts never block the GPUI UI thread and can be cancelled cleanly.
+        self.probe = ProbeState::Idle;
         self.prepare_error = None;
         self.notice = None;
         self.sse_live_scroll.set_offset(point(px(0.), px(0.)));
         self.generation += 1;
         let generation = self.generation;
+        let cancel = CancelFlag::new();
+        let cancelled = cancel.handle();
+        let sets_snapshot = variables::effective_sets(cx, Some(&effective.url));
+        let chain_bg = chain.clone();
+        let pre_task = cx.spawn_in(window, async move |this, cx| {
+            let cancel_bg = cancelled.clone();
+            let bg = cx
+                .background_spawn(async move {
+                    catch_unwind(AssertUnwindSafe(|| {
+                        pipeline::prepare_send_with_scripts(
+                            effective,
+                            &pre_scripts,
+                            &sets_snapshot,
+                            &chain_bg,
+                            env_id,
+                            &[],
+                            Some(cancel_bg),
+                        )
+                    }))
+                })
+                .await;
+            if cancelled.load(Ordering::Relaxed) {
+                return;
+            }
+            let _ = this.update_in(cx, |this, window, cx| {
+                if this.generation != generation {
+                    return;
+                }
+                let prepared = match bg {
+                    Ok(p) => p,
+                    Err(payload) => {
+                        let msg = if let Some(s) = payload.downcast_ref::<&str>() {
+                            (*s).to_string()
+                        } else if let Some(s) = payload.downcast_ref::<String>() {
+                            s.clone()
+                        } else {
+                            "unknown panic".to_string()
+                        };
+                        this.pre_results.clear();
+                        this.pre_scripts.clear();
+                        this.sent_post_ops.clear();
+                        this.sent_post_scripts.clear();
+                        this.sent_draft = None;
+                        this.sent_env = None;
+                        this.sent_at = None;
+                        this.response = ResponseState::Failed {
+                            error: RequestError::PreScript(msg),
+                            timeline: None,
+                            ops: None,
+                        };
+                        bump_activity_pulse(cx);
+                        cx.notify();
+                        return;
+                    }
+                };
+                if let Some(err) = prepared.pre_script_error {
+                    let post_ops: Vec<PostOp> = prepared.resolved.draft.post_ops;
+                    let ops_report = OpsReport {
+                        pre: prepared.pre_results,
+                        pre_scripts: prepared.pre_scripts,
+                        post: ops::skip_all(&post_ops),
+                    };
+                    this.pre_results.clear();
+                    this.pre_scripts.clear();
+                    this.sent_post_ops.clear();
+                    this.sent_post_scripts.clear();
+                    this.sent_draft = None;
+                    this.sent_env = None;
+                    this.sent_at = None;
+                    this.response = ResponseState::Failed {
+                        error: RequestError::PreScript(err),
+                        timeline: None,
+                        ops: ops_report.has_content().then(|| Box::new(ops_report)),
+                    };
+                    bump_activity_pulse(cx);
+                    cx.notify();
+                    return;
+                }
+                this.unresolved_vars = prepared.resolved.unresolved;
+                let mut draft = prepared.resolved.draft;
+                let post_ops: Vec<PostOp> = std::mem::take(&mut draft.post_ops);
+                let req = match http::prepare(&draft) {
+                    Ok(r) => r,
+                    Err(e) => {
+                        this.pre_results.clear();
+                        this.pre_scripts.clear();
+                        this.sent_post_ops.clear();
+                        this.sent_post_scripts.clear();
+                        this.sent_draft = None;
+                        this.sent_env = None;
+                        this.sent_at = None;
+                        this.prepare_error = Some(e);
+                        this.response = ResponseState::Idle;
+                        bump_activity_pulse(cx);
+                        cx.notify();
+                        return;
+                    }
+                };
+                if let Some(next) = prepared.next {
+                    variables::update(cx, |sets| *sets = next);
+                }
+                this.pre_results = prepared.pre_results;
+                this.pre_scripts = prepared.pre_scripts;
+                this.sent_post_ops = post_ops.clone();
+                this.sent_post_scripts = post_scripts.clone();
+                this.sent_draft = Some(raw_draft);
+                this.sent_at = Some(Instant::now());
+                this.sent_env = env_id;
+                this.dispatch_http_request(
+                    generation,
+                    origin,
+                    req,
+                    env_id,
+                    chain,
+                    post_ops,
+                    post_scripts,
+                    window,
+                    cx,
+                );
+            });
+        });
+        self.response = ResponseState::InFlight {
+            started: Instant::now(),
+            received: 0,
+            total: None,
+            live: None,
+            timeline: None,
+            _tasks: vec![pre_task],
+            _cancel: cancel,
+        };
+        bump_activity_pulse(cx);
+        cx.notify();
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn dispatch_http_request(
+        &mut self,
+        generation: u64,
+        origin: Instant,
+        req: http::HttpRequest,
+        env_id: Option<Ulid>,
+        chain: Vec<Ulid>,
+        post_ops: Vec<PostOp>,
+        post_scripts: Vec<ScriptUnit>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         cx.default_global::<SendPulse>().0 += 1;
 
+        let post_script_sets = (!post_scripts.is_empty())
+            .then(|| variables::effective_sets(cx, Some(req.url.as_str())));
         let (tx, mut rx) = mpsc::channel::<http::StreamEvent>(64);
-        self.sent_env = env_id;
         let request_task =
             bridge::send_since_with_env(cx, req, self.options, env_id, Some(tx), origin);
 
@@ -1895,6 +2175,13 @@ impl RequestTab {
         // 后台准备阶段的取消旗标：随 InFlight 一起 drop 即置位
         let cancel = CancelFlag::new();
         let cancelled = cancel.handle();
+        let post_scripts_ctx = post_script_sets.map(|sets| PostScriptContext {
+            units: post_scripts,
+            sets,
+            chain,
+            env_id,
+            cancel: Some(cancelled.clone()),
+        });
 
         // 完成任务：等待请求 → 后台准备视图（可取消）→ 回主线程写入（generation 不匹配则丢弃）。
         let completion_task = cx.spawn_in(window, async move |this, cx| {
@@ -1904,12 +2191,16 @@ impl RequestTab {
             };
             let prepared = match outcome {
                 Ok(HttpResponse { meta, body }) => {
-                    // prepare_guarded 把后台 panic 转成 Err（spec §11），取消仍是 None
+                    // prepare_guarded_with_scripts 把后台 panic 转成 Err（spec §11），取消仍是 None
                     let guarded = cx
                         .background_spawn(async move {
-                            prepare_guarded(meta, body, post_ops, || {
-                                cancelled.load(Ordering::Relaxed)
-                            })
+                            prepare_guarded_with_scripts(
+                                meta,
+                                body,
+                                post_ops,
+                                post_scripts_ctx,
+                                || cancelled.load(Ordering::Relaxed),
+                            )
                         })
                         .await;
                     match guarded {
@@ -1978,7 +2269,9 @@ impl RequestTab {
         }
         // 本次发送的前置结果与后置快照：无论成败都在这里取走
         let pre = std::mem::take(&mut self.pre_results);
+        let pre_scripts = std::mem::take(&mut self.pre_scripts);
         let sent_post_ops = std::mem::take(&mut self.sent_post_ops);
+        self.sent_post_scripts.clear();
         let sent_draft = self.sent_draft.take();
         let sent_at = self.sent_at.take();
         let sent_env = self.sent_env.take();
@@ -2047,10 +2340,12 @@ impl RequestTab {
                     let chain = collections::chain(cx, self.saved_folder);
                     variables::apply_extracted_for_env(cx, &chain, sent_env, report);
                 }
-                let ops = (!pre.is_empty() || report.is_some()).then(|| OpsReport {
+                let ops_report = OpsReport {
                     pre,
+                    pre_scripts,
                     post: report.unwrap_or_default(),
-                });
+                };
+                let ops = ops_report.has_content().then(|| Box::new(ops_report));
                 let probe_url = view.meta.connection.as_ref().map(|c| c.final_url.clone());
                 self.response = ResponseState::Done { body, view, ops };
                 self.response_section = ResponseSection::Body;
@@ -2088,7 +2383,12 @@ impl RequestTab {
                         });
                     }
                     let post = ops::skip_all(&sent_post_ops);
-                    (!pre.is_empty() || !post.results.is_empty()).then_some(OpsReport { pre, post })
+                    let ops_report = OpsReport {
+                        pre,
+                        pre_scripts,
+                        post,
+                    };
+                    ops_report.has_content().then(|| Box::new(ops_report))
                 };
                 // 失败前最后一份时间轴（带失败阶段）在 InFlight 里；取消不保留
                 let timeline = match &mut self.response {
@@ -2131,7 +2431,9 @@ impl RequestTab {
         }
         self.generation += 1;
         self.pre_results.clear();
+        self.pre_scripts.clear();
         self.sent_post_ops.clear();
+        self.sent_post_scripts.clear();
         self.sent_draft = None;
         self.sent_env = None;
         self.sent_at = None;
@@ -2165,7 +2467,9 @@ impl RequestTab {
         }
         // 在途请求的前置结果与后置快照随它一起作废（完成回调已因 generation 失效，不会再来取）
         self.pre_results.clear();
+        self.pre_scripts.clear();
         self.sent_post_ops.clear();
+        self.sent_post_scripts.clear();
         self.sent_draft = None;
         self.sent_env = None;
         self.sent_at = None;
@@ -2329,7 +2633,12 @@ impl RequestTab {
             for (_, editor) in &self.body_editors {
                 editor.update(cx, |e, cx| e.set_soft_wrap(wanted.0, window, cx));
             }
-            for editor in [&self.gql_query, &self.gql_variables] {
+            for editor in [
+                &self.gql_query,
+                &self.gql_variables,
+                &self.pre_script_editor,
+                &self.post_script_editor,
+            ] {
                 editor.update(cx, |e, cx| e.set_soft_wrap(wanted.0, window, cx));
             }
         }
@@ -2569,7 +2878,7 @@ impl RequestTab {
     /// 当前响应上的前后置操作报告（Done 与 Failed 都可能有；Idle / InFlight / 取消没有）。
     pub fn ops_report(&self) -> Option<&OpsReport> {
         match &self.response {
-            ResponseState::Done { ops, .. } | ResponseState::Failed { ops, .. } => ops.as_ref(),
+            ResponseState::Done { ops, .. } | ResponseState::Failed { ops, .. } => ops.as_deref(),
             _ => None,
         }
     }

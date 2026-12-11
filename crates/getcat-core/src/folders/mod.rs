@@ -8,7 +8,7 @@ use std::collections::HashSet;
 
 use serde::{Deserialize, Serialize};
 
-use crate::model::{AuthConfig, KeyValue, PostOp, PreOp, Source, Ulid};
+use crate::model::{AuthConfig, KeyValue, PostOp, PreOp, ScriptSlot, Source, Ulid};
 
 pub mod effective;
 pub mod migrate;
@@ -49,6 +49,10 @@ pub struct FolderConfig {
     pub pre_ops: Vec<PreOp>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub post_ops: Vec<PostOp>,
+    #[serde(default, skip_serializing_if = "ScriptSlot::is_empty")]
+    pub pre_script: ScriptSlot,
+    #[serde(default, skip_serializing_if = "ScriptSlot::is_empty")]
+    pub post_script: ScriptSlot,
 }
 
 impl FolderConfig {

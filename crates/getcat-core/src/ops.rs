@@ -13,6 +13,7 @@ use crate::model::{
     AssertOp, PostOp, PostOpKind, PreOp, PreOpKind, ResponseMeta, ResponseSource, Ulid, VarScope,
     Variable, VariableSets,
 };
+use crate::script::{ScriptRunOutcome, ScriptVarMutation};
 use crate::vars::{self, Resolver};
 
 /// JsonPath 操作愿意解析的响应体上限：再大就解析出一棵占内存的 `Value` 树，不值得。
@@ -79,6 +80,8 @@ pub struct Extracted {
 pub struct PostReport {
     pub results: Vec<(PostOp, OpOutcome)>,
     pub extracted: Vec<Extracted>,
+    pub script_outcomes: Vec<ScriptRunOutcome>,
+    pub script_mutations: Vec<ScriptVarMutation>,
 }
 
 impl PostReport {
@@ -87,6 +90,24 @@ impl PostReport {
             .iter()
             .filter(|(_, o)| *o == OpOutcome::Passed)
             .count()
+            + self
+                .script_outcomes
+                .iter()
+                .map(ScriptRunOutcome::passed_tests)
+                .sum::<usize>()
+    }
+
+    pub fn total(&self) -> usize {
+        self.results.len()
+            + self
+                .script_outcomes
+                .iter()
+                .map(|s| s.tests.len() + usize::from(s.error.is_some()))
+                .sum::<usize>()
+    }
+
+    pub fn has_content(&self) -> bool {
+        !self.results.is_empty() || !self.script_outcomes.is_empty()
     }
 }
 
@@ -171,6 +192,8 @@ pub fn skip_all(ops: &[PostOp]) -> PostReport {
             .map(|op| (op.clone(), OpOutcome::Skipped(OpSkip::RequestFailed)))
             .collect(),
         extracted: Vec::new(),
+        script_outcomes: Vec::new(),
+        script_mutations: Vec::new(),
     }
 }
 
@@ -203,6 +226,16 @@ pub fn apply_extracted_with_env(
         }
         false
     });
+    for m in &report.script_mutations {
+        match &m.value {
+            Some(val) => {
+                sets.set_var_for_env(m.scope, folder, env_id, &m.key, val);
+            }
+            None => {
+                sets.unset_var_for_env(m.scope, folder, env_id, &m.key);
+            }
+        }
+    }
 }
 
 fn parse_body(body: Option<&[u8]>) -> Result<Value, OpFailure> {

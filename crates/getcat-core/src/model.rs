@@ -478,6 +478,22 @@ impl VariableSets {
         true
     }
 
+    /// Removes all variables named `key` in the given scope; returns `false` if the scope is
+    /// unavailable (e.g. no active environment or no folder).
+    pub fn unset_var_for_env(
+        &mut self,
+        scope: VarScope,
+        folder: Option<Ulid>,
+        env_id: Option<Ulid>,
+        key: &str,
+    ) -> bool {
+        let Some(vars) = self.scope_vars_mut_for_env(scope, folder, env_id) else {
+            return false;
+        };
+        vars.retain(|v| v.key != key);
+        true
+    }
+
     /// 删除文件夹时一并删掉它的变量。
     pub fn remove_folder(&mut self, id: Ulid) {
         self.folders.remove(&id);
@@ -575,6 +591,34 @@ pub enum PostOpKind {
         #[serde(default)]
         expected: String,
     },
+}
+
+/// Optional JavaScript pre-request or post-response script attached to a request or folder.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ScriptSlot {
+    #[serde(default = "default_true")]
+    pub enabled: bool,
+    #[serde(default)]
+    pub code: String,
+}
+
+impl Default for ScriptSlot {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            code: String::new(),
+        }
+    }
+}
+
+impl ScriptSlot {
+    pub fn is_empty(&self) -> bool {
+        self.code.trim().is_empty()
+    }
+
+    pub fn is_active(&self) -> bool {
+        self.enabled && !self.code.trim().is_empty()
+    }
 }
 
 /// 后置操作：响应完成后在后台线程执行。
@@ -718,6 +762,12 @@ pub struct RequestDraft {
     /// 后置操作（响应完成后执行）。
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub post_ops: Vec<PostOp>,
+    /// Optional JavaScript pre-request script; omitted from JSON when empty.
+    #[serde(default, skip_serializing_if = "ScriptSlot::is_empty")]
+    pub pre_script: ScriptSlot,
+    /// Optional JavaScript post-response script; omitted from JSON when empty.
+    #[serde(default, skip_serializing_if = "ScriptSlot::is_empty")]
+    pub post_script: ScriptSlot,
     /// Which session UI the request uses; omitted from JSON when it is plain HTTP.
     #[serde(default, skip_serializing_if = "RequestKind::is_http")]
     pub kind: RequestKind,
@@ -1787,6 +1837,8 @@ mod tests {
             },
             pre_ops: Vec::new(),
             post_ops: Vec::new(),
+            pre_script: ScriptSlot::default(),
+            post_script: ScriptSlot::default(),
             kind: RequestKind::Http,
             mcp: McpSettings::default(),
             diag: DiagSettings::default(),

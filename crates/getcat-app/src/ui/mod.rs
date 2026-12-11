@@ -44,11 +44,16 @@ use std::time::Duration;
 use getcat_core::model::{Method, RequestBadge, utc_second_label, utc_ymd};
 use gpui_kit::base::{ResizablePanelGroup, ResizeHandleState};
 use gpui_kit::component::{
-    ActiveTheme, IconName, IconNamed as _, resizable::resize_handle_appearance, resolve_icon_path,
+    ActiveTheme, IconName, IconNamed as _, Sizable,
+    button::Button,
+    menu::{DropdownMenu as _, PopupMenuItem},
+    resizable::resize_handle_appearance,
+    resolve_icon_path,
 };
 use gpui_kit::{
-    App, Axis, Div, Easing, ElementId, FontWeight, Hsla, ParentElement as _, SharedString,
-    Styled as _, Svg, TimedTransformation, Transformation, div, svg,
+    Anchor, App, Axis, Context, Div, Easing, ElementId, FontWeight, Hsla, IntoElement,
+    ParentElement as _, SharedString, Styled as _, Svg, TimedTransformation, Transformation,
+    Window, div, svg,
 };
 
 use crate::i18n::tr;
@@ -250,6 +255,38 @@ pub(crate) fn send_shortcut_label() -> &'static str {
     } else {
         "Ctrl+↩"
     }
+}
+
+/// Renders the script snippets dropdown button shared by the request Scripts tab and folder settings.
+pub(crate) fn snippets_dropdown_button<T: 'static>(
+    id: &'static str,
+    phase: crate::state::request_tab::ScriptPhase,
+    on_pick: impl Fn(&mut T, &'static str, &mut Window, &mut Context<T>) + Clone + 'static,
+    cx: &Context<T>,
+) -> impl IntoElement {
+    let me = cx.entity().downgrade();
+    Button::new(id)
+        .outline()
+        .small()
+        .icon(IconName::Plus)
+        .label(tr!("scripts.snippets"))
+        .dropdown_caret(true)
+        .accessibility_label(tr!("scripts.snippets_aria"))
+        .dropdown_menu_with_anchor(Anchor::TopRight, move |mut menu, _, _| {
+            for snippet in crate::script_snippets::snippets_for(phase) {
+                let me = me.clone();
+                let on_pick = on_pick.clone();
+                let code = snippet.code;
+                menu = menu.item(PopupMenuItem::new(snippet.label()).on_click(
+                    move |_, window, cx| {
+                        if let Some(me) = me.upgrade() {
+                            me.update(cx, |this, cx| on_pick(this, code, window, cx));
+                        }
+                    },
+                ));
+            }
+            menu
+        })
 }
 
 #[cfg(test)]
