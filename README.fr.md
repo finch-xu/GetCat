@@ -21,7 +21,7 @@ Rendu GPU · Léger en ressources · Sans compte · Vos données restent en loca
 [![Linux](https://img.shields.io/badge/Linux-FCC624?style=flat-square&logo=linux&logoColor=black)](https://github.com/finch-xu/GetCat/releases)
 [![Windows](https://img.shields.io/badge/Windows-0078D6?style=flat-square&logo=windows&logoColor=white)](https://github.com/finch-xu/GetCat/releases)
 
-[Documentation](https://getcat.io/fr/docs) · [Documentation DeepWiki](https://deepwiki.com/finch-xu/GetCat) · [Site officiel](https://getcat.io/fr/) · [Benchmarks](https://getcat.io/fr/benchmark)
+[Documentation](https://getcat.io/fr/docs) · [Site officiel](https://getcat.io/fr/) · [Benchmarks](https://getcat.io/fr/benchmark) · [![Ask DeepWiki](https://deepwiki.com/badge.svg)](https://deepwiki.com/finch-xu/GetCat)
 
 <img src="assets/screenshot-fr.webp" width="900" alt="Fenêtre principale de GetCat : construction de la requête à gauche, réponse à droite">
 

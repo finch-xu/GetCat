@@ -21,7 +21,7 @@ GPU 繪製 · 低資源占用 · 免帳號 · 資料全在本機 · No Electron,
 [![Linux](https://img.shields.io/badge/Linux-FCC624?style=flat-square&logo=linux&logoColor=black)](https://github.com/finch-xu/GetCat/releases)
 [![Windows](https://img.shields.io/badge/Windows-0078D6?style=flat-square&logo=windows&logoColor=white)](https://github.com/finch-xu/GetCat/releases)
 
-[使用文件](https://getcat.io/zh-TW/docs) · [DeepWiki 文件](https://deepwiki.com/finch-xu/GetCat) · [官方網站](https://getcat.io/zh-TW/) · [效能實測](https://getcat.io/zh-TW/benchmark)
+[使用文件](https://getcat.io/zh-TW/docs) · [官方網站](https://getcat.io/zh-TW/) · [效能實測](https://getcat.io/zh-TW/benchmark) · [![Ask DeepWiki](https://deepwiki.com/badge.svg)](https://deepwiki.com/finch-xu/GetCat)
 
 <img src="assets/screenshot-zh-CN.webp" width="900" alt="GetCat 主畫面：左側建構請求，右側檢視回應">
 
