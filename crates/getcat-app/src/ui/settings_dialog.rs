@@ -23,6 +23,7 @@ use gpui_kit::component::{
     scroll::Scrollbar,
     select::{SearchableVec, Select, SelectEvent, SelectItem, SelectState},
     switch::Switch,
+    tab::TabBar,
     tag::Tag,
     text::TextView,
     v_flex,
@@ -953,24 +954,21 @@ fn general_groups(workspace: WeakEntity<Workspace>) -> Vec<GroupSpec> {
             tr!("settings.render_mode"),
             Some(tr!("settings.render_mode_desc")),
             |_, cx| {
-                let current = render_mode_key(settings::current(cx).render_mode);
-                setting_dropdown(
-                    "settings-render-mode",
-                    tr!("settings.render_mode"),
-                    RenderMode::ALL
-                        .iter()
-                        .map(|m| (render_mode_key(*m), render_mode_label(*m)))
-                        .collect(),
-                    current,
-                    |value, cx| {
-                        let pref = RenderMode::ALL
-                            .iter()
-                            .copied()
-                            .find(|m| render_mode_key(*m) == value)
-                            .unwrap_or_default();
+                let current = settings::current(cx).render_mode;
+                let selected_ix = RenderMode::ALL
+                    .iter()
+                    .position(|m| *m == current)
+                    .unwrap_or(0);
+                TabBar::new("settings-render-mode")
+                    .segmented()
+                    .small()
+                    .selected_index(selected_ix)
+                    .on_click(|ix: &usize, _, cx| {
+                        let pref = RenderMode::ALL.get(*ix).copied().unwrap_or_default();
                         settings::update(cx, |s| s.render_mode = pref);
-                    },
-                )
+                    })
+                    .children(RenderMode::ALL.iter().map(|m| render_mode_label(*m)))
+                    .into_any_element()
             },
         ))
         .item(ItemSpec::labeled(
@@ -2268,13 +2266,6 @@ fn update_source_key(pref: UpdateSourcePref) -> SharedString {
         UpdateSourcePref::Auto => "auto".into(),
         UpdateSourcePref::Global => "global".into(),
         UpdateSourcePref::ChinaMirror => "china_mirror".into(),
-    }
-}
-
-fn render_mode_key(mode: RenderMode) -> SharedString {
-    match mode {
-        RenderMode::Default => "default".into(),
-        RenderMode::Quality => "quality".into(),
     }
 }
 

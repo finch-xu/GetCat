@@ -44,7 +44,7 @@ use gpui_kit::{
     AnyElement, App, AppContext, Axis, Context, Entity, FocusHandle, FontWeight,
     InteractiveElement, IntoElement, MouseButton, ParentElement, Render, Role, ScrollHandle,
     SharedString, StatefulInteractiveElement, Styled, Subscription, Task, UniformListScrollHandle,
-    WeakEntity, WeakFocusHandle, Window, div, point, px,
+    WeakEntity, WeakFocusHandle, Window, div, point, px, relative,
 };
 
 use gpui_updater_core::UpdateStatus;
@@ -4275,6 +4275,13 @@ impl Workspace {
                                 .min_w_0()
                                 .child(
                                     div()
+                                        .flex_none()
+                                        .text_xs()
+                                        .text_color(cx.theme().muted_foreground)
+                                        .child(tr!("workspaces.switcher_prefix")),
+                                )
+                                .child(
+                                    div()
                                         .size_2()
                                         .flex_none()
                                         .rounded_full()
@@ -4282,7 +4289,7 @@ impl Workspace {
                                 )
                                 .child(
                                     div()
-                                        .max_w(px(160.))
+                                        .max_w(px(140.))
                                         .truncate()
                                         .text_xs()
                                         .font_weight(FontWeight::MEDIUM)
@@ -4401,27 +4408,37 @@ impl Workspace {
     }
 
     /// Custom titlebar: interactive workspace switcher on the left, draggable `GetCat · subtitle`
-    /// in the center. Interactive controls sit inside an `.occlude()` wrapper so Windows
-    /// `WM_NCHITTEST` routes them as `HTCLIENT` while keeping the rest of the bar draggable.
+    /// centered symmetrically in the window. Interactive controls sit inside an `.occlude()` wrapper
+    /// so Windows `WM_NCHITTEST` routes them as `HTCLIENT` while keeping the rest of the bar
+    /// draggable. Counterweight spacers match `TitleBar`'s asymmetric traffic-light / window-button
+    /// insets so the title stays horizontally centered.
     fn render_title_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let ws_controls = self.render_titlebar_workspace_controls(cx);
         TitleBar::new().bg(cx.theme().title_bar).border_b_0().child(
             h_flex()
                 .size_full()
                 .items_center()
-                .gap_2()
-                .pr_2()
                 .min_w_0()
-                .children(ws_controls)
                 .child(
                     h_flex()
-                        .debug_selector(|| "titlebar-drag-title".into())
                         .flex_1()
                         .min_w_0()
                         .items_center()
+                        .children(ws_controls),
+                )
+                .when(!cfg!(target_os = "macos"), |h| {
+                    h.child(div().w(px(3. * 34. - 12.)).flex_none())
+                })
+                .child(
+                    h_flex()
+                        .debug_selector(|| "titlebar-drag-title".into())
+                        .flex_initial()
+                        .min_w_0()
+                        .max_w(relative(0.5))
+                        .px_2()
+                        .items_center()
                         .justify_center()
                         .gap_1p5()
-                        .when(cfg!(target_os = "macos"), |h| h.pr(px(16.)))
                         .text_sm()
                         .child(
                             div()
@@ -4446,7 +4463,11 @@ impl Workspace {
                                 .truncate()
                                 .child(self.title_bar_subtitle(cx)),
                         ),
-                ),
+                )
+                .child(div().flex_1().min_w_0())
+                .when(cfg!(target_os = "macos"), |h| {
+                    h.child(div().w(px(80.)).flex_none())
+                }),
         )
     }
 }

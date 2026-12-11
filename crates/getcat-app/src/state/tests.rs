@@ -13982,6 +13982,13 @@ fn titlebar_workspace_switcher_is_clickable_and_center_stays_draggable(cx: &mut 
         switcher_bounds.right() <= title_bounds.left() + px(1.),
         "switcher ({switcher_bounds:?}) must not overlap center title ({title_bounds:?})"
     );
+    let viewport_mid_x = visual_cx.update(|window, _| window.viewport_size().width / 2.0);
+    assert!(
+        (title_bounds.center().x - viewport_mid_x).abs() <= px(2.),
+        "title ({:?}) must stay horizontally centered around viewport mid ({:?})",
+        title_bounds.center().x,
+        viewport_mid_x
+    );
 
     // Clicking the workspace switcher with slight pointer drift opens the dropdown cleanly.
     let at = switcher_bounds.center();
