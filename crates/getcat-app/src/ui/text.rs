@@ -149,6 +149,8 @@ pub fn language_label(pref: LanguagePref) -> SharedString {
         LanguagePref::TraditionalChinese => tr!("language.traditional_chinese"),
         LanguagePref::Japanese => tr!("language.japanese"),
         LanguagePref::French => tr!("language.french"),
+        LanguagePref::German => tr!("language.german"),
+        LanguagePref::Spanish => tr!("language.spanish"),
     }
 }
 
@@ -331,10 +333,34 @@ mod tests {
             rust_i18n::t!("dialog.delete_saved.title", locale = "fr", name = "x").as_ref(),
             "Supprimer «\u{a0}x\u{a0}»\u{a0}?"
         );
-        for locale in ["en", "zh-CN", "zh-TW", "ja", "fr"] {
+        for &locale in crate::i18n::SUPPORTED_LOCALES {
             assert_eq!(
                 rust_i18n::t!("language.french", locale = locale).as_ref(),
                 "Français",
+                "{locale}"
+            );
+        }
+    }
+
+    #[test]
+    fn german_and_spanish_locales_are_wired_up() {
+        assert_eq!(
+            rust_i18n::t!("theme.system", locale = "de").as_ref(),
+            "System"
+        );
+        assert_eq!(
+            rust_i18n::t!("theme.system", locale = "es").as_ref(),
+            "Sistema"
+        );
+        for &locale in crate::i18n::SUPPORTED_LOCALES {
+            assert_eq!(
+                rust_i18n::t!("language.german", locale = locale).as_ref(),
+                "Deutsch",
+                "{locale}"
+            );
+            assert_eq!(
+                rust_i18n::t!("language.spanish", locale = locale).as_ref(),
+                "Español",
                 "{locale}"
             );
         }
@@ -410,6 +436,8 @@ mod tests {
             ("zh-TW", "工作區"),
             ("ja", "ワークスペース"),
             ("fr", "Espace"),
+            ("de", "Arbeitsbereich"),
+            ("es", "Espacio"),
         ] {
             assert_eq!(
                 rust_i18n::t!("workspaces.switcher_prefix", locale = locale).as_ref(),

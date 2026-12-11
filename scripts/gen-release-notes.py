@@ -3,7 +3,7 @@
 
 用法：
     python3 scripts/gen-release-notes.py 1.2.0                 # 从 CHANGELOG.md + git log 生成 en / zh-CN 草稿
-    python3 scripts/gen-release-notes.py 1.2.0 --all-locales   # 同时创建 zh-TW / ja / fr 模板
+    python3 scripts/gen-release-notes.py 1.2.0 --all-locales   # 同时创建 zh-TW / ja / fr / de / es 模板
     python3 scripts/gen-release-notes.py --check 1.2.0         # 校验发版说明是否完整、无残留 TODO
 
 生成的草稿位于 `release-notes/<X.Y.Z>/`，审校或补齐其余语种后随版本提交入仓库；
@@ -110,6 +110,8 @@ def format_locale_stub(version: str, locale: str) -> str:
         "zh-TW": (f"## GetCat {version}", "### ✨ 亮點", "### 🔧 改進與修復"),
         "ja": (f"## GetCat {version}", "### ✨ 主な新機能", "### 🔧 改善・修正"),
         "fr": (f"## GetCat {version}", "### ✨ Nouveautés", "### 🔧 Améliorations et corrections"),
+        "de": (f"## GetCat {version}", "### ✨ Neuheiten", "### 🔧 Verbesserungen & Fehlerbehebungen"),
+        "es": (f"## GetCat {version}", "### ✨ Novedades", "### 🔧 Mejoras y correcciones"),
     }
     h2, h_new, h_fix = titles[locale]
     return (
@@ -170,7 +172,7 @@ def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description="生成或校验多语种 Release Notes 草稿")
     ap.add_argument("version", help="版本号，如 1.2.0（可带 v 前缀）")
     ap.add_argument("--check", action="store_true", help="只校验，不写文件")
-    ap.add_argument("--all-locales", action="store_true", help="同时生成 zh-TW / ja / fr 占位草稿")
+    ap.add_argument("--all-locales", action="store_true", help="同时生成 zh-TW / ja / fr / de / es 占位草稿")
     ap.add_argument("--force", action="store_true", help="覆盖已存在的草稿文件")
     ap.add_argument("--prev-tag", default=None, help="手动指定上一版本 tag")
     ap.add_argument("--notes-dir", type=Path, default=REPO_ROOT / "release-notes")
@@ -202,7 +204,7 @@ def main(argv: list[str] | None = None) -> int:
         "en.md": format_en_draft(version, zh_draft),
     }
     if args.all_locales:
-        for locale in ("zh-TW", "ja", "fr"):
+        for locale in ("zh-TW", "ja", "fr", "de", "es"):
             files[f"{locale}.md"] = format_locale_stub(version, locale)
 
     created: list[Path] = []

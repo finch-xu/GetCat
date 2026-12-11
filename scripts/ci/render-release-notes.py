@@ -3,7 +3,7 @@
 
 排版约定：
   - 英文（en.md）默认直接展开在最上方；
-  - 其余语种按 简体中文 → 繁體中文 → 日本語 → Français 顺序以 <details> 折叠；
+  - 其余语种按 简体中文 → 繁體中文 → 日本語 → Français → Deutsch → Español 顺序以 <details> 折叠；
   - 每段正文用 `<!-- getcat-notes:<locale> -->` / `<!-- /getcat-notes:<locale> -->`
     包裹（GitHub 页面上不可见），供 GetCat 客户端与 OSS 镜像 `latest.json` 精准按界面语言提取；
   - 末尾自动附带与上一版本 tag 的 Full Changelog 对比链接。
@@ -32,6 +32,8 @@ FOLDED_LOCALES: list[tuple[str, str]] = [
     ("zh-TW", "繁體中文"),
     ("ja", "日本語"),
     ("fr", "Français"),
+    ("de", "Deutsch"),
+    ("es", "Español"),
 ]
 ALL_LOCALES = [PRIMARY_LOCALE] + [code for code, _ in FOLDED_LOCALES]
 

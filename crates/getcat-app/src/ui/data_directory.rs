@@ -202,7 +202,7 @@ mod tests {
             let panel = cx.new(|_| Panel);
             Root::new(panel, window, cx)
         });
-        for locale in ["en", "zh-CN", "zh-TW", "ja", "fr"] {
+        for &locale in crate::i18n::SUPPORTED_LOCALES {
             rust_i18n::set_locale(locale);
             cx.update(|window, cx| {
                 let _ = window.draw(cx);

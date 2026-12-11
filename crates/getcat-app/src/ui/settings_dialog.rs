@@ -2251,14 +2251,7 @@ fn releases_button(id: &'static str, href: SharedString) -> Link {
 }
 
 fn language_key(pref: LanguagePref) -> SharedString {
-    match pref {
-        LanguagePref::System => "system".into(),
-        LanguagePref::English => "en".into(),
-        LanguagePref::Chinese => "zh-CN".into(),
-        LanguagePref::TraditionalChinese => "zh-TW".into(),
-        LanguagePref::Japanese => "ja".into(),
-        LanguagePref::French => "fr".into(),
-    }
+    pref.code().into()
 }
 
 fn update_source_key(pref: UpdateSourcePref) -> SharedString {
@@ -2318,7 +2311,7 @@ mod tests {
     }
 
     #[test]
-    fn new_settings_locale_keys_exist_in_all_five_locales() {
+    fn new_settings_locale_keys_exist_in_all_supported_locales() {
         let _locale = crate::i18n::locale_test_lock();
         let previous = rust_i18n::locale().to_string();
         let keys = [
@@ -2344,7 +2337,7 @@ mod tests {
             "settings.copy_license",
             "settings.open_repository",
         ];
-        for locale in ["en", "zh-CN", "zh-TW", "ja", "fr"] {
+        for &locale in crate::i18n::SUPPORTED_LOCALES {
             rust_i18n::set_locale(locale);
             for key in keys {
                 let text = rust_i18n::t!(key);

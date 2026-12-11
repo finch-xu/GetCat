@@ -4841,6 +4841,50 @@ fn switching_language_updates_placeholders_immediately(cx: &mut TestAppContext) 
         );
     });
 
+    // 法文 → 德文：占位符等驻留文案也要立即刷新
+    cx.update(|_, cx| settings::update(cx, |s| s.language = LanguagePref::German));
+    cx.run_until_parked();
+    cx.read(|app| {
+        assert_eq!(app.global::<Locale>().0, "de");
+        assert_eq!(&*rust_i18n::locale(), "de");
+        assert_eq!(settings::settings(app).language, LanguagePref::German);
+        assert_ne!(
+            tab.read(app)
+                .url
+                .read(app)
+                .presentation()
+                .placeholder()
+                .as_ref(),
+            "Enter a request URL, e.g. https://api.example.com/users/{id}"
+        );
+        assert_eq!(
+            crate::ui::text::language_label(LanguagePref::German).as_ref(),
+            "Deutsch"
+        );
+    });
+
+    // 德文 → 西班牙文：占位符等驻留文案也要立即刷新
+    cx.update(|_, cx| settings::update(cx, |s| s.language = LanguagePref::Spanish));
+    cx.run_until_parked();
+    cx.read(|app| {
+        assert_eq!(app.global::<Locale>().0, "es");
+        assert_eq!(&*rust_i18n::locale(), "es");
+        assert_eq!(settings::settings(app).language, LanguagePref::Spanish);
+        assert_ne!(
+            tab.read(app)
+                .url
+                .read(app)
+                .presentation()
+                .placeholder()
+                .as_ref(),
+            "Enter a request URL, e.g. https://api.example.com/users/{id}"
+        );
+        assert_eq!(
+            crate::ui::text::language_label(LanguagePref::Spanish).as_ref(),
+            "Español"
+        );
+    });
+
     cx.update(|_, cx| settings::update(cx, |s| s.language = LanguagePref::English));
     cx.run_until_parked();
     cx.read(|app| {

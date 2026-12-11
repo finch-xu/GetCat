@@ -203,7 +203,7 @@ mod tests {
     #[test]
     fn all_snippet_labels_resolve_in_every_supported_locale() {
         let _locale = crate::i18n::locale_test_lock();
-        for locale in ["en", "zh-CN", "zh-TW", "ja", "fr"] {
+        for &locale in crate::i18n::SUPPORTED_LOCALES {
             rust_i18n::set_locale(locale);
             for key in ["scripts.snippets", "scripts.snippets_aria"] {
                 let text = crate::i18n::into_shared(rust_i18n::t!(key));

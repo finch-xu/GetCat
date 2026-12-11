@@ -774,7 +774,7 @@ mod tests {
     #[test]
     fn all_preset_descriptions_resolve_in_every_supported_locale() {
         let _locale = crate::i18n::locale_test_lock();
-        for locale in ["en", "zh-CN", "zh-TW", "ja", "fr"] {
+        for &locale in crate::i18n::SUPPORTED_LOCALES {
             rust_i18n::set_locale(locale);
             for cat in HeaderCategory::ALL {
                 let label = cat.label();

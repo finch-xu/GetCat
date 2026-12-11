@@ -22,6 +22,8 @@ language:
   traditional_chinese: 繁體中文
   japanese: 日本語
   french: Français
+  german: Deutsch
+  spanish: Español
 update_source:
   auto: 自动（跟随界面语言）
   global: 全球（GitHub）

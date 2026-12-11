@@ -1200,9 +1200,9 @@ impl ThemePref {
     }
 }
 
-/// 界面语言偏好：跟随系统，或固定英文 / 简体中文 / 繁体中文 / 日文 / 法文。
+/// 界面语言偏好：跟随系统，或固定英文 / 简体中文 / 繁体中文 / 日文 / 法文 / 德文 / 西班牙文。
 ///
-/// 序列化值就是 BCP 47 语言标签（`"en"` / `"zh-CN"` / `"zh-TW"` / `"ja"` / `"fr"`），
+/// 序列化值就是 BCP 47 语言标签（`"en"` / `"zh-CN"` / `"zh-TW"` / `"ja"` / `"fr"` / `"de"` / `"es"`），
 /// `"system"` 表示跟随系统。
 /// `Chinese` 是简体（沿用旧名，`settings.json` 里一直是 `"zh-CN"`）；繁体文案按台湾用语写。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -1220,17 +1220,37 @@ pub enum LanguagePref {
     Japanese,
     #[serde(rename = "fr")]
     French,
+    #[serde(rename = "de")]
+    German,
+    #[serde(rename = "es")]
+    Spanish,
 }
 
 impl LanguagePref {
-    pub const ALL: [LanguagePref; 6] = [
+    pub const ALL: [LanguagePref; 8] = [
         LanguagePref::System,
         LanguagePref::English,
         LanguagePref::Chinese,
         LanguagePref::TraditionalChinese,
         LanguagePref::Japanese,
         LanguagePref::French,
+        LanguagePref::German,
+        LanguagePref::Spanish,
     ];
+
+    /// Serialized BCP 47 tag (or `"system"` for `LanguagePref::System`).
+    pub const fn code(self) -> &'static str {
+        match self {
+            Self::System => "system",
+            Self::English => "en",
+            Self::Chinese => "zh-CN",
+            Self::TraditionalChinese => "zh-TW",
+            Self::Japanese => "ja",
+            Self::French => "fr",
+            Self::German => "de",
+            Self::Spanish => "es",
+        }
+    }
 }
 
 /// 更新源偏好：自动（按界面语言挑）、GitHub Releases（全球）、或阿里云 OSS 镜像（中国大陆）。
@@ -2181,14 +2201,38 @@ mod tests {
             LanguagePref::French
         );
         assert_eq!(
+            serde_json::to_string(&LanguagePref::German).unwrap(),
+            "\"de\""
+        );
+        assert_eq!(
+            serde_json::from_str::<LanguagePref>("\"de\"").unwrap(),
+            LanguagePref::German
+        );
+        assert_eq!(
+            serde_json::to_string(&LanguagePref::Spanish).unwrap(),
+            "\"es\""
+        );
+        assert_eq!(
+            serde_json::from_str::<LanguagePref>("\"es\"").unwrap(),
+            LanguagePref::Spanish
+        );
+        assert_eq!(
             serde_json::from_str::<LanguagePref>("\"system\"").unwrap(),
             LanguagePref::System
         );
         // 设置面板按 ALL 出下拉项：每个变体都要在里面，且没有重复
-        assert_eq!(LanguagePref::ALL.len(), 6);
+        assert_eq!(LanguagePref::ALL.len(), 8);
         assert!(LanguagePref::ALL.contains(&LanguagePref::French));
+        assert!(LanguagePref::ALL.contains(&LanguagePref::German));
+        assert!(LanguagePref::ALL.contains(&LanguagePref::Spanish));
         assert!(LanguagePref::ALL.contains(&LanguagePref::Japanese));
         assert!(LanguagePref::ALL.contains(&LanguagePref::TraditionalChinese));
+        for pref in LanguagePref::ALL {
+            assert_eq!(
+                serde_json::to_string(&pref).unwrap(),
+                format!("\"{}\"", pref.code())
+            );
+        }
         let legacy: AppSettings =
             serde_json::from_str(r#"{"editor_font_size":14,"check_updates_on_launch":false}"#)
                 .unwrap();

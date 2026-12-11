@@ -12,6 +12,8 @@
 		<string>zh-Hant</string>
 		<string>ja</string>
 		<string>fr</string>
+		<string>de</string>
+		<string>es</string>
 	</array>
 	<key>CFBundleExecutable</key>
 	<string>getcat</string>

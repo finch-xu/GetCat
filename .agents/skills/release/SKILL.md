@@ -2,7 +2,7 @@
 name: release
 description: >-
   Prepare a GetCat release (e.g., v1.2.0): audit commits since the previous tag,
-  update CHANGELOG.md, author and validate 5-locale release notes under
+  update CHANGELOG.md, author and validate 7-locale release notes under
   release-notes/<X.Y.Z>/, sync Cargo.toml and Cargo.lock via scripts/release.sh
   with full fmt/clippy/test verification, commit the release preparation, and
   hand off push/CI/tag commands to the maintainer. Use whenever the user asks
@@ -47,25 +47,27 @@ Follow this runbook whenever preparing a new GetCat release (`X.Y.Z` or `X.Y.Z-r
 - Reconcile every user-facing feature, change, and fix from `git log <prev_tag>..HEAD` under `### 新增`, `### 变更`, and `### 修复`.
 - Add a `### 降级须知` section if any persistence format or backwards-compatibility behavior changed.
 
-### 3. Author & Validate 5-Locale Release Notes
+### 3. Author & Validate 7-Locale Release Notes
 
-Multi-language release notes live under `release-notes/<X.Y.Z>/`. During release, `release.yml` invokes `scripts/ci/render-release-notes.py` to assemble them (English expanded by default; `zh-CN`, `zh-TW`, `ja`, `fr` folded with locale markers) for both GitHub Releases and the OSS mirror `latest.json` (used by GetCat's in-app Markdown release notes viewer).
+Multi-language release notes live under `release-notes/<X.Y.Z>/`. During release, `release.yml` invokes `scripts/ci/render-release-notes.py` to assemble them (English expanded by default; `zh-CN`, `zh-TW`, `ja`, `fr`, `de`, `es` folded with locale markers) for both GitHub Releases and the OSS mirror `latest.json` (used by GetCat's in-app Markdown release notes viewer).
 
 1. Optionally generate drafts from `CHANGELOG.md` and `git log`:
    ```bash
    python3 scripts/gen-release-notes.py <X.Y.Z> --all-locales
    ```
-2. Author or polish all 5 files with accurate, idiomatic copy matching `crates/getcat-app/locales/app.yml` and `README.*.md`:
+2. Author or polish all 7 files with accurate, idiomatic copy matching `crates/getcat-app/locales/<locale>.yml` and `README.*.md`:
    - `release-notes/<X.Y.Z>/en.md` (**required**)
    - `release-notes/<X.Y.Z>/zh-CN.md`
    - `release-notes/<X.Y.Z>/zh-TW.md`
    - `release-notes/<X.Y.Z>/ja.md`
    - `release-notes/<X.Y.Z>/fr.md`
+   - `release-notes/<X.Y.Z>/de.md`
+   - `release-notes/<X.Y.Z>/es.md`
 3. Remove all `<!-- TODO ... -->` markers and validate:
    ```bash
    python3 scripts/gen-release-notes.py --check <X.Y.Z>
    ```
-   Confirm output shows `✅ release-notes/<X.Y.Z> 校验通过（已包含：en, zh-CN, zh-TW, ja, fr）`.
+   Confirm output shows `✅ release-notes/<X.Y.Z> 校验通过（已包含：en, zh-CN, zh-TW, ja, fr, de, es）`.
 
 ### 4. Bump Version & Run Full Local Verification
 
@@ -95,7 +97,7 @@ git add Cargo.toml Cargo.lock CHANGELOG.md release-notes/<X.Y.Z>
 # Add THIRD-PARTY.md as well if it changed
 git commit -m "release: prepare v<X.Y.Z>" -m "- Sync Cargo.toml and Cargo.lock workspace version to <X.Y.Z>
 - Cut CHANGELOG.md section for <X.Y.Z>
-- Add 5-locale release notes under release-notes/<X.Y.Z>/"
+- Add 7-locale release notes under release-notes/<X.Y.Z>/"
 ```
 
 ### 6. Hand Off to Maintainer

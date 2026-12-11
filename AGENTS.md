@@ -50,7 +50,7 @@ Rust ≥ 1.100 (edition 2024). For Linux build dependencies, see "Install Linux 
 - `release.yml` is triggered by pushing a `v*` tag and handles signing, notarization, minisign, publishing, and OSS mirroring. **Never** create/push tags, create GitHub Releases, or manually upload/rename release assets yourself.
 - Version policy: continue releasing `1.x.x` versions; there is currently no plan to release `2.0.0`.
 - Bump versions exclusively via `scripts/release.sh <X.Y.Z>` (keeps `Cargo.toml` and `Cargo.lock` in sync).
-- Multilingual release notes live under `release-notes/<X.Y.Z>/` (`en.md` required; optional `zh-CN.md` / `zh-TW.md` / `ja.md` / `fr.md`). Use `python3 scripts/gen-release-notes.py <X.Y.Z>` to generate drafts and `--check` to validate. During release, `release.yml` assembles them automatically (English expanded by default, other locales collapsed) and publishes them to both GitHub Releases and the OSS mirror `latest.json`.
+- Multilingual release notes live under `release-notes/<X.Y.Z>/` (`en.md` required; optional `zh-CN.md` / `zh-TW.md` / `ja.md` / `fr.md` / `de.md` / `es.md`). Use `python3 scripts/gen-release-notes.py <X.Y.Z>` to generate drafts and `--check` to validate. During release, `release.yml` assembles them automatically (English expanded by default, other locales collapsed) and publishes them to both GitHub Releases and the OSS mirror `latest.json`.
 - The full release preparation workflow is documented as a repository skill in [`.agents/skills/release/SKILL.md`](.agents/skills/release/SKILL.md); follow it whenever preparing a release.
 - Asset naming `GetCat-<os>-<arch>.<ext>` is coupled to the in-app updater (`crates/getcat-app/src/state/update.rs`); any rename must update both places together.
 - Adding dependencies: never introduce copyleft licenses (`deny.toml`, checked by `cargo-deny`); after dependency changes, run `python3 scripts/gen-third-party.py` to update `THIRD-PARTY.md`.
@@ -74,8 +74,8 @@ Rust ≥ 1.100 (edition 2024). For Linux build dependencies, see "Install Linux 
 
 ### UI & i18n
 
-- All user-visible strings belong in `crates/getcat-app/locales/app.yml`; **every key must have all 5 locales (`en` / `zh-CN` / `zh-TW` / `ja` / `fr`)** and be referenced in code via `tr!("key")`.
-- Upstream `gpui-component` built-in overrides (currently missing `fr` translations) live in `crates/getcat-app/locales/gpui_component.yml` under the `gpui_component:` namespace and are registered once via `i18n::init()` (`rust_i18n::extend!(gpui_component)`) **before** `gpui_kit::init(cx)`.
+- All user-visible strings belong in per-locale `_version: 1` files under `crates/getcat-app/locales/` (`<locale>.yml`); **every key must exist in all 7 locales (`en` / `zh-CN` / `zh-TW` / `ja` / `fr` / `de` / `es`)** with matching `%{...}` placeholders and be referenced in code via `tr!("key")`.
+- Upstream `gpui-component` built-in overrides (currently missing `fr`, `de`, and `es` translations) live in `crates/getcat-app/locales/gpui_component.yml` under the `gpui_component:` namespace and are registered once via `i18n::init()` (`rust_i18n::extend!(gpui_component)`) **before** `gpui_kit::init(cx)`.
 - Any entity that caches localized strings (such as `InputState::placeholder` or `EditorState::placeholder`) must subscribe via `cx.observe_global_in::<Locale>(window, ...)` so runtime language switches refresh it immediately; `i18n::apply` also keeps `gpui_kit::base::LayoutDirection` synced with the active UI locale.
 - When changing the set of supported locales, keep `CFBundleLocalizations` in `crates/getcat-app/resources/macos/Info.plist` in sync (`CFBundleDevelopmentRegion` stays `en`).
 - Every interactive control must have an accessible name (aria label).

@@ -1,4 +1,4 @@
-# French translations extending upstream `gpui-component` built-in UI strings.
+# French, German, and Spanish translations extending upstream `gpui-component` built-in UI strings.
 # Registered via `rust_i18n::extend!(gpui_component)` in `i18n::init()`.
 # Other supported locales (`en`, `zh-CN`, `zh-TW`, `ja`) are already provided
 # by `gpui-component` itself and fall through automatically.
@@ -8,82 +8,154 @@ gpui_component:
   Input:
     Decrement:
       fr: "Diminuer"
+      de: "Verringern"
+      es: "Disminuir"
     Increment:
       fr: "Augmenter"
+      de: "Erhöhen"
+      es: "Incrementar"
     Replace:
       fr: "Remplacer"
+      de: "Ersetzen"
+      es: "Reemplazar"
     Replace All:
       fr: "Tout remplacer"
+      de: "Alle ersetzen"
+      es: "Reemplazar todo"
     Clear:
       fr: "Effacer"
+      de: "Leeren"
+      es: "Limpiar"
     Cut:
       fr: "Couper"
+      de: "Ausschneiden"
+      es: "Cortar"
     Copy:
       fr: "Copier"
+      de: "Kopieren"
+      es: "Copiar"
     Paste:
       fr: "Coller"
+      de: "Einfügen"
+      es: "Pegar"
     Select All:
       fr: "Tout sélectionner"
+      de: "Alles auswählen"
+      es: "Seleccionar todo"
     No Guesses Found:
       fr: "Aucune suggestion"
+      de: "Keine Vorschläge gefunden"
+      es: "No se encontraron sugerencias"
     Learn Spelling:
       fr: "Mémoriser l’orthographe"
+      de: "Schreibweise lernen"
+      es: "Aprender ortografía"
     Go to Definition:
       fr: "Aller à la définition"
+      de: "Zur Definition springen"
+      es: "Ir a la definición"
     Show Code Actions:
       fr: "Afficher les actions de code"
+      de: "Code-Aktionen anzeigen"
+      es: "Mostrar acciones de código"
     Show Password:
       fr: "Afficher le mot de passe"
+      de: "Passwort anzeigen"
+      es: "Mostrar contraseña"
     Hide Password:
       fr: "Masquer le mot de passe"
+      de: "Passwort ausblenden"
+      es: "Ocultar contraseña"
   Dialog:
     ok:
       fr: "OK"
+      de: "OK"
+      es: "Aceptar"
     cancel:
       fr: "Annuler"
+      de: "Abbrechen"
+      es: "Cancelar"
   Select:
     placeholder:
       fr: "Sélectionner"
+      de: "Auswählen"
+      es: "Seleccionar"
   List:
     search_placeholder:
       fr: "Rechercher…"
+      de: "Suchen…"
+      es: "Buscar…"
   Dock:
     Unnamed:
       fr: "Sans nom"
+      de: "Unbenannt"
+      es: "Sin nombre"
     Close:
       fr: "Fermer"
+      de: "Schließen"
+      es: "Cerrar"
     Zoom In:
       fr: "Agrandir"
+      de: "Vergrößern"
+      es: "Acercar"
     Zoom Out:
       fr: "Réduire"
+      de: "Verkleinern"
+      es: "Alejar"
     Collapse:
       fr: "Replier"
+      de: "Einklappen"
+      es: "Contraer"
     Expand:
       fr: "Déplier"
+      de: "Ausklappen"
+      es: "Expandir"
     Unavailable Panel:
       fr: "Ce panneau n’est pas disponible dans cette version."
+      de: "Dieses Panel ist in dieser Version nicht verfügbar."
+      es: "Este panel no está disponible en esta versión."
   Table:
     SortBy:
       fr: "Trier par %{column}"
+      de: "Sortieren nach %{column}"
+      es: "Ordenar por %{column}"
   DropdownButton:
     more_options:
       fr: "Plus d’options"
+      de: "Weitere Optionen"
+      es: "Más opciones"
   Settings:
     search_placeholder:
       fr: "Rechercher…"
+      de: "Suchen…"
+      es: "Buscar…"
     no_results:
       fr: "Aucun paramètre correspondant"
+      de: "Keine passenden Einstellungen"
+      es: "No hay ajustes coincidentes"
     no_results_description:
       fr: "Essayez un autre mot-clé."
+      de: "Versuchen Sie ein anderes Suchwort."
+      es: "Pruebe con otra palabra clave."
     Reset All:
       fr: "Tout réinitialiser"
+      de: "Alles zurücksetzen"
+      es: "Restablecer todo"
   Command:
     placeholder:
       fr: "Saisissez une commande ou recherchez…"
+      de: "Befehl eingeben oder suchen…"
+      es: "Escribe un comando o busca…"
     empty:
       fr: "Aucun résultat."
+      de: "Keine Ergebnisse."
+      es: "Sin resultados."
   Attachment:
     Remove:
       fr: "Retirer"
+      de: "Entfernen"
+      es: "Quitar"
     Retry:
       fr: "Réessayer"
+      de: "Erneut versuchen"
+      es: "Reintentar"

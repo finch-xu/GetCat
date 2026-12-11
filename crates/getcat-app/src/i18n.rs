@@ -2,12 +2,13 @@
 //! runtime switches across GPUI windows and entities.
 //!
 //! - App strings live in per-locale `_version: 1` files under `crates/getcat-app/locales/`
-//!   (`en.yml`, `zh-CN.yml`, `zh-TW.yml`, `ja.yml`, `fr.yml`); `rust_i18n::i18n!` is registered in
-//!   `main.rs` with `fallback = "en"`.
+//!   (`en.yml`, `zh-CN.yml`, `zh-TW.yml`, `ja.yml`, `fr.yml`, `de.yml`, `es.yml`);
+//!   `rust_i18n::i18n!` is registered in `main.rs` with `fallback = "en"`.
 //! - `rust_i18n::set_locale` is process-wide across crates, so `gpui-component` built-in strings
 //!   follow automatically. Upstream `gpui-component` already ships `en` / `zh-CN` / `zh-TW` /
-//!   `ja`, while missing French (`fr`) strings are supplied via `locales/gpui_component.yml` and
-//!   registered once in [`init`] through `rust_i18n::extend!(gpui_component)`.
+//!   `ja`, while missing French (`fr`), German (`de`), and Spanish (`es`) strings are supplied via
+//!   `locales/gpui_component.yml` and registered once in [`init`] through
+//!   `rust_i18n::extend!(gpui_component)`.
 //! - Render-time lookups (`tr!`) update automatically via `refresh_windows`; strings cached inside
 //!   entities (such as `InputState` placeholders) refresh through `cx.observe_global_in::<Locale>`.
 
@@ -27,10 +28,14 @@ pub const ZH_TW: &str = "zh-TW";
 pub const JA: &str = "ja";
 /// 法文。
 pub const FR: &str = "fr";
+/// German.
+pub const DE: &str = "de";
+/// Spanish.
+pub const ES: &str = "es";
 
 /// All UI locales supported by GetCat.
 #[cfg_attr(not(test), allow(dead_code))]
-pub const SUPPORTED_LOCALES: &[&str] = &[EN, ZH_CN, ZH_TW, JA, FR];
+pub const SUPPORTED_LOCALES: &[&str] = &[EN, ZH_CN, ZH_TW, JA, FR, DE, ES];
 
 /// 当前生效的 locale；`set_global` 后所有 `observe_global::<Locale>` 的实体会被通知。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -41,7 +46,7 @@ impl Global for Locale {}
 /// 把偏好解析成 locale。`system` 是系统首选语言列表（按优先级排列）。
 ///
 /// 跟随系统时按顺序找第一个能支持的：`zh*` → 简体或繁体中文（见 [`chinese_variant`]），
-/// `ja*` → 日文，`fr*` → 法文，`en*` → 英文；一个都不匹配用英文。
+/// `ja*` → 日文，`fr*` → 法文，`de*` → 德文，`es*` → 西班牙文，`en*` → 英文；一个都不匹配用英文。
 pub fn resolve<I, S>(pref: LanguagePref, system: I) -> &'static str
 where
     I: IntoIterator<Item = S>,
@@ -53,6 +58,8 @@ where
         LanguagePref::TraditionalChinese => ZH_TW,
         LanguagePref::Japanese => JA,
         LanguagePref::French => FR,
+        LanguagePref::German => DE,
+        LanguagePref::Spanish => ES,
         LanguagePref::System => system
             .into_iter()
             .find_map(|tag| supported(tag.as_ref()))
@@ -71,6 +78,8 @@ fn supported(tag: &str) -> Option<&'static str> {
         "zh" => Some(chinese_variant(tag)),
         "ja" => Some(JA),
         "fr" => Some(FR),
+        "de" => Some(DE),
+        "es" => Some(ES),
         "en" => Some(EN),
         _ => None,
     }
@@ -124,6 +133,8 @@ pub fn docs_url_for_locale(locale: &str, slug: &str) -> String {
         ZH_TW => "/zh-TW/",
         JA => "/ja/",
         FR => "/fr/",
+        DE => "/de/",
+        ES => "/es/",
         _ => "/",
     };
     let clean = slug.trim_start_matches('/');
@@ -215,23 +226,33 @@ mod tests {
         assert_eq!(resolve(LanguagePref::TraditionalChinese, ["zh-CN"]), ZH_TW);
         assert_eq!(resolve(LanguagePref::Japanese, ["zh-CN"]), JA);
         assert_eq!(resolve(LanguagePref::French, ["ja-JP"]), FR);
+        assert_eq!(resolve(LanguagePref::German, ["en-US"]), DE);
+        assert_eq!(resolve(LanguagePref::Spanish, ["fr-FR"]), ES);
     }
 
     #[test]
     fn system_picks_the_first_supported_language_in_order() {
         assert_eq!(
-            resolve(LanguagePref::System, ["de-DE", "zh-Hans-CN", "en-US"]),
+            resolve(LanguagePref::System, ["ko-KR", "zh-Hans-CN", "en-US"]),
             ZH_CN
         );
         assert_eq!(
-            resolve(LanguagePref::System, ["de-DE", "zh-Hant-TW", "en-US"]),
+            resolve(LanguagePref::System, ["ko-KR", "zh-Hant-TW", "en-US"]),
             ZH_TW
         );
         assert_eq!(resolve(LanguagePref::System, ["en-GB", "zh-CN"]), EN);
         assert_eq!(resolve(LanguagePref::System, ["ja-JP", "zh-CN"]), JA);
         assert_eq!(
-            resolve(LanguagePref::System, ["de-DE", "fr-CA", "en-US"]),
+            resolve(LanguagePref::System, ["ko-KR", "fr-CA", "en-US"]),
             FR
+        );
+        assert_eq!(
+            resolve(LanguagePref::System, ["ko-KR", "de-AT", "en-US"]),
+            DE
+        );
+        assert_eq!(
+            resolve(LanguagePref::System, ["ko-KR", "es-419", "en-US"]),
+            ES
         );
     }
 
@@ -292,8 +313,30 @@ mod tests {
     }
 
     #[test]
+    fn german_system_tags_map_to_de() {
+        for tag in ["de", "de-DE", "de-AT", "de-CH", "de_DE.UTF-8", "de_DE@euro"] {
+            assert_eq!(resolve(LanguagePref::System, [tag]), DE, "{tag}");
+        }
+    }
+
+    #[test]
+    fn spanish_system_tags_map_to_es() {
+        for tag in [
+            "es",
+            "es-ES",
+            "es-MX",
+            "es-419",
+            "es-AR",
+            "es_ES.UTF-8",
+            "es_ES@euro",
+        ] {
+            assert_eq!(resolve(LanguagePref::System, [tag]), ES, "{tag}");
+        }
+    }
+
+    #[test]
     fn unsupported_or_empty_system_list_falls_back_to_english() {
-        assert_eq!(resolve(LanguagePref::System, ["ko-KR", "de-DE"]), EN);
+        assert_eq!(resolve(LanguagePref::System, ["ko-KR", "pt-BR"]), EN);
         assert_eq!(resolve(LanguagePref::System, Vec::<String>::new()), EN);
     }
 
@@ -317,6 +360,22 @@ mod tests {
         assert_eq!(
             gpui_kit::component::_rust_i18n_translate(FR, "Dock.Close").as_ref(),
             "Fermer"
+        );
+        assert_eq!(
+            gpui_kit::component::_rust_i18n_translate(DE, "Dialog.cancel").as_ref(),
+            "Abbrechen"
+        );
+        assert_eq!(
+            gpui_kit::component::_rust_i18n_translate(DE, "Input.Copy").as_ref(),
+            "Kopieren"
+        );
+        assert_eq!(
+            gpui_kit::component::_rust_i18n_translate(ES, "Dialog.cancel").as_ref(),
+            "Cancelar"
+        );
+        assert_eq!(
+            gpui_kit::component::_rust_i18n_translate(ES, "Input.Copy").as_ref(),
+            "Copiar"
         );
         // Existing upstream translations remain intact via deep-merge fallback.
         assert_eq!(
@@ -351,6 +410,14 @@ mod tests {
         assert_eq!(
             docs_url_for_locale(FR, "workspaces"),
             "https://getcat.io/fr/docs/workspaces"
+        );
+        assert_eq!(
+            docs_url_for_locale(DE, "encryption"),
+            "https://getcat.io/de/docs/encryption"
+        );
+        assert_eq!(
+            docs_url_for_locale(ES, "sync"),
+            "https://getcat.io/es/docs/sync"
         );
     }
 
@@ -525,7 +592,7 @@ mod tests {
             .get("gpui_component")
             .expect("gpui_component.yml must have top-level `gpui_component` key");
 
-        let override_locales = [FR];
+        let override_locales = [FR, DE, ES];
         let mut per_locale = std::collections::BTreeMap::new();
         flatten_v2_yaml_for_locales(root, "", &override_locales, &mut per_locale);
 

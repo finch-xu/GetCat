@@ -37,6 +37,8 @@ class RenderReleaseNotesTests(unittest.TestCase):
             (vdir / "zh-TW.md").write_text("## 繁體中文\n- 條目 A\n", encoding="utf-8")
             (vdir / "ja.md").write_text("## 日本語\n- 項目 A\n", encoding="utf-8")
             (vdir / "fr.md").write_text("## Français\n- Point A\n", encoding="utf-8")
+            (vdir / "de.md").write_text("## Deutsch\n- Punkt A\n", encoding="utf-8")
+            (vdir / "es.md").write_text("## Español\n- Punto A\n", encoding="utf-8")
 
             out = render_mod.render_release_notes(
                 tag="v1.2.0",
@@ -49,17 +51,19 @@ class RenderReleaseNotesTests(unittest.TestCase):
             assert out is not None
             # 英文默认展开在顶部，不包在 <details> 里
             self.assertTrue(out.startswith("<!-- getcat-notes:en -->\n## English\n- Item A\n<!-- /getcat-notes:en -->"))
-            # 折叠顺序：简体中文 -> 繁體中文 -> 日本語 -> Français
+            # 折叠顺序：简体中文 -> 繁體中文 -> 日本語 -> Français -> Deutsch -> Español
             order = [
                 "<summary>简体中文</summary>",
                 "<summary>繁體中文</summary>",
                 "<summary>日本語</summary>",
                 "<summary>Français</summary>",
+                "<summary>Deutsch</summary>",
+                "<summary>Español</summary>",
             ]
             positions = [out.index(marker) for marker in order]
             self.assertEqual(positions, sorted(positions))
             # 每个语种都有成对的机器可读注释标记
-            for locale in ("en", "zh-CN", "zh-TW", "ja", "fr"):
+            for locale in ("en", "zh-CN", "zh-TW", "ja", "fr", "de", "es"):
                 self.assertIn(f"<!-- getcat-notes:{locale} -->", out)
                 self.assertIn(f"<!-- /getcat-notes:{locale} -->", out)
             # 末尾对比链接
@@ -84,6 +88,8 @@ class RenderReleaseNotesTests(unittest.TestCase):
             self.assertNotIn("<summary>繁體中文</summary>", out)
             self.assertNotIn("<summary>日本語</summary>", out)
             self.assertNotIn("<summary>Français</summary>", out)
+            self.assertNotIn("<summary>Deutsch</summary>", out)
+            self.assertNotIn("<summary>Español</summary>", out)
 
     def test_missing_en_in_existing_version_dir_raises(self):
         with tempfile.TemporaryDirectory() as tmp:
