@@ -21,7 +21,7 @@ GPU 渲染 · 低资源占用 · 无需账号 · 数据全在本地 · No Electr
 [![Linux](https://img.shields.io/badge/Linux-FCC624?style=flat-square&logo=linux&logoColor=black)](https://github.com/finch-xu/GetCat/releases)
 [![Windows](https://img.shields.io/badge/Windows-0078D6?style=flat-square&logo=windows&logoColor=white)](https://github.com/finch-xu/GetCat/releases)
 
-[DeepWiki 文档](https://deepwiki.com/finch-xu/GetCat) · [官方网站](https://getcat.io/zh/) · [性能实测](https://getcat.io/zh/benchmark)
+[使用文档](https://getcat.io/zh/docs) · [DeepWiki 文档](https://deepwiki.com/finch-xu/GetCat) · [官方网站](https://getcat.io/zh/) · [性能实测](https://getcat.io/zh/benchmark)
 
 <img src="assets/screenshot-zh-CN.webp" width="900" alt="GetCat 主界面：左侧请求构造，右侧响应查看">
 
@@ -174,6 +174,17 @@ getcat-cli run "API/Users" --env Staging --data rows.csv --reporter junit --out 
 ```
 
 全部通过时退出码为 0，有请求或断言失败为 1，参数或数据错误为 2。用 `cargo build --release -p getcat-cli` 构建；`getcat-cli run --help` 列出全部选项。
+
+### 工作区与加密方式
+
+创建工作区时，GetCat 区分**本地工作区**（默认，单机个人使用，默认不加密，可选本机加密）与**共享工作区**（通过 Git 目录或 OSS / S3 / WebDAV 远程存储同步）。支持四种工作区加密方式：
+
+- **后量子团队加密**：采用 `ML-KEM-768 + X25519` + `ChaCha20-Poly1305` 与 `ML-DSA-65` 管理员防篡改签名，适合 Git / OSS 团队按成员与 CI 精准授权和移除权限。
+- **团队共享口令**：采用 `PBKDF2-HMAC-SHA256` + `ChaCha20-Poly1305`，全员凭统一工作区口令即可解锁团队密钥，无需交换公钥。
+- **仅本机密钥加密**：共享文件仅存占位符，真实密钥值各自加密保存在本机 `secrets.enc`（由系统钥匙串或本地密钥库保护）。
+- **不加密（明文）**：本地工作区默认选项，变量直接以明文 JSON 保存，开箱即用零配置。
+
+详细说明：[工作区指南（本地 vs 共享）](https://getcat.io/zh/docs/workspaces) · [加密方式详解与选型](https://getcat.io/zh/docs/encryption) · [Git 与远程同步指南](https://getcat.io/zh/docs/sync)
 
 ### 数据目录
 

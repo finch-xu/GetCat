@@ -21,7 +21,7 @@ Rendu GPU · Léger en ressources · Sans compte · Vos données restent en loca
 [![Linux](https://img.shields.io/badge/Linux-FCC624?style=flat-square&logo=linux&logoColor=black)](https://github.com/finch-xu/GetCat/releases)
 [![Windows](https://img.shields.io/badge/Windows-0078D6?style=flat-square&logo=windows&logoColor=white)](https://github.com/finch-xu/GetCat/releases)
 
-[Documentation DeepWiki](https://deepwiki.com/finch-xu/GetCat) · [Site officiel](https://getcat.io/fr/) · [Benchmarks](https://getcat.io/fr/benchmark)
+[Documentation](https://getcat.io/fr/docs) · [Documentation DeepWiki](https://deepwiki.com/finch-xu/GetCat) · [Site officiel](https://getcat.io/fr/) · [Benchmarks](https://getcat.io/fr/benchmark)
 
 <img src="assets/screenshot-fr.webp" width="900" alt="Fenêtre principale de GetCat : construction de la requête à gauche, réponse à droite">
 
@@ -174,6 +174,17 @@ getcat-cli run "API/Users" --env Staging --data rows.csv --reporter junit --out 
 ```
 
 Il renvoie 0 quand tout passe, 1 quand une requête ou une assertion échoue, et 2 pour une erreur d’usage ou de données. Compilez-le avec `cargo build --release -p getcat-cli` ; `getcat-cli run --help` liste toutes les options.
+
+### Espaces de travail et chiffrement
+
+Lors de la création d’un espace, GetCat distingue l’**Espace Local** (par défaut, usage personnel sur un seul appareil, non chiffré par défaut avec chiffrement local en option) de l’**Espace Partagé** (collaboration via dossier Git ou synchronisation distante OSS / S3 / WebDAV). Quatre modes de chiffrement sont proposés :
+
+- **Chiffrement d’équipe post-quantique** : `ML-KEM-768 + X25519` + `ChaCha20-Poly1305` avec politique signée `ML-DSA-65` par l’administrateur — gestion fine des clés par membre et pour la CI.
+- **Phrase secrète partagée** : `PBKDF2-HMAC-SHA256` + `ChaCha20-Poly1305` — déverrouille les secrets d’équipe avec une seule phrase secrète, sans échange de clés publiques.
+- **Chiffrement local uniquement** : les fichiers partagés ne conservent que des emplacements vides ; chaque appareil garde ses valeurs secrètes chiffrées dans `secrets.enc` (trousseau système ou magasin local).
+- **Sans chiffrement (texte clair)** : mode par défaut des espaces locaux personnels, enregistrant les variables en JSON simple sans configuration de clé.
+
+Guides détaillés : [Espaces (Local vs Partagé)](https://getcat.io/fr/docs/workspaces) · [Modes de chiffrement expliqués](https://getcat.io/fr/docs/encryption) · [Git & Synchro distante](https://getcat.io/fr/docs/sync)
 
 ### Dossier de données
 

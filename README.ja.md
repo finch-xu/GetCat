@@ -21,7 +21,7 @@ GPU レンダリング · 低リソース · アカウント不要 · データ�
 [![Linux](https://img.shields.io/badge/Linux-FCC624?style=flat-square&logo=linux&logoColor=black)](https://github.com/finch-xu/GetCat/releases)
 [![Windows](https://img.shields.io/badge/Windows-0078D6?style=flat-square&logo=windows&logoColor=white)](https://github.com/finch-xu/GetCat/releases)
 
-[DeepWiki ドキュメント](https://deepwiki.com/finch-xu/GetCat) · [公式サイト](https://getcat.io/ja/) · [ベンチマーク](https://getcat.io/ja/benchmark)
+[ドキュメント](https://getcat.io/ja/docs) · [DeepWiki ドキュメント](https://deepwiki.com/finch-xu/GetCat) · [公式サイト](https://getcat.io/ja/) · [ベンチマーク](https://getcat.io/ja/benchmark)
 
 <img src="assets/screenshot-ja.webp" width="900" alt="GetCat のメインウィンドウ：左がリクエストビルダー、右がレスポンスビューア">
 
@@ -174,6 +174,17 @@ getcat-cli run "API/Users" --env Staging --data rows.csv --reporter junit --out 
 ```
 
 すべて成功すれば終了コード 0、リクエストやアサーションが失敗すれば 1、引数やデータのエラーは 2 です。`cargo build --release -p getcat-cli` でビルドでき、`getcat-cli run --help` で全オプションを確認できます。
+
+### ワークスペースと暗号化方式
+
+ワークスペース作成時、GetCat では**ローカルワークスペース**（既定、単一端末の個人利用向け、初期状態は暗号化なしで必要に応じてローカル暗号化を選択可）と**共有ワークスペース**（Git フォルダや OSS / S3 / WebDAV リモート同期向け）を切り替えて作成できます。4 つの暗号化方式を選択できます：
+
+- **耐量子チーム暗号化**：`ML-KEM-768 + X25519` + `ChaCha20-Poly1305` と `ML-DSA-65` 管理者署名により、Git / OSS チームでメンバーや CI 単位の認可・剥奪を行えます。
+- **共有パスフレーズ暗号化**：`PBKDF2-HMAC-SHA256` + `ChaCha20-Poly1305` を用い、公開鍵の交換なしで共通パスフレーズのみでチームシークレットを復号します。
+- **ローカル鍵のみ暗号化**：共有ファイルにはプレースホルダのみを保存し、実際のシークレット値は各端末の `secrets.enc`（OS キーチェーンまたはローカル鍵ストアで保護）に暗号化保存します。
+- **暗号化なし（平文）**：ローカルワークスペースの既定設定で、鍵設定不要のまま平文 JSON で保存します。
+
+詳細ガイド：[ワークスペース（ローカル vs 共有）](https://getcat.io/ja/docs/workspaces) · [暗号化方式の比較と手順](https://getcat.io/ja/docs/encryption) · [Git・リモート同期](https://getcat.io/ja/docs/sync)
 
 ### データディレクトリ
 

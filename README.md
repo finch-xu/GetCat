@@ -21,7 +21,7 @@ GPU-rendered · Light on resources · No account · Your data stays local · No 
 [![Linux](https://img.shields.io/badge/Linux-FCC624?style=flat-square&logo=linux&logoColor=black)](https://github.com/finch-xu/GetCat/releases)
 [![Windows](https://img.shields.io/badge/Windows-0078D6?style=flat-square&logo=windows&logoColor=white)](https://github.com/finch-xu/GetCat/releases)
 
-[DeepWiki Docs](https://deepwiki.com/finch-xu/GetCat) · [Official Site](https://getcat.io/) · [Benchmark](https://getcat.io/benchmark)
+[Docs](https://getcat.io/docs) · [DeepWiki Docs](https://deepwiki.com/finch-xu/GetCat) · [Official Site](https://getcat.io/) · [Benchmark](https://getcat.io/benchmark)
 
 <img src="assets/screenshot.webp" width="900" alt="GetCat main window: request builder on the left, response viewer on the right">
 
@@ -174,6 +174,17 @@ getcat-cli run "API/Users" --env Staging --data rows.csv --reporter junit --out 
 ```
 
 It exits with 0 when everything passes, 1 when a request or assertion fails, and 2 for usage or data errors. Build it with `cargo build --release -p getcat-cli`; `getcat-cli run --help` lists every option.
+
+### Workspaces & Encryption
+
+When creating a workspace, GetCat separates **Local Workspaces** (default, single-device, unencrypted by default with optional local-only encryption) from **Shared Workspaces** (collaborating via Git folders or OSS / S3 / WebDAV remote sync). Four per-workspace encryption modes are available:
+
+- **Post-Quantum Team Encryption**: `ML-KEM-768 + X25519` + `ChaCha20-Poly1305` with `ML-DSA-65` admin-signed policy — per-member and CI key authorization/revocation for Git & OSS teams.
+- **Shared Team Passphrase**: `PBKDF2-HMAC-SHA256` + `ChaCha20-Poly1305` — unlock shared secrets across teammates or devices with one passphrase, no public-key exchange needed.
+- **Local-Only Secret Encryption**: shared files store placeholders only; real secret values stay encrypted locally in `secrets.enc` (protected by OS keychain or local keystore).
+- **No Encryption (Plaintext)**: default for personal Local Workspaces; writes variable values as plain JSON with zero key setup.
+
+Detailed guides: [Workspaces (Local vs Shared)](https://getcat.io/docs/workspaces) · [Encryption Modes Explained](https://getcat.io/docs/encryption) · [Git & Remote Sync](https://getcat.io/docs/sync)
 
 ### Data directory
 
