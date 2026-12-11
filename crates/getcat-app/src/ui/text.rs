@@ -10,7 +10,7 @@ use getcat_core::body::spill::HEAD_BYTES;
 use getcat_core::body::tier::{EDITOR_MAX_BYTES, EDITOR_MAX_LINES, ViewTier, mib_label};
 use getcat_core::detect::ContentKind;
 use getcat_core::http::{MAX_BODY_BYTES, RequestError};
-use getcat_core::model::{LanguagePref, ThemePref, UpdateSourcePref};
+use getcat_core::model::{LanguagePref, RenderMode, ThemePref, UpdateSourcePref};
 use getcat_core::ops::{OPS_JSON_MAX_BYTES, OpFailure, OpOutcome, OpSkip};
 use getcat_core::postman_env::PostmanEnvError;
 use getcat_core::tls::CertWarning;
@@ -157,6 +157,13 @@ pub fn update_source_label(pref: UpdateSourcePref) -> SharedString {
         UpdateSourcePref::Auto => tr!("update_source.auto"),
         UpdateSourcePref::Global => tr!("update_source.global"),
         UpdateSourcePref::ChinaMirror => tr!("update_source.china_mirror"),
+    }
+}
+
+pub fn render_mode_label(mode: RenderMode) -> SharedString {
+    match mode {
+        RenderMode::Default => tr!("settings.render_mode_default"),
+        RenderMode::Quality => tr!("settings.render_mode_quality"),
     }
 }
 

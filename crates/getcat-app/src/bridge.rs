@@ -6,7 +6,7 @@ use std::sync::Mutex;
 use getcat_core::client_cert::ClientSet;
 use getcat_core::cookies::SharedJar;
 use getcat_core::http::{self, BodyStore, HttpRequest, HttpResponse, RequestError, StreamEvent};
-use getcat_core::model::{RequestOptions, RequestSettings, Ulid, VariableSets};
+use getcat_core::model::{RenderMode, RequestOptions, RequestSettings, Ulid, VariableSets};
 use getcat_core::save_name;
 use getcat_core::store::{copy_atomic_user, write_atomic_user};
 use getcat_core::vars;
@@ -180,8 +180,15 @@ pub fn send_since_with_env(
         Ok(clients) => clients.get(options.client_key()),
         Err(err) => return Task::ready(Ok(Err(err))),
     };
+    let progress_interval = match crate::state::settings::current(cx).render_mode {
+        RenderMode::Default => http::PROGRESS_INTERVAL,
+        RenderMode::Quality => http::PROGRESS_INTERVAL_QUALITY,
+    };
     Tokio::spawn_result(cx, async move {
-        Ok(http::execute_since(&client, req, progress, origin).await)
+        Ok(
+            http::execute_since_with_interval(&client, req, progress, origin, progress_interval)
+                .await,
+        )
     })
 }
 

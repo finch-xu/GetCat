@@ -115,7 +115,16 @@ const ASSETS: &[(&str, &[u8])] = &[
 // `gpui_kit::assets::IconName` on demand so we avoid bundling `AllAssets` or duplicating SVGs.
 icon_assets!(
     ExtraIcons,
-    [SlidersHorizontal, Funnel, Bookmark, CircleStop]
+    [
+        SlidersHorizontal,
+        Funnel,
+        Bookmark,
+        CircleStop,
+        House,
+        GitBranch,
+        ShieldCheck,
+        Layers
+    ]
 );
 
 pub struct AppAssets;
@@ -226,6 +235,10 @@ mod tests {
             gpui_kit::assets::IconName::Funnel,
             gpui_kit::assets::IconName::Bookmark,
             gpui_kit::assets::IconName::CircleStop,
+            gpui_kit::assets::IconName::House,
+            gpui_kit::assets::IconName::GitBranch,
+            gpui_kit::assets::IconName::ShieldCheck,
+            gpui_kit::assets::IconName::Layers,
         ] {
             let path = icon.path();
             let bytes = AppAssets

@@ -17,7 +17,7 @@ use gpui_kit::{
 };
 
 use crate::i18n::tr;
-use crate::ui::{format_duration, format_live_elapsed};
+use crate::ui::{format_duration, format_live_elapsed_for};
 
 pub fn phase_label(kind: PhaseKind) -> SharedString {
     match kind {
@@ -156,9 +156,10 @@ pub fn render_timeline(
         })
         .on_click(on_toggle);
 
+    let render_mode = crate::state::settings::current(cx).render_mode;
     let fmt_dur = |dur: Duration| {
         if now.is_some() {
-            format_live_elapsed(dur)
+            format_live_elapsed_for(dur, render_mode)
         } else {
             format_duration(dur)
         }

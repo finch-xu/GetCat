@@ -85,6 +85,7 @@ pub fn default_header_enabled(disabled: &[String], key: &str) -> bool {
 }
 pub const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 pub const PROGRESS_INTERVAL: Duration = Duration::from_millis(100);
+pub const PROGRESS_INTERVAL_QUALITY: Duration = Duration::from_millis(16);
 /// 响应体驻留内存的阈值；超过即落盘为 `BodyStore::Spilled`，没有总上限。
 pub const MAX_BODY_BYTES: u64 = 64 * 1024 * 1024;
 
@@ -993,7 +994,26 @@ pub async fn execute_since(
     progress: Option<mpsc::Sender<StreamEvent>>,
     origin: Instant,
 ) -> Result<HttpResponse, RequestError> {
-    execute_with_threshold(client, req, progress, MAX_BODY_BYTES, origin).await
+    execute_since_with_interval(client, req, progress, origin, PROGRESS_INTERVAL).await
+}
+
+/// Same as [`execute_since`], allowing the caller to pick the progress reporting interval.
+pub async fn execute_since_with_interval(
+    client: &Client,
+    req: HttpRequest,
+    progress: Option<mpsc::Sender<StreamEvent>>,
+    origin: Instant,
+    progress_interval: Duration,
+) -> Result<HttpResponse, RequestError> {
+    execute_inner(
+        client,
+        req,
+        progress,
+        MAX_BODY_BYTES,
+        origin,
+        progress_interval,
+    )
+    .await
 }
 
 /// `execute` 的参数化版本：`spill_threshold` 为驻留内存的字节上限（测试用小值触发落盘）。
@@ -1002,10 +1022,29 @@ pub async fn execute_since(
 /// 时间轴经 `progress` 实时推给 UI，结束时挂在响应上（失败时最后一份也推出去）。
 pub(crate) async fn execute_with_threshold(
     client: &Client,
+    req: HttpRequest,
+    progress: Option<mpsc::Sender<StreamEvent>>,
+    spill_threshold: u64,
+    origin: Instant,
+) -> Result<HttpResponse, RequestError> {
+    execute_inner(
+        client,
+        req,
+        progress,
+        spill_threshold,
+        origin,
+        PROGRESS_INTERVAL,
+    )
+    .await
+}
+
+async fn execute_inner(
+    client: &Client,
     mut req: HttpRequest,
     progress: Option<mpsc::Sender<StreamEvent>>,
     spill_threshold: u64,
     origin: Instant,
+    progress_interval: Duration,
 ) -> Result<HttpResponse, RequestError> {
     // 总耗时与 TTFB 仍从真正开始发送算起（与历史、运行器报告口径一致）；时间轴从 origin 起算
     let started = Instant::now();
@@ -1017,7 +1056,16 @@ pub(crate) async fn execute_with_threshold(
             trace
                 .scope(async {
                     let resp = send_with_digest(client, req).await?;
-                    receive(resp, client, started, progress, spill_threshold, &trace).await
+                    receive(
+                        resp,
+                        client,
+                        started,
+                        progress,
+                        spill_threshold,
+                        &trace,
+                        progress_interval,
+                    )
+                    .await
                 })
                 .await
         }
@@ -1326,6 +1374,7 @@ async fn receive(
     progress: Option<mpsc::Sender<StreamEvent>>,
     spill_threshold: u64,
     trace: &ConnTrace,
+    progress_interval: Duration,
 ) -> Result<HttpResponse, RequestError> {
     let status = resp.status;
     let headers: Vec<(String, String)> = resp
@@ -1378,7 +1427,7 @@ async fn receive(
                 // 接收端被 drop（取消 / 重发）时发送失败：继续收完即可，错误不致命
                 let _ = tx.send(StreamEvent::Chunk(chunk)).await;
             }
-            if last_report.elapsed() >= PROGRESS_INTERVAL {
+            if last_report.elapsed() >= progress_interval {
                 let _ = tx.try_send(StreamEvent::Progress(Progress {
                     received: sink.len(),
                     total,

@@ -36,12 +36,13 @@ pub mod tool_rail;
 pub mod url_bar;
 pub mod variables_sheet;
 pub mod workspace_dialog;
+pub mod workspace_overview;
 pub mod ws_view;
 
 use std::rc::Rc;
 use std::time::Duration;
 
-use getcat_core::model::{Method, RequestBadge, utc_second_label, utc_ymd};
+use getcat_core::model::{Method, RenderMode, RequestBadge, utc_second_label, utc_ymd};
 use gpui_kit::base::{ResizablePanelGroup, ResizeHandleState};
 use gpui_kit::component::{
     ActiveTheme, IconName, IconNamed as _, Sizable,
@@ -51,9 +52,9 @@ use gpui_kit::component::{
     resolve_icon_path,
 };
 use gpui_kit::{
-    Anchor, App, Axis, Context, Div, Easing, ElementId, FontWeight, Hsla, IntoElement,
-    ParentElement as _, SharedString, Styled as _, Svg, TimedTransformation, Transformation,
-    Window, div, svg,
+    Anchor, Animation, App, Axis, Context, Div, Easing, ElementId, FontWeight, Hsla, IntoElement,
+    ParentElement as _, SharedString, SpringConfig, Styled as _, Svg, TimedTransformation,
+    Transformation, Window, div, sampled_easing, svg,
 };
 
 use crate::i18n::tr;
@@ -103,46 +104,78 @@ pub fn format_elapsed_clock(d: Duration) -> String {
 /// and live elapsed labels switch from sub-second precision to whole seconds.
 pub const ELAPSED_SLOW_THRESHOLD: Duration = Duration::from_secs(10);
 
-/// Fast ticker interval while elapsed < [`ELAPSED_SLOW_THRESHOLD`].
+/// Fast ticker interval while elapsed < [`ELAPSED_SLOW_THRESHOLD`] in default render mode.
 pub const ELAPSED_TICK_FAST: Duration = Duration::from_millis(100);
 
-/// Slow ticker interval once elapsed >= [`ELAPSED_SLOW_THRESHOLD`] (matches whole-second display).
+/// Slow ticker interval once elapsed >= [`ELAPSED_SLOW_THRESHOLD`] in default render mode.
 pub const ELAPSED_TICK_SLOW: Duration = Duration::from_secs(1);
 
-/// Adaptive sleep interval for live in-flight elapsed tickers, matching [`format_live_elapsed`].
-pub fn elapsed_tick_interval(elapsed: Duration) -> Duration {
-    if elapsed < ELAPSED_SLOW_THRESHOLD {
-        ELAPSED_TICK_FAST
-    } else {
-        ELAPSED_TICK_SLOW
+/// Fast ticker interval in quality render mode (~60 Hz).
+pub const ELAPSED_TICK_QUALITY_FAST: Duration = Duration::from_millis(16);
+
+/// Slow ticker interval in quality render mode (10 Hz, keeping hundredth-second precision).
+pub const ELAPSED_TICK_QUALITY_SLOW: Duration = Duration::from_millis(100);
+
+/// Adaptive sleep interval for live in-flight elapsed tickers in the given [`RenderMode`].
+pub fn elapsed_tick_interval_for(elapsed: Duration, mode: RenderMode) -> Duration {
+    match mode {
+        RenderMode::Default => {
+            if elapsed < ELAPSED_SLOW_THRESHOLD {
+                ELAPSED_TICK_FAST
+            } else {
+                ELAPSED_TICK_SLOW
+            }
+        }
+        RenderMode::Quality => {
+            if elapsed < ELAPSED_SLOW_THRESHOLD {
+                ELAPSED_TICK_QUALITY_FAST
+            } else {
+                ELAPSED_TICK_QUALITY_SLOW
+            }
+        }
     }
 }
 
-/// Live elapsed time for an in-flight request or diagnostics run: keeps sub-second
-/// precision under 10 s (`312 ms`, `3.25 s`) and switches to whole-second clock
-/// format (`10s`, `01:05`, `1:02:03`) at 10 s+ so the 1 Hz adaptive ticker never stutters.
-pub fn format_live_elapsed(d: Duration) -> String {
-    if d < ELAPSED_SLOW_THRESHOLD {
-        format_duration(d)
-    } else {
-        format_elapsed_clock(d)
+/// Formats live elapsed time for the active [`RenderMode`]: `Default` keeps sub-second
+/// precision under 10 s (`312 ms`, `3.25 s`) and switches to whole-second clock format (`10s`,
+/// `01:05`, `1:02:03`) at 10 s+; `Quality` preserves sub-second precision past 10 s to match
+/// its higher ticker cadence.
+pub fn format_live_elapsed_for(d: Duration, mode: RenderMode) -> String {
+    match mode {
+        RenderMode::Default => {
+            if d < ELAPSED_SLOW_THRESHOLD {
+                format_duration(d)
+            } else {
+                format_elapsed_clock(d)
+            }
+        }
+        RenderMode::Quality => format_duration(d),
     }
 }
 
 /// Scene-level loading spinner matching `Spinner::new().xsmall()` size & icon, driven by
-/// GPUI's `Svg::with_timed_transformation` at 60 FPS so it advances in the scene without
-/// triggering `Window::draw()`. Automatically stops animating under `reduce_motion`.
+/// GPUI's `Svg::with_timed_transformation` so it advances in the scene without triggering
+/// `Window::draw()`. Caps at 60 FPS in `RenderMode::Default` and runs uncapped (native
+/// display refresh rate) in `RenderMode::Quality`. Automatically stops under `reduce_motion`.
 pub(crate) fn animated_spinner(cx: &App) -> Svg {
+    let mut spin =
+        TimedTransformation::rotation(Duration::from_millis(800), Transformation::default())
+            .with_easing(Easing::EaseInOut);
+    if crate::state::settings::current(cx).render_mode == RenderMode::Default {
+        spin = spin.with_max_fps(60.0);
+    }
     svg()
         .flex_shrink_0()
         .size_3()
         .text_color(cx.theme().foreground)
         .path(resolve_icon_path(IconName::Loader.path(), cx))
-        .with_timed_transformation(
-            TimedTransformation::rotation(Duration::from_millis(800), Transformation::default())
-                .with_easing(Easing::EaseInOut)
-                .with_max_fps(60.0),
-        )
+        .with_timed_transformation(spin)
+}
+
+/// Physical spring slide animation used when [`RenderMode::Quality`] is active.
+pub(crate) fn spring_slide_animation() -> Animation {
+    let (duration, easing) = sampled_easing(SpringConfig::new(340.0, 28.0, 1.0), 0.002);
+    Animation::new(duration).with_easing(easing)
 }
 
 /// Last-run time of a history row: a compact label (`just now`, `5m`, `3h`, `2d`, `12-03`,
@@ -306,29 +339,112 @@ mod tests {
 
     #[test]
     fn live_elapsed_and_tick_interval_match_resolution() {
-        assert_eq!(format_live_elapsed(Duration::from_millis(312)), "312 ms");
-        assert_eq!(format_live_elapsed(Duration::from_millis(3250)), "3.25 s");
-        assert_eq!(format_live_elapsed(Duration::from_secs(10)), "10s");
-        assert_eq!(format_live_elapsed(Duration::from_secs(42)), "42s");
-        assert_eq!(format_live_elapsed(Duration::from_secs(318)), "05:18");
-        assert_eq!(format_live_elapsed(Duration::from_secs(3723)), "1:02:03");
+        assert_eq!(
+            format_live_elapsed_for(Duration::from_millis(312), RenderMode::Default),
+            "312 ms"
+        );
+        assert_eq!(
+            format_live_elapsed_for(Duration::from_millis(3250), RenderMode::Default),
+            "3.25 s"
+        );
+        assert_eq!(
+            format_live_elapsed_for(Duration::from_secs(10), RenderMode::Default),
+            "10s"
+        );
+        assert_eq!(
+            format_live_elapsed_for(Duration::from_secs(42), RenderMode::Default),
+            "42s"
+        );
+        assert_eq!(
+            format_live_elapsed_for(Duration::from_secs(318), RenderMode::Default),
+            "05:18"
+        );
+        assert_eq!(
+            format_live_elapsed_for(Duration::from_secs(3723), RenderMode::Default),
+            "1:02:03"
+        );
 
         assert_eq!(
-            elapsed_tick_interval(Duration::from_millis(0)),
+            elapsed_tick_interval_for(Duration::from_millis(0), RenderMode::Default),
             ELAPSED_TICK_FAST
         );
         assert_eq!(
-            elapsed_tick_interval(Duration::from_millis(9_999)),
+            elapsed_tick_interval_for(Duration::from_millis(9_999), RenderMode::Default),
             ELAPSED_TICK_FAST
         );
         assert_eq!(
-            elapsed_tick_interval(Duration::from_secs(10)),
+            elapsed_tick_interval_for(Duration::from_secs(10), RenderMode::Default),
             ELAPSED_TICK_SLOW
         );
         assert_eq!(
-            elapsed_tick_interval(Duration::from_secs(120)),
+            elapsed_tick_interval_for(Duration::from_secs(120), RenderMode::Default),
             ELAPSED_TICK_SLOW
         );
+        assert_eq!(
+            elapsed_tick_interval_for(Duration::from_millis(0), RenderMode::Quality),
+            ELAPSED_TICK_QUALITY_FAST
+        );
+        assert_eq!(
+            elapsed_tick_interval_for(Duration::from_secs(10), RenderMode::Quality),
+            ELAPSED_TICK_QUALITY_SLOW
+        );
+        assert_eq!(
+            format_live_elapsed_for(Duration::from_secs(42), RenderMode::Default),
+            "42s"
+        );
+        assert_eq!(
+            format_live_elapsed_for(Duration::from_secs(42), RenderMode::Quality),
+            "42.00 s"
+        );
+    }
+
+    #[gpui_kit::test]
+    fn animated_spinner_in_quality_mode_uses_scene_animation_without_rerendering(
+        cx: &mut TestAppContext,
+    ) {
+        use std::cell::Cell;
+
+        struct QualitySpinnerHost {
+            renders: Rc<Cell<usize>>,
+        }
+
+        impl gpui_kit::Render for QualitySpinnerHost {
+            fn render(
+                &mut self,
+                _: &mut gpui_kit::Window,
+                cx: &mut gpui_kit::Context<Self>,
+            ) -> impl gpui_kit::IntoElement {
+                self.renders.set(self.renders.get() + 1);
+                div().child(animated_spinner(cx))
+            }
+        }
+
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            crate::state::settings::install(
+                cx,
+                Some(getcat_core::model::AppSettings {
+                    render_mode: RenderMode::Quality,
+                    ..Default::default()
+                }),
+            );
+        });
+
+        let renders = Rc::new(Cell::new(0));
+        let (_, visual_cx) = cx.add_window_view({
+            let renders = renders.clone();
+            move |_, _| QualitySpinnerHost { renders }
+        });
+        visual_cx.run_until_parked();
+        let before = renders.get();
+        assert!(before >= 1);
+
+        visual_cx
+            .executor()
+            .advance_clock(Duration::from_millis(200));
+        let frames = visual_cx.update(|window, cx| window.simulate_next_frame(cx));
+        assert_eq!(frames, 0);
+        assert_eq!(renders.get(), before);
     }
 
     #[gpui_kit::test]

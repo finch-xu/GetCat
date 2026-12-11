@@ -22,7 +22,8 @@ use getcat_core::model::{
 };
 use getcat_core::store::Loaded;
 use gpui_kit::component::{
-    ActiveTheme, Disableable, IndexPath, Placement, Sizable, Theme, ThemeMode, TitleBar, WindowExt,
+    ActiveTheme, Disableable, Icon, IconName, IndexPath, Placement, Sizable, Theme, ThemeMode,
+    TitleBar, WindowExt,
     alert::Alert,
     button::{Button, ButtonVariant, ButtonVariants},
     dialog::{DialogAction, DialogButtonProps, DialogClose, DialogFooter},
@@ -32,6 +33,7 @@ use gpui_kit::component::{
     },
     h_flex,
     input::{Escape, Input, InputEvent, InputState},
+    menu::{DropdownMenu as _, PopupMenuItem},
     resizable::{ResizableState, resizable_panel},
     select::{Select, SelectState},
     tooltip::Tooltip,
@@ -40,9 +42,9 @@ use gpui_kit::component::{
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyElement, App, AppContext, Axis, Context, Entity, FocusHandle, FontWeight,
-    InteractiveElement, IntoElement, ParentElement, Render, Role, ScrollHandle, SharedString,
-    StatefulInteractiveElement, Styled, Subscription, Task, UniformListScrollHandle, WeakEntity,
-    WeakFocusHandle, Window, div, point, px,
+    InteractiveElement, IntoElement, MouseButton, ParentElement, Render, Role, ScrollHandle,
+    SharedString, StatefulInteractiveElement, Styled, Subscription, Task, UniformListScrollHandle,
+    WeakEntity, WeakFocusHandle, Window, div, point, px,
 };
 
 use gpui_updater_core::UpdateStatus;
@@ -107,6 +109,14 @@ pub enum SidebarSection {
     Saved,
     History,
     Templates,
+}
+
+/// Which view fills the main right-hand content area.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum MainViewMode {
+    #[default]
+    Requests,
+    WorkspaceOverview,
 }
 
 impl SidebarSection {
@@ -216,6 +226,12 @@ pub struct Workspace {
     sidebar_collapsed: bool,
     /// 面板当前显示的功能（图标栏高亮的那一个）。
     sidebar_section: SidebarSection,
+    /// Which view fills the main right-hand area (`Requests` vs `WorkspaceOverview`).
+    main_view: MainViewMode,
+    /// Vertical scroll state for the Workspace Overview page.
+    pub(crate) overview_scroll: ScrollHandle,
+    /// Incremented whenever the user opens Workspace Overview (drives Quality entrance animation).
+    pub(crate) overview_open_seq: u64,
     /// 用户拖出来的侧栏宽度；None 用默认值。
     sidebar_width: Option<f32>,
     sidebar_state: Entity<ResizableState>,
@@ -452,6 +468,9 @@ impl Workspace {
             focused_node,
             sidebar_collapsed: state.sidebar_collapsed,
             sidebar_section: SidebarSection::default(),
+            main_view: MainViewMode::Requests,
+            overview_scroll: ScrollHandle::new(),
+            overview_open_seq: 0,
             sidebar_width: state.sidebar_width,
             sidebar_state: cx.new(|_| ResizableState::default()),
             panels_normalize_pending: true,
@@ -728,6 +747,59 @@ impl Workspace {
         self.sidebar_section
     }
 
+    pub fn main_view(&self) -> MainViewMode {
+        self.main_view
+    }
+
+    /// Toggles between the main Requests workspace and the Workspace Overview page without
+    /// altering open request tabs or dock splits.
+    pub fn toggle_workspace_overview(&mut self, cx: &mut Context<Self>) {
+        if self.main_view == MainViewMode::WorkspaceOverview {
+            self.show_requests_view(cx);
+        } else {
+            self.open_workspace_overview(cx);
+        }
+    }
+
+    pub fn open_workspace_overview(&mut self, cx: &mut Context<Self>) {
+        if self.main_view != MainViewMode::WorkspaceOverview {
+            self.main_view = MainViewMode::WorkspaceOverview;
+            self.overview_open_seq = self.overview_open_seq.wrapping_add(1);
+            self.overview_scroll.set_offset(point(px(0.), px(0.)));
+            cx.notify();
+        }
+    }
+
+    pub fn show_requests_view(&mut self, cx: &mut Context<Self>) {
+        if self.main_view != MainViewMode::Requests {
+            self.main_view = MainViewMode::Requests;
+            cx.notify();
+        }
+    }
+
+    /// Expands the Saved sidebar tree and reveals `folder_id` (plus its ancestors).
+    pub fn reveal_folder_in_sidebar(&mut self, folder_id: Ulid, cx: &mut Context<Self>) {
+        let chain = collections::collections(cx).chain(Some(folder_id));
+        self.expanded_folders.extend(chain);
+        self.sidebar_section = SidebarSection::Saved;
+        self.sidebar_collapsed = false;
+        self.reset_workspace_panels(cx);
+        self.rebuild_tree_rows(cx);
+        self.sync_activity_ticker(cx);
+        self.persist_workspace(cx);
+        cx.notify();
+    }
+
+    /// Opens the Workspaces management dialog directly on a specific subpage for the active workspace.
+    pub fn open_workspaces_dialog_page(
+        &mut self,
+        tab: crate::ui::workspace_dialog::WorkspaceDialogTab,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        crate::ui::workspace_dialog::open_workspaces_dialog(cx.entity(), tab, window, cx);
+    }
+
     /// 图标栏点击：点当前展开的功能 → 收起；点别的（或收起状态下点任一个）→ 展开并切到它。
     pub fn open_sidebar_section(&mut self, section: SidebarSection, cx: &mut Context<Self>) {
         if !self.sidebar_collapsed && self.sidebar_section == section {
@@ -1001,6 +1073,7 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.main_view = MainViewMode::Requests;
         let pid = PanelId::from(tab.entity_id());
         self.tabs.push(tab.clone());
         // `add_panel_view` always lands in the first pane; move from there when needed.
@@ -1358,13 +1431,24 @@ impl Workspace {
     /// Makes tab `ix` the active one: shows it in its pane, focuses that pane and, when another
     /// pane is zoomed, leaves the zoom so the tab is actually visible.
     pub fn activate(&mut self, ix: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let was_overview = self.main_view != MainViewMode::Requests;
+        self.main_view = MainViewMode::Requests;
         let Some(tab) = self.tabs.get(ix).cloned() else {
+            if was_overview {
+                cx.notify();
+            }
             return;
         };
         let Some((pane, _)) = self.pane_of_tab(&tab, cx) else {
+            if was_overview {
+                cx.notify();
+            }
             return;
         };
         if ix == self.active && pane.node == self.focused_node {
+            if was_overview {
+                cx.notify();
+            }
             return;
         }
         let pid = PanelId::from(tab.entity_id());
@@ -4119,55 +4203,249 @@ impl Workspace {
         input_for_focus.update(cx, |s, cx| s.focus(window, cx));
     }
 
-    /// 标题栏副标题：当前 Tab 的标题（已保存请求名或 URL 末段）。
+    /// 标题栏副标题：在工作区概览页显示工作区名称或概览标题，其余时候显示当前 Tab 的标题。
     pub(crate) fn title_bar_subtitle(&self, cx: &App) -> SharedString {
+        if self.main_view == MainViewMode::WorkspaceOverview {
+            return tr!("workspaces.overview_title");
+        }
         self.active_tab().read(cx).title(cx)
     }
 
-    /// 自绘标题栏（spec §7.2）：居中显示 `GetCat · 当前 Tab 标题`；
-    /// 拖动 / 双击 / 平台控制按钮由 TitleBar 处理。
-    ///
-    /// 标题栏里只放文字、不放可点的控件：Windows 上 TitleBar 把整条内容区标成
-    /// `WindowControlArea::Drag`，`WM_NCHITTEST` 在这里一律回 `HTCAPTION`，点击被系统
-    /// 当成拖窗口，按钮收不到（标签栏曾经并进标题栏，行数开关与「+」在 Windows 上就点不了）。
-    ///
-    /// 品牌名用更重的字重与主前景色，Tab 标题降到 muted——窗口变窄时只有 Tab 标题被截断，
-    /// `GetCat ·` 始终完整（品牌段 `flex_none`，标题段才 `min_w_0` + `truncate`）。
+    /// Top titlebar workspace switcher cluster (occluded from `WindowControlArea::Drag` so clicks
+    /// work reliably on Windows, macOS, and Linux).
+    fn render_titlebar_workspace_controls(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let h = crate::state::workspaces::handle(cx)?;
+        let active = h.registry.active()?.clone();
+        let entries = h.registry.workspaces.clone();
+        let branch = h.git_branch.clone();
+        let has_remote_sync = matches!(
+            active.sync,
+            getcat_core::workspace::WorkspaceSyncConfig::Remote(_)
+        );
+        let conflict_count = h.load_errors.iter().filter(|e| e.is_git_conflict).count();
+        let policy_bad = matches!(
+            h.policy_verification,
+            getcat_core::workspace::PolicyVerification::Invalid(_)
+        );
+        let has_locked = crate::state::workspaces::has_locked_vaults(cx);
+        let has_alert = conflict_count > 0 || policy_bad || has_locked;
+
+        let dot_color = crate::ui::workspace_dialog::parse_hex_color(
+            active
+                .color
+                .as_deref()
+                .unwrap_or(getcat_core::workspace::WORKSPACE_COLORS[0]),
+        );
+        let tooltip_text = match &branch {
+            Some(b) => format!("{} ({b})", active.name),
+            None => active.name.clone(),
+        };
+
+        let ws_entity = cx.entity().downgrade();
+        let ws_overview = ws_entity.clone();
+        let ws_wizard = ws_entity.clone();
+        let ws_manage = ws_entity.clone();
+        let ws_sync = ws_entity.clone();
+
+        Some(
+            h_flex()
+                .id("titlebar-workspace-controls")
+                .flex_none()
+                .items_center()
+                .gap_1()
+                // BlockMouse stops hit_test before TitleBar's WindowControlArea::Drag hitbox
+                // so Windows treats clicks here as HTCLIENT instead of HTCAPTION.
+                .occlude()
+                .on_mouse_down(MouseButton::Left, |_, window, cx| {
+                    window.prevent_default();
+                    cx.stop_propagation();
+                })
+                .child(
+                    Button::new("titlebar-workspace-switcher")
+                        .debug_selector(|| "titlebar-workspace-switcher".into())
+                        .ghost()
+                        .xsmall()
+                        .dropdown_caret(true)
+                        .accessibility_label(tr!("workspaces.switcher_aria"))
+                        .tooltip(tooltip_text)
+                        .child(
+                            h_flex()
+                                .items_center()
+                                .gap_1p5()
+                                .min_w_0()
+                                .child(
+                                    div()
+                                        .size_2()
+                                        .flex_none()
+                                        .rounded_full()
+                                        .bg(dot_color),
+                                )
+                                .child(
+                                    div()
+                                        .max_w(px(160.))
+                                        .truncate()
+                                        .text_xs()
+                                        .font_weight(FontWeight::MEDIUM)
+                                        .child(active.name.clone()),
+                                )
+                                .when(active.read_only, |row| {
+                                    row.child(
+                                        div()
+                                            .text_xs()
+                                            .text_color(cx.theme().muted_foreground)
+                                            .child(format!(
+                                                "· {}",
+                                                tr!("workspaces.read_only_badge")
+                                            )),
+                                    )
+                                }),
+                        )
+                        .dropdown_menu(move |menu, _, _| {
+                            let mut menu = menu;
+                            for entry in &entries {
+                                let id = entry.local_state_id;
+                                let name = entry.name.clone();
+                                let is_cur = id == active.local_state_id;
+                                let target_ws = ws_entity.clone();
+                                menu = menu.item(
+                                    PopupMenuItem::new(name).checked(is_cur).on_click(
+                                        move |_, window, cx| {
+                                            if let Some(ws) = target_ws.upgrade() {
+                                                crate::state::workspaces::switch_to(
+                                                    id, ws, window, cx,
+                                                );
+                                            }
+                                        },
+                                    ),
+                                );
+                            }
+                            let overview_ws = ws_overview.clone();
+                            let wizard_ws = ws_wizard.clone();
+                            let manage_ws = ws_manage.clone();
+                            menu.separator()
+                                .item(PopupMenuItem::new(tr!("workspaces.overview_title")).on_click(
+                                    move |_, _, cx| {
+                                        if let Some(ws) = overview_ws.upgrade() {
+                                            ws.update(cx, |ws, cx| ws.open_workspace_overview(cx));
+                                        }
+                                    },
+                                ))
+                                .item(PopupMenuItem::new(tr!("workspaces.new_or_open")).on_click(
+                                    move |_, window, cx| {
+                                        if let Some(ws) = wizard_ws.upgrade() {
+                                            crate::ui::workspace_dialog::open_workspace_wizard_standalone(
+                                                crate::ui::workspace_dialog::WizardMode::Create,
+                                                ws.downgrade(),
+                                                window,
+                                                cx,
+                                            );
+                                        }
+                                    },
+                                ))
+                                .item(PopupMenuItem::new(tr!("workspaces.manage")).on_click(
+                                    move |_, window, cx| {
+                                        if let Some(ws) = manage_ws.upgrade() {
+                                            crate::ui::workspace_dialog::open_workspaces_dialog(
+                                                ws,
+                                                crate::ui::workspace_dialog::WorkspaceDialogTab::List,
+                                                window,
+                                                cx,
+                                            );
+                                        }
+                                    },
+                                ))
+                        }),
+                )
+                .when(has_remote_sync, |row| {
+                    row.child(
+                        Button::new("titlebar-ws-sync")
+                            .ghost()
+                            .xsmall()
+                            .icon(Icon::new(IconName::Redo2).size_3())
+                            .accessibility_label(tr!("workspaces.sync_now"))
+                            .tooltip(tr!("workspaces.sync_now"))
+                            .on_click(move |_, window, cx| {
+                                if let Some(ws) = ws_sync.upgrade() {
+                                    crate::state::workspaces::trigger_remote_sync(ws, window, cx);
+                                }
+                            }),
+                    )
+                })
+                .when(has_alert, |row| {
+                    let color = if policy_bad {
+                        cx.theme().danger
+                    } else {
+                        cx.theme().warning
+                    };
+                    let tip = if policy_bad {
+                        tr!("workspaces.policy_tampered_short")
+                    } else if conflict_count > 0 {
+                        tr!("workspaces.git_conflict_banner", count = conflict_count)
+                    } else {
+                        tr!("workspaces.vaults_locked_short")
+                    };
+                    row.child(
+                        Button::new("titlebar-ws-alert")
+                            .ghost()
+                            .xsmall()
+                            .icon(Icon::new(IconName::TriangleAlert).size_3().text_color(color))
+                            .accessibility_label(tip.clone())
+                            .tooltip(tip)
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.open_workspace_overview(cx);
+                            })),
+                    )
+                })
+                .into_any_element(),
+        )
+    }
+
+    /// Custom titlebar: interactive workspace switcher on the left, draggable `GetCat · subtitle`
+    /// in the center. Interactive controls sit inside an `.occlude()` wrapper so Windows
+    /// `WM_NCHITTEST` routes them as `HTCLIENT` while keeping the rest of the bar draggable.
     fn render_title_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let ws_controls = self.render_titlebar_workspace_controls(cx);
         TitleBar::new().bg(cx.theme().title_bar).border_b_0().child(
             h_flex()
                 .size_full()
                 .items_center()
-                .justify_center()
-                .gap_1p5()
-                // TitleBar 左侧留白与右侧控制按钮不对称，补齐差值才是窗口正中：
-                // macOS 左侧给红绿灯留了 80 px；Windows / Linux 左侧 12 px、右侧是三个 34 px 的按钮
-                .when(cfg!(target_os = "macos"), |h| h.pr(px(80.)))
-                .when(!cfg!(target_os = "macos"), |h| h.pl(px(3. * 34. - 12.)))
-                .text_sm()
+                .gap_2()
+                .pr_2()
                 .min_w_0()
+                .children(ws_controls)
                 .child(
-                    div()
-                        .flex_none()
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(cx.theme().foreground)
-                        .child(APP_NAME),
-                )
-                .child(
-                    div()
-                        .flex_none()
-                        .text_color(cx.theme().muted_foreground)
-                        .child("·"),
-                )
-                .child(
-                    // flex 子项默认 min-width:auto，不会收缩到内容宽度以下，truncate 因此失效：
-                    // 必须显式 min_w_0()
-                    div()
+                    h_flex()
+                        .debug_selector(|| "titlebar-drag-title".into())
+                        .flex_1()
                         .min_w_0()
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(cx.theme().muted_foreground)
-                        .truncate()
-                        .child(self.title_bar_subtitle(cx)),
+                        .items_center()
+                        .justify_center()
+                        .gap_1p5()
+                        .when(cfg!(target_os = "macos"), |h| h.pr(px(16.)))
+                        .text_sm()
+                        .child(
+                            div()
+                                .flex_none()
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(cx.theme().foreground)
+                                .child(APP_NAME),
+                        )
+                        .child(
+                            div()
+                                .flex_none()
+                                .text_color(cx.theme().muted_foreground)
+                                .child("·"),
+                        )
+                        .child(
+                            // flex 子项默认 min-width:auto，不会收缩到内容宽度以下，truncate 因此失效：
+                            // 必须显式 min_w_0()
+                            div()
+                                .min_w_0()
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(cx.theme().muted_foreground)
+                                .truncate()
+                                .child(self.title_bar_subtitle(cx)),
+                        ),
                 ),
         )
     }
@@ -4527,6 +4805,18 @@ impl Workspace {
     ) {
         self.variables_sheet
             .update(cx, |s, cx| s.load(scope, folder, window, cx));
+        self.show_tool_drawer(ToolSection::Variables, window, cx);
+    }
+
+    pub fn open_variables_sheet_env(
+        &mut self,
+        env_id: Ulid,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.variables_sheet.update(cx, |s, cx| {
+            s.load_with_env(SheetScope::Environment, Some(env_id), None, window, cx)
+        });
         self.show_tool_drawer(ToolSection::Variables, window, cx);
     }
 
@@ -5122,8 +5412,16 @@ impl Render for Workspace {
                                                 .child(self.render_sidebar(window, cx)),
                                         )
                                         .child(
-                                            resizable_panel().child(
-                                                v_flex()
+                                            resizable_panel().child(match self.main_view {
+                                                MainViewMode::WorkspaceOverview => div()
+                                                    .size_full()
+                                                    .min_w_0()
+                                                    .pb_3()
+                                                    .child(
+                                                        self.render_workspace_overview(window, cx),
+                                                    )
+                                                    .into_any_element(),
+                                                MainViewMode::Requests => v_flex()
                                                     .size_full()
                                                     .min_w_0()
                                                     .gap_3()
@@ -5136,8 +5434,9 @@ impl Render for Workspace {
                                                             .min_h_0()
                                                             .min_w_0()
                                                             .child(self.dock_area.clone()),
-                                                    ),
-                                            ),
+                                                    )
+                                                    .into_any_element(),
+                                            }),
                                         ),
                                 ),
                             )

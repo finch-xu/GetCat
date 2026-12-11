@@ -27,7 +27,7 @@ use gpui_kit::component::{
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
-use getcat_core::model::SplitDirection;
+use getcat_core::model::{RenderMode, SplitDirection};
 
 use crate::assets::{ICON_BRACES, ICON_COLUMNS, ICON_COOKIE, ICON_FILE_INPUT, ICON_FOLDER_INPUT};
 use crate::i18n::tr;
@@ -253,10 +253,16 @@ impl Workspace {
         let surface: AnyElement = if cx.reduce_motion() {
             surface.into_any_element()
         } else {
+            let anim = match crate::state::settings::current(cx).render_mode {
+                RenderMode::Default => {
+                    Animation::new(DRAWER_SLIDE_DURATION).with_easing(animation::ease_out_cubic)
+                }
+                RenderMode::Quality => crate::ui::spring_slide_animation(),
+            };
             surface
                 .with_animation(
                     ("tool-drawer-slide", self.drawer_open_seq as usize),
-                    Animation::new(DRAWER_SLIDE_DURATION).with_easing(animation::ease_out_cubic),
+                    anim,
                     |this, delta| this.right(px(-100.) + delta * px(100.)),
                 )
                 .into_any_element()

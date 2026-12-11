@@ -1255,6 +1255,21 @@ impl UpdateSourcePref {
     ];
 }
 
+/// UI rendering & animation cadence preference.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RenderMode {
+    /// CPU- and battery-conscious defaults with capped animation FPS and throttled tickers.
+    #[default]
+    Default,
+    /// Uncapped native display refresh rate (120Hz+), spring animations, and higher-frequency live updates.
+    Quality,
+}
+
+impl RenderMode {
+    pub const ALL: [RenderMode; 2] = [RenderMode::Default, RenderMode::Quality];
+}
+
 /// 这次请求走哪个 HTTP 版本（[`RequestOptions::http_version`]，随请求保存）。
 ///
 /// 版本是 ALPN 协商的结果，只能在 client 级别定死（`http1_only` /
@@ -1572,6 +1587,9 @@ pub struct AppSettings {
     /// 界面语言；旧版 settings.json 没有这个字段时按跟随系统处理。
     #[serde(default)]
     pub language: LanguagePref,
+    /// UI rendering & animation cadence mode.
+    #[serde(default)]
+    pub render_mode: RenderMode,
     /// 更新源；旧版 settings.json 没有这个字段时按自动（跟随界面语言）处理。
     #[serde(default)]
     pub update_source: UpdateSourcePref,
@@ -1608,6 +1626,7 @@ impl Default for AppSettings {
             editor_font_family: None,
             check_updates_on_launch: true,
             language: LanguagePref::System,
+            render_mode: RenderMode::Default,
             update_source: UpdateSourcePref::Auto,
             wrap_request_body: true,
             wrap_response_body: false,
@@ -2199,6 +2218,31 @@ mod tests {
         let back: AppSettings =
             serde_json::from_str(&serde_json::to_string(&legacy).unwrap()).unwrap();
         assert_eq!(back.update_source, UpdateSourcePref::Auto);
+    }
+
+    #[test]
+    fn render_mode_defaults_to_default_and_roundtrips() {
+        let legacy: AppSettings = serde_json::from_str("{}").unwrap();
+        assert_eq!(legacy.render_mode, RenderMode::Default);
+        assert_eq!(
+            serde_json::to_string(&RenderMode::Default).unwrap(),
+            "\"default\""
+        );
+        assert_eq!(
+            serde_json::to_string(&RenderMode::Quality).unwrap(),
+            "\"quality\""
+        );
+        assert_eq!(
+            serde_json::from_str::<RenderMode>("\"quality\"").unwrap(),
+            RenderMode::Quality
+        );
+        let quality = AppSettings {
+            render_mode: RenderMode::Quality,
+            ..AppSettings::default()
+        };
+        let back: AppSettings =
+            serde_json::from_str(&serde_json::to_string(&quality).unwrap()).unwrap();
+        assert_eq!(back.render_mode, RenderMode::Quality);
     }
 
     #[test]

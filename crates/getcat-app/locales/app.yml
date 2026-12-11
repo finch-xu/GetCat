@@ -3896,6 +3896,30 @@ settings:
     zh-TW: 跟隨系統會按系統偏好語言選擇，沒有相符的語言時使用英文
     ja: 「システムに従う」はシステムの優先言語から選び、一致する言語がなければ英語になります
     fr: « Suivre le système » choisit parmi vos langues préférées et utilise l’anglais à défaut
+  render_mode:
+    en: Rendering & animations
+    zh-CN: 渲染与动效模式
+    zh-TW: 算圖與動效模式
+    ja: 描画・アニメーションモード
+    fr: Mode de rendu et d’animations
+  render_mode_desc:
+    en: Default caps animation FPS and throttles live timers to save CPU and battery. Prioritize Quality unlocks native refresh rate (120 Hz+), spring physics, and faster live updates.
+    zh-CN: 「默认」限制动画帧率并节流实时计时，兼顾流畅与省电；「优先效果」解锁原生高刷（120 Hz+）、物理弹簧动效与更高频实时刷新。
+    zh-TW: 「預設」限制動畫影格率並節流即時計時，兼顧流暢與省電；「優先效果」解鎖原生高更新率（120 Hz+）、物理彈簧動效與更高頻即時更新。
+    ja: 「標準」はアニメーションのフレームレートと更新頻度を抑制して省電力化します。「品質優先」ではネイティブ高リフレッシュレート（120 Hz+）、スプリング物理、高頻度更新を有効にします。
+    fr: « Par défaut » limite la fréquence des animations pour économiser le processeur et la batterie. « Qualité prioritaire » débloque le taux de rafraîchissement natif (120 Hz+), les ressorts physiques et des mises à jour plus rapides.
+  render_mode_default:
+    en: Default
+    zh-CN: 默认
+    zh-TW: 預設
+    ja: 標準
+    fr: Par défaut
+  render_mode_quality:
+    en: Prioritize Quality
+    zh-CN: 优先效果
+    zh-TW: 優先效果
+    ja: 品質優先
+    fr: Qualité prioritaire
   editor_font_family:
     en: Editor font
     zh-CN: 编辑器字体
@@ -9063,3 +9087,309 @@ workspaces:
     zh-TW: "關閉"
     ja: "オフ"
     fr: "Désactivé"
+  new_or_open:
+    en: "New / Open Workspace…"
+    zh-CN: "新建 / 打开工作区…"
+    zh-TW: "新增 / 開啟工作區…"
+    ja: "ワークスペースを作成 / 開く…"
+    fr: "Nouvel espace / Ouvrir…"
+  vaults_locked_short:
+    en: "Vaults locked"
+    zh-CN: "密钥库未解锁"
+    zh-TW: "金鑰庫未解鎖"
+    ja: "ボールトがロック中"
+    fr: "Coffres verrouillés"
+  policy_valid_short:
+    en: "Verified"
+    zh-CN: "已验签"
+    zh-TW: "已驗簽"
+    ja: "署名検証済み"
+    fr: "Vérifié"
+  policy_unsigned_short:
+    en: "Unsigned"
+    zh-CN: "未签名"
+    zh-TW: "未署名"
+    ja: "未署名"
+    fr: "Non signé"
+  sync_not_configured:
+    en: "Not configured"
+    zh-CN: "未配置"
+    zh-TW: "未設定"
+    ja: "未設定"
+    fr: "Non configuré"
+  overview_title:
+    en: "Workspace Overview"
+    zh-CN: "工作区概览"
+    zh-TW: "工作區概覽"
+    ja: "ワークスペース概要"
+    fr: "Aperçu de l’espace"
+  overview_new_request:
+    en: "New Request"
+    zh-CN: "新建请求"
+    zh-TW: "新增請求"
+    ja: "新規リクエスト"
+    fr: "Nouvelle requête"
+  overview_settings:
+    en: "Workspace Settings"
+    zh-CN: "工作区设置"
+    zh-TW: "工作區設定"
+    ja: "ワークスペース設定"
+    fr: "Paramètres de l’espace"
+  overview_back_to_requests:
+    en: "Back to Requests"
+    zh-CN: "返回请求"
+    zh-TW: "返回請求"
+    ja: "リクエストへ戻る"
+    fr: "Retour aux requêtes"
+  overview_vaults_locked_hint:
+    en: "Encrypted secret vaults in this workspace are locked. Unlock them to resolve secret variables."
+    zh-CN: "当前工作区的加密密钥库尚未解锁，解锁后即可在请求中自动解析密钥变量。"
+    zh-TW: "目前工作區的加密金鑰庫尚未解鎖，解鎖後即可自動解析金鑰變數。"
+    ja: "このワークスペースの暗号化ボールトはロックされています。シークレット変数を解決するにはロック解除してください。"
+    fr: "Les coffres chiffrés de cet espace sont verrouillés. Déverrouillez-les pour résoudre les variables secrètes."
+  overview_kpi_requests:
+    en: "Saved Requests"
+    zh-CN: "已保存 API"
+    zh-TW: "已儲存 API"
+    ja: "保存済み API"
+    fr: "Requêtes enregistrées"
+  overview_kpi_folders:
+    en: "API Folders"
+    zh-CN: "API 分组"
+    zh-TW: "API 群組"
+    ja: "API フォルダ"
+    fr: "Dossiers d’API"
+  overview_kpi_folders_openapi:
+    en: "%{top} top-level · %{openapi} OpenAPI"
+    zh-CN: "%{top} 个顶级分组 · %{openapi} 个 OpenAPI 源"
+    zh-TW: "%{top} 個頂層群組 · %{openapi} 個 OpenAPI 來源"
+    ja: "トップ %{top} · OpenAPI %{openapi}"
+    fr: "%{top} racine · %{openapi} OpenAPI"
+  overview_kpi_folders_top:
+    en: "%{top} top-level folders"
+    zh-CN: "%{top} 个顶级分组"
+    zh-TW: "%{top} 個頂層群組"
+    ja: "トップレベル %{top} 件"
+    fr: "%{top} dossiers racine"
+  overview_kpi_envs:
+    en: "Environments"
+    zh-CN: "环境变量组"
+    zh-TW: "環境變數群組"
+    ja: "環境グループ"
+    fr: "Environnements"
+  overview_no_active_env:
+    en: "None"
+    zh-CN: "未激活"
+    zh-TW: "未啟用"
+    ja: "なし"
+    fr: "Aucun"
+  overview_kpi_env_detail:
+    en: "Active: %{active} · %{globals} globals"
+    zh-CN: "当前: %{active} · 全局 %{globals} 项"
+    zh-TW: "目前: %{active} · 全域 %{globals} 項"
+    ja: "有効: %{active} · グローバル %{globals} 件"
+    fr: "Actif : %{active} · %{globals} globales"
+  overview_kpi_history:
+    en: "History & Cookies"
+    zh-CN: "历史与 Cookie"
+    zh-TW: "歷史與 Cookie"
+    ja: "履歴・Cookie"
+    fr: "Historique & Cookies"
+  overview_kpi_cookies:
+    en: "%{cookies} cookies in active scope"
+    zh-CN: "当前作用域 %{cookies} 条 Cookie"
+    zh-TW: "目前作用域 %{cookies} 筆 Cookie"
+    ja: "有効スコープ内 Cookie %{cookies} 件"
+    fr: "%{cookies} cookies dans la portée active"
+  overview_envs_section:
+    en: "Environment Groups"
+    zh-CN: "环境变量分组"
+    zh-TW: "環境變數群組"
+    ja: "環境グループ"
+    fr: "Groupes d’environnements"
+  overview_envs_empty:
+    en: "No environments yet. Create environments like Dev, Staging, or Prod to switch variables cleanly."
+    zh-CN: "暂无环境变量分组，可创建开发、测试、生产等环境并一键切换。"
+    zh-TW: "尚無環境變數群組，可建立開發、測試、正式等環境並一鍵切換。"
+    ja: "環境がまだありません。開発・検証・本番などの環境を作成して切り替えられます。"
+    fr: "Aucun environnement. Créez des environnements (Dev, Staging, Prod) pour basculer facilement."
+  overview_env_counts_secrets:
+    en: "%{vars} vars · %{secrets} secrets"
+    zh-CN: "%{vars} 个变量 · %{secrets} 个密钥"
+    zh-TW: "%{vars} 個變數 · %{secrets} 個金鑰"
+    ja: "変数 %{vars} 件 · シークレット %{secrets} 件"
+    fr: "%{vars} var. · %{secrets} secrets"
+  overview_env_counts:
+    en: "%{vars} vars"
+    zh-CN: "%{vars} 个变量"
+    zh-TW: "%{vars} 個變數"
+    ja: "変数 %{vars} 件"
+    fr: "%{vars} variables"
+  overview_env_clear:
+    en: "Deactivate"
+    zh-CN: "取消激活"
+    zh-TW: "取消啟用"
+    ja: "解除"
+    fr: "Désactiver"
+  overview_manage_vars:
+    en: "Manage Variables"
+    zh-CN: "管理变量"
+    zh-TW: "管理變數"
+    ja: "変数を管理"
+    fr: "Gérer les variables"
+  overview_globals_summary:
+    en: "Global variables: %{vars} total (%{secrets} secrets)"
+    zh-CN: "全局变量：共 %{vars} 项（含 %{secrets} 项密钥）"
+    zh-TW: "全域變數：共 %{vars} 項（含 %{secrets} 項金鑰）"
+    ja: "グローバル変数: 計 %{vars} 件（シークレット %{secrets} 件）"
+    fr: "Variables globales : %{vars} au total (%{secrets} secrets)"
+  overview_edit_globals:
+    en: "Edit Globals"
+    zh-CN: "编辑全局变量"
+    zh-TW: "編輯全域變數"
+    ja: "グローバルを編集"
+    fr: "Modifier les globales"
+  overview_folders_section:
+    en: "API Groups"
+    zh-CN: "API 分组概览"
+    zh-TW: "API 群組概覽"
+    ja: "API グループ"
+    fr: "Groupes d’API"
+  overview_folders_empty:
+    en: "No API folders or saved requests yet. Create a folder or import an OpenAPI/Postman collection."
+    zh-CN: "暂无 API 分组或已保存请求，可新建分组或从 OpenAPI / Postman 导入集合。"
+    zh-TW: "尚無 API 群組或已儲存請求，可新增群組或從 OpenAPI / Postman 匯入集合。"
+    ja: "フォルダや保存済みリクエストがまだありません。フォルダ作成または OpenAPI / Postman のインポートを行えます。"
+    fr: "Aucun dossier ou requête enregistrée. Créez un dossier ou importez une collection OpenAPI/Postman."
+  overview_folder_stats_sub:
+    en: "%{requests} requests · %{subfolders} subfolders"
+    zh-CN: "%{requests} 个请求 · %{subfolders} 个子分组"
+    zh-TW: "%{requests} 個請求 · %{subfolders} 個子群組"
+    ja: "%{requests} リクエスト · %{subfolders} サブフォルダ"
+    fr: "%{requests} requêtes · %{subfolders} sous-dossiers"
+  overview_folder_stats:
+    en: "%{requests} requests"
+    zh-CN: "%{requests} 个请求"
+    zh-TW: "%{requests} 個請求"
+    ja: "%{requests} リクエスト"
+    fr: "%{requests} requêtes"
+  overview_uncategorized:
+    en: "Uncategorized Requests"
+    zh-CN: "未归类请求"
+    zh-TW: "未分類請求"
+    ja: "未分類のリクエスト"
+    fr: "Requêtes non classées"
+  overview_run_all:
+    en: "Run All"
+    zh-CN: "运行全部"
+    zh-TW: "執行全部"
+    ja: "すべて実行"
+    fr: "Tout exécuter"
+  overview_recent_section:
+    en: "Recent Activity"
+    zh-CN: "最近使用"
+    zh-TW: "最近使用"
+    ja: "最近のアクティビティ"
+    fr: "Activité récente"
+  overview_recent_empty:
+    en: "No saved requests or history yet."
+    zh-CN: "暂无已保存请求或历史记录。"
+    zh-TW: "尚無已儲存請求或歷史紀錄。"
+    ja: "保存済みリクエストや履歴がまだありません。"
+    fr: "Aucune requête enregistrée ni historique pour le moment."
+  overview_all_history:
+    en: "All History"
+    zh-CN: "全部历史"
+    zh-TW: "全部歷史"
+    ja: "すべての履歴"
+    fr: "Tout l’historique"
+  overview_storage_sync:
+    en: "Storage & Sync"
+    zh-CN: "存储与同步"
+    zh-TW: "儲存與同步"
+    ja: "ストレージ・同期"
+    fr: "Stockage et synchronisation"
+  overview_sync_idle:
+    en: "Remote sync ready"
+    zh-CN: "远端同步就绪"
+    zh-TW: "遠端同步就緒"
+    ja: "リモート同期待機中"
+    fr: "Synchronisation prête"
+  overview_external_changed:
+    en: "External edits detected"
+    zh-CN: "检测到外部变更"
+    zh-TW: "偵測到外部變更"
+    ja: "外部変更を検知"
+    fr: "Modifications externes"
+  overview_manage:
+    en: "Manage"
+    zh-CN: "管理"
+    zh-TW: "管理"
+    ja: "管理"
+    fr: "Gérer"
+  overview_encryption:
+    en: "Encryption"
+    zh-CN: "加密模式"
+    zh-TW: "加密模式"
+    ja: "暗号化"
+    fr: "Chiffrement"
+  overview_local_vault:
+    en: "Local Vault"
+    zh-CN: "本地密钥库"
+    zh-TW: "本機金鑰庫"
+    ja: "ローカルボールト"
+    fr: "Coffre local"
+  overview_team_vault:
+    en: "Team Vault"
+    zh-CN: "团队密钥库"
+    zh-TW: "團隊金鑰庫"
+    ja: "チームボールト"
+    fr: "Coffre d’équipe"
+  overview_vault_empty:
+    en: "Empty"
+    zh-CN: "空"
+    zh-TW: "空"
+    ja: "空"
+    fr: "Vide"
+  overview_vault_unlocked:
+    en: "Unlocked"
+    zh-CN: "已解锁"
+    zh-TW: "已解鎖"
+    ja: "解除済み"
+    fr: "Déverrouillé"
+  overview_vault_locked:
+    en: "Locked"
+    zh-CN: "未解锁"
+    zh-TW: "未解鎖"
+    ja: "ロック中"
+    fr: "Verrouillé"
+  overview_configure:
+    en: "Configure"
+    zh-CN: "配置"
+    zh-TW: "設定"
+    ja: "設定"
+    fr: "Configurer"
+  overview_timeout_unlimited:
+    en: "Unlimited"
+    zh-CN: "不限"
+    zh-TW: "無限制"
+    ja: "無制限"
+    fr: "Illimité"
+  overview_enabled:
+    en: "Enabled"
+    zh-CN: "开启"
+    zh-TW: "開啟"
+    ja: "有効"
+    fr: "Activé"
+  overview_disabled:
+    en: "Disabled"
+    zh-CN: "关闭"
+    zh-TW: "關閉"
+    ja: "無効"
+    fr: "Désactivé"
+  overview_quick_tools:
+    en: "Workspace Tools"
+    zh-CN: "工作区工具"
+    zh-TW: "工作區工具"
+    ja: "ワークスペースツール"
+    fr: "Outils de l’espace"

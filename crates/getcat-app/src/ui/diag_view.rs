@@ -28,7 +28,7 @@ use crate::state::diagnostics::{DiagPhase, DiagSubTab};
 use crate::state::request_tab::RequestTab;
 use crate::ui::text::cert_warning_label;
 use crate::ui::{
-    animated_spinner, format_duration, format_live_elapsed, section_label, send_shortcut_label,
+    animated_spinner, format_duration, format_live_elapsed_for, section_label, send_shortcut_label,
 };
 
 const PUBLIC_DNS_PRESETS: [(&str, &str); 4] = [
@@ -66,7 +66,10 @@ impl RequestTab {
             let label = format!(
                 "{} · {}",
                 tr!("diag.stop"),
-                format_live_elapsed(started.elapsed())
+                format_live_elapsed_for(
+                    started.elapsed(),
+                    crate::state::settings::current(cx).render_mode
+                )
             );
             let indicator = if cx.reduce_motion() {
                 Icon::new(IconName::Close).xsmall().into_any_element()
@@ -195,7 +198,10 @@ impl RequestTab {
                 .child(animated_spinner(cx).text_color(cx.theme().muted_foreground))
                 .child(tr!(
                     "diag.status_running",
-                    elapsed = format_live_elapsed(started.elapsed())
+                    elapsed = format_live_elapsed_for(
+                        started.elapsed(),
+                        crate::state::settings::current(cx).render_mode
+                    )
                 ))
                 .into_any_element(),
             DiagPhase::Done { duration } => div()

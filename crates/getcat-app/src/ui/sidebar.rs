@@ -35,8 +35,8 @@ use crate::state::folder_tree::{self, TreeRow};
 use crate::state::request_tab::SendPulse;
 use crate::state::request_tab::tab_title;
 use crate::state::workspace::{
-    FolderNameTarget, HistoryViewMode, MAX_INLINE_RUNNING, RunningActivity, SidebarSection,
-    Workspace,
+    FolderNameTarget, HistoryViewMode, MAX_INLINE_RUNNING, MainViewMode, RunningActivity,
+    SidebarSection, Workspace,
 };
 use crate::templates::{self, TemplateGroup};
 use crate::ui::text::theme_label;
@@ -109,6 +109,7 @@ impl Workspace {
         let saved_count = self.saved().len();
         let history_count = self.history().len();
         let running_count = self.running_activity_count(cx);
+        let overview_active = self.main_view() == MainViewMode::WorkspaceOverview;
         v_flex()
             .id("sidebar-rail")
             .role(Role::Group)
@@ -137,6 +138,19 @@ impl Workspace {
             .child(
                 // 1 px 细线是物理边界，宽度走 rem 刻度
                 div().h(px(1.)).w_6().my_1().bg(cx.theme().sidebar_border),
+            )
+            .child(
+                Button::new("rail-workspace-overview")
+                    .ghost()
+                    .selected(overview_active)
+                    .icon(
+                        Icon::empty()
+                            .path(gpui_kit::assets::IconName::House.path())
+                            .size_4(),
+                    )
+                    .accessibility_label(tr!("workspaces.overview_title"))
+                    .tooltip(tr!("workspaces.overview_title"))
+                    .on_click(cx.listener(|this, _, _, cx| this.toggle_workspace_overview(cx))),
             )
             .children(SidebarSection::ALL.iter().map(|section| {
                 let section = *section;
@@ -212,125 +226,6 @@ impl Workspace {
             )
     }
 
-    /// Compact workspace switcher bar shown at the top of the expanded sidebar panel.
-    fn render_workspace_bar(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let h = crate::state::workspaces::handle(cx)?;
-        let active = h.registry.active()?.clone();
-        let entries = h.registry.workspaces.clone();
-        let branch = h.git_branch.clone();
-        let has_remote_sync = matches!(
-            active.sync,
-            getcat_core::workspace::WorkspaceSyncConfig::Remote(_)
-        );
-        let conflict_count = h.load_errors.iter().filter(|e| e.is_git_conflict).count();
-        let policy_bad = matches!(
-            h.policy_verification,
-            getcat_core::workspace::PolicyVerification::Invalid(_)
-        );
-        let ws_entity = cx.entity().downgrade();
-        let ws_manage = ws_entity.clone();
-        let ws_sync = ws_entity.clone();
-
-        let mut label = active.name.clone();
-        if let Some(ref b) = branch {
-            label.push_str(&format!(" ({b})"));
-        }
-
-        Some(
-            v_flex()
-                .flex_none()
-                .border_b_1()
-                .border_color(cx.theme().border)
-                .px_3()
-                .py_1p5()
-                .gap_1()
-                .child(
-                    h_flex()
-                        .gap_1()
-                        .items_center()
-                        .child(
-                            Button::new("sidebar-workspace-switcher")
-                                .ghost()
-                                .xsmall()
-                                .flex_1()
-                                .min_w_0()
-                                .icon(Icon::new(IconName::Folder).size_3())
-                                .label(label)
-                                .accessibility_label(tr!("workspaces.switcher_aria"))
-                                .dropdown_menu(move |menu, _, _| {
-                                    let mut menu = menu;
-                                    for entry in &entries {
-                                        let id = entry.local_state_id;
-                                        let name = entry.name.clone();
-                                        let is_cur = id == active.local_state_id;
-                                        let target_ws = ws_entity.clone();
-                                        menu = menu.item(
-                                            PopupMenuItem::new(name).checked(is_cur).on_click(
-                                                move |_, window, cx| {
-                                                    if let Some(ws) = target_ws.upgrade() {
-                                                        crate::state::workspaces::switch_to(
-                                                            id, ws, window, cx,
-                                                        );
-                                                    }
-                                                },
-                                            ),
-                                        );
-                                    }
-                                    let manage_ws = ws_manage.clone();
-                                    menu.separator().item(
-                                        PopupMenuItem::new(tr!("workspaces.manage")).on_click(
-                                            move |_, window, cx| {
-                                                if let Some(ws) = manage_ws.upgrade() {
-                                                    crate::ui::workspace_dialog::open_workspaces_dialog(
-                                                        ws,
-                                                        crate::ui::workspace_dialog::WorkspaceDialogTab::List,
-                                                        window,
-                                                        cx,
-                                                    );
-                                                }
-                                            },
-                                        ),
-                                    )
-                                }),
-                        )
-                        .when(has_remote_sync, |row| {
-                            row.child(
-                                Button::new("sidebar-ws-sync")
-                                    .ghost()
-                                    .xsmall()
-                                    .icon(Icon::new(IconName::Redo2).size_3())
-                                    .accessibility_label(tr!("workspaces.sync_now"))
-                                    .tooltip(tr!("workspaces.sync_now"))
-                                    .on_click(move |_, window, cx| {
-                                        if let Some(ws) = ws_sync.upgrade() {
-                                            crate::state::workspaces::trigger_remote_sync(
-                                                ws, window, cx,
-                                            );
-                                        }
-                                    }),
-                            )
-                        }),
-                )
-                .when(conflict_count > 0, |col| {
-                    col.child(
-                        div()
-                            .text_xs()
-                            .text_color(cx.theme().warning)
-                            .child(tr!("workspaces.git_conflict_banner", count = conflict_count)),
-                    )
-                })
-                .when(policy_bad, |col| {
-                    col.child(
-                        div()
-                            .text_xs()
-                            .text_color(cx.theme().danger)
-                            .child(tr!("workspaces.policy_tampered", detail = "ML-DSA-65")),
-                    )
-                })
-                .into_any_element(),
-        )
-    }
-
     /// 展开的功能面板：标题行 + 当前功能的内容。
     pub fn render_sidebar(&self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let section = self.sidebar_section();
@@ -354,15 +249,13 @@ impl Workspace {
             )
     }
 
-    /// 卡片里的内容：工作区切换条 + 标题行 + 当前功能的列表。
+    /// 卡片里的内容：标题行 + 当前功能的列表。
     fn render_sidebar_body(&self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let section = self.sidebar_section();
         let show_clear_history = section == SidebarSection::History && !self.history().is_empty();
         let show_new_folder = section == SidebarSection::Saved;
-        let ws_bar = self.render_workspace_bar(cx);
         v_flex()
             .size_full()
-            .children(ws_bar)
             .child(
                 h_flex()
                     .h_10()

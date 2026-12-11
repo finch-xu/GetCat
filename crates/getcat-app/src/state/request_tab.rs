@@ -67,7 +67,7 @@ use crate::ui::result_viewer::{
     is_markdown_content_type, prepare_result,
 };
 use crate::ui::selectable_lines::LinesSelection;
-use crate::ui::{card, card_gap_resizable, elapsed_tick_interval};
+use crate::ui::{card, card_gap_resizable, elapsed_tick_interval_for};
 
 /// The URL scheme does not fit the request kind (shown under the URL bar, never auto-switched).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -257,10 +257,9 @@ impl BodyMode {
 /// 响应编辑器按语言各一个（gpui-component 的 EditorState 创建后不能换语言）。
 const RESPONSE_LANGUAGES: [&str; 3] = ["json", "html", "text"];
 
-/// 在途时状态行重绘的间隔（实时耗时）。
-/// Adaptive ticker starts at `ELAPSED_TICK_FAST` (100 ms) under 10 s and relaxes to 1000 ms at 10 s+.
-/// Coalescing window for SSE live chunk `cx.notify()` bursts (30 Hz).
+/// Coalescing window for SSE live chunk `cx.notify()` bursts (30 Hz in default, ~120 Hz in quality).
 const SSE_NOTIFY_INTERVAL: Duration = Duration::from_millis(33);
+const SSE_NOTIFY_INTERVAL_QUALITY: Duration = Duration::from_millis(8);
 
 /// 文本 Body 超过此大小时提示改用文件 Body（spec §6.5）。
 pub const BODY_HINT_BYTES: usize = 10 * 1024 * 1024;
@@ -2112,15 +2111,21 @@ impl RequestTab {
                                 if !changed {
                                     return BatchOutcome::Unchanged;
                                 }
+                                let sse_interval = match settings::current(cx).render_mode {
+                                    getcat_core::model::RenderMode::Default => SSE_NOTIFY_INTERVAL,
+                                    getcat_core::model::RenderMode::Quality => {
+                                        SSE_NOTIFY_INTERVAL_QUALITY
+                                    }
+                                };
                                 let elapsed_since_notify =
                                     last_sse_notify.map(|prev| now.saturating_duration_since(prev));
                                 if !non_chunk_changed
                                     && pushed_chunk
                                     && let Some(elapsed) = elapsed_since_notify
-                                    && elapsed < SSE_NOTIFY_INTERVAL
+                                    && elapsed < sse_interval
                                 {
                                     return BatchOutcome::Deferred {
-                                        remaining: SSE_NOTIFY_INTERVAL - elapsed,
+                                        remaining: sse_interval - elapsed,
                                     };
                                 }
                                 cx.notify();
@@ -2154,8 +2159,11 @@ impl RequestTab {
                     .background_executor()
                     .now()
                     .saturating_duration_since(tick_started);
+                let mode = this
+                    .read_with(cx, |_, cx| settings::current(cx).render_mode)
+                    .unwrap_or_default();
                 cx.background_executor()
-                    .timer(elapsed_tick_interval(elapsed))
+                    .timer(elapsed_tick_interval_for(elapsed, mode))
                     .await;
                 let keep_going = this
                     .update(cx, |this, cx| {

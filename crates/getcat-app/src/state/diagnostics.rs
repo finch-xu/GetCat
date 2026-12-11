@@ -11,7 +11,8 @@ use tokio::sync::mpsc;
 use crate::bridge;
 use crate::i18n::tr;
 use crate::state::request_tab::{RequestTab, SendPulse, bump_activity_pulse};
-use crate::ui::elapsed_tick_interval;
+use crate::state::settings;
+use crate::ui::elapsed_tick_interval_for;
 
 /// Execution phase of a diagnostics session inside a [`RequestTab`].
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -227,8 +228,11 @@ impl RequestTab {
                     .background_executor()
                     .now()
                     .saturating_duration_since(tick_started);
+                let mode = this
+                    .read_with(cx, |_, cx| settings::current(cx).render_mode)
+                    .unwrap_or_default();
                 cx.background_executor()
-                    .timer(elapsed_tick_interval(elapsed))
+                    .timer(elapsed_tick_interval_for(elapsed, mode))
                     .await;
                 let keep = this
                     .update(cx, |this, cx| {

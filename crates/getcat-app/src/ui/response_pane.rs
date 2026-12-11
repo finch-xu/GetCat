@@ -46,12 +46,12 @@ use crate::ui::text::{
     cert_warning_label, content_kind_label, error_detail, error_kind, op_detail, op_outcome_label,
     tier_notice,
 };
-use crate::ui::{format_bytes, format_duration, format_live_elapsed, status_color};
+use crate::ui::{format_bytes, format_duration, format_live_elapsed_for, status_color};
 use crate::{DiagnoseActiveTab, FindInResponse, SendRequest, ToggleResponseWrap};
 
 /// 响应到达时状态行的入场时长（画布「动效规范」：160 ms，ease_out_cubic）。
 const STATUS_ARRIVAL_DURATION: std::time::Duration = std::time::Duration::from_millis(160);
-use getcat_core::model::{PreOpKind, Ulid, VarScope, VariableSets};
+use getcat_core::model::{PreOpKind, RenderMode, Ulid, VarScope, VariableSets};
 use getcat_core::ops::OpOutcome;
 use getcat_core::script::ConsoleLevel;
 
@@ -82,14 +82,15 @@ fn render_waiting_skeleton(cx: &App) -> AnyElement {
     let bars_el = if reduce_motion {
         bars.into_any_element()
     } else {
-        bars.with_animation(
-            "waiting-skeleton",
-            Animation::new(std::time::Duration::from_secs(2))
-                .repeat_synced()
-                .with_easing(bounce(ease_in_out))
-                .with_max_fps(24.0),
-            |el, delta| el.opacity(1.0 - delta * 0.5),
-        )
+        let mut anim = Animation::new(std::time::Duration::from_secs(2))
+            .repeat_synced()
+            .with_easing(bounce(ease_in_out));
+        if settings::current(cx).render_mode == RenderMode::Default {
+            anim = anim.with_max_fps(24.0);
+        }
+        bars.with_animation("waiting-skeleton", anim, |el, delta| {
+            el.opacity(1.0 - delta * 0.5)
+        })
         .into_any_element()
     };
     v_flex()
@@ -1228,7 +1229,10 @@ impl RequestTab {
                 .text_color(muted)
                 .child(tr!(
                     "response.status_in_flight",
-                    elapsed = format_live_elapsed(started.elapsed())
+                    elapsed = format_live_elapsed_for(
+                        started.elapsed(),
+                        settings::current(cx).render_mode
+                    )
                 ))
                 .child(format_bytes(*received))
                 .into_any_element(),

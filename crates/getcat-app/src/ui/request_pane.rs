@@ -1100,11 +1100,17 @@ impl RequestTab {
         let surface: AnyElement = if cx.reduce_motion() {
             surface.into_any_element()
         } else {
+            let anim = match crate::state::settings::current(cx).render_mode {
+                getcat_core::model::RenderMode::Default => {
+                    Animation::new(HEADER_PRESETS_SLIDE_DURATION)
+                        .with_easing(animation::ease_out_cubic)
+                }
+                getcat_core::model::RenderMode::Quality => crate::ui::spring_slide_animation(),
+            };
             surface
                 .with_animation(
                     ("header-presets-slide", self.header_presets_seq as usize),
-                    Animation::new(HEADER_PRESETS_SLIDE_DURATION)
-                        .with_easing(animation::ease_out_cubic),
+                    anim,
                     move |this, delta| {
                         if horizontal {
                             this.left(px(-64.) + delta * px(64.))

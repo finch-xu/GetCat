@@ -18,7 +18,7 @@ use crate::state::request_tab::{RequestTab, UrlKindHint};
 use crate::state::response::ResponseState;
 use crate::ui::request_options::render_request_options;
 use crate::ui::text::{prepare_error_line, unresolved_vars_line};
-use crate::ui::{animated_spinner, format_live_elapsed, send_shortcut_label};
+use crate::ui::{animated_spinner, format_live_elapsed_for, send_shortcut_label};
 use crate::{DuplicateTab, SaveRequest};
 use getcat_core::model::RequestKind;
 
@@ -118,7 +118,10 @@ impl RequestTab {
             let label = format!(
                 "{} · {}",
                 tr!("url_bar.cancel"),
-                format_live_elapsed(started.elapsed())
+                format_live_elapsed_for(
+                    started.elapsed(),
+                    crate::state::settings::current(cx).render_mode
+                )
             );
             let indicator = if cx.reduce_motion() {
                 Icon::new(IconName::Close).xsmall().into_any_element()

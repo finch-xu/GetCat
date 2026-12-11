@@ -41,7 +41,8 @@ use crate::i18n::{Locale, tr};
 use crate::state::workspace::Workspace;
 use crate::state::workspaces;
 
-use self::wizard::{WizardMode, open_workspace_wizard_dialog};
+use self::wizard::open_workspace_wizard_dialog;
+pub(crate) use self::wizard::{WizardMode, open_workspace_wizard_standalone};
 
 const DIALOG_WIDTH: f32 = 880.;
 const CONTENT_HEIGHT: f32 = 560.;
@@ -55,6 +56,7 @@ pub enum WorkspaceDialogTab {
     Security = 1,
     Sync = 2,
     Network = 3,
+    Overview = 4,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -136,7 +138,7 @@ pub fn open_workspaces_dialog(
     });
 }
 
-pub(super) fn parse_hex_color(hex: &str) -> Rgba {
+pub(crate) fn parse_hex_color(hex: &str) -> Rgba {
     let raw = hex.trim().trim_start_matches('#');
     let val = u32::from_str_radix(raw, 16).unwrap_or(0x3B82F6);
     rgb(val)
@@ -152,7 +154,7 @@ pub(super) fn color_index_for(hex: Option<&str>) -> usize {
         .unwrap_or(0)
 }
 
-pub(super) fn encryption_mode_label(mode: WorkspaceEncryptionMode) -> SharedString {
+pub(crate) fn encryption_mode_label(mode: WorkspaceEncryptionMode) -> SharedString {
     match mode {
         WorkspaceEncryptionMode::PostQuantumTeam => tr!("workspaces.enc_mode_pq"),
         WorkspaceEncryptionMode::Passphrase => tr!("workspaces.enc_mode_passphrase"),
@@ -179,7 +181,7 @@ pub(super) fn role_label(role: UserWorkspaceRole) -> SharedString {
     }
 }
 
-pub(super) fn provider_preset_label(preset: S3ProviderPreset) -> SharedString {
+pub(crate) fn provider_preset_label(preset: S3ProviderPreset) -> SharedString {
     match preset {
         S3ProviderPreset::AliyunOss => tr!("workspaces.preset_aliyun_oss"),
         S3ProviderPreset::TencentCos => tr!("workspaces.preset_tencent_cos"),
@@ -595,7 +597,7 @@ impl WorkspacesDialogView {
             && let Some(active_id) = workspaces::active_entry(cx).map(|e| e.local_state_id)
         {
             let page = match initial_tab {
-                WorkspaceDialogTab::List => DetailSubpage::Overview,
+                WorkspaceDialogTab::List | WorkspaceDialogTab::Overview => DetailSubpage::Overview,
                 WorkspaceDialogTab::Security => DetailSubpage::Security,
                 WorkspaceDialogTab::Sync => DetailSubpage::Sync,
                 WorkspaceDialogTab::Network => DetailSubpage::Network,
@@ -1168,7 +1170,7 @@ impl WorkspacesDialogView {
                                 open_workspace_wizard_dialog(
                                     WizardMode::OpenExisting,
                                     this.host.clone(),
-                                    cx.entity().downgrade(),
+                                    Some(cx.entity().downgrade()),
                                     window,
                                     cx,
                                 );
@@ -1184,7 +1186,7 @@ impl WorkspacesDialogView {
                                 open_workspace_wizard_dialog(
                                     WizardMode::Create,
                                     this.host.clone(),
-                                    cx.entity().downgrade(),
+                                    Some(cx.entity().downgrade()),
                                     window,
                                     cx,
                                 );

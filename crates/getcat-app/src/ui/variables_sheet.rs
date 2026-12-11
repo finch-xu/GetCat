@@ -234,9 +234,23 @@ impl VariablesSheet {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.load_with_env(scope, None, folder, window, cx);
+    }
+
+    pub fn load_with_env(
+        &mut self,
+        scope: SheetScope,
+        env: Option<Ulid>,
+        folder: Option<Ulid>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let sets = variables::variables(cx);
         self.scope = scope;
         self.folder = folder;
-        self.env_id = default_env_id(variables::variables(cx));
+        self.env_id = env
+            .filter(|id| sets.env(Some(*id)).is_some())
+            .or_else(|| default_env_id(sets));
         self.notice = None;
         self.refresh_env_items(window, cx);
         self.refresh_folder_items(window, cx);

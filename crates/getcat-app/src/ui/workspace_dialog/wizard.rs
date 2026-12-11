@@ -85,11 +85,21 @@ fn default_creator_name() -> String {
         .unwrap_or_else(|| "Owner".to_string())
 }
 
-/// Opens the stacked Create / Open Existing Workspace wizard modal.
-pub fn open_workspace_wizard_dialog(
+/// Opens the Create / Open Existing Workspace wizard modal directly (without a parent list dialog).
+pub(crate) fn open_workspace_wizard_standalone(
     initial_mode: WizardMode,
     host: WeakEntity<Workspace>,
-    parent: WeakEntity<WorkspacesDialogView>,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    open_workspace_wizard_dialog(initial_mode, host, None, window, cx);
+}
+
+/// Opens the stacked Create / Open Existing Workspace wizard modal.
+pub(super) fn open_workspace_wizard_dialog(
+    initial_mode: WizardMode,
+    host: WeakEntity<Workspace>,
+    parent: Option<WeakEntity<WorkspacesDialogView>>,
     window: &mut Window,
     cx: &mut App,
 ) {
@@ -112,7 +122,7 @@ pub fn open_workspace_wizard_dialog(
 struct WorkspaceWizardView {
     mode: WizardMode,
     host: WeakEntity<Workspace>,
-    parent: WeakEntity<WorkspacesDialogView>,
+    parent: Option<WeakEntity<WorkspacesDialogView>>,
 
     // --- Create mode fields ---
     create_name: Entity<InputState>,
@@ -166,7 +176,7 @@ impl WorkspaceWizardView {
     fn new(
         initial_mode: WizardMode,
         host: WeakEntity<Workspace>,
-        parent: WeakEntity<WorkspacesDialogView>,
+        parent: Option<WeakEntity<WorkspacesDialogView>>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -689,7 +699,7 @@ impl WorkspaceWizardView {
             cx,
         ) {
             Ok(_) => {
-                if let Some(parent) = self.parent.upgrade() {
+                if let Some(parent) = self.parent.as_ref().and_then(WeakEntity::upgrade) {
                     parent.update(cx, |p, cx| p.set_notice(false, tr!("common.done"), cx));
                 }
                 window.close_dialog(cx);
@@ -733,7 +743,7 @@ impl WorkspaceWizardView {
                 };
                 match workspaces::open_external_with_options(opts, passphrase, ws, window, cx) {
                     Ok(_) => {
-                        if let Some(parent) = self.parent.upgrade() {
+                        if let Some(parent) = self.parent.as_ref().and_then(WeakEntity::upgrade) {
                             parent.update(cx, |p, cx| p.set_notice(false, tr!("common.done"), cx));
                         }
                         window.close_dialog(cx);
@@ -798,7 +808,7 @@ impl WorkspaceWizardView {
                     cx,
                 ) {
                     Ok(_) => {
-                        if let Some(parent) = self.parent.upgrade() {
+                        if let Some(parent) = self.parent.as_ref().and_then(WeakEntity::upgrade) {
                             parent.update(cx, |p, cx| p.set_notice(false, tr!("common.done"), cx));
                         }
                         window.close_dialog(cx);

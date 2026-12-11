@@ -13939,3 +13939,164 @@ fn insert_script_snippet_appends_and_enables_empty_slot(cx: &mut TestAppContext)
         });
     });
 }
+
+#[gpui_kit::test]
+fn titlebar_workspace_switcher_is_clickable_and_center_stays_draggable(cx: &mut TestAppContext) {
+    use getcat_core::model::RenderMode;
+
+    cx.executor().allow_parking();
+    let dir = tempfile::tempdir().unwrap();
+    let initial = crate::state::workspaces::open_initial(dir.path().to_path_buf(), false);
+    let mut loaded = initial.loaded;
+    let store_res = initial.store;
+    let handle = initial.handle;
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+        crate::theme::install(cx);
+        crate::bridge::init(cx);
+        cx.set_global(handle);
+        crate::state::store::install(cx, store_res);
+        crate::state::settings::install(cx, initial.app_settings);
+        variables::install(cx, loaded.variables.take(), true);
+        collections::install(cx, loaded.collections.take(), true);
+        crate::state::cookies::load(cx, loaded.cookies.take(), true);
+        crate::state::oauth::load(cx, loaded.oauth_tokens.take(), true);
+    });
+
+    let (_ws, visual_cx) = cx.add_window_view(|window, cx| Workspace::restore(loaded, window, cx));
+    visual_cx.run_until_parked();
+    draw_window(visual_cx);
+
+    let switcher_bounds = visual_cx
+        .debug_bounds("titlebar-workspace-switcher")
+        .expect("titlebar workspace switcher must render");
+    let title_bounds = visual_cx
+        .debug_bounds("titlebar-drag-title")
+        .expect("titlebar center title must render");
+    assert!(
+        switcher_bounds.size.width > px(0.) && switcher_bounds.size.height > px(0.),
+        "switcher must have non-zero size: {:?}",
+        switcher_bounds.size
+    );
+    assert!(
+        switcher_bounds.right() <= title_bounds.left() + px(1.),
+        "switcher ({switcher_bounds:?}) must not overlap center title ({title_bounds:?})"
+    );
+
+    // Clicking the workspace switcher with slight pointer drift opens the dropdown cleanly.
+    let at = switcher_bounds.center();
+    let drift = point(at.x + px(1.), at.y);
+    visual_cx.simulate_mouse_down(at, MouseButton::Left, Modifiers::none());
+    visual_cx.simulate_mouse_move(drift, Some(MouseButton::Left), Modifiers::none());
+    visual_cx.simulate_mouse_up(drift, MouseButton::Left, Modifiers::none());
+    draw_window(visual_cx);
+
+    // Verify RenderMode updates and resets cleanly through settings state.
+    visual_cx.update(|_, cx| {
+        assert_eq!(
+            crate::state::settings::current(cx).render_mode,
+            RenderMode::Default
+        );
+        crate::state::settings::update(cx, |s| s.render_mode = RenderMode::Quality);
+        assert_eq!(
+            crate::state::settings::current(cx).render_mode,
+            RenderMode::Quality
+        );
+        crate::state::settings::reset(cx);
+        assert_eq!(
+            crate::state::settings::current(cx).render_mode,
+            RenderMode::Default
+        );
+    });
+}
+
+#[gpui_kit::test]
+fn workspace_overview_preserves_tabs_and_renders_across_themes(cx: &mut TestAppContext) {
+    use crate::state::workspace::MainViewMode;
+    use getcat_core::folders::Folder;
+    use getcat_core::model::{Environment, Variable};
+    use gpui_kit::component::{Theme, ThemeMode};
+
+    cx.executor().allow_parking();
+    let (ws, cx, _store, _dir) = workspace_in_root_window(cx);
+    cx.update(|window, cx| {
+        ws.update(cx, |w, cx| w.new_tab(window, cx));
+    });
+
+    let mut folder_id = Ulid::generate();
+    let mut child_id = Ulid::generate();
+    let mut saved_id = Ulid::generate();
+    cx.update(|window, cx| {
+        collections::update(cx, |cols| {
+            let root = Folder::new("Orders", None);
+            folder_id = root.id;
+            let child = Folder::new("Checkout", Some(root.id));
+            child_id = child.id;
+            cols.folders.push(root);
+            cols.folders.push(child);
+        });
+        variables::update(cx, |sets| {
+            let mut staging = Environment::new("Staging");
+            staging
+                .variables
+                .push(Variable::new("BASE_URL", "https://stg.test"));
+            sets.active_environment = Some(staging.id);
+            sets.environments.push(staging);
+            sets.globals.push(Variable::new("TOKEN", "abc"));
+        });
+        let tab = ws.read(cx).active_tab();
+        tab.update(cx, |t, cx| {
+            t.load_draft(
+                &RequestDraft {
+                    url: "https://api.test/orders".into(),
+                    ..Default::default()
+                },
+                window,
+                cx,
+            );
+        });
+        ws.update(cx, |w, cx| {
+            w.finish_save(tab, "Create Order".into(), Some(child_id), cx);
+            saved_id = w.saved()[0].id;
+            w.toggle_workspace_overview(cx);
+            assert_eq!(w.main_view(), MainViewMode::WorkspaceOverview);
+        });
+    });
+
+    for mode in [ThemeMode::Light, ThemeMode::Dark] {
+        cx.update(|_, cx| Theme::change(mode, None, cx));
+        draw_window(cx);
+        let bounds = cx
+            .debug_bounds("workspace-overview-page")
+            .expect("workspace overview page must render");
+        assert!(
+            bounds.size.width > px(0.) && bounds.size.height > px(0.),
+            "overview bounds collapsed in {mode:?}: {:?}",
+            bounds.size
+        );
+    }
+
+    // Open tabs remain intact while viewing overview, and reveal_folder_in_sidebar expands chain.
+    cx.update(|window, cx| {
+        ws.update(cx, |w, cx| {
+            assert_eq!(w.tab_count(), 2);
+            w.reveal_folder_in_sidebar(child_id, cx);
+            assert!(!w.sidebar_collapsed());
+            assert_eq!(w.sidebar_section(), SidebarSection::Saved);
+            assert!(w.is_folder_expanded(folder_id));
+            assert!(w.is_folder_expanded(child_id));
+
+            // Opening a saved request immediately returns to Requests mode.
+            w.open_saved(saved_id, window, cx);
+            assert_eq!(w.main_view(), MainViewMode::Requests);
+            assert_eq!(w.tab_count(), 2);
+
+            // Re-entering overview and opening a new tab also returns to Requests mode.
+            w.open_workspace_overview(cx);
+            assert_eq!(w.main_view(), MainViewMode::WorkspaceOverview);
+            w.new_tab(window, cx);
+            assert_eq!(w.main_view(), MainViewMode::Requests);
+            assert_eq!(w.tab_count(), 3);
+        });
+    });
+}

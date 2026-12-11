@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 use getcat_core::model::{
     EDITOR_FONT_SIZE_RANGE, HISTORY_BODY_KB_RANGE, HISTORY_ENTRIES_RANGE, LanguagePref, ProxyMode,
-    ThemePref, UpdateSourcePref,
+    RenderMode, ThemePref, UpdateSourcePref,
 };
 use gpui_kit::base::SelectableText;
 use gpui_kit::component::{
@@ -46,7 +46,7 @@ use crate::state::workspaces::{self, KeychainMigrationStatus};
 use crate::theme;
 use crate::ui::client_certs_editor::ClientCertsEditor;
 use crate::ui::data_directory;
-use crate::ui::text::{language_label, theme_label, update_source_label};
+use crate::ui::text::{language_label, render_mode_label, theme_label, update_source_label};
 use crate::ui::third_party;
 
 // 对话框尺寸按像素定：Dialog 的 `w()` 只收 Pixels，内容高度要和它配套，
@@ -945,6 +945,30 @@ fn general_groups(workspace: WeakEntity<Workspace>) -> Vec<GroupSpec> {
                             .find(|p| language_key(*p) == value)
                             .unwrap_or_default();
                         settings::update(cx, |s| s.language = pref);
+                    },
+                )
+            },
+        ))
+        .item(ItemSpec::labeled(
+            tr!("settings.render_mode"),
+            Some(tr!("settings.render_mode_desc")),
+            |_, cx| {
+                let current = render_mode_key(settings::current(cx).render_mode);
+                setting_dropdown(
+                    "settings-render-mode",
+                    tr!("settings.render_mode"),
+                    RenderMode::ALL
+                        .iter()
+                        .map(|m| (render_mode_key(*m), render_mode_label(*m)))
+                        .collect(),
+                    current,
+                    |value, cx| {
+                        let pref = RenderMode::ALL
+                            .iter()
+                            .copied()
+                            .find(|m| render_mode_key(*m) == value)
+                            .unwrap_or_default();
+                        settings::update(cx, |s| s.render_mode = pref);
                     },
                 )
             },
@@ -2244,6 +2268,13 @@ fn update_source_key(pref: UpdateSourcePref) -> SharedString {
         UpdateSourcePref::Auto => "auto".into(),
         UpdateSourcePref::Global => "global".into(),
         UpdateSourcePref::ChinaMirror => "china_mirror".into(),
+    }
+}
+
+fn render_mode_key(mode: RenderMode) -> SharedString {
+    match mode {
+        RenderMode::Default => "default".into(),
+        RenderMode::Quality => "quality".into(),
     }
 }
 
