@@ -33,8 +33,24 @@ use crate::state::workspaces::{self, ExportPreflightInfo, VaultUnlockState};
 
 use super::{WorkspacesDialogView, form_row, section_card};
 
-const EXPORT_DIALOG_WIDTH: f32 = 620.;
+const EXPORT_DIALOG_WIDTH: f32 = 680.;
 const EXPORT_DIALOG_HEIGHT: f32 = 520.;
+
+fn suggested_export_archive_filename(
+    workspace_name: Option<&str>,
+    stamp: &str,
+    encrypt_entire_archive: bool,
+) -> String {
+    let stem = workspace_name
+        .map(sanitize_archive_stem)
+        .unwrap_or_else(|| "workspace".to_string());
+    let ext = if encrypt_entire_archive {
+        "getcat.enc"
+    } else {
+        "zip"
+    };
+    format!("getcat-{stem}-{stamp}.{ext}")
+}
 
 pub(in crate::ui) fn open_export_workspace_dialog(
     target_id: Ulid,
@@ -134,7 +150,7 @@ impl ExportWorkspaceDialogView {
         })
         .detach();
 
-        let mut view = Self {
+        let view = Self {
             target_id,
             parent,
             host: host.clone(),
@@ -159,7 +175,12 @@ impl ExportWorkspaceDialogView {
             report: None,
             notice: None,
         };
-        view.refresh_preflight(cx);
+        // Run preflight after outer entity updates (e.g. `Workspace` click listeners) unwind,
+        // because `inspect_workspace_for_export` calls `store::flush_on_exit(&workspace, cx)` and
+        // may invoke `on_done` synchronously if the workspace entry is missing.
+        cx.defer_in(window, |this, _, cx| {
+            this.refresh_preflight(cx);
+        });
         view
     }
 
@@ -171,21 +192,25 @@ impl ExportWorkspaceDialogView {
         self.preflight_loading = true;
         let this = cx.entity().downgrade();
         workspaces::inspect_workspace_for_export(self.target_id, ws, cx, move |res, cx| {
-            if let Some(view) = this.upgrade() {
-                view.update(cx, |v, cx| {
-                    v.preflight_loading = false;
-                    match res {
-                        Ok(info) => {
-                            v.include_shared_secrets = info.has_shared_secrets;
-                            v.preflight = Some(info);
+            // Defer so a synchronous `on_done` (e.g. missing workspace) never re-entrantly
+            // updates `ExportWorkspaceDialogView` while `refresh_preflight` holds `&mut self`.
+            cx.defer(move |cx| {
+                if let Some(view) = this.upgrade() {
+                    view.update(cx, |v, cx| {
+                        v.preflight_loading = false;
+                        match res {
+                            Ok(info) => {
+                                v.include_shared_secrets = info.has_shared_secrets;
+                                v.preflight = Some(info);
+                            }
+                            Err(e) => {
+                                v.notice = Some((true, e.into()));
+                            }
                         }
-                        Err(e) => {
-                            v.notice = Some((true, e.into()));
-                        }
-                    }
-                    cx.notify();
-                });
-            }
+                        cx.notify();
+                    });
+                }
+            });
         });
     }
 
@@ -256,18 +281,12 @@ impl ExportWorkspaceDialogView {
             }
         };
 
-        let stem = self
-            .preflight
-            .as_ref()
-            .map(|p| sanitize_archive_stem(&p.workspace_name))
-            .unwrap_or_else(|| "workspace".to_string());
         let stamp = chrono::Local::now().format("%Y%m%d-%H%M").to_string();
-        let ext = if opts.encrypt_entire_archive {
-            "getcat.enc"
-        } else {
-            "zip"
-        };
-        let suggested = format!("{stem}-{stamp}.{ext}");
+        let suggested = suggested_export_archive_filename(
+            self.preflight.as_ref().map(|p| p.workspace_name.as_str()),
+            &stamp,
+            opts.encrypt_entire_archive,
+        );
         let dir = std::env::home_dir().unwrap_or_default();
         let rx = cx.prompt_for_new_path(&dir, Some(suggested.as_str()));
 
@@ -339,9 +358,11 @@ impl ExportWorkspaceDialogView {
         let selected = self.preset == preset;
         v_flex()
             .id(id)
+            .debug_selector(move || id.to_string())
             .role(Role::Button)
             .aria_label(title.clone())
             .flex_1()
+            .min_w_0()
             .p_3()
             .gap_1()
             .rounded(cx.theme().radius)
@@ -373,25 +394,33 @@ impl ExportWorkspaceDialogView {
             }))
             .child(
                 h_flex()
+                    .w_full()
+                    .min_w_0()
                     .justify_between()
                     .items_center()
                     .gap_2()
                     .child(
                         div()
+                            .flex_1()
+                            .min_w_0()
                             .text_xs()
                             .font_weight(FontWeight::SEMIBOLD)
                             .child(title),
                     )
                     .when(selected, |r| {
                         r.child(
-                            Tag::primary()
-                                .xsmall()
-                                .child(tr!("workspaces.active_badge")),
+                            div().flex_none().child(
+                                Tag::primary()
+                                    .xsmall()
+                                    .child(tr!("workspaces.active_badge")),
+                            ),
                         )
                     }),
             )
             .child(
                 div()
+                    .w_full()
+                    .min_w_0()
                     .text_xs()
                     .text_color(cx.theme().muted_foreground)
                     .child(desc),
@@ -405,6 +434,8 @@ impl ExportWorkspaceDialogView {
             let reveal_path = rep.output_path.clone();
             let size_kb = (rep.byte_size / 1024).max(1);
             return v_flex()
+                .w_full()
+                .min_w_0()
                 .gap_3()
                 .child(Alert::success(
                     "ws-exp-done",
@@ -418,6 +449,8 @@ impl ExportWorkspaceDialogView {
                     section_card(tr!("workspaces.export_result_card"), cx)
                         .child(
                             div()
+                                .w_full()
+                                .min_w_0()
                                 .text_xs()
                                 .text_color(muted)
                                 .font_family(cx.theme().mono_font_family.clone())
@@ -467,10 +500,14 @@ impl ExportWorkspaceDialogView {
         let leaks = pf.map(|p| p.leak_findings.as_slice()).unwrap_or(&[]);
 
         v_flex()
+            .w_full()
+            .min_w_0()
             .gap_3()
             .when_some(pf, |col, info| {
                 col.child(
                     h_flex()
+                        .w_full()
+                        .min_w_0()
                         .gap_2()
                         .items_center()
                         .flex_wrap()
@@ -490,6 +527,8 @@ impl ExportWorkspaceDialogView {
             })
             .child(
                 h_flex()
+                    .w_full()
+                    .min_w_0()
                     .gap_2()
                     .items_stretch()
                     .child(self.render_preset_card(
@@ -608,11 +647,15 @@ impl ExportWorkspaceDialogView {
                         .when(self.include_local_secrets && local_locked, |c| {
                             c.child(
                                 h_flex()
+                                    .w_full()
+                                    .min_w_0()
                                     .justify_between()
                                     .items_center()
                                     .gap_2()
                                     .child(
                                         div()
+                                            .flex_1()
+                                            .min_w_0()
                                             .text_xs()
                                             .text_color(cx.theme().warning)
                                             .child(tr!("workspaces.export_local_vault_locked")),
@@ -693,12 +736,15 @@ impl ExportWorkspaceDialogView {
                         section_card(tr!("workspaces.leak_guard_title"), cx)
                             .child(
                                 h_flex()
+                                    .w_full()
+                                    .min_w_0()
                                     .justify_between()
                                     .items_center()
                                     .gap_2()
                                     .child(
                                         div()
                                             .flex_1()
+                                            .min_w_0()
                                             .text_xs()
                                             .text_color(cx.theme().warning)
                                             .child(tr!(
@@ -723,12 +769,14 @@ impl ExportWorkspaceDialogView {
                             )
                             .when(self.leaks_expanded, |c| {
                                 c.children(leaks.iter().take(12).map(|item| {
-                                    div().text_xs().text_color(muted).child(format!(
-                                        "• {} — {} ({})",
-                                        item.entity_label,
-                                        item.finding.location,
-                                        item.finding.preview
-                                    ))
+                                    div().w_full().min_w_0().text_xs().text_color(muted).child(
+                                        format!(
+                                            "• {} — {} ({})",
+                                            item.entity_label,
+                                            item.finding.location,
+                                            item.finding.preview
+                                        ),
+                                    )
                                 }))
                             }),
                     )
@@ -745,8 +793,11 @@ impl Render for ExportWorkspaceDialogView {
 
         v_flex()
             .id("workspace-export-modal")
+            .debug_selector(|| "workspace-export-modal".into())
             .role(Role::Group)
             .aria_label(tr!("workspaces.export_title"))
+            .w_full()
+            .min_w_0()
             .h(px(EXPORT_DIALOG_HEIGHT))
             .gap_3()
             .when_some(self.notice.clone(), |col, (is_err, msg)| {
@@ -760,12 +811,15 @@ impl Render for ExportWorkspaceDialogView {
                 div()
                     .flex_1()
                     .min_h_0()
-                    .pr_2()
+                    .w_full()
+                    .min_w_0()
+                    .pr_3()
                     .overflow_y_scrollbar()
                     .child(body),
             )
             .child(
                 h_flex()
+                    .w_full()
                     .pt_2()
                     .border_t_1()
                     .border_color(cx.theme().border)
@@ -805,5 +859,194 @@ impl Render for ExportWorkspaceDialogView {
                         )
                     }),
             )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::state::{collections, settings, store, variables};
+    use gpui_kit::component::Root;
+    use gpui_kit::{Modifiers, TestAppContext, VisualTestContext};
+
+    struct LocaleRestoreGuard;
+
+    impl Drop for LocaleRestoreGuard {
+        fn drop(&mut self) {
+            rust_i18n::set_locale("en");
+        }
+    }
+
+    fn setup_workspace_window(
+        cx: &mut TestAppContext,
+    ) -> (
+        tempfile::TempDir,
+        Ulid,
+        Entity<Workspace>,
+        &mut VisualTestContext,
+    ) {
+        let dir = tempfile::tempdir().unwrap();
+        let app_root = dir.path().join("app");
+        let initial = workspaces::open_initial(app_root, false);
+        let mut loaded = initial.loaded;
+        let store_res = initial.store;
+        let handle = initial.handle;
+        let active_id = handle
+            .registry
+            .active_workspace_id
+            .expect("default workspace should be active");
+
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            crate::theme::install(cx);
+            crate::bridge::init(cx);
+            cx.set_global(handle);
+            store::install(cx, store_res);
+            settings::install(cx, initial.app_settings);
+            variables::install(cx, loaded.variables.take(), true);
+            collections::install(cx, loaded.collections.take(), true);
+            crate::state::cookies::load(cx, loaded.cookies.take(), true);
+            crate::state::oauth::load(cx, loaded.oauth_tokens.take(), true);
+        });
+
+        let ws_slot: std::rc::Rc<std::cell::RefCell<Option<Entity<Workspace>>>> =
+            std::rc::Rc::new(std::cell::RefCell::new(None));
+        let ws_slot_clone = ws_slot.clone();
+        let (_, visual_cx) = cx.add_window_view(|window, cx| {
+            let ws = cx.new(|cx| Workspace::restore(loaded, window, cx));
+            *ws_slot_clone.borrow_mut() = Some(ws.clone());
+            Root::new(ws, window, cx)
+        });
+        let ws = ws_slot.borrow_mut().take().unwrap();
+        visual_cx.run_until_parked();
+        (dir, active_id, ws, visual_cx)
+    }
+
+    #[test]
+    fn suggested_export_archive_filename_includes_getcat_prefix() {
+        assert_eq!(
+            suggested_export_archive_filename(Some("Default"), "20261211-2315", false),
+            "getcat-Default-20261211-2315.zip"
+        );
+        assert_eq!(
+            suggested_export_archive_filename(Some("Default"), "20261211-2315", true),
+            "getcat-Default-20261211-2315.getcat.enc"
+        );
+        assert_eq!(
+            suggested_export_archive_filename(Some("My Team / API:v1"), "20261211-2315", false),
+            "getcat-My Team _ API_v1-20261211-2315.zip"
+        );
+        assert_eq!(
+            suggested_export_archive_filename(None, "20261211-2315", false),
+            "getcat-workspace-20261211-2315.zip"
+        );
+    }
+
+    #[gpui_kit::test]
+    fn open_export_workspace_dialog_does_not_reenter_workspace_update(cx: &mut TestAppContext) {
+        let _locale = crate::i18n::locale_test_lock();
+        cx.executor().allow_parking();
+        let (_dir, active_id, ws, visual_cx) = setup_workspace_window(cx);
+
+        // Simulate opening from inside a `Workspace` entity update (e.g. a `cx.listener` callback)
+        // as well as with a missing workspace id where `inspect_workspace_for_export` completes synchronously.
+        visual_cx.update(|window, cx| {
+            ws.update(cx, |_, cx| {
+                let host = cx.entity().downgrade();
+                open_export_workspace_dialog(active_id, None, host, window, cx);
+            });
+            assert!(window.has_active_dialog(cx));
+        });
+        visual_cx.run_until_parked();
+        visual_cx.update(|window, cx| {
+            let _ = window.draw(cx);
+            window.close_dialog(cx);
+            open_export_workspace_dialog(Ulid::generate(), None, ws.downgrade(), window, cx);
+            assert!(window.has_active_dialog(cx));
+        });
+        visual_cx.run_until_parked();
+        visual_cx.update(|window, cx| {
+            let _ = window.draw(cx);
+        });
+    }
+
+    #[gpui_kit::test]
+    fn export_dialog_preset_cards_fit_within_modal_bounds(cx: &mut TestAppContext) {
+        let _locale = crate::i18n::locale_test_lock();
+        let _restore = LocaleRestoreGuard;
+        rust_i18n::set_locale("zh-CN");
+        cx.executor().allow_parking();
+
+        let (_dir, active_id, ws, visual_cx) = setup_workspace_window(cx);
+        visual_cx.update(|window, cx| {
+            let host = ws.downgrade();
+            open_export_workspace_dialog(active_id, None, host, window, cx);
+            assert!(window.has_active_dialog(cx));
+        });
+
+        for _ in 0..50 {
+            visual_cx.run_until_parked();
+            visual_cx.update(|window, cx| {
+                let _ = window.draw(cx);
+            });
+            if visual_cx.debug_bounds("ws-exp-preset-team").is_some() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+
+        let modal = visual_cx
+            .debug_bounds("workspace-export-modal")
+            .expect("export modal should render");
+        let team = visual_cx
+            .debug_bounds("ws-exp-preset-team")
+            .expect("team preset card should render");
+        let backup = visual_cx
+            .debug_bounds("ws-exp-preset-backup")
+            .expect("backup preset card should render");
+
+        assert!(team.left() >= modal.left());
+        assert!(
+            backup.right() <= modal.right(),
+            "right preset card ({:?}) overflowed modal right edge ({:?})",
+            backup.right(),
+            modal.right()
+        );
+        assert!(
+            (team.size.width - backup.size.width).abs() < px(2.),
+            "preset cards should share width equally: team={:?}, backup={:?}",
+            team.size.width,
+            backup.size.width
+        );
+
+        visual_cx.simulate_click(backup.center(), Modifiers::none());
+        visual_cx.run_until_parked();
+        visual_cx.update(|window, cx| {
+            let _ = window.draw(cx);
+        });
+
+        let modal = visual_cx
+            .debug_bounds("workspace-export-modal")
+            .expect("export modal should remain rendered");
+        let team = visual_cx
+            .debug_bounds("ws-exp-preset-team")
+            .expect("team preset card should remain rendered");
+        let backup = visual_cx
+            .debug_bounds("ws-exp-preset-backup")
+            .expect("backup preset card should remain rendered");
+
+        assert!(team.left() >= modal.left());
+        assert!(
+            backup.right() <= modal.right(),
+            "right preset card ({:?}) overflowed modal right edge ({:?}) after switching preset",
+            backup.right(),
+            modal.right()
+        );
+        assert!(
+            (team.size.width - backup.size.width).abs() < px(2.),
+            "preset cards should still share width equally after switching: team={:?}, backup={:?}",
+            team.size.width,
+            backup.size.width
+        );
     }
 }

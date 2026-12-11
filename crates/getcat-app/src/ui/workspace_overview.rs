@@ -329,17 +329,21 @@ impl Workspace {
                                     })),
                             )
                             .when_some(active.map(|e| e.local_state_id), |row, active_id| {
+                                let host = cx.entity().downgrade();
                                 row.child(
                                     Button::new("overview-export")
                                         .outline()
                                         .small()
                                         .label(tr!("workspaces.overview_export_archive"))
-                                        .on_click(cx.listener(move |_, _, window, cx| {
-                                            let host = cx.entity().downgrade();
+                                        .on_click(move |_, window, cx| {
                                             open_export_workspace_dialog(
-                                                active_id, None, host, window, cx,
+                                                active_id,
+                                                None,
+                                                host.clone(),
+                                                window,
+                                                cx,
                                             );
-                                        })),
+                                        }),
                                 )
                             })
                             .child(
@@ -1236,17 +1240,21 @@ impl Workspace {
                                     )
                                 })
                                 .when_some(active.map(|e| e.local_state_id), |r, active_id| {
+                                    let host = cx.entity().downgrade();
                                     r.child(
                                         Button::new("overview-migrate-dir")
                                             .outline()
                                             .xsmall()
                                             .label(tr!("workspaces.migrate_folder"))
-                                            .on_click(cx.listener(move |_, _, window, cx| {
-                                                let host = cx.entity().downgrade();
+                                            .on_click(move |_, window, cx| {
                                                 open_migrate_workspace_dialog(
-                                                    active_id, None, host, window, cx,
+                                                    active_id,
+                                                    None,
+                                                    host.clone(),
+                                                    window,
+                                                    cx,
                                                 );
-                                            })),
+                                            }),
                                     )
                                 }),
                         ),
@@ -1282,17 +1290,19 @@ impl Workspace {
                                 .truncate()
                                 .child(sync_state_label),
                         )
-                        .child(
+                        .child({
+                            let ws_sync = cx.entity().downgrade();
                             Button::new("overview-sync-now")
                                 .outline()
                                 .xsmall()
                                 .icon(Icon::new(IconName::Redo2).size_3())
                                 .label(tr!("workspaces.sync_now"))
-                                .on_click(cx.listener(|_, _, window, cx| {
-                                    let ws = cx.entity();
-                                    workspaces::trigger_remote_sync(ws, window, cx);
-                                })),
-                        ),
+                                .on_click(move |_, window, cx| {
+                                    if let Some(ws) = ws_sync.upgrade() {
+                                        workspaces::trigger_remote_sync(ws, window, cx);
+                                    }
+                                })
+                        }),
                 )
             })
             .into_any_element()
