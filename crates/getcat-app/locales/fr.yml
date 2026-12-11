@@ -1,0 +1,1725 @@
+_version: 1
+common:
+  cancel: Annuler
+  close: Fermer
+  save: Enregistrer
+  delete: Supprimer
+  done: Terminé
+  clear: Effacer
+  choose: Choisir
+  choose_file: Choisir un fichier…
+  copy: Copier
+app:
+  workspace_aria: Espace de travail GetCat
+theme:
+  system: Système
+  light: Clair
+  dark: Sombre
+language:
+  system: Suivre le système
+  english: English
+  chinese: 简体中文
+  traditional_chinese: 繁體中文
+  japanese: 日本語
+  french: Français
+update_source:
+  auto: Automatique (selon la langue de l’interface)
+  global: International (GitHub)
+  china_mirror: Chine continentale (miroir)
+tools:
+  update_restart: Redémarrer pour terminer la mise à jour vers la v%{version}
+  update_restart_tooltip: La mise à jour est installée ; redémarrez pour l’appliquer
+  update_available: v%{version} disponible
+  update_available_tooltip: Ouvrez « À propos » pour la consulter et l’installer
+  layout_to_vertical: Passer à la disposition haut / bas
+  layout_to_horizontal: Passer à la disposition côte à côte
+  rail_aria: Barre d’outils
+  code:
+    title: Générer du code
+    copy: Copier le code
+    editor_aria: Code généré
+    pre_script_notice: Les modifications dynamiques du script pré-requête (en-têtes, paramètres, corps) s’appliquent à l’envoi et ne figurent pas dans cet extrait statique.
+  import_collection:
+    title: Importer une collection
+    hint: Collection Postman (v2.0 / v2.1), OpenAPI 3.x ou Swagger 2.0, en JSON ou YAML. Le contenu est placé dans un nouveau dossier.
+    choose: Choisir un fichier…
+    loading: Lecture…
+    import: Importer
+    format_postman: Collection Postman
+    format_openapi3: OpenAPI 3
+    format_swagger2: Swagger 2.0
+    summary: "%{format} · %{folders} dossiers · %{requests} requêtes"
+    warnings: "%{count} élément(s) n'ont pas pu être importés tels quels"
+    warn_script: "%{location} : script non importé (GetCat n'exécute pas de scripts)"
+    warn_auth: "%{location} : authentification %{detail} non prise en charge, héritage appliqué"
+    warn_body: "%{location} : corps %{detail} non pris en charge"
+    warn_other: "%{location} : %{detail} non pris en charge"
+    error_unknown: Ni une collection Postman ni un document OpenAPI / Swagger
+    error_read: "Impossible de lire le fichier : %{error}"
+    error_parse: "Impossible d'analyser le fichier : %{error}"
+  import_curl:
+    title: Importer une commande cURL
+    placeholder: Collez une commande curl, p. ex. depuis « Copier en tant que cURL » d’un navigateur
+    input_aria: Commande cURL
+    import: Importer dans un nouvel onglet
+    summary: "%{method} · %{headers} en-têtes · %{body}"
+    body_none: sans corps
+    body_raw: corps %{format}
+    body_form_data: form-data (%{count} champs)
+    body_urlencoded: urlencoded (%{count} champs)
+    body_binary: corps fichier
+    body_graphql: corps GraphQL
+    warnings: Non repris (%{count})
+    warn_runtime: "%{flag} — réglage d’envoi, à configurer dans les paramètres"
+    warn_unknown: "%{flag} — non reconnu, ignoré"
+    warn_unsupported: "%{flag} — non pris en charge par GetCat"
+    empty_hint: Le résumé de la requête analysée s’affichera ici
+  variables:
+    title: Variables
+variables:
+  scope_global: Globales
+  scope_environment: Environnements
+  scope_folder: Dossiers
+  scope_aria: Portée des variables
+  env_select_aria: Environnement
+  folder_select_aria: Dossier
+  no_environment: Aucun environnement pour l’instant. Créez-en un pour commencer.
+  no_folder: Aucun dossier pour l’instant. Créez-en un dans la barre latérale « Enregistrées ».
+  new_env: Nouveau
+  new_env_default_name: Nouvel environnement
+  delete_env: Supprimer
+  delete_env_title: Supprimer l’environnement « %{name} » ?
+  delete_env_body: Ses variables seront supprimées. Les requêtes qui y font référence enverront les espaces réservés tels quels.
+  delete_env_ok: Supprimer
+  rename_placeholder: Nom de l’environnement
+  activate: Utiliser cet environnement
+  active_tag: Actif
+  import: Importer…
+  export: Exporter…
+  import_tooltip: Importer un fichier JSON d’environnement ou de variables globales Postman
+  export_tooltip: Exporter au format JSON d’environnement Postman (les valeurs secrètes sont écrites en clair)
+  imported: "Variables importées : %{count}"
+  import_failed: "Échec de l’importation : %{error}"
+  import_not_environment: Ce fichier n’est pas un export d’environnement ou de variables globales Postman
+  import_invalid_json: "Le fichier n’est pas un JSON valide : %{detail}"
+  exported: Exporté vers %{path} (les valeurs secrètes ont été écrites en clair)
+  export_failed: "Échec de l’exportation : %{error}"
+  table_aria: Tableau des variables
+sidebar:
+  rail_aria: Barre de navigation
+  settings: Paramètres…
+  collapse: Réduire
+  theme_tooltip: "Thème : %{theme} (cliquer pour changer)"
+  history:
+    title: Historique
+    title_with_count: Historique (%{count})
+    empty_title: Aucun historique de requête
+    empty_hint: Les requêtes envoyées apparaîtront ici automatiquement
+    view_all: Tout
+    view_running: En cours (%{count})
+    view_history: Historique
+    running_header: En cours (%{count})
+    running_empty: Rien en cours d’exécution
+    running_more: "%{count} autres en cours · Tout afficher"
+    stop_all: Tout arrêter
+    stop_item: Arrêter %{name}
+    running_badge_tooltip: "%{count} en cours"
+    runner_badge: RUN
+    runner_iter: Tour %{current}/%{total}
+    filter_toggle: Filtres
+    filter_reset: Réinitialiser les filtres
+    filter_protocol: Protocole
+    filter_env: Environnement
+    filter_source: Source
+    filter_status: Statut
+    filter_all: Tous
+    filter_env_none: Aucun environnement
+    filter_saved: Enregistrées
+    filter_temp: Temporaires
+    filter_status_ok: Succès (2xx)
+    filter_status_err: Erreur / échec
+    proto_http: HTTP
+    proto_sse: SSE
+    proto_graphql: GraphQL
+    proto_ws: WebSocket
+    proto_mcp: MCP
+    proto_diag: Diagnostic
+    source_saved: Enregistrée
+    source_temp: Temp.
+    menu_reveal_saved: Afficher dans les enregistrées
+    time_just_now: à l’instant
+    time_mins: "%{n} min"
+    time_hours: "%{n} h"
+    time_days: "%{n} j"
+    status_connecting: Connexion…
+    status_connected: Connecté
+    status_calling: Appel en cours…
+    status_closing: Fermeture…
+    status_diagnosing: Diagnostic en cours…
+    sse_events: "%{count} événements"
+    clear_all: Vider l’historique
+    delete: Retirer de l’historique
+    row_aria: "Historique : %{method} %{url}"
+    failed: Échec
+    menu_open: Ouvrir dans un nouvel onglet
+    compare_current: Comparer avec la réponse actuelle
+    compare_mark: Marquer pour comparer
+    compare_marked: Comparer avec l’élément marqué
+    menu_save: Enregistrer dans la collection…
+    search_placeholder: Filtrer l’historique
+    search_aria: Filtrer l’historique (mots de l’URL, méthode, statut comme 4xx, failed, durée comme 1h)
+    no_match: Aucune requête correspondante
+    search_hint: Essayez des mots de l’URL, GET, 4xx, failed ou 1h
+  saved:
+    title: Requêtes enregistrées
+    title_with_count: Requêtes enregistrées (%{count})
+    empty_title: Aucune requête enregistrée
+    empty_hint_prefix: Appuyez sur
+    empty_hint_suffix: pour enregistrer la requête en cours
+    row_aria: "Requête enregistrée : %{name}"
+    delete: Supprimer…
+    menu_open: Ouvrir
+    menu_rename: Renommer…
+    menu_delete: Supprimer…
+    tree_aria: Requêtes enregistrées
+    folder_row_aria: Dossier %{name}, %{count} requêtes
+    menu_move_to: Déplacer vers un dossier…
+    new_folder: Nouveau dossier
+    menu_new_subfolder: Nouveau sous-dossier…
+    menu_rename_folder: Renommer le dossier…
+    menu_move_folder: Déplacer le dossier…
+    menu_run_folder: Exécuter le dossier…
+    menu_folder_settings: Paramètres du dossier…
+    menu_folder_vars: Variables du dossier…
+    menu_export_postman: Exporter en collection Postman…
+    menu_resync: Resynchroniser depuis la spécification…
+    menu_delete_folder: Supprimer le dossier…
+  templates:
+    title: Modèles
+    hint: Remplacez YOUR_API_KEY avant l’envoi
+    row_aria: "Modèle : %{name} (%{variant})"
+    variant_text: Texte brut
+    variant_vision: Avec image
+    variant_stream: Streaming (SSE)
+    variant_mcp_stateless: 2026-07-28 · sans état
+    variant_mcp_session: 2025-06-18 · avec session
+tab:
+  untitled: Nouvelle requête
+  new: Nouvelle requête
+  close: Fermer l’onglet
+  aria: "Onglet de requête : %{title}"
+  aria_dirty: "Onglet de requête : %{title} (non enregistré)"
+  scroll_left: Afficher les onglets à gauche
+  scroll_right: Afficher les onglets à droite
+  prev_page: Page d’onglets précédente
+  next_page: Page d’onglets suivante
+  rows_toggle: Afficher les onglets sur trois lignes au maximum
+  rows_toggle_off: Afficher les onglets sur une seule ligne
+  page_count: "%{count} onglets"
+  reveal_active: Aller à l’onglet actif
+  page_aria: Page %{page} sur %{pages}, %{count} onglets
+  menu_duplicate: Dupliquer l’onglet
+  menu_duplicate_split_right: Dupliquer à droite
+  menu_split_right: Déplacer dans un volet à droite
+  menu_split_down: Déplacer dans un volet en dessous
+  zoom_in: Agrandir ce volet
+  zoom_out: Restaurer les volets
+  pane_new_tab: Nouvel onglet dans ce volet
+  menu_close_others: Fermer les autres onglets
+  menu_close_all: Fermer tous les onglets
+  strip_aria: Onglets de requête
+env_switcher:
+  none: Aucun environnement
+  aria: "Environnement : %{name}"
+  manage: Gérer les variables…
+  inherit: Suivre le global (%{name})
+  override_tooltip: "Environnement de l’onglet : %{name}"
+kind_menu:
+  group_http: Requêtes HTTP
+  group_realtime: Temps réel
+  group_ai: Protocoles IA
+  ws: WebSocket
+  ws_desc: Messages bidirectionnels · ws:// wss://
+  sse: Flux d’événements SSE
+  sse_desc: Push serveur, sortie LLM en streaming
+  sse_badge: Préréglage GET
+  mcp: MCP
+  mcp_desc: Déboguer les outils, ressources et prompts d’un serveur MCP
+  new_badge: Nouveau
+  group_network: Diagnostics réseau
+  diag: Diagnostic réseau
+  diag_desc: DNS, latence, traceroute, TLS et certificats
+  get_cat: Get a Cat
+  get_cat_desc: GET getcat.io/cat · JSON, art ASCII ou flux SSE
+  get_cat_badge: Clin d’œil
+url_bar:
+  hint_ws_url: Ceci est une URL WebSocket ; une requête %{method} ne peut pas s’y connecter.
+  hint_switch_ws: Passer en WebSocket
+  hint_http_in_ws: WebSocket nécessite une URL ws:// ou wss://.
+  hint_fix_scheme: Utiliser ws:// / wss://
+  hint_dismiss_aria: Fermer l’indication
+  base_url_hint: "URL de base : %{base}"
+  placeholder: Saisissez l’URL de la requête, p. ex. https://api.example.com/users/{id}
+  kind_aria: "Type de requête : %{kind}"
+  url_aria: URL de la requête
+  request_name: Nom de la requête
+  rename_hint: Cliquer pour renommer
+  rename_aria: Renommer la requête « %{name} »
+  unsaved_changes: Modifications non enregistrées
+  send: Envoyer
+  cancel: Annuler
+  save: Enregistrer
+  save_tooltip: Enregistrer la requête
+  more_tooltip: Plus d’actions
+  duplicate_tab: Dupliquer l’onglet
+  http_version_auto: Auto
+  http_version_auto_hint: Auto (négociée via ALPN)
+  unresolved_vars: "Variables non définies : %{names}"
+request:
+  path_params: Paramètres de chemin
+  query_params: Paramètres de requête
+  format_json: Formater
+  format_json_tooltip: Réindenter le corps JSON
+  wrap_lines: Retour à la ligne automatique
+  hint_invalid_json: JSON non valide — rien à formater
+  no_body: Cette requête n’a pas de corps
+  graphql_query_aria: Éditeur de requête GraphQL
+  graphql_variables: Variables (JSON)
+  graphql_variables_aria: Éditeur de variables GraphQL
+  graphql_fetch_schema: Récupérer le schéma
+  graphql_schema_hint: Récupérez le schéma pour compléter les champs
+  graphql_schema_loading: Récupération du schéma…
+  graphql_schema_ready: Schéma chargé · %{types} types
+  graphql_schema_failed: "Impossible de récupérer le schéma : %{error}"
+  graphql_schema_too_large: la réponse est trop volumineuse
+  body_editor_aria: Éditeur du corps de la requête
+  no_file: Aucun fichier sélectionné. Le fichier est envoyé en streaming et n’est jamais chargé en mémoire
+  hint_body_too_large: Le corps texte dépasse %{size} ; envisagez un corps fichier pour l’envoyer en streaming
+  hint_form_data_content_type: GetCat génère le Content-Type form-data (avec boundary) ; l’en-tête Content-Type est ignoré
+  default_headers: En-têtes par défaut
+  default_headers_global: Globaux
+  default_headers_desc: Envoyés avec chaque requête, sauf si celle-ci définit le même en-tête
+  default_headers_overridden: Remplacé par un en-tête de cette requête
+  section_auth: Auth
+  auth_none: Aucune
+  auth_bearer: Jeton Bearer
+  auth_basic: Auth Basic
+  auth_digest: Auth Digest
+  auth_mode_aria: "Type d’authentification : %{mode}"
+  auth_aws_sigv4: Signature AWS V4
+  aws_access_key: ID de clé d’accès
+  aws_access_key_placeholder: AKIA… ou {{aws_key}}
+  aws_secret_key: Clé d’accès secrète
+  aws_secret_key_placeholder: Clé secrète ou {{aws_secret}}
+  aws_session_token: Jeton de session (facultatif)
+  aws_session_token_placeholder: Uniquement pour des identifiants temporaires
+  aws_region: Région
+  aws_region_placeholder: us-east-1
+  aws_service: Service
+  aws_service_placeholder: execute-api, s3, …
+  aws_sigv4_hint: "La requête est signée juste avant l’envoi : host, en-têtes x-amz-*, Content-Type, vos en-têtes et le hachage du corps. Les corps multipart sont envoyés en UNSIGNED-PAYLOAD."
+  auth_oauth2: OAuth 2.0
+  oauth_grant: Type d’autorisation
+  oauth_grant_client_credentials: Identifiants client
+  oauth_grant_authorization_code: Code d’autorisation (PKCE)
+  oauth_auth_url: URL d’autorisation
+  oauth_auth_url_placeholder: https://auth.example.com/authorize
+  oauth_token_url: URL du jeton
+  oauth_token_url_placeholder: https://auth.example.com/token
+  oauth_client_id: ID client
+  oauth_client_id_placeholder: ID client ou {{client_id}}
+  oauth_client_secret: Secret client
+  oauth_client_secret_placeholder: Vide pour un client public
+  oauth_scope: Portée (scope)
+  oauth_scope_placeholder: read write
+  oauth_redirect_port: Port de rappel
+  oauth_redirect_port_placeholder: Aléatoire
+  oauth_no_token: Aucun jeton pour l’instant.
+  oauth_token_cached: Jeton en cache (sans date d’expiration).
+  oauth_token_valid_until: Jeton valide jusqu’au %{time}.
+  oauth_token_expired: Jeton expiré ; un nouveau sera demandé au prochain envoi.
+  oauth_token_expired_refreshable: Jeton expiré ; il sera renouvelé au prochain envoi.
+  oauth_clear_token: Effacer le jeton
+  oauth_get_token: Obtenir un nouveau jeton
+  oauth_cancel: Annuler
+  oauth_waiting_browser: En attente de la connexion dans le navigateur (5 minutes max.)…
+  oauth_token_obtained: Nouveau jeton obtenu.
+  oauth_config_incomplete: Renseignez d’abord l’URL du jeton.
+  auth_api_key: Clé API
+  auth_inherit: Hériter
+  auth_inherited_from: "Hérité du dossier « %{folder} » : %{kind}"
+  auth_inherit_none: Aucun dossier parent ne fournit d’authentification ; la requête est envoyée sans.
+  inherited_headers: En-têtes hérités
+  inherited_from_folder: de « %{folder} »
+  auth_none_desc: Cette requête n’utilise pas d’authentification dédiée
+  auth_token_label: Jeton
+  auth_token_placeholder: Jeton ou {{api_token}}
+  auth_username_label: Nom d’utilisateur
+  auth_username_placeholder: Nom d’utilisateur ou {{username}}
+  auth_password_label: Mot de passe
+  auth_password_placeholder: Mot de passe ou {{password}}
+  auth_key_label: Clé
+  auth_key_placeholder: p. ex. X-API-Key
+  auth_value_label: Valeur
+  auth_value_placeholder: Valeur ou {{api_key}}
+  auth_add_to_label: Ajouter à
+  auth_location_header: En-tête
+  auth_location_query: Paramètres de requête
+  auth_show_secret: Afficher le secret
+  auth_hide_secret: Masquer le secret
+  auth_overridden_hint: L’en-tête « %{header} » est déjà défini dans Headers et sera prioritaire
+  section_ops: Pré/Post
+  section_scripts: Scripts
+scripts:
+  pre_tab: Pré-requête
+  post_tab: Post-réponse
+  enabled: Activé
+  pre_editor_aria: Éditeur JavaScript pré-requête
+  post_editor_aria: Éditeur JavaScript post-réponse
+  inherited_from: "Scripts hérités (exécutés en premier) : %{folders}"
+  pre_api_hint: "Disponible : request.setHeader / setQuery / setBody / setUrl, env / globals / folder / vars, crypto, console.log"
+  post_api_hint: "Disponible : response.status / header / text() / json(), test(name, fn), expect(...), env / globals / folder / vars, crypto, console.log"
+  console_title: Console
+  pre_error_label: Script pré-requête
+  post_error_label: Script post-réponse
+  folder_pre_title: Script pré-requête
+  folder_post_title: Script post-réponse
+  snippets: Extraits
+  snippets_aria: Insérer un extrait de script
+  snippet:
+    pre_hmac_sha256: En-têtes de signature HMAC-SHA256
+    pre_timestamp_nonce: En-têtes Timestamp & Request-Id
+    pre_basic_auth: En-tête Basic Auth depuis l'environnement
+    pre_set_query: Définir un paramètre de requête dynamique
+    pre_json_body: Modifier un champ du corps JSON
+    pre_env_var: Incrémenter une variable d'environnement et journaliser
+    post_status_200: Vérifier que le statut est 200
+    post_json_field: Vérifier la présence d'un champ JSON
+    post_extract_token: Enregistrer le jeton JSON dans l'environnement
+    post_response_time: Vérifier temps de réponse < 500 ms
+    post_header_check: Vérifier l'en-tête Content-Type
+    post_log_response: Journaliser le statut et le corps de réponse
+kv:
+  param_key: Nom
+  header_key: En-tête
+  field_key: Champ
+  variable_key: Variable
+  value: Valeur
+  description: Description
+  row_aria: "%{what} (ligne %{row})"
+  enabled: Activé
+  remove: Supprimer
+  choose_file_aria: Choisir un fichier
+  no_file: Aucun fichier sélectionné
+  kind_toggle: "Type de valeur : cliquer pour basculer entre Text et File"
+  no_path_params: L’URL ne contient aucun paramètre de chemin de la forme {name}
+  secret_on: Ne plus marquer comme secret (stocker et afficher en clair)
+  secret_off: Marquer comme secret (masquer la valeur)
+  builtin_name_hint: Les noms commençant par $ sont des variables dynamiques intégrées et ne peuvent pas être redéfinis
+ops:
+  pre_title: Avant l’envoi
+  post_title: Après la réponse
+  pre_hint: Définissez des variables avant l’envoi de la requête. Les valeurs peuvent utiliser {{var}} et {{$timestamp}}.
+  post_hint: Extrayez des valeurs de la réponse vers des variables, ou faites des assertions. Les valeurs attendues sont résolues à l’envoi.
+  kind_extract_json: Extraire un chemin JSON
+  kind_extract_header: Extraire un en-tête
+  kind_extract_status: Extraire le code d’état
+  kind_assert_status: Vérifier le code d’état
+  kind_assert_header: Vérifier un en-tête
+  kind_assert_json: Vérifier un chemin JSON
+  scope_global: Globale
+  scope_environment: Environnement
+  scope_folder: Dossier
+  op_equals: égal à
+  op_not_equals: différent de
+  op_contains: contient
+  op_exists: existe
+  path_placeholder: Chemin JSON, p. ex. $.data.token
+  header_placeholder: Nom de l’en-tête
+  variable_placeholder: Nom de la variable
+  expected_placeholder: Valeur attendue
+  value_placeholder: Valeur
+  kind_aria: Type d’opération
+  scope_aria: Portée de la variable
+  assert_op_aria: Comparaison
+  section_title: Opérations %{passed}/%{total}
+  result_passed: Réussie
+  result_failed: Échouée
+  result_skipped: Ignorée
+  extracted_line: "%{key} = %{value}"
+  set_line: Définir la variable (%{scope}) %{key}
+  skip_no_environment: Aucun environnement actif
+  skip_request_failed: Échec de la requête, non exécutée
+  skip_no_folder: Cette requête n’est dans aucun dossier
+  fail_empty_key: Le nom de la variable est vide
+  fail_invalid_key: « %{key} » ne peut pas servir de nom de variable (sans accolades ni sauts de ligne, et sans $ au début)
+  fail_empty_header: Le nom de l’en-tête est vide
+  fail_empty_path: Le chemin JSON est vide
+  fail_body_unavailable: Le corps de la réponse a été écrit sur le disque ; chemin JSON indisponible
+  fail_body_too_large: Le corps de la réponse dépasse %{size} ; chemin JSON ignoré
+  fail_not_json: Le corps de la réponse n’est pas du JSON
+  fail_path_not_found: "Chemin introuvable : %{path}"
+  fail_header_not_found: "En-tête introuvable : %{name}"
+  fail_mismatch: "%{expected} attendu, %{actual} obtenu"
+  fail_unexpected: La valeur est %{actual}, elle ne devrait pas être égale
+  fail_missing: Absent
+response:
+  filter_placeholder: Filtre JSONPath, p. ex. $.data[*].id
+  filter_aria: Filtrer la réponse avec JSONPath
+  filter_result_aria: Réponse filtrée
+  filter_matches: "%{count} résultat(s)"
+  filter_error: "JSONPath invalide : %{error}"
+  filter_invalid_json: La réponse n’est pas un JSON valide et ne peut pas être filtrée
+  filter_too_large: Le filtrage n’est disponible que pour les réponses affichées dans l’éditeur (pas les très volumineuses)
+  filter_not_json: Le filtrage ne fonctionne que sur les réponses JSON
+  filter_no_response: Envoyez la requête pour filtrer sa réponse
+  extract_variable: Extraire en variable
+  extract_variable_tooltip: Ajoute une étape après réponse qui enregistre cette valeur dans une variable
+  extract_variable_unavailable: Seuls les chemins simples peuvent être extraits, comme $.data.token ou $.items[0].id
+  extract_title: Extraire en variable
+  extract_name: Nom de la variable
+  extract_ok: Ajouter
+  idle_prefix: Saisissez une URL puis cliquez sur Envoyer, ou appuyez sur
+  in_flight: Envoi… %{received} / %{total} reçus
+  in_flight_unknown: Envoi… %{received} reçus
+  cancelled: Requête annulée
+  waiting_first_byte: En attente de la réponse…
+  status_idle: Pas encore envoyée
+  status_in_flight: Envoi… %{elapsed}
+  status_cancelled: Annulée
+  status_failed: Échec de la requête
+  find: Rechercher dans la réponse
+  copy_body: Copier le corps
+  copy_result: Copier le contenu affiché
+  markdown_mode: Markdown
+  raw_mode: Brut
+  copy_body_preview: Copier la partie prévisualisée
+  copy_headers: Copier tous les en-têtes
+  copy_header: Copier cet en-tête
+  save_to_file: Enregistrer dans un fichier…
+  clear: Effacer la réponse
+  wrap_lines: Retour à la ligne automatique
+  wrap_unavailable: Les grandes réponses sont affichées ligne par ligne sans retour à la ligne ; faites défiler horizontalement
+  binary_no_preview: Le contenu binaire n’a pas d’aperçu texte ; utilisez « Enregistrer dans un fichier… » en haut à droite pour l’exporter
+  empty_body: Corps de réponse vide
+  empty_headers: Aucun en-tête de réponse
+  body_aria: Corps de la réponse
+  headers_aria: En-têtes de la réponse
+  lines_aria: Corps de la réponse (vue texte brut)
+  line_truncated: … (%{size} omis)
+  open_with_system: Ouvrir avec l’application du système
+  summary:
+    size: Taille
+    type: Type
+    duration: Durée
+    temp_file: Fichier temporaire
+  tier:
+    virtual: "Réponse volumineuse : plus de %{size} ou de %{lines} lignes ; passage en mode texte brut"
+    preview: La réponse dépasse %{size} ; écrite dans un fichier temporaire, aperçu des premiers %{head}
+  sse_mode_text: Texte
+  sse_mode_events: Événements
+  sse_mode_raw: Brut
+  sse_streaming: Streaming… %{events} événements
+  sse_stats_ttft: TTFT %{value}
+  sse_stats_events: "%{count} événements"
+  sse_stats_input_tokens: "%{count} tokens en entrée"
+  sse_stats_output_tokens: "%{count} tokens en sortie"
+  sse_stats_rate: "%{rate} tok/s"
+  sse_default_event: message
+  sse_events_aria: Liste des événements SSE
+  sse_live_aria: Réponse en streaming en direct
+  cert_banner: "Problème de certificat : %{issue}. La requête est quand même passée, car la vérification TLS est désactivée."
+  cert_view: Voir le certificat
+  forced_version_hint: Cette requête a été forcée en %{version}. Si le serveur ne la prend pas en charge, remettez le sélecteur de la barre d’URL sur Auto.
+  open_diagnostics: Ouvrir le diagnostic réseau
+  section_advanced: Avancé
+  tls_badge_tooltip: "%{version} · %{suite} · Échange de clés %{group}"
+cert:
+  warning:
+    expired: expiré
+    not_yet_valid: pas encore valide (vérifiez l’horloge du système)
+    hostname_mismatch: le nom d’hôte ne correspond pas au certificat
+    self_signed: auto-signé, sans chaîne de confiance
+  subject: Sujet
+  issuer: Émetteur
+  not_before: Valide à partir du
+  not_after: Valide jusqu’au
+  san: Autres noms
+  san_empty: aucun (un certificat sans SAN n’est pas reconnu par les clients modernes)
+  serial: Numéro de série
+  signature_algorithm: Signature
+  fingerprint: SHA-256
+  title: Certificat
+notice:
+  virtual_search: La recherche n’est pas disponible en vue texte brut ; enregistrez dans un fichier et cherchez dans un éditeur
+  sse_events_search: La recherche n’est pas disponible dans la liste des événements ; passez à la vue Texte ou Brut
+  no_response: Aucune réponse dans laquelle rechercher
+  binary_search: Impossible de rechercher dans un contenu binaire
+  empty_body_search: Corps de réponse vide, rien à rechercher
+  saved_to: Enregistré dans %{path}
+  save_failed: "Impossible d’enregistrer : %{error}"
+content:
+  text: Texte
+  binary: Binaire
+error:
+  kind:
+    client_cert: Erreur de certificat client
+    oauth: Erreur de jeton OAuth 2.0
+    pre_script: Erreur de script pré-requête
+    invalid_url: URL non valide
+    invalid_header: En-tête non valide
+    unsupported: Non pris en charge
+    dns: Échec de la résolution DNS
+    connection_refused: Connexion refusée
+    tls: Erreur TLS
+    timeout: Délai dépassé
+    spill: Impossible d’écrire le fichier temporaire
+    file_body: Fichier illisible
+    graphql_variables: Variables GraphQL invalides
+    cancelled: Annulée
+    other: Erreur réseau
+    background_failed: Échec du traitement en arrière-plan
+  detail:
+    oauth_needs_token: Aucun jeton d’accès. Ouvrez l’onglet Authentification et cliquez sur « Obtenir un nouveau jeton » pour vous connecter.
+    oauth_refresh_failed: Échec du renouvellement du jeton (%{detail}). Cliquez sur « Obtenir un nouveau jeton » dans l’onglet Authentification pour vous reconnecter.
+    timeout: Le délai de connexion a expiré
+dialog:
+  export:
+    done_title: Exporté
+    ops_skipped: "Les opérations avant / après n'ont pas d'équivalent Postman et ont été omises :"
+    failed_title: Échec de l'export
+    failed: "Impossible d'écrire le fichier : %{error}"
+  resync:
+    title: Resynchroniser depuis la spécification
+    title_named: Resynchroniser « %{name} » depuis sa spécification
+    failed_title: Échec de la synchronisation
+    missing: "Impossible de lire la spécification %{path} : %{error}"
+    parse_failed: "Impossible d'analyser la spécification : %{error}"
+    not_openapi: Le fichier n'est pas un document OpenAPI / Swagger
+    up_to_date: Déjà à jour avec %{path}
+    base_url: URL de base → %{url}
+    added: Nouvelles requêtes (%{count})
+    changed: Requêtes modifiées (%{count}) — vos valeurs sont conservées
+    removed: Absentes de la spécification (%{count}) — conservées, supprimez-les si besoin
+    dirty_tabs: Les onglets ouverts avec des modifications non enregistrées ne sont pas mis à jour (%{count})
+    apply: Appliquer
+    diff_method: "%{from} → %{to}"
+    diff_url: URL %{from} → %{to}
+    diff_param: + %{place} %{key}
+    diff_body: Corps %{from} → %{to}
+    place_query: paramètre
+    place_header: en-tête
+    place_path: chemin
+  delete_saved:
+    title: Supprimer « %{name} » ?
+    body: Cette action est irréversible.
+  clear_history:
+    title: Vider l’historique
+    description: Choisissez les entrées à supprimer. Cette action est irréversible.
+    older_7d: Plus d’une semaine
+    older_30d: Plus d’un mois
+    older_90d: Plus de trois mois
+    all: Tout l’historique
+    preview: Supprimer %{remove} · garder %{keep}
+    confirm: Vider
+  save_request:
+    title: Enregistrer la requête
+    name: Nom de la requête
+    folder_label: Dossier
+    no_folder: Hors dossier
+    new_folder: Nouveau dossier…
+    new_folder_name: Nom du dossier
+  rename_request:
+    title: Renommer « %{name} »
+  folder:
+    new_title: Nouveau dossier
+    new_sub_title: Nouveau dossier dans « %{parent} »
+    rename_title: Renommer le dossier « %{name} »
+    name: Nom du dossier
+    delete_title: Supprimer le dossier « %{name} » ?
+    delete_body: Il contient %{folders} sous-dossiers et %{count} requêtes. « Conserver le contenu » les remonte d’un niveau ; « Tout supprimer » les supprime aussi, avec leurs variables de dossier. Les variables de ce dossier sont supprimées dans les deux cas.
+    delete_empty_body: Ce dossier est vide. Ses variables de dossier seront supprimées.
+    delete_keep: Conserver le contenu
+    delete_all: Tout supprimer
+    uncategorized: Hors dossier
+    root: Niveau supérieur
+    move_request_title: Déplacer la requête vers…
+    move_folder_title: Déplacer le dossier vers…
+    target: Destination
+    move_ok: Déplacer
+    error_empty: Le nom ne peut pas être vide.
+    error_too_long: Le nom est trop long (128 octets au maximum).
+    error_taken: Un dossier portant ce nom existe déjà ici.
+    error_cycle: Un dossier ne peut pas être déplacé dans lui-même ni dans ses sous-dossiers.
+    error_missing: Ce dossier n’existe plus.
+store:
+  unavailable: "Stockage indisponible : %{error}"
+  write_failed: "Impossible d’écrire dans le stockage : %{error}"
+update:
+  idle: Pas encore vérifié (version actuelle v%{current})
+  checking: Recherche de mises à jour…
+  up_to_date: À jour (v%{current})
+  available: La v%{version} est disponible
+  downloading: Téléchargement %{downloaded} / %{total}
+  downloaded: "%{downloaded} téléchargés"
+  installing: Installation…
+  staged: v%{version} installée ; redémarrez pour l’appliquer
+  failed: "Échec de la mise à jour : %{error}"
+settings:
+  title: Paramètres
+  reset: Rétablir les valeurs par défaut
+  general: Général
+  request: Requête
+  data: Données
+  about: À propos
+  appearance: Apparence
+  theme: Thème
+  theme_desc: « Système » suit automatiquement l’apparence de macOS
+  language: Langue
+  system: Système
+  app_menu_entry: Ajouter au menu des applications
+  app_menu_entry_desc: "Écrit un lanceur et une icône dans ~/.local/share pour que GetCat apparaisse dans la grille d’applications et le dock. Le lanceur pointe vers cet exécutable : si vous le déplacez, réactivez l’option. Désactivez-la pour le supprimer."
+  language_desc: « Suivre le système » choisit parmi vos langues préférées et utilise l’anglais à défaut
+  render_mode: Mode de rendu et d’animations
+  render_mode_desc: « Par défaut » limite la fréquence des animations pour économiser le processeur et la batterie. « Qualité prioritaire » débloque le taux de rafraîchissement natif (120 Hz+), les ressorts physiques et des mises à jour plus rapides.
+  render_mode_default: Par défaut
+  render_mode_quality: Qualité prioritaire
+  editor_font_family: Police de l’éditeur
+  editor_font_family_desc: Police à chasse fixe utilisée pour les requêtes, les réponses et les autres textes de code
+  editor_font_default: Par défaut
+  editor_font_search: Rechercher une police…
+  editor_font_unavailable: "%{font} (indisponible, police par défaut utilisée)"
+  editor_font_size: Taille de police de l’éditeur
+  editor_font_size_desc: Taille de la police à chasse fixe du corps de la requête et de la réponse (px)
+  history: Historique
+  history_max_entries: Entrées conservées
+  history_save_responses: Enregistrer les réponses
+  history_save_responses_desc: Conserve les en-têtes et le corps des réponses avec chaque entrée pour pouvoir les comparer. Les réponses peuvent contenir des jetons ou des données personnelles.
+  history_max_body_kb: Taille max. du corps enregistré (Ko)
+  history_clear: Effacer l’historique (%{count})
+  history_clear_confirm: Cliquez à nouveau pour effacer
+  timeout: Délai d’expiration
+  timeout_total: Délai total (s)
+  timeout_desc: Durée maximale de la connexion jusqu’au dernier octet ; 0 signifie illimité. Le délai de connexion est fixé à 10 s
+  redirects: Redirections
+  follow_redirects: Suivre les redirections 3xx
+  follow_redirects_desc: Si désactivé, les réponses 301 / 302 sont affichées telles quelles
+  max_redirects: Nombre maximal de redirections
+  security: Sécurité
+  verify_tls: Vérifier les certificats TLS
+  verify_tls_desc: "Activé par défaut : un certificat invalide fait échouer la négociation. Désactivez-le pour déboguer des services locaux auto-signés ; les problèmes de certificat restent détectés et affichés dans l’onglet Certificat de la réponse."
+  cookies: Cookies
+  cookies_enabled: Enregistrer et envoyer les cookies
+  cookies_enabled_desc: Conserve les cookies des réponses et les renvoie avec les requêtes suivantes. Chaque environnement a son propre stockage, géré dans le panneau Cookies à droite.
+  client_certs: Certificats client (mTLS)
+  client_certs_desc: Présente un certificat aux hôtes qui exigent le TLS mutuel. *.example.com correspond aux sous-domaines ; un hôte exact l’emporte sur un joker.
+  client_cert_host: Hôte
+  client_cert_host_placeholder: api.example.com ou *.example.com
+  client_cert_password: Mot de passe PKCS#12
+  client_cert_choose_cert: Certificat (PEM)…
+  client_cert_choose_key: Clé privée (PEM)…
+  client_cert_choose_p12: Fichier .p12 / .pfx…
+  client_cert_no_file: Aucun fichier
+  client_cert_add: Ajouter le certificat
+  client_cert_empty: Aucun certificat client.
+  client_cert_error_host: Saisissez un hôte.
+  client_cert_error_load: "Impossible de charger le certificat : %{error}"
+  client_cert_remove_aria: Supprimer le certificat de %{host}
+  proxy: Proxy
+  proxy_mode: Mode
+  proxy_mode_desc: "Système : suit HTTP_PROXY / HTTPS_PROXY / NO_PROXY et les réglages du système ; Aucun : connexion toujours directe."
+  proxy_system: Système
+  proxy_manual: Manuel
+  proxy_none: Aucun
+  proxy_url: URL du proxy
+  proxy_url_desc: Mode manuel uniquement. http://, https:// ou socks5://, avec user:pass@ en option. Les {{variables}} sont prises en charge.
+  proxy_no_proxy: Liste d’exclusion
+  proxy_no_proxy_desc: Hôtes, IP ou CIDR en connexion directe, séparés par des virgules, p. ex. localhost, 127.0.0.1, .internal.example.com
+  proxy_invalid: URL de proxy invalide (%{error}). Les requêtes échoueront tant qu’elle n’est pas corrigée.
+  storage: Stockage
+  storage_desc: Les requêtes enregistrées, les brouillons et les paramètres sont stockés ici sous forme de fichiers JSON ; sauvegardez-les ou gérez-les avec Git
+  key_storage: Stockage des clés
+  key_storage_desc: Choisissez où GetCat enregistre les clés locales, identités de chiffrement et identifiants de synchronisation
+  use_os_keychain: Utiliser le trousseau système
+  use_os_keychain_desc: "Désactivé par défaut : les clés restent dans un fichier local restreint (0600) du dossier de données sans demander l’accès au trousseau système. Activez pour utiliser le trousseau macOS ou Windows DPAPI."
+  use_os_keychain_unsupported: Le trousseau système n’est pas pris en charge sur cette plateforme ; les clés restent dans un fichier local restreint (0600).
+  keychain_migrating: Migration des clés…
+  keychain_migrated: Stockage des clés mis à jour (%{count} clé(s) migrée(s))
+  keychain_switched: Stockage des clés mis à jour
+  keychain_migration_failed: "Impossible de changer le stockage des clés : %{error}"
+  data_dir: Dossier de données
+  choose_data_dir: Choisir un dossier
+  reset_data_dir: Rétablir le dossier par défaut
+  migrate_data_dir: Migrer depuis le dossier système par défaut
+  next_data_dir: Dossier après redémarrage
+  data_dir_restart: Les changements prennent effet au redémarrage. Les données existantes ne sont pas déplacées automatiquement.
+  data_dir_migration_desc: Copie un instantané du dossier système par défaut vers une destination sans données GetCat. La source est conservée ; les modifications ultérieures restent dans le dossier actuel.
+  system_data_dir: Dossier système par défaut (source de migration)
+  data_dir_changed: Dossier enregistré. Redémarrez GetCat pour l’utiliser.
+  data_dir_copied: "%{count} fichiers copiés. Redémarrez GetCat pour les charger."
+  data_dir_error: "Échec de l’opération de stockage : %{error}"
+  data_source_empty: Le dossier système par défaut ne contient aucune donnée à migrer.
+  data_target_not_empty: La destination contient déjà des données GetCat. La migration ne les écrasera pas.
+  data_same_dir: La destination est déjà le dossier système par défaut.
+  data_incomplete_migration: Ce dossier contient une migration incomplète. Conservez ses fichiers et choisissez un autre dossier de données.
+  data_overlap: Les dossiers source et destination ne doivent pas être imbriqués.
+  data_unsupported_file: Cette opération ne prend pas en charge les liens symboliques ou fichiers spéciaux.
+  data_dir_busy: Mise à jour du stockage…
+  data_dir_select_first: Choisissez un autre dossier avant la migration pour éviter que l’espace de travail actuel n’écrase les données copiées.
+  data_dir_unavailable: (stockage indisponible)
+  reveal_finder: Afficher dans le Finder
+  reveal_folder: Ouvrir le dossier
+  about_blurb: Un outil de débogage HTTP construit avec gpui et gpui-component.
+  star_prompt: GetCat vous plaît ? Une étoile sur GitHub encouragera beaucoup l’auteur.
+  star_button: Mettre une étoile sur GitHub
+  version: Version
+  author: Auteur
+  license: Licence
+  website: Site officiel
+  repository: Dépôt
+  updates_page: Mises à jour
+  check_on_launch: Rechercher automatiquement les mises à jour
+  check_on_launch_desc: Vérifie peu après le démarrage, puis une fois par jour tant que GetCat reste ouvert
+  update_trouble: Si la mise à jour échoue, téléchargez le dernier installateur depuis le site officiel
+  official_download: Télécharger depuis le site
+  update_source: Source des mises à jour
+  update_source_desc: En mode automatique, le miroir de Chine continentale est utilisé quand l’interface est en chinois simplifié, sinon GitHub Releases ; les deux distribuent des versions signées identiques
+  update_unsupported: Pas de mise à jour automatique sur cette plateforme ; téléchargez depuis la page des versions
+  install_update: Télécharger et installer
+  restart: Redémarrer
+  retry: Réessayer
+  check_updates: Rechercher les mises à jour
+  releases: Versions
+  whats_new: Nouveautés de la v%{version}
+  update_dev_build: Les versions de développement ne peuvent pas se mettre à jour sur place ; téléchargez depuis la page des versions
+  update_translocated: Déplacez GetCat dans le dossier Applications avant de mettre à jour
+  search_placeholder: Rechercher dans les paramètres…
+  no_results: Aucun paramètre correspondant sur cette page
+  general_subtitle: Apparence, langue et typographie de l’éditeur
+  request_subtitle: Délais, redirections, TLS, cookies, proxy et certificats clients
+  data_subtitle: Emplacement de stockage local et conservation de l’historique
+  updates_subtitle: Vérification automatique des mises à jour et source
+  about_subtitle: Informations sur l’application, liens et licences open source
+  about_app_info: Application
+  about_support: Soutenir
+  open_source: Licences open source
+  app_license: Licence du projet
+  third_party_components: Composants tiers
+  third_party_desc: Paquets open source et licences inclus avec GetCat
+  third_party_note: GetCat est distribué sous licence Apache 2.0. Les dépendances à copyleft faible (MPL-2.0) sont utilisées sans modification.
+  view_license: Voir la licence
+  view_third_party: Voir les composants
+  back_to_about: Retour à À propos
+  third_party_search: Filtrer par paquet ou licence…
+  third_party_empty: Aucun composant tiers correspondant
+  copy_license: Copier le texte complet de la licence
+  open_repository: Ouvrir le dépôt amont
+folder_settings:
+  title: Paramètres du dossier
+  description: Les requêtes de ce dossier et de ses sous-dossiers héritent de ces paramètres. Les en-têtes et l’authentification propres à une requête sont prioritaires.
+  base_url: URL de base
+  base_url_placeholder: https://api.example.com ou {{host}}
+  base_url_hint: Ajoutée devant les URL vides ou commençant par « / ». L’URL de base du dossier le plus proche l’emporte.
+  headers: En-têtes
+  missing: Ce dossier n’existe plus.
+cookies:
+  title: Cookies
+  scope_env: "Environnement : %{name}"
+  scope_global: Aucun environnement (stockage partagé)
+  add: Ajouter
+  clear: Tout effacer
+  edit: Modifier
+  edit_aria: Modifier le cookie %{name}
+  delete: Supprimer
+  delete_aria: Supprimer le cookie %{name}
+  save: Enregistrer
+  name: Nom
+  value: Valeur
+  domain: Domaine
+  path: Chemin
+  session: Session
+  empty: Aucun cookie pour l’instant. Les cookies reçus dans cet environnement apparaîtront ici.
+  disabled_hint: Les cookies sont désactivés dans Réglages → Requête ; ils ne sont ni enregistrés ni envoyés.
+  error_name: Le nom est obligatoire.
+  error_domain: Le domaine est obligatoire.
+  error_invalid: "Cookie invalide : %{detail}"
+compare:
+  title: Comparer les réponses
+  loading: Comparaison…
+  identical: Les deux réponses sont identiques
+  summary: "%{deleted} ligne(s) supprimée(s), %{inserted} ligne(s) ajoutée(s)"
+  aria: Différences ligne par ligne
+  no_body: Cette entrée n’a pas de réponse enregistrée. Activez « Enregistrer les réponses » dans Réglages › Données.
+  no_current: L’onglet actuel n’a pas de réponse texte à comparer
+  too_large: Les réponses de plus de %{limit} ne peuvent pas être comparées
+  truncated_note: Le corps enregistré a été tronqué à la limite ; sa fin apparaît comme une différence
+  history_title: "Historique : %{method} %{url} (%{status})"
+  current_title: "Actuelle : %{method} %{url} (%{status})"
+palette:
+  placeholder: Rechercher commandes, requêtes, dossiers, environnements, historique…
+  aria: Palette de commandes
+  no_results: Aucun résultat
+  no_environment: Aucun environnement
+  environment: "Environnement : %{name}"
+  active: Actif
+  untitled: Requête sans titre
+  group:
+    commands: Commandes
+    saved: Enregistrées
+    folders: Dossiers
+    environments: Environnements
+    history: Historique
+  cmd:
+    new_tab: Nouvel onglet
+    save: Enregistrer la requête
+    send: Envoyer la requête
+    settings: Ouvrir les réglages
+    toggle_theme: Changer de thème
+    toggle_sidebar: Afficher / masquer la barre latérale
+    import_curl: Importer cURL
+    import_collection: Importer une collection
+    variables: Variables
+    cookies: Cookies
+    code_gen: Générer du code
+    open_history: Ouvrir l’historique
+    clear_history: Vider l’historique…
+runner:
+  skipped_non_http: "%{count} requête(s) WebSocket/MCP ne sont pas exécutées par le lanceur"
+  title: Exécuter la collection
+  folder: Dossier
+  folder_placeholder: Choisir un dossier…
+  no_folder: Choisissez un dossier pour exécuter ses requêtes.
+  empty: Ce dossier ne contient aucune requête enregistrée.
+  requests: Requêtes (%{enabled}/%{total})
+  include: Inclure « %{name} »
+  move_up: Monter « %{name} »
+  move_down: Descendre « %{name} »
+  select_all: Tout
+  select_none: Aucun
+  iterations: Itérations
+  delay: Délai entre les requêtes (ms)
+  stop_on_failure: Arrêter au premier échec
+  keep_variables: Conserver les modifications de variables
+  keep_variables_hint: Les valeurs écrites par les étapes préalables et les extractions sont enregistrées à la fin.
+  data: Fichier de données
+  choose_data: Choisir CSV / JSON…
+  data_rows: "%{name} · %{rows} ligne(s), une itération chacune"
+  data_error: "Impossible de lire le fichier de données : %{error}"
+  clear_data: Retirer le fichier de données
+  run: Exécuter
+  stop: Arrêter
+  progress: Exécution %{done} / %{total}
+  summary: "%{passed} réussie(s), %{failed} échouée(s) · %{duration}"
+  cancelled: Arrêté manuellement
+  stopped: Arrêté au premier échec
+  error: "L'exécution a échoué : %{error}"
+  export_json: Exporter en JSON…
+  export_junit: Exporter en JUnit…
+  exported: Rapport enregistré dans %{path}
+  export_failed: "Impossible d'enregistrer le rapport : %{error}"
+  iteration: "#%{n}"
+  no_status: pas de réponse
+  results_truncated: Affichage des %{shown} premiers résultats sur %{total}
+  results_aria: Résultats de l'exécution
+  requests_aria: Requêtes à exécuter
+ws:
+  stats_line: ↑ %{sent} · %{sent_bytes}   ↓ %{received} · %{received_bytes}
+  handshake_headers: En-têtes de handshake
+  handshake_params: Paramètres
+  handshake_hint: Envoyés lors du handshake ; reconnectez-vous pour appliquer les modifications.
+  templates_empty: Enregistrez un message depuis l’éditeur pour le réutiliser ici.
+  filter_all: Tous
+  filter_sent: ↑ Envoyés
+  filter_received: ↓ Reçus
+  filter_placeholder: Filtrer les messages…
+  filter_aria: Filtrer les messages
+  filter_no_match: Aucun message ne correspond au filtre
+  empty_title: Se connecter à un serveur WebSocket
+  empty_body: Saisissez une URL ws:// ou wss:// puis connectez-vous. Les messages envoyés et reçus s’affichent ici.
+  connect: Connecter
+  disconnect: Déconnecter
+  send: Envoyer le message
+  save_template: Enregistrer comme modèle
+  format_json_tooltip: Réindenter le message JSON
+  templates: Messages enregistrés
+  template_default_name: Message %{n}
+  template_use_aria: Insérer le message enregistré %{name}
+  template_delete_aria: Supprimer le message enregistré %{name}
+  composer_aria: Message WebSocket
+  hint: Les {{variables}} sont remplacées à l'envoi. Les proxys et certificats client ne sont pas utilisés pour WebSocket.
+  busy: La connexion ne suit pas ; message non envoyé
+  status_idle: Non connecté
+  status_connecting: Connexion…
+  status_open: Connecté (HTTP %{status})
+  status_closing: Fermeture…
+  status_closed: Fermé (code %{code}) %{reason}
+  status_failed: "Échec de la connexion : %{error}"
+  dir_sent: Envoyé
+  dir_received: Reçu
+  message_count: "%{count} messages"
+  clear: Effacer
+  scroll_to_bottom: Faire défiler vers le bas
+  timeline_empty: "Connectez-vous puis envoyez un message : les messages envoyés et reçus s'affichent ici"
+  binary_preview: Binaire · %{size}
+  error_invalid_url: "URL ws:// ou wss:// invalide : %{url}"
+  error_invalid_header: "En-tête invalide : %{name}"
+  error_timeout: Délai de la poignée de main dépassé
+  error_http: Le serveur a refusé la mise à niveau (HTTP %{status})
+  detail_aria: Contenu du message WebSocket sélectionné
+  kind_text: Texte
+  kind_binary: Binaire
+mcp:
+  search_placeholder: Rechercher…
+  search_aria: Rechercher des outils, ressources et prompts
+  connect: Connecter
+  version_stateless: "%{version} (sans état)"
+  version_session: "%{version} (session)"
+  status_idle: Non connecté
+  status_connecting: Connexion…
+  status_connected: Connecté
+  status_connected_to: Connecté à %{server}
+  tab_tools: Outils
+  tab_resources: Ressources
+  tab_prompts: Prompts
+  list_empty: Rien ici
+  call: Appeler
+  read: Lire
+  get: Obtenir
+  form_error: "%{field} : %{message}"
+  kind_string: Texte
+  kind_number: Nombre
+  kind_integer: Entier
+  kind_json: JSON
+  tool_error: L'outil a signalé une erreur
+  notifications: Notifications (%{count})
+  error_http: "HTTP %{status} : %{body}"
+  error_rpc: "Erreur du serveur %{code} : %{message}"
+  error_invalid: "Réponse inattendue : %{detail}"
+  error_not_initialized: Non connecté ; cliquez d'abord sur Connecter
+  error_invalid_url: "URL invalide : %{url}"
+  reconnect: Reconnecter
+  counts: "%{tools} outils · %{resources} ressources · %{prompts} prompts"
+  headers_link: En-têtes et auth (%{count})
+  settings_headers: En-têtes
+  settings_params: Paramètres
+  empty_title: Déboguer un serveur MCP
+  empty_body: Saisissez l’URL du serveur ci-dessus et connectez-vous pour parcourir ses outils, ressources et prompts et les appeler via un formulaire.
+  select_hint: Choisissez un élément à gauche
+  invoke_shortcut: ⌘/Ctrl+Entrée l’exécute aussi
+  result_tab: Résultat
+  jsonrpc_tab: JSON-RPC
+  wire_response: Réponse (Output)
+  wire_request: Requête (Input)
+  wire_empty: Aucune charge utile JSON-RPC brute pour cet appel
+  result_aria: Résultat de l’appel MCP
+  result_empty: Le résultat du dernier appel s’affiche ici
+  running: En cours…
+  failed: Échec
+  success_ms: OK · %{ms} ms
+  status_failed: Échec de la connexion
+  version_aria: "Version du protocole : %{version}"
+model_compare:
+  title: Comparer les modèles
+  hint: Envoie une même invite à plusieurs requêtes LLM enregistrées. Placez {{prompt}} dans le corps de chaque requête à l'endroit voulu.
+  pick: Requêtes enregistrées (choisissez 2 à %{max})
+  no_saved: Aucune requête enregistrée
+  max_columns: Au plus %{max} requêtes peuvent être comparées
+  need_two: Choisissez au moins deux requêtes
+  prompt: Invite
+  run: Lancer
+  stop: Arrêter
+  idle: Pas encore lancé
+  waiting: En attente du premier jeton…
+  no_text: Aucun texte reconnu dans la réponse
+  ttft: Délai du premier jeton
+  duration: Durée totale
+  tokens: Jetons entrée / sortie
+  throughput: Débit
+  cost: Coût estimé
+  price_in: Prix par million de jetons en entrée pour %{name}
+  price_out: Prix par million de jetons en sortie pour %{name}
+  price_hint: "Prix par million de jetons : entrée · sortie"
+info:
+  remote_addr: Adresse distante
+  final_url: URL finale
+  alt_svc_h3: Ce serveur annonce HTTP/3 (Alt-Svc). Choisissez HTTP/3 dans les options de la requête pour l’essayer.
+adv:
+  connection_title: Connexion
+  connection: Connexion
+  connection_new: Nouvelle connexion
+  connection_reused: Connexion existante réutilisée
+  protocol: Protocole
+  redirect_chain: Chaîne de redirections
+  diagnostics_title: Diagnostic de la réponse
+security:
+  title: Sécurité de la connexion
+  tls_version: Version TLS
+  cipher_suite: Suite de chiffrement
+  key_exchange: Échange de clés
+  pq_tag: Post-quantique
+  pq_short: PQ
+  classic_tag: Classique (non post-quantique)
+  earlier_handshake: Cette requête a réutilisé une connexion ; les paramètres TLS ci-dessus proviennent de la négociation qui l’a ouverte.
+  plaintext: "HTTP en clair : cette requête n’était pas chiffrée."
+  hsts: HSTS
+  hsts_declared: Déclarée pour %{seconds} s
+  hsts_missing: Cette réponse ne contient aucun en-tête HSTS
+  hsts_insecure: Reçue via HTTP en clair et ignorée par les navigateurs
+  hsts_ip_address: HSTS ne s’applique pas aux adresses IP
+  hsts_invalid: Déclaration non valide
+  hsts_clear: Demande de suppression de la politique (max-age=0)
+  hsts_subdomains: Inclut les sous-domaines
+  hsts_host_only: Cet hôte uniquement
+  hsts_preload: Inclut la directive preload
+  hsts_no_preload: Sans directive preload
+  hsts_header: En-tête HSTS
+  hsts_empty: Valeur vide
+  hsts_multiple: Plusieurs en-têtes HSTS reçus. Seul le premier est affiché.
+  tls_verification_disabled: La vérification du certificat TLS était désactivée pour cette requête.
+  probe_title: Capacités du serveur
+  probe_hint: Effectue quelques négociations supplémentaires pour vérifier les versions TLS, l’échange de clés post-quantique et HTTP/2 pris en charge par le serveur.
+  probe_now: Vérifier
+  probe_now_tooltip: Vérifier maintenant puis après chaque réponse de cette requête
+  probe_running: Vérification…
+  probe_failed: "Vérification impossible : %{reason}"
+  probe_proxied: cette requête passe par un proxy, et une vérification directe le contournerait
+  probe_pq: Post-quantique
+  probe_target: "%{target} vérifié en direct ; les certificats ne sont pas validés pendant la vérification."
+  supported: Pris en charge
+  unsupported: Non pris en charge
+  unknown: Inconnu
+timeline:
+  prepare: Préparation
+  dns: DNS
+  connect: TCP
+  tls: TLS
+  wait: Attente
+  download: Téléchargement
+  prepare_hint: Variables, opérations préalables et signature avant l’envoi
+  dns_hint: Résolution du nom d’hôte en adresse IP
+  connect_hint: Ouverture de la connexion TCP (vers le proxy le cas échéant)
+  tls_hint: "Négociation TLS : version, chiffrement, clés et vérification du certificat"
+  wait_hint: De l’envoi de la requête à la réception des en-têtes (traitement serveur + réseau)
+  download_hint: Réception du corps de la réponse
+  collapse: Réduire la chronologie
+  expand: Développer la chronologie
+  failed_at: "Échec pendant : %{phase}"
+  reused: Connexion réutilisée
+  new_connection: Nouvelle connexion
+  aria: "Chronologie de la requête : %{summary}"
+request_options:
+  tooltip: Options de la requête
+  title: Options de la requête
+  subtitle: S’appliquent uniquement à cette requête et sont enregistrées avec elle
+  protocol: Protocole
+  tls: Version TLS
+  tls_desc: Auto privilégie TLS 1.3 et se replie sur 1.2. Les versions antérieures à 1.2 ne sont pas prises en charge.
+  security_probe: Vérifier la sécurité de la connexion
+  security_probe_desc: Après chaque réponse, vérifie les versions TLS, l’échange de clés post-quantique et HTTP/2 pris en charge. Résultats dans « Avancé ».
+  experimental: Expérimental
+  fresh_connection: Ne pas réutiliser les connexions
+  fresh_connection_desc: Ouvre une nouvelle connexion à chaque fois pour mesurer DNS, TCP et TLS en entier
+  disable_pq: Désactiver l’échange de clés post-quantique
+  disable_pq_desc: N’offre que les groupes ECDHE classiques, pour diagnostiquer les équipements intermédiaires qui gèrent mal les grosses négociations
+  reset: Rétablir les valeurs par défaut
+  http3_desc: "HTTP/3 fonctionne sur QUIC (UDP) : https uniquement, toujours TLS 1.3, jamais via un proxy."
+  http3_tls12_conflict: "HTTP/3 utilise toujours TLS 1.3 : impossible de le combiner avec « TLS 1.2 uniquement »."
+headers_presets:
+  section_title: En-têtes de requête
+  button: En-têtes courants
+  panel_title: En-têtes courants
+  panel_aria: Sélecteur d’en-têtes courants
+  search_placeholder: Filtrer les en-têtes (ex. ws, mcp, sse, cors, uuid)…
+  search_aria: Filtrer les en-têtes courants
+  cat_all: Tous
+  cat_content: Contenu
+  cat_streaming: Flux & Connexion
+  cat_caching: Cache
+  cat_auth: Auth & Sécurité
+  cat_browser: Navigateur & CORS
+  cat_proxy: Proxy
+  cat_tracing: Traçage & API
+  cat_websocket: WebSocket
+  cat_mcp: MCP
+  added: Ajouté
+  replace: Remplacer
+  add_aria: "Ajouter l’en-tête %{name} : %{value}"
+  empty: Aucun en-tête correspondant
+  desc:
+    accept_json: Demander une réponse au format JSON
+    accept_sse: Demander un flux SSE (désactive la mise en tampon compressée)
+    accept_xml: Demander une réponse au format XML
+    content_type_json: Déclarer le corps de la requête en JSON
+    content_type_form: Déclarer le corps en formulaire encodé URL
+    content_type_text: Déclarer le corps en texte brut UTF-8
+    accept_language: Indiquer les langues préférées pour la réponse
+    accept_encoding_identity: Désactiver la compression (utile pour le débogage SSE ou brut)
+    accept_encoding_compressed: Annoncer explicitement la prise en charge gzip, Brotli et Zstd
+    last_event_id: Reprendre un flux SSE depuis le dernier identifiant d’événement
+    connection_close: Demander la fermeture de la connexion après la réponse
+    keep_alive: Suggérer le délai d’inactivité et le nombre max de requêtes
+    expect_continue: Vérifier l’acceptation du serveur avant un gros téléversement
+    cache_control_no_cache: Forcer la revalidation du cache auprès du serveur d’origine
+    cache_control_no_store: Interdire la mise en cache de la requête et de la réponse
+    pragma_no_cache: Directive anti-cache HTTP/1.0 pour anciens proxys
+    if_none_match: GET conditionnel via ETag pour tester 304 Not Modified
+    if_match: "Verrou optimiste : exécuter seulement si l’ETag correspond"
+    if_modified_since: Renvoyer la ressource seulement si modifiée après cette date
+    range_bytes: Demander une plage d’octets pour tester 206 Partial Content
+    authorization_bearer: Jeton Bearer (remplace l’onglet Auth)
+    x_api_key: En-tête personnalisé courant pour clé API
+    cookie: Envoyer manuellement un Cookie pour tester une session
+    x_csrf_token: Jeton de protection contre le CSRF
+    x_xsrf_token: Jeton XSRF utilisé par Axios, Angular et Spring
+    origin: Simuler une origine navigateur pour tester les en-têtes CORS
+    referer: Simuler l’URL de la page d’origine (contrôles anti-hotlink)
+    user_agent_chrome: Imiter un User-Agent Chrome de bureau
+    cors_request_method: Méthode cible pour un pré-contrôle CORS OPTIONS manuel
+    cors_request_headers: En-têtes demandés pour un pré-contrôle CORS OPTIONS manuel
+    x_requested_with: Marquer la requête comme appel AJAX pour anciens backends
+    x_forwarded_for: Simuler l’IP client derrière un proxy (limites, géo)
+    x_real_ip: En-tête d’IP client couramment transmis par Nginx
+    x_forwarded_proto: Indiquer au backend le protocole d’origine (http / https)
+    x_forwarded_host: Indiquer au backend le nom d’hôte d’origine
+    forwarded: En-tête standard RFC 7239 de transfert par proxy
+    x_request_id: Identifiant unique de requête avec UUID dynamique
+    x_correlation_id: Identifiant de corrélation inter-services avec UUID
+    traceparent: En-tête W3C Trace Context pour le traçage OpenTelemetry
+    idempotency_key: Clé d’idempotence pour éviter les écritures en double
+    x_http_method_override: Substituer la méthode HTTP via POST derrière un pare-feu
+    prefer: Préférence RFC 7240 (ex. return=minimal, respond-async)
+    ws_subprotocol_graphql: Négocier le sous-protocole graphql-transport-ws pour les abonnements GraphQL
+    ws_subprotocol_custom: Négocier un sous-protocole applicatif lors du handshake WebSocket
+    ws_extensions_deflate: Demander la compression de trames RFC 7692 permessage-deflate
+    mcp_protocol_version: En-tête de version du protocole MCP (pour tests HTTP manuels)
+    mcp_session_id: En-tête d’identifiant de session MCP (pour tests HTTP manuels)
+    x_tenant_id: En-tête d’identification de locataire courant pour passerelles MCP et API
+    x_workspace_id: En-tête de contexte d’espace de travail pour serveurs et passerelles MCP
+    x_client_id: Identifiant d’application cliente pour passerelles et journaux d’audit
+diag:
+  target_placeholder: Saisissez une IP, un domaine ou une URL (ex. api.example.com)
+  start: Démarrer
+  stop: Arrêter
+  options_aria: "Options de diagnostic : %{summary}"
+  opt_ip_family: Famille IP
+  opt_max_hops: Sauts maximum
+  opt_public_dns: DNS public de comparaison
+  opt_resolve_ptr: DNS inverse (PTR) des sauts
+  hops_count: "%{count} sauts"
+  status_running: En cours · %{elapsed}
+  status_done: Terminé en %{elapsed}
+  copy_report: Copier le rapport Markdown
+  tab_overview: Aperçu
+  tab_dns: DNS
+  tab_route: Traceroute
+  tab_tls: TLS et certificats
+  empty_title: Diagnostic réseau
+  empty_desc: Analysez la sortie locale, les enregistrements DNS, la latence IPv4/IPv6, le traceroute et les certificats TLS/QUIC pour toute IP, domaine ou URL.
+  detail_idle_hint: Cliquez sur Démarrer pour afficher les détails DNS, traceroute, latence et TLS.
+  probing: Analyse…
+  failed: Échec
+  unreachable: Inaccessible
+  proxy_active: Proxy actif
+  proxy_direct: Direct
+  proxy_bypass_note: "Remarque : DNS, TCP/ICMP et traceroute utilisent directement la pile réseau du système (le proxy HTTP ne s’applique pas ; les VPN TUN apparaissent dans les sauts)."
+  loss_fmt: perte %{pct}%
+  tls_unavailable: Sans TLS
+  tls_skipped: Ignoré
+  tls_not_applicable: L’analyse TLS est ignorée pour les cibles HTTP en clair sur le port 80.
+  cert_days_left: "%{days} j restants"
+  route_hops_reached: "%{hops} sauts"
+  route_incomplete: "%{hops} sauts (incomplet)"
+  route_dest_timeout: La destination n’a pas répondu
+  route_hops_progress: "%{count} sauts détectés"
+  route_empty: Aucun saut traceroute n’a répondu.
+  card_egress: Sortie et proxy
+  card_dns: Résolution DNS
+  card_latency: Latence
+  card_tls: TLS et protocoles
+  card_route: Itinéraire
+  tag_loopback: Boucle locale
+  tag_fake_ip: Fake-IP
+  tag_cgnat: CGNAT / TUN
+  tag_lan: LAN
+  tag_link_local: Lien local
+  warn_fake_ip: La cible résout vers %{ip} (plage Fake-IP 198.18.0.0/15, typique des proxies TUN).
+  warn_cgnat: L’IP cible %{ip} appartient à l’espace CGNAT / réseau virtuel (100.64.0.0/10 ou ULA).
+  warn_dns_mismatch: Le DNS système renvoie des IP privées/Fake-IP alors que le DNS public renvoie des IP publiques.
+  warn_ipv6_unreachable: IPv4 fonctionne mais TCP IPv6 a échoué ; un routage IPv6 défectueux peut ralentir les connexions.
+  warn_rate_limited: "Des sauts intermédiaires perdent des paquets mais la destination est à 0 % : limitation ICMP normale des routeurs."
+  section_egress: Sortie locale et proxy
+  label_proxy: Proxy HTTP
+  label_local_v4: IPv4 source locale
+  label_local_v6: IPv6 source locale
+  section_reachability: Joignabilité double pile (port %{port})
+  section_dns_compare: Comparaison des résolveurs
+  label_system_dns: DNS système (%{ms} ms)
+  label_public_dns: DNS public (%{server})
+  section_dns_records: Enregistrements DNS
+  no_records: Aucun enregistrement DNS retourné.
+  col_hop_node: Saut IP / Hôte
+  col_loss: Perte
+  col_rtt: Min / Moy / Max
+  col_bar: Latence
+  section_protocols: Matrice des protocoles
+  proto_pq: Post-quantique (ML-KEM)
+  supported: Pris en charge
+  unsupported: Non pris en charge
+  section_cert_chain: Chaîne de certificats
+  no_certs: Aucun certificat reçu.
+  cert_leaf: Certificat feuille
+  cert_chain_idx: "Certificat intermédiaire / CA #%{index}"
+  cert_subject: Sujet
+  cert_issuer: Émetteur
+  error_empty: Saisissez une IP, un domaine ou une URL pour démarrer.
+  error_invalid: "Cible invalide : %{detail}"
+  error_dns: "Échec de la résolution DNS : %{detail}"
+  error_no_ip_family: Aucune adresse ne correspond à la famille IP sélectionnée.
+  error_panicked: "La tâche de diagnostic a rencontré une erreur : %{detail}"
+workspaces:
+  title: Espaces de travail locaux
+  manage: Gérer les espaces de travail…
+  switcher_aria: Changer d'espace de travail
+  switcher_prefix: Espace
+  tab_list: Espaces
+  tab_security: Sécurité et clés
+  tab_sync: Synchro (S3 / WebDAV)
+  tab_network: Réseau local
+  name_placeholder: Nom de l'espace (ex. Payment API)
+  create_managed: Créer (géré)
+  create_external: Créer dans un dossier…
+  open_existing: Ouvrir un dossier…
+  move_to_folder: Déplacer vers un dossier…
+  relink_folder: Relier le dossier…
+  switch_action: Basculer
+  active_badge: Actif
+  read_only_badge: Lecture seule
+  storage_managed: Géré
+  storage_legacy: Racine par défaut
+  storage_external: Dossier externe
+  policy_valid: Politique de sécurité vérifiée (ML-DSA-65)
+  policy_unsigned: Espace hérité non signé (chiffrement disponible)
+  policy_tampered: "Alerte : signature de sécurité invalide (%{detail})"
+  encryption_toggle: Chiffrement post-quantique des secrets (ML-KEM-768 + X25519)
+  encryption_admin_only: Seuls les administrateurs peuvent modifier le chiffrement ou les membres.
+  my_public_key: Ma clé publique post-quantique
+  copy_public_key: Copier la clé publique
+  copied_notice: Copié dans le presse-papiers
+  recipients_title: Destinataires autorisés (Équipe / CI)
+  recipient_label_placeholder: Nom du membre ou CI
+  recipient_key_placeholder: Collez la clé publique post-quantique…
+  add_recipient: Ajouter
+  team_secret_title: Ajouter un secret d'équipe chiffré
+  secret_key_placeholder: Clé de variable (ex. API_TOKEN)
+  secret_value_placeholder: Valeur secrète
+  allowed_hosts_placeholder: Hôtes autorisés, séparés par des virgules (ex. *.company.com)
+  save_team_secret: Chiffrer et enregistrer
+  import_dotenv: Importer .env…
+  sync_now: Synchroniser
+  sync_save_config: Enregistrer la synchro
+  sync_copy_template: Copier le modèle partagé
+  sync_e2ee: Chiffrement de bout en bout (E2EE)
+  sync_read_only: Lecture seule (Pull uniquement)
+  sync_status_syncing: Synchronisation…
+  sync_status_done: "Synchronisé : %{pulled} reçus, %{pushed} envoyés, %{conflicts} conflits"
+  sync_conflicts_title: Conflits de synchronisation
+  conflict_keep_local: Garder local
+  conflict_use_remote: Utiliser distant
+  conflict_keep_both: Garder les deux
+  overrides_tls: Vérifier les certificats TLS (espace local)
+  overrides_proxy_placeholder: URL proxy de l'espace (vide pour hériter)
+  overrides_clear: Réinitialiser
+  git_conflict_banner: Conflit Git détecté dans %{count} fichier(s) ; corrigez-le pour recharger
+  leak_guard_title: Secret codé en dur détecté
+  leak_guard_body: Enregistrer des identifiants en clair dans un espace partagé risque de les exposer dans Git ou le stockage distant. Extrayez-les dans des variables {{secret}}.
+  leak_guard_save_anyway: Enregistrer quand même
+  prod_guard_label: Protégé (Prod)
+  missing_secrets_badge: "%{count} secret(s) local(aux) manquant(s)"
+  key_storage_local: "Stockage des clés : fichier local (trousseau système désactivé — configurable dans Paramètres → Données)"
+  key_storage_os: "Stockage des clés : trousseau système (configurable dans Paramètres → Données)"
+  identity_not_initialized: Identité de chiffrement de l’appareil non créée
+  identity_not_initialized_desc: Générez une identité locale ML-KEM-768 + ML-DSA-65 uniquement si vous utilisez des secrets d’équipe ou des politiques signées.
+  generate_identity: Générer l’identité
+  vault_locked_banner: Le coffre de secrets chiffré est verrouillé. Déverrouillez-le pour lire les secrets, ou activez le trousseau système dans Paramètres → Données si les clés y étaient stockées.
+  unlock_vault_action: Déverrouiller
+  remove_from_list: Retirer
+  confirm_delete_title: Retirer l'espace « %{name} » ?
+  confirm_delete_external_body: Cet espace pointe vers un dossier externe (ex. dépôt Git). GetCat le retirera uniquement de la liste et ne supprimera JAMAIS aucun fichier dans %{path}.
+  confirm_delete_synced_body: Cet espace est lié à un stockage distant (S3 / WebDAV). Le retirer déconnecte uniquement cet appareil sans jamais supprimer les fichiers distants.
+  confirm_delete_managed_body: Par défaut, l'espace est uniquement retiré de GetCat et les fichiers dans %{path} sont conservés. Cochez la case ci-dessous pour les supprimer définitivement.
+  delete_files_checkbox: Supprimer aussi définitivement les fichiers locaux et le cache (irréversible)
+  confirm_remove_action: Retirer de l'app
+  confirm_delete_permanently_action: Supprimer définitivement
+  create_section_title: Créer ou ouvrir un espace
+  list_section_title: Espaces enregistrés
+  field_name: Nom de l'espace
+  field_sync_backend: Backend de synchro
+  field_s3_endpoint: URL du point de terminaison
+  field_s3_bucket: Bucket
+  field_s3_prefix: Préfixe de chemin
+  field_s3_region: Région
+  field_s3_access_key: Access Key ID
+  field_s3_secret_key: Secret Access Key
+  field_dav_url: URL WebDAV
+  field_dav_user: Nom d'utilisateur
+  field_dav_pass: Mot de passe / Mot de passe d'app
+  field_recipient_label: Nom du membre / CI
+  field_recipient_key: Clé publique post-quantique
+  field_secret_key: Clé de variable
+  field_secret_value: Valeur secrète
+  field_allowed_hosts: Domaines autorisés
+  field_override_proxy: Proxy de l'espace
+  field_override_timeout: Délai d'expiration (s)
+  overrides_timeout_placeholder: Vide pour hériter du réglage global
+  s3_endpoint_placeholder: https://s3.us-east-1.amazonaws.com ou http://127.0.0.1:9000
+  name_required: Le nom de l'espace de travail ne peut pas être vide
+  secret_key_required: La clé de variable secrète ne peut pas être vide
+  invalid_timeout: Le délai doit être un entier positif ou nul
+  search_placeholder: Rechercher des espaces…
+  create_new_btn: Nouvel espace
+  open_existing_btn: Ouvrir un espace
+  view_details: Détails
+  more_actions: Plus d'actions
+  back_to_list: Retour aux espaces
+  switch_to_this: Basculer vers cet espace
+  default_badge: Par défaut
+  dir_missing_badge: Dossier manquant
+  policy_tampered_short: Signature invalide
+  enable_readonly_action: Activer la lecture seule
+  disable_readonly_action: Désactiver la lecture seule
+  detail_overview: Aperçu et stockage
+  detail_security: Chiffrement et accès
+  detail_sync: Synchronisation
+  detail_network: Requêtes et réseau
+  device_identity_title: Identité post-quantique de l'appareil
+  device_identity_desc: Partagée entre tous les espaces sur cet appareil. Partagez votre clé publique aux administrateurs pour déchiffrer les secrets d'équipe.
+  copy_admin_key: Copier clé admin
+  footer_identity_ready: Identité locale · ML-KEM %{fp}
+  wizard_create_title: Créer un espace de travail
+  wizard_open_title: Ouvrir un espace existant
+  wizard_tab_create: Créer nouveau
+  wizard_tab_open: Ouvrir existant
+  wizard_basic_info: Informations de base
+  wizard_storage_section: Stockage et synchronisation
+  wizard_encryption_section: Mode de chiffrement
+  wizard_submit_create: Créer l'espace
+  wizard_submit_open: Ouvrir l'espace
+  wizard_submit_pull_open: Récupérer et ouvrir
+  desc_placeholder: Description facultative (ex. APIs de paiement)
+  creator_label_placeholder: Nom affiché de l'admin (ex. admin)
+  alias_placeholder: Alias local facultatif
+  field_description: Description
+  field_color: Couleur
+  field_creator_label: Nom d'admin
+  field_storage_location: Stockage local
+  field_workspace_id: ID de l'espace
+  field_local_alias: Nom affiché local
+  field_local_cache_dir: Cache local
+  managed_path_hint: Stocké automatiquement dans %{path}, migré avec votre dossier de données global.
+  no_folder_selected: Aucun dossier sélectionné
+  select_folder_required: Veuillez d'abord choisir un dossier
+  git_detected_hint: "Dépôt Git détecté (branche : %{branch}). .gitignore et surveillance de fichiers seront activés."
+  dir_already_has_workspace: Ce dossier contient déjà un espace de travail GetCat.
+  switch_to_open_existing: Basculer vers Ouvrir existant →
+  switch_to_create_here: Créer un nouvel espace ici →
+  not_a_workspace_dir: Aucune donnée d'espace de travail GetCat trouvée dans ce dossier.
+  bind_remote_sync_now: Lier aussi une synchronisation distante (OSS / S3 / WebDAV)
+  switch_after_create: Basculer vers cet espace immédiatement après la création
+  recommended_badge: Recommandé
+  create_tab_local: Espace local
+  create_tab_local_desc: Usage personnel sur cet appareil. Stocké localement et non chiffré par défaut.
+  create_tab_shared: Espace partagé
+  create_tab_shared_desc: Collaboration d'équipe ou synchronisation multi-appareils via Git ou OSS / S3 / WebDAV.
+  wizard_local_storage_section: Stockage local
+  wizard_shared_sync_section: Collaboration et synchronisation
+  shared_transport_label: Méthode de partage
+  shared_transport_folder: Git / Dossier partagé
+  shared_transport_remote: Stockage distant (OSS / S3 / WebDAV)
+  local_enc_plaintext_label: Sans chiffrement (par défaut)
+  local_enc_plaintext_desc: Enregistre les variables directement dans le dossier local sans configuration de clé.
+  local_enc_local_desc: Chiffre les variables secrètes localement dans secrets.enc ; le JSON ne conserve que des emplacements.
+  local_plaintext_note: Idéal pour vos tests locaux personnels. Vous pourrez activer le chiffrement ou le partage plus tard.
+  local_switch_shared_hint: Besoin de partager des secrets d'équipe ou de synchroniser à distance ?
+  learn_encryption_docs: Guide du chiffrement ↗
+  learn_sync_docs: Docs de synchro ↗
+  enc_mode_pq: Chiffrement d'équipe post-quantique
+  enc_mode_pq_desc: Enveloppes ML-KEM-768 + X25519 et politique signée ML-DSA-65. Idéal pour les équipes Git / OSS.
+  enc_mode_passphrase: Mot de passe partagé d'équipe
+  enc_mode_passphrase_desc: PBKDF2-HMAC-SHA256 + ChaCha20-Poly1305. Déverrouillage des secrets partagés par phrase secrète.
+  enc_mode_local: Chiffrement local uniquement
+  enc_mode_local_desc: Les fichiers partagés ne contiennent que des emplacements ; chaque appareil chiffre ses propres secrets.
+  enc_mode_plaintext: Sans chiffrement (texte clair)
+  enc_mode_plaintext_desc: Écrit les valeurs en clair dans les fichiers partagés. Réservé aux démos ou environnements internes de confiance.
+  pq_identity_autogen_hint: Aucune identité post-quantique locale n'existe encore ; elle sera générée automatiquement.
+  plaintext_warning: "Attention : le mode en clair écrit les secrets directement dans les fichiers JSON partagés."
+  field_passphrase: Phrase secrète
+  field_passphrase_confirm: Confirmer la phrase
+  field_passphrase_optional: Phrase secrète (si chiffré)
+  field_set_passphrase: Nouvelle phrase (mode phrase secrète)
+  passphrase_placeholder: Saisir une phrase secrète robuste…
+  passphrase_confirm_placeholder: Confirmer la phrase secrète…
+  passphrase_unlock_placeholder: Saisir la phrase secrète pour déverrouiller…
+  passphrase_required: Veuillez saisir une phrase secrète
+  passphrase_mismatch: Les phrases secrètes ne correspondent pas
+  passphrase_verified: Phrase secrète vérifiée — prêt à déverrouiller
+  passphrase_invalid: Phrase secrète incorrecte
+  passphrase_card_title: Déverrouillage par phrase secrète
+  passphrase_saved_badge: Déverrouillé sur cet appareil
+  passphrase_needed_badge: Phrase secrète requise
+  passphrase_unlock_action: Vérifier et enregistrer
+  open_source_local: Dossier local (Git / Disque)
+  open_source_remote: Stockage distant (OSS / S3 / WebDAV)
+  open_local_section: Choisir un dossier d'espace existant
+  open_remote_section: Se connecter à un espace distant
+  open_local_display_section: Options de montage locales
+  open_as_readonly: Monter en lecture seule (ne jamais modifier les fichiers partagés)
+  inspect_preview_title: Aperçu d'inspection (lecture seule)
+  inspect_encryption_readonly: "Chiffrement et permissions détectés :"
+  inspect_stats: "%{requests} requêtes · %{envs} environnements · %{folders} dossiers"
+  legacy_no_id: Ancien format (sans meta)
+  perm_writable: Lecture/écriture
+  perm_readonly_disk: Dossier en lecture seule
+  role_admin: Admin
+  role_member: Membre autorisé
+  role_unauthorized: Clé non autorisée
+  role_local_owner: Propriétaire local
+  role_admin_desc: Vous pouvez modifier le chiffrement, gérer les membres/admins et éditer les secrets.
+  role_member_desc: Cet appareil peut déchiffrer les secrets d'équipe. Les changements de politique nécessitent un admin.
+  role_local_owner_desc: Espace local ou non signé. Vous pouvez configurer sa politique depuis cet appareil.
+  inspect_unauthorized_hint: Votre clé n'est pas encore autorisée. Vous pouvez ouvrir les requêtes non secrètes ; envoyez votre clé publique à un admin pour les secrets d'équipe.
+  duplicate_id_title: Même espace déjà enregistré (%{name} à %{path})
+  duplicate_relink_action: Mettre à jour le chemin (conserver historique)
+  duplicate_copy_action: Ouvrir en copie indépendante
+  detail_storage_card: Stockage et maintenance
+  detail_access_card: Protection d'accès locale
+  readonly_toggle_title: Montage lecture seule
+  readonly_toggle_desc: Empêche la modification des fichiers partagés tout en conservant brouillons et historique locaux.
+  gitignore_missing_hint: Dépôt Git détecté mais .gitignore ne contient pas les règles GetCat.
+  gitignore_fix_action: Ajouter les règles .gitignore
+  danger_zone_title: Retirer / Supprimer l'espace
+  danger_managed_desc: Retirer de la liste, avec option de suppression définitive des fichiers gérés.
+  danger_external_desc: Retire uniquement l'entrée de GetCat. Les dossiers externes et données distantes ne sont jamais supprimés.
+  your_role_in_workspace: Votre rôle dans cet espace
+  encryption_admin_can_change: En tant qu'admin/propriétaire, vous pouvez changer le mode de chiffrement.
+  switch_mode_action: Activer ce mode
+  admins_title: Administrateurs (ML-DSA-65)
+  admins_empty_hint: Aucun administrateur signé pour le moment.
+  this_device_badge: Cet appareil
+  field_admin_label: Nom d'admin
+  field_admin_key: Clé publique ML-DSA-65
+  admin_label_placeholder: Nom de l'admin de secours
+  admin_key_placeholder: Collez la clé publique admin ML-DSA-65…
+  add_admin_action: Ajouter un admin
+  name_and_key_required: Le nom et la clé publique sont requis
+  field_recipient_role: Rôle
+  recipient_role_member: Membre
+  recipient_role_ci: CI
+  team_secrets_empty_hint: Aucun secret d'équipe chiffré enregistré.
+  team_secrets_locked_hint: Le coffre de secrets d'équipe est verrouillé. Déverrouillez-le ci-dessus.
+  any_host_label: Tous les hôtes
+  preset_aliyun_oss: Aliyun OSS
+  preset_tencent_cos: Tencent COS
+  preset_aws_s3: AWS S3
+  preset_cloudflare_r2: Cloudflare R2
+  preset_minio: MinIO / Auto-hébergé
+  preset_custom_s3: S3 personnalisé
+  field_s3_provider: Fournisseur
+  field_s3_path_style: Utiliser les URL Path-Style (désactiver pour Aliyun OSS / COS / AWS S3)
+  field_sync_trigger: Planification
+  sync_trigger_manual: Manuel
+  sync_trigger_5m: Toutes les 5 min
+  sync_trigger_15m: Toutes les 15 min
+  sync_trigger_30m: Toutes les 30 min
+  sync_status_card_title: État et actions de synchronisation
+  sync_config_card_title: Configuration du stockage distant
+  sync_last_at: "Dernière synchro : %{time}"
+  sync_never: Pas encore synchronisé
+  sync_not_configured_hint: Configurez un bucket Aliyun OSS, S3 ou WebDAV ci-dessous pour synchroniser sans compte cloud.
+  sync_pull_only_action: Récupérer
+  sync_edit_config: Modifier la connexion
+  sync_hide_config: Masquer la connexion
+  sync_disconnect_action: Déconnecter
+  sync_creds_saved_badge: Identifiants enregistrés localement
+  sync_creds_local_only_badge: Identifiants stockés uniquement sur cet appareil
+  sync_creds_leave_blank_hint: Laissez les champs d'identifiants vides pour conserver les identifiants enregistrés.
+  sync_creds_required: Veuillez saisir vos identifiants de stockage
+  sync_endpoint_bucket_required: Le point de terminaison et le bucket sont requis
+  sync_dav_url_required: L'URL WebDAV est requise
+  sync_paste_template: Coller un modèle partagé
+  sync_paste_template_hint: Collez le modèle partagé par votre admin, puis saisissez vos propres identifiants.
+  sync_template_clipboard_empty: Le presse-papiers est vide
+  sync_template_pasted: Modèle importé — saisissez vos identifiants et testez la connexion.
+  sync_template_invalid: "Modèle de connexion invalide : %{error}"
+  sync_test_connection: Tester la connexion
+  sync_probe_action: Connecter et inspecter
+  sync_probing: Inspection…
+  sync_test_ok: Connexion réussie (%{count} objets synchronisables détectés).
+  sync_probe_summary: "Distant connecté : %{objects} objets (%{requests} requêtes · %{envs} environnements · %{folders} dossiers)"
+  remote_e2ee_locked_error: L'espace distant est chiffré E2EE et verrouillé — autorisez votre clé ou saisissez la bonne phrase secrète.
+  remote_e2ee_passphrase_needed: Le stockage distant utilise E2EE par phrase secrète — saisissez-la ci-dessus et réessayez.
+  remote_e2ee_pq_unauthorized: Le stockage distant utilise E2EE post-quantique et votre clé n'est pas encore autorisée.
+  effective_summary_prefix: "Actif :"
+  source_global_default: Global
+  source_workspace_shared: Espace
+  source_local_override: Local
+  network_shared_defaults_title: Valeurs partagées de l'espace
+  network_shared_defaults_desc: Enregistré dans workspace.meta.json et partagé avec l'équipe. Laissez vide pour hériter du global.
+  network_local_overrides_title: Surcharges locales (appareil uniquement)
+  network_local_overrides_desc: Stocké uniquement dans local-state/ sur cette machine. Prioritaire sur les réglages globaux et partagés.
+  field_shared_timeout: Délai partagé (s)
+  field_shared_redirects: Suivre les redirections
+  field_shared_max_redirects: Redirections max.
+  save_shared_defaults: Enregistrer les défauts
+  field_override_proxy_mode: Mode proxy
+  inherit_global: Hériter global
+  option_on: Activé
+  option_off: Désactivé
+  new_or_open: Nouvel espace / Ouvrir…
+  vaults_locked_short: Coffres verrouillés
+  policy_valid_short: Vérifié
+  policy_unsigned_short: Non signé
+  sync_not_configured: Non configuré
+  overview_title: Aperçu de l’espace
+  overview_new_request: Nouvelle requête
+  overview_settings: Paramètres de l’espace
+  overview_back_to_requests: Retour aux requêtes
+  overview_vaults_locked_hint: Les coffres chiffrés de cet espace sont verrouillés. Déverrouillez-les pour résoudre les variables secrètes.
+  overview_kpi_requests: Requêtes enregistrées
+  overview_kpi_folders: Dossiers d’API
+  overview_kpi_folders_openapi: "%{top} racine · %{openapi} OpenAPI"
+  overview_kpi_folders_top: "%{top} dossiers racine"
+  overview_kpi_envs: Environnements
+  overview_no_active_env: Aucun
+  overview_kpi_env_detail: "Actif : %{active} · %{globals} globales"
+  overview_kpi_history: Historique & Cookies
+  overview_kpi_cookies: "%{cookies} cookies dans la portée active"
+  overview_envs_section: Groupes d’environnements
+  overview_envs_empty: Aucun environnement. Créez des environnements (Dev, Staging, Prod) pour basculer facilement.
+  overview_env_counts_secrets: "%{vars} var. · %{secrets} secrets"
+  overview_env_counts: "%{vars} variables"
+  overview_env_clear: Désactiver
+  overview_manage_vars: Gérer les variables
+  overview_globals_summary: "Variables globales : %{vars} au total (%{secrets} secrets)"
+  overview_edit_globals: Modifier les globales
+  overview_folders_section: Groupes d’API
+  overview_folders_empty: Aucun dossier ou requête enregistrée. Créez un dossier ou importez une collection OpenAPI/Postman.
+  overview_folder_stats_sub: "%{requests} requêtes · %{subfolders} sous-dossiers"
+  overview_folder_stats: "%{requests} requêtes"
+  overview_uncategorized: Requêtes non classées
+  overview_run_all: Tout exécuter
+  overview_recent_section: Activité récente
+  overview_recent_empty: Aucune requête enregistrée ni historique pour le moment.
+  overview_all_history: Tout l’historique
+  overview_storage_sync: Stockage et synchronisation
+  overview_sync_idle: Synchronisation prête
+  overview_external_changed: Modifications externes
+  overview_manage: Gérer
+  overview_encryption: Chiffrement
+  overview_local_vault: Coffre local
+  overview_team_vault: Coffre d’équipe
+  overview_vault_empty: Vide
+  overview_vault_unlocked: Déverrouillé
+  overview_vault_locked: Verrouillé
+  overview_configure: Configurer
+  overview_timeout_unlimited: Illimité
+  overview_enabled: Activé
+  overview_disabled: Désactivé
+  overview_quick_tools: Outils de l’espace
+  overview_export_archive: Exporter…
+  export_archive_btn: Exporter l’archive…
+  migrate_folder: Migrer le dossier…
+  export_title: Exporter l’archive de l’espace
+  export_scanning: Analyse de l’espace et vérification des secrets…
+  export_preset_team: Partage d’équipe (sûr)
+  export_preset_team_desc: Requêtes, dossiers et environnements partagés normalisés. Exclut cookies, jetons, historique et secrets locaux.
+  export_preset_backup: Sauvegarde personnelle complète
+  export_preset_backup_desc: Inclut les fichiers partagés ainsi que les surcharges locales, brouillons, historique et secrets locaux chiffrés.
+  export_shared_section: Données partagées
+  export_include_shared_secrets: Inclure le coffre d’équipe chiffré (secrets.shared.enc)
+  export_strip_plaintext: Supprimer les secrets en clair du JSON (%{count} détecté(s))
+  export_local_section: Sauvegarde de l’état local
+  export_include_overrides: Surcharges locales de variables et réseau
+  export_include_drafts: Brouillons d’onglets non enregistrés
+  export_include_history: Index de l’historique des requêtes
+  export_include_history_bodies: Inclure les corps de réponse (augmente la taille)
+  export_include_cookies: Cookies et jetons OAuth2 (identifiants sensibles)
+  export_cookies_warning: Les cookies et jetons OAuth2 contiennent des sessions actives. Activez le chiffrement complet avant tout stockage externe.
+  export_include_local_secrets: Inclure les secrets locaux (secrets.enc, protégés par phrase secrète)
+  export_local_vault_locked: Le coffre local est verrouillé. Déverrouillez-le avant d’exporter.
+  export_local_secrets_pass: Mot de passe des secrets
+  export_local_secrets_pass_required: Veuillez saisir une phrase secrète pour protéger les secrets locaux.
+  export_archive_encryption_title: Protection du fichier d’archive
+  export_encrypt_entire_archive: Chiffrer toute l’archive en .getcat.enc (PBKDF2-SHA256 + ChaCha20-Poly1305)
+  export_action: Exporter…
+  export_running: Exportation…
+  export_success_banner: "%{files} fichier(s) exporté(s) (%{kb} Ko)."
+  export_result_card: Archive enregistrée
+  export_stripped_summary: "%{count} valeur(s) secrète(s) ont été retirées des fichiers JSON partagés."
+  leak_guard_hint: "%{count} identifiant(s) potentiellement codé(s) en dur détecté(s). Vérifiez avant de partager."
+  leak_guard_clean: "Analyse Leak Guard réussie : aucun identifiant en dur détecté."
+  show_details: Afficher les détails
+  hide_details: Masquer les détails
+  migrate_title: Migrer le répertoire de l’espace
+  migrate_step_target: Cible et mode
+  migrate_step_encryption: Chiffrement et secrets
+  migrate_step_review: Audit et confirmation
+  migrate_source_card: Source actuelle
+  migrate_target_card: Répertoire cible
+  migrate_target_external: Dossier externe (Git / chemin local)
+  migrate_target_managed: Stockage géré par l’app
+  migrate_preflight_pending: Inspection du dossier cible et des fichiers…
+  migrate_git_detected: Dépôt Git détecté — options de collaboration activées.
+  migrate_git_root_warning: Vous avez sélectionné la racine d’un dépôt Git contenant d’autres fichiers. Utilisez plutôt un sous-dossier dédié (ex. .getcat).
+  migrate_subdir_placeholder: .getcat
+  migrate_use_subdir: Utiliser le sous-dossier
+  migrate_invalid_subdir: Veuillez saisir un nom de sous-dossier relatif valide (sans '..').
+  migrate_enable_git_watch: Activer la surveillance automatique des modifications Git
+  migrate_write_gitignore: Écrire/mettre à jour un .gitignore sécurisé
+  migrate_err_overlapping: Les répertoires source et cible ne peuvent pas être identiques ou imbriqués.
+  migrate_err_not_empty: Le dossier cible contient déjà des données d’espace GetCat.
+  migrate_err_not_writable: Le répertoire cible n’est pas accessible en écriture.
+  migrate_already_managed: Cet espace est déjà en stockage géré. Choisissez un dossier externe ou clonez-le.
+  migrate_mode_card: Mode de migration
+  migrate_mode_move: Déplacer et basculer
+  migrate_mode_move_desc: Associe cet espace au nouveau dossier tout en conservant historique, brouillons et cookies.
+  migrate_mode_clone: Cloner en nouvel espace
+  migrate_mode_clone_desc: Crée un espace indépendant avec un nouvel ID sans toucher à l’original.
+  migrate_cleanup_managed: Supprimer l’ancien dossier géré après réussite
+  migrate_external_source_kept: "Note : GetCat ne supprime jamais les dossiers externes existants ; la source restera intacte."
+  migrate_recommended: Recommandé
+  migrate_git_plaintext_warning: Le mode en clair écrit les secrets directement dans les fichiers JSON suivis par Git. Préférez un mode chiffré.
+  migrate_recipients_optional: Destinataires d’équipe autorisés (facultatif)
+  migrate_secrets_card: Migration des secrets
+  migrate_plaintext_found: "%{count} variable(s) secrète(s) en clair détectée(s) dans la source."
+  migrate_secret_keep_local: Local uniquement (retirer du JSON → secrets.enc)
+  migrate_secret_promote_team: Promouvoir vers le coffre d’équipe (secrets.shared.enc)
+  migrate_secret_keep_plaintext: "Mode en clair : les valeurs secrètes resteront dans les fichiers JSON partagés."
+  migrate_include_local_secrets: Inclure aussi les secrets locaux existants (secrets.enc)
+  migrate_summary_card: Résumé de la migration
+  migrate_source_label: Chemin source
+  migrate_target_label: Chemin cible
+  migrate_legacy_split_note: L’ancien format mono-fichier sera normalisé en fichiers séparés adaptés à Git
+  migrate_back: Précédent
+  migrate_next: Suivant
+  migrate_confirm: Migrer l’espace
+  migrate_running: Migration…
+  migrate_success_banner: Espace migré avec succès (%{files} fichiers écrits).
+  migrate_result_card: Migration terminée
+  migrate_git_ready_hint: Prêt pour git add && git commit.
+  migrate_result_local_secrets: "%{count} secret(s) déplacé(s) vers le coffre local chiffré (secrets.enc)."
+  migrate_result_team_secrets: "%{count} secret(s) chiffré(s) dans le coffre d’équipe (secrets.shared.enc)."
+  open_source_archive: Archive (.zip / .getcat.enc)
+  archive_file_section: Fichier d’archive de l’espace
+  archive_no_file: Aucun fichier d’archive sélectionné
+  archive_inspecting: Inspection de l’archive…
+  archive_unlock_section: Archive chiffrée
+  archive_encrypted_hint: Saisissez la phrase secrète de l’archive pour la déchiffrer et l’apercevoir.
+  archive_unlock_action: Déverrouiller l’archive
+  archive_passphrase_placeholder: Phrase secrète de l’archive
+  archive_local_secrets_pass_placeholder: Laisser vide pour ignorer les secrets locaux
+  archive_has_local_backup: Sauvegarde locale incluse
+  archive_destination_section: Destination de stockage
+  archive_restore_local_backup: Restaurer la sauvegarde locale (surcharges, brouillons, historique)
+  archive_select_required: Veuillez d’abord sélectionner une archive GetCat valide.
+  archive_unlock_required: Veuillez déverrouiller l’archive chiffrée avant d’importer.
+  wizard_submit_import_archive: Importer et ouvrir

@@ -1,0 +1,1725 @@
+_version: 1
+common:
+  cancel: キャンセル
+  close: 閉じる
+  save: 保存
+  delete: 削除
+  done: 完了
+  clear: クリア
+  choose: 選択
+  choose_file: ファイルを選択…
+  copy: コピー
+app:
+  workspace_aria: GetCat ワークスペース
+theme:
+  system: システムに従う
+  light: ライト
+  dark: ダーク
+language:
+  system: システムに従う
+  english: English
+  chinese: 简体中文
+  traditional_chinese: 繁體中文
+  japanese: 日本語
+  french: Français
+update_source:
+  auto: 自動（UI の言語に従う）
+  global: グローバル（GitHub）
+  china_mirror: 中国本土（ミラー）
+tools:
+  update_restart: 再起動して v%{version} への更新を完了
+  update_restart_tooltip: 更新はインストール済みです。再起動すると適用されます
+  update_available: v%{version} が利用可能
+  update_available_tooltip: 「バージョン情報」で確認してインストール
+  layout_to_vertical: 上下レイアウトに切り替え
+  layout_to_horizontal: 左右レイアウトに切り替え
+  rail_aria: ツールバー
+  code:
+    title: コードを生成
+    copy: コードをコピー
+    editor_aria: 生成されたコード
+    pre_script_notice: リクエスト前スクリプトによるヘッダー・クエリ・ボディの動的変更は送信時に実行されるため、この静的コードには反映されません。
+  import_collection:
+    title: コレクションをインポート
+    hint: Postman コレクション（v2.0 / v2.1）、OpenAPI 3.x、Swagger 2.0 に対応（JSON / YAML）。内容は新しいフォルダーに入ります。
+    choose: ファイルを選択…
+    loading: 読み込み中…
+    import: インポート
+    format_postman: Postman コレクション
+    format_openapi3: OpenAPI 3
+    format_swagger2: Swagger 2.0
+    summary: "%{format} · フォルダー %{folders} 件 · リクエスト %{requests} 件"
+    warnings: "%{count} 件はそのままインポートできませんでした"
+    warn_script: "%{location}：スクリプトはインポートされません（GetCat はスクリプトを実行しません）"
+    warn_auth: "%{location}：未対応の認証 %{detail}（継承に設定）"
+    warn_body: "%{location}：未対応のボディ %{detail}"
+    warn_other: "%{location}：未対応 %{detail}"
+    error_unknown: Postman コレクションでも OpenAPI / Swagger ドキュメントでもありません
+    error_read: ファイルを読み込めません：%{error}
+    error_parse: ファイルを解析できません：%{error}
+  import_curl:
+    title: cURL をインポート
+    placeholder: curl コマンドを貼り付け（ブラウザの「cURL としてコピー」など）
+    input_aria: cURL コマンド
+    import: 新しいタブとしてインポート
+    summary: "%{method} · ヘッダー %{headers} 件 · %{body}"
+    body_none: ボディなし
+    body_raw: "%{format} ボディ"
+    body_form_data: form-data（%{count} フィールド）
+    body_urlencoded: urlencoded（%{count} フィールド）
+    body_binary: ファイルボディ
+    body_graphql: GraphQL ボディ
+    warnings: 引き継げなかった項目（%{count}）
+    warn_runtime: "%{flag} — 送信時の設定です。「設定」で変更してください"
+    warn_unknown: "%{flag} — 認識できないためスキップしました"
+    warn_unsupported: "%{flag} — GetCat では未対応です"
+    empty_hint: 解析結果の概要がここに表示されます
+  variables:
+    title: 変数
+variables:
+  scope_global: グローバル
+  scope_environment: 環境
+  scope_folder: フォルダ
+  scope_aria: 変数のスコープ
+  env_select_aria: 環境
+  folder_select_aria: フォルダ
+  no_environment: 環境がまだありません。まず作成してください。
+  no_folder: フォルダがまだありません。まずサイドバーの「保存済み」で作成してください。
+  new_env: 新規
+  new_env_default_name: 新しい環境
+  delete_env: 削除
+  delete_env_title: 環境「%{name}」を削除しますか？
+  delete_env_body: 含まれる変数は削除されます。参照しているリクエストはプレースホルダーをそのまま送信します。
+  delete_env_ok: 削除
+  rename_placeholder: 環境名
+  activate: この環境を使う
+  active_tag: 使用中
+  import: インポート…
+  export: エクスポート…
+  import_tooltip: Postman の environment / globals JSON ファイルをインポート
+  export_tooltip: Postman environment JSON としてエクスポート（秘密の値は平文で書き込まれます）
+  imported: インポートした変数：%{count} 件
+  import_failed: インポートに失敗しました：%{error}
+  import_not_environment: Postman の environment / globals のエクスポートファイルではありません
+  import_invalid_json: ファイルが正しい JSON ではありません：%{detail}
+  exported: "%{path} にエクスポートしました（秘密の値は平文で書き込まれています）"
+  export_failed: エクスポートに失敗しました：%{error}
+  table_aria: 変数テーブル
+sidebar:
+  rail_aria: ナビゲーションバー
+  settings: 設定…
+  collapse: 折りたたむ
+  theme_tooltip: テーマ：%{theme}（クリックで切り替え）
+  history:
+    title: 履歴
+    title_with_count: 履歴（%{count}）
+    empty_title: リクエスト履歴はまだありません
+    empty_hint: 送信したリクエストがここに自動で記録されます
+    view_all: すべて
+    view_running: 実行中（%{count}）
+    view_history: 履歴
+    running_header: 実行中（%{count}）
+    running_empty: 実行中のものはありません
+    running_more: ほか %{count} 件実行中 · すべて表示
+    stop_all: すべて停止
+    stop_item: "%{name} を停止"
+    running_badge_tooltip: "%{count} 件実行中"
+    runner_badge: RUN
+    runner_iter: "%{current}/%{total} 周目"
+    filter_toggle: フィルター
+    filter_reset: フィルターをリセット
+    filter_protocol: プロトコル
+    filter_env: 環境
+    filter_source: ソース
+    filter_status: ステータス
+    filter_all: すべて
+    filter_env_none: 環境なし
+    filter_saved: 保存済み
+    filter_temp: 一時
+    filter_status_ok: 成功（2xx）
+    filter_status_err: エラー / 失敗
+    proto_http: HTTP
+    proto_sse: SSE
+    proto_graphql: GraphQL
+    proto_ws: WebSocket
+    proto_mcp: MCP
+    proto_diag: 診断
+    source_saved: 保存済み
+    source_temp: 一時
+    menu_reveal_saved: 保存済みで表示
+    time_just_now: たった今
+    time_mins: "%{n} 分前"
+    time_hours: "%{n} 時間前"
+    time_days: "%{n} 日前"
+    status_connecting: 接続中…
+    status_connected: 接続済み
+    status_calling: 呼び出し中…
+    status_closing: 切断中…
+    status_diagnosing: 診断中…
+    sse_events: "%{count} イベント"
+    clear_all: 履歴をクリア
+    delete: 履歴から削除
+    row_aria: 履歴：%{method} %{url}
+    failed: 失敗
+    menu_open: 新しいタブで開く
+    compare_current: 現在のレスポンスと比較
+    compare_mark: 比較用にマーク
+    compare_marked: マークしたものと比較
+    menu_save: コレクションに保存…
+    search_placeholder: 履歴を絞り込む
+    search_aria: 履歴を絞り込む（URL の語、メソッド、4xx などのステータス、failed、1h などの期間）
+    no_match: 一致するリクエストはありません
+    search_hint: URL の語、GET、4xx、failed、1h などで検索できます
+  saved:
+    title: 保存済みリクエスト
+    title_with_count: 保存済みリクエスト（%{count}）
+    empty_title: 保存済みリクエストはまだありません
+    empty_hint_prefix: 現在のリクエストは
+    empty_hint_suffix: で保存できます
+    row_aria: 保存済みリクエスト：%{name}
+    delete: 削除…
+    menu_open: 開く
+    menu_rename: 名前を変更…
+    menu_delete: 削除…
+    tree_aria: 保存済みリクエスト
+    folder_row_aria: フォルダ %{name}、リクエスト %{count} 件
+    menu_move_to: フォルダへ移動…
+    new_folder: 新しいフォルダ
+    menu_new_subfolder: 新しいサブフォルダ…
+    menu_rename_folder: フォルダ名を変更…
+    menu_move_folder: フォルダを移動…
+    menu_run_folder: フォルダを実行…
+    menu_folder_settings: フォルダ設定…
+    menu_folder_vars: フォルダの変数…
+    menu_export_postman: Postman コレクションとしてエクスポート…
+    menu_resync: 仕様から再同期…
+    menu_delete_folder: フォルダを削除…
+  templates:
+    title: テンプレート
+    hint: 送信前に YOUR_API_KEY を置き換えてください
+    row_aria: テンプレート：%{name}（%{variant}）
+    variant_text: テキストのみ
+    variant_vision: 画像付き
+    variant_stream: ストリーミング（SSE）
+    variant_mcp_stateless: 2026-07-28 · ステートレス
+    variant_mcp_session: 2025-06-18 · セッション
+tab:
+  untitled: 新しいリクエスト
+  new: 新しいリクエスト
+  close: タブを閉じる
+  aria: リクエストタブ：%{title}
+  aria_dirty: リクエストタブ：%{title}（未保存）
+  scroll_left: 左側のタブを表示
+  scroll_right: 右側のタブを表示
+  prev_page: 前のページのタブ
+  next_page: 次のページのタブ
+  rows_toggle: タブを最大 3 行で表示
+  rows_toggle_off: タブを 1 行で表示
+  page_count: タブ %{count} 個
+  reveal_active: アクティブなタブへ移動
+  page_aria: "%{pages} ページ中 %{page} ページ目、タブ %{count} 個"
+  menu_duplicate: タブを複製
+  menu_duplicate_split_right: 右に複製して比較
+  menu_split_right: 右のペインへ移動
+  menu_split_down: 下のペインへ移動
+  zoom_in: このペインを拡大
+  zoom_out: ペインを元に戻す
+  pane_new_tab: このペインに新しいタブ
+  menu_close_others: 他のタブを閉じる
+  menu_close_all: すべてのタブを閉じる
+  strip_aria: リクエストタブバー
+env_switcher:
+  none: 環境なし
+  aria: 環境：%{name}
+  manage: 変数を管理…
+  inherit: グローバルに従う（%{name}）
+  override_tooltip: このタブの環境：%{name}
+kind_menu:
+  group_http: HTTP リクエスト
+  group_realtime: リアルタイム接続
+  group_ai: AI プロトコル
+  ws: WebSocket
+  ws_desc: 双方向メッセージ · ws:// wss://
+  sse: SSE イベントストリーム
+  sse_desc: サーバープッシュ、LLM のストリーミング出力
+  sse_badge: GET プリセット
+  mcp: MCP
+  mcp_desc: MCP サーバーのツール・リソース・プロンプトをデバッグ
+  new_badge: 新機能
+  group_network: ネットワーク診断
+  diag: ネットワーク診断
+  diag_desc: DNS・遅延・トレースルート・TLS と証明書を診断
+  get_cat: Get a Cat
+  get_cat_desc: GET getcat.io/cat · JSON・ASCII アート・SSE ストリーム
+  get_cat_badge: イースターエッグ
+url_bar:
+  hint_ws_url: これは WebSocket の URL です。%{method} リクエストでは接続できません。
+  hint_switch_ws: WebSocket に切り替え
+  hint_http_in_ws: WebSocket には ws:// または wss:// の URL が必要です。
+  hint_fix_scheme: ws:// / wss:// に変更
+  hint_dismiss_aria: ヒントを閉じる
+  base_url_hint: ベース URL：%{base}
+  placeholder: リクエスト URL を入力（例：https://api.example.com/users/{id}）
+  kind_aria: リクエストの種類：%{kind}
+  url_aria: リクエスト URL
+  request_name: リクエスト名
+  rename_hint: クリックして名前を変更
+  rename_aria: リクエスト「%{name}」の名前を変更
+  unsaved_changes: 未保存の変更
+  send: 送信
+  cancel: キャンセル
+  save: 保存
+  save_tooltip: リクエストを保存
+  more_tooltip: その他の操作
+  duplicate_tab: タブを複製
+  http_version_auto: 自動
+  http_version_auto_hint: 自動（ALPN でネゴシエーション）
+  unresolved_vars: 未定義の変数：%{names}
+request:
+  path_params: パスパラメータ
+  query_params: クエリパラメータ
+  format_json: 整形
+  format_json_tooltip: JSON ボディのインデントを整え直します
+  wrap_lines: 長い行を折り返す
+  hint_invalid_json: 有効な JSON ではないため整形できません
+  no_body: このリクエストにはボディがありません
+  graphql_query_aria: GraphQL クエリエディタ
+  graphql_variables: 変数（JSON）
+  graphql_variables_aria: GraphQL 変数エディタ
+  graphql_fetch_schema: スキーマを取得
+  graphql_schema_hint: スキーマを取得するとフィールドを補完できます
+  graphql_schema_loading: スキーマを取得中…
+  graphql_schema_ready: スキーマ読み込み済み · %{types} 型
+  graphql_schema_failed: スキーマを取得できません：%{error}
+  graphql_schema_too_large: レスポンスが大きすぎます
+  body_editor_aria: リクエストボディエディタ
+  no_file: ファイルが未選択です。送信時にストリーミングでアップロードされ、メモリには読み込まれません
+  hint_body_too_large: テキストボディが %{size} を超えています。ファイルボディでのストリーミング送信をおすすめします
+  hint_form_data_content_type: form-data の Content-Type（boundary 付き）は GetCat が生成します。ヘッダーの Content-Type は無視されます
+  default_headers: デフォルトヘッダー
+  default_headers_global: グローバル
+  default_headers_desc: すべてのリクエストに自動で付与されます。このリクエストに同名のヘッダーがある場合はそちらが優先されます
+  default_headers_overridden: このリクエストの同名ヘッダーで上書きされています
+  section_auth: 認証
+  auth_none: なし
+  auth_bearer: Bearer トークン
+  auth_basic: Basic 認証
+  auth_digest: Digest 認証
+  auth_mode_aria: 認証タイプ：%{mode}
+  auth_aws_sigv4: AWS 署名 V4
+  aws_access_key: アクセスキー ID
+  aws_access_key_placeholder: AKIA… または {{aws_key}}
+  aws_secret_key: シークレットアクセスキー
+  aws_secret_key_placeholder: シークレットキーまたは {{aws_secret}}
+  aws_session_token: セッショントークン（任意）
+  aws_session_token_placeholder: 一時的な認証情報のみ
+  aws_region: リージョン
+  aws_region_placeholder: us-east-1
+  aws_service: サービス
+  aws_service_placeholder: execute-api、s3 など
+  aws_sigv4_hint: 送信直前に署名します。host、x-amz-* ヘッダー、Content-Type、入力したヘッダーとボディのハッシュが対象です。multipart ボディは UNSIGNED-PAYLOAD として送信されます。
+  auth_oauth2: OAuth 2.0
+  oauth_grant: グラントタイプ
+  oauth_grant_client_credentials: クライアント資格情報
+  oauth_grant_authorization_code: 認可コード（PKCE）
+  oauth_auth_url: 認可 URL
+  oauth_auth_url_placeholder: https://auth.example.com/authorize
+  oauth_token_url: トークン URL
+  oauth_token_url_placeholder: https://auth.example.com/token
+  oauth_client_id: クライアント ID
+  oauth_client_id_placeholder: クライアント ID または {{client_id}}
+  oauth_client_secret: クライアントシークレット
+  oauth_client_secret_placeholder: パブリッククライアントは空欄
+  oauth_scope: スコープ
+  oauth_scope_placeholder: read write
+  oauth_redirect_port: コールバックポート
+  oauth_redirect_port_placeholder: ランダム
+  oauth_no_token: トークンはまだありません。
+  oauth_token_cached: トークンをキャッシュ済み（有効期限の指定なし）。
+  oauth_token_valid_until: トークンの有効期限：%{time}。
+  oauth_token_expired: トークンの有効期限が切れています。次の送信時に再取得します。
+  oauth_token_expired_refreshable: トークンの有効期限が切れています。次の送信時に自動更新します。
+  oauth_clear_token: トークンを削除
+  oauth_get_token: 新しいトークンを取得
+  oauth_cancel: キャンセル
+  oauth_waiting_browser: ブラウザでのサインイン完了を待っています（最大 5 分）…
+  oauth_token_obtained: 新しいトークンを取得しました。
+  oauth_config_incomplete: 先にトークン URL を入力してください。
+  auth_api_key: API キー
+  auth_inherit: 継承
+  auth_inherited_from: フォルダ「%{folder}」から継承：%{kind}
+  auth_inherit_none: 認証を提供する上位フォルダがないため、認証なしで送信されます。
+  inherited_headers: 継承されたヘッダー
+  inherited_from_folder: 「%{folder}」から
+  auth_none_desc: このリクエストは個別の認証を使用しません（Headers で直接指定することもできます）
+  auth_token_label: トークン
+  auth_token_placeholder: トークン（{{api_token}} 使用可）
+  auth_username_label: ユーザー名
+  auth_username_placeholder: ユーザー名（{{username}} 使用可）
+  auth_password_label: パスワード
+  auth_password_placeholder: パスワード（{{password}} 使用可）
+  auth_key_label: キー名
+  auth_key_placeholder: 例：X-API-Key
+  auth_value_label: 値
+  auth_value_placeholder: 値（{{api_key}} 使用可）
+  auth_add_to_label: 追加先
+  auth_location_header: ヘッダー
+  auth_location_query: クエリパラメータ
+  auth_show_secret: 値を表示
+  auth_hide_secret: 値を隠す
+  auth_overridden_hint: Headers に「%{header}」が定義されているため、そちらが優先されます
+  section_ops: 前後処理
+  section_scripts: スクリプト
+scripts:
+  pre_tab: 送信前
+  post_tab: レスポンス後
+  enabled: 有効
+  pre_editor_aria: 送信前 JavaScript エディター
+  post_editor_aria: レスポンス後 JavaScript エディター
+  inherited_from: "継承されたスクリプト（先に実行）: %{folders}"
+  pre_api_hint: "利用可能: request.setHeader / setQuery / setBody / setUrl, env / globals / folder / vars, crypto, console.log"
+  post_api_hint: "利用可能: response.status / header / text() / json(), test(name, fn), expect(...), env / globals / folder / vars, crypto, console.log"
+  console_title: コンソール
+  pre_error_label: 送信前スクリプト
+  post_error_label: レスポンス後スクリプト
+  folder_pre_title: 送信前スクリプト
+  folder_post_title: レスポンス後スクリプト
+  snippets: スニペット
+  snippets_aria: スクリプトスニペットを挿入
+  snippet:
+    pre_hmac_sha256: HMAC-SHA256 署名ヘッダー
+    pre_timestamp_nonce: タイムスタンプとリクエスト ID ヘッダー
+    pre_basic_auth: 環境変数から Basic 認証ヘッダーを生成
+    pre_set_query: 動的クエリパラメーターを設定
+    pre_json_body: JSON リクエストボディのフィールドを更新
+    pre_env_var: 環境変数をインクリメントしてログ出力
+    post_status_200: ステータスコード 200 を検証
+    post_json_field: レスポンス JSON のフィールドを検証
+    post_extract_token: レスポンスのトークンを環境変数に保存
+    post_response_time: レスポンス時間 < 500ms を検証
+    post_header_check: Content-Type ヘッダーを検証
+    post_log_response: ステータスとボディをコンソールに出力
+kv:
+  param_key: 名前
+  header_key: ヘッダー名
+  field_key: フィールド名
+  variable_key: 変数名
+  value: 値
+  description: 説明
+  row_aria: "%{what}（%{row} 行目）"
+  enabled: 有効
+  remove: 削除
+  choose_file_aria: ファイルを選択
+  no_file: ファイルが未選択です
+  kind_toggle: 値の種類：クリックで Text / File を切り替え
+  no_path_params: URL に {name} 形式のパスパラメータはありません
+  secret_on: 秘密の値の設定を解除（平文で表示されます）
+  secret_off: 秘密の値として設定（マスク表示）
+  builtin_name_hint: $ で始まる名前は組み込みの動的変数で、上書きできません
+ops:
+  pre_title: 送信前
+  post_title: レスポンス後
+  pre_hint: 送信前に変数を設定します。値には {{var}} や {{$timestamp}} を使えます。
+  post_hint: レスポンスから値を変数に取り出す、または検証します。期待値は送信時に展開されます。
+  kind_extract_json: JSON パスを抽出
+  kind_extract_header: ヘッダーを抽出
+  kind_extract_status: ステータスコードを抽出
+  kind_assert_status: ステータスコードを検証
+  kind_assert_header: ヘッダーを検証
+  kind_assert_json: JSON パスを検証
+  scope_global: グローバル
+  scope_environment: 現在の環境
+  scope_folder: 現在のフォルダ
+  op_equals: 等しい
+  op_not_equals: 等しくない
+  op_contains: 含む
+  op_exists: 存在する
+  path_placeholder: JSON パス（例：$.data.token）
+  header_placeholder: ヘッダー名
+  variable_placeholder: 変数名
+  expected_placeholder: 期待値
+  value_placeholder: 値
+  kind_aria: 操作の種類
+  scope_aria: 変数のスコープ
+  assert_op_aria: 比較方法
+  section_title: 操作 %{passed}/%{total}
+  result_passed: 成功
+  result_failed: 失敗
+  result_skipped: スキップ
+  extracted_line: "%{key} = %{value}"
+  set_line: "%{scope}変数 %{key} を設定"
+  skip_no_environment: 有効な環境がありません
+  skip_request_failed: リクエストが失敗したため実行されませんでした
+  skip_no_folder: このリクエストはフォルダに入っていません
+  fail_empty_key: 変数名が空です
+  fail_invalid_key: 「%{key}」は変数名に使えません（波括弧や改行を含まず、$ で始まらないこと）
+  fail_empty_header: ヘッダー名が空です
+  fail_empty_path: JSON パスが空です
+  fail_body_unavailable: レスポンスボディはディスクに保存されたため、JSON パスを解析できません
+  fail_body_too_large: レスポンスボディが %{size} を超えたため、JSON パスを解析しませんでした
+  fail_not_json: レスポンスボディが JSON ではありません
+  fail_path_not_found: パスが見つかりません：%{path}
+  fail_header_not_found: ヘッダーが見つかりません：%{name}
+  fail_mismatch: 期待値 %{expected}、実際 %{actual}
+  fail_unexpected: 実際の値 %{actual} は等しくないはずでした
+  fail_missing: 存在しません
+response:
+  filter_placeholder: "JSONPath フィルター（例: $.data[*].id）"
+  filter_aria: JSONPath でレスポンスを絞り込む
+  filter_result_aria: 絞り込み結果
+  filter_matches: "%{count} 件一致"
+  filter_error: "JSONPath が正しくありません: %{error}"
+  filter_invalid_json: レスポンスが正しい JSON ではないため絞り込めません
+  filter_too_large: 絞り込みはエディターで表示されるレスポンスのみ対応しています（非常に大きいものは不可）
+  filter_not_json: 絞り込みは JSON レスポンスのみ対応しています
+  filter_no_response: リクエストを送信するとレスポンスを絞り込めます
+  extract_variable: 変数として抽出
+  extract_variable_tooltip: この値を変数に保存する後処理を追加します
+  extract_variable_unavailable: 抽出できるのは $.data.token や $.items[0].id のような単純なパスのみです
+  extract_title: 変数として抽出
+  extract_name: 変数名
+  extract_ok: 追加
+  idle_prefix: URL を入力して「送信」をクリック、または
+  in_flight: 送信中… %{received} / %{total} 受信
+  in_flight_unknown: 送信中… %{received} 受信
+  cancelled: リクエストをキャンセルしました
+  waiting_first_byte: レスポンスを待っています…
+  status_idle: 未送信
+  status_in_flight: 送信中… %{elapsed}
+  status_cancelled: キャンセル済み
+  status_failed: リクエスト失敗
+  find: レスポンス内を検索
+  copy_body: ボディをコピー
+  copy_result: 表示中の内容をコピー
+  markdown_mode: Markdown
+  raw_mode: 原文
+  copy_body_preview: プレビュー部分をコピー
+  copy_headers: すべてのヘッダーをコピー
+  copy_header: このヘッダーをコピー
+  save_to_file: ファイルに保存…
+  clear: レスポンスをクリア
+  wrap_lines: 長い行を折り返す
+  wrap_unavailable: 大きなレスポンスは行単位で描画するため折り返せません。横にスクロールしてください
+  binary_no_preview: バイナリ内容はテキストプレビューできません。右上の「ファイルに保存…」で書き出してください
+  empty_body: レスポンスボディは空です
+  empty_headers: レスポンスヘッダーはありません
+  body_aria: レスポンスボディ
+  headers_aria: レスポンスヘッダー一覧
+  lines_aria: レスポンスボディ（プレーンテキスト表示）
+  line_truncated: …（%{size} 省略）
+  open_with_system: システムのアプリで開く
+  summary:
+    size: サイズ
+    type: 種類
+    duration: 所要時間
+    temp_file: 一時ファイル
+  tier:
+    virtual: 大きなレスポンス：%{size} または %{lines} 行を超えたため、プレーンテキストモードに切り替えました
+    preview: レスポンスが %{size} を超えたため一時ファイルに書き出しました。先頭 %{head} のみプレビューします
+  sse_mode_text: テキスト
+  sse_mode_events: イベント
+  sse_mode_raw: Raw
+  sse_streaming: ストリーミング受信中… %{events} イベント
+  sse_stats_ttft: TTFT %{value}
+  sse_stats_events: "%{count} イベント"
+  sse_stats_input_tokens: 入力 %{count} トークン
+  sse_stats_output_tokens: 出力 %{count} トークン
+  sse_stats_rate: "%{rate} tok/s"
+  sse_default_event: message
+  sse_events_aria: SSE イベント一覧
+  sse_live_aria: ストリーミングレスポンスのライブ内容
+  cert_banner: 証明書に問題があります：%{issue}。TLS 検証がオフのため、リクエストはそのまま送信されました。
+  cert_view: 証明書を表示
+  forced_version_hint: このリクエストは %{version} に固定されています。サーバーが対応していない場合は、URL バーのセレクタを「自動」に戻してください。
+  open_diagnostics: ネットワーク診断を開く
+  section_advanced: 詳細情報
+  tls_badge_tooltip: "%{version} · %{suite} · 鍵交換 %{group}"
+cert:
+  warning:
+    expired: 有効期限切れ
+    not_yet_valid: まだ有効になっていません（システムの時計を確認してください）
+    hostname_mismatch: ホスト名が証明書と一致しません
+    self_signed: 自己署名で、信頼チェーンがありません
+  subject: サブジェクト
+  issuer: 発行者
+  not_before: 有効期間の開始
+  not_after: 有効期間の終了
+  san: 代替名
+  san_empty: なし（SAN のない証明書は最近のクライアントでは信頼されません）
+  serial: シリアル番号
+  signature_algorithm: 署名アルゴリズム
+  fingerprint: SHA-256 フィンガープリント
+  title: 証明書
+notice:
+  virtual_search: プレーンテキスト表示では検索できません。「ファイルに保存…」してからエディタで検索してください
+  sse_events_search: イベント一覧では検索できません。「テキスト」または「Raw」表示に切り替えてください
+  no_response: 検索できるレスポンスがありません
+  binary_search: バイナリ内容は検索できません
+  empty_body_search: レスポンスボディが空のため、検索する内容がありません
+  saved_to: "%{path} に保存しました"
+  save_failed: 保存できませんでした：%{error}
+content:
+  text: テキスト
+  binary: バイナリ
+error:
+  kind:
+    client_cert: クライアント証明書エラー
+    oauth: OAuth 2.0 トークンエラー
+    pre_script: リクエスト前スクリプトエラー
+    invalid_url: URL が無効です
+    invalid_header: ヘッダーが無効です
+    unsupported: 未対応
+    dns: DNS 解決に失敗
+    connection_refused: 接続が拒否されました
+    tls: TLS エラー
+    timeout: タイムアウト
+    spill: 一時ファイルを書き込めません
+    file_body: ファイルを読み取れません
+    graphql_variables: GraphQL 変数が不正です
+    cancelled: キャンセル済み
+    other: ネットワークエラー
+    background_failed: バックグラウンド処理に失敗しました
+  detail:
+    oauth_needs_token: アクセストークンがまだありません。「認証」タブで「新しいトークンを取得」をクリックしてサインインしてください。
+    oauth_refresh_failed: トークンの更新に失敗しました（%{detail}）。「認証」タブの「新しいトークンを取得」から再度サインインしてください。
+    timeout: 接続がタイムアウトしました
+dialog:
+  export:
+    done_title: エクスポートしました
+    ops_skipped: 前処理 / 後処理は Postman 形式に対応するものがないため、エクスポートされませんでした：
+    failed_title: エクスポートに失敗しました
+    failed: ファイルを書き込めません：%{error}
+  resync:
+    title: 仕様から再同期
+    title_named: 「%{name}」を仕様から再同期
+    failed_title: 同期に失敗しました
+    missing: 仕様ファイル %{path} を読み込めません：%{error}
+    parse_failed: 仕様を解析できません：%{error}
+    not_openapi: このファイルは OpenAPI / Swagger ドキュメントではありません
+    up_to_date: "%{path} と同期済みです"
+    base_url: ベース URL → %{url}
+    added: 新しいリクエスト（%{count}）
+    changed: 変更されたリクエスト（%{count}）— 入力済みの値は保持されます
+    removed: 仕様から削除済み（%{count}）— 保持されます。必要なら手動で削除してください
+    dirty_tabs: 未保存の変更があるタブは更新されません（%{count}）
+    apply: 適用
+    diff_method: "%{from} → %{to}"
+    diff_url: URL %{from} → %{to}
+    diff_param: + %{place} %{key}
+    diff_body: ボディ %{from} → %{to}
+    place_query: クエリ
+    place_header: ヘッダー
+    place_path: パス
+  delete_saved:
+    title: 「%{name}」を削除しますか？
+    body: この操作は元に戻せません。
+  clear_history:
+    title: 履歴をクリア
+    description: 削除する履歴を選択してください。この操作は元に戻せません。
+    older_7d: 1 週間より前
+    older_30d: 1 か月より前
+    older_90d: 3 か月より前
+    all: すべての履歴
+    preview: "%{remove} 件削除 · %{keep} 件保持"
+    confirm: クリア
+  save_request:
+    title: リクエストを保存
+    name: リクエスト名
+    folder_label: フォルダ
+    no_folder: フォルダに入れない
+    new_folder: 新しいフォルダ…
+    new_folder_name: フォルダ名
+  rename_request:
+    title: 「%{name}」の名前を変更
+  folder:
+    new_title: 新しいフォルダ
+    new_sub_title: 「%{parent}」に新しいフォルダ
+    rename_title: フォルダ「%{name}」の名前を変更
+    name: フォルダ名
+    delete_title: フォルダ「%{name}」を削除しますか？
+    delete_body: サブフォルダ %{folders} 個とリクエスト %{count} 件が含まれています。「中身を残す」はそれらを 1 つ上の階層へ移動し、「すべて削除」はそれらのフォルダ変数も含めて削除します。どちらでもこのフォルダ自身の変数は削除されます。
+    delete_empty_body: このフォルダは空です。フォルダの変数は削除されます。
+    delete_keep: 中身を残す
+    delete_all: すべて削除
+    uncategorized: フォルダなし
+    root: 最上位
+    move_request_title: リクエストの移動先…
+    move_folder_title: フォルダの移動先…
+    target: 移動先
+    move_ok: 移動
+    error_empty: 名前を入力してください。
+    error_too_long: 名前が長すぎます（最大 128 バイト）。
+    error_taken: ここには同じ名前のフォルダがすでにあります。
+    error_cycle: フォルダを自身やそのサブフォルダへは移動できません。
+    error_missing: このフォルダはもう存在しません。
+store:
+  unavailable: ストレージを利用できません：%{error}
+  write_failed: ストレージに書き込めませんでした：%{error}
+update:
+  idle: まだ確認していません（現在 v%{current}）
+  checking: 更新を確認中…
+  up_to_date: 最新版です（v%{current}）
+  available: v%{version} が利用可能です
+  downloading: ダウンロード中 %{downloaded} / %{total}
+  downloaded: "%{downloaded} をダウンロードしました"
+  installing: インストール中…
+  staged: v%{version} をインストールしました。再起動すると適用されます
+  failed: 更新に失敗しました：%{error}
+settings:
+  title: 設定
+  reset: デフォルトに戻す
+  general: 一般
+  request: リクエスト
+  data: データ
+  about: バージョン情報
+  appearance: 外観
+  theme: テーマ
+  theme_desc: 「システムに従う」を選ぶと macOS の外観に合わせて自動で切り替わります
+  language: 言語
+  system: システム
+  app_menu_entry: アプリケーションメニューに追加
+  app_menu_entry_desc: ~/.local/share にランチャーとアイコンを書き込み、GetCat がアプリ一覧と Dock に表示されるようになります。現在の実行ファイルを指すため、ファイルを移動したら再度オンにしてください。オフにすると削除されます。
+  language_desc: 「システムに従う」はシステムの優先言語から選び、一致する言語がなければ英語になります
+  render_mode: 描画・アニメーションモード
+  render_mode_desc: 「標準」はアニメーションのフレームレートと更新頻度を抑制して省電力化します。「品質優先」ではネイティブ高リフレッシュレート（120 Hz+）、スプリング物理、高頻度更新を有効にします。
+  render_mode_default: 標準
+  render_mode_quality: 品質優先
+  editor_font_family: エディタのフォント
+  editor_font_family_desc: リクエスト、レスポンス、その他のコード表示に使う等幅フォント
+  editor_font_default: デフォルト
+  editor_font_search: フォントを検索…
+  editor_font_unavailable: "%{font}（利用できないためデフォルトを使用）"
+  editor_font_size: エディタのフォントサイズ
+  editor_font_size_desc: リクエストボディとレスポンス本文に使う等幅フォントのサイズ（px）
+  history: 履歴
+  history_max_entries: 保持する件数
+  history_save_responses: レスポンスを保存
+  history_save_responses_desc: 各履歴にレスポンスのヘッダーと本文を保存し、後で比較できるようにします。レスポンスにはトークンや個人データが含まれる場合があります。
+  history_max_body_kb: 保存する本文の上限（KB）
+  history_clear: 履歴を消去（%{count}）
+  history_clear_confirm: もう一度クリックして消去
+  timeout: タイムアウト
+  timeout_total: 合計タイムアウト（秒）
+  timeout_desc: 接続から最後のバイトを受信するまでの上限です。0 は無制限。接続タイムアウトは 10 秒固定です
+  redirects: リダイレクト
+  follow_redirects: 3xx リダイレクトに従う
+  follow_redirects_desc: オフにすると 301 / 302 などのレスポンスをそのまま表示します
+  max_redirects: 最大リダイレクト回数
+  security: セキュリティ
+  verify_tls: TLS 証明書を検証する
+  verify_tls_desc: デフォルトはオンで、不正な証明書ではハンドシェイクが失敗します。ローカルの自己署名エンドポイントをデバッグするときはオフにできます。オフでも証明書の問題は検出され、レスポンスの「証明書」タブに表示されます。
+  cookies: Cookie
+  cookies_enabled: Cookie を保存して送信
+  cookies_enabled_desc: レスポンスの Cookie を保存し、以降のリクエストで送信します。環境ごとに別々に保存され、右側の Cookie パネルで管理できます。
+  client_certs: クライアント証明書（mTLS）
+  client_certs_desc: 相互 TLS を要求するホストに証明書を提示します。*.example.com でサブドメインに一致し、完全一致のホストがワイルドカードより優先されます。
+  client_cert_host: ホスト
+  client_cert_host_placeholder: api.example.com または *.example.com
+  client_cert_password: PKCS#12 パスワード
+  client_cert_choose_cert: 証明書（PEM）…
+  client_cert_choose_key: 秘密鍵（PEM）…
+  client_cert_choose_p12: .p12 / .pfx ファイル…
+  client_cert_no_file: ファイル未選択
+  client_cert_add: 証明書を追加
+  client_cert_empty: クライアント証明書はありません。
+  client_cert_error_host: ホストを入力してください。
+  client_cert_error_load: 証明書を読み込めません：%{error}
+  client_cert_remove_aria: "%{host} の証明書を削除"
+  proxy: プロキシ
+  proxy_mode: モード
+  proxy_mode_desc: システム：HTTP_PROXY / HTTPS_PROXY / NO_PROXY と OS の設定に従います。使用しない：常に直接接続します。
+  proxy_system: システム
+  proxy_manual: 手動
+  proxy_none: 使用しない
+  proxy_url: プロキシ URL
+  proxy_url_desc: 手動モードのみ。http://、https://、socks5:// に対応し、user:pass@ や {{変数}} も使えます。
+  proxy_no_proxy: 除外リスト
+  proxy_no_proxy_desc: 直接接続するホスト・IP・CIDR をカンマ区切りで指定（例：localhost, 127.0.0.1, .internal.example.com）
+  proxy_invalid: プロキシ URL が無効です（%{error}）。修正するまでリクエストは失敗します。
+  storage: 保存場所
+  storage_desc: 保存済みリクエスト、下書き、設定はここに JSON ファイルとして置かれます。そのままバックアップしたり Git で管理したりできます
+  key_storage: キーストレージ
+  key_storage_desc: ローカルボールト鍵、暗号化アイデンティティ、同期認証情報の保存先を選択します
+  use_os_keychain: OS キーチェーンを使用
+  use_os_keychain_desc: 既定でオフ：鍵はデータディレクトリ内の制限権限（0600）ローカルファイルに保存され、OS キーチェーン権限を要求しません。オンにすると macOS キーチェーンまたは Windows DPAPI に保存します。
+  use_os_keychain_unsupported: このプラットフォームでは OS キーチェーン連携に未対応のため、鍵はデータディレクトリ内の制限権限（0600）ファイルに保存されます。
+  keychain_migrating: キーを移行中…
+  keychain_migrated: キーストレージを更新しました（%{count} 件を移行）
+  keychain_switched: キーストレージを更新しました
+  keychain_migration_failed: キーストレージを切り替えられませんでした：%{error}
+  data_dir: データディレクトリ
+  choose_data_dir: ディレクトリを選択
+  reset_data_dir: 既定のディレクトリに戻す
+  migrate_data_dir: システム既定の場所からデータを移行
+  next_data_dir: 再起動後のディレクトリ
+  data_dir_restart: 変更は再起動後に反映されます。既存データは自動移行されません。
+  data_dir_migration_desc: システム既定の場所から移行開始時のデータをコピーします。既存データは上書きしません。その後の変更は現在の保存先に残ります。
+  system_data_dir: システム既定のディレクトリ（移行元）
+  data_dir_changed: 保存しました。GetCat を再起動すると反映されます。
+  data_dir_copied: "%{count} 個のファイルをコピーしました。GetCat を再起動してください。"
+  data_dir_error: データ保存先の操作に失敗しました：%{error}
+  data_source_empty: システム既定の場所に移行できるデータがありません。
+  data_target_not_empty: 移行先に GetCat データがあるため、上書きできません。
+  data_same_dir: 移行先はシステム既定のディレクトリと同じです。
+  data_incomplete_migration: このディレクトリには未完了の移行があります。ファイルを保持し、別のデータディレクトリを選択してください。
+  data_overlap: 移行元と移行先を互いの内部に配置することはできません。
+  data_unsupported_file: この操作ではシンボリックリンクや特殊ファイルを使用できません。
+  data_dir_busy: データ保存先を処理中…
+  data_dir_select_first: 現在のワークスペースによる上書きを防ぐため、移行前に別のディレクトリを選択してください。
+  data_dir_unavailable: （ストレージを利用できません）
+  reveal_finder: Finder で表示
+  reveal_folder: 保存先フォルダを開く
+  about_blurb: gpui と gpui-component で作られた HTTP デバッグツールです。
+  star_prompt: GetCat を気に入っていただけたら、GitHub でスターをつけて作者を応援してください。
+  star_button: GitHub でスターをつける
+  version: バージョン
+  author: 作者
+  license: ライセンス
+  website: 公式サイト
+  repository: リポジトリ
+  updates_page: アップデート
+  check_on_launch: 自動で更新を確認する
+  check_on_launch_desc: 起動直後に確認し、その後は起動している間 1 日に 1 回確認します
+  update_trouble: 更新がうまくいかない場合は、公式サイトから最新のインストーラーをダウンロードしてください
+  official_download: 公式サイトからダウンロード
+  update_source: 更新ソース
+  update_source_desc: 自動では UI の言語が簡体字中国語のとき中国本土ミラーを、それ以外は GitHub Releases を使います。どちらも同一の署名済みビルドを配信します
+  update_unsupported: このプラットフォームでは自動更新に対応していません。リリースページからダウンロードしてください
+  install_update: ダウンロードしてインストール
+  restart: 再起動
+  retry: 再試行
+  check_updates: 更新を確認
+  releases: リリースページ
+  whats_new: v%{version} の更新内容
+  update_dev_build: 開発ビルドはその場で更新できません。リリースページからダウンロードしてください
+  update_translocated: 更新の前に GetCat を「アプリケーション」フォルダへ移動してください
+  search_placeholder: 設定を検索…
+  no_results: このページに一致する設定項目はありません
+  general_subtitle: 外観、言語、エディタのフォント設定
+  request_subtitle: タイムアウト、リダイレクト、TLS、Cookie、プロキシ、クライアント証明書
+  data_subtitle: ローカルデータの保存先と履歴の保持設定
+  updates_subtitle: 自動アップデート確認と取得元
+  about_subtitle: アプリ情報、リンク、オープンソースライセンス情報
+  about_app_info: アプリ情報
+  about_support: サポート
+  open_source: オープンソースライセンス
+  app_license: プロジェクトライセンス
+  third_party_components: サードパーティコンポーネント
+  third_party_desc: GetCat に含まれるオープンソースコンポーネントとライセンス一覧
+  third_party_note: GetCat は Apache License 2.0 のもとで配布されています。弱コピーレフト（MPL-2.0）の依存関係は未改変のまま利用しています。
+  view_license: ライセンス全文
+  view_third_party: 一覧を表示
+  back_to_about: バージョン情報へ戻る
+  third_party_search: パッケージ名・ライセンスで検索…
+  third_party_empty: 一致するサードパーティコンポーネントはありません
+  copy_license: ライセンス全文をコピー
+  open_repository: リポジトリを開く
+folder_settings:
+  title: フォルダ設定
+  description: このフォルダとサブフォルダ内のリクエストはこれらの設定を継承します。リクエスト自身のヘッダーと認証が優先されます。
+  base_url: ベース URL
+  base_url_placeholder: https://api.example.com または {{host}}
+  base_url_hint: 空、または「/」で始まるリクエスト URL の前に付加されます。最も近いフォルダの設定が優先されます。
+  headers: ヘッダー
+  missing: このフォルダはもう存在しません。
+cookies:
+  title: Cookie
+  scope_env: 環境：%{name}
+  scope_global: 環境なし（共有の Cookie 保存先）
+  add: 追加
+  clear: すべて削除
+  edit: 編集
+  edit_aria: Cookie %{name} を編集
+  delete: 削除
+  delete_aria: Cookie %{name} を削除
+  save: 保存
+  name: 名前
+  value: 値
+  domain: ドメイン
+  path: パス
+  session: セッション
+  empty: Cookie はまだありません。この環境で受け取った Set-Cookie がここに表示されます。
+  disabled_hint: 「設定 → リクエスト」で Cookie がオフになっています。保存も送信もされません。
+  error_name: 名前を入力してください。
+  error_domain: ドメインを入力してください。
+  error_invalid: 無効な Cookie：%{detail}
+compare:
+  title: レスポンスを比較
+  loading: 比較中…
+  identical: 2 つのレスポンスは同一です
+  summary: "%{deleted} 行削除、%{inserted} 行追加"
+  aria: 行ごとの差分
+  no_body: この履歴にはレスポンスが保存されていません。設定 › データ で「レスポンスを保存」をオンにしてください。
+  no_current: 現在のタブに比較できるテキストレスポンスがありません
+  too_large: "%{limit} を超えるレスポンスは比較できません"
+  truncated_note: 保存時に本文が上限で切り詰められたため、末尾が差分として表示されます
+  history_title: "履歴: %{method} %{url}（%{status}）"
+  current_title: "現在: %{method} %{url}（%{status}）"
+palette:
+  placeholder: コマンド・リクエスト・フォルダー・環境・履歴を検索…
+  aria: コマンドパレット
+  no_results: 結果がありません
+  no_environment: 環境なし
+  environment: "環境: %{name}"
+  active: 使用中
+  untitled: 無題のリクエスト
+  group:
+    commands: コマンド
+    saved: 保存済み
+    folders: フォルダー
+    environments: 環境
+    history: 履歴
+  cmd:
+    new_tab: 新しいタブ
+    save: リクエストを保存
+    send: リクエストを送信
+    settings: 設定を開く
+    toggle_theme: テーマを切り替え
+    toggle_sidebar: サイドバーの表示切替
+    import_curl: cURL をインポート
+    import_collection: コレクションをインポート
+    variables: 変数
+    cookies: Cookie
+    code_gen: コードを生成
+    open_history: 履歴を開く
+    clear_history: 履歴をクリア…
+runner:
+  skipped_non_http: WebSocket / MCP リクエスト %{count} 件は実行されません
+  title: コレクションを実行
+  folder: フォルダ
+  folder_placeholder: フォルダを選択…
+  no_folder: 実行するフォルダを選択してください。
+  empty: このフォルダには保存済みのリクエストがありません。
+  requests: リクエスト（%{enabled}/%{total}）
+  include: 「%{name}」を含める
+  move_up: 「%{name}」を上へ
+  move_down: 「%{name}」を下へ
+  select_all: すべて
+  select_none: なし
+  iterations: 反復回数
+  delay: リクエスト間の待機（ms）
+  stop_on_failure: 最初の失敗で停止
+  keep_variables: 変数の変更を保持
+  keep_variables_hint: 実行完了後、前処理と抽出で書き込まれた値を保存します。
+  data: データファイル
+  choose_data: CSV / JSON を選択…
+  data_rows: "%{name} · %{rows} 行（1 行ごとに 1 回）"
+  data_error: データファイルを読み込めません：%{error}
+  clear_data: データファイルを外す
+  run: 実行
+  stop: 停止
+  progress: 実行中 %{done} / %{total}
+  summary: 成功 %{passed}、失敗 %{failed} · %{duration}
+  cancelled: 手動で停止しました
+  stopped: 失敗したため停止しました
+  error: 実行エラー：%{error}
+  export_json: JSON をエクスポート…
+  export_junit: JUnit をエクスポート…
+  exported: レポートを %{path} に保存しました
+  export_failed: レポートを保存できません：%{error}
+  iteration: "#%{n}"
+  no_status: 応答なし
+  results_truncated: "%{total} 件中最初の %{shown} 件を表示"
+  results_aria: 実行結果
+  requests_aria: 実行するリクエスト
+ws:
+  stats_line: ↑ %{sent} 件 · %{sent_bytes}   ↓ %{received} 件 · %{received_bytes}
+  handshake_headers: ハンドシェイクヘッダー
+  handshake_params: パラメーター
+  handshake_hint: ハンドシェイク時に送信されます。変更は再接続後に反映されます。
+  templates_empty: 下のエディタで「テンプレートとして保存」すると、ここに表示されます。
+  filter_all: すべて
+  filter_sent: ↑ 送信
+  filter_received: ↓ 受信
+  filter_placeholder: メッセージを絞り込む…
+  filter_aria: メッセージを絞り込む
+  filter_no_match: 条件に一致するメッセージはありません
+  empty_title: WebSocket サーバーに接続
+  empty_body: ws:// または wss:// の URL を入力して接続すると、送受信したメッセージがここに表示されます。
+  connect: 接続
+  disconnect: 切断
+  send: メッセージを送信
+  save_template: テンプレートとして保存
+  format_json_tooltip: JSON メッセージのインデントを整え直します
+  templates: 保存済みメッセージ
+  template_default_name: メッセージ %{n}
+  template_use_aria: 保存済みメッセージ %{name} を入力
+  template_delete_aria: 保存済みメッセージ %{name} を削除
+  composer_aria: WebSocket メッセージ
+  hint: 送信時に {{変数}} を展開します。WebSocket ではプロキシとクライアント証明書は使われません。
+  busy: 送信が追いつかないため、メッセージは送信されませんでした
+  status_idle: 未接続
+  status_connecting: 接続中…
+  status_open: 接続済み（HTTP %{status}）
+  status_closing: 切断中…
+  status_closed: 切断されました（コード %{code}）%{reason}
+  status_failed: 接続に失敗しました：%{error}
+  dir_sent: 送信
+  dir_received: 受信
+  message_count: "%{count} 件のメッセージ"
+  clear: クリア
+  scroll_to_bottom: 最下部へスクロール
+  timeline_empty: 接続してメッセージを送信すると、送受信したメッセージがここに表示されます
+  binary_preview: バイナリ · %{size}
+  error_invalid_url: ws:// または wss:// の URL ではありません：%{url}
+  error_invalid_header: 無効なヘッダー：%{name}
+  error_timeout: ハンドシェイクがタイムアウトしました
+  error_http: サーバーがアップグレードを拒否しました（HTTP %{status}）
+  detail_aria: 選択した WebSocket メッセージの内容
+  kind_text: テキスト
+  kind_binary: バイナリ
+mcp:
+  search_placeholder: 検索…
+  search_aria: ツール・リソース・プロンプトを検索
+  connect: 接続
+  version_stateless: "%{version}（ステートレス）"
+  version_session: "%{version}（セッション）"
+  status_idle: 未接続
+  status_connecting: 接続中…
+  status_connected: 接続済み
+  status_connected_to: "%{server} に接続済み"
+  tab_tools: ツール
+  tab_resources: リソース
+  tab_prompts: プロンプト
+  list_empty: 項目がありません
+  call: 呼び出す
+  read: 読み取る
+  get: 取得
+  form_error: "%{field}：%{message}"
+  kind_string: テキスト
+  kind_number: 数値
+  kind_integer: 整数
+  kind_json: JSON
+  tool_error: ツールがエラーを報告しました
+  notifications: 通知（%{count}）
+  error_http: HTTP %{status}：%{body}
+  error_rpc: サーバーエラー %{code}：%{message}
+  error_invalid: 想定外の応答：%{detail}
+  error_not_initialized: 未接続です。先に「接続」を押してください
+  error_invalid_url: 無効な URL：%{url}
+  reconnect: 再接続
+  counts: ツール %{tools} · リソース %{resources} · プロンプト %{prompts}
+  headers_link: ヘッダーと認証（%{count}）
+  settings_headers: ヘッダー
+  settings_params: パラメーター
+  empty_title: MCP サーバーをデバッグ
+  empty_body: 上にサーバーの URL を入力して接続すると、ツール・リソース・プロンプトを一覧し、フォームから呼び出せます。
+  select_hint: 左の一覧から項目を選択
+  invoke_shortcut: ⌘/Ctrl+Enter でも実行できます
+  result_tab: 結果
+  jsonrpc_tab: JSON-RPC
+  wire_response: レスポンス (Output)
+  wire_request: リクエスト (Input)
+  wire_empty: この呼び出しの生の JSON-RPC ペイロードはありません
+  result_aria: MCP 呼び出し結果
+  result_empty: 直近の呼び出し結果がここに表示されます
+  running: 実行中…
+  failed: 失敗
+  success_ms: 成功 · %{ms} ms
+  status_failed: 接続に失敗しました
+  version_aria: プロトコルバージョン：%{version}
+model_compare:
+  title: モデル比較
+  hint: 1 つのプロンプトを保存済みの複数の LLM リクエストに同時に送信します。各リクエストの本文でプロンプトを入れる位置に {{prompt}} を書いてください。
+  pick: 保存済みリクエスト（2〜%{max} 個を選択）
+  no_saved: 保存済みのリクエストがありません
+  max_columns: 比較できるのは最大 %{max} 件です
+  need_two: 少なくとも 2 件選んでください
+  prompt: プロンプト
+  run: 実行
+  stop: 停止
+  idle: 未実行
+  waiting: 最初のトークンを待っています…
+  no_text: 応答からテキストを認識できませんでした
+  ttft: 最初のトークンまで
+  duration: 合計時間
+  tokens: トークン 入力 / 出力
+  throughput: スループット
+  cost: 推定コスト
+  price_in: "%{name} の入力 100 万トークンあたりの価格"
+  price_out: "%{name} の出力 100 万トークンあたりの価格"
+  price_hint: 100 万トークンあたりの単価：入力 · 出力
+info:
+  remote_addr: 接続先アドレス
+  final_url: 最終 URL
+  alt_svc_h3: サーバーは Alt-Svc で HTTP/3 対応を通知しています。「リクエストオプション」で HTTP/3 を選んで試せます。
+adv:
+  connection_title: 接続
+  connection: 接続
+  connection_new: 新規接続
+  connection_reused: 既存の接続を再利用
+  protocol: プロトコル
+  redirect_chain: リダイレクトの経路
+  diagnostics_title: レスポンス診断
+security:
+  title: 接続のセキュリティ
+  tls_version: TLS バージョン
+  cipher_suite: 暗号スイート
+  key_exchange: 鍵交換
+  pq_tag: 耐量子
+  pq_short: PQ
+  classic_tag: 従来方式（耐量子ではない）
+  earlier_handshake: このリクエストは既存の接続を再利用しました。上記の TLS パラメーターはその接続を確立したときのハンドシェイクのものです。
+  plaintext: 平文の HTTP：このリクエストは暗号化されていません。
+  hsts: HSTS
+  hsts_declared: 宣言あり（有効期間 %{seconds} 秒）
+  hsts_missing: このレスポンスには HSTS ヘッダーがありません
+  hsts_insecure: 平文 HTTP で受信したため、ブラウザーは無視します
+  hsts_ip_address: HSTS は IP アドレスには適用されません
+  hsts_invalid: 無効な宣言
+  hsts_clear: ポリシーの削除を要求（max-age=0）
+  hsts_subdomains: サブドメインを含む
+  hsts_host_only: このホストのみ
+  hsts_preload: preload ディレクティブあり
+  hsts_no_preload: preload ディレクティブなし
+  hsts_header: HSTS ヘッダー
+  hsts_empty: 空の値
+  hsts_multiple: 複数の HSTS ヘッダーを受信したため、先頭を表示しています。
+  tls_verification_disabled: このリクエストでは TLS 証明書の検証が無効でした。
+  probe_title: サーバーの対応状況
+  probe_hint: 追加のハンドシェイクを行い、サーバーが対応する TLS バージョン・耐量子鍵交換・HTTP/2 を調べます。
+  probe_now: 今すぐ確認
+  probe_now_tooltip: 今すぐ確認し、以後このリクエストの応答ごとに自動で確認します
+  probe_running: 確認中…
+  probe_failed: 確認できませんでした：%{reason}
+  probe_proxied: このリクエストはプロキシ経由のため、直接の確認はプロキシを迂回してしまいます
+  probe_pq: 耐量子
+  probe_target: "%{target} に直接接続して確認しました。確認中は証明書を検証しません。"
+  supported: 対応
+  unsupported: 非対応
+  unknown: 不明
+timeline:
+  prepare: 準備
+  dns: DNS
+  connect: TCP
+  tls: TLS
+  wait: 応答待ち
+  download: ダウンロード
+  prepare_hint: 送信前の変数置換・前処理・認証署名
+  dns_hint: ホスト名を IP アドレスに解決
+  connect_hint: TCP 接続の確立（プロキシがあればプロキシへ）
+  tls_hint: TLS ハンドシェイク：バージョン・暗号・鍵の交渉と証明書の検証
+  wait_hint: リクエスト送信からレスポンスヘッダー受信まで（サーバー処理 + 通信）
+  download_hint: レスポンス本文の受信
+  collapse: タイムラインを折りたたむ
+  expand: タイムラインを展開
+  failed_at: "%{phase} で失敗"
+  reused: 接続を再利用
+  new_connection: 新規接続
+  aria: リクエストのタイムライン：%{summary}
+request_options:
+  tooltip: リクエストオプション
+  title: リクエストオプション
+  subtitle: このリクエストにのみ適用され、一緒に保存されます
+  protocol: プロトコル
+  tls: TLS バージョン
+  tls_desc: 自動：TLS 1.3 を優先し 1.2 にフォールバックします。1.2 未満には対応していません。
+  security_probe: 接続のセキュリティを確認
+  security_probe_desc: 応答のたびに、サーバーが対応する TLS バージョン・耐量子鍵交換・HTTP/2 を確認します。結果は「詳細情報」に表示されます。
+  experimental: 実験的
+  fresh_connection: 接続を再利用しない
+  fresh_connection_desc: 毎回新しく接続し、DNS・TCP・TLS の所要時間をすべて計測します
+  disable_pq: 耐量子鍵交換を無効にする
+  disable_pq_desc: 従来の ECDHE グループのみを提示します。大きなハンドシェイクを扱えない中継機器の切り分けに
+  reset: 既定に戻す
+  http3_desc: HTTP/3 は QUIC（UDP）上で動作します。https のみ、常に TLS 1.3、プロキシは経由しません。
+  http3_tls12_conflict: HTTP/3 は常に TLS 1.3 を使うため、「TLS 1.2 のみ」とは併用できません。
+headers_presets:
+  section_title: カスタムヘッダー
+  button: よく使うヘッダー
+  panel_title: よく使うヘッダー
+  panel_aria: よく使うヘッダー選択パネル
+  search_placeholder: "ヘッダー名や用途で絞り込み（例: ws, mcp, sse, cors, uuid）…"
+  search_aria: よく使うヘッダーを検索
+  cat_all: すべて
+  cat_content: コンテンツ
+  cat_streaming: ストリーミング
+  cat_caching: キャッシュ
+  cat_auth: 認証・セキュリティ
+  cat_browser: ブラウザ / CORS
+  cat_proxy: プロキシ
+  cat_tracing: トレース・制御
+  cat_websocket: WebSocket
+  cat_mcp: MCP
+  added: 追加済み
+  replace: 置換
+  add_aria: "ヘッダーを追加 %{name}: %{value}"
+  empty: 一致するヘッダーがありません
+  desc:
+    accept_json: JSON 形式のレスポンスを要求
+    accept_sse: SSE イベントストリームを要求（圧縮バッファを自動無効化）
+    accept_xml: XML 形式のレスポンスを要求
+    content_type_json: リクエストボディを JSON として指定
+    content_type_form: リクエストボディを URL エンコードフォームとして指定
+    content_type_text: リクエストボディを UTF-8 プレーンテキストとして指定
+    accept_language: 優先するレスポンス言語を指定（多言語 API 向け）
+    accept_encoding_identity: レスポンス圧縮を無効化（SSE バッファ調査や生データ確認）
+    accept_encoding_compressed: gzip / Brotli / Zstd 圧縮対応を明示
+    last_event_id: SSE 再接続時に最後に受信したイベント ID を通知
+    connection_close: レスポンス後に TCP 接続を閉じるよう要求（keep-alive 調査）
+    keep_alive: 永続接続のアイドルタイムアウトと最大リクエスト数を指定
+    expect_continue: 大きなボディ送信前にサーバーの受入可否を確認（100 Continue）
+    cache_control_no_cache: オリジンサーバーへの再検証を強制（SSE やデバッグに有用）
+    cache_control_no_store: 中間キャッシュへのリクエスト・レスポンス保存を禁止
+    pragma_no_cache: 古い HTTP/1.0 プロキシ向けのキャッシュ無効化指示
+    if_none_match: ETag で条件付き GET を実行（304 Not Modified の検証）
+    if_match: 楽観ロック：ETag が一致する場合のみ更新を許可（412 検証）
+    if_modified_since: 指定日時以降に更新された場合のみ本文を取得
+    range_bytes: バイト範囲を指定して 206 Partial Content をテスト
+    authorization_bearer: Bearer トークン認証ヘッダー（Auth タブを上書き）
+    x_api_key: API キー認証でよく使われるカスタムヘッダー
+    cookie: 特定のセッションを試すための手動 Cookie ヘッダー
+    x_csrf_token: CSRF 対策トークン
+    x_xsrf_token: Axios / Angular / Spring 等で使われる XSRF トークン
+    origin: ブラウザのオリジンを模擬して CORS ヘッダーを検証
+    referer: 参照元ページ URL を模擬（ホットリンク対策の検証）
+    user_agent_chrome: デスクトップ版 Chrome の User-Agent を模擬
+    cors_request_method: OPTIONS による CORS プリフライトの対象メソッドを指定
+    cors_request_headers: OPTIONS による CORS プリフライトの要求ヘッダーを指定
+    x_requested_with: AJAX リクエストであることを明示（従来バックエンド向け）
+    x_forwarded_for: プロキシ背後のクライアント IP を模擬（レート制限等の検証）
+    x_real_ip: Nginx 等のリバースプロキシで使われるクライアント IP ヘッダー
+    x_forwarded_proto: 元のプロトコル（http / https）をバックエンドへ通知
+    x_forwarded_host: 元の Host ドメインをバックエンドへ通知
+    forwarded: RFC 7239 標準のプロキシ転送ヘッダー
+    x_request_id: リクエストごとの一意な追跡 ID（動的 UUID を自動生成）
+    x_correlation_id: サービス横断の相関 ID（動的 UUID を自動生成）
+    traceparent: OpenTelemetry 向けの W3C Trace Context ヘッダー
+    idempotency_key: リトライ時の重複実行を防ぐべき等キー
+    x_http_method_override: POST のみ許可するゲートウェイ経由でメソッドを上書き
+    prefer: RFC 7240 によるサーバー動作の希望（最小応答・非同期等）
+    ws_subprotocol_graphql: GraphQL サブスクリプション用の graphql-transport-ws サブプロトコルをネゴシエート
+    ws_subprotocol_custom: WebSocket ハンドシェイク時にカスタムサブプロトコルをネゴシエート
+    ws_extensions_deflate: RFC 7692 の permessage-deflate メッセージ圧縮拡張を要求
+    mcp_protocol_version: MCP プロトコルバージョンヘッダー（HTTP タブでの手動検証向け）
+    mcp_session_id: MCP セッション ID ヘッダー（HTTP タブでの手動検証向け）
+    x_tenant_id: MCP ゲートウェイやマルチテナント API で使われるテナント識別ヘッダー
+    x_workspace_id: MCP サーバーやゲートウェイ向けのワークスペース識別ヘッダー
+    x_client_id: ゲートウェイ識別や監査ログ用のクライアントアプリ ID ヘッダー
+diag:
+  target_placeholder: IP・ドメイン・URL を入力（例：api.example.com）
+  start: 診断を開始
+  stop: 停止
+  options_aria: 診断オプション：%{summary}
+  opt_ip_family: IP ファミリー
+  opt_max_hops: 最大ホップ数
+  opt_public_dns: 比較用パブリック DNS
+  opt_resolve_ptr: ホップの逆引き DNS (PTR)
+  hops_count: "%{count} ホップ"
+  status_running: 診断中 · %{elapsed}
+  status_done: 完了 · %{elapsed}
+  copy_report: Markdown レポートをコピー
+  tab_overview: 概要
+  tab_dns: DNS
+  tab_route: トレースルート
+  tab_tls: TLS と証明書
+  empty_title: ネットワーク診断
+  empty_desc: IP・ドメイン・API URL を入力して、出口ルート・DNS レコード・IPv4/IPv6 遅延・トレースルート・TLS/HTTP3 と証明書チェーンを一括診断します。
+  detail_idle_hint: 「診断を開始」を押すと、概要・DNS・トレースルート・TLS 証明書の詳細が表示されます。
+  probing: 計測中…
+  failed: 失敗
+  unreachable: 到達不能
+  proxy_active: プロキシ経由
+  proxy_direct: 直接接続
+  proxy_bypass_note: 注：DNS クエリ、TCP/ICMP、トレースルートは OS のネットワークスタックを直接使用します（HTTP プロキシは経由せず、TUN 型 VPN はホップとして現れます）。
+  loss_fmt: 損失 %{pct}%
+  tls_unavailable: TLS なし
+  tls_skipped: スキップ
+  tls_not_applicable: ポート 80 の平文 HTTP ターゲットでは TLS 検査をスキップします。
+  cert_days_left: 残り %{days} 日
+  route_hops_reached: "%{hops} ホップ到達"
+  route_incomplete: "%{hops} ホップ（未到達）"
+  route_dest_timeout: 宛先が ICMP に応答しません
+  route_hops_progress: "%{count} ホップ検出"
+  route_empty: ホップ応答がありませんでした。
+  card_egress: 出口とプロキシ
+  card_dns: DNS 解決
+  card_latency: 到達性と遅延
+  card_tls: TLS とプロトコル
+  card_route: 経路
+  tag_loopback: ループバック
+  tag_fake_ip: Fake-IP
+  tag_cgnat: CGNAT / TUN
+  tag_lan: LAN
+  tag_link_local: リンクローカル
+  warn_fake_ip: 宛先が %{ip}（198.18.0.0/15 の Fake-IP 帯域、TUN プロキシ等）に解決されました。経路は仮想トンネルを示します。
+  warn_cgnat: 宛先 IP %{ip} は CGNAT または仮想オーバーレイ帯域（100.64.0.0/10 / ULA）です。
+  warn_dns_mismatch: システム DNS はプライベート/Fake-IP を返しましたが、パブリック DNS はグローバル IP を返しました（hosts・Split-DNS・プロキシの可能性）。
+  warn_ipv6_unreachable: IPv4 は接続できましたが IPv6 TCP が失敗しました。ローカルの IPv6 不具合により遅延が発生する可能性があります。
+  warn_rate_limited: 途中ホップに損失がありますが宛先は 0% です。ルーターの ICMP レート制限であり実リンクの損失ではありません。
+  section_egress: ローカル出口とプロキシ
+  label_proxy: HTTP プロキシ
+  label_local_v4: ローカル IPv4 送信元
+  label_local_v6: ローカル IPv6 送信元
+  section_reachability: デュアルスタック到達性（ポート %{port}）
+  section_dns_compare: リゾルバー比較
+  label_system_dns: システム DNS（%{ms} ms）
+  label_public_dns: パブリック DNS（%{server}）
+  section_dns_records: DNS レコード一覧
+  no_records: DNS レコードが見つかりませんでした。
+  col_hop_node: ホップ IP / ホスト名
+  col_loss: 損失
+  col_rtt: 最小 / 平均 / 最大
+  col_bar: 遅延バー
+  section_protocols: プロトコル対応マトリクス
+  proto_pq: 耐量子鍵交換 (ML-KEM)
+  supported: 対応
+  unsupported: 非対応
+  section_cert_chain: 証明書チェーン
+  no_certs: サーバー証明書を受信できませんでした。
+  cert_leaf: リーフ証明書
+  cert_chain_idx: "中間 / CA 証明書 #%{index}"
+  cert_subject: サブジェクト
+  cert_issuer: 発行者
+  error_empty: 診断する IP・ドメイン・URL を入力してください。
+  error_invalid: 無効なターゲット：%{detail}
+  error_dns: DNS 解決に失敗しました：%{detail}
+  error_no_ip_family: 選択した IP ファミリーに一致するアドレスがありません。
+  error_panicked: 診断タスクが予期せず終了しました：%{detail}
+workspaces:
+  title: ローカルワークスペース
+  manage: ワークスペースを管理…
+  switcher_aria: ワークスペースを切り替え
+  switcher_prefix: ワークスペース
+  tab_list: ワークスペース
+  tab_security: セキュリティと鍵
+  tab_sync: 同期 (S3 / WebDAV)
+  tab_network: ネットワーク上書き
+  name_placeholder: ワークスペース名（例：Payment API）
+  create_managed: 既定フォルダに作成
+  create_external: フォルダを指定して作成…
+  open_existing: 既存フォルダを開く…
+  move_to_folder: 外部フォルダへ移動…
+  relink_folder: フォルダを再リンク…
+  switch_action: 切替
+  active_badge: 使用中
+  read_only_badge: 読み取り専用
+  storage_managed: アプリ管理
+  storage_legacy: 既定ルート
+  storage_external: 外部フォルダ
+  policy_valid: セキュリティポリシー署名検証済み (ML-DSA-65)
+  policy_unsigned: 未署名の従来ワークスペース（暗号化を有効化可能）
+  policy_tampered: 警告：セキュリティポリシー署名が不正です（%{detail}）
+  encryption_toggle: 耐量子シークレット暗号化 (ML-KEM-768 + X25519)
+  encryption_admin_only: 暗号化の切替やメンバー鍵の管理はワークスペース管理者のみ可能です。
+  my_public_key: 自分の耐量子公開鍵
+  copy_public_key: 公開鍵をコピー
+  copied_notice: クリップボードにコピーしました
+  recipients_title: 認可済みメンバー / CI 公開鍵
+  recipient_label_placeholder: メンバーまたは CI 名
+  recipient_key_placeholder: メンバーの耐量子公開鍵を貼り付け…
+  add_recipient: 追加
+  team_secret_title: チーム暗号化シークレットを追加
+  secret_key_placeholder: 変数キー（例：API_TOKEN）
+  secret_value_placeholder: シークレット値
+  allowed_hosts_placeholder: 許可ホスト（カンマ区切り、例：*.company.com）
+  save_team_secret: 暗号化して保存
+  import_dotenv: .env をインポート…
+  sync_now: 今すぐ同期
+  sync_save_config: 同期設定を保存
+  sync_copy_template: 共有テンプレートをコピー
+  sync_e2ee: クライアント側 E2EE（ゼロ知識リモート保存）
+  sync_read_only: プルのみ（読み取り専用）
+  sync_status_syncing: 同期中…
+  sync_status_done: 同期完了：取得 %{pulled}、送信 %{pushed}、競合 %{conflicts}
+  sync_conflicts_title: 同期の競合
+  conflict_keep_local: ローカルを保持
+  conflict_use_remote: リモートを採用
+  conflict_keep_both: 両方保持
+  overrides_tls: TLS 証明書を検証（ワークスペース上書き）
+  overrides_proxy_placeholder: ワークスペース専用プロキシ URL（空欄で全体設定を継承）
+  overrides_clear: 上書きをリセット
+  git_conflict_banner: "%{count} 件のファイルに Git マージ競合があります。解決後に自動再読込されます"
+  leak_guard_title: ハードコードされたシークレットの可能性
+  leak_guard_body: 共有ワークスペースに生の認証情報を保存すると Git やリモートストレージに漏洩する恐れがあります。{{変数}} に抽出することを推奨します。
+  leak_guard_save_anyway: このまま保存
+  prod_guard_label: 本番保護
+  missing_secrets_badge: ローカルシークレットが %{count} 件未設定
+  key_storage_local: キーストレージ：ローカルファイル（OS キーチェーン無効 — 設定 → データで変更可能）
+  key_storage_os: キーストレージ：OS キーチェーン（設定 → データで変更可能）
+  identity_not_initialized: デバイスの暗号化アイデンティティは未作成です
+  identity_not_initialized_desc: チーム共有シークレットや署名付きセキュリティポリシーが必要なときにのみ、ローカルの ML-KEM-768 + ML-DSA-65 鍵を生成します。
+  generate_identity: アイデンティティを生成
+  vault_locked_banner: 暗号化シークレットボールトはロックされています。ロック解除して読み込むか、以前 OS キーチェーンに保存していた場合は「設定 → データ」で有効にしてください。
+  unlock_vault_action: ロック解除
+  remove_from_list: リストから削除
+  confirm_delete_title: ワークスペース「%{name}」を削除しますか？
+  confirm_delete_external_body: このワークスペースは外部フォルダ（Git リポジトリ等）を参照しています。GetCat の一覧からのみ削除され、%{path} 内のファイルは一切削除されません。
+  confirm_delete_synced_body: このワークスペースはリモートストレージ（S3 / WebDAV）と同期されています。一覧から削除してもリモート上の共有ファイルは削除されません。
+  confirm_delete_managed_body: 既定では GetCat の一覧からのみ削除され、%{path} のファイルは保持されます。ローカルファイルも完全に削除するには下のチェックを入れてください。
+  delete_files_checkbox: ローカルワークスペースのファイルとキャッシュも完全に削除する（取り消し不可）
+  confirm_remove_action: アプリから削除
+  confirm_delete_permanently_action: 完全に削除
+  create_section_title: ワークスペースの作成・開く
+  list_section_title: 登録済みワークスペース
+  field_name: ワークスペース名
+  field_sync_backend: 同期バックエンド
+  field_s3_endpoint: エンドポイント URL
+  field_s3_bucket: バケット名
+  field_s3_prefix: プレフィックス
+  field_s3_region: リージョン
+  field_s3_access_key: Access Key ID
+  field_s3_secret_key: Secret Access Key
+  field_dav_url: WebDAV ベース URL
+  field_dav_user: ユーザー名
+  field_dav_pass: パスワード / アプリパスワード
+  field_recipient_label: メンバー / CI 名
+  field_recipient_key: 耐量子公開鍵
+  field_secret_key: 変数キー
+  field_secret_value: シークレット値
+  field_allowed_hosts: 許可ドメイン
+  field_override_proxy: ワークスペース用プロキシ
+  field_override_timeout: タイムアウト上書き（秒）
+  overrides_timeout_placeholder: 空欄で全体設定を継承
+  s3_endpoint_placeholder: https://s3.us-east-1.amazonaws.com または http://127.0.0.1:9000
+  name_required: ワークスペース名を入力してください
+  secret_key_required: シークレット変数キーを入力してください
+  invalid_timeout: タイムアウトは0以上の整数で指定してください
+  search_placeholder: ワークスペースを検索…
+  create_new_btn: 新規ワークスペース
+  open_existing_btn: 既存を開く
+  view_details: 詳細
+  more_actions: その他の操作
+  back_to_list: 一覧へ戻る
+  switch_to_this: このワークスペースへ切替
+  default_badge: 既定
+  dir_missing_badge: フォルダ未検出
+  policy_tampered_short: 署名不正
+  enable_readonly_action: 読み取り専用にする
+  disable_readonly_action: 読み取り専用を解除
+  detail_overview: 概要と保存先
+  detail_security: 暗号化と権限
+  detail_sync: リモート同期
+  detail_network: リクエストと通信
+  device_identity_title: デバイス耐量子アイデンティティ
+  device_identity_desc: この端末の全ワークスペースで共通の鍵です。公開鍵を管理者に共有するとチームシークレットを復号できます。
+  copy_admin_key: 管理者公開鍵をコピー
+  footer_identity_ready: 端末鍵 · ML-KEM %{fp}
+  wizard_create_title: ワークスペースを作成
+  wizard_open_title: 既存ワークスペースを開く
+  wizard_tab_create: 新規作成
+  wizard_tab_open: 既存を読み込む
+  wizard_basic_info: 基本情報
+  wizard_storage_section: 保存先と同期
+  wizard_encryption_section: 暗号化方式
+  wizard_submit_create: 作成
+  wizard_submit_open: 開く
+  wizard_submit_pull_open: 取得して開く
+  desc_placeholder: 任意の説明（例：決済APIコレクション）
+  creator_label_placeholder: 管理者表示名（例：admin）
+  alias_placeholder: ローカル表示名（空欄で元の名前）
+  field_description: 説明
+  field_color: カラー
+  field_creator_label: 管理者名
+  field_storage_location: ローカル保存先
+  field_workspace_id: ワークスペース ID
+  field_local_alias: ローカル表示名
+  field_local_cache_dir: ローカルキャッシュ保存先
+  managed_path_hint: "%{path} に自動保存され、データディレクトリ移行時に自動で追従します。"
+  no_folder_selected: フォルダ未選択
+  select_folder_required: 先にフォルダを選択してください
+  git_detected_hint: Git リポジトリを検出（ブランチ：%{branch}）。.gitignore と自動リロードが有効になります。
+  dir_already_has_workspace: このフォルダには既に GetCat ワークスペースが存在します。
+  switch_to_open_existing: 既存を読み込むへ切替 →
+  switch_to_create_here: ここに新規作成する →
+  not_a_workspace_dir: このフォルダに既存の GetCat ワークスペースは見つかりませんでした。
+  bind_remote_sync_now: リモート同期（OSS / S3 / WebDAV）も今すぐ設定する
+  switch_after_create: 作成後すぐにこのワークスペースへ切り替える
+  recommended_badge: 推奨
+  create_tab_local: ローカルワークスペース
+  create_tab_local_desc: この端末専用の個人向けワークスペース。初期状態では暗号化なしで手軽に始められます。
+  create_tab_shared: 共有ワークスペース
+  create_tab_shared_desc: Git フォルダや OSS / S3 / WebDAV でチーム共有・複数端末同期を行います。
+  wizard_local_storage_section: ローカル保存先
+  wizard_shared_sync_section: 共有・同期方法
+  shared_transport_label: 共有方法
+  shared_transport_folder: Git / 共有フォルダ
+  shared_transport_remote: リモートストレージ (OSS / S3 / WebDAV)
+  local_enc_plaintext_label: 暗号化なし（デフォルト）
+  local_enc_plaintext_desc: 鍵設定やパスフレーズなしでローカルフォルダにそのまま保存します。
+  local_enc_local_desc: 機密変数のみこの端末の secrets.enc に暗号化保存し、JSON にはプレースホルダのみ残します。
+  local_plaintext_note: 個人のローカル開発に最適です。後から「ワークスペース詳細」で暗号化や同期設定に変更できます。
+  local_switch_shared_hint: チームでのシークレット共有やリモート同期が必要ですか？
+  learn_encryption_docs: 暗号化ガイド ↗
+  learn_sync_docs: 同期ガイド ↗
+  enc_mode_pq: 耐量子チーム暗号化
+  enc_mode_pq_desc: ML-KEM-768 + X25519 複数鍵暗号化と ML-DSA-65 管理者署名。Git / OSS チームに最適。
+  enc_mode_passphrase: 共有パスフレーズ暗号化
+  enc_mode_passphrase_desc: PBKDF2-HMAC-SHA256 + ChaCha20-Poly1305。公開鍵交換なしで共有パスフレーズにより復号。
+  enc_mode_local: ローカル鍵のみ暗号化
+  enc_mode_local_desc: 共有ファイルはプレースホルダのみ保存し、実値は各端末の secrets.enc に暗号化保存します。
+  enc_mode_plaintext: 暗号化なし（平文）
+  enc_mode_plaintext_desc: 変数を平文で共有ファイルに保存します。公開デモや信頼済みの内部環境のみで使用してください。
+  pq_identity_autogen_hint: 端末の耐量子鍵が未作成のため、作成時に自動で生成・保存されます。
+  plaintext_warning: 警告：平文モードではシークレットが共有 JSON に直接書き込まれます。本番認証情報は保存しないでください。
+  field_passphrase: ワークスペースパスフレーズ
+  field_passphrase_confirm: パスフレーズ確認
+  field_passphrase_optional: パスフレーズ（口令暗号化時）
+  field_set_passphrase: パスフレーズ設定（パスフレーズ方式用）
+  passphrase_placeholder: ワークスペースのパスフレーズを入力…
+  passphrase_confirm_placeholder: 確認のため再入力…
+  passphrase_unlock_placeholder: 復号用のパスフレーズを入力…
+  passphrase_required: パスフレーズを入力してください
+  passphrase_mismatch: パスフレーズが一致しません
+  passphrase_verified: パスフレーズ検証成功（チームシークレットを復号可能）
+  passphrase_invalid: パスフレーズが正しくありません
+  passphrase_card_title: パスフレーズ復号
+  passphrase_saved_badge: この端末で復号済み
+  passphrase_needed_badge: パスフレーズ入力が必要
+  passphrase_unlock_action: 検証して保存
+  open_source_local: ローカルフォルダ (Git / ディスク)
+  open_source_remote: リモートストレージ (OSS / S3 / WebDAV)
+  open_local_section: 既存ワークスペースフォルダを選択
+  open_remote_section: 既存リモートワークスペースへ接続
+  open_local_display_section: ローカルマウント設定（端末のみ）
+  open_as_readonly: 読み取り専用でマウント（共有ファイルを変更しない）
+  inspect_preview_title: ワークスペース事前検証（読み取り専用）
+  inspect_encryption_readonly: 検出された暗号化と権限：
+  inspect_stats: "%{requests} リクエスト · %{envs} 環境 · %{folders} フォルダ"
+  legacy_no_id: 従来形式（meta なし）
+  perm_writable: 読み書き可能
+  perm_readonly_disk: 読み取り専用フォルダ
+  role_admin: 管理者
+  role_member: 認可メンバー
+  role_unauthorized: 鍵未認可
+  role_local_owner: ローカル所有者
+  role_admin_desc: 暗号化方式の変更、管理者・メンバー鍵の管理、チームシークレットの編集が可能です。
+  role_member_desc: チームシークレットを復号できます。セキュリティポリシー変更には管理者権限が必要です。
+  role_local_owner_desc: 未署名またはローカル管理のワークスペースです。この端末から設定を変更できます。
+  inspect_unauthorized_hint: この端末の公開鍵はまだ認可されていません。非暗号化リクエストは利用可能ですが、チームシークレットの復号には管理者への公開鍵共有が必要です。
+  duplicate_id_title: 同一ワークスペースが登録済みです（%{name} · %{path}）
+  duplicate_relink_action: 既存パスを更新（履歴・鍵を保持）
+  duplicate_copy_action: 独立コピーとして開く
+  detail_storage_card: 保存先とディレクトリ管理
+  detail_access_card: ローカル書き込み保護
+  readonly_toggle_title: 読み取り専用マウント
+  readonly_toggle_desc: 共有ファイルの変更を禁止します（下書き・履歴・ローカル変数上書きは引き続き利用可能）。
+  gitignore_missing_hint: Git リポジトリ内ですが .gitignore に GetCat 用ルールがありません。
+  gitignore_fix_action: .gitignore を補完
+  danger_zone_title: ワークスペースの削除
+  danger_managed_desc: 一覧から削除します（確認ダイアログでローカルファイルの完全削除も選択可能）。
+  danger_external_desc: GetCat の一覧からのみ削除します。外部フォルダやリモートデータは削除されません。
+  your_role_in_workspace: このワークスペースでの権限
+  encryption_admin_can_change: 管理者・所有者として暗号化方式を切り替えられます（ポリシーは再署名されます）。
+  switch_mode_action: この方式へ切替
+  admins_title: ワークスペース管理者 (ML-DSA-65)
+  admins_empty_hint: 署名付き管理者は未設定です。耐量子モードまたはメンバー追加時に初期化されます。
+  this_device_badge: この端末
+  field_admin_label: 管理者名
+  field_admin_key: 管理者公開鍵 (ML-DSA-65)
+  admin_label_placeholder: 予備管理者名（例：Bob）
+  admin_key_placeholder: メンバーの ML-DSA-65 管理者公開鍵を貼り付け…
+  add_admin_action: 予備管理者を追加
+  name_and_key_required: 名前と公開鍵の両方を入力してください
+  field_recipient_role: ロール
+  recipient_role_member: メンバー
+  recipient_role_ci: CI ランナー
+  team_secrets_empty_hint: チーム暗号化シークレットはまだありません。
+  team_secrets_locked_hint: チームシークレットはロックされています。上でロック解除してください。
+  any_host_label: 全ホスト許可
+  preset_aliyun_oss: Aliyun OSS
+  preset_tencent_cos: Tencent COS
+  preset_aws_s3: AWS S3
+  preset_cloudflare_r2: Cloudflare R2
+  preset_minio: MinIO / 自前
+  preset_custom_s3: カスタム S3
+  field_s3_provider: ストレージプロバイダ
+  field_s3_path_style: Path-Style URL を使用（Aliyun OSS / COS / AWS S3 ではオフ推奨）
+  field_sync_trigger: 同期スケジュール
+  sync_trigger_manual: 手動
+  sync_trigger_5m: 5分ごと
+  sync_trigger_15m: 15分ごと
+  sync_trigger_30m: 30分ごと
+  sync_status_card_title: 同期ステータスと操作
+  sync_config_card_title: リモート接続設定
+  sync_last_at: 最終同期：%{time}
+  sync_never: 未同期
+  sync_not_configured_hint: 下で Aliyun OSS / S3 互換 / WebDAV を設定するとクラウドアカウント不要で同期できます。
+  sync_pull_only_action: 最新を取得
+  sync_edit_config: 接続設定を編集
+  sync_hide_config: 接続設定を閉じる
+  sync_disconnect_action: 接続解除
+  sync_creds_saved_badge: 認証情報はローカル鍵庫に保存済み
+  sync_creds_local_only_badge: 認証情報はこの端末のみに保存
+  sync_creds_leave_blank_hint: 認証情報欄を空のまま保存すると、保存済みの認証情報を維持します。
+  sync_creds_required: ストレージの認証情報を入力してください
+  sync_endpoint_bucket_required: エンドポイントとバケット名を入力してください
+  sync_dav_url_required: WebDAV のベース URL を入力してください
+  sync_paste_template: 共有テンプレートを貼り付け
+  sync_paste_template_hint: 管理者から共有されたテンプレートを貼り付け、自分の認証情報を入力してください。
+  sync_template_clipboard_empty: クリップボードにテキストがありません
+  sync_template_pasted: 接続テンプレートを読み込みました。認証情報を入力して検証してください。
+  sync_template_invalid: 接続テンプレートが無効です：%{error}
+  sync_test_connection: 接続テスト
+  sync_probe_action: 接続して事前検証
+  sync_probing: 検証中…
+  sync_test_ok: 接続成功（%{count} 個の同期対象オブジェクトを検出）。
+  sync_probe_summary: リモート接続成功：%{objects} オブジェクト（%{requests} リクエスト · %{envs} 環境 · %{folders} フォルダ）
+  remote_e2ee_locked_error: リモートは E2EE 暗号化されロックされています。鍵の認可または正しいパスフレーズが必要です。
+  remote_e2ee_passphrase_needed: リモートはパスフレーズ E2EE です。上でパスフレーズを入力して再検証してください。
+  remote_e2ee_pq_unauthorized: リモートは耐量子 E2EE で、この端末の鍵はまだ復号認可されていません。
+  effective_summary_prefix: 適用中：
+  source_global_default: 全体既定
+  source_workspace_shared: ワークスペース
+  source_local_override: ローカル上書き
+  network_shared_defaults_title: ワークスペース共有デフォルト
+  network_shared_defaults_desc: workspace.meta.json に保存されチームで共有されます。空欄で全体設定を継承します。
+  network_local_overrides_title: 端末ローカル上書き（共有されません）
+  network_local_overrides_desc: この端末の local-state/ のみに保存され、全体設定と共有デフォルトを上書きします。
+  field_shared_timeout: 共有タイムアウト（秒）
+  field_shared_redirects: リダイレクト追跡
+  field_shared_max_redirects: 最大リダイレクト数
+  save_shared_defaults: 共有デフォルトを保存
+  field_override_proxy_mode: プロキシモード
+  inherit_global: 全体設定を継承
+  option_on: オン
+  option_off: オフ
+  new_or_open: ワークスペースを作成 / 開く…
+  vaults_locked_short: ボールトがロック中
+  policy_valid_short: 署名検証済み
+  policy_unsigned_short: 未署名
+  sync_not_configured: 未設定
+  overview_title: ワークスペース概要
+  overview_new_request: 新規リクエスト
+  overview_settings: ワークスペース設定
+  overview_back_to_requests: リクエストへ戻る
+  overview_vaults_locked_hint: このワークスペースの暗号化ボールトはロックされています。シークレット変数を解決するにはロック解除してください。
+  overview_kpi_requests: 保存済み API
+  overview_kpi_folders: API フォルダ
+  overview_kpi_folders_openapi: トップ %{top} · OpenAPI %{openapi}
+  overview_kpi_folders_top: トップレベル %{top} 件
+  overview_kpi_envs: 環境グループ
+  overview_no_active_env: なし
+  overview_kpi_env_detail: "有効: %{active} · グローバル %{globals} 件"
+  overview_kpi_history: 履歴・Cookie
+  overview_kpi_cookies: 有効スコープ内 Cookie %{cookies} 件
+  overview_envs_section: 環境グループ
+  overview_envs_empty: 環境がまだありません。開発・検証・本番などの環境を作成して切り替えられます。
+  overview_env_counts_secrets: 変数 %{vars} 件 · シークレット %{secrets} 件
+  overview_env_counts: 変数 %{vars} 件
+  overview_env_clear: 解除
+  overview_manage_vars: 変数を管理
+  overview_globals_summary: "グローバル変数: 計 %{vars} 件（シークレット %{secrets} 件）"
+  overview_edit_globals: グローバルを編集
+  overview_folders_section: API グループ
+  overview_folders_empty: フォルダや保存済みリクエストがまだありません。フォルダ作成または OpenAPI / Postman のインポートを行えます。
+  overview_folder_stats_sub: "%{requests} リクエスト · %{subfolders} サブフォルダ"
+  overview_folder_stats: "%{requests} リクエスト"
+  overview_uncategorized: 未分類のリクエスト
+  overview_run_all: すべて実行
+  overview_recent_section: 最近のアクティビティ
+  overview_recent_empty: 保存済みリクエストや履歴がまだありません。
+  overview_all_history: すべての履歴
+  overview_storage_sync: ストレージ・同期
+  overview_sync_idle: リモート同期待機中
+  overview_external_changed: 外部変更を検知
+  overview_manage: 管理
+  overview_encryption: 暗号化
+  overview_local_vault: ローカルボールト
+  overview_team_vault: チームボールト
+  overview_vault_empty: 空
+  overview_vault_unlocked: 解除済み
+  overview_vault_locked: ロック中
+  overview_configure: 設定
+  overview_timeout_unlimited: 無制限
+  overview_enabled: 有効
+  overview_disabled: 無効
+  overview_quick_tools: ワークスペースツール
+  overview_export_archive: エクスポート…
+  export_archive_btn: アーカイブをエクスポート…
+  migrate_folder: フォルダーを移行…
+  export_title: ワークスペースアーカイブをエクスポート
+  export_scanning: ワークスペースをスキャンしてシークレットを確認中…
+  export_preset_team: チーム共有パッケージ（安全）
+  export_preset_team_desc: 正規化された共有リクエスト・フォルダー・環境のみを含み、Cookie・トークン・履歴・ローカルシークレットを除外します。
+  export_preset_backup: 完全な個人バックアップ
+  export_preset_backup_desc: 共有ファイルに加え、ローカル上書き・下書き・履歴・パスフレーズ保護されたローカルシークレットを含められます。
+  export_shared_section: 共有ワークスペースデータ
+  export_include_shared_secrets: 暗号化チームボールト（secrets.shared.enc）を含める
+  export_strip_plaintext: JSON 内の平文シークレット値を除去する（%{count} 件検出）
+  export_local_section: ローカル個人データのバックアップ
+  export_include_overrides: ローカル変数およびネットワーク設定の上書き
+  export_include_drafts: 未保存タブの下書き
+  export_include_history: リクエスト履歴インデックス
+  export_include_history_bodies: レスポンスボディファイルを含める（サイズが大きくなる場合があります）
+  export_include_cookies: Cookie と OAuth2 トークン（機密認証情報）
+  export_cookies_warning: Cookie と OAuth2 トークンには有効なセッション認証情報が含まれます。外部保存時はアーカイブ暗号化を有効にしてください。
+  export_include_local_secrets: ローカルシークレット（secrets.enc）をバックアップパスフレーズで保護して含める
+  export_local_vault_locked: ローカルボールトがロックされています。エクスポート前にロック解除してください。
+  export_local_secrets_pass: シークレットバックアップ用パスフレーズ
+  export_local_secrets_pass_required: ローカルシークレットを保護するパスフレーズを入力してください。
+  export_archive_encryption_title: アーカイブファイルの保護
+  export_encrypt_entire_archive: アーカイブ全体を .getcat.enc として暗号化（PBKDF2-SHA256 + ChaCha20-Poly1305）
+  export_action: エクスポート…
+  export_running: エクスポート中…
+  export_success_banner: "%{files} 件のファイルをエクスポートしました（%{kb} KB）。"
+  export_result_card: アーカイブを保存しました
+  export_stripped_summary: 共有 JSON から %{count} 件のシークレット変数の平文値を除去しました。
+  leak_guard_hint: リクエストまたは通常変数内に %{count} 件のハードコードされた認証情報が見つかりました。共有前に確認してください。
+  leak_guard_clean: Leak Guard スキャン完了：ハードコードされた認証情報は検出されませんでした。
+  show_details: 詳細を表示
+  hide_details: 詳細を隠す
+  migrate_title: ワークスペースディレクトリの移行
+  migrate_step_target: 移行先と方式
+  migrate_step_encryption: 暗号化とシークレット
+  migrate_step_review: 監査と確認
+  migrate_source_card: 現在の移行元
+  migrate_target_card: 移行先ディレクトリ
+  migrate_target_external: 外部フォルダー（Git / ローカルパス）
+  migrate_target_managed: アプリ管理ストレージ
+  migrate_preflight_pending: 移行先ディレクトリとファイルを検査中…
+  migrate_git_detected: Git リポジトリを検出しました。チーム共有向け設定を有効化しました。
+  migrate_git_root_warning: 他のプロジェクトファイルを含む Git ルートが選択されています。.getcat などの専用サブフォルダーの使用を推奨します。
+  migrate_subdir_placeholder: .getcat
+  migrate_use_subdir: サブフォルダーを使う
+  migrate_invalid_subdir: 有効な相対サブフォルダー名を入力してください（'..' は不可）。
+  migrate_enable_git_watch: Git の外部変更自動ウォッチャーを有効にする
+  migrate_write_gitignore: 安全な .gitignore ルールを自動作成／更新する
+  migrate_err_overlapping: 移行元と移行先のディレクトリは同一または包含関係にできません。
+  migrate_err_not_empty: 移行先ディレクトリには既に GetCat ワークスペースデータがあります。
+  migrate_err_not_writable: 移行先ディレクトリに書き込み権限がありません。
+  migrate_already_managed: このワークスペースは既にアプリ管理ストレージにあります。外部フォルダーか複製を選択してください。
+  migrate_mode_card: 移行モード
+  migrate_mode_move: 移行して切り替え
+  migrate_mode_move_desc: 履歴・下書き・ローカル上書き・Cookie を保持したまま、新しいディレクトリへ移行します。
+  migrate_mode_clone: 新しいワークスペースとして複製
+  migrate_mode_clone_desc: 元のワークスペースを残したまま、新しい ID で独立したワークスペースを作成します。
+  migrate_cleanup_managed: 移行成功後に古いアプリ管理フォルダーを削除する
+  migrate_external_source_kept: 注：既存の外部フォルダーは削除されず、バックアップとしてそのまま残ります。
+  migrate_recommended: 推奨
+  migrate_git_plaintext_warning: 平文モードではシークレット値が Git 管理ファイルに書き込まれます。共有リポジトリでは暗号化モードを推奨します。
+  migrate_recipients_optional: 認可チーム受信者（任意・後から追加可能）
+  migrate_secrets_card: シークレット変数の移行
+  migrate_plaintext_found: 移行元に平文値を持つシークレット変数が %{count} 件あります。
+  migrate_secret_keep_local: ローカルのみ保持（JSON から除去 → secrets.enc）
+  migrate_secret_promote_team: チーム共有ボールトへ昇格（secrets.shared.enc）
+  migrate_secret_keep_plaintext: 平文モード：既存のシークレット値は共有 JSON に残ります。
+  migrate_include_local_secrets: 既存のローカルシークレット（secrets.enc）もチームボールトに含める
+  migrate_summary_card: 移行プランの概要
+  migrate_source_label: 移行元
+  migrate_target_label: 移行先
+  migrate_legacy_split_note: レガシー単一ファイル形式は Git 向けの分割 JSON に正規化されます
+  migrate_back: 戻る
+  migrate_next: 次へ
+  migrate_confirm: 移行を実行
+  migrate_running: 移行中…
+  migrate_success_banner: ワークスペースの移行が完了しました（%{files} 件のファイルを書き込み）。
+  migrate_result_card: 移行完了
+  migrate_git_ready_hint: 安全なルールが作成されました。git add && git commit でコミットできます。
+  migrate_result_local_secrets: "%{count} 件のシークレットをローカル暗号化ボールト（secrets.enc）へ移行しました。"
+  migrate_result_team_secrets: "%{count} 件のシークレットをチーム共有ボールト（secrets.shared.enc）へ暗号化しました。"
+  open_source_archive: アーカイブ（.zip / .getcat.enc）
+  archive_file_section: ワークスペースアーカイブファイル
+  archive_no_file: アーカイブファイルが選択されていません
+  archive_inspecting: アーカイブを解析中…
+  archive_unlock_section: 暗号化されたアーカイブ
+  archive_encrypted_hint: 内容を復号してプレビューするにはアーカイブのパスフレーズを入力してください。
+  archive_unlock_action: アーカイブをロック解除
+  archive_passphrase_placeholder: アーカイブパスフレーズ
+  archive_local_secrets_pass_placeholder: 空欄の場合はローカルシークレットの復元をスキップ
+  archive_has_local_backup: ローカルバックアップ含む
+  archive_destination_section: インポート先ストレージ
+  archive_restore_local_backup: ローカル実行状態バックアップを復元（上書き・下書き・履歴）
+  archive_select_required: 先に有効な GetCat ワークスペースアーカイブを選択してください。
+  archive_unlock_required: インポート前に暗号化アーカイブをロック解除してください。
+  wizard_submit_import_archive: インポートして開く

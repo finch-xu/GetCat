@@ -1,8 +1,8 @@
 //! UI localization: resolves user language preferences to `rust-i18n` locales and applies
 //! runtime switches across GPUI windows and entities.
 //!
-//! - App strings live in `crates/getcat-app/locales/app.yml` (`rust-i18n` v2 format with
-//!   `en` / `zh-CN` / `zh-TW` / `ja` / `fr` side by side); `rust_i18n::i18n!` is registered in
+//! - App strings live in per-locale `_version: 1` files under `crates/getcat-app/locales/`
+//!   (`en.yml`, `zh-CN.yml`, `zh-TW.yml`, `ja.yml`, `fr.yml`); `rust_i18n::i18n!` is registered in
 //!   `main.rs` with `fallback = "en"`.
 //! - `rust_i18n::set_locale` is process-wide across crates, so `gpui-component` built-in strings
 //!   follow automatically. Upstream `gpui-component` already ships `en` / `zh-CN` / `zh-TW` /
@@ -27,6 +27,10 @@ pub const ZH_TW: &str = "zh-TW";
 pub const JA: &str = "ja";
 /// 法文。
 pub const FR: &str = "fr";
+
+/// All UI locales supported by GetCat.
+#[cfg_attr(not(test), allow(dead_code))]
+pub const SUPPORTED_LOCALES: &[&str] = &[EN, ZH_CN, ZH_TW, JA, FR];
 
 /// 当前生效的 locale；`set_global` 后所有 `observe_global::<Locale>` 的实体会被通知。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -348,5 +352,210 @@ mod tests {
             docs_url_for_locale(FR, "workspaces"),
             "https://getcat.io/fr/docs/workspaces"
         );
+    }
+
+    fn locales_dir() -> std::path::PathBuf {
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("locales")
+    }
+
+    fn flatten_v1_yaml(
+        value: &serde_yaml_ng::Value,
+        prefix: &str,
+        out: &mut std::collections::BTreeMap<String, String>,
+    ) {
+        let map = value
+            .as_mapping()
+            .unwrap_or_else(|| panic!("expected YAML mapping at `{prefix}`"));
+        for (k, v) in map {
+            let key_str = k
+                .as_str()
+                .unwrap_or_else(|| panic!("non-string YAML key under `{prefix}`: {k:?}"));
+            if prefix.is_empty() && key_str == "_version" {
+                continue;
+            }
+            let full_key = if prefix.is_empty() {
+                key_str.to_string()
+            } else {
+                format!("{prefix}.{key_str}")
+            };
+            if v.is_mapping() {
+                flatten_v1_yaml(v, &full_key, out);
+            } else {
+                let text = v
+                    .as_str()
+                    .unwrap_or_else(|| panic!("expected string value for `{full_key}`, got {v:?}"));
+                out.insert(full_key, text.to_string());
+            }
+        }
+    }
+
+    fn flatten_v2_yaml_for_locales(
+        value: &serde_yaml_ng::Value,
+        prefix: &str,
+        expected_locales: &[&str],
+        out: &mut std::collections::BTreeMap<String, std::collections::BTreeMap<String, String>>,
+    ) {
+        let map = value
+            .as_mapping()
+            .unwrap_or_else(|| panic!("expected YAML mapping at `{prefix}`"));
+        let is_leaf_translations = map.keys().any(|k| {
+            k.as_str()
+                .is_some_and(|s| expected_locales.contains(&s) || s == "en")
+        });
+        if is_leaf_translations {
+            for &locale in expected_locales {
+                let text = map
+                    .get(serde_yaml_ng::Value::String(locale.to_string()))
+                    .and_then(|v| v.as_str())
+                    .unwrap_or_else(|| panic!("missing `{locale}` string at `{prefix}`"));
+                out.entry(locale.to_string())
+                    .or_default()
+                    .insert(prefix.to_string(), text.to_string());
+            }
+            return;
+        }
+        for (k, v) in map {
+            let key_str = k
+                .as_str()
+                .unwrap_or_else(|| panic!("non-string YAML key under `{prefix}`: {k:?}"));
+            if prefix.is_empty() && key_str == "_version" {
+                continue;
+            }
+            let full_key = if prefix.is_empty() {
+                key_str.to_string()
+            } else {
+                format!("{prefix}.{key_str}")
+            };
+            flatten_v2_yaml_for_locales(v, &full_key, expected_locales, out);
+        }
+    }
+
+    fn extract_placeholders(text: &str) -> std::collections::BTreeSet<String> {
+        let mut placeholders = std::collections::BTreeSet::new();
+        let mut rest = text;
+        while let Some(start) = rest.find("%{") {
+            let after_open = &rest[start + 2..];
+            if let Some(end) = after_open.find('}') {
+                placeholders.insert(after_open[..end].to_string());
+                rest = &after_open[end + 1..];
+            } else {
+                panic!("unclosed placeholder in translation: {text:?}");
+            }
+        }
+        placeholders
+    }
+
+    #[test]
+    fn all_locale_files_match_english_keys_and_placeholders() {
+        let dir = locales_dir();
+        let en_raw = std::fs::read_to_string(dir.join("en.yml")).unwrap();
+        let en_doc: serde_yaml_ng::Value = serde_yaml_ng::from_str(&en_raw).unwrap();
+        assert_eq!(en_doc.get("_version").and_then(|v| v.as_u64()), Some(1));
+        let mut en_map = std::collections::BTreeMap::new();
+        flatten_v1_yaml(&en_doc, "", &mut en_map);
+        assert!(!en_map.is_empty(), "en.yml should not be empty");
+
+        let en_keys: std::collections::BTreeSet<&String> = en_map.keys().collect();
+
+        for &locale in SUPPORTED_LOCALES {
+            let path = dir.join(format!("{locale}.yml"));
+            let raw = std::fs::read_to_string(&path)
+                .unwrap_or_else(|e| panic!("failed to read {}: {e}", path.display()));
+            let doc: serde_yaml_ng::Value = serde_yaml_ng::from_str(&raw)
+                .unwrap_or_else(|e| panic!("failed to parse {}: {e}", path.display()));
+            assert_eq!(
+                doc.get("_version").and_then(|v| v.as_u64()),
+                Some(1),
+                "{locale}.yml must use _version: 1"
+            );
+
+            let mut map = std::collections::BTreeMap::new();
+            flatten_v1_yaml(&doc, "", &mut map);
+            let keys: std::collections::BTreeSet<&String> = map.keys().collect();
+
+            let missing: Vec<_> = en_keys.difference(&keys).copied().collect();
+            let extra: Vec<_> = keys.difference(&en_keys).copied().collect();
+            assert!(
+                missing.is_empty() && extra.is_empty(),
+                "key mismatch in {locale}.yml — missing: {missing:?}, extra: {extra:?}"
+            );
+
+            for (key, en_val) in &en_map {
+                let val = &map[key];
+                assert!(
+                    !val.trim().is_empty(),
+                    "empty translation for `{key}` in `{locale}`"
+                );
+                let expected_ph = extract_placeholders(en_val);
+                let actual_ph = extract_placeholders(val);
+                assert_eq!(
+                    actual_ph, expected_ph,
+                    "placeholder mismatch for `{key}` in `{locale}`: expected {expected_ph:?}, got {actual_ph:?}"
+                );
+                let compiled = crate::_rust_i18n_translate(locale, key);
+                assert_eq!(
+                    compiled.as_ref(),
+                    val.as_str(),
+                    "compiled rust_i18n value mismatch for `{key}` in `{locale}`"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn available_locales_match_supported_locales() {
+        let mut actual: Vec<String> = rust_i18n::available_locales!()
+            .into_iter()
+            .map(|s| s.to_string())
+            .collect();
+        actual.sort();
+        let mut expected: Vec<String> =
+            SUPPORTED_LOCALES.iter().map(|s| (*s).to_string()).collect();
+        expected.sort();
+        assert_eq!(actual, expected);
+    }
+
+    #[test]
+    fn gpui_component_overrides_cover_all_non_upstream_locales() {
+        let path = locales_dir().join("gpui_component.yml");
+        let raw = std::fs::read_to_string(&path).unwrap();
+        let doc: serde_yaml_ng::Value = serde_yaml_ng::from_str(&raw).unwrap();
+        assert_eq!(doc.get("_version").and_then(|v| v.as_u64()), Some(2));
+        let root = doc
+            .get("gpui_component")
+            .expect("gpui_component.yml must have top-level `gpui_component` key");
+
+        let override_locales = [FR];
+        let mut per_locale = std::collections::BTreeMap::new();
+        flatten_v2_yaml_for_locales(root, "", &override_locales, &mut per_locale);
+
+        init();
+        let base_keys: std::collections::BTreeSet<&String> = per_locale[FR].keys().collect();
+        assert!(!base_keys.is_empty());
+
+        for &locale in &override_locales {
+            let map = &per_locale[locale];
+            let keys: std::collections::BTreeSet<&String> = map.keys().collect();
+            assert_eq!(
+                keys, base_keys,
+                "key mismatch for `{locale}` in gpui_component.yml"
+            );
+            for (key, val) in map {
+                assert!(
+                    !val.trim().is_empty(),
+                    "empty gpui_component override for `{key}` in `{locale}`"
+                );
+                assert_eq!(
+                    extract_placeholders(val),
+                    extract_placeholders(&per_locale[FR][key]),
+                    "placeholder mismatch for `{key}` in `{locale}`"
+                );
+                assert_eq!(
+                    gpui_kit::component::_rust_i18n_translate(locale, key).as_ref(),
+                    val.as_str(),
+                    "registered gpui_component translation mismatch for `{key}` in `{locale}`"
+                );
+            }
+        }
     }
 }

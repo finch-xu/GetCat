@@ -1,0 +1,1725 @@
+_version: 1
+common:
+  cancel: 取消
+  close: 关闭
+  save: 保存
+  delete: 删除
+  done: 完成
+  clear: 清除
+  choose: 选择
+  choose_file: 选择文件…
+  copy: 复制
+app:
+  workspace_aria: GetCat 工作区
+theme:
+  system: 跟随系统
+  light: 浅色
+  dark: 深色
+language:
+  system: 跟随系统
+  english: English
+  chinese: 简体中文
+  traditional_chinese: 繁體中文
+  japanese: 日本語
+  french: Français
+update_source:
+  auto: 自动（跟随界面语言）
+  global: 全球（GitHub）
+  china_mirror: 中国大陆（镜像）
+tools:
+  update_restart: 重新启动以完成更新 v%{version}
+  update_restart_tooltip: 新版本已安装，重新启动后生效
+  update_available: 有新版本 v%{version}
+  update_available_tooltip: 在「关于」页查看并安装
+  layout_to_vertical: 切换为上下布局
+  layout_to_horizontal: 切换为左右布局
+  rail_aria: 工具栏
+  code:
+    title: 生成代码
+    copy: 复制代码
+    editor_aria: 生成的代码
+    pre_script_notice: 前置脚本对请求头、参数或正文的动态修改在发送时执行，不会体现在静态代码片段中。
+  import_collection:
+    title: 导入集合
+    hint: 支持 Postman 集合（v2.0 / v2.1）、OpenAPI 3.x 与 Swagger 2.0，JSON 或 YAML 均可。导入内容放进一个新文件夹。
+    choose: 选择文件…
+    loading: 正在读取…
+    import: 导入
+    format_postman: Postman 集合
+    format_openapi3: OpenAPI 3
+    format_swagger2: Swagger 2.0
+    summary: "%{format} · %{folders} 个文件夹 · %{requests} 个请求"
+    warnings: "%{count} 处未能原样导入"
+    warn_script: "%{location}：脚本未导入（GetCat 不执行脚本）"
+    warn_auth: "%{location}：不支持的鉴权 %{detail}，已设为继承"
+    warn_body: "%{location}：不支持的请求体 %{detail}"
+    warn_other: "%{location}：不支持 %{detail}"
+    error_unknown: 不是 Postman 集合，也不是 OpenAPI / Swagger 文档
+    error_read: 无法读取文件：%{error}
+    error_parse: 无法解析文件：%{error}
+  import_curl:
+    title: 导入 cURL
+    placeholder: 粘贴 curl 命令，例如浏览器的「以 cURL 格式复制」
+    input_aria: cURL 命令
+    import: 导入为新 Tab
+    summary: "%{method} · %{headers} 个请求头 · %{body}"
+    body_none: 无请求体
+    body_raw: "%{format} 请求体"
+    body_form_data: form-data（%{count} 个字段）
+    body_urlencoded: urlencoded（%{count} 个字段）
+    body_binary: 文件请求体
+    body_graphql: GraphQL 请求体
+    warnings: 没有搬过来的部分（%{count} 项）
+    warn_runtime: "%{flag} — 属于发送设置，请在「设置」里调整"
+    warn_unknown: "%{flag} — 无法识别，已跳过"
+    warn_unsupported: "%{flag} — GetCat 不支持"
+    empty_hint: 解析结果会显示在这里
+  variables:
+    title: 变量
+variables:
+  scope_global: 全局
+  scope_environment: 环境
+  scope_folder: 文件夹
+  scope_aria: 变量作用域
+  env_select_aria: 环境
+  folder_select_aria: 文件夹
+  no_environment: 还没有环境，先新建一个。
+  no_folder: 还没有文件夹，先在侧栏「已保存」里新建一个。
+  new_env: 新建
+  new_env_default_name: 新环境
+  delete_env: 删除
+  delete_env_title: 删除环境「%{name}」？
+  delete_env_body: 其中的变量会被删除；引用它们的请求会把占位符原样发出。
+  delete_env_ok: 删除
+  rename_placeholder: 环境名
+  activate: 使用此环境
+  active_tag: 当前
+  import: 导入…
+  export: 导出…
+  import_tooltip: 导入 Postman 的 environment / globals JSON 文件
+  export_tooltip: 导出为 Postman environment JSON（敏感值以明文写入）
+  imported: 已导入变量：%{count} 个
+  import_failed: 导入失败：%{error}
+  import_not_environment: 这不是 Postman 的 environment / globals 导出文件
+  import_invalid_json: 文件不是合法的 JSON：%{detail}
+  exported: 已导出到 %{path}（敏感值以明文写入）
+  export_failed: 导出失败：%{error}
+  table_aria: 变量表
+sidebar:
+  rail_aria: 功能栏
+  settings: 设置…
+  collapse: 收起
+  theme_tooltip: 主题：%{theme}（点击切换）
+  history:
+    title: 历史记录
+    title_with_count: 历史记录（%{count}）
+    empty_title: 尚无请求历史
+    empty_hint: 发送过的请求会自动记录在这里
+    view_all: 全部
+    view_running: 运行中（%{count}）
+    view_history: 历史
+    running_header: 运行中（%{count}）
+    running_empty: 没有正在运行的任务
+    running_more: 还有 %{count} 个运行中 · 查看全部
+    stop_all: 全部停止
+    stop_item: 停止 %{name}
+    running_badge_tooltip: "%{count} 个运行中"
+    runner_badge: RUN
+    runner_iter: 第 %{current}/%{total} 轮
+    filter_toggle: 筛选
+    filter_reset: 重置筛选
+    filter_protocol: 协议
+    filter_env: 环境
+    filter_source: 来源
+    filter_status: 状态
+    filter_all: 全部
+    filter_env_none: 无环境
+    filter_saved: 已保存
+    filter_temp: 临时
+    filter_status_ok: 成功（2xx）
+    filter_status_err: 错误 / 失败
+    proto_http: HTTP
+    proto_sse: SSE
+    proto_graphql: GraphQL
+    proto_ws: WebSocket
+    proto_mcp: MCP
+    proto_diag: 诊断
+    source_saved: 已保存
+    source_temp: 临时
+    menu_reveal_saved: 在已保存中定位
+    time_just_now: 刚刚
+    time_mins: "%{n} 分钟前"
+    time_hours: "%{n} 小时前"
+    time_days: "%{n} 天前"
+    status_connecting: 连接中…
+    status_connected: 已连接
+    status_calling: 调用中…
+    status_closing: 关闭中…
+    status_diagnosing: 诊断中…
+    sse_events: "%{count} 个事件"
+    clear_all: 清空历史
+    delete: 从历史中移除
+    row_aria: 历史记录：%{method} %{url}
+    failed: 失败
+    menu_open: 在新 Tab 中打开
+    compare_current: 与当前响应对比
+    compare_mark: 标记以对比
+    compare_marked: 与已标记的对比
+    menu_save: 保存到集合…
+    search_placeholder: 筛选历史
+    search_aria: 筛选历史（URL 关键词、方法、状态如 4xx、failed、时间如 1h）
+    no_match: 没有匹配的请求
+    search_hint: 可以搜 URL 里的词、GET、4xx、failed 或 1h
+  saved:
+    title: 已保存请求
+    title_with_count: 已保存请求（%{count}）
+    empty_title: 尚无已保存的请求
+    empty_hint_prefix: 按
+    empty_hint_suffix: 保存当前请求
+    row_aria: 已保存请求：%{name}
+    delete: 删除…
+    menu_open: 打开
+    menu_rename: 重命名…
+    menu_delete: 删除…
+    tree_aria: 已保存的请求
+    folder_row_aria: 文件夹 %{name}，%{count} 条请求
+    menu_move_to: 移动到文件夹…
+    new_folder: 新建文件夹
+    menu_new_subfolder: 新建子文件夹…
+    menu_rename_folder: 重命名文件夹…
+    menu_move_folder: 移动文件夹…
+    menu_run_folder: 运行文件夹…
+    menu_folder_settings: 文件夹设置…
+    menu_folder_vars: 文件夹变量…
+    menu_export_postman: 导出为 Postman 集合…
+    menu_resync: 从规范重新同步…
+    menu_delete_folder: 删除文件夹…
+  templates:
+    title: 模板
+    hint: 发送前先替换 YOUR_API_KEY
+    row_aria: 模板：%{name}（%{variant}）
+    variant_text: 纯文本
+    variant_vision: 含图片
+    variant_stream: 流式（SSE）
+    variant_mcp_stateless: 2026-07-28 · 无状态
+    variant_mcp_session: 2025-06-18 · 会话式
+tab:
+  untitled: 新请求
+  new: 新建请求
+  close: 关闭 Tab
+  aria: 请求 Tab：%{title}
+  aria_dirty: 请求 Tab：%{title}（未保存）
+  scroll_left: 向左查看标签
+  scroll_right: 向右查看标签
+  prev_page: 上一页标签
+  next_page: 下一页标签
+  rows_toggle: 最多三行展示标签
+  rows_toggle_off: 单行展示标签
+  page_count: "%{count} 个标签"
+  reveal_active: 回到当前标签所在页
+  page_aria: 第 %{page} 页，共 %{pages} 页，%{count} 个标签
+  menu_duplicate: 复制当前 Tab
+  menu_duplicate_split_right: 复制到右侧对比
+  menu_split_right: 移到右侧窗格
+  menu_split_down: 移到下方窗格
+  zoom_in: 放大此窗格
+  zoom_out: 还原窗格
+  pane_new_tab: 在此窗格新建标签
+  menu_close_others: 关闭其他 Tab
+  menu_close_all: 关闭所有 Tab
+  strip_aria: 请求标签栏
+env_switcher:
+  none: 无环境
+  aria: 环境：%{name}
+  manage: 管理变量…
+  inherit: 跟随全局（%{name}）
+  override_tooltip: 此标签环境：%{name}
+kind_menu:
+  group_http: HTTP 请求
+  group_realtime: 实时连接
+  group_ai: AI 协议
+  ws: WebSocket
+  ws_desc: 双向收发消息 · ws:// wss://
+  sse: SSE 事件流
+  sse_desc: 服务器推送、大模型流式输出
+  sse_badge: GET 预设
+  mcp: MCP
+  mcp_desc: 调试 MCP 服务器的工具、资源、提示
+  new_badge: 新
+  group_network: 网络诊断
+  diag: 网络诊断
+  diag_desc: DNS 查询、双栈延迟、路由追踪与 TLS 证书体检
+  get_cat: Get a Cat
+  get_cat_desc: GET getcat.io/cat · 领一只猫（JSON / 字符画 / SSE 流）
+  get_cat_badge: 彩蛋
+url_bar:
+  hint_ws_url: 这是 WebSocket 地址，%{method} 请求无法连接。
+  hint_switch_ws: 切换到 WebSocket
+  hint_http_in_ws: WebSocket 需要 ws:// 或 wss:// 地址。
+  hint_fix_scheme: 改成 ws:// / wss://
+  hint_dismiss_aria: 关闭提示
+  base_url_hint: Base URL：%{base}
+  placeholder: 输入请求 URL，例如 https://api.example.com/users/{id}
+  kind_aria: 请求类型：%{kind}
+  url_aria: 请求 URL
+  request_name: 请求名
+  rename_hint: 点击重命名
+  rename_aria: 重命名请求「%{name}」
+  unsaved_changes: 未保存的修改
+  send: 发送
+  cancel: 取消
+  save: 保存
+  save_tooltip: 保存请求
+  more_tooltip: 更多操作
+  duplicate_tab: 复制标签页
+  http_version_auto: 自动
+  http_version_auto_hint: 自动（由 ALPN 协商）
+  unresolved_vars: 未定义变量：%{names}
+request:
+  path_params: Path 参数
+  query_params: Query 参数
+  format_json: 格式化
+  format_json_tooltip: 重新缩进 JSON 请求体
+  wrap_lines: 长行自动换行
+  hint_invalid_json: 不是合法的 JSON，无法格式化
+  no_body: 此请求没有 Body
+  graphql_query_aria: GraphQL 查询编辑器
+  graphql_variables: 变量（JSON）
+  graphql_variables_aria: GraphQL 变量编辑器
+  graphql_fetch_schema: 获取 Schema
+  graphql_schema_hint: 获取 Schema 后可补全字段
+  graphql_schema_loading: 正在获取 Schema…
+  graphql_schema_ready: Schema 已加载 · %{types} 个类型
+  graphql_schema_failed: 无法获取 Schema：%{error}
+  graphql_schema_too_large: 响应过大
+  body_editor_aria: 请求 Body 编辑器
+  no_file: 尚未选择文件；发送时将以流式方式上传，内容不进入内存
+  hint_body_too_large: 文本 Body 超过 %{size}，建议改用文件 Body 流式上传
+  hint_form_data_content_type: form-data 的 Content-Type（含 boundary）由 GetCat 生成，Headers 中的 Content-Type 将被忽略
+  default_headers: 默认参数（Header）
+  default_headers_global: 全局
+  default_headers_desc: 每个请求都会自动带上；本请求填了同名 Header 时以本请求为准
+  default_headers_overridden: 已被本请求的同名 Header 覆盖
+  section_auth: 鉴权
+  auth_none: 无
+  auth_bearer: Bearer Token
+  auth_basic: Basic 认证
+  auth_digest: Digest 认证
+  auth_mode_aria: 鉴权类型：%{mode}
+  auth_aws_sigv4: AWS 签名 V4
+  aws_access_key: 访问密钥 ID
+  aws_access_key_placeholder: AKIA… 或 {{aws_key}}
+  aws_secret_key: 私有访问密钥
+  aws_secret_key_placeholder: 密钥或 {{aws_secret}}
+  aws_session_token: 会话令牌（可选）
+  aws_session_token_placeholder: 仅临时凭证需要
+  aws_region: 区域
+  aws_region_placeholder: us-east-1
+  aws_service: 服务
+  aws_service_placeholder: execute-api、s3 等
+  aws_sigv4_hint: 在发送前一刻签名：覆盖 host、x-amz-* 头、Content-Type、你填写的请求头以及请求体哈希。multipart 请求体按 UNSIGNED-PAYLOAD 发送。
+  auth_oauth2: OAuth 2.0
+  oauth_grant: 授权方式
+  oauth_grant_client_credentials: 客户端凭证
+  oauth_grant_authorization_code: 授权码（PKCE）
+  oauth_auth_url: 授权地址
+  oauth_auth_url_placeholder: https://auth.example.com/authorize
+  oauth_token_url: 令牌地址
+  oauth_token_url_placeholder: https://auth.example.com/token
+  oauth_client_id: 客户端 ID
+  oauth_client_id_placeholder: 客户端 ID 或 {{client_id}}
+  oauth_client_secret: 客户端密钥
+  oauth_client_secret_placeholder: 公共客户端可留空
+  oauth_scope: 权限范围（Scope）
+  oauth_scope_placeholder: read write
+  oauth_redirect_port: 回调端口
+  oauth_redirect_port_placeholder: 随机
+  oauth_no_token: 还没有令牌。
+  oauth_token_cached: 已缓存令牌（服务端未给出过期时间）。
+  oauth_token_valid_until: 令牌有效期至 %{time}。
+  oauth_token_expired: 令牌已过期，下次发送时会重新获取。
+  oauth_token_expired_refreshable: 令牌已过期，下次发送时会自动刷新。
+  oauth_clear_token: 清除令牌
+  oauth_get_token: 获取新令牌
+  oauth_cancel: 取消
+  oauth_waiting_browser: 正在等待你在浏览器中完成登录（最长 5 分钟）…
+  oauth_token_obtained: 已获取新令牌。
+  oauth_config_incomplete: 请先填写令牌地址。
+  auth_api_key: API Key
+  auth_inherit: 继承
+  auth_inherited_from: 继承自文件夹「%{folder}」：%{kind}
+  auth_inherit_none: 没有上级文件夹提供鉴权，此请求将不带鉴权发送。
+  inherited_headers: 继承的请求头
+  inherited_from_folder: 来自「%{folder}」
+  auth_none_desc: 此请求未配置独立鉴权（仍可在 Headers 中手写认证头）
+  auth_token_label: Token
+  auth_token_placeholder: 输入 Token，支持 {{api_token}}
+  auth_username_label: 用户名
+  auth_username_placeholder: 输入用户名，支持 {{username}}
+  auth_password_label: 密码
+  auth_password_placeholder: 输入密码，支持 {{password}}
+  auth_key_label: 参数名
+  auth_key_placeholder: 例如 X-API-Key
+  auth_value_label: 参数值
+  auth_value_placeholder: 输入值，支持 {{api_key}}
+  auth_add_to_label: 添加位置
+  auth_location_header: 请求头（Header）
+  auth_location_query: 查询参数（Query）
+  auth_show_secret: 显示明文
+  auth_hide_secret: 隐藏明文
+  auth_overridden_hint: Headers 中已设置 "%{header}"，发送时以 Headers 中的值为准
+  section_ops: 前后置
+  section_scripts: 脚本
+scripts:
+  pre_tab: 发送前
+  post_tab: 响应后
+  enabled: 启用
+  pre_editor_aria: 发送前 JavaScript 脚本编辑器
+  post_editor_aria: 响应后 JavaScript 脚本编辑器
+  inherited_from: 继承的脚本（先执行）：%{folders}
+  pre_api_hint: 可用 API：request.setHeader / setQuery / setBody / setUrl、env / globals / folder / vars、crypto、console.log
+  post_api_hint: 可用 API：response.status / header / text() / json()、test(name, fn)、expect(...)、env / globals / folder / vars、crypto、console.log
+  console_title: 控制台输出
+  pre_error_label: 前置脚本
+  post_error_label: 后置脚本
+  folder_pre_title: 发送前脚本
+  folder_post_title: 响应后脚本
+  snippets: 代码片段
+  snippets_aria: 插入脚本代码片段
+  snippet:
+    pre_hmac_sha256: HMAC-SHA256 签名请求头
+    pre_timestamp_nonce: 时间戳与随机请求 ID 头
+    pre_basic_auth: 从环境变量生成 Basic Auth 头
+    pre_set_query: 设置动态 Query 参数
+    pre_json_body: 修改 JSON 请求体字段
+    pre_env_var: 递增环境变量并打印日志
+    post_status_200: 断言状态码为 200
+    post_json_field: 断言响应 JSON 包含字段
+    post_extract_token: 提取响应 Token 到环境变量
+    post_response_time: 断言响应耗时 < 500ms
+    post_header_check: 断言 Content-Type 响应头
+    post_log_response: 打印响应状态与正文到控制台
+kv:
+  param_key: 参数名
+  header_key: Header 名
+  field_key: 字段名
+  variable_key: 变量名
+  value: 值
+  description: 描述
+  row_aria: "%{what}（第 %{row} 行）"
+  enabled: 启用
+  remove: 删除
+  choose_file_aria: 选择文件
+  no_file: 未选择文件
+  kind_toggle: 值类型：点击在 Text / File 间切换
+  no_path_params: URL 中没有 {name} 形式的 Path 参数
+  secret_on: 取消敏感标记（明文显示）
+  secret_off: 标记为敏感值（掩码显示）
+  builtin_name_hint: 以 $ 开头的是内置动态变量，不能被覆盖
+ops:
+  pre_title: 发送前
+  post_title: 响应后
+  pre_hint: 发送前设置变量；值里可以写 {{var}} 与 {{$timestamp}}。
+  post_hint: 从响应提取值到变量，或做断言；期望值在发送时替换。
+  kind_extract_json: 提取 JSON 路径
+  kind_extract_header: 提取响应头
+  kind_extract_status: 提取状态码
+  kind_assert_status: 断言状态码
+  kind_assert_header: 断言响应头
+  kind_assert_json: 断言 JSON 路径
+  scope_global: 全局
+  scope_environment: 当前环境
+  scope_folder: 当前文件夹
+  op_equals: 等于
+  op_not_equals: 不等于
+  op_contains: 包含
+  op_exists: 存在
+  path_placeholder: JSON 路径，例如 $.data.token
+  header_placeholder: 响应头名
+  variable_placeholder: 变量名
+  expected_placeholder: 期望值
+  value_placeholder: 值
+  kind_aria: 操作类型
+  scope_aria: 变量作用域
+  assert_op_aria: 比较方式
+  section_title: 操作 %{passed}/%{total}
+  result_passed: 通过
+  result_failed: 失败
+  result_skipped: 跳过
+  extracted_line: "%{key} = %{value}"
+  set_line: 设置%{scope}变量 %{key}
+  skip_no_environment: 没有激活的环境
+  skip_request_failed: 请求失败，未执行
+  skip_no_folder: 这条请求不在任何文件夹里
+  fail_empty_key: 变量名为空
+  fail_invalid_key: 「%{key}」不能用作变量名（不能含花括号或换行，不能以 $ 开头）
+  fail_empty_header: 响应头名为空
+  fail_empty_path: JSON 路径为空
+  fail_body_unavailable: 响应体已落盘，无法解析 JSON 路径
+  fail_body_too_large: 响应体超过 %{size}，未解析 JSON 路径
+  fail_not_json: 响应体不是 JSON
+  fail_path_not_found: 路径不存在：%{path}
+  fail_header_not_found: 响应头不存在：%{name}
+  fail_mismatch: 期望 %{expected}，实际 %{actual}
+  fail_unexpected: 实际值 %{actual}，不应相等
+  fail_missing: 不存在
+response:
+  filter_placeholder: JSONPath 过滤，例如 $.data[*].id
+  filter_aria: 用 JSONPath 过滤响应
+  filter_result_aria: 过滤结果
+  filter_matches: 命中 %{count} 项
+  filter_error: JSONPath 有误：%{error}
+  filter_invalid_json: 响应不是合法 JSON，无法过滤
+  filter_too_large: 只有在编辑器里显示的响应才能过滤（超大响应不支持）
+  filter_not_json: 只能过滤 JSON 响应
+  filter_no_response: 发送请求后才能过滤响应
+  extract_variable: 提取为变量
+  extract_variable_tooltip: 加一条后置操作，把这个值存进变量
+  extract_variable_unavailable: 只有简单路径能提取，例如 $.data.token 或 $.items[0].id
+  extract_title: 提取为变量
+  extract_name: 变量名
+  extract_ok: 添加
+  idle_prefix: 输入 URL 后点击发送，或按
+  in_flight: 发送中… 已接收 %{received} / %{total}
+  in_flight_unknown: 发送中… 已接收 %{received}
+  cancelled: 请求已取消
+  waiting_first_byte: 等待响应…
+  status_idle: 尚未发送
+  status_in_flight: 发送中… %{elapsed}
+  status_cancelled: 已取消
+  status_failed: 请求失败
+  find: 在响应中查找
+  copy_body: 复制响应体
+  copy_result: 复制当前展示内容
+  markdown_mode: Markdown
+  raw_mode: 源码
+  copy_body_preview: 复制预览部分
+  copy_headers: 复制全部响应头
+  copy_header: 复制这一行
+  save_to_file: 保存到文件…
+  clear: 清空响应
+  wrap_lines: 长行自动换行
+  wrap_unavailable: 大响应按行渲染，无法换行，请横向滚动查看
+  binary_no_preview: 二进制内容不提供文本预览，可用右上角「保存到文件…」导出
+  empty_body: 响应体为空
+  empty_headers: 无响应头
+  body_aria: 响应 Body
+  headers_aria: 响应头列表
+  lines_aria: 响应正文（纯文本视图）
+  line_truncated: …（已省略 %{size}）
+  open_with_system: 用系统程序打开
+  summary:
+    size: 大小
+    type: 类型
+    duration: 耗时
+    temp_file: 临时文件
+  tier:
+    virtual: 大响应：超过 %{size} 或 %{lines} 行，已切换为纯文本模式
+    preview: 响应超过 %{size}，已写入临时文件，仅预览前 %{head}
+  sse_mode_text: 文本
+  sse_mode_events: 事件流
+  sse_mode_raw: 原始
+  sse_streaming: 流式接收中… %{events} 个事件
+  sse_stats_ttft: TTFT %{value}
+  sse_stats_events: "%{count} 个事件"
+  sse_stats_input_tokens: 输入 %{count} tokens
+  sse_stats_output_tokens: 输出 %{count} tokens
+  sse_stats_rate: "%{rate} tok/s"
+  sse_default_event: message
+  sse_events_aria: SSE 事件列表
+  sse_live_aria: 流式响应实时内容
+  cert_banner: 证书异常：%{issue}。TLS 校验已关闭，请求仍照常发出。
+  cert_view: 查看证书
+  forced_version_hint: 这次请求被强制走 %{version}。如果服务端不支持，把 URL 栏里的选择器切回「自动」。
+  open_diagnostics: 打开网络诊断
+  section_advanced: 高级信息
+  tls_badge_tooltip: "%{version} · %{suite} · 密钥交换 %{group}"
+cert:
+  warning:
+    expired: 已过期
+    not_yet_valid: 尚未生效（请检查系统时钟）
+    hostname_mismatch: 主机名与证书不符
+    self_signed: 自签名，没有信任链
+  subject: 主体
+  issuer: 颁发者
+  not_before: 生效时间
+  not_after: 到期时间
+  san: 备用名称
+  san_empty: 无（不带 SAN 的证书不被现代客户端信任）
+  serial: 序列号
+  signature_algorithm: 签名算法
+  fingerprint: SHA-256 指纹
+  title: 证书
+notice:
+  virtual_search: 纯文本视图暂不支持搜索：可「保存到文件…」后用编辑器查找
+  sse_events_search: 事件列表视图不支持搜索：请切换到「文本」或「原始」视图再搜
+  no_response: 没有可搜索的响应
+  binary_search: 二进制内容不提供搜索
+  empty_body_search: 响应体为空，无可搜索内容
+  saved_to: 已保存到 %{path}
+  save_failed: 保存失败：%{error}
+content:
+  text: 文本
+  binary: 二进制
+error:
+  kind:
+    client_cert: 客户端证书错误
+    oauth: OAuth 2.0 令牌错误
+    pre_script: 前置脚本错误
+    invalid_url: URL 无效
+    invalid_header: Header 无效
+    unsupported: 暂不支持
+    dns: DNS 失败
+    connection_refused: 连接被拒绝
+    tls: TLS 错误
+    timeout: 超时
+    spill: 落盘失败
+    file_body: 文件不可读
+    graphql_variables: GraphQL 变量无效
+    cancelled: 已取消
+    other: 网络错误
+    background_failed: 后台处理异常
+  detail:
+    oauth_needs_token: 还没有访问令牌。请打开「鉴权」页，点击「获取新令牌」完成登录。
+    oauth_refresh_failed: 刷新令牌失败（%{detail}）。请在「鉴权」页点击「获取新令牌」重新登录。
+    timeout: 连接超时
+dialog:
+  export:
+    done_title: 已导出
+    ops_skipped: 前置 / 后置操作在 Postman 格式里没有对应物，未导出：
+    failed_title: 导出失败
+    failed: 无法写入文件：%{error}
+  resync:
+    title: 从规范重新同步
+    title_named: 从规范重新同步「%{name}」
+    failed_title: 同步失败
+    missing: 无法读取规范文件 %{path}：%{error}
+    parse_failed: 无法解析规范：%{error}
+    not_openapi: 该文件不是 OpenAPI / Swagger 文档
+    up_to_date: 已与 %{path} 保持一致
+    base_url: Base URL → %{url}
+    added: 新增请求（%{count}）
+    changed: 变更的请求（%{count}）——保留你填写的值
+    removed: 规范中已没有（%{count}）——保留，如需要请手动删除
+    dirty_tabs: 有未保存修改的标签不会更新（%{count}）
+    apply: 应用
+    diff_method: "%{from} → %{to}"
+    diff_url: URL %{from} → %{to}
+    diff_param: + %{place} %{key}
+    diff_body: 请求体 %{from} → %{to}
+    place_query: 查询参数
+    place_header: 请求头
+    place_path: 路径参数
+  delete_saved:
+    title: 删除“%{name}”？
+    body: 此操作不可撤销。
+  clear_history:
+    title: 清空历史记录
+    description: 选择要清除的历史记录，此操作无法撤销。
+    older_7d: 一周前的记录
+    older_30d: 一个月前的记录
+    older_90d: 三个月前的记录
+    all: 全部历史记录
+    preview: 删除 %{remove} 条 · 保留 %{keep} 条
+    confirm: 清空
+  save_request:
+    title: 保存请求
+    name: 请求名称
+    folder_label: 文件夹
+    no_folder: 不放入文件夹
+    new_folder: 新建文件夹…
+    new_folder_name: 文件夹名称
+  rename_request:
+    title: 重命名「%{name}」
+  folder:
+    new_title: 新建文件夹
+    new_sub_title: 在「%{parent}」中新建文件夹
+    rename_title: 重命名文件夹「%{name}」
+    name: 文件夹名称
+    delete_title: 删除文件夹「%{name}」？
+    delete_body: 其中有 %{folders} 个子文件夹、%{count} 条请求。「保留内容」会把它们移到上一层；「全部删除」会连同它们的文件夹变量一并删除。无论哪种方式，本文件夹的变量都会被删除。
+    delete_empty_body: 这是一个空文件夹，它的文件夹变量会被删除。
+    delete_keep: 保留内容
+    delete_all: 全部删除
+    uncategorized: 不在文件夹中
+    root: 顶层
+    move_request_title: 移动请求到…
+    move_folder_title: 移动文件夹到…
+    target: 目标位置
+    move_ok: 移动
+    error_empty: 名称不能为空。
+    error_too_long: 名称过长（最多 128 字节）。
+    error_taken: 这里已有同名文件夹。
+    error_cycle: 不能把文件夹移到它自己或它的子文件夹里。
+    error_missing: 该文件夹已不存在。
+store:
+  unavailable: 持久化不可用：%{error}
+  write_failed: 持久化写入失败：%{error}
+update:
+  idle: 尚未检查更新（当前 v%{current}）
+  checking: 正在检查更新…
+  up_to_date: 已是最新版本（v%{current}）
+  available: 发现新版本 v%{version}
+  downloading: 正在下载 %{downloaded} / %{total}
+  downloaded: 已下载 %{downloaded}
+  installing: 正在安装…
+  staged: v%{version} 已安装，重新启动后生效
+  failed: 更新失败：%{error}
+settings:
+  title: 设置
+  reset: 恢复默认
+  general: 通用
+  request: 请求
+  data: 数据
+  about: 关于
+  appearance: 外观
+  theme: 主题
+  theme_desc: 跟随系统会随 macOS 的外观自动切换
+  language: 语言
+  system: 系统
+  app_menu_entry: 加入应用菜单
+  app_menu_entry_desc: 在 ~/.local/share 下写入启动项与图标，GetCat 会出现在应用列表和 Dock 中。启动项指向当前可执行文件，挪动文件后需重新打开一次；关闭即删除。
+  language_desc: 跟随系统按系统首选语言选择，没有匹配的语言时使用英文
+  render_mode: 渲染与动效模式
+  render_mode_desc: 「默认」限制动画帧率并节流实时计时，兼顾流畅与省电；「优先效果」解锁原生高刷（120 Hz+）、物理弹簧动效与更高频实时刷新。
+  render_mode_default: 默认
+  render_mode_quality: 优先效果
+  editor_font_family: 编辑器字体
+  editor_font_family_desc: 用于请求、响应及其他代码文本的等宽字体
+  editor_font_default: 默认
+  editor_font_search: 搜索字体…
+  editor_font_unavailable: "%{font}（不可用，正在使用默认字体）"
+  editor_font_size: 编辑器字号
+  editor_font_size_desc: 请求 Body 与响应正文使用的等宽字号（px）
+  history: 历史记录
+  history_max_entries: 保留条数
+  history_save_responses: 保存响应
+  history_save_responses_desc: 把响应头和正文随历史一起保存，之后可以对比。响应里可能有令牌或个人数据。
+  history_max_body_kb: 单条正文上限（KB）
+  history_clear: 清空历史（%{count}）
+  history_clear_confirm: 再点一次确认清空
+  timeout: 超时
+  timeout_total: 总超时（秒）
+  timeout_desc: 从连接到读完响应的总时长上限；0 表示不限。连接超时固定 10 秒
+  redirects: 跳转
+  follow_redirects: 自动跟随 3xx 跳转
+  follow_redirects_desc: 关闭后直接显示 301 / 302 等响应本身
+  max_redirects: 最大跳转次数
+  security: 安全
+  verify_tls: 校验 TLS 证书
+  verify_tls_desc: 默认打开，遇到坏证书直接握手失败。调试本地自签名接口时可关闭；关闭后依然会检测证书问题并在响应的「证书」页签里展示。
+  cookies: Cookie
+  cookies_enabled: 保存并发送 Cookie
+  cookies_enabled_desc: 保存响应里的 cookie，并在之后的请求中自动带上。每个环境各有一个 cookie 罐，可在右侧的 Cookies 抽屉里管理。
+  client_certs: 客户端证书（mTLS）
+  client_certs_desc: 向要求双向 TLS 的主机出示证书。*.example.com 匹配子域名；精确主机优先于通配。
+  client_cert_host: 主机
+  client_cert_host_placeholder: api.example.com 或 *.example.com
+  client_cert_password: PKCS#12 密码
+  client_cert_choose_cert: 证书（PEM）…
+  client_cert_choose_key: 私钥（PEM）…
+  client_cert_choose_p12: .p12 / .pfx 文件…
+  client_cert_no_file: 未选择文件
+  client_cert_add: 添加证书
+  client_cert_empty: 还没有客户端证书。
+  client_cert_error_host: 请填写主机。
+  client_cert_error_load: 无法读取证书：%{error}
+  client_cert_remove_aria: 删除 %{host} 的证书
+  proxy: 代理
+  proxy_mode: 模式
+  proxy_mode_desc: 跟随系统：使用 HTTP_PROXY / HTTPS_PROXY / NO_PROXY 与系统设置；不使用：一律直连。
+  proxy_system: 跟随系统
+  proxy_manual: 手动
+  proxy_none: 不使用
+  proxy_url: 代理地址
+  proxy_url_desc: 仅手动模式。支持 http://、https://、socks5://，可带 user:pass@，可使用 {{变量}}。
+  proxy_no_proxy: 直连例外
+  proxy_no_proxy_desc: 逗号分隔的直连主机、IP 或网段，例如 localhost, 127.0.0.1, .internal.example.com
+  proxy_invalid: 代理地址无效（%{error}）。修正之前请求会失败。
+  storage: 存储位置
+  storage_desc: 已保存请求、草稿与设置都以 JSON 文件形式放在这里，可直接备份或用 Git 管理
+  key_storage: 密钥存储
+  key_storage_desc: 选择 GetCat 保存本地加密密钥、本机身份私钥与同步凭证的位置
+  use_os_keychain: 使用系统钥匙串
+  use_os_keychain_desc: 默认关闭：密钥仅保存在数据目录下的受限权限（0600）本地文件中，不连接系统钥匙串、不会弹出系统密码框。开启后将密钥托管至 macOS 钥匙串或 Windows DPAPI。
+  use_os_keychain_unsupported: 当前平台暂不支持系统钥匙串，密钥将保存在数据目录下的受限权限（0600）本地文件中。
+  keychain_migrating: 正在迁移密钥…
+  keychain_migrated: 密钥存储方式已更新（已迁移 %{count} 项密钥）
+  keychain_switched: 密钥存储方式已更新
+  keychain_migration_failed: 切换密钥存储方式失败：%{error}
+  data_dir: 数据目录
+  choose_data_dir: 选择目录
+  reset_data_dir: 恢复默认目录
+  migrate_data_dir: 从系统默认目录迁移数据
+  next_data_dir: 重启后使用的目录
+  data_dir_restart: 更改后重启生效，现有数据不会自动迁移。
+  data_dir_migration_desc: 从系统默认目录复制迁移开始时的数据，目标不能已有 GetCat 数据。来源保留，之后的修改仍保存在当前目录。
+  system_data_dir: 系统默认目录（迁移来源）
+  data_dir_changed: 目录已保存，重启 GetCat 后生效。
+  data_dir_copied: 已复制 %{count} 个文件，重启 GetCat 后加载。
+  data_dir_error: 数据存储操作失败：%{error}
+  data_source_empty: 系统默认目录中没有可迁移的数据。
+  data_target_not_empty: 目标目录已有 GetCat 数据，不能通过迁移覆盖。
+  data_same_dir: 目标目录就是系统默认目录，无需迁移。
+  data_incomplete_migration: 此目录存在未完成的迁移，请保留其中的文件并选择其他数据目录。
+  data_overlap: 来源目录与目标目录不能互相包含。
+  data_unsupported_file: 此操作不支持符号链接或特殊文件。
+  data_dir_busy: 正在处理数据目录…
+  data_dir_select_first: 请先选择其他目录再迁移，避免当前工作区覆盖复制的数据。
+  data_dir_unavailable: （持久化不可用）
+  reveal_finder: 在访达中显示
+  reveal_folder: 打开所在文件夹
+  about_blurb: 基于 gpui 与 gpui-component 构建的 HTTP 调试工具。
+  star_prompt: 如果喜欢 GetCat，欢迎到 GitHub 点个 Star 鼓励一下作者。
+  star_button: 在 GitHub 上点 Star
+  version: 版本
+  author: 作者
+  license: 许可证
+  website: 官网
+  repository: 项目主页
+  updates_page: 检查更新
+  check_on_launch: 自动检查更新
+  check_on_launch_desc: 启动后检查一次，之后在应用运行期间每天检查一次
+  update_trouble: 如果更新遇到问题，可前往官网下载最新安装包
+  official_download: 官网下载
+  update_source: 更新源
+  update_source_desc: 自动模式下界面语言为简体中文时走中国大陆镜像，否则走 GitHub Releases；两个源的安装包与签名完全一致
+  update_unsupported: 此平台暂无自动更新，请前往发布页下载
+  install_update: 下载并安装
+  restart: 重新启动
+  retry: 重试
+  check_updates: 检查更新
+  releases: 发布页
+  whats_new: v%{version} 更新内容
+  update_dev_build: 开发构建无法就地更新，请从发布页下载
+  update_translocated: 请先把 GetCat 拖到「应用程序」文件夹，再进行更新
+  search_placeholder: 搜索设置…
+  no_results: 当前页面没有匹配的设置项
+  general_subtitle: 外观主题、界面语言与编辑器字体排版
+  request_subtitle: 默认超时、重定向、TLS 校验、Cookie、代理与客户端证书
+  data_subtitle: 本地数据存储路径与请求历史保留策略
+  updates_subtitle: 自动更新检查策略与更新下载源
+  about_subtitle: 应用基本信息、项目链接与开源许可说明
+  about_app_info: 应用信息
+  about_support: 支持项目
+  open_source: 开源许可
+  app_license: 项目协议
+  third_party_components: 第三方组件
+  third_party_desc: 随 GetCat 分发的开源组件与许可证清单
+  third_party_note: GetCat 基于 Apache License 2.0 协议分发，其中弱 copyleft（MPL-2.0）依赖均未修改源码。
+  view_license: 查看协议原文
+  view_third_party: 查看组件清单
+  back_to_about: 返回关于
+  third_party_search: 按组件名或许可证搜索…
+  third_party_empty: 没有匹配的第三方组件
+  copy_license: 复制完整协议文本
+  open_repository: 打开上游仓库
+folder_settings:
+  title: 文件夹设置
+  description: 此文件夹及其子文件夹中的请求会继承这些设置；请求自己的请求头与鉴权优先。
+  base_url: Base URL
+  base_url_placeholder: https://api.example.com 或 {{host}}
+  base_url_hint: 请求 URL 为空或以「/」开头时拼接在前面；以最近一层文件夹的为准。
+  headers: 请求头
+  missing: 该文件夹已不存在。
+cookies:
+  title: Cookies
+  scope_env: 环境：%{name}
+  scope_global: 无环境（共用的 cookie 罐）
+  add: 新增
+  clear: 全部清空
+  edit: 编辑
+  edit_aria: 编辑 cookie %{name}
+  delete: 删除
+  delete_aria: 删除 cookie %{name}
+  save: 保存
+  name: 名称
+  value: 值
+  domain: 域名
+  path: 路径
+  session: 会话
+  empty: 还没有 cookie。在当前环境下收到的 Set-Cookie 会出现在这里。
+  disabled_hint: 已在「设置 → 请求」中关闭 Cookie：既不保存也不发送。
+  error_name: 请填写名称。
+  error_domain: 请填写域名。
+  error_invalid: cookie 无效：%{detail}
+compare:
+  title: 对比响应
+  loading: 正在对比…
+  identical: 两次响应完全相同
+  summary: 删除 %{deleted} 行，新增 %{inserted} 行
+  aria: 逐行差异
+  no_body: 这条历史没有保存响应。可在 设置 › 数据 里打开「保存响应」。
+  no_current: 当前标签没有可对比的文本响应
+  too_large: 超过 %{limit} 的响应无法对比
+  truncated_note: 保存时正文超过上限被截断，结尾部分会显示为差异
+  history_title: 历史：%{method} %{url}（%{status}）
+  current_title: 当前：%{method} %{url}（%{status}）
+palette:
+  placeholder: 搜索命令、请求、文件夹、环境、历史…
+  aria: 命令面板
+  no_results: 没有结果
+  no_environment: 不使用环境
+  environment: 环境：%{name}
+  active: 当前
+  untitled: 未命名请求
+  group:
+    commands: 命令
+    saved: 已保存
+    folders: 文件夹
+    environments: 环境
+    history: 历史
+  cmd:
+    new_tab: 新建标签
+    save: 保存请求
+    send: 发送请求
+    settings: 打开设置
+    toggle_theme: 切换主题
+    toggle_sidebar: 显示 / 隐藏侧栏
+    import_curl: 导入 cURL
+    import_collection: 导入集合
+    variables: 变量
+    cookies: Cookies
+    code_gen: 生成代码
+    open_history: 打开历史记录
+    clear_history: 清空历史记录…
+runner:
+  skipped_non_http: 有 %{count} 个 WebSocket / MCP 请求不会被运行
+  title: 运行集合
+  folder: 文件夹
+  folder_placeholder: 选择文件夹…
+  no_folder: 选择一个文件夹来运行其中的请求。
+  empty: 这个文件夹里没有保存的请求。
+  requests: 请求（%{enabled}/%{total}）
+  include: 包含“%{name}”
+  move_up: 上移“%{name}”
+  move_down: 下移“%{name}”
+  select_all: 全选
+  select_none: 全不选
+  iterations: 迭代次数
+  delay: 请求间隔（毫秒）
+  stop_on_failure: 失败即停
+  keep_variables: 保留变量更改
+  keep_variables_hint: 运行结束后保存前置操作与提取写入的变量。
+  data: 数据文件
+  choose_data: 选择 CSV / JSON…
+  data_rows: "%{name} · %{rows} 行，每行一次迭代"
+  data_error: 无法读取数据文件：%{error}
+  clear_data: 移除数据文件
+  run: 运行
+  stop: 停止
+  progress: 正在运行 %{done} / %{total}
+  summary: 通过 %{passed}，失败 %{failed} · %{duration}
+  cancelled: 已手动停止
+  stopped: 因失败而停止
+  error: 运行出错：%{error}
+  export_json: 导出 JSON…
+  export_junit: 导出 JUnit…
+  exported: 报告已保存到 %{path}
+  export_failed: 无法保存报告：%{error}
+  iteration: "#%{n}"
+  no_status: 无响应
+  results_truncated: 仅显示前 %{shown} 条（共 %{total} 条）
+  results_aria: 运行结果
+  requests_aria: 要运行的请求
+ws:
+  stats_line: ↑ %{sent} 条 · %{sent_bytes}   ↓ %{received} 条 · %{received_bytes}
+  handshake_headers: 握手请求头
+  handshake_params: 参数
+  handshake_hint: 握手时发送；连接后修改需重新连接。
+  templates_empty: 在下方编辑器里点「存为模板」，常用消息会出现在这里。
+  filter_all: 全部
+  filter_sent: ↑ 发送
+  filter_received: ↓ 接收
+  filter_placeholder: 筛选内容…
+  filter_aria: 筛选消息
+  filter_no_match: 没有符合筛选条件的消息
+  empty_title: 连接一个 WebSocket 服务器
+  empty_body: 填入 ws:// 或 wss:// 地址后点「连接」，收发的消息会显示在这里。
+  connect: 连接
+  disconnect: 断开
+  send: 发送消息
+  save_template: 存为模板
+  format_json_tooltip: 重新缩进 JSON 消息
+  templates: 已保存的消息
+  template_default_name: 消息 %{n}
+  template_use_aria: 填入已保存的消息 %{name}
+  template_delete_aria: 删除已保存的消息 %{name}
+  composer_aria: WebSocket 消息
+  hint: 发送时展开 {{变量}}。WebSocket 不走代理，也不使用客户端证书。
+  busy: 连接发送不过来，消息未发出
+  status_idle: 未连接
+  status_connecting: 连接中…
+  status_open: 已连接（HTTP %{status}）
+  status_closing: 正在关闭…
+  status_closed: 已关闭（代码 %{code}）%{reason}
+  status_failed: 连接失败：%{error}
+  dir_sent: 已发送
+  dir_received: 已接收
+  message_count: "%{count} 条消息"
+  clear: 清空
+  scroll_to_bottom: 滚动到底部
+  timeline_empty: 连接后发送消息，收发的消息显示在这里
+  binary_preview: 二进制 · %{size}
+  error_invalid_url: 不是 ws:// 或 wss:// 地址：%{url}
+  error_invalid_header: 请求头无效：%{name}
+  error_timeout: 握手超时
+  error_http: 服务器拒绝升级（HTTP %{status}）
+  detail_aria: 选中的 WebSocket 消息内容
+  kind_text: 文本
+  kind_binary: 二进制
+mcp:
+  search_placeholder: 搜索…
+  search_aria: 搜索工具、资源和提示
+  connect: 连接
+  version_stateless: "%{version}（无状态）"
+  version_session: "%{version}（会话）"
+  status_idle: 未连接
+  status_connecting: 连接中…
+  status_connected: 已连接
+  status_connected_to: 已连接到 %{server}
+  tab_tools: 工具
+  tab_resources: 资源
+  tab_prompts: 提示
+  list_empty: 这里没有内容
+  call: 调用
+  read: 读取
+  get: 获取
+  form_error: "%{field}：%{message}"
+  kind_string: 文本
+  kind_number: 数字
+  kind_integer: 整数
+  kind_json: JSON
+  tool_error: 工具报告了错误
+  notifications: 通知（%{count}）
+  error_http: HTTP %{status}：%{body}
+  error_rpc: 服务器错误 %{code}：%{message}
+  error_invalid: 无法识别的响应：%{detail}
+  error_not_initialized: 尚未连接，请先点「连接」
+  error_invalid_url: 地址无效：%{url}
+  reconnect: 重新连接
+  counts: "%{tools} 个工具 · %{resources} 个资源 · %{prompts} 个提示词"
+  headers_link: 请求头与认证（%{count}）
+  settings_headers: 请求头
+  settings_params: 参数
+  empty_title: 调试 MCP 服务器
+  empty_body: 在上方输入服务器地址并连接，即可浏览它的工具、资源和提示词，并通过表单调用。
+  select_hint: 在左侧选择一项
+  invoke_shortcut: ⌘/Ctrl+Enter 也可调用
+  result_tab: 结果
+  jsonrpc_tab: JSON-RPC
+  wire_response: 响应 (Output)
+  wire_request: 请求 (Input)
+  wire_empty: 此次调用没有记录到原始 JSON-RPC 数据
+  result_aria: MCP 调用结果
+  result_empty: 最近一次调用的结果会显示在这里
+  running: 执行中…
+  failed: 失败
+  success_ms: 成功 · %{ms} ms
+  status_failed: 连接失败
+  version_aria: 协议版本：%{version}
+model_compare:
+  title: 模型对比
+  hint: 把同一段提示同时发给多个已保存的大模型请求。在各请求的正文里用 {{prompt}} 标出提示的位置。
+  pick: 已保存的请求（选 2–%{max} 个）
+  no_saved: 还没有已保存的请求
+  max_columns: 最多对比 %{max} 个请求
+  need_two: 至少选两个请求
+  prompt: 提示
+  run: 运行
+  stop: 停止
+  idle: 尚未运行
+  waiting: 等待首个 token…
+  no_text: 响应里没有识别出文本
+  ttft: 首 token 时间
+  duration: 总耗时
+  tokens: Token 输入 / 输出
+  throughput: 吞吐
+  cost: 估算成本
+  price_in: "%{name} 每百万输入 token 的价格"
+  price_out: "%{name} 每百万输出 token 的价格"
+  price_hint: 每百万 token 单价：输入 · 输出
+info:
+  remote_addr: 远端地址
+  final_url: 最终 URL
+  alt_svc_h3: 服务器通过 Alt-Svc 宣告支持 HTTP/3，可在「请求选项」里选择 HTTP/3 试试。
+adv:
+  connection_title: 连接
+  connection: 连接
+  connection_new: 新建连接
+  connection_reused: 复用已有连接
+  protocol: 协议
+  redirect_chain: 跳转链
+  diagnostics_title: 响应诊断
+security:
+  title: 连接安全
+  tls_version: TLS 版本
+  cipher_suite: 加密套件
+  key_exchange: 密钥交换
+  pq_tag: 后量子
+  pq_short: PQ
+  classic_tag: 经典算法（非后量子）
+  earlier_handshake: 本次请求复用了已有连接，以上 TLS 参数来自建立该连接时的握手。
+  plaintext: 明文 HTTP：这次请求没有加密。
+  hsts: HSTS
+  hsts_declared: 已声明，有效期 %{seconds} 秒
+  hsts_missing: 本次响应未声明 HSTS
+  hsts_insecure: 通过明文 HTTP 收到，浏览器会忽略
+  hsts_ip_address: HSTS 不适用于 IP 地址
+  hsts_invalid: 声明无效
+  hsts_clear: 请求清除策略（max-age=0）
+  hsts_subdomains: 包含子域名
+  hsts_host_only: 仅当前主机
+  hsts_preload: 包含 preload 指令
+  hsts_no_preload: 未声明 preload
+  hsts_header: HSTS 响应头
+  hsts_empty: 空值
+  hsts_multiple: 收到多条 HSTS 响应头，仅显示第一条。
+  tls_verification_disabled: 本次请求关闭了 TLS 证书校验。
+  probe_title: 服务器支持情况
+  probe_hint: 额外握手几次，检测服务器支持哪些 TLS 版本、后量子密钥交换与 HTTP/2。
+  probe_now: 立即检测
+  probe_now_tooltip: 立即检测，并在这个请求之后的每次响应后自动检测
+  probe_running: 检测中…
+  probe_failed: 无法检测：%{reason}
+  probe_proxied: 这个请求走代理，直连检测会绕开代理
+  probe_pq: 后量子
+  probe_target: 已直连检测 %{target}；检测时不校验证书。
+  supported: 支持
+  unsupported: 不支持
+  unknown: 无法判断
+timeline:
+  prepare: 准备
+  dns: DNS
+  connect: TCP
+  tls: TLS
+  wait: 等待响应
+  download: 下载
+  prepare_hint: 发出请求前的变量替换、前置操作与鉴权签名
+  dns_hint: 把主机名解析成 IP 地址
+  connect_hint: 建立 TCP 连接（有代理时连的是代理）
+  tls_hint: TLS 握手：协商版本、套件与密钥，校验证书
+  wait_hint: 从发出请求到收到响应头（服务器处理 + 网络往返）
+  download_hint: 接收响应体
+  collapse: 收起时间轴
+  expand: 展开时间轴
+  failed_at: 失败于：%{phase}
+  reused: 复用连接
+  new_connection: 新建连接
+  aria: 请求时间轴：%{summary}
+request_options:
+  tooltip: 请求选项
+  title: 请求选项
+  subtitle: 只作用于这个请求，并随请求保存
+  protocol: 协议
+  tls: TLS 版本
+  tls_desc: 自动：优先 TLS 1.3，可回落到 1.2。不支持 1.2 以下的版本。
+  security_probe: 连接安全检测
+  security_probe_desc: 每次响应后检测服务器支持的 TLS 版本、后量子密钥交换与 HTTP/2，结果在「高级信息」中。
+  experimental: 实验性
+  fresh_connection: 不复用连接
+  fresh_connection_desc: 每次新建连接，测出完整的 DNS、TCP 与 TLS 耗时
+  disable_pq: 关闭后量子密钥交换
+  disable_pq_desc: 只提供经典 ECDHE 组，用于排查无法处理大握手包的中间设备
+  reset: 恢复默认
+  http3_desc: HTTP/3 基于 QUIC（UDP）：只支持 https，固定 TLS 1.3，不走代理。
+  http3_tls12_conflict: HTTP/3 固定使用 TLS 1.3，不能与「仅 TLS 1.2」同时使用。
+headers_presets:
+  section_title: 自定义请求头
+  button: 常用 Headers
+  panel_title: 常用请求头
+  panel_aria: 常用请求头选择面板
+  search_placeholder: 搜索请求头或用途（如 ws、mcp、sse、cors、uuid）…
+  search_aria: 搜索常用请求头
+  cat_all: 全部
+  cat_content: 内容协商
+  cat_streaming: 流式连接
+  cat_caching: 缓存与条件
+  cat_auth: 认证安全
+  cat_browser: 浏览器 / CORS
+  cat_proxy: 代理转发
+  cat_tracing: 追踪与控制
+  cat_websocket: WebSocket
+  cat_mcp: MCP
+  added: 已添加
+  replace: 替换值
+  add_aria: "添加请求头 %{name}: %{value}"
+  empty: 没有匹配的请求头
+  desc:
+    accept_json: 声明期望服务端返回 JSON 响应
+    accept_sse: 声明接收 SSE 事件流（发送时自动禁用压缩缓冲）
+    accept_xml: 声明期望服务端返回 XML 响应
+    content_type_json: 指定请求体媒体类型为 JSON
+    content_type_form: 指定请求体为 URL 编码表单数据
+    content_type_text: 指定请求体为 UTF-8 纯文本
+    accept_language: 指定客户端偏好的响应语言（测多语言接口）
+    accept_encoding_identity: 禁止服务端压缩响应（排查流式缓冲或查看原始字节）
+    accept_encoding_compressed: 显式声明支持 gzip / Brotli / Zstd 压缩
+    last_event_id: SSE 断线续传时告知服务端上次收到的事件 ID
+    connection_close: 要求服务端在本次响应后关闭连接（排查长连接复用问题）
+    keep_alive: 提示持久连接的空闲超时与最大请求数
+    expect_continue: 上传大请求体前先确认服务端是否接受（100 Continue）
+    cache_control_no_cache: 强制向源站重新验证缓存（SSE 与调试常用）
+    cache_control_no_store: 禁止任何中间缓存存储本次请求与响应
+    pragma_no_cache: 兼容 HTTP/1.0 代理的禁用缓存指令
+    if_none_match: 配合 ETag 做条件查询，测试 304 Not Modified
+    if_match: 乐观锁校验：仅当资源 ETag 匹配时才允许修改（测 412）
+    if_modified_since: 仅在指定时间之后修改过时返回完整响应
+    range_bytes: 请求指定字节区间，测试断点续传与 206 分片响应
+    authorization_bearer: Bearer 令牌认证头（会覆盖 Auth 页签配置）
+    x_api_key: 常见的 API Key 自定义认证头
+    cookie: 手动附加 Cookie 头，测试特定会话状态
+    x_csrf_token: 跨站请求伪造（CSRF）防护令牌
+    x_xsrf_token: Axios / Angular / Spring 等框架常用的 XSRF 令牌
+    origin: 模拟浏览器来源，测试服务端 CORS 跨域响应头
+    referer: 模拟来源页面地址，测试防盗链与来源校验
+    user_agent_chrome: 模拟桌面端 Chrome 浏览器的 User-Agent
+    cors_request_method: 配合 OPTIONS 请求手动测试 CORS 预检方法
+    cors_request_headers: 配合 OPTIONS 请求手动测试 CORS 预检允许头
+    x_requested_with: 标识为 AJAX 异步请求（部分旧后端据此返回 JSON）
+    x_forwarded_for: 模拟代理后的客户端真实 IP（测限流、白名单、地域）
+    x_real_ip: Nginx 等反向代理常用的客户端真实 IP 头
+    x_forwarded_proto: 告知后端客户端原始请求协议（http / https）
+    x_forwarded_host: 告知后端客户端原始访问的域名
+    forwarded: RFC 7239 标准代理转发头（替代 X-Forwarded-*）
+    x_request_id: 单次请求唯一追踪 ID（每次发送自动生成 UUID）
+    x_correlation_id: 跨服务链路关联 ID（自动生成 UUID）
+    traceparent: W3C Trace Context 分布式链路追踪头（OpenTelemetry）
+    idempotency_key: 幂等键，防止支付/创建类接口因重试重复执行
+    x_http_method_override: 在只放行 POST 的网关后覆写实际 HTTP 方法
+    prefer: RFC 7240 服务端行为偏好（如仅返回状态码或异步处理）
+    ws_subprotocol_graphql: 协商 GraphQL WebSocket 订阅子协议（graphql-transport-ws）
+    ws_subprotocol_custom: 在 WebSocket 握手时协商自定义应用子协议
+    ws_extensions_deflate: 请求启用 RFC 7692 permessage-deflate 消息压缩扩展
+    mcp_protocol_version: MCP 协议版本头（在普通 HTTP 请求中手动调试 MCP 时使用）
+    mcp_session_id: MCP 会话 ID 头（在普通 HTTP 请求中手动调试有状态 MCP 时使用）
+    x_tenant_id: 多租户标识头（MCP 网关与 SaaS 服务常用）
+    x_workspace_id: 工作区 / 项目上下文标识头（MCP 服务与网关常用）
+    x_client_id: 客户端应用标识头（用于网关识别与审计日志）
+diag:
+  target_placeholder: 输入 IP、域名或完整 URL（例如 api.example.com）
+  start: 开始诊断
+  stop: 停止
+  options_aria: 诊断选项：%{summary}
+  opt_ip_family: IP 地址族
+  opt_max_hops: 路由最大跳数
+  opt_public_dns: 对比公共 DNS
+  opt_resolve_ptr: 反向解析路由节点域名 (PTR)
+  hops_count: "%{count} 跳"
+  status_running: 诊断中 · %{elapsed}
+  status_done: 已完成 · 耗时 %{elapsed}
+  copy_report: 复制 Markdown 诊断报告
+  tab_overview: 概览
+  tab_dns: DNS
+  tab_route: 路由追踪
+  tab_tls: TLS 与证书
+  empty_title: 网络诊断
+  empty_desc: 输入任意 IP、域名或接口 URL，一键检查本机出口与代理、DNS 全记录、IPv4/IPv6 延迟、逐跳路由路径以及 TLS/HTTP3 与证书链。
+  detail_idle_hint: 点击「开始诊断」后，在此查看概览、DNS 记录、路由追踪与 TLS 证书详情。
+  probing: 探测中…
+  failed: 失败
+  unreachable: 不可达
+  proxy_active: 走代理
+  proxy_direct: 直连
+  proxy_bypass_note: 说明：DNS 报文查询、TCP/ICMP 探测与路由追踪直接走本机网络栈，不经过 HTTP 代理（开启 TUN 模式 VPN 时会直接体现在路由跳数中）。
+  loss_fmt: 丢包 %{pct}%
+  tls_unavailable: 不支持 TLS
+  tls_skipped: 已跳过
+  tls_not_applicable: 明文 HTTP（80 端口）目标已跳过 TLS 检测。
+  cert_days_left: 剩余 %{days} 天
+  route_hops_reached: "%{hops} 跳可达"
+  route_incomplete: "%{hops} 跳（未达终点）"
+  route_dest_timeout: 终点未响应 ICMP
+  route_hops_progress: 已发现 %{count} 跳
+  route_empty: 未收到任何路由跳数回应。
+  card_egress: 出口与代理
+  card_dns: DNS 解析
+  card_latency: 连通与延迟
+  card_tls: TLS 与协议
+  card_route: 路由路径
+  tag_loopback: 本机回环
+  tag_fake_ip: Fake-IP
+  tag_cgnat: 内网 / TUN
+  tag_lan: 局域网
+  tag_link_local: 链路本地
+  warn_fake_ip: 目标解析到了 %{ip}（198.18.0.0/15 Fake-IP 网段，常见于 Clash/Surge TUN 模式），路由追踪反映的是本地虚拟隧道。
+  warn_cgnat: 目标 IP %{ip} 位于 CGNAT 或虚拟组网地址段（100.64.0.0/10 / ULA，如 Tailscale 或运营商大内网）。
+  warn_dns_mismatch: 系统 DNS 返回了私网/Fake-IP 地址，与公共 DNS 返回的公网地址不一致（可能是本地 hosts、内网 Split-DNS 或透明代理）。
+  warn_ipv6_unreachable: IPv4 连接正常，但 IPv6 TCP 连接失败。本机残缺的 IPv6 环境可能导致接口连接缓慢回退。
+  warn_rate_limited: 中间跳存在丢包但终点丢包率为 0%：这是路由器对 ICMP 限速的正常现象，并非真实链路丢包。
+  section_egress: 本机出口与代理分流
+  label_proxy: HTTP 代理状态
+  label_local_v4: 本机出口 IPv4
+  label_local_v6: 本机出口 IPv6
+  section_reachability: 双栈连通性与延迟（端口 %{port}）
+  section_dns_compare: DNS 解析器对比
+  label_system_dns: 系统 DNS（%{ms} ms）
+  label_public_dns: 公共 DNS（%{server}）
+  section_dns_records: DNS 完整记录
+  no_records: 未查询到 DNS 记录。
+  col_hop_node: 路由节点 IP / 域名
+  col_loss: 丢包
+  col_rtt: 最小 / 平均 / 最大
+  col_bar: 延迟分布
+  section_protocols: 协议能力矩阵
+  proto_pq: 后量子密钥交换 (ML-KEM)
+  supported: 支持
+  unsupported: 不支持
+  section_cert_chain: 证书链
+  no_certs: 未收到服务端证书。
+  cert_leaf: 叶子证书（服务端）
+  cert_chain_idx: "中间 / 根证书 #%{index}"
+  cert_subject: 主体
+  cert_issuer: 签发机构
+  error_empty: 请输入 IP、域名或 URL 后再开始诊断。
+  error_invalid: 目标地址无效：%{detail}
+  error_dns: DNS 解析失败：%{detail}
+  error_no_ip_family: 解析结果中没有匹配当前所选 IP 地址族的地址。
+  error_panicked: 诊断后台任务发生异常：%{detail}
+workspaces:
+  title: 本地工作区
+  manage: 管理工作区…
+  switcher_aria: 切换工作区
+  switcher_prefix: 工作区
+  tab_list: 工作区
+  tab_security: 安全与密钥
+  tab_sync: 私有存储同步
+  tab_network: 网络覆盖
+  name_placeholder: 工作区名称（例如：支付网关）
+  create_managed: 新建（默认目录）
+  create_external: 新建到指定目录…
+  open_existing: 打开已有目录…
+  move_to_folder: 迁移到外部目录…
+  relink_folder: 重新定位目录…
+  switch_action: 切换
+  active_badge: 当前
+  read_only_badge: 只读
+  storage_managed: 默认托管
+  storage_legacy: 默认根目录
+  storage_external: 外部目录
+  policy_valid: 安全策略签名已验证（ML-DSA-65）
+  policy_unsigned: 未签名旧版工作区（可随时启用后量子加密）
+  policy_tampered: 警告：工作区安全策略签名无效或被篡改（%{detail}）
+  encryption_toggle: 后量子密钥加密保护（ML-KEM-768 + X25519）
+  encryption_admin_only: 仅工作区创建者 / 管理员可开启或关闭加密及管理成员公钥。
+  my_public_key: 我的后量子公钥
+  copy_public_key: 复制公钥
+  copied_notice: 已复制到剪贴板
+  recipients_title: 已授权团队成员 / CI 公钥
+  recipient_label_placeholder: 成员或 CI 名称
+  recipient_key_placeholder: 粘贴队友的后量子公钥…
+  add_recipient: 添加成员
+  team_secret_title: 添加团队加密共享密钥
+  secret_key_placeholder: 变量名（如 API_TOKEN）
+  secret_value_placeholder: 密钥值
+  allowed_hosts_placeholder: 允许发送的域名白名单，逗号分隔（如 *.company.com）
+  save_team_secret: 加密保存
+  import_dotenv: 导入 .env…
+  sync_now: 立即同步
+  sync_save_config: 保存同步配置
+  sync_copy_template: 复制脱敏连接模板
+  sync_e2ee: 客户端端到端加密（远端仅存密文）
+  sync_read_only: 仅拉取（只读模式）
+  sync_status_syncing: 正在同步…
+  sync_status_done: 同步完成：拉取 %{pulled}，推送 %{pushed}，冲突 %{conflicts}
+  sync_conflicts_title: 同步冲突
+  conflict_keep_local: 保留本地
+  conflict_use_remote: 采用远端
+  conflict_keep_both: 两者都保留
+  overrides_tls: 校验 TLS 证书（当前工作区覆盖）
+  overrides_proxy_placeholder: 工作区专用代理 URL（留空则继承全局设置）
+  overrides_clear: 恢复继承全局
+  git_conflict_banner: 检测到 %{count} 个文件存在 Git 合并冲突，修复后将自动重载
+  leak_guard_title: 检测到疑似硬编码密钥
+  leak_guard_body: 当前工作区处于共享/外部目录模式，直接保存明文凭据可能导致泄漏到 Git 或远端存储。建议提取为 {{变量}} 并存进本机加密密钥库。
+  leak_guard_save_anyway: 仍然保存
+  prod_guard_label: 生产保护
+  missing_secrets_badge: 缺少 %{count} 个本机密钥
+  key_storage_local: 当前密钥存储：本地文件（未连接系统钥匙串，可在「设置 → 数据」中开启）
+  key_storage_os: 当前密钥存储：系统钥匙串（可在「设置 → 数据」中关闭）
+  identity_not_initialized: 尚未生成本机加密身份
+  identity_not_initialized_desc: 仅在需要使用团队共享密钥或策略签名时，再生成本机 ML-KEM-768 + ML-DSA-65 加密身份。
+  generate_identity: 生成本机身份
+  vault_locked_banner: 加密密钥库处于锁定状态。点击解锁以读取已保存密钥；若密钥曾保存在系统钥匙串中，请先在「设置 → 数据」中开启系统钥匙串。
+  unlock_vault_action: 解锁密钥库
+  remove_from_list: 移除
+  confirm_delete_title: 确认移除工作区「%{name}」？
+  confirm_delete_external_body: 该工作区指向外部目录（如 Git 仓库）。GetCat 只会将其从应用列表中移除，绝不会删除磁盘目录 %{path} 中的任何文件。
+  confirm_delete_synced_body: 该工作区已关联远端同步存储（S3 / WebDAV）。移除操作仅会将其从本机断开，绝不会删除远端存储中的团队共享文件。
+  confirm_delete_managed_body: 默认仅将此工作区从 GetCat 列表中移除，磁盘文件（%{path}）仍会保留。如需彻底释放空间，可勾选下方选项永久删除本地文件。
+  delete_files_checkbox: 同时永久删除磁盘上的本地工作区文件与本地缓存（不可撤销）
+  confirm_remove_action: 仅从应用移除
+  confirm_delete_permanently_action: 永久删除文件
+  create_section_title: 新建或打开工作区
+  list_section_title: 已有工作区
+  field_name: 工作区名称
+  field_sync_backend: 同步后端
+  field_s3_endpoint: 服务端点 (Endpoint)
+  field_s3_bucket: 存储桶 (Bucket)
+  field_s3_prefix: 路径前缀 (Prefix)
+  field_s3_region: 区域 (Region)
+  field_s3_access_key: Access Key ID
+  field_s3_secret_key: Secret Access Key
+  field_dav_url: WebDAV 目录地址
+  field_dav_user: 用户名
+  field_dav_pass: 密码 / 应用专用密码
+  field_recipient_label: 成员 / CI 名称
+  field_recipient_key: 后量子公钥
+  field_secret_key: 变量名
+  field_secret_value: 密钥值
+  field_allowed_hosts: 允许域名白名单
+  field_override_proxy: 工作区专用代理
+  field_override_timeout: 请求超时覆盖（秒）
+  overrides_timeout_placeholder: 留空则继承全局超时设置
+  s3_endpoint_placeholder: https://s3.us-east-1.amazonaws.com 或 http://127.0.0.1:9000
+  name_required: 工作区名称不能为空
+  secret_key_required: 密钥变量名不能为空
+  invalid_timeout: 超时时间必须为非负整数
+  search_placeholder: 搜索工作区…
+  create_new_btn: 新建工作区
+  open_existing_btn: 打开已有工作区
+  view_details: 详情
+  more_actions: 更多工作区操作
+  back_to_list: 返回工作区列表
+  switch_to_this: 切换到此工作区
+  default_badge: 默认
+  dir_missing_badge: 目录缺失
+  policy_tampered_short: 签名异常
+  enable_readonly_action: 开启只读模式
+  disable_readonly_action: 关闭只读模式
+  detail_overview: 概览与存储
+  detail_security: 加密与权限
+  detail_sync: 远程同步
+  detail_network: 请求与网络
+  device_identity_title: 本机后量子个人身份
+  device_identity_desc: 跨所有工作区共用的本机身份。将公钥发给工作区管理员后即可解密对应工作区的团队密钥。
+  copy_admin_key: 复制管理员公钥
+  footer_identity_ready: 本机身份 · ML-KEM %{fp}
+  wizard_create_title: 新建工作区
+  wizard_open_title: 打开已有工作区
+  wizard_tab_create: 新建工作区
+  wizard_tab_open: 读取已有工作区
+  wizard_basic_info: 基本信息
+  wizard_storage_section: 存储目录与同步
+  wizard_encryption_section: 加密方式
+  wizard_submit_create: 创建工作区
+  wizard_submit_open: 打开工作区
+  wizard_submit_pull_open: 拉取并打开
+  desc_placeholder: 选填描述（例如：核心支付接口集合）
+  creator_label_placeholder: 管理员显示名称（例如：admin）
+  alias_placeholder: 本机显示名称（留空默认使用工作区原名）
+  field_description: 工作区描述
+  field_color: 色标颜色
+  field_creator_label: 管理员称呼
+  field_storage_location: 本地存放方式
+  field_workspace_id: 工作区 ID
+  field_local_alias: 本机显示别名
+  field_local_cache_dir: 本机缓存存放位置
+  managed_path_hint: 自动保存在 %{path}，随全局数据目录或便携版自动跟随。
+  no_folder_selected: 尚未选择目录
+  select_folder_required: 请先选择一个本地目录
+  git_detected_hint: 检测到 Git 仓库（分支：%{branch}），将自动生成 .gitignore 并开启文件监听热重载。
+  dir_already_has_workspace: 该目录已包含 GetCat 工作区数据，无法覆盖新建。
+  switch_to_open_existing: 切换为读取已有工作区 →
+  switch_to_create_here: 改为在此目录新建工作区 →
+  not_a_workspace_dir: 该目录中未检测到已有的 GetCat 工作区数据。
+  bind_remote_sync_now: 同时绑定远程私有存储同步（OSS / S3 / WebDAV）
+  switch_after_create: 创建后立即切换到该工作区
+  recommended_badge: 推荐
+  create_tab_local: 本地工作区
+  create_tab_local_desc: 仅在本机个人使用，开箱即用，默认不加密（可按需开启本机加密）。
+  create_tab_shared: 共享工作区
+  create_tab_shared_desc: 面向团队协作或多设备同步，支持 Git 目录与 OSS / S3 / WebDAV 远程存储。
+  wizard_local_storage_section: 本地存储位置
+  wizard_shared_sync_section: 协作与同步方式
+  shared_transport_label: 共享方式
+  shared_transport_folder: Git / 共享文件夹
+  shared_transport_remote: 远程存储（OSS / S3 / WebDAV）
+  local_enc_plaintext_label: 不加密（默认）
+  local_enc_plaintext_desc: 变量直接保存在本机工作区目录中，无需管理密钥或输入口令，最轻量。
+  local_enc_local_desc: 将敏感变量加密保存在本机 secrets.enc（钥匙串或本机密钥保护），工作区 JSON 仅存占位符。
+  local_plaintext_note: 适合个人本地调试使用。日后随时可在「工作区详情」中开启加密、绑定 Git 目录或远程同步。
+  local_switch_shared_hint: 需要多人共享密钥、口令保护或远程同步？
+  learn_encryption_docs: 查看加密说明 ↗
+  learn_sync_docs: 同步指南 ↗
+  enc_mode_pq: 后量子团队加密
+  enc_mode_pq_desc: 采用 ML-KEM-768 + X25519 多公钥信封加密与 ML-DSA-65 管理员防篡改签名，适合团队 Git / OSS 协作。
+  enc_mode_passphrase: 团队共享口令加密
+  enc_mode_passphrase_desc: 采用 PBKDF2-HMAC-SHA256 + ChaCha20-Poly1305，成员凭统一工作区口令即可解锁团队密钥，无需交换公钥。
+  enc_mode_local: 仅本机密钥加密
+  enc_mode_local_desc: 共享文件仅存密钥占位符，真实密钥值各自加密保存在本机 secrets.enc，零公钥协作成本。
+  enc_mode_plaintext: 不加密（明文共享）
+  enc_mode_plaintext_desc: 变量值直接明文写入共享文件，仅适用于公开示例或无敏感凭据的信任内网环境。
+  pq_identity_autogen_hint: 当前设备尚未生成后量子身份密钥，创建该工作区时将自动生成并保存。
+  plaintext_warning: 风险提示：明文模式会将密钥直接写入共享 JSON 文件，切勿在此保存生产凭据或提交到公开仓库。
+  field_passphrase: 工作区加密口令
+  field_passphrase_confirm: 确认口令
+  field_passphrase_optional: 工作区口令（若远端采用口令加密）
+  field_set_passphrase: 设置口令（切换为口令模式时填写）
+  passphrase_placeholder: 输入工作区共享加密口令…
+  passphrase_confirm_placeholder: 再次输入口令确认…
+  passphrase_unlock_placeholder: 输入工作区口令以验证并解锁…
+  passphrase_required: 请输入工作区加密口令
+  passphrase_mismatch: 两次输入的口令不一致
+  passphrase_verified: 口令校验通过，打开后将自动解锁团队密钥
+  passphrase_invalid: 口令不正确
+  passphrase_card_title: 工作区口令解锁
+  passphrase_saved_badge: 本机已解锁
+  passphrase_needed_badge: 需要输入口令解锁
+  passphrase_unlock_action: 校验并保存口令
+  open_source_local: 本地已有目录（Git / 硬盘）
+  open_source_remote: 远程存储接入（OSS / S3 / WebDAV）
+  open_local_section: 选择已有工作区目录
+  open_remote_section: 连接已有远程工作区
+  open_local_display_section: 本机挂载选项（仅影响本机，不修改共享文件）
+  open_as_readonly: 以只读模式挂载（仅浏览/拉取，不改写共享文件）
+  inspect_preview_title: 工作区只读探测预览
+  inspect_encryption_readonly: 读取到的加密方式与权限：
+  inspect_stats: "%{requests} 个请求 · %{envs} 个环境 · %{folders} 个文件夹"
+  legacy_no_id: 旧版目录（无 workspace.meta.json）
+  perm_writable: 可读写
+  perm_readonly_disk: 目录只读
+  role_admin: 管理员
+  role_member: 授权成员
+  role_unauthorized: 待授权密钥
+  role_local_owner: 本地所有者
+  role_admin_desc: 你可以修改加密方式、管理管理员与成员公钥，并维护团队加密共享密钥。
+  role_member_desc: 本机已获授权解密团队共享密钥；加密策略与成员列表由工作区管理员维护。
+  role_local_owner_desc: 本地或未签名工作区，本机可直接配置其安全策略与加密方式。
+  inspect_unauthorized_hint: 本机公钥尚未被管理员加入授权列表。你仍可正常打开并调试非密文接口；如需使用团队加密密钥，请复制公钥发给管理员添加。
+  duplicate_id_title: 检测到本机已登记同一工作区（%{name} · %{path}）
+  duplicate_relink_action: 更新原路径（保留本机历史与密钥）
+  duplicate_copy_action: 作为独立副本打开
+  detail_storage_card: 存储位置与目录维护
+  detail_access_card: 本机写入保护
+  readonly_toggle_title: 只读模式挂载
+  readonly_toggle_desc: 开启后禁止改写共享层文件（本地草稿、历史记录、Cookie 与本地变量覆盖不受影响）。
+  gitignore_missing_hint: 检测到位于 Git 仓库中，建议补齐 .gitignore 兜底忽略规则。
+  gitignore_fix_action: 一键补齐 .gitignore
+  danger_zone_title: 移出或删除工作区
+  danger_managed_desc: 从工作区列表移出，或在确认弹窗中显式勾选永久删除本机托管文件。
+  danger_external_desc: 仅从 GetCat 列表移出，绝不会删除硬盘上的外部目录或远端存储数据。
+  your_role_in_workspace: 本机在此工作区的角色
+  encryption_admin_can_change: 你是管理员/所有者，可切换该工作区的加密方式（将自动更新并重签安全策略）。
+  switch_mode_action: 切换为此方式
+  admins_title: 工作区管理员（ML-DSA-65）
+  admins_empty_hint: 当前尚未设置签名管理员。切换为后量子加密或添加成员/管理员后将自动初始化策略签名。
+  this_device_badge: 本机
+  field_admin_label: 管理员名称
+  field_admin_key: 管理员公钥 (ML-DSA-65)
+  admin_label_placeholder: 备选管理员名称（如 Bob）
+  admin_key_placeholder: 粘贴同事的 ML-DSA-65 管理员公钥…
+  add_admin_action: 添加备选管理员
+  name_and_key_required: 名称与公钥均不能为空
+  field_recipient_role: 角色类型
+  recipient_role_member: 团队成员
+  recipient_role_ci: CI 运行器
+  team_secrets_empty_hint: 尚未添加团队加密共享密钥。
+  team_secrets_locked_hint: 团队密钥保险库已锁定，请先在上方解锁后再查看或编辑。
+  any_host_label: 允许任意域名
+  preset_aliyun_oss: 阿里云 OSS
+  preset_tencent_cos: 腾讯云 COS
+  preset_aws_s3: AWS S3
+  preset_cloudflare_r2: Cloudflare R2
+  preset_minio: MinIO / 自建
+  preset_custom_s3: 自定义 S3
+  field_s3_provider: 对象存储服务商
+  field_s3_path_style: 使用 Path-Style 路径寻址（阿里云 OSS / 腾讯云 COS / AWS S3 请保持关闭）
+  field_sync_trigger: 同步触发方式
+  sync_trigger_manual: 手动同步
+  sync_trigger_5m: 每 5 分钟
+  sync_trigger_15m: 每 15 分钟
+  sync_trigger_30m: 每 30 分钟
+  sync_status_card_title: 同步状态与操作
+  sync_config_card_title: 远程存储连接配置
+  sync_last_at: 上次同步：%{time}
+  sync_never: 尚未同步
+  sync_not_configured_hint: 在下方配置阿里云 OSS、S3 兼容存储或 WebDAV 后，即可零云端账号与团队同步工作区。
+  sync_pull_only_action: 拉取最新
+  sync_edit_config: 编辑连接配置
+  sync_hide_config: 收起连接配置
+  sync_disconnect_action: 断开同步
+  sync_creds_saved_badge: 本机已保存存储凭据
+  sync_creds_local_only_badge: 凭据仅存本机，不写入共享文件
+  sync_creds_leave_blank_hint: 凭据框留空保存时，将保持本机已保存的凭据不变。
+  sync_creds_required: 请先填写存储访问凭据
+  sync_endpoint_bucket_required: 请填写对象存储 Endpoint 和 Bucket 名称
+  sync_dav_url_required: 请填写 WebDAV 目录地址
+  sync_paste_template: 粘贴脱敏连接模板
+  sync_paste_template_hint: 可一键粘贴管理员分享的脱敏连接模板，然后填入你自己的存储凭据。
+  sync_template_clipboard_empty: 剪贴板为空
+  sync_template_pasted: 已导入连接模板，请填写你自己的凭据并探测连接。
+  sync_template_invalid: 脱敏连接模板格式无效：%{error}
+  sync_test_connection: 测试连接
+  sync_probe_action: 连接并探测工作区
+  sync_probing: 正在探测…
+  sync_test_ok: 连接成功（远端检测到 %{count} 个可同步对象）。
+  sync_probe_summary: 远端连接成功：共 %{objects} 个对象（%{requests} 个请求 · %{envs} 个环境 · %{folders} 个文件夹）
+  remote_e2ee_locked_error: 远端工作区已开启端到端加密且尚未解锁，请先确认公钥已获授权或输入正确口令。
+  remote_e2ee_passphrase_needed: 远端启用了口令 E2EE，请在上方输入工作区口令后重新探测。
+  remote_e2ee_pq_unauthorized: 远端启用了后量子 E2EE，本机公钥尚未被管理员授权解密。
+  effective_summary_prefix: 当前生效：
+  source_global_default: 继承全局
+  source_workspace_shared: 工作区共享
+  source_local_override: 本机覆写
+  network_shared_defaults_title: 工作区共享默认配置（随团队共享）
+  network_shared_defaults_desc: 写入 workspace.meta.json 并随 Git / OSS 共享给团队；留空则继承应用全局默认值。
+  network_local_overrides_title: 本机专属网络覆盖（仅存本机，不污染共享目录）
+  network_local_overrides_desc: 仅保存在本机 local-state/，优先级最高，绝不会产生 Git Diff 或推送到远端。
+  field_shared_timeout: 共享默认超时（秒）
+  field_shared_redirects: 跟随重定向
+  field_shared_max_redirects: 最大重定向次数
+  save_shared_defaults: 保存共享默认配置
+  field_override_proxy_mode: 代理模式
+  inherit_global: 继承全局
+  option_on: 开启
+  option_off: 关闭
+  new_or_open: 新建 / 打开工作区…
+  vaults_locked_short: 密钥库未解锁
+  policy_valid_short: 已验签
+  policy_unsigned_short: 未签名
+  sync_not_configured: 未配置
+  overview_title: 工作区概览
+  overview_new_request: 新建请求
+  overview_settings: 工作区设置
+  overview_back_to_requests: 返回请求
+  overview_vaults_locked_hint: 当前工作区的加密密钥库尚未解锁，解锁后即可在请求中自动解析密钥变量。
+  overview_kpi_requests: 已保存 API
+  overview_kpi_folders: API 分组
+  overview_kpi_folders_openapi: "%{top} 个顶级分组 · %{openapi} 个 OpenAPI 源"
+  overview_kpi_folders_top: "%{top} 个顶级分组"
+  overview_kpi_envs: 环境变量组
+  overview_no_active_env: 未激活
+  overview_kpi_env_detail: "当前: %{active} · 全局 %{globals} 项"
+  overview_kpi_history: 历史与 Cookie
+  overview_kpi_cookies: 当前作用域 %{cookies} 条 Cookie
+  overview_envs_section: 环境变量分组
+  overview_envs_empty: 暂无环境变量分组，可创建开发、测试、生产等环境并一键切换。
+  overview_env_counts_secrets: "%{vars} 个变量 · %{secrets} 个密钥"
+  overview_env_counts: "%{vars} 个变量"
+  overview_env_clear: 取消激活
+  overview_manage_vars: 管理变量
+  overview_globals_summary: 全局变量：共 %{vars} 项（含 %{secrets} 项密钥）
+  overview_edit_globals: 编辑全局变量
+  overview_folders_section: API 分组概览
+  overview_folders_empty: 暂无 API 分组或已保存请求，可新建分组或从 OpenAPI / Postman 导入集合。
+  overview_folder_stats_sub: "%{requests} 个请求 · %{subfolders} 个子分组"
+  overview_folder_stats: "%{requests} 个请求"
+  overview_uncategorized: 未归类请求
+  overview_run_all: 运行全部
+  overview_recent_section: 最近使用
+  overview_recent_empty: 暂无已保存请求或历史记录。
+  overview_all_history: 全部历史
+  overview_storage_sync: 存储与同步
+  overview_sync_idle: 远端同步就绪
+  overview_external_changed: 检测到外部变更
+  overview_manage: 管理
+  overview_encryption: 加密模式
+  overview_local_vault: 本地密钥库
+  overview_team_vault: 团队密钥库
+  overview_vault_empty: 空
+  overview_vault_unlocked: 已解锁
+  overview_vault_locked: 未解锁
+  overview_configure: 配置
+  overview_timeout_unlimited: 不限
+  overview_enabled: 开启
+  overview_disabled: 关闭
+  overview_quick_tools: 工作区工具
+  overview_export_archive: 导出…
+  export_archive_btn: 导出压缩包…
+  migrate_folder: 迁移目录…
+  export_title: 导出工作区压缩包
+  export_scanning: 正在扫描工作区文件并检查密钥…
+  export_preset_team: 团队共享包（安全）
+  export_preset_team_desc: 仅包含规范化的共享请求、文件夹与环境，自动排除 Cookie、令牌、历史记录和本机密钥。
+  export_preset_backup: 完整个人备份
+  export_preset_backup_desc: 除共享文件外，可选包含本机覆盖、草稿、历史记录及口令加密的本机密钥备份。
+  export_shared_section: 工作区共享数据
+  export_include_shared_secrets: 包含团队加密密钥库（secrets.shared.enc）
+  export_strip_plaintext: 导出时剥离 JSON 中的明文密钥值（检测到 %{count} 项）
+  export_local_section: 本机私有状态备份
+  export_include_overrides: 本机变量与网络覆盖配置
+  export_include_drafts: 未保存的标签页草稿
+  export_include_history: 请求历史记录索引
+  export_include_history_bodies: 包含历史响应正文文件（可能明显增大压缩包体积）
+  export_include_cookies: Cookie 与 OAuth2 令牌（敏感会话凭据）
+  export_cookies_warning: Cookie 与 OAuth2 令牌包含有效会话凭据。若需外传或异地存放，请务必开启整包加密。
+  export_include_local_secrets: 包含本机密钥库（secrets.enc，需设置备份口令重新封装）
+  export_local_vault_locked: 本机密钥库当前处于锁定状态，请先解锁后再导出。
+  export_local_secrets_pass: 本机密钥备份口令
+  export_local_secrets_pass_required: 请输入用于保护本机密钥的备份口令。
+  export_archive_encryption_title: 压缩包文件加密
+  export_encrypt_entire_archive: 整包加密导出为 .getcat.enc（PBKDF2-SHA256 + ChaCha20-Poly1305）
+  export_action: 导出…
+  export_running: 正在导出…
+  export_success_banner: 已导出 %{files} 个文件（共 %{kb} KB）。
+  export_result_card: 压缩包已保存
+  export_stripped_summary: 已从共享 JSON 文件中剥离 %{count} 个敏感变量明文。
+  leak_guard_hint: 在请求或普通变量中发现 %{count} 处疑似硬编码凭据，建议共享前先检查或替换为变量引用。
+  leak_guard_clean: Leak Guard 安全扫描通过：未发现硬编码敏感凭据。
+  show_details: 展开详情
+  hide_details: 收起详情
+  migrate_title: 迁移工作区目录
+  migrate_step_target: 目标与方式
+  migrate_step_encryption: 加密与密钥
+  migrate_step_review: 审计与确认
+  migrate_source_card: 当前工作区来源
+  migrate_target_card: 目标目录
+  migrate_target_external: 外部文件夹（Git 仓库 / 本地路径）
+  migrate_target_managed: 应用托管目录
+  migrate_preflight_pending: 正在预检目标目录与工作区文件…
+  migrate_git_detected: 已检测到 Git 仓库，已为你自动启用团队协作推荐配置。
+  migrate_git_root_warning: 当前选中的是包含其他项目文件的 Git 仓库根目录，建议使用专用子目录（如 .getcat）以免污染仓库根目录。
+  migrate_subdir_placeholder: .getcat
+  migrate_use_subdir: 改用子目录
+  migrate_invalid_subdir: 请输入有效的相对子目录名（不能包含 '..'）。
+  migrate_enable_git_watch: 启用 Git 外部文件变更自动监听
+  migrate_write_gitignore: 自动写入安全 .gitignore 规则（防止误提交本机私有状态）
+  migrate_err_overlapping: 源目录与目标目录不能相同或互相包含。
+  migrate_err_not_empty: 目标目录中已存在 GetCat 工作区数据，请选择空目录或新建子目录。
+  migrate_err_not_writable: 目标目录不可写，请检查权限或换一个位置。
+  migrate_already_managed: 当前工作区已在应用托管目录中，请选择外部目录或使用「另存为新工作区」。
+  migrate_mode_card: 迁移方式
+  migrate_mode_move: 迁移并切换（保留历史与状态）
+  migrate_mode_move_desc: 将当前工作区直接指向新目录，保留全部历史记录、草稿、Cookie 和本机覆盖。
+  migrate_mode_clone: 另存为新工作区（保留原工作区）
+  migrate_mode_clone_desc: 在目标位置创建具有全新 ID 的独立工作区，原本地工作区保持不变。
+  migrate_cleanup_managed: 迁移成功后自动清理原托管目录中的旧文件
+  migrate_external_source_kept: 提示：GetCat 不会删除用户原有的外部目录，原路径文件将保留作为备份。
+  migrate_recommended: 推荐
+  migrate_git_plaintext_warning: 明文模式会把敏感变量直接写入 Git 跟踪的 JSON 文件！团队仓库强烈建议选择「后量子团队密钥」或「团队共享口令」。
+  migrate_recipients_optional: 首批授权团队成员公钥（可选，迁移后也可随时添加）
+  migrate_secrets_card: 敏感变量与密钥迁移
+  migrate_plaintext_found: 检测到源工作区中存在 %{count} 个含明文值的 secret 变量。
+  migrate_secret_keep_local: 仅存本机（从 Git JSON 剥离 → 存入 secrets.enc）
+  migrate_secret_promote_team: 升格为团队加密共享（写入 secrets.shared.enc）
+  migrate_secret_keep_plaintext: 明文模式：现有敏感变量值将保留在共享 JSON 文件中。
+  migrate_include_local_secrets: 同时将本机已有 secrets.enc 中的密钥一并迁入团队加密库
+  migrate_summary_card: 迁移方案摘要
+  migrate_source_label: 源目录
+  migrate_target_label: 目标目录
+  migrate_legacy_split_note: 旧版单文件结构将自动拆分为适合 Git 协作的独立实体 JSON
+  migrate_back: 上一步
+  migrate_next: 下一步
+  migrate_confirm: 开始迁移
+  migrate_running: 正在迁移…
+  migrate_success_banner: 工作区迁移完成（已安全写入 %{files} 个文件）。
+  migrate_result_card: 迁移完成
+  migrate_git_ready_hint: 已写入安全配置，可直接使用 git add && git commit 提交到团队仓库。
+  migrate_result_local_secrets: 已将 %{count} 个密钥安全迁入本机加密库（secrets.enc）。
+  migrate_result_team_secrets: 已将 %{count} 个密钥加密写入团队共享库（secrets.shared.enc）。
+  open_source_archive: 压缩包（.zip / .getcat.enc）
+  archive_file_section: 工作区压缩包文件
+  archive_no_file: 尚未选择压缩包文件
+  archive_inspecting: 正在解析压缩包…
+  archive_unlock_section: 已加密压缩包
+  archive_encrypted_hint: 请输入压缩包加密口令以解密并预览工作区内容。
+  archive_unlock_action: 解锁压缩包
+  archive_passphrase_placeholder: 输入压缩包口令
+  archive_local_secrets_pass_placeholder: 留空则跳过恢复本机密钥库
+  archive_has_local_backup: 含本机备份
+  archive_destination_section: 导入存储位置
+  archive_restore_local_backup: 同时恢复本机运行态备份（本地覆盖、草稿、历史记录）
+  archive_select_required: 请先选择一个有效的 GetCat 工作区压缩包。
+  archive_unlock_required: 请先解锁已加密的压缩包再导入。
+  wizard_submit_import_archive: 导入并打开

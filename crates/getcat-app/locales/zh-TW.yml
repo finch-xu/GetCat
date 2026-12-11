@@ -1,0 +1,1725 @@
+_version: 1
+common:
+  cancel: 取消
+  close: 關閉
+  save: 儲存
+  delete: 刪除
+  done: 完成
+  clear: 清除
+  choose: 選擇
+  choose_file: 選擇檔案…
+  copy: 複製
+app:
+  workspace_aria: GetCat 工作區
+theme:
+  system: 跟隨系統
+  light: 淺色
+  dark: 深色
+language:
+  system: 跟隨系統
+  english: English
+  chinese: 简体中文
+  traditional_chinese: 繁體中文
+  japanese: 日本語
+  french: Français
+update_source:
+  auto: 自動（跟隨介面語言）
+  global: 全球（GitHub）
+  china_mirror: 中國大陸（鏡像）
+tools:
+  update_restart: 重新啟動以完成更新 v%{version}
+  update_restart_tooltip: 新版本已安裝，重新啟動後生效
+  update_available: 有新版本 v%{version}
+  update_available_tooltip: 在「關於」頁面檢視並安裝
+  layout_to_vertical: 切換為上下佈局
+  layout_to_horizontal: 切換為左右佈局
+  rail_aria: 工具列
+  code:
+    title: 產生程式碼
+    copy: 複製程式碼
+    editor_aria: 產生的程式碼
+    pre_script_notice: 前置指令碼對標頭、參數或內文的動態修改會在傳送時執行，不會顯示在靜態程式碼片段中。
+  import_collection:
+    title: 匯入集合
+    hint: 支援 Postman 集合（v2.0 / v2.1）、OpenAPI 3.x 與 Swagger 2.0，JSON 或 YAML 皆可。匯入內容放進一個新資料夾。
+    choose: 選擇檔案…
+    loading: 正在讀取…
+    import: 匯入
+    format_postman: Postman 集合
+    format_openapi3: OpenAPI 3
+    format_swagger2: Swagger 2.0
+    summary: "%{format} · %{folders} 個資料夾 · %{requests} 個請求"
+    warnings: "%{count} 處未能原樣匯入"
+    warn_script: "%{location}：腳本未匯入（GetCat 不執行腳本）"
+    warn_auth: "%{location}：不支援的驗證 %{detail}，已設為繼承"
+    warn_body: "%{location}：不支援的請求本文 %{detail}"
+    warn_other: "%{location}：不支援 %{detail}"
+    error_unknown: 不是 Postman 集合，也不是 OpenAPI / Swagger 文件
+    error_read: 無法讀取檔案：%{error}
+    error_parse: 無法解析檔案：%{error}
+  import_curl:
+    title: 匯入 cURL
+    placeholder: 貼上 curl 指令，例如瀏覽器的「複製為 cURL」
+    input_aria: cURL 指令
+    import: 匯入為新 Tab
+    summary: "%{method} · %{headers} 個請求標頭 · %{body}"
+    body_none: 無請求主體
+    body_raw: "%{format} 請求主體"
+    body_form_data: form-data（%{count} 個欄位）
+    body_urlencoded: urlencoded（%{count} 個欄位）
+    body_binary: 檔案請求主體
+    body_graphql: GraphQL 請求主體
+    warnings: 未匯入的部分（%{count} 項）
+    warn_runtime: "%{flag} — 屬於傳送設定，請在「設定」裡調整"
+    warn_unknown: "%{flag} — 無法辨識，已略過"
+    warn_unsupported: "%{flag} — GetCat 不支援"
+    empty_hint: 解析結果會顯示在這裡
+  variables:
+    title: 變數
+variables:
+  scope_global: 全域
+  scope_environment: 環境
+  scope_folder: 資料夾
+  scope_aria: 變數範圍
+  env_select_aria: 環境
+  folder_select_aria: 資料夾
+  no_environment: 還沒有環境，先新增一個。
+  no_folder: 還沒有資料夾，先在側欄「已儲存」中新增一個。
+  new_env: 新增
+  new_env_default_name: 新環境
+  delete_env: 刪除
+  delete_env_title: 刪除環境「%{name}」？
+  delete_env_body: 其中的變數會被刪除；引用它們的請求會把預留位置原樣送出。
+  delete_env_ok: 刪除
+  rename_placeholder: 環境名稱
+  activate: 使用此環境
+  active_tag: 目前
+  import: 匯入…
+  export: 匯出…
+  import_tooltip: 匯入 Postman 的 environment / globals JSON 檔案
+  export_tooltip: 匯出為 Postman environment JSON（敏感值以明文寫入）
+  imported: 已匯入變數：%{count} 個
+  import_failed: 匯入失敗：%{error}
+  import_not_environment: 這不是 Postman 的 environment / globals 匯出檔案
+  import_invalid_json: 檔案不是有效的 JSON：%{detail}
+  exported: 已匯出到 %{path}（敏感值以明文寫入）
+  export_failed: 匯出失敗：%{error}
+  table_aria: 變數表
+sidebar:
+  rail_aria: 功能列
+  settings: 設定…
+  collapse: 收合
+  theme_tooltip: 主題：%{theme}（按一下切換）
+  history:
+    title: 歷史紀錄
+    title_with_count: 歷史紀錄（%{count}）
+    empty_title: 尚無請求歷史
+    empty_hint: 傳送過的請求會自動記錄在這裡
+    view_all: 全部
+    view_running: 執行中（%{count}）
+    view_history: 歷史
+    running_header: 執行中（%{count}）
+    running_empty: 沒有正在執行的任務
+    running_more: 還有 %{count} 個執行中 · 檢視全部
+    stop_all: 全部停止
+    stop_item: 停止 %{name}
+    running_badge_tooltip: "%{count} 個執行中"
+    runner_badge: RUN
+    runner_iter: 第 %{current}/%{total} 輪
+    filter_toggle: 篩選
+    filter_reset: 重設篩選
+    filter_protocol: 通訊協定
+    filter_env: 環境
+    filter_source: 來源
+    filter_status: 狀態
+    filter_all: 全部
+    filter_env_none: 無環境
+    filter_saved: 已儲存
+    filter_temp: 臨時
+    filter_status_ok: 成功（2xx）
+    filter_status_err: 錯誤 / 失敗
+    proto_http: HTTP
+    proto_sse: SSE
+    proto_graphql: GraphQL
+    proto_ws: WebSocket
+    proto_mcp: MCP
+    proto_diag: 診斷
+    source_saved: 已儲存
+    source_temp: 臨時
+    menu_reveal_saved: 在已儲存中定位
+    time_just_now: 剛剛
+    time_mins: "%{n} 分鐘前"
+    time_hours: "%{n} 小時前"
+    time_days: "%{n} 天前"
+    status_connecting: 連線中…
+    status_connected: 已連線
+    status_calling: 呼叫中…
+    status_closing: 關閉中…
+    status_diagnosing: 診斷中…
+    sse_events: "%{count} 個事件"
+    clear_all: 清空歷史
+    delete: 從歷史中移除
+    row_aria: 歷史紀錄：%{method} %{url}
+    failed: 失敗
+    menu_open: 在新 Tab 中開啟
+    compare_current: 與目前回應比對
+    compare_mark: 標記以比對
+    compare_marked: 與已標記的比對
+    menu_save: 儲存到集合…
+    search_placeholder: 篩選歷史
+    search_aria: 篩選歷史（URL 關鍵字、方法、狀態如 4xx、failed、時間如 1h）
+    no_match: 沒有符合的請求
+    search_hint: 可以搜尋 URL 裡的字詞、GET、4xx、failed 或 1h
+  saved:
+    title: 已儲存的請求
+    title_with_count: 已儲存的請求（%{count}）
+    empty_title: 尚無已儲存的請求
+    empty_hint_prefix: 按
+    empty_hint_suffix: 儲存目前的請求
+    row_aria: 已儲存的請求：%{name}
+    delete: 刪除…
+    menu_open: 開啟
+    menu_rename: 重新命名…
+    menu_delete: 刪除…
+    tree_aria: 已儲存的請求
+    folder_row_aria: 資料夾 %{name}，%{count} 個請求
+    menu_move_to: 移動到資料夾…
+    new_folder: 新增資料夾
+    menu_new_subfolder: 新增子資料夾…
+    menu_rename_folder: 重新命名資料夾…
+    menu_move_folder: 移動資料夾…
+    menu_run_folder: 執行資料夾…
+    menu_folder_settings: 資料夾設定…
+    menu_folder_vars: 資料夾變數…
+    menu_export_postman: 匯出為 Postman 集合…
+    menu_resync: 從規範重新同步…
+    menu_delete_folder: 刪除資料夾…
+  templates:
+    title: 範本
+    hint: 傳送前先替換 YOUR_API_KEY
+    row_aria: 範本：%{name}（%{variant}）
+    variant_text: 純文字
+    variant_vision: 含圖片
+    variant_stream: 串流（SSE）
+    variant_mcp_stateless: 2026-07-28 · 無狀態
+    variant_mcp_session: 2025-06-18 · 工作階段式
+tab:
+  untitled: 新請求
+  new: 新增請求
+  close: 關閉 Tab
+  aria: 請求 Tab：%{title}
+  aria_dirty: 請求 Tab：%{title}（未儲存）
+  scroll_left: 向左檢視標籤
+  scroll_right: 向右檢視標籤
+  prev_page: 上一頁標籤
+  next_page: 下一頁標籤
+  rows_toggle: 最多三行顯示標籤
+  rows_toggle_off: 單行顯示標籤
+  page_count: "%{count} 個標籤"
+  reveal_active: 回到目前標籤所在頁
+  page_aria: 第 %{page} 頁，共 %{pages} 頁，%{count} 個標籤
+  menu_duplicate: 複製目前的 Tab
+  menu_duplicate_split_right: 複製到右側對照
+  menu_split_right: 移到右側窗格
+  menu_split_down: 移到下方窗格
+  zoom_in: 放大此窗格
+  zoom_out: 還原窗格
+  pane_new_tab: 在此窗格新增標籤
+  menu_close_others: 關閉其他 Tab
+  menu_close_all: 關閉所有 Tab
+  strip_aria: 請求標籤列
+env_switcher:
+  none: 無環境
+  aria: 環境：%{name}
+  manage: 管理變數…
+  inherit: 跟隨全域（%{name}）
+  override_tooltip: 此標籤環境：%{name}
+kind_menu:
+  group_http: HTTP 請求
+  group_realtime: 即時連線
+  group_ai: AI 協定
+  ws: WebSocket
+  ws_desc: 雙向收發訊息 · ws:// wss://
+  sse: SSE 事件串流
+  sse_desc: 伺服器推送、大型模型串流輸出
+  sse_badge: GET 預設
+  mcp: MCP
+  mcp_desc: 除錯 MCP 伺服器的工具、資源、提示
+  new_badge: 新
+  group_network: 網路診斷
+  diag: 網路診斷
+  diag_desc: DNS 查詢、雙棧延遲、路由追蹤與 TLS 憑證體檢
+  get_cat: Get a Cat
+  get_cat_desc: GET getcat.io/cat · 領一隻貓（JSON / 字元畫 / SSE 串流）
+  get_cat_badge: 彩蛋
+url_bar:
+  hint_ws_url: 這是 WebSocket 位址，%{method} 請求無法連線。
+  hint_switch_ws: 切換到 WebSocket
+  hint_http_in_ws: WebSocket 需要 ws:// 或 wss:// 位址。
+  hint_fix_scheme: 改成 ws:// / wss://
+  hint_dismiss_aria: 關閉提示
+  base_url_hint: Base URL：%{base}
+  placeholder: 輸入請求 URL，例如 https://api.example.com/users/{id}
+  kind_aria: 請求類型：%{kind}
+  url_aria: 請求 URL
+  request_name: 請求名稱
+  rename_hint: 按一下重新命名
+  rename_aria: 重新命名請求「%{name}」
+  unsaved_changes: 未儲存的修改
+  send: 傳送
+  cancel: 取消
+  save: 儲存
+  save_tooltip: 儲存請求
+  more_tooltip: 更多動作
+  duplicate_tab: 複製分頁
+  http_version_auto: 自動
+  http_version_auto_hint: 自動（由 ALPN 協商）
+  unresolved_vars: 未定義的變數：%{names}
+request:
+  path_params: Path 參數
+  query_params: Query 參數
+  format_json: 格式化
+  format_json_tooltip: 重新縮排 JSON 請求主體
+  wrap_lines: 長行自動換行
+  hint_invalid_json: 不是有效的 JSON，無法格式化
+  no_body: 此請求沒有 Body
+  graphql_query_aria: GraphQL 查詢編輯器
+  graphql_variables: 變數（JSON）
+  graphql_variables_aria: GraphQL 變數編輯器
+  graphql_fetch_schema: 取得 Schema
+  graphql_schema_hint: 取得 Schema 後可補全欄位
+  graphql_schema_loading: 正在取得 Schema…
+  graphql_schema_ready: Schema 已載入 · %{types} 個型別
+  graphql_schema_failed: 無法取得 Schema：%{error}
+  graphql_schema_too_large: 回應過大
+  body_editor_aria: 請求 Body 編輯器
+  no_file: 尚未選擇檔案；傳送時將以串流方式上傳，內容不會載入記憶體
+  hint_body_too_large: 文字 Body 超過 %{size}，建議改用檔案 Body 串流上傳
+  hint_form_data_content_type: form-data 的 Content-Type（含 boundary）由 GetCat 產生，Headers 中的 Content-Type 將被忽略
+  default_headers: 預設參數（Header）
+  default_headers_global: 全域
+  default_headers_desc: 每個請求都會自動帶上；本請求填了同名 Header 時以本請求為準
+  default_headers_overridden: 已被本請求的同名 Header 覆寫
+  section_auth: 驗證
+  auth_none: 無
+  auth_bearer: Bearer Token
+  auth_basic: Basic 驗證
+  auth_digest: Digest 驗證
+  auth_mode_aria: 驗證類型：%{mode}
+  auth_aws_sigv4: AWS 簽章 V4
+  aws_access_key: 存取金鑰 ID
+  aws_access_key_placeholder: AKIA… 或 {{aws_key}}
+  aws_secret_key: 私密存取金鑰
+  aws_secret_key_placeholder: 金鑰或 {{aws_secret}}
+  aws_session_token: 工作階段權杖（選填）
+  aws_session_token_placeholder: 僅臨時憑證需要
+  aws_region: 區域
+  aws_region_placeholder: us-east-1
+  aws_service: 服務
+  aws_service_placeholder: execute-api、s3 等
+  aws_sigv4_hint: 在傳送前一刻簽章：涵蓋 host、x-amz-* 標頭、Content-Type、你填寫的請求標頭以及請求本文雜湊。multipart 請求本文以 UNSIGNED-PAYLOAD 傳送。
+  auth_oauth2: OAuth 2.0
+  oauth_grant: 授權方式
+  oauth_grant_client_credentials: 用戶端憑證
+  oauth_grant_authorization_code: 授權碼（PKCE）
+  oauth_auth_url: 授權網址
+  oauth_auth_url_placeholder: https://auth.example.com/authorize
+  oauth_token_url: 權杖網址
+  oauth_token_url_placeholder: https://auth.example.com/token
+  oauth_client_id: 用戶端 ID
+  oauth_client_id_placeholder: 用戶端 ID 或 {{client_id}}
+  oauth_client_secret: 用戶端密鑰
+  oauth_client_secret_placeholder: 公開用戶端可留空
+  oauth_scope: 權限範圍（Scope）
+  oauth_scope_placeholder: read write
+  oauth_redirect_port: 回呼連接埠
+  oauth_redirect_port_placeholder: 隨機
+  oauth_no_token: 還沒有權杖。
+  oauth_token_cached: 已快取權杖（伺服器未提供到期時間）。
+  oauth_token_valid_until: 權杖有效至 %{time}。
+  oauth_token_expired: 權杖已過期，下次傳送時會重新取得。
+  oauth_token_expired_refreshable: 權杖已過期，下次傳送時會自動重新整理。
+  oauth_clear_token: 清除權杖
+  oauth_get_token: 取得新權杖
+  oauth_cancel: 取消
+  oauth_waiting_browser: 正在等待你在瀏覽器中完成登入（最長 5 分鐘）…
+  oauth_token_obtained: 已取得新權杖。
+  oauth_config_incomplete: 請先填寫權杖網址。
+  auth_api_key: API Key
+  auth_inherit: 繼承
+  auth_inherited_from: 繼承自資料夾「%{folder}」：%{kind}
+  auth_inherit_none: 沒有上層資料夾提供驗證，此請求將不帶驗證送出。
+  inherited_headers: 繼承的請求標頭
+  inherited_from_folder: 來自「%{folder}」
+  auth_none_desc: 此請求未設定獨立驗證（仍可在 Headers 中手寫驗證標頭）
+  auth_token_label: Token
+  auth_token_placeholder: 輸入 Token，支援 {{api_token}}
+  auth_username_label: 使用者名稱
+  auth_username_placeholder: 輸入使用者名稱，支援 {{username}}
+  auth_password_label: 密碼
+  auth_password_placeholder: 輸入密碼，支援 {{password}}
+  auth_key_label: 參數名稱
+  auth_key_placeholder: 例如 X-API-Key
+  auth_value_label: 參數值
+  auth_value_placeholder: 輸入值，支援 {{api_key}}
+  auth_add_to_label: 加入位置
+  auth_location_header: 請求標頭（Header）
+  auth_location_query: 查詢參數（Query）
+  auth_show_secret: 顯示明文
+  auth_hide_secret: 隱藏明文
+  auth_overridden_hint: Headers 中已設定 "%{header}"，傳送時以 Headers 中的值為準
+  section_ops: 前後置
+  section_scripts: 指令碼
+scripts:
+  pre_tab: 傳送前
+  post_tab: 回應後
+  enabled: 啟用
+  pre_editor_aria: 傳送前 JavaScript 指令碼編輯器
+  post_editor_aria: 回應後 JavaScript 指令碼編輯器
+  inherited_from: 繼承的指令碼（先執行）：%{folders}
+  pre_api_hint: 可用 API：request.setHeader / setQuery / setBody / setUrl、env / globals / folder / vars、crypto、console.log
+  post_api_hint: 可用 API：response.status / header / text() / json()、test(name, fn)、expect(...)、env / globals / folder / vars、crypto、console.log
+  console_title: 主控台輸出
+  pre_error_label: 前置指令碼
+  post_error_label: 後置指令碼
+  folder_pre_title: 傳送前指令碼
+  folder_post_title: 回應後指令碼
+  snippets: 程式碼片段
+  snippets_aria: 插入指令碼程式碼片段
+  snippet:
+    pre_hmac_sha256: HMAC-SHA256 簽章標頭
+    pre_timestamp_nonce: 時間戳記與隨機請求 ID 標頭
+    pre_basic_auth: 從環境變數產生 Basic Auth 標頭
+    pre_set_query: 設定動態 Query 參數
+    pre_json_body: 修改 JSON 請求主體欄位
+    pre_env_var: 遞增環境變數並輸出日誌
+    post_status_200: 斷言狀態碼為 200
+    post_json_field: 斷言回應 JSON 包含欄位
+    post_extract_token: 擷取回應 Token 至環境變數
+    post_response_time: 斷言回應耗時 < 500ms
+    post_header_check: 斷言 Content-Type 回應標頭
+    post_log_response: 輸出回應狀態與內容至主控台
+kv:
+  param_key: 參數名稱
+  header_key: Header 名稱
+  field_key: 欄位名稱
+  variable_key: 變數名稱
+  value: 值
+  description: 描述
+  row_aria: "%{what}（第 %{row} 列）"
+  enabled: 啟用
+  remove: 刪除
+  choose_file_aria: 選擇檔案
+  no_file: 未選擇檔案
+  kind_toggle: 值類型：按一下在 Text / File 間切換
+  no_path_params: URL 中沒有 {name} 形式的 Path 參數
+  secret_on: 取消敏感標記（以明文顯示）
+  secret_off: 標記為敏感值（以遮罩顯示）
+  builtin_name_hint: 以 $ 開頭的是內建動態變數，不能被覆寫
+ops:
+  pre_title: 傳送前
+  post_title: 回應後
+  pre_hint: 傳送前設定變數；值裡可以寫 {{var}} 與 {{$timestamp}}。
+  post_hint: 從回應擷取值到變數，或做斷言；預期值在傳送時替換。
+  kind_extract_json: 擷取 JSON 路徑
+  kind_extract_header: 擷取回應標頭
+  kind_extract_status: 擷取狀態碼
+  kind_assert_status: 斷言狀態碼
+  kind_assert_header: 斷言回應標頭
+  kind_assert_json: 斷言 JSON 路徑
+  scope_global: 全域
+  scope_environment: 目前環境
+  scope_folder: 目前資料夾
+  op_equals: 等於
+  op_not_equals: 不等於
+  op_contains: 包含
+  op_exists: 存在
+  path_placeholder: JSON 路徑，例如 $.data.token
+  header_placeholder: 回應標頭名稱
+  variable_placeholder: 變數名稱
+  expected_placeholder: 預期值
+  value_placeholder: 值
+  kind_aria: 操作類型
+  scope_aria: 變數範圍
+  assert_op_aria: 比較方式
+  section_title: 操作 %{passed}/%{total}
+  result_passed: 通過
+  result_failed: 失敗
+  result_skipped: 略過
+  extracted_line: "%{key} = %{value}"
+  set_line: 設定%{scope}變數 %{key}
+  skip_no_environment: 沒有啟用的環境
+  skip_request_failed: 請求失敗，未執行
+  skip_no_folder: 這個請求不在任何資料夾中
+  fail_empty_key: 變數名稱為空
+  fail_invalid_key: 「%{key}」不能用作變數名稱（不能含大括號或換行，不能以 $ 開頭）
+  fail_empty_header: 回應標頭名稱為空
+  fail_empty_path: JSON 路徑為空
+  fail_body_unavailable: 回應主體已寫入磁碟，無法解析 JSON 路徑
+  fail_body_too_large: 回應主體超過 %{size}，未解析 JSON 路徑
+  fail_not_json: 回應主體不是 JSON
+  fail_path_not_found: 路徑不存在：%{path}
+  fail_header_not_found: 回應標頭不存在：%{name}
+  fail_mismatch: 預期 %{expected}，實際 %{actual}
+  fail_unexpected: 實際值 %{actual}，不應相等
+  fail_missing: 不存在
+response:
+  filter_placeholder: JSONPath 篩選，例如 $.data[*].id
+  filter_aria: 用 JSONPath 篩選回應
+  filter_result_aria: 篩選結果
+  filter_matches: 命中 %{count} 項
+  filter_error: JSONPath 有誤：%{error}
+  filter_invalid_json: 回應不是合法 JSON，無法篩選
+  filter_too_large: 只有在編輯器中顯示的回應才能篩選（超大回應不支援）
+  filter_not_json: 只能篩選 JSON 回應
+  filter_no_response: 送出請求後才能篩選回應
+  extract_variable: 擷取為變數
+  extract_variable_tooltip: 新增一條後置操作，將這個值存入變數
+  extract_variable_unavailable: 只有簡單路徑能擷取，例如 $.data.token 或 $.items[0].id
+  extract_title: 擷取為變數
+  extract_name: 變數名稱
+  extract_ok: 新增
+  idle_prefix: 輸入 URL 後按一下傳送，或按
+  in_flight: 傳送中… 已接收 %{received} / %{total}
+  in_flight_unknown: 傳送中… 已接收 %{received}
+  cancelled: 請求已取消
+  waiting_first_byte: 等待回應…
+  status_idle: 尚未傳送
+  status_in_flight: 傳送中… %{elapsed}
+  status_cancelled: 已取消
+  status_failed: 請求失敗
+  find: 在回應中尋找
+  copy_body: 複製回應主體
+  copy_result: 複製目前顯示內容
+  markdown_mode: Markdown
+  raw_mode: 原始碼
+  copy_body_preview: 複製預覽部分
+  copy_headers: 複製全部回應標頭
+  copy_header: 複製這一行
+  save_to_file: 儲存到檔案…
+  clear: 清除回應
+  wrap_lines: 長行自動換行
+  wrap_unavailable: 大型回應按行繪製，無法換行，請橫向捲動檢視
+  binary_no_preview: 二進位內容不提供文字預覽，可用右上角「儲存到檔案…」匯出
+  empty_body: 回應主體為空
+  empty_headers: 無回應標頭
+  body_aria: 回應 Body
+  headers_aria: 回應標頭列表
+  lines_aria: 回應內文（純文字檢視）
+  line_truncated: …（已省略 %{size}）
+  open_with_system: 用系統程式開啟
+  summary:
+    size: 大小
+    type: 類型
+    duration: 耗時
+    temp_file: 暫存檔
+  tier:
+    virtual: 大型回應：超過 %{size} 或 %{lines} 行，已切換為純文字模式
+    preview: 回應超過 %{size}，已寫入暫存檔，僅預覽前 %{head}
+  sse_mode_text: 文字
+  sse_mode_events: 事件串流
+  sse_mode_raw: 原始
+  sse_streaming: 串流接收中… %{events} 個事件
+  sse_stats_ttft: TTFT %{value}
+  sse_stats_events: "%{count} 個事件"
+  sse_stats_input_tokens: 輸入 %{count} tokens
+  sse_stats_output_tokens: 輸出 %{count} tokens
+  sse_stats_rate: "%{rate} tok/s"
+  sse_default_event: message
+  sse_events_aria: SSE 事件列表
+  sse_live_aria: 串流回應即時內容
+  cert_banner: 憑證異常：%{issue}。TLS 驗證已關閉，請求仍照常送出。
+  cert_view: 檢視憑證
+  forced_version_hint: 這次請求被強制使用 %{version}。如果伺服器不支援，把 URL 列裡的選擇器切回「自動」。
+  open_diagnostics: 開啟網路診斷
+  section_advanced: 進階資訊
+  tls_badge_tooltip: "%{version} · %{suite} · 金鑰交換 %{group}"
+cert:
+  warning:
+    expired: 已過期
+    not_yet_valid: 尚未生效（請檢查系統時鐘）
+    hostname_mismatch: 主機名稱與憑證不符
+    self_signed: 自我簽署，沒有信任鏈
+  subject: 主體
+  issuer: 簽發者
+  not_before: 生效時間
+  not_after: 到期時間
+  san: 主體別名
+  san_empty: 無（不帶 SAN 的憑證不受現代用戶端信任）
+  serial: 序號
+  signature_algorithm: 簽章演算法
+  fingerprint: SHA-256 指紋
+  title: 憑證
+notice:
+  virtual_search: 純文字檢視暫不支援搜尋：可「儲存到檔案…」後用編輯器尋找
+  sse_events_search: 事件列表檢視不支援搜尋：請切換到「文字」或「原始」檢視再搜尋
+  no_response: 沒有可搜尋的回應
+  binary_search: 二進位內容不提供搜尋
+  empty_body_search: 回應主體為空，沒有可搜尋的內容
+  saved_to: 已儲存到 %{path}
+  save_failed: 儲存失敗：%{error}
+content:
+  text: 文字
+  binary: 二進位
+error:
+  kind:
+    client_cert: 用戶端憑證錯誤
+    oauth: OAuth 2.0 權杖錯誤
+    pre_script: 前置指令碼錯誤
+    invalid_url: URL 無效
+    invalid_header: Header 無效
+    unsupported: 暫不支援
+    dns: DNS 失敗
+    connection_refused: 連線遭拒
+    tls: TLS 錯誤
+    timeout: 逾時
+    spill: 寫入磁碟失敗
+    file_body: 檔案無法讀取
+    graphql_variables: GraphQL 變數無效
+    cancelled: 已取消
+    other: 網路錯誤
+    background_failed: 背景處理異常
+  detail:
+    oauth_needs_token: 還沒有存取權杖。請開啟「驗證」頁，點擊「取得新權杖」完成登入。
+    oauth_refresh_failed: 重新整理權杖失敗（%{detail}）。請在「驗證」頁點擊「取得新權杖」重新登入。
+    timeout: 連線逾時
+dialog:
+  export:
+    done_title: 已匯出
+    ops_skipped: 前置 / 後置操作在 Postman 格式中沒有對應項，未匯出：
+    failed_title: 匯出失敗
+    failed: 無法寫入檔案：%{error}
+  resync:
+    title: 從規範重新同步
+    title_named: 從規範重新同步「%{name}」
+    failed_title: 同步失敗
+    missing: 無法讀取規範檔案 %{path}：%{error}
+    parse_failed: 無法解析規範：%{error}
+    not_openapi: 該檔案不是 OpenAPI / Swagger 文件
+    up_to_date: 已與 %{path} 保持一致
+    base_url: Base URL → %{url}
+    added: 新增請求（%{count}）
+    changed: 變更的請求（%{count}）——保留你填寫的值
+    removed: 規範中已沒有（%{count}）——保留，如需要請手動刪除
+    dirty_tabs: 有未儲存修改的分頁不會更新（%{count}）
+    apply: 套用
+    diff_method: "%{from} → %{to}"
+    diff_url: URL %{from} → %{to}
+    diff_param: + %{place} %{key}
+    diff_body: 請求本文 %{from} → %{to}
+    place_query: 查詢參數
+    place_header: 請求標頭
+    place_path: 路徑參數
+  delete_saved:
+    title: 刪除「%{name}」？
+    body: 此操作無法復原。
+  clear_history:
+    title: 清空歷史紀錄
+    description: 選擇要清除的歷史紀錄，此操作無法復原。
+    older_7d: 一週前的紀錄
+    older_30d: 一個月前的紀錄
+    older_90d: 三個月前的紀錄
+    all: 全部歷史紀錄
+    preview: 刪除 %{remove} 筆 · 保留 %{keep} 筆
+    confirm: 清空
+  save_request:
+    title: 儲存請求
+    name: 請求名稱
+    folder_label: 資料夾
+    no_folder: 不放入資料夾
+    new_folder: 新增資料夾…
+    new_folder_name: 資料夾名稱
+  rename_request:
+    title: 重新命名「%{name}」
+  folder:
+    new_title: 新增資料夾
+    new_sub_title: 在「%{parent}」中新增資料夾
+    rename_title: 重新命名資料夾「%{name}」
+    name: 資料夾名稱
+    delete_title: 刪除資料夾「%{name}」？
+    delete_body: 其中有 %{folders} 個子資料夾、%{count} 個請求。「保留內容」會把它們移到上一層；「全部刪除」會連同它們的資料夾變數一併刪除。無論哪種方式，本資料夾的變數都會被刪除。
+    delete_empty_body: 這是一個空資料夾，它的資料夾變數會被刪除。
+    delete_keep: 保留內容
+    delete_all: 全部刪除
+    uncategorized: 不在資料夾中
+    root: 頂層
+    move_request_title: 移動請求到…
+    move_folder_title: 移動資料夾到…
+    target: 目標位置
+    move_ok: 移動
+    error_empty: 名稱不能為空。
+    error_too_long: 名稱過長（最多 128 位元組）。
+    error_taken: 這裡已有同名資料夾。
+    error_cycle: 不能把資料夾移到它自己或它的子資料夾裡。
+    error_missing: 該資料夾已不存在。
+store:
+  unavailable: 儲存空間無法使用：%{error}
+  write_failed: 無法寫入儲存空間：%{error}
+update:
+  idle: 尚未檢查更新（目前 v%{current}）
+  checking: 正在檢查更新…
+  up_to_date: 已是最新版本（v%{current}）
+  available: 發現新版本 v%{version}
+  downloading: 正在下載 %{downloaded} / %{total}
+  downloaded: 已下載 %{downloaded}
+  installing: 正在安裝…
+  staged: v%{version} 已安裝，重新啟動後生效
+  failed: 更新失敗：%{error}
+settings:
+  title: 設定
+  reset: 還原預設值
+  general: 一般
+  request: 請求
+  data: 資料
+  about: 關於
+  appearance: 外觀
+  theme: 主題
+  theme_desc: 跟隨系統會隨 macOS 的外觀自動切換
+  language: 語言
+  system: 系統
+  app_menu_entry: 加入應用程式選單
+  app_menu_entry_desc: 在 ~/.local/share 下寫入啟動項目與圖示，GetCat 會出現在應用程式列表和 Dock 中。啟動項目指向目前的執行檔，移動檔案後需重新開啟一次；關閉即刪除。
+  language_desc: 跟隨系統會按系統偏好語言選擇，沒有相符的語言時使用英文
+  render_mode: 算圖與動效模式
+  render_mode_desc: 「預設」限制動畫影格率並節流即時計時，兼顧流暢與省電；「優先效果」解鎖原生高更新率（120 Hz+）、物理彈簧動效與更高頻即時更新。
+  render_mode_default: 預設
+  render_mode_quality: 優先效果
+  editor_font_family: 編輯器字型
+  editor_font_family_desc: 用於請求、回應及其他程式碼文字的等寬字型
+  editor_font_default: 預設
+  editor_font_search: 搜尋字型…
+  editor_font_unavailable: "%{font}（無法使用，已套用預設字型）"
+  editor_font_size: 編輯器字級
+  editor_font_size_desc: 請求 Body 與回應內文使用的等寬字級（px）
+  history: 歷史紀錄
+  history_max_entries: 保留筆數
+  history_save_responses: 儲存回應
+  history_save_responses_desc: 將回應標頭與內文隨歷史一起儲存，之後可以比對。回應中可能含有權杖或個人資料。
+  history_max_body_kb: 單筆內文上限（KB）
+  history_clear: 清除歷史（%{count}）
+  history_clear_confirm: 再按一次確認清除
+  timeout: 逾時
+  timeout_total: 總逾時（秒）
+  timeout_desc: 從連線到讀完回應的總時長上限；0 表示不限。連線逾時固定 10 秒
+  redirects: 重新導向
+  follow_redirects: 自動跟隨 3xx 重新導向
+  follow_redirects_desc: 關閉後直接顯示 301 / 302 等回應本身
+  max_redirects: 最多重新導向次數
+  security: 安全性
+  verify_tls: 驗證 TLS 憑證
+  verify_tls_desc: 預設開啟，遇到有問題的憑證會直接交握失敗。除錯本機自我簽署的介面時可關閉；關閉後仍會偵測憑證問題，並在回應的「憑證」頁籤裡顯示。
+  cookies: Cookie
+  cookies_enabled: 儲存並傳送 Cookie
+  cookies_enabled_desc: 儲存回應裡的 Cookie，並在之後的請求中自動帶上。每個環境各有一個 Cookie 罐，可在右側的 Cookies 抽屜裡管理。
+  client_certs: 用戶端憑證（mTLS）
+  client_certs_desc: 向要求雙向 TLS 的主機出示憑證。*.example.com 符合子網域；精確主機優先於萬用字元。
+  client_cert_host: 主機
+  client_cert_host_placeholder: api.example.com 或 *.example.com
+  client_cert_password: PKCS#12 密碼
+  client_cert_choose_cert: 憑證（PEM）…
+  client_cert_choose_key: 私密金鑰（PEM）…
+  client_cert_choose_p12: .p12 / .pfx 檔案…
+  client_cert_no_file: 未選擇檔案
+  client_cert_add: 新增憑證
+  client_cert_empty: 還沒有用戶端憑證。
+  client_cert_error_host: 請填寫主機。
+  client_cert_error_load: 無法讀取憑證：%{error}
+  client_cert_remove_aria: 刪除 %{host} 的憑證
+  proxy: 代理
+  proxy_mode: 模式
+  proxy_mode_desc: 跟隨系統：使用 HTTP_PROXY / HTTPS_PROXY / NO_PROXY 與系統設定；不使用：一律直連。
+  proxy_system: 跟隨系統
+  proxy_manual: 手動
+  proxy_none: 不使用
+  proxy_url: 代理位址
+  proxy_url_desc: 僅手動模式。支援 http://、https://、socks5://，可帶 user:pass@，可使用 {{變數}}。
+  proxy_no_proxy: 直連例外
+  proxy_no_proxy_desc: 以逗號分隔的直連主機、IP 或網段，例如 localhost, 127.0.0.1, .internal.example.com
+  proxy_invalid: 代理位址無效（%{error}）。修正之前請求會失敗。
+  storage: 儲存位置
+  storage_desc: 已儲存的請求、草稿與設定都以 JSON 檔案形式放在這裡，可直接備份或用 Git 管理
+  key_storage: 金鑰儲存
+  key_storage_desc: 選擇 GetCat 儲存本地加密金鑰、本機身分私鑰與同步憑證的位置
+  use_os_keychain: 使用系統鑰匙圈
+  use_os_keychain_desc: 預設關閉：金鑰僅儲存在資料目錄下受限權限（0600）的本地檔案中，不連接系統鑰匙圈、不會彈出系統密碼視窗。開啟後將金鑰託管至 macOS 鑰匙圈或 Windows DPAPI。
+  use_os_keychain_unsupported: 目前平台暫不支援系統鑰匙圈，金鑰將儲存在資料目錄下受限權限（0600）的本地檔案中。
+  keychain_migrating: 正在遷移金鑰…
+  keychain_migrated: 金鑰儲存方式已更新（已遷移 %{count} 項金鑰）
+  keychain_switched: 金鑰儲存方式已更新
+  keychain_migration_failed: 切換金鑰儲存方式失敗：%{error}
+  data_dir: 資料目錄
+  choose_data_dir: 選擇目錄
+  reset_data_dir: 還原預設目錄
+  migrate_data_dir: 從系統預設目錄遷移資料
+  next_data_dir: 重新啟動後使用的目錄
+  data_dir_restart: 變更後重新啟動生效，現有資料不會自動遷移。
+  data_dir_migration_desc: 從系統預設目錄複製遷移開始時的資料，目標不能已有 GetCat 資料。來源保留，之後的修改仍儲存在目前目錄。
+  system_data_dir: 系統預設目錄（遷移來源）
+  data_dir_changed: 目錄已儲存，重新啟動 GetCat 後生效。
+  data_dir_copied: 已複製 %{count} 個檔案，重新啟動 GetCat 後載入。
+  data_dir_error: 資料儲存操作失敗：%{error}
+  data_source_empty: 系統預設目錄中沒有可遷移的資料。
+  data_target_not_empty: 目標目錄已有 GetCat 資料，無法透過遷移覆寫。
+  data_same_dir: 目標目錄就是系統預設目錄，無需遷移。
+  data_incomplete_migration: 此目錄存在未完成的遷移，請保留其中的檔案並選擇其他資料目錄。
+  data_overlap: 來源目錄與目標目錄不能互相包含。
+  data_unsupported_file: 此操作不支援符號連結或特殊檔案。
+  data_dir_busy: 正在處理資料目錄…
+  data_dir_select_first: 請先選擇其他目錄再遷移，避免目前工作區覆寫複製的資料。
+  data_dir_unavailable: （儲存空間無法使用）
+  reveal_finder: 在 Finder 中顯示
+  reveal_folder: 開啟所在資料夾
+  about_blurb: 以 gpui 與 gpui-component 建構的 HTTP 除錯工具。
+  star_prompt: 如果喜歡 GetCat，歡迎到 GitHub 按個 Star 鼓勵一下作者。
+  star_button: 在 GitHub 上按 Star
+  version: 版本
+  author: 作者
+  license: 授權條款
+  website: 官網
+  repository: 專案首頁
+  updates_page: 檢查更新
+  check_on_launch: 自動檢查更新
+  check_on_launch_desc: 啟動後檢查一次，之後在應用程式執行期間每天檢查一次
+  update_trouble: 如果更新遇到問題，可前往官網下載最新安裝檔
+  official_download: 官網下載
+  update_source: 更新來源
+  update_source_desc: 自動模式下介面語言為簡體中文時使用中國大陸鏡像，否則使用 GitHub Releases；兩個來源的安裝檔與簽章完全一致
+  update_unsupported: 此平台暫無自動更新，請前往發布頁面下載
+  install_update: 下載並安裝
+  restart: 重新啟動
+  retry: 重試
+  check_updates: 檢查更新
+  releases: 發布頁面
+  whats_new: v%{version} 更新內容
+  update_dev_build: 開發版本無法原地更新，請從發布頁面下載
+  update_translocated: 請先把 GetCat 拖到「應用程式」資料夾，再進行更新
+  search_placeholder: 搜尋設定…
+  no_results: 目前頁面沒有相符的設定項目
+  general_subtitle: 外觀主題、介面語言與編輯器字型排版
+  request_subtitle: 預設逾時、重新導向、TLS 驗證、Cookie、代理與用戶端憑證
+  data_subtitle: 本機資料儲存路徑與請求歷史保留原則
+  updates_subtitle: 自動更新檢查原則與更新下載來源
+  about_subtitle: 應用程式基本資訊、專案連結與開放原始碼授權說明
+  about_app_info: 應用程式資訊
+  about_support: 支持專案
+  open_source: 開放原始碼授權
+  app_license: 專案授權條款
+  third_party_components: 第三方元件
+  third_party_desc: 隨 GetCat 分發的開源元件與授權條款清單
+  third_party_note: GetCat 依 Apache License 2.0 授權條款分發，其中弱 copyleft（MPL-2.0）相依套件皆未修改原始碼。
+  view_license: 檢視條款全文
+  view_third_party: 檢視元件清單
+  back_to_about: 返回關於
+  third_party_search: 依元件名稱或授權條款搜尋…
+  third_party_empty: 沒有相符的第三方元件
+  copy_license: 複製完整授權條款文字
+  open_repository: 開啟上游儲存庫
+folder_settings:
+  title: 資料夾設定
+  description: 此資料夾及其子資料夾中的請求會繼承這些設定；請求自身的標頭與驗證優先。
+  base_url: Base URL
+  base_url_placeholder: https://api.example.com 或 {{host}}
+  base_url_hint: 請求 URL 為空或以「/」開頭時拼接在前面；以最近一層資料夾的為準。
+  headers: 請求標頭
+  missing: 該資料夾已不存在。
+cookies:
+  title: Cookies
+  scope_env: 環境：%{name}
+  scope_global: 無環境（共用的 Cookie 罐）
+  add: 新增
+  clear: 全部清除
+  edit: 編輯
+  edit_aria: 編輯 Cookie %{name}
+  delete: 刪除
+  delete_aria: 刪除 Cookie %{name}
+  save: 儲存
+  name: 名稱
+  value: 值
+  domain: 網域
+  path: 路徑
+  session: 工作階段
+  empty: 還沒有 Cookie。在目前環境下收到的 Set-Cookie 會出現在這裡。
+  disabled_hint: 已在「設定 → 請求」中關閉 Cookie：既不儲存也不傳送。
+  error_name: 請填寫名稱。
+  error_domain: 請填寫網域。
+  error_invalid: Cookie 無效：%{detail}
+compare:
+  title: 比對回應
+  loading: 正在比對…
+  identical: 兩次回應完全相同
+  summary: 刪除 %{deleted} 行，新增 %{inserted} 行
+  aria: 逐行差異
+  no_body: 這筆歷史沒有儲存回應。可在 設定 › 資料 裡開啟「儲存回應」。
+  no_current: 目前分頁沒有可比對的文字回應
+  too_large: 超過 %{limit} 的回應無法比對
+  truncated_note: 儲存時內文超過上限被截斷，結尾部分會顯示為差異
+  history_title: 歷史：%{method} %{url}（%{status}）
+  current_title: 目前：%{method} %{url}（%{status}）
+palette:
+  placeholder: 搜尋指令、請求、資料夾、環境、歷史…
+  aria: 命令面板
+  no_results: 沒有結果
+  no_environment: 不使用環境
+  environment: 環境：%{name}
+  active: 目前
+  untitled: 未命名請求
+  group:
+    commands: 指令
+    saved: 已儲存
+    folders: 資料夾
+    environments: 環境
+    history: 歷史
+  cmd:
+    new_tab: 新增分頁
+    save: 儲存請求
+    send: 送出請求
+    settings: 開啟設定
+    toggle_theme: 切換主題
+    toggle_sidebar: 顯示 / 隱藏側欄
+    import_curl: 匯入 cURL
+    import_collection: 匯入集合
+    variables: 變數
+    cookies: Cookies
+    code_gen: 產生程式碼
+    open_history: 開啟歷史紀錄
+    clear_history: 清空歷史紀錄…
+runner:
+  skipped_non_http: 有 %{count} 個 WebSocket / MCP 請求不會被執行
+  title: 執行集合
+  folder: 資料夾
+  folder_placeholder: 選擇資料夾…
+  no_folder: 選擇一個資料夾來執行其中的請求。
+  empty: 這個資料夾裡沒有儲存的請求。
+  requests: 請求（%{enabled}/%{total}）
+  include: 包含「%{name}」
+  move_up: 上移「%{name}」
+  move_down: 下移「%{name}」
+  select_all: 全選
+  select_none: 全不選
+  iterations: 迭代次數
+  delay: 請求間隔（毫秒）
+  stop_on_failure: 失敗即停
+  keep_variables: 保留變數變更
+  keep_variables_hint: 執行結束後儲存前置操作與擷取寫入的變數。
+  data: 資料檔案
+  choose_data: 選擇 CSV / JSON…
+  data_rows: "%{name} · %{rows} 列，每列一次迭代"
+  data_error: 無法讀取資料檔案：%{error}
+  clear_data: 移除資料檔案
+  run: 執行
+  stop: 停止
+  progress: 正在執行 %{done} / %{total}
+  summary: 通過 %{passed}，失敗 %{failed} · %{duration}
+  cancelled: 已手動停止
+  stopped: 因失敗而停止
+  error: 執行出錯：%{error}
+  export_json: 匯出 JSON…
+  export_junit: 匯出 JUnit…
+  exported: 報告已儲存到 %{path}
+  export_failed: 無法儲存報告：%{error}
+  iteration: "#%{n}"
+  no_status: 無回應
+  results_truncated: 僅顯示前 %{shown} 筆（共 %{total} 筆）
+  results_aria: 執行結果
+  requests_aria: 要執行的請求
+ws:
+  stats_line: ↑ %{sent} 則 · %{sent_bytes}   ↓ %{received} 則 · %{received_bytes}
+  handshake_headers: 握手請求標頭
+  handshake_params: 參數
+  handshake_hint: 握手時送出；連線後修改需重新連線。
+  templates_empty: 在下方編輯器點「存為範本」，常用訊息會出現在這裡。
+  filter_all: 全部
+  filter_sent: ↑ 傳送
+  filter_received: ↓ 接收
+  filter_placeholder: 篩選內容…
+  filter_aria: 篩選訊息
+  filter_no_match: 沒有符合篩選條件的訊息
+  empty_title: 連線到 WebSocket 伺服器
+  empty_body: 填入 ws:// 或 wss:// 位址後點「連線」，收發的訊息會顯示在這裡。
+  connect: 連線
+  disconnect: 中斷連線
+  send: 傳送訊息
+  save_template: 存為範本
+  format_json_tooltip: 重新縮排 JSON 訊息
+  templates: 已儲存的訊息
+  template_default_name: 訊息 %{n}
+  template_use_aria: 填入已儲存的訊息 %{name}
+  template_delete_aria: 刪除已儲存的訊息 %{name}
+  composer_aria: WebSocket 訊息
+  hint: 傳送時展開 {{變數}}。WebSocket 不走代理，也不使用用戶端憑證。
+  busy: 連線傳送不過來，訊息未送出
+  status_idle: 未連線
+  status_connecting: 連線中…
+  status_open: 已連線（HTTP %{status}）
+  status_closing: 正在關閉…
+  status_closed: 已關閉（代碼 %{code}）%{reason}
+  status_failed: 連線失敗：%{error}
+  dir_sent: 已傳送
+  dir_received: 已接收
+  message_count: "%{count} 則訊息"
+  clear: 清除
+  scroll_to_bottom: 捲動到底部
+  timeline_empty: 連線後傳送訊息，收發的訊息顯示在這裡
+  binary_preview: 二進位 · %{size}
+  error_invalid_url: 不是 ws:// 或 wss:// 位址：%{url}
+  error_invalid_header: 請求標頭無效：%{name}
+  error_timeout: 交握逾時
+  error_http: 伺服器拒絕升級（HTTP %{status}）
+  detail_aria: 選取的 WebSocket 訊息內容
+  kind_text: 文字
+  kind_binary: 二進位
+mcp:
+  search_placeholder: 搜尋…
+  search_aria: 搜尋工具、資源和提示
+  connect: 連線
+  version_stateless: "%{version}（無狀態）"
+  version_session: "%{version}（工作階段）"
+  status_idle: 未連線
+  status_connecting: 連線中…
+  status_connected: 已連線
+  status_connected_to: 已連線到 %{server}
+  tab_tools: 工具
+  tab_resources: 資源
+  tab_prompts: 提示
+  list_empty: 這裡沒有內容
+  call: 呼叫
+  read: 讀取
+  get: 取得
+  form_error: "%{field}：%{message}"
+  kind_string: 文字
+  kind_number: 數字
+  kind_integer: 整數
+  kind_json: JSON
+  tool_error: 工具回報了錯誤
+  notifications: 通知（%{count}）
+  error_http: HTTP %{status}：%{body}
+  error_rpc: 伺服器錯誤 %{code}：%{message}
+  error_invalid: 無法識別的回應：%{detail}
+  error_not_initialized: 尚未連線，請先按「連線」
+  error_invalid_url: 位址無效：%{url}
+  reconnect: 重新連線
+  counts: "%{tools} 個工具 · %{resources} 個資源 · %{prompts} 個提示詞"
+  headers_link: 標頭與認證（%{count}）
+  settings_headers: 標頭
+  settings_params: 參數
+  empty_title: 除錯 MCP 伺服器
+  empty_body: 在上方輸入伺服器位址並連線，即可瀏覽它的工具、資源與提示詞，並透過表單呼叫。
+  select_hint: 在左側選擇一項
+  invoke_shortcut: ⌘/Ctrl+Enter 也可呼叫
+  result_tab: 結果
+  jsonrpc_tab: JSON-RPC
+  wire_response: 回應 (Output)
+  wire_request: 請求 (Input)
+  wire_empty: 此次呼叫未記錄原始 JSON-RPC 資料
+  result_aria: MCP 呼叫結果
+  result_empty: 最近一次呼叫的結果會顯示在這裡
+  running: 執行中…
+  failed: 失敗
+  success_ms: 成功 · %{ms} ms
+  status_failed: 連線失敗
+  version_aria: 協定版本：%{version}
+model_compare:
+  title: 模型對比
+  hint: 把同一段提示同時傳給多個已儲存的大型模型請求。在各請求的本文裡用 {{prompt}} 標出提示的位置。
+  pick: 已儲存的請求（選 2–%{max} 個）
+  no_saved: 還沒有已儲存的請求
+  max_columns: 最多比較 %{max} 個請求
+  need_two: 至少選兩個請求
+  prompt: 提示
+  run: 執行
+  stop: 停止
+  idle: 尚未執行
+  waiting: 等待第一個 token…
+  no_text: 回應裡沒有辨識出文字
+  ttft: 首個 token 時間
+  duration: 總耗時
+  tokens: Token 輸入 / 輸出
+  throughput: 吞吐量
+  cost: 估算成本
+  price_in: "%{name} 每百萬輸入 token 的價格"
+  price_out: "%{name} 每百萬輸出 token 的價格"
+  price_hint: 每百萬 token 單價：輸入 · 輸出
+info:
+  remote_addr: 遠端位址
+  final_url: 最終 URL
+  alt_svc_h3: 伺服器透過 Alt-Svc 宣告支援 HTTP/3，可在「請求選項」中選擇 HTTP/3 試試。
+adv:
+  connection_title: 連線
+  connection: 連線
+  connection_new: 新建連線
+  connection_reused: 重複使用既有連線
+  protocol: 協定
+  redirect_chain: 重新導向鏈
+  diagnostics_title: 回應診斷
+security:
+  title: 連線安全
+  tls_version: TLS 版本
+  cipher_suite: 加密套件
+  key_exchange: 金鑰交換
+  pq_tag: 後量子
+  pq_short: PQ
+  classic_tag: 傳統演算法（非後量子）
+  earlier_handshake: 本次請求重複使用了既有連線，以上 TLS 參數來自建立該連線時的交握。
+  plaintext: 明文 HTTP：這次請求沒有加密。
+  hsts: HSTS
+  hsts_declared: 已宣告，有效期 %{seconds} 秒
+  hsts_missing: 本次回應未宣告 HSTS
+  hsts_insecure: 透過明文 HTTP 收到，瀏覽器會忽略
+  hsts_ip_address: HSTS 不適用於 IP 位址
+  hsts_invalid: 宣告無效
+  hsts_clear: 要求清除原則（max-age=0）
+  hsts_subdomains: 包含子網域
+  hsts_host_only: 僅目前主機
+  hsts_preload: 包含 preload 指令
+  hsts_no_preload: 未宣告 preload
+  hsts_header: HSTS 回應標頭
+  hsts_empty: 空值
+  hsts_multiple: 收到多個 HSTS 回應標頭，僅顯示第一個。
+  tls_verification_disabled: 本次請求停用了 TLS 憑證驗證。
+  probe_title: 伺服器支援情況
+  probe_hint: 額外交握幾次，檢測伺服器支援哪些 TLS 版本、後量子金鑰交換與 HTTP/2。
+  probe_now: 立即檢測
+  probe_now_tooltip: 立即檢測，並在這個請求之後的每次回應後自動檢測
+  probe_running: 檢測中…
+  probe_failed: 無法檢測：%{reason}
+  probe_proxied: 這個請求經過代理，直連檢測會繞過代理
+  probe_pq: 後量子
+  probe_target: 已直連檢測 %{target}；檢測時不驗證憑證。
+  supported: 支援
+  unsupported: 不支援
+  unknown: 無法判斷
+timeline:
+  prepare: 準備
+  dns: DNS
+  connect: TCP
+  tls: TLS
+  wait: 等待回應
+  download: 下載
+  prepare_hint: 送出請求前的變數替換、前置操作與驗證簽章
+  dns_hint: 把主機名稱解析為 IP 位址
+  connect_hint: 建立 TCP 連線（有代理時連的是代理）
+  tls_hint: TLS 交握：協商版本、套件與金鑰，驗證憑證
+  wait_hint: 從送出請求到收到回應標頭（伺服器處理 + 網路往返）
+  download_hint: 接收回應本文
+  collapse: 收合時間軸
+  expand: 展開時間軸
+  failed_at: 失敗於：%{phase}
+  reused: 重複使用連線
+  new_connection: 新建連線
+  aria: 請求時間軸：%{summary}
+request_options:
+  tooltip: 請求選項
+  title: 請求選項
+  subtitle: 只作用於這個請求，並隨請求儲存
+  protocol: 協定
+  tls: TLS 版本
+  tls_desc: 自動：優先 TLS 1.3，可回落到 1.2。不支援 1.2 以下的版本。
+  security_probe: 連線安全檢測
+  security_probe_desc: 每次回應後檢測伺服器支援的 TLS 版本、後量子金鑰交換與 HTTP/2，結果在「進階資訊」中。
+  experimental: 實驗性
+  fresh_connection: 不重複使用連線
+  fresh_connection_desc: 每次新建連線，測出完整的 DNS、TCP 與 TLS 耗時
+  disable_pq: 關閉後量子金鑰交換
+  disable_pq_desc: 只提供傳統 ECDHE 群組，用於排查無法處理大型交握封包的中間設備
+  reset: 恢復預設
+  http3_desc: HTTP/3 基於 QUIC（UDP）：只支援 https，固定 TLS 1.3，不經過代理。
+  http3_tls12_conflict: HTTP/3 固定使用 TLS 1.3，不能與「僅 TLS 1.2」同時使用。
+headers_presets:
+  section_title: 自訂請求標頭
+  button: 常用 Headers
+  panel_title: 常用請求標頭
+  panel_aria: 常用請求標頭選擇面板
+  search_placeholder: 搜尋請求標頭或用途（如 ws、mcp、sse、cors、uuid）…
+  search_aria: 搜尋常用請求標頭
+  cat_all: 全部
+  cat_content: 內容協商
+  cat_streaming: 串流連線
+  cat_caching: 快取與條件
+  cat_auth: 驗證安全
+  cat_browser: 瀏覽器 / CORS
+  cat_proxy: 代理轉發
+  cat_tracing: 追蹤與控制
+  cat_websocket: WebSocket
+  cat_mcp: MCP
+  added: 已加入
+  replace: 取代值
+  add_aria: "加入請求標頭 %{name}: %{value}"
+  empty: 沒有相符的請求標頭
+  desc:
+    accept_json: 聲明期望伺服器回傳 JSON 回應
+    accept_sse: 聲明接收 SSE 事件串流（傳送時自動停用壓縮緩衝）
+    accept_xml: 聲明期望伺服器回傳 XML 回應
+    content_type_json: 指定請求本文媒體類型為 JSON
+    content_type_form: 指定請求本文為 URL 編碼表單資料
+    content_type_text: 指定請求本文為 UTF-8 純文字
+    accept_language: 指定用戶端偏好的回應語言（測多語介面）
+    accept_encoding_identity: 停用伺服器壓縮回應（排查串流緩衝或檢視原始位元組）
+    accept_encoding_compressed: 明確聲明支援 gzip / Brotli / Zstd 壓縮
+    last_event_id: SSE 斷線續傳時告知伺服器上次收到的事件 ID
+    connection_close: 要求伺服器在本次回應後關閉連線（排查長連線複用問題）
+    keep_alive: 提示持久連線的閒置逾時與最大請求數
+    expect_continue: 上傳大請求本文前先確認伺服器是否接受（100 Continue）
+    cache_control_no_cache: 強制向源站重新驗證快取（SSE 與除錯常用）
+    cache_control_no_store: 禁止任何中間快取儲存本次請求與回應
+    pragma_no_cache: 相容 HTTP/1.0 代理的停用快取指令
+    if_none_match: 配合 ETag 做條件查詢，測試 304 Not Modified
+    if_match: 樂觀鎖校驗：僅當資源 ETag 相符時才允許修改（測 412）
+    if_modified_since: 僅在指定時間之後修改過時回傳完整回應
+    range_bytes: 請求指定位元組區間，測試斷點續傳與 206 分片回應
+    authorization_bearer: Bearer 權杖驗證標頭（會覆蓋 Auth 分頁設定）
+    x_api_key: 常見的 API Key 自訂驗證標頭
+    cookie: 手動附加 Cookie 標頭，測試特定工作階段狀態
+    x_csrf_token: 跨站請求偽造（CSRF）防護權杖
+    x_xsrf_token: Axios / Angular / Spring 等框架常用的 XSRF 權杖
+    origin: 模擬瀏覽器來源，測試伺服器 CORS 跨來源回應標頭
+    referer: 模擬來源頁面位址，測試防盜鏈與來源校驗
+    user_agent_chrome: 模擬桌面端 Chrome 瀏覽器的 User-Agent
+    cors_request_method: 配合 OPTIONS 請求手動測試 CORS 預檢方法
+    cors_request_headers: 配合 OPTIONS 請求手動測試 CORS 預檢允許標頭
+    x_requested_with: 標示為 AJAX 非同步請求（部分舊後端據此回傳 JSON）
+    x_forwarded_for: 模擬代理後的用戶端真實 IP（測限流、白名單、地域）
+    x_real_ip: Nginx 等反向代理常用的用戶端真實 IP 標頭
+    x_forwarded_proto: 告知後端用戶端原始請求協定（http / https）
+    x_forwarded_host: 告知後端用戶端原始存取的網域
+    forwarded: RFC 7239 標準代理轉發標頭（取代 X-Forwarded-*）
+    x_request_id: 單次請求唯一追蹤 ID（每次傳送自動產生 UUID）
+    x_correlation_id: 跨服務鏈路關聯 ID（自動產生 UUID）
+    traceparent: W3C Trace Context 分散式鏈路追蹤標頭（OpenTelemetry）
+    idempotency_key: 冪等鍵，防止支付/建立類介面因重試重複執行
+    x_http_method_override: 在只放行 POST 的閘道後覆寫實際 HTTP 方法
+    prefer: RFC 7240 伺服器行為偏好（如僅回傳狀態碼或非同步處理）
+    ws_subprotocol_graphql: 協商 GraphQL WebSocket 訂閱子協定（graphql-transport-ws）
+    ws_subprotocol_custom: 在 WebSocket 握手時協商自訂應用子協定
+    ws_extensions_deflate: 請求啟用 RFC 7692 permessage-deflate 訊息壓縮擴充
+    mcp_protocol_version: MCP 協定版本標頭（在一般 HTTP 請求中手動除錯 MCP 時使用）
+    mcp_session_id: MCP 工作階段 ID 標頭（在一般 HTTP 請求中手動除錯有狀態 MCP 時使用）
+    x_tenant_id: 多租戶識別標頭（MCP 閘道與 SaaS 服務常用）
+    x_workspace_id: 工作區 / 專案上下文識別標頭（MCP 服務與閘道常用）
+    x_client_id: 用戶端應用識別標頭（用於閘道識別與稽核日誌）
+diag:
+  target_placeholder: 輸入 IP、網域或完整 URL（例如 api.example.com）
+  start: 開始診斷
+  stop: 停止
+  options_aria: 診斷選項：%{summary}
+  opt_ip_family: IP 位址族
+  opt_max_hops: 路由最大跳數
+  opt_public_dns: 對比公共 DNS
+  opt_resolve_ptr: 反向解析路由節點網域 (PTR)
+  hops_count: "%{count} 跳"
+  status_running: 診斷中 · %{elapsed}
+  status_done: 已完成 · 耗時 %{elapsed}
+  copy_report: 複製 Markdown 診斷報告
+  tab_overview: 概覽
+  tab_dns: DNS
+  tab_route: 路由追蹤
+  tab_tls: TLS 與憑證
+  empty_title: 網路診斷
+  empty_desc: 輸入任意 IP、網域或介面 URL，一鍵檢查本機出口與代理、DNS 全記錄、IPv4/IPv6 延遲、逐跳路由路徑以及 TLS/HTTP3 與憑證鏈。
+  detail_idle_hint: 點擊「開始診斷」後，在此檢視概覽、DNS 記錄、路由追蹤與 TLS 憑證詳情。
+  probing: 探測中…
+  failed: 失敗
+  unreachable: 無法連線
+  proxy_active: 經由代理
+  proxy_direct: 直連
+  proxy_bypass_note: 說明：DNS 封包查詢、TCP/ICMP 探測與路由追蹤直接走本機網路堆疊，不經過 HTTP 代理（開啟 TUN 模式 VPN 時會直接呈現在路由跳數中）。
+  loss_fmt: 遺失 %{pct}%
+  tls_unavailable: 不支援 TLS
+  tls_skipped: 已略過
+  tls_not_applicable: 明文 HTTP（80 連接埠）目標已略過 TLS 檢測。
+  cert_days_left: 剩餘 %{days} 天
+  route_hops_reached: "%{hops} 跳可達"
+  route_incomplete: "%{hops} 跳（未達終點）"
+  route_dest_timeout: 終點未回應 ICMP
+  route_hops_progress: 已發現 %{count} 跳
+  route_empty: 未收到任何路由跳數回應。
+  card_egress: 出口與代理
+  card_dns: DNS 解析
+  card_latency: 連通與延遲
+  card_tls: TLS 與協定
+  card_route: 路由路徑
+  tag_loopback: 本機迴環
+  tag_fake_ip: Fake-IP
+  tag_cgnat: 內網 / TUN
+  tag_lan: 區域網路
+  tag_link_local: 連結本地
+  warn_fake_ip: 目標解析到了 %{ip}（198.18.0.0/15 Fake-IP 網段，常見於 Clash/Surge TUN 模式），路由追蹤反映的是本機虛擬隧道。
+  warn_cgnat: 目標 IP %{ip} 位於 CGNAT 或虛擬組網位址段（100.64.0.0/10 / ULA，如 Tailscale 或電信大內網）。
+  warn_dns_mismatch: 系統 DNS 回傳了私網/Fake-IP 位址，與公共 DNS 回傳的公網位址不一致（可能是本機 hosts、內網 Split-DNS 或透明代理）。
+  warn_ipv6_unreachable: IPv4 連線正常，但 IPv6 TCP 連線失敗。本機殘缺的 IPv6 環境可能導致介面連線緩慢回退。
+  warn_rate_limited: 中間跳存在遺失但終點遺失率為 0%：這是路由器對 ICMP 限速的正常現象，並非真實鏈路遺失。
+  section_egress: 本機出口與代理分流
+  label_proxy: HTTP 代理狀態
+  label_local_v4: 本機出口 IPv4
+  label_local_v6: 本機出口 IPv6
+  section_reachability: 雙棧連通性與延遲（連接埠 %{port}）
+  section_dns_compare: DNS 解析器對比
+  label_system_dns: 系統 DNS（%{ms} ms）
+  label_public_dns: 公共 DNS（%{server}）
+  section_dns_records: DNS 完整記錄
+  no_records: 未查詢到 DNS 記錄。
+  col_hop_node: 路由節點 IP / 網域
+  col_loss: 遺失
+  col_rtt: 最小 / 平均 / 最大
+  col_bar: 延遲分佈
+  section_protocols: 協定能力矩陣
+  proto_pq: 後量子金鑰交換 (ML-KEM)
+  supported: 支援
+  unsupported: 不支援
+  section_cert_chain: 憑證鏈
+  no_certs: 未收到伺服器憑證。
+  cert_leaf: 葉子憑證（伺服器）
+  cert_chain_idx: "中繼 / 根憑證 #%{index}"
+  cert_subject: 主體
+  cert_issuer: 簽發機構
+  error_empty: 請輸入 IP、網域或 URL 後再開始診斷。
+  error_invalid: 目標位址無效：%{detail}
+  error_dns: DNS 解析失敗：%{detail}
+  error_no_ip_family: 解析結果中沒有符合目前所選 IP 位址族的位址。
+  error_panicked: 診斷背景工作發生異常：%{detail}
+workspaces:
+  title: 本地工作區
+  manage: 管理工作區…
+  switcher_aria: 切換工作區
+  switcher_prefix: 工作區
+  tab_list: 工作區
+  tab_security: 安全與金鑰
+  tab_sync: 私有儲存同步
+  tab_network: 網路覆寫
+  name_placeholder: 工作區名稱（例如：金流閘道）
+  create_managed: 建立（預設目錄）
+  create_external: 建立至指定目錄…
+  open_existing: 開啟現有目錄…
+  move_to_folder: 遷移至外部目錄…
+  relink_folder: 重新定位目錄…
+  switch_action: 切換
+  active_badge: 目前
+  read_only_badge: 唯讀
+  storage_managed: 預設託管
+  storage_legacy: 預設根目錄
+  storage_external: 外部目錄
+  policy_valid: 安全策略簽章已驗證（ML-DSA-65）
+  policy_unsigned: 未簽章舊版工作區（可隨時啟用後量子加密）
+  policy_tampered: 警告：工作區安全策略簽章無效或遭竄改（%{detail}）
+  encryption_toggle: 後量子金鑰加密保護（ML-KEM-768 + X25519）
+  encryption_admin_only: 僅工作區建立者／管理員可開啟或關閉加密及管理成員公鑰。
+  my_public_key: 我的後量子公鑰
+  copy_public_key: 複製公鑰
+  copied_notice: 已複製到剪貼簿
+  recipients_title: 已授權團隊成員／CI 公鑰
+  recipient_label_placeholder: 成員或 CI 名稱
+  recipient_key_placeholder: 貼上隊友的後量子公鑰…
+  add_recipient: 新增成員
+  team_secret_title: 新增團隊加密共享金鑰
+  secret_key_placeholder: 變數名（如 API_TOKEN）
+  secret_value_placeholder: 金鑰值
+  allowed_hosts_placeholder: 允許傳送的網域白名單，逗號分隔（如 *.company.com）
+  save_team_secret: 加密儲存
+  import_dotenv: 匯入 .env…
+  sync_now: 立即同步
+  sync_save_config: 儲存同步設定
+  sync_copy_template: 複製去敏連線範本
+  sync_e2ee: 用戶端端對端加密（遠端僅存密文）
+  sync_read_only: 僅拉取（唯讀模式）
+  sync_status_syncing: 同步中…
+  sync_status_done: 同步完成：拉取 %{pulled}，推送 %{pushed}，衝突 %{conflicts}
+  sync_conflicts_title: 同步衝突
+  conflict_keep_local: 保留本地
+  conflict_use_remote: 採用遠端
+  conflict_keep_both: 兩者都保留
+  overrides_tls: 驗證 TLS 憑證（目前工作區覆寫）
+  overrides_proxy_placeholder: 工作區專用代理 URL（留空則繼承全域設定）
+  overrides_clear: 還原繼承全域
+  git_conflict_banner: 偵測到 %{count} 個檔案存在 Git 合併衝突，修復後將自動重載
+  leak_guard_title: 偵測到疑似寫死金鑰
+  leak_guard_body: 目前工作區處於共享／外部目錄模式，直接儲存明文憑證可能外洩至 Git 或遠端儲存。建議提取為 {{變數}} 並存入本地加密金鑰庫。
+  leak_guard_save_anyway: 仍然儲存
+  prod_guard_label: 正式環境保護
+  missing_secrets_badge: 缺少 %{count} 個本地金鑰
+  key_storage_local: 目前金鑰儲存：本地檔案（未連接系統鑰匙圈，可在「設定 → 資料」中開啟）
+  key_storage_os: 目前金鑰儲存：系統鑰匙圈（可在「設定 → 資料」中關閉）
+  identity_not_initialized: 尚未產生本機加密身分
+  identity_not_initialized_desc: 僅在需要使用團隊共享金鑰或策略簽章時，再產生本機 ML-KEM-768 + ML-DSA-65 加密身分。
+  generate_identity: 產生本機身分
+  vault_locked_banner: 加密金鑰庫處於鎖定狀態。點擊解鎖以讀取已儲存金鑰；若金鑰曾儲存在系統鑰匙圈中，請先在「設定 → 資料」中開啟系統鑰匙圈。
+  unlock_vault_action: 解鎖金鑰庫
+  remove_from_list: 移除
+  confirm_delete_title: 確認移除工作區「%{name}」？
+  confirm_delete_external_body: 此工作區指向外部目錄（如 Git 儲存庫）。GetCat 只會將其從應用程式清單中移除，絕不會刪除磁碟目錄 %{path} 中的任何檔案。
+  confirm_delete_synced_body: 此工作區已關聯遠端同步儲存（S3 / WebDAV）。移除操作僅會將其從本機中斷，絕不會刪除遠端儲存中的團隊共享檔案。
+  confirm_delete_managed_body: 預設僅將此工作區從 GetCat 清單中移除，磁碟檔案（%{path}）仍會保留。如需徹底清理，可勾選下方選項永久刪除本地檔案。
+  delete_files_checkbox: 同時永久刪除磁碟上的本地工作區檔案與本地快取（無法復原）
+  confirm_remove_action: 僅從應用程式移除
+  confirm_delete_permanently_action: 永久刪除檔案
+  create_section_title: 建立或開啟工作區
+  list_section_title: 現有工作區
+  field_name: 工作區名稱
+  field_sync_backend: 同步後端
+  field_s3_endpoint: 服務端點 (Endpoint)
+  field_s3_bucket: 儲存貯體 (Bucket)
+  field_s3_prefix: 路徑前綴 (Prefix)
+  field_s3_region: 區域 (Region)
+  field_s3_access_key: Access Key ID
+  field_s3_secret_key: Secret Access Key
+  field_dav_url: WebDAV 目錄網址
+  field_dav_user: 使用者名稱
+  field_dav_pass: 密碼／應用程式密碼
+  field_recipient_label: 成員／CI 名稱
+  field_recipient_key: 後量子公鑰
+  field_secret_key: 變數名
+  field_secret_value: 金鑰值
+  field_allowed_hosts: 允許網域白名單
+  field_override_proxy: 工作區專用代理
+  field_override_timeout: 請求逾時覆寫（秒）
+  overrides_timeout_placeholder: 留空則繼承全域逾時設定
+  s3_endpoint_placeholder: https://s3.us-east-1.amazonaws.com 或 http://127.0.0.1:9000
+  name_required: 工作區名稱不能為空
+  secret_key_required: 金鑰變數名不能為空
+  invalid_timeout: 逾時時間必須為非負整數
+  search_placeholder: 搜尋工作區…
+  create_new_btn: 新建工作區
+  open_existing_btn: 開啟現有工作區
+  view_details: 詳情
+  more_actions: 更多工作區操作
+  back_to_list: 返回工作區列表
+  switch_to_this: 切換至此工作區
+  default_badge: 預設
+  dir_missing_badge: 目錄遺失
+  policy_tampered_short: 簽章異常
+  enable_readonly_action: 開啟唯讀模式
+  disable_readonly_action: 關閉唯讀模式
+  detail_overview: 概覽與儲存
+  detail_security: 加密與權限
+  detail_sync: 遠端同步
+  detail_network: 請求與網路
+  device_identity_title: 本機後量子個人身分
+  device_identity_desc: 跨所有工作區共用的本機身分。將公鑰傳給工作區管理員後即可解密對應工作區的團隊金鑰。
+  copy_admin_key: 複製管理員公鑰
+  footer_identity_ready: 本機身分 · ML-KEM %{fp}
+  wizard_create_title: 新建工作區
+  wizard_open_title: 開啟現有工作區
+  wizard_tab_create: 新建工作區
+  wizard_tab_open: 讀取現有工作區
+  wizard_basic_info: 基本資訊
+  wizard_storage_section: 儲存目錄與同步
+  wizard_encryption_section: 加密方式
+  wizard_submit_create: 建立工作區
+  wizard_submit_open: 開啟工作區
+  wizard_submit_pull_open: 拉取並開啟
+  desc_placeholder: 選填描述（例如：核心金流介面集合）
+  creator_label_placeholder: 管理員顯示名稱（例如：admin）
+  alias_placeholder: 本機顯示名稱（留空預設使用工作區原名）
+  field_description: 工作區描述
+  field_color: 色標顏色
+  field_creator_label: 管理員稱呼
+  field_storage_location: 本機存放方式
+  field_workspace_id: 工作區 ID
+  field_local_alias: 本機顯示別名
+  field_local_cache_dir: 本機快取存放位置
+  managed_path_hint: 自動保存在 %{path}，隨全域資料目錄或免安裝版自動跟隨。
+  no_folder_selected: 尚未選擇目錄
+  select_folder_required: 請先選擇一個本機目錄
+  git_detected_hint: 偵測到 Git 儲存庫（分支：%{branch}），將自動產生 .gitignore 並開啟檔案監聽熱重載。
+  dir_already_has_workspace: 該目錄已包含 GetCat 工作區資料，無法覆蓋新建。
+  switch_to_open_existing: 切換為讀取現有工作區 →
+  switch_to_create_here: 改為在此目錄新建工作區 →
+  not_a_workspace_dir: 該目錄中未偵測到既有的 GetCat 工作區資料。
+  bind_remote_sync_now: 同時綁定遠端私有儲存同步（OSS / S3 / WebDAV）
+  switch_after_create: 建立後立即切換至該工作區
+  recommended_badge: 推薦
+  create_tab_local: 本機工作區
+  create_tab_local_desc: 僅於本機個人使用，開箱即用，預設不加密（可依需求開啟本機加密）。
+  create_tab_shared: 共享工作區
+  create_tab_shared_desc: 用於團隊協作或多裝置同步，支援 Git 目錄與 OSS / S3 / WebDAV 遠端儲存。
+  wizard_local_storage_section: 本機儲存位置
+  wizard_shared_sync_section: 協作與同步方式
+  shared_transport_label: 共享方式
+  shared_transport_folder: Git／共享資料夾
+  shared_transport_remote: 遠端儲存（OSS / S3 / WebDAV）
+  local_enc_plaintext_label: 不加密（預設）
+  local_enc_plaintext_desc: 變數直接保存在本機工作區目錄中，無需管理金鑰或輸入口令，最輕量。
+  local_enc_local_desc: 將敏感變數加密保存在本機 secrets.enc（鑰匙圈或本機金鑰保護），工作區 JSON 僅存佔位符。
+  local_plaintext_note: 適合個人本機除錯使用。日後隨時可在「工作區詳情」中開啟加密、綁定 Git 目錄或遠端同步。
+  local_switch_shared_hint: 需要多人共享金鑰、口令保護或遠端同步？
+  learn_encryption_docs: 查看加密說明 ↗
+  learn_sync_docs: 同步指南 ↗
+  enc_mode_pq: 後量子團隊加密
+  enc_mode_pq_desc: 採用 ML-KEM-768 + X25519 多公鑰信封加密與 ML-DSA-65 管理員防竄改簽章，適合團隊協作。
+  enc_mode_passphrase: 團隊共享口令加密
+  enc_mode_passphrase_desc: 採用 PBKDF2-HMAC-SHA256 + ChaCha20-Poly1305，成員憑統一工作區口令即可解鎖團隊金鑰。
+  enc_mode_local: 僅本機金鑰加密
+  enc_mode_local_desc: 共享檔案僅存金鑰佔位符，真實金鑰值各自加密保存在本機 secrets.enc。
+  enc_mode_plaintext: 不加密（明文共享）
+  enc_mode_plaintext_desc: 變數值直接明文寫入共享檔案，僅適用於公開範例或無敏感憑證的內網環境。
+  pq_identity_autogen_hint: 目前裝置尚未產生後量子身分金鑰，建立該工作區時將自動產生並保存。
+  plaintext_warning: 風險提示：明文模式會將金鑰直接寫入共享 JSON 檔案，切勿保存正式環境憑證。
+  field_passphrase: 工作區加密口令
+  field_passphrase_confirm: 確認口令
+  field_passphrase_optional: 工作區口令（若遠端採用口令加密）
+  field_set_passphrase: 設定口令（切換為口令模式時填寫）
+  passphrase_placeholder: 輸入工作區共享加密口令…
+  passphrase_confirm_placeholder: 再次輸入口令確認…
+  passphrase_unlock_placeholder: 輸入工作區口令以驗證並解鎖…
+  passphrase_required: 請輸入工作區加密口令
+  passphrase_mismatch: 兩次輸入的口令不一致
+  passphrase_verified: 口令驗證通過，開啟後將自動解鎖團隊金鑰
+  passphrase_invalid: 口令不正確
+  passphrase_card_title: 工作區口令解鎖
+  passphrase_saved_badge: 本機已解鎖
+  passphrase_needed_badge: 需要輸入口令解鎖
+  passphrase_unlock_action: 驗證並儲存口令
+  open_source_local: 本機既有目錄（Git／磁碟）
+  open_source_remote: 遠端儲存接入（OSS / S3 / WebDAV）
+  open_local_section: 選擇現有工作區目錄
+  open_remote_section: 連接既有遠端工作區
+  open_local_display_section: 本機掛載選項（僅影響本機，不修改共享檔案）
+  open_as_readonly: 以唯讀模式掛載（僅瀏覽／拉取，不改寫共享檔案）
+  inspect_preview_title: 工作區唯讀探測預覽
+  inspect_encryption_readonly: 讀取到的加密方式與權限：
+  inspect_stats: "%{requests} 個請求 · %{envs} 個環境 · %{folders} 個資料夾"
+  legacy_no_id: 舊版目錄（無 workspace.meta.json）
+  perm_writable: 可讀寫
+  perm_readonly_disk: 目錄唯讀
+  role_admin: 管理員
+  role_member: 授權成員
+  role_unauthorized: 待授權金鑰
+  role_local_owner: 本機擁有者
+  role_admin_desc: 你可以修改加密方式、管理管理員與成員公鑰，並維護團隊加密共享金鑰。
+  role_member_desc: 本機已獲授權解密團隊共享金鑰；加密策略與成員列表由工作區管理員維護。
+  role_local_owner_desc: 本機或未簽章工作區，本機可直接設定其安全策略與加密方式。
+  inspect_unauthorized_hint: 本機公鑰尚未被管理員加入授權列表。你仍可開啟非密文介面；如需團隊金鑰，請複製公鑰傳給管理員。
+  duplicate_id_title: 偵測到本機已登記同一工作區（%{name} · %{path}）
+  duplicate_relink_action: 更新原路徑（保留本機歷史與金鑰）
+  duplicate_copy_action: 作為獨立副本開啟
+  detail_storage_card: 儲存位置與目錄維護
+  detail_access_card: 本機寫入保護
+  readonly_toggle_title: 唯讀模式掛載
+  readonly_toggle_desc: 開啟後禁止改寫共享層檔案（本機草稿、歷史紀錄與本地變數覆蓋不受影響）。
+  gitignore_missing_hint: 偵測到位於 Git 儲存庫中，建議補齊 .gitignore 忽略規則。
+  gitignore_fix_action: 一鍵補齊 .gitignore
+  danger_zone_title: 移出或刪除工作區
+  danger_managed_desc: 從工作區列表移出，或在確認視窗中勾選永久刪除本機託管檔案。
+  danger_external_desc: 僅從 GetCat 列表移出，絕不會刪除磁碟上的外部目錄或遠端儲存資料。
+  your_role_in_workspace: 本機在此工作區的角色
+  encryption_admin_can_change: 你是管理員／擁有者，可切換該工作區的加密方式（將自動重簽安全策略）。
+  switch_mode_action: 切換為此方式
+  admins_title: 工作區管理員（ML-DSA-65）
+  admins_empty_hint: 目前尚未設定簽章管理員。切換為後量子加密或新增成員後將自動初始化策略簽章。
+  this_device_badge: 本機
+  field_admin_label: 管理員名稱
+  field_admin_key: 管理員公鑰 (ML-DSA-65)
+  admin_label_placeholder: 備選管理員名稱（如 Bob）
+  admin_key_placeholder: 貼上同事的 ML-DSA-65 管理員公鑰…
+  add_admin_action: 新增備選管理員
+  name_and_key_required: 名稱與公鑰均不能為空
+  field_recipient_role: 角色類型
+  recipient_role_member: 團隊成員
+  recipient_role_ci: CI 執行器
+  team_secrets_empty_hint: 尚未新增團隊加密共享金鑰。
+  team_secrets_locked_hint: 團隊金鑰保險庫已鎖定，請先於上方解鎖後再檢視或編輯。
+  any_host_label: 允許任意網域
+  preset_aliyun_oss: 阿里雲 OSS
+  preset_tencent_cos: 騰訊雲 COS
+  preset_aws_s3: AWS S3
+  preset_cloudflare_r2: Cloudflare R2
+  preset_minio: MinIO / 自建
+  preset_custom_s3: 自訂 S3
+  field_s3_provider: 物件儲存服務商
+  field_s3_path_style: 使用 Path-Style 路徑定址（阿里雲 OSS／騰訊雲 COS／AWS S3 請保持關閉）
+  field_sync_trigger: 同步觸發方式
+  sync_trigger_manual: 手動同步
+  sync_trigger_5m: 每 5 分鐘
+  sync_trigger_15m: 每 15 分鐘
+  sync_trigger_30m: 每 30 分鐘
+  sync_status_card_title: 同步狀態與操作
+  sync_config_card_title: 遠端儲存連線設定
+  sync_last_at: 上次同步：%{time}
+  sync_never: 尚未同步
+  sync_not_configured_hint: 於下方設定阿里雲 OSS、S3 相容儲存或 WebDAV 後，即可免帳號與團隊同步。
+  sync_pull_only_action: 拉取最新
+  sync_edit_config: 編輯連線設定
+  sync_hide_config: 收合連線設定
+  sync_disconnect_action: 中斷同步
+  sync_creds_saved_badge: 本機已儲存憑證
+  sync_creds_local_only_badge: 憑證僅存本機，不寫入共享檔案
+  sync_creds_leave_blank_hint: 憑證欄留空儲存時，將維持本機已儲存的憑證不變。
+  sync_creds_required: 請先填寫儲存存取憑證
+  sync_endpoint_bucket_required: 請填寫物件儲存 Endpoint 與 Bucket 名稱
+  sync_dav_url_required: 請填寫 WebDAV 目錄網址
+  sync_paste_template: 貼上去敏連線範本
+  sync_paste_template_hint: 可一鍵貼上管理員分享的去敏連線範本，再填入你自己的儲存憑證。
+  sync_template_clipboard_empty: 剪貼簿為空
+  sync_template_pasted: 已匯入連線範本，請填寫自己的憑證並探測連線。
+  sync_template_invalid: 去敏連線範本格式無效：%{error}
+  sync_test_connection: 測試連線
+  sync_probe_action: 連線並探測工作區
+  sync_probing: 探測中…
+  sync_test_ok: 連線成功（遠端偵測到 %{count} 個可同步物件）。
+  sync_probe_summary: 遠端連線成功：共 %{objects} 個物件（%{requests} 個請求 · %{envs} 個環境 · %{folders} 個資料夾）
+  remote_e2ee_locked_error: 遠端工作區已開啟端對端加密且尚未解鎖，請先確認公鑰已獲授權或輸入正確口令。
+  remote_e2ee_passphrase_needed: 遠端啟用了口令 E2EE，請於上方輸入工作區口令後重新探測。
+  remote_e2ee_pq_unauthorized: 遠端啟用了後量子 E2EE，本機公鑰尚未被管理員授權解密。
+  effective_summary_prefix: 目前生效：
+  source_global_default: 繼承全域
+  source_workspace_shared: 工作區共享
+  source_local_override: 本機覆寫
+  network_shared_defaults_title: 工作區共享預設設定（隨團隊共享）
+  network_shared_defaults_desc: 寫入 workspace.meta.json 並隨團隊共享；留空則繼承應用程式全域預設值。
+  network_local_overrides_title: 本機專屬網路覆寫（僅存本機，不污染共享目錄）
+  network_local_overrides_desc: 僅保存在本機 local-state/，優先權最高，絕不污染 Git 或遠端。
+  field_shared_timeout: 共享預設逾時（秒）
+  field_shared_redirects: 跟隨重新導向
+  field_shared_max_redirects: 最大重新導向次數
+  save_shared_defaults: 儲存共享預設設定
+  field_override_proxy_mode: 代理模式
+  inherit_global: 繼承全域
+  option_on: 開啟
+  option_off: 關閉
+  new_or_open: 新增 / 開啟工作區…
+  vaults_locked_short: 金鑰庫未解鎖
+  policy_valid_short: 已驗簽
+  policy_unsigned_short: 未署名
+  sync_not_configured: 未設定
+  overview_title: 工作區概覽
+  overview_new_request: 新增請求
+  overview_settings: 工作區設定
+  overview_back_to_requests: 返回請求
+  overview_vaults_locked_hint: 目前工作區的加密金鑰庫尚未解鎖，解鎖後即可自動解析金鑰變數。
+  overview_kpi_requests: 已儲存 API
+  overview_kpi_folders: API 群組
+  overview_kpi_folders_openapi: "%{top} 個頂層群組 · %{openapi} 個 OpenAPI 來源"
+  overview_kpi_folders_top: "%{top} 個頂層群組"
+  overview_kpi_envs: 環境變數群組
+  overview_no_active_env: 未啟用
+  overview_kpi_env_detail: "目前: %{active} · 全域 %{globals} 項"
+  overview_kpi_history: 歷史與 Cookie
+  overview_kpi_cookies: 目前作用域 %{cookies} 筆 Cookie
+  overview_envs_section: 環境變數群組
+  overview_envs_empty: 尚無環境變數群組，可建立開發、測試、正式等環境並一鍵切換。
+  overview_env_counts_secrets: "%{vars} 個變數 · %{secrets} 個金鑰"
+  overview_env_counts: "%{vars} 個變數"
+  overview_env_clear: 取消啟用
+  overview_manage_vars: 管理變數
+  overview_globals_summary: 全域變數：共 %{vars} 項（含 %{secrets} 項金鑰）
+  overview_edit_globals: 編輯全域變數
+  overview_folders_section: API 群組概覽
+  overview_folders_empty: 尚無 API 群組或已儲存請求，可新增群組或從 OpenAPI / Postman 匯入集合。
+  overview_folder_stats_sub: "%{requests} 個請求 · %{subfolders} 個子群組"
+  overview_folder_stats: "%{requests} 個請求"
+  overview_uncategorized: 未分類請求
+  overview_run_all: 執行全部
+  overview_recent_section: 最近使用
+  overview_recent_empty: 尚無已儲存請求或歷史紀錄。
+  overview_all_history: 全部歷史
+  overview_storage_sync: 儲存與同步
+  overview_sync_idle: 遠端同步就緒
+  overview_external_changed: 偵測到外部變更
+  overview_manage: 管理
+  overview_encryption: 加密模式
+  overview_local_vault: 本機金鑰庫
+  overview_team_vault: 團隊金鑰庫
+  overview_vault_empty: 空
+  overview_vault_unlocked: 已解鎖
+  overview_vault_locked: 未解鎖
+  overview_configure: 設定
+  overview_timeout_unlimited: 無限制
+  overview_enabled: 開啟
+  overview_disabled: 關閉
+  overview_quick_tools: 工作區工具
+  overview_export_archive: 匯出…
+  export_archive_btn: 匯出壓縮檔…
+  migrate_folder: 遷移目錄…
+  export_title: 匯出工作區壓縮檔
+  export_scanning: 正在掃描工作區檔案並檢查金鑰…
+  export_preset_team: 團隊分享包（安全）
+  export_preset_team_desc: 僅包含規範化的共享請求、資料夾與環境，自動排除 Cookie、權杖、歷史紀錄與本機金鑰。
+  export_preset_backup: 完整個人備份
+  export_preset_backup_desc: 除共享檔案外，可選包含本機覆寫、草稿、歷史紀錄及密碼保護的本機金鑰備份。
+  export_shared_section: 工作區共享資料
+  export_include_shared_secrets: 包含團隊加密金鑰庫（secrets.shared.enc）
+  export_strip_plaintext: 匯出時剝離 JSON 中的明文金鑰值（偵測到 %{count} 項）
+  export_local_section: 本機私人狀態備份
+  export_include_overrides: 本機變數與網路覆寫設定
+  export_include_drafts: 未儲存的分頁草稿
+  export_include_history: 請求歷史紀錄索引
+  export_include_history_bodies: 包含歷史回應主體檔案（可能明顯增加壓縮檔大小）
+  export_include_cookies: Cookie 與 OAuth2 權杖（敏感工作階段憑證）
+  export_cookies_warning: Cookie 與 OAuth2 權杖包含有效工作階段憑證。若需外傳或異地存放，請務必開啟整包加密。
+  export_include_local_secrets: 包含本機金鑰庫（secrets.enc，需設定備份密碼重新封裝）
+  export_local_vault_locked: 本機金鑰庫目前處於鎖定狀態，請先解鎖後再匯出。
+  export_local_secrets_pass: 本機金鑰備份密碼
+  export_local_secrets_pass_required: 請輸入用於保護本機金鑰的備份密碼。
+  export_archive_encryption_title: 壓縮檔加密保護
+  export_encrypt_entire_archive: 整包加密匯出為 .getcat.enc（PBKDF2-SHA256 + ChaCha20-Poly1305）
+  export_action: 匯出…
+  export_running: 正在匯出…
+  export_success_banner: 已匯出 %{files} 個檔案（共 %{kb} KB）。
+  export_result_card: 壓縮檔已儲存
+  export_stripped_summary: 已從共享 JSON 檔案中剝離 %{count} 個敏感變數明文。
+  leak_guard_hint: 在請求或一般變數中發現 %{count} 處疑似寫死憑證，建議分享前先檢查或替換為變數引用。
+  leak_guard_clean: Leak Guard 安全掃描通過：未發現寫死敏感憑證。
+  show_details: 展開詳情
+  hide_details: 收起詳情
+  migrate_title: 遷移工作區目錄
+  migrate_step_target: 目標與方式
+  migrate_step_encryption: 加密與金鑰
+  migrate_step_review: 稽核與確認
+  migrate_source_card: 目前工作區來源
+  migrate_target_card: 目標目錄
+  migrate_target_external: 外部資料夾（Git 倉庫 / 本機路徑）
+  migrate_target_managed: 應用程式託管目錄
+  migrate_preflight_pending: 正在預檢目標目錄與工作區檔案…
+  migrate_git_detected: 已偵測到 Git 倉庫，已為您自動啟用團隊協作推薦設定。
+  migrate_git_root_warning: 目前選取的是包含其他專案檔案的 Git 倉庫根目錄，建議使用專用子目錄（如 .getcat）。
+  migrate_subdir_placeholder: .getcat
+  migrate_use_subdir: 改用子目錄
+  migrate_invalid_subdir: 請輸入有效的相對子目錄名稱（不可包含 '..'）。
+  migrate_enable_git_watch: 啟用 Git 外部檔案變更自動監聽
+  migrate_write_gitignore: 自動寫入安全 .gitignore 規則（防止誤提交本機私人狀態）
+  migrate_err_overlapping: 來源目錄與目標目錄不能相同或互相包含。
+  migrate_err_not_empty: 目標目錄中已存在 GetCat 工作區資料，請選擇空目錄或新建子目錄。
+  migrate_err_not_writable: 目標目錄不可寫入，請檢查權限或換一個位置。
+  migrate_already_managed: 目前工作區已在應用程式託管目錄中，請選擇外部目錄或使用「另存為新工作區」。
+  migrate_mode_card: 遷移方式
+  migrate_mode_move: 遷移並切換（保留歷史與狀態）
+  migrate_mode_move_desc: 將目前工作區直接指向新目錄，保留全部歷史紀錄、草稿、Cookie 與本機覆寫。
+  migrate_mode_clone: 另存為新工作區（保留原工作區）
+  migrate_mode_clone_desc: 在目標位置建立具備全新 ID 的獨立工作區，原本機工作區保持不變。
+  migrate_cleanup_managed: 遷移成功後自動清理原託管目錄中的舊檔案
+  migrate_external_source_kept: 提示：GetCat 不會刪除原有的外部目錄，原路徑檔案將保留作為備份。
+  migrate_recommended: 推薦
+  migrate_git_plaintext_warning: 明文模式會將敏感變數直接寫入 Git 追蹤的 JSON 檔案！團隊倉庫強烈建議選擇「後量子團隊金鑰」或「團隊共享密碼」。
+  migrate_recipients_optional: 首批授權團隊成員公鑰（可選，遷移後也可隨時新增）
+  migrate_secrets_card: 敏感變數與金鑰遷移
+  migrate_plaintext_found: 偵測到來源工作區中存在 %{count} 個含明文值的 secret 變數。
+  migrate_secret_keep_local: 僅存本機（從 Git JSON 剝離 → 存入 secrets.enc）
+  migrate_secret_promote_team: 升格為團隊加密共享（寫入 secrets.shared.enc）
+  migrate_secret_keep_plaintext: 明文模式：現有敏感變數值將保留在共享 JSON 檔案中。
+  migrate_include_local_secrets: 同時將本機既有 secrets.enc 中的金鑰一併遷入團隊加密庫
+  migrate_summary_card: 遷移方案摘要
+  migrate_source_label: 來源目錄
+  migrate_target_label: 目標目錄
+  migrate_legacy_split_note: 舊版單檔結構將自動拆分為適合 Git 協作的獨立實體 JSON
+  migrate_back: 上一步
+  migrate_next: 下一步
+  migrate_confirm: 開始遷移
+  migrate_running: 正在遷移…
+  migrate_success_banner: 工作區遷移完成（已安全寫入 %{files} 個檔案）。
+  migrate_result_card: 遷移完成
+  migrate_git_ready_hint: 已寫入安全設定，可直接使用 git add && git commit 提交至團隊倉庫。
+  migrate_result_local_secrets: 已將 %{count} 個金鑰安全遷入本機加密庫（secrets.enc）。
+  migrate_result_team_secrets: 已將 %{count} 個金鑰加密寫入團隊共享庫（secrets.shared.enc）。
+  open_source_archive: 壓縮檔（.zip / .getcat.enc）
+  archive_file_section: 工作區壓縮檔
+  archive_no_file: 尚未選擇壓縮檔
+  archive_inspecting: 正在解析壓縮檔…
+  archive_unlock_section: 已加密壓縮檔
+  archive_encrypted_hint: 請輸入壓縮檔加密密碼以解密並預覽工作區內容。
+  archive_unlock_action: 解鎖壓縮檔
+  archive_passphrase_placeholder: 輸入壓縮檔密碼
+  archive_local_secrets_pass_placeholder: 留空則略過還原本機金鑰庫
+  archive_has_local_backup: 含本機備份
+  archive_destination_section: 匯入儲存位置
+  archive_restore_local_backup: 同時還原本機執行狀態備份（本機覆寫、草稿、歷史紀錄）
+  archive_select_required: 請先選擇一個有效的 GetCat 工作區壓縮檔。
+  archive_unlock_required: 請先解鎖已加密的壓縮檔再匯入。
+  wizard_submit_import_archive: 匯入並開啟

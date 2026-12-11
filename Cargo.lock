@@ -2583,6 +2583,7 @@ dependencies = [
  "rcgen",
  "rust-i18n",
  "serde_json",
+ "serde_yaml_ng",
  "sys-locale",
  "tempfile",
  "tokio",

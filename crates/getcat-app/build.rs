@@ -13,11 +13,35 @@
 fn main() {
     println!("cargo:rerun-if-changed=build.rs");
     println!("cargo:rerun-if-changed=src/brand.rs");
-    println!("cargo:rerun-if-changed=locales/app.yml");
-    println!("cargo:rerun-if-changed=locales/gpui_component.yml");
+    emit_locale_rerun_directives();
 
     #[cfg(windows)]
     win_resources::embed();
+}
+
+/// Watches `locales/` and every YAML file inside it so adding, removing, or editing
+/// any per-locale file triggers recompilation of `rust_i18n::i18n!`.
+fn emit_locale_rerun_directives() {
+    let manifest_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let locales_dir = manifest_dir.join("locales");
+    println!("cargo:rerun-if-changed={}", locales_dir.display());
+
+    let Ok(entries) = std::fs::read_dir(&locales_dir) else {
+        return;
+    };
+    let mut paths: Vec<std::path::PathBuf> = entries
+        .filter_map(Result::ok)
+        .map(|entry| entry.path())
+        .filter(|path| {
+            path.extension()
+                .and_then(|ext| ext.to_str())
+                .is_some_and(|ext| matches!(ext, "yml" | "yaml"))
+        })
+        .collect();
+    paths.sort();
+    for path in paths {
+        println!("cargo:rerun-if-changed={}", path.display());
+    }
 }
 
 #[cfg(windows)]

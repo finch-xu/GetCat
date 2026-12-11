@@ -43,6 +43,8 @@ tempfile.workspace = true
 rcgen.workspace = true
 # WebSocket 测试：同步回显服务器
 tokio-tungstenite.workspace = true
+# Full-catalog i18n integrity tests (key & placeholder parity across locale YAML files)
+serde_yaml_ng.workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]
 # X11 的窗口图标要交给 gpui 一张 image::RgbaImage；gpui 不重导出 image，自己声明同一个 0.25 系列

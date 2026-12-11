@@ -18,7 +18,7 @@ mod theme;
 mod ui;
 mod window_bounds;
 
-// 界面文案：crates/getcat-app/locales/app.yml；找不到当前语言的 key 时退回英文
+// UI localization: crates/getcat-app/locales/<locale>.yml; falls back to English when a key is missing
 rust_i18n::i18n!("locales", fallback = "en");
 
 use getcat_core::store::{Layout, Loaded, load_all};

@@ -1,0 +1,1725 @@
+_version: 1
+common:
+  cancel: Cancel
+  close: Close
+  save: Save
+  delete: Delete
+  done: Done
+  clear: Clear
+  choose: Choose
+  choose_file: Choose file…
+  copy: Copy
+app:
+  workspace_aria: GetCat workspace
+theme:
+  system: System
+  light: Light
+  dark: Dark
+language:
+  system: Follow system
+  english: English
+  chinese: 简体中文
+  traditional_chinese: 繁體中文
+  japanese: 日本語
+  french: Français
+update_source:
+  auto: Auto (follow UI language)
+  global: Global (GitHub)
+  china_mirror: China mainland (mirror)
+tools:
+  update_restart: Restart to finish updating to v%{version}
+  update_restart_tooltip: The update is installed; restart to apply it
+  update_available: v%{version} available
+  update_available_tooltip: Open About to review and install
+  layout_to_vertical: Switch to top / bottom layout
+  layout_to_horizontal: Switch to side-by-side layout
+  rail_aria: Tools rail
+  code:
+    title: Generate code
+    copy: Copy code
+    editor_aria: Generated code
+    pre_script_notice: Pre-request script changes (headers, query, body) are applied at send time and are not shown in this static snippet.
+  import_collection:
+    title: Import Collection
+    hint: Postman Collection (v2.0 / v2.1), OpenAPI 3.x or Swagger 2.0, as JSON or YAML. Everything lands in a new folder.
+    choose: Choose File…
+    loading: Reading…
+    import: Import
+    format_postman: Postman Collection
+    format_openapi3: OpenAPI 3
+    format_swagger2: Swagger 2.0
+    summary: "%{format} · %{folders} folders · %{requests} requests"
+    warnings: "%{count} item(s) could not be imported as-is"
+    warn_script: "%{location}: script not imported (GetCat does not run scripts)"
+    warn_auth: "%{location}: unsupported auth %{detail}, set to inherit"
+    warn_body: "%{location}: unsupported body %{detail}"
+    warn_other: "%{location}: unsupported %{detail}"
+    error_unknown: Not a Postman collection or an OpenAPI / Swagger document
+    error_read: "Could not read the file: %{error}"
+    error_parse: "Could not parse the file: %{error}"
+  import_curl:
+    title: Import cURL
+    placeholder: Paste a curl command, e.g. from a browser’s “Copy as cURL”
+    input_aria: cURL command
+    import: Import as new tab
+    summary: "%{method} · %{headers} headers · %{body}"
+    body_none: no body
+    body_raw: "%{format} body"
+    body_form_data: form-data (%{count} fields)
+    body_urlencoded: urlencoded (%{count} fields)
+    body_binary: file body
+    body_graphql: GraphQL body
+    warnings: Not carried over (%{count})
+    warn_runtime: "%{flag} — a send-time setting, configure it in Settings"
+    warn_unknown: "%{flag} — unrecognized, skipped"
+    warn_unsupported: "%{flag} — not supported by GetCat"
+    empty_hint: The parsed request will be summarized here
+  variables:
+    title: Variables
+variables:
+  scope_global: Global
+  scope_environment: Environments
+  scope_folder: Folders
+  scope_aria: Variable scope
+  env_select_aria: Environment
+  folder_select_aria: Folder
+  no_environment: No environments yet. Create one to get started.
+  no_folder: No folders yet. Create one in the Saved sidebar first.
+  new_env: New
+  new_env_default_name: New environment
+  delete_env: Delete
+  delete_env_title: Delete environment “%{name}”?
+  delete_env_body: Its variables are deleted. Requests that reference them will send the placeholders as-is.
+  delete_env_ok: Delete
+  rename_placeholder: Environment name
+  activate: Use this environment
+  active_tag: Active
+  import: Import…
+  export: Export…
+  import_tooltip: Import a Postman environment or globals JSON file
+  export_tooltip: Export as Postman environment JSON (secret values are written in plain text)
+  imported: "Variables imported: %{count}"
+  import_failed: "Import failed: %{error}"
+  import_not_environment: This file isn't a Postman environment or globals export
+  import_invalid_json: "The file isn't valid JSON: %{detail}"
+  exported: Exported to %{path} (secret values were written in plain text)
+  export_failed: "Export failed: %{error}"
+  table_aria: Variables table
+sidebar:
+  rail_aria: Navigation rail
+  settings: Settings…
+  collapse: Collapse
+  theme_tooltip: "Theme: %{theme} (click to switch)"
+  history:
+    title: History
+    title_with_count: History (%{count})
+    empty_title: No request history yet
+    empty_hint: Sent requests will appear here automatically
+    view_all: All
+    view_running: Running (%{count})
+    view_history: History
+    running_header: Running (%{count})
+    running_empty: Nothing is running
+    running_more: "%{count} more running · View all"
+    stop_all: Stop all
+    stop_item: Stop %{name}
+    running_badge_tooltip: "%{count} running"
+    runner_badge: RUN
+    runner_iter: Round %{current}/%{total}
+    filter_toggle: Filters
+    filter_reset: Reset filters
+    filter_protocol: Protocol
+    filter_env: Environment
+    filter_source: Source
+    filter_status: Status
+    filter_all: All
+    filter_env_none: No environment
+    filter_saved: Saved
+    filter_temp: Temporary
+    filter_status_ok: Success (2xx)
+    filter_status_err: Error / failed
+    proto_http: HTTP
+    proto_sse: SSE
+    proto_graphql: GraphQL
+    proto_ws: WebSocket
+    proto_mcp: MCP
+    proto_diag: Diagnostics
+    source_saved: Saved
+    source_temp: Temp
+    menu_reveal_saved: Reveal saved request
+    time_just_now: just now
+    time_mins: "%{n}m"
+    time_hours: "%{n}h"
+    time_days: "%{n}d"
+    status_connecting: Connecting…
+    status_connected: Connected
+    status_calling: Calling…
+    status_closing: Closing…
+    status_diagnosing: Diagnosing…
+    sse_events: "%{count} events"
+    clear_all: Clear history
+    delete: Remove from history
+    row_aria: "History: %{method} %{url}"
+    failed: Failed
+    menu_open: Open in new tab
+    compare_current: Compare with current response
+    compare_mark: Mark for comparison
+    compare_marked: Compare with marked
+    menu_save: Save to collection…
+    search_placeholder: Filter history
+    search_aria: Filter history (URL words, method, status like 4xx, failed, time like 1h)
+    no_match: No matching requests
+    search_hint: Try words from the URL, GET, 4xx, failed or 1h
+  saved:
+    title: Saved requests
+    title_with_count: Saved requests (%{count})
+    empty_title: No saved requests yet
+    empty_hint_prefix: Press
+    empty_hint_suffix: to save the current request
+    row_aria: "Saved request: %{name}"
+    delete: Delete…
+    menu_open: Open
+    menu_rename: Rename…
+    menu_delete: Delete…
+    tree_aria: Saved requests
+    folder_row_aria: Folder %{name}, %{count} requests
+    menu_move_to: Move to Folder…
+    new_folder: New folder
+    menu_new_subfolder: New Subfolder…
+    menu_rename_folder: Rename Folder…
+    menu_move_folder: Move Folder…
+    menu_run_folder: Run Folder…
+    menu_folder_settings: Folder Settings…
+    menu_folder_vars: Folder Variables…
+    menu_export_postman: Export as Postman Collection…
+    menu_resync: Sync from Spec…
+    menu_delete_folder: Delete Folder…
+  templates:
+    title: Templates
+    hint: Replace YOUR_API_KEY before sending
+    row_aria: "Template: %{name} (%{variant})"
+    variant_text: Plain text
+    variant_vision: With image
+    variant_stream: Streaming (SSE)
+    variant_mcp_stateless: 2026-07-28 · stateless
+    variant_mcp_session: 2025-06-18 · session
+tab:
+  untitled: New request
+  new: New request
+  close: Close tab
+  aria: "Request tab: %{title}"
+  aria_dirty: "Request tab: %{title} (unsaved)"
+  scroll_left: Show tabs on the left
+  scroll_right: Show tabs on the right
+  prev_page: Previous page of tabs
+  next_page: Next page of tabs
+  rows_toggle: Show tabs on up to three rows
+  rows_toggle_off: Show tabs on a single row
+  page_count: "%{count} tabs"
+  reveal_active: Go to the active tab
+  page_aria: Page %{page} of %{pages}, %{count} tabs
+  menu_duplicate: Duplicate tab
+  menu_duplicate_split_right: Duplicate to the right
+  menu_split_right: Move to a pane on the right
+  menu_split_down: Move to a pane below
+  zoom_in: Zoom in this pane
+  zoom_out: Restore the panes
+  pane_new_tab: New tab in this pane
+  menu_close_others: Close other tabs
+  menu_close_all: Close all tabs
+  strip_aria: Request tabs
+env_switcher:
+  none: No environment
+  aria: "Environment: %{name}"
+  manage: Manage variables…
+  inherit: Follow global (%{name})
+  override_tooltip: "Tab environment: %{name}"
+kind_menu:
+  group_http: HTTP requests
+  group_realtime: Realtime
+  group_ai: AI protocols
+  ws: WebSocket
+  ws_desc: Two-way messages · ws:// wss://
+  sse: SSE event stream
+  sse_desc: Server push, streaming LLM output
+  sse_badge: GET preset
+  mcp: MCP
+  mcp_desc: Debug an MCP server's tools, resources and prompts
+  new_badge: New
+  group_network: Network diagnostics
+  diag: Network diagnostics
+  diag_desc: DNS, latency, traceroute, TLS & certificates
+  get_cat: Get a Cat
+  get_cat_desc: GET getcat.io/cat · JSON, ASCII art or SSE stream
+  get_cat_badge: Easter egg
+url_bar:
+  hint_ws_url: This is a WebSocket URL; a %{method} request can't connect to it.
+  hint_switch_ws: Switch to WebSocket
+  hint_http_in_ws: WebSocket needs a ws:// or wss:// URL.
+  hint_fix_scheme: Use ws:// / wss://
+  hint_dismiss_aria: Dismiss hint
+  base_url_hint: "Base URL: %{base}"
+  placeholder: Enter a request URL, e.g. https://api.example.com/users/{id}
+  kind_aria: "Request type: %{kind}"
+  url_aria: Request URL
+  request_name: Request name
+  rename_hint: Click to rename
+  rename_aria: Rename request “%{name}”
+  unsaved_changes: Unsaved changes
+  send: Send
+  cancel: Cancel
+  save: Save
+  save_tooltip: Save request
+  more_tooltip: More actions
+  duplicate_tab: Duplicate tab
+  http_version_auto: Auto
+  http_version_auto_hint: Auto (negotiate via ALPN)
+  unresolved_vars: "Undefined variables: %{names}"
+request:
+  path_params: Path parameters
+  query_params: Query parameters
+  format_json: Format
+  format_json_tooltip: Re-indent the JSON body
+  wrap_lines: Wrap long lines
+  hint_invalid_json: Not valid JSON — nothing to format
+  no_body: This request has no body
+  graphql_query_aria: GraphQL query editor
+  graphql_variables: Variables (JSON)
+  graphql_variables_aria: GraphQL variables editor
+  graphql_fetch_schema: Fetch schema
+  graphql_schema_hint: Fetch the schema to get field completions
+  graphql_schema_loading: Fetching schema…
+  graphql_schema_ready: Schema loaded · %{types} types
+  graphql_schema_failed: "Couldn't fetch the schema: %{error}"
+  graphql_schema_too_large: the response is too large
+  body_editor_aria: Request body editor
+  no_file: No file selected. The file is streamed when sending and never loaded into memory
+  hint_body_too_large: Text body exceeds %{size}; consider a binary body to stream the file instead
+  hint_form_data_content_type: GetCat generates the form-data Content-Type (with boundary); the Content-Type header is ignored
+  default_headers: Default headers
+  default_headers_global: Global
+  default_headers_desc: Sent with every request unless this request sets the same header
+  default_headers_overridden: Overridden by a header in this request
+  section_auth: Auth
+  auth_none: None
+  auth_bearer: Bearer Token
+  auth_basic: Basic Auth
+  auth_digest: Digest Auth
+  auth_mode_aria: "Authentication type: %{mode}"
+  auth_aws_sigv4: AWS Signature V4
+  aws_access_key: Access Key ID
+  aws_access_key_placeholder: AKIA… or {{aws_key}}
+  aws_secret_key: Secret Access Key
+  aws_secret_key_placeholder: Secret key or {{aws_secret}}
+  aws_session_token: Session Token (optional)
+  aws_session_token_placeholder: Only for temporary credentials
+  aws_region: Region
+  aws_region_placeholder: us-east-1
+  aws_service: Service
+  aws_service_placeholder: execute-api, s3, …
+  aws_sigv4_hint: "The request is signed right before sending: host, x-amz-* headers, Content-Type, your headers and the body hash are covered. Multipart bodies are sent as UNSIGNED-PAYLOAD."
+  auth_oauth2: OAuth 2.0
+  oauth_grant: Grant type
+  oauth_grant_client_credentials: Client Credentials
+  oauth_grant_authorization_code: Authorization Code (PKCE)
+  oauth_auth_url: Authorization URL
+  oauth_auth_url_placeholder: https://auth.example.com/authorize
+  oauth_token_url: Token URL
+  oauth_token_url_placeholder: https://auth.example.com/token
+  oauth_client_id: Client ID
+  oauth_client_id_placeholder: Client ID or {{client_id}}
+  oauth_client_secret: Client Secret
+  oauth_client_secret_placeholder: Leave empty for public clients
+  oauth_scope: Scope
+  oauth_scope_placeholder: read write
+  oauth_redirect_port: Callback port
+  oauth_redirect_port_placeholder: Random
+  oauth_no_token: No token yet.
+  oauth_token_cached: Token cached (no expiry given).
+  oauth_token_valid_until: Token valid until %{time}.
+  oauth_token_expired: Token expired; a new one is requested on the next send.
+  oauth_token_expired_refreshable: Token expired; it will be refreshed on the next send.
+  oauth_clear_token: Clear Token
+  oauth_get_token: Get New Token
+  oauth_cancel: Cancel
+  oauth_waiting_browser: Waiting for you to finish signing in in the browser (up to 5 minutes)…
+  oauth_token_obtained: New token obtained.
+  oauth_config_incomplete: Fill in the token URL first.
+  auth_api_key: API Key
+  auth_inherit: Inherit
+  auth_inherited_from: "Inherited from folder “%{folder}”: %{kind}"
+  auth_inherit_none: No parent folder provides authentication, so this request is sent without it.
+  inherited_headers: Inherited headers
+  inherited_from_folder: from “%{folder}”
+  auth_none_desc: This request does not use dedicated authentication
+  auth_token_label: Token
+  auth_token_placeholder: Token or {{api_token}}
+  auth_username_label: Username
+  auth_username_placeholder: Username or {{username}}
+  auth_password_label: Password
+  auth_password_placeholder: Password or {{password}}
+  auth_key_label: Key
+  auth_key_placeholder: e.g. X-API-Key
+  auth_value_label: Value
+  auth_value_placeholder: Value or {{api_key}}
+  auth_add_to_label: Add to
+  auth_location_header: Header
+  auth_location_query: Query Params
+  auth_show_secret: Show secret
+  auth_hide_secret: Hide secret
+  auth_overridden_hint: Headers already defines "%{header}"; that header takes precedence over Auth
+  section_ops: Pre/Post
+  section_scripts: Scripts
+scripts:
+  pre_tab: Pre-request
+  post_tab: Post-response
+  enabled: Enabled
+  pre_editor_aria: Pre-request JavaScript editor
+  post_editor_aria: Post-response JavaScript editor
+  inherited_from: "Inherited scripts (run first): %{folders}"
+  pre_api_hint: "Available: request.setHeader / setQuery / setBody / setUrl, env / globals / folder / vars, crypto, console.log"
+  post_api_hint: "Available: response.status / header / text() / json(), test(name, fn), expect(...), env / globals / folder / vars, crypto, console.log"
+  console_title: Console
+  pre_error_label: Pre-request script
+  post_error_label: Post-response script
+  folder_pre_title: Pre-request script
+  folder_post_title: Post-response script
+  snippets: Snippets
+  snippets_aria: Insert script snippet
+  snippet:
+    pre_hmac_sha256: HMAC-SHA256 signature headers
+    pre_timestamp_nonce: Timestamp & Request-Id headers
+    pre_basic_auth: Basic Auth header from env
+    pre_set_query: Set dynamic query parameter
+    pre_json_body: Mutate JSON body field
+    pre_env_var: Increment env variable & log
+    post_status_200: Assert status code is 200
+    post_json_field: Assert JSON field exists
+    post_extract_token: Save JSON token to env
+    post_response_time: Assert response time < 500ms
+    post_header_check: Assert Content-Type header
+    post_log_response: Log status and response body
+kv:
+  param_key: Name
+  header_key: Header
+  field_key: Field
+  variable_key: Variable
+  value: Value
+  description: Description
+  row_aria: "%{what} (row %{row})"
+  enabled: Enabled
+  remove: Remove
+  choose_file_aria: Choose file
+  no_file: No file selected
+  kind_toggle: "Value type: click to switch between Text and File"
+  no_path_params: The URL has no {name}-style path parameters
+  secret_on: Unmark as secret (store and show in plain text)
+  secret_off: Mark as secret (mask the value)
+  builtin_name_hint: Names starting with $ are built-in dynamic variables and can’t be overridden
+ops:
+  pre_title: Before sending
+  post_title: After response
+  pre_hint: Set variables before the request goes out. Values may use {{var}} and {{$timestamp}}.
+  post_hint: Extract values from the response into variables, or assert on it. Expected values are resolved when sending.
+  kind_extract_json: Extract JSON path
+  kind_extract_header: Extract header
+  kind_extract_status: Extract status code
+  kind_assert_status: Assert status code
+  kind_assert_header: Assert header
+  kind_assert_json: Assert JSON path
+  scope_global: Global
+  scope_environment: Environment
+  scope_folder: Folder
+  op_equals: equals
+  op_not_equals: not equals
+  op_contains: contains
+  op_exists: exists
+  path_placeholder: JSON path, e.g. $.data.token
+  header_placeholder: Header name
+  variable_placeholder: Variable name
+  expected_placeholder: Expected value
+  value_placeholder: Value
+  kind_aria: Operation type
+  scope_aria: Variable scope
+  assert_op_aria: Comparison
+  section_title: Operations %{passed}/%{total}
+  result_passed: Passed
+  result_failed: Failed
+  result_skipped: Skipped
+  extracted_line: "%{key} = %{value}"
+  set_line: Set %{scope} variable %{key}
+  skip_no_environment: No active environment
+  skip_request_failed: Request failed, not run
+  skip_no_folder: This request is not in a folder
+  fail_empty_key: Variable name is empty
+  fail_invalid_key: “%{key}” can’t be used as a variable name (no braces or line breaks, not starting with $)
+  fail_empty_header: Header name is empty
+  fail_empty_path: JSON path is empty
+  fail_body_unavailable: Response body was written to disk; JSON path is unavailable
+  fail_body_too_large: Response body exceeds %{size}; JSON path skipped
+  fail_not_json: Response body is not JSON
+  fail_path_not_found: "Path not found: %{path}"
+  fail_header_not_found: "Header not found: %{name}"
+  fail_mismatch: Expected %{expected}, got %{actual}
+  fail_unexpected: Value is %{actual}, which should not equal it
+  fail_missing: Not present
+response:
+  filter_placeholder: JSONPath filter, e.g. $.data[*].id
+  filter_aria: Filter the response with JSONPath
+  filter_result_aria: Filtered response
+  filter_matches: "%{count} match(es)"
+  filter_error: "Invalid JSONPath: %{error}"
+  filter_invalid_json: The response is not valid JSON, so it can't be filtered
+  filter_too_large: Filtering is only available for responses shown in the editor (not for very large ones)
+  filter_not_json: Filtering only works on JSON responses
+  filter_no_response: Send the request to filter its response
+  extract_variable: Extract as variable
+  extract_variable_tooltip: Add a post-response step that saves this value into a variable
+  extract_variable_unavailable: Only simple paths can be extracted, like $.data.token or $.items[0].id
+  extract_title: Extract as variable
+  extract_name: Variable name
+  extract_ok: Add
+  idle_prefix: Enter a URL and click Send, or press
+  in_flight: Sending… received %{received} / %{total}
+  in_flight_unknown: Sending… received %{received}
+  cancelled: Request cancelled
+  waiting_first_byte: Waiting for response…
+  status_idle: Not sent yet
+  status_in_flight: Sending… %{elapsed}
+  status_cancelled: Cancelled
+  status_failed: Request failed
+  find: Find in response
+  copy_body: Copy body
+  copy_result: Copy displayed content
+  markdown_mode: Markdown
+  raw_mode: Raw
+  copy_body_preview: Copy the previewed part
+  copy_headers: Copy all headers
+  copy_header: Copy this header
+  save_to_file: Save to file…
+  clear: Clear response
+  wrap_lines: Wrap long lines
+  wrap_unavailable: Large responses render line by line and can’t wrap; scroll sideways instead
+  binary_no_preview: Binary content has no text preview; use “Save to file…” in the top right to export it
+  empty_body: Empty response body
+  empty_headers: No response headers
+  body_aria: Response body
+  headers_aria: Response headers
+  lines_aria: Response body (plain text view)
+  line_truncated: … (%{size} omitted)
+  open_with_system: Open with system app
+  summary:
+    size: Size
+    type: Type
+    duration: Duration
+    temp_file: Temp file
+  tier:
+    virtual: "Large response: over %{size} or %{lines} lines; switched to plain text mode"
+    preview: Response exceeds %{size}; written to a temp file, previewing the first %{head}
+  sse_mode_text: Text
+  sse_mode_events: Events
+  sse_mode_raw: Raw
+  sse_streaming: Streaming… %{events} events
+  sse_stats_ttft: TTFT %{value}
+  sse_stats_events: "%{count} events"
+  sse_stats_input_tokens: "%{count} tokens in"
+  sse_stats_output_tokens: "%{count} tokens out"
+  sse_stats_rate: "%{rate} tok/s"
+  sse_default_event: message
+  sse_events_aria: SSE event list
+  sse_live_aria: Live streaming response
+  cert_banner: "Certificate problem: %{issue}. The request still went through because TLS verification is off."
+  cert_view: View certificate
+  forced_version_hint: This request was forced to %{version}. If the server doesn't speak it, switch the selector in the URL bar back to Auto.
+  open_diagnostics: Open network diagnostics
+  section_advanced: Advanced
+  tls_badge_tooltip: "%{version} · %{suite} · Key exchange %{group}"
+cert:
+  warning:
+    expired: expired
+    not_yet_valid: not valid yet (check the system clock)
+    hostname_mismatch: hostname does not match the certificate
+    self_signed: self-signed, no trust chain
+  subject: Subject
+  issuer: Issuer
+  not_before: Valid from
+  not_after: Valid until
+  san: Alt names
+  san_empty: none (a certificate without SAN is not trusted by modern clients)
+  serial: Serial
+  signature_algorithm: Signature
+  fingerprint: SHA-256
+  title: Certificate
+notice:
+  virtual_search: Search isn’t available in plain text view; save to a file and search in an editor
+  sse_events_search: Search isn’t available in the event list; switch to the Text or Raw view
+  no_response: No response to search
+  binary_search: Binary content can’t be searched
+  empty_body_search: Empty response body, nothing to search
+  saved_to: Saved to %{path}
+  save_failed: "Couldn’t save: %{error}"
+content:
+  text: Text
+  binary: Binary
+error:
+  kind:
+    client_cert: Client certificate error
+    oauth: OAuth 2.0 token error
+    pre_script: Pre-request script error
+    invalid_url: Invalid URL
+    invalid_header: Invalid header
+    unsupported: Unsupported
+    dns: DNS lookup failed
+    connection_refused: Connection refused
+    tls: TLS error
+    timeout: Timeout
+    spill: Couldn’t write temp file
+    file_body: File not readable
+    graphql_variables: Invalid GraphQL variables
+    cancelled: Cancelled
+    other: Network error
+    background_failed: Background processing failed
+  detail:
+    oauth_needs_token: No access token yet. Open the Auth tab and click “Get New Token” to sign in.
+    oauth_refresh_failed: Refreshing the token failed (%{detail}). Click “Get New Token” in the Auth tab to sign in again.
+    timeout: The connection timed out
+dialog:
+  export:
+    done_title: Exported
+    ops_skipped: "Pre/post operations have no Postman equivalent and were left out:"
+    failed_title: Export failed
+    failed: "Could not write the file: %{error}"
+  resync:
+    title: Sync from Spec
+    title_named: Sync “%{name}” from its spec
+    failed_title: Sync failed
+    missing: "Cannot read the spec file %{path}: %{error}"
+    parse_failed: "Could not parse the spec: %{error}"
+    not_openapi: The file is not an OpenAPI / Swagger document
+    up_to_date: Already up to date with %{path}
+    base_url: Base URL → %{url}
+    added: New requests (%{count})
+    changed: Changed requests (%{count}) — your values are kept
+    removed: No longer in the spec (%{count}) — kept, delete them yourself if needed
+    dirty_tabs: Open tabs with unsaved changes are not updated (%{count})
+    apply: Apply
+    diff_method: "%{from} → %{to}"
+    diff_url: URL %{from} → %{to}
+    diff_param: + %{place} %{key}
+    diff_body: Body %{from} → %{to}
+    place_query: query
+    place_header: header
+    place_path: path
+  delete_saved:
+    title: Delete “%{name}”?
+    body: This can’t be undone.
+  clear_history:
+    title: Clear history
+    description: Choose which history entries to remove. This cannot be undone.
+    older_7d: Older than a week
+    older_30d: Older than a month
+    older_90d: Older than three months
+    all: All history
+    preview: Remove %{remove} · keep %{keep}
+    confirm: Clear
+  save_request:
+    title: Save request
+    name: Request name
+    folder_label: Folder
+    no_folder: Not in a folder
+    new_folder: New folder…
+    new_folder_name: Folder name
+  rename_request:
+    title: Rename “%{name}”
+  folder:
+    new_title: New folder
+    new_sub_title: New folder in “%{parent}”
+    rename_title: Rename folder “%{name}”
+    name: Folder name
+    delete_title: Delete folder “%{name}”?
+    delete_body: It contains %{folders} subfolders and %{count} requests. Keep contents moves them up one level; Delete all deletes them too, along with their folder variables. This folder's own variables are deleted either way.
+    delete_empty_body: This folder is empty. Its folder variables will be deleted.
+    delete_keep: Keep contents
+    delete_all: Delete all
+    uncategorized: Not in a folder
+    root: Top level
+    move_request_title: Move request to…
+    move_folder_title: Move folder to…
+    target: Destination
+    move_ok: Move
+    error_empty: Name cannot be empty.
+    error_too_long: Name is too long (128 bytes at most).
+    error_taken: A folder with this name already exists here.
+    error_cycle: A folder cannot be moved into itself or its subfolders.
+    error_missing: This folder no longer exists.
+store:
+  unavailable: "Storage unavailable: %{error}"
+  write_failed: "Couldn’t write to storage: %{error}"
+update:
+  idle: Not checked yet (current v%{current})
+  checking: Checking for updates…
+  up_to_date: Up to date (v%{current})
+  available: v%{version} is available
+  downloading: Downloading %{downloaded} / %{total}
+  downloaded: Downloaded %{downloaded}
+  installing: Installing…
+  staged: v%{version} installed; restart to apply
+  failed: "Update failed: %{error}"
+settings:
+  title: Settings
+  reset: Reset to defaults
+  general: General
+  request: Request
+  data: Data
+  about: About
+  appearance: Appearance
+  theme: Theme
+  theme_desc: System follows the macOS appearance automatically
+  language: Language
+  system: System
+  app_menu_entry: Add to application menu
+  app_menu_entry_desc: Writes a launcher and icon under ~/.local/share so GetCat shows up in the app grid and the dock. It points at this executable, so move the file first and re-enable if you relocate it. Turn off to remove.
+  language_desc: Follow system picks from your preferred languages and falls back to English
+  render_mode: Rendering & animations
+  render_mode_desc: Default caps animation FPS and throttles live timers to save CPU and battery. Prioritize Quality unlocks native refresh rate (120 Hz+), spring physics, and faster live updates.
+  render_mode_default: Default
+  render_mode_quality: Prioritize Quality
+  editor_font_family: Editor font
+  editor_font_family_desc: Monospace font used for requests, responses, and other code text
+  editor_font_default: Default
+  editor_font_search: Search fonts…
+  editor_font_unavailable: "%{font} (unavailable, using default)"
+  editor_font_size: Editor font size
+  editor_font_size_desc: Monospace size for the request body and response (px)
+  history: History
+  history_max_entries: Entries to keep
+  history_save_responses: Save responses
+  history_save_responses_desc: Keep response headers and bodies with each history entry so they can be compared later. Responses may contain tokens or personal data.
+  history_max_body_kb: Max saved body size (KB)
+  history_clear: Clear history (%{count})
+  history_clear_confirm: Click again to clear
+  timeout: Timeout
+  timeout_total: Total timeout (s)
+  timeout_desc: Upper bound from connect to the last byte; 0 means unlimited. The connect timeout is fixed at 10 s
+  redirects: Redirects
+  follow_redirects: Follow 3xx redirects
+  follow_redirects_desc: When off, 301 / 302 responses are shown as-is
+  max_redirects: Maximum redirects
+  security: Security
+  verify_tls: Verify TLS certificates
+  verify_tls_desc: On by default — a bad certificate aborts the handshake. Turn it off to debug local self-signed endpoints; certificate problems are still detected and shown in the response's Certificate tab.
+  cookies: Cookies
+  cookies_enabled: Store and send cookies
+  cookies_enabled_desc: Keep cookies from responses and send them with later requests. Each environment has its own jar; manage them in the Cookies panel on the right.
+  client_certs: Client certificates (mTLS)
+  client_certs_desc: Present a certificate to hosts that require mutual TLS. Use *.example.com to match subdomains; an exact host wins over a wildcard.
+  client_cert_host: Host
+  client_cert_host_placeholder: api.example.com or *.example.com
+  client_cert_password: PKCS#12 password
+  client_cert_choose_cert: Certificate (PEM)…
+  client_cert_choose_key: Private key (PEM)…
+  client_cert_choose_p12: .p12 / .pfx file…
+  client_cert_no_file: No file selected
+  client_cert_add: Add Certificate
+  client_cert_empty: No client certificates.
+  client_cert_error_host: Enter a host.
+  client_cert_error_load: "Couldn’t load the certificate: %{error}"
+  client_cert_remove_aria: Remove certificate for %{host}
+  proxy: Proxy
+  proxy_mode: Mode
+  proxy_mode_desc: System follows HTTP_PROXY / HTTPS_PROXY / NO_PROXY and the OS settings; None always connects directly.
+  proxy_system: System
+  proxy_manual: Manual
+  proxy_none: None
+  proxy_url: Proxy URL
+  proxy_url_desc: Manual mode only. http://, https:// or socks5://, optionally with user:pass@. {{variables}} are supported.
+  proxy_no_proxy: Bypass list
+  proxy_no_proxy_desc: Comma-separated hosts, IPs or CIDRs that connect directly, e.g. localhost, 127.0.0.1, .internal.example.com
+  proxy_invalid: Invalid proxy URL (%{error}). Requests will fail until it is fixed.
+  storage: Storage
+  storage_desc: Saved requests, drafts and settings live here as JSON files; back them up or manage them with Git
+  key_storage: Key storage
+  key_storage_desc: Choose where GetCat stores local vault keys, encryption identities, and sync credentials
+  use_os_keychain: Use OS keychain
+  use_os_keychain_desc: "Off by default: keys stay in a restricted (0600) local file inside your data directory and never request OS keychain permissions. Enable to store keys in macOS Keychain or Windows DPAPI."
+  use_os_keychain_unsupported: OS keychain integration is not supported on this platform; keys stay in a restricted (0600) local file inside your data directory.
+  keychain_migrating: Migrating keys…
+  keychain_migrated: Key storage updated (%{count} key(s) migrated)
+  keychain_switched: Key storage updated
+  keychain_migration_failed: "Could not switch key storage: %{error}"
+  data_dir: Data directory
+  choose_data_dir: Choose directory
+  reset_data_dir: Restore default directory
+  migrate_data_dir: Migrate from system default directory
+  next_data_dir: Directory after restart
+  data_dir_restart: Changes take effect after restart. Existing data is not moved automatically.
+  data_dir_migration_desc: Copies a snapshot from the system default directory into a target without GetCat data. The source is kept; later edits stay in the current directory.
+  system_data_dir: System default directory (migration source)
+  data_dir_changed: Directory saved. Restart GetCat to use it.
+  data_dir_copied: Copied %{count} files. Restart GetCat to load them.
+  data_dir_error: "Could not change data storage: %{error}"
+  data_source_empty: The system default directory has no data to migrate.
+  data_target_not_empty: The target already contains GetCat data. Migration will not overwrite it.
+  data_same_dir: The target is the system default directory.
+  data_incomplete_migration: This directory contains an incomplete migration. Keep its files and choose another data directory.
+  data_overlap: The source and target directories must not contain each other.
+  data_unsupported_file: This operation cannot use symbolic links or special files.
+  data_dir_busy: Updating data storage…
+  data_dir_select_first: Select a different directory before migrating, so the current workspace cannot overwrite copied data.
+  data_dir_unavailable: (storage unavailable)
+  reveal_finder: Reveal in Finder
+  reveal_folder: Open containing folder
+  about_blurb: An HTTP debugging tool built on gpui and gpui-component.
+  star_prompt: Enjoying GetCat? A star on GitHub would mean a lot to the author.
+  star_button: Star on GitHub
+  version: Version
+  author: Author
+  license: License
+  website: Website
+  repository: Repository
+  updates_page: Updates
+  check_on_launch: Check for updates automatically
+  check_on_launch_desc: Checks shortly after launch, then once a day while GetCat stays open
+  update_trouble: If updating doesn’t work, download the latest installer from the official website
+  official_download: Download from website
+  update_source: Update source
+  update_source_desc: Auto picks the China mainland mirror when the UI language is Simplified Chinese, otherwise GitHub Releases; both serve identical signed builds
+  update_unsupported: No automatic updates on this platform; download from the releases page
+  install_update: Download and install
+  restart: Restart
+  retry: Retry
+  check_updates: Check for updates
+  releases: Releases
+  whats_new: What’s new in v%{version}
+  update_dev_build: Development builds can’t update in place; download from the releases page
+  update_translocated: Move GetCat to the Applications folder before updating
+  search_placeholder: Search settings…
+  no_results: No matching settings on this page
+  general_subtitle: Appearance, language, and editor typography
+  request_subtitle: Default timeouts, redirects, TLS, cookies, proxy, and client certificates
+  data_subtitle: Local storage location and request history retention
+  updates_subtitle: Automatic update checks and download source
+  about_subtitle: Application info, source links, and open-source notices
+  about_app_info: Application
+  about_support: Support
+  open_source: Open-source licenses
+  app_license: Project license
+  third_party_components: Third-party components
+  third_party_desc: Open-source packages and licenses bundled with GetCat
+  third_party_note: GetCat is distributed under the Apache License 2.0. Weak-copyleft dependencies (MPL-2.0) are used unmodified as external crates.
+  view_license: View license
+  view_third_party: View components
+  back_to_about: Back to About
+  third_party_search: Filter by package or license…
+  third_party_empty: No matching third-party components
+  copy_license: Copy full license text
+  open_repository: Open upstream repository
+folder_settings:
+  title: Folder Settings
+  description: Requests in this folder and its subfolders inherit these settings. A request's own headers and authentication take precedence.
+  base_url: Base URL
+  base_url_placeholder: https://api.example.com or {{host}}
+  base_url_hint: Prepended to request URLs that are empty or start with “/”. The nearest folder's base URL wins.
+  headers: Headers
+  missing: This folder no longer exists.
+cookies:
+  title: Cookies
+  scope_env: "Environment: %{name}"
+  scope_global: No environment (shared jar)
+  add: Add
+  clear: Clear All
+  edit: Edit
+  edit_aria: Edit cookie %{name}
+  delete: Delete
+  delete_aria: Delete cookie %{name}
+  save: Save
+  name: Name
+  value: Value
+  domain: Domain
+  path: Path
+  session: Session
+  empty: No cookies yet. Cookies set by responses in this environment appear here.
+  disabled_hint: Cookies are turned off in Settings → Request; they are neither stored nor sent.
+  error_name: Name is required.
+  error_domain: Domain is required.
+  error_invalid: "Invalid cookie: %{detail}"
+compare:
+  title: Compare responses
+  loading: Comparing…
+  identical: The two responses are identical
+  summary: "%{deleted} line(s) removed, %{inserted} line(s) added"
+  aria: Line-by-line differences
+  no_body: This history entry has no saved response. Turn on “Save responses” in Settings › Data.
+  no_current: The current tab has no text response to compare
+  too_large: Responses larger than %{limit} can't be compared
+  truncated_note: The saved body was cut at the size limit, so its end shows up as a difference
+  history_title: "History: %{method} %{url} (%{status})"
+  current_title: "Current: %{method} %{url} (%{status})"
+palette:
+  placeholder: Search commands, requests, folders, environments, history…
+  aria: Command palette
+  no_results: No results
+  no_environment: No environment
+  environment: "Environment: %{name}"
+  active: Active
+  untitled: Untitled request
+  group:
+    commands: Commands
+    saved: Saved
+    folders: Folders
+    environments: Environments
+    history: History
+  cmd:
+    new_tab: New tab
+    save: Save request
+    send: Send request
+    settings: Open settings
+    toggle_theme: Switch theme
+    toggle_sidebar: Toggle sidebar
+    import_curl: Import cURL
+    import_collection: Import collection
+    variables: Variables
+    cookies: Cookies
+    code_gen: Generate code
+    open_history: Open history
+    clear_history: Clear history…
+runner:
+  skipped_non_http: "%{count} WebSocket/MCP request(s) are not run by the collection runner"
+  title: Run Collection
+  folder: Folder
+  folder_placeholder: Choose a folder…
+  no_folder: Choose a folder to run its requests.
+  empty: This folder has no saved requests.
+  requests: Requests (%{enabled}/%{total})
+  include: Include "%{name}"
+  move_up: Move "%{name}" up
+  move_down: Move "%{name}" down
+  select_all: All
+  select_none: None
+  iterations: Iterations
+  delay: Delay between requests (ms)
+  stop_on_failure: Stop at the first failure
+  keep_variables: Keep variable changes
+  keep_variables_hint: Values written by pre-request steps and extractions are saved when the run finishes.
+  data: Data file
+  choose_data: Choose CSV / JSON…
+  data_rows: "%{name} · %{rows} row(s), one iteration each"
+  data_error: "Couldn't read the data file: %{error}"
+  clear_data: Remove data file
+  run: Run
+  stop: Stop
+  progress: Running %{done} / %{total}
+  summary: "%{passed} passed, %{failed} failed · %{duration}"
+  cancelled: Stopped by you
+  stopped: Stopped at the first failure
+  error: "The run failed: %{error}"
+  export_json: Export JSON…
+  export_junit: Export JUnit…
+  exported: Report saved to %{path}
+  export_failed: "Couldn't save the report: %{error}"
+  iteration: "#%{n}"
+  no_status: no response
+  results_truncated: Showing the first %{shown} of %{total} results
+  results_aria: Run results
+  requests_aria: Requests to run
+ws:
+  stats_line: ↑ %{sent} · %{sent_bytes}   ↓ %{received} · %{received_bytes}
+  handshake_headers: Handshake headers
+  handshake_params: Params
+  handshake_hint: Sent with the handshake; reconnect to apply changes.
+  templates_empty: Save a message from the composer to reuse it here.
+  filter_all: All
+  filter_sent: ↑ Sent
+  filter_received: ↓ Received
+  filter_placeholder: Filter messages…
+  filter_aria: Filter messages
+  filter_no_match: No messages match the filter
+  empty_title: Connect to a WebSocket server
+  empty_body: Enter a ws:// or wss:// URL and connect. Messages you send and receive show up here.
+  connect: Connect
+  disconnect: Disconnect
+  send: Send message
+  save_template: Save as template
+  format_json_tooltip: Re-indent the JSON message
+  templates: Saved messages
+  template_default_name: Message %{n}
+  template_use_aria: Fill in saved message %{name}
+  template_delete_aria: Delete saved message %{name}
+  composer_aria: WebSocket message
+  hint: "{{variables}} are expanded when sent. Proxies and client certificates are not used for WebSocket."
+  busy: The connection is not keeping up; message not sent
+  status_idle: Not connected
+  status_connecting: Connecting…
+  status_open: Connected (HTTP %{status})
+  status_closing: Closing…
+  status_closed: Closed (code %{code}) %{reason}
+  status_failed: "Connection failed: %{error}"
+  dir_sent: Sent
+  dir_received: Received
+  message_count: "%{count} messages"
+  clear: Clear
+  scroll_to_bottom: Scroll to bottom
+  timeline_empty: Connect, then send a message — sent and received messages appear here
+  binary_preview: Binary · %{size}
+  error_invalid_url: "Not a ws:// or wss:// URL: %{url}"
+  error_invalid_header: "Invalid header: %{name}"
+  error_timeout: Handshake timed out
+  error_http: Server rejected the upgrade with HTTP %{status}
+  detail_aria: Selected WebSocket message
+  kind_text: Text
+  kind_binary: Binary
+mcp:
+  search_placeholder: Search…
+  search_aria: Search tools, resources and prompts
+  connect: Connect
+  version_stateless: "%{version} (stateless)"
+  version_session: "%{version} (session)"
+  status_idle: Not connected
+  status_connecting: Connecting…
+  status_connected: Connected
+  status_connected_to: Connected to %{server}
+  tab_tools: Tools
+  tab_resources: Resources
+  tab_prompts: Prompts
+  list_empty: Nothing here
+  call: Call
+  read: Read
+  get: Get
+  form_error: "%{field}: %{message}"
+  kind_string: Text
+  kind_number: Number
+  kind_integer: Integer
+  kind_json: JSON
+  tool_error: The tool reported an error
+  notifications: Notifications (%{count})
+  error_http: "HTTP %{status}: %{body}"
+  error_rpc: "Server error %{code}: %{message}"
+  error_invalid: "Unexpected response: %{detail}"
+  error_not_initialized: Not connected; click Connect first
+  error_invalid_url: "Invalid URL: %{url}"
+  reconnect: Reconnect
+  counts: "%{tools} tools · %{resources} resources · %{prompts} prompts"
+  headers_link: Headers & auth (%{count})
+  settings_headers: Headers
+  settings_params: Params
+  empty_title: Debug an MCP server
+  empty_body: Enter the server URL above and connect to browse its tools, resources and prompts and call them with a form.
+  select_hint: Pick an item on the left
+  invoke_shortcut: ⌘/Ctrl+Enter also calls it
+  result_tab: Result
+  jsonrpc_tab: JSON-RPC
+  wire_response: Response
+  wire_request: Request
+  wire_empty: No raw JSON-RPC payload for this call
+  result_aria: MCP call result
+  result_empty: The result of the last call appears here
+  running: Running…
+  failed: Failed
+  success_ms: OK · %{ms} ms
+  status_failed: Connection failed
+  version_aria: "Protocol version: %{version}"
+model_compare:
+  title: Model Compare
+  hint: Send one prompt to several saved LLM requests at once. Use {{prompt}} in each request body where the prompt should go.
+  pick: Saved requests (pick 2–%{max})
+  no_saved: No saved requests yet
+  max_columns: At most %{max} requests can be compared
+  need_two: Pick at least two requests
+  prompt: Prompt
+  run: Run
+  stop: Stop
+  idle: Not run yet
+  waiting: Waiting for the first token…
+  no_text: No text recognised in the response
+  ttft: Time to first token
+  duration: Total time
+  tokens: Tokens in / out
+  throughput: Throughput
+  cost: Estimated cost
+  price_in: Input price per million tokens for %{name}
+  price_out: Output price per million tokens for %{name}
+  price_hint: "Price per million tokens: input · output"
+info:
+  remote_addr: Remote address
+  final_url: Final URL
+  alt_svc_h3: This server advertises HTTP/3 (Alt-Svc). Pick HTTP/3 in Request options to try it.
+adv:
+  connection_title: Connection
+  connection: Connection
+  connection_new: New connection
+  connection_reused: Reused an existing connection
+  protocol: Protocol
+  redirect_chain: Redirect chain
+  diagnostics_title: Response diagnostics
+security:
+  title: Connection security
+  tls_version: TLS version
+  cipher_suite: Cipher suite
+  key_exchange: Key exchange
+  pq_tag: Post-quantum
+  pq_short: PQ
+  classic_tag: Classical (not post-quantum)
+  earlier_handshake: This request reused a connection; the TLS parameters above come from the handshake that opened it.
+  plaintext: "Plain HTTP: this request was not encrypted."
+  hsts: HSTS
+  hsts_declared: Declared for %{seconds} s
+  hsts_missing: This response did not include an HSTS header
+  hsts_insecure: Received over plain HTTP and ignored by browsers
+  hsts_ip_address: HSTS does not apply to IP addresses
+  hsts_invalid: Invalid declaration
+  hsts_clear: Requests removal of the policy (max-age=0)
+  hsts_subdomains: Includes subdomains
+  hsts_host_only: This host only
+  hsts_preload: Includes the preload directive
+  hsts_no_preload: No preload directive
+  hsts_header: HSTS header
+  hsts_empty: Empty value
+  hsts_multiple: Multiple HSTS headers received. Showing the first.
+  tls_verification_disabled: TLS certificate verification was disabled for this request.
+  probe_title: Server capabilities
+  probe_hint: Run extra handshakes to check which TLS versions, post-quantum key exchange and HTTP/2 this server supports.
+  probe_now: Check now
+  probe_now_tooltip: Check now and keep checking after each response of this request
+  probe_running: Checking…
+  probe_failed: "Could not check: %{reason}"
+  probe_proxied: this request goes through a proxy, and a direct check would bypass it
+  probe_pq: Post-quantum
+  probe_target: Checked %{target} directly; certificates are not verified during the check.
+  supported: Supported
+  unsupported: Not supported
+  unknown: Unknown
+timeline:
+  prepare: Prepare
+  dns: DNS
+  connect: TCP
+  tls: TLS
+  wait: Waiting
+  download: Download
+  prepare_hint: Variables, pre-request operations and auth signing before the request leaves
+  dns_hint: Resolving the host name to an IP address
+  connect_hint: Opening the TCP connection (through the proxy, if any)
+  tls_hint: "TLS handshake: negotiating the version, cipher and keys, verifying the certificate"
+  wait_hint: From sending the request to the response headers arriving (server processing + network)
+  download_hint: Receiving the response body
+  collapse: Collapse timeline
+  expand: Expand timeline
+  failed_at: Failed during %{phase}
+  reused: Reused connection
+  new_connection: New connection
+  aria: "Request timeline: %{summary}"
+request_options:
+  tooltip: Request options
+  title: Request options
+  subtitle: Apply to this request only and are saved with it
+  protocol: Protocol
+  tls: TLS version
+  tls_desc: Auto prefers TLS 1.3 and falls back to 1.2. Versions older than 1.2 are not supported.
+  security_probe: Check connection security
+  security_probe_desc: After each response, check which TLS versions, post-quantum key exchange and HTTP/2 the server supports. Results appear under Advanced.
+  experimental: Experimental
+  fresh_connection: Don't reuse connections
+  fresh_connection_desc: Open a new connection every time to measure the full DNS, TCP and TLS cost
+  disable_pq: Disable post-quantum key exchange
+  disable_pq_desc: Offer only classical ECDHE groups, to troubleshoot middleboxes that choke on large handshakes
+  reset: Reset to defaults
+  http3_desc: "HTTP/3 runs over QUIC (UDP): https only, always TLS 1.3, and never through a proxy."
+  http3_tls12_conflict: HTTP/3 always uses TLS 1.3, so “TLS 1.2 only” can't be combined with it.
+headers_presets:
+  section_title: Request headers
+  button: Common headers
+  panel_title: Common headers
+  panel_aria: Common headers picker
+  search_placeholder: Filter headers (e.g. ws, mcp, sse, cors, uuid)…
+  search_aria: Filter common headers
+  cat_all: All
+  cat_content: Content
+  cat_streaming: Streaming
+  cat_caching: Caching
+  cat_auth: Auth & Security
+  cat_browser: Browser & CORS
+  cat_proxy: Proxy
+  cat_tracing: Tracing & API
+  cat_websocket: WebSocket
+  cat_mcp: MCP
+  added: Added
+  replace: Replace
+  add_aria: "Add header %{name}: %{value}"
+  empty: No matching headers
+  desc:
+    accept_json: Request a JSON response body
+    accept_sse: Request a Server-Sent Events stream (disables compression buffering)
+    accept_xml: Request an XML response body
+    content_type_json: Declare the request body as JSON
+    content_type_form: Declare the request body as URL-encoded form fields
+    content_type_text: Declare the request body as UTF-8 plain text
+    accept_language: Specify preferred human languages for localized responses
+    accept_encoding_identity: Disable response compression (useful for raw bytes or SSE debugging)
+    accept_encoding_compressed: Explicitly advertise gzip, Brotli, and Zstd compression support
+    last_event_id: Resume an SSE stream from the last received event ID
+    connection_close: Ask the server to close the TCP connection after this response
+    keep_alive: Hint idle timeout and max requests for a persistent connection
+    expect_continue: Check server acceptance before uploading a large request body
+    cache_control_no_cache: Force cache revalidation with the origin server
+    cache_control_no_store: Prevent any cache from storing the request or response
+    pragma_no_cache: Legacy HTTP/1.0 no-cache directive for older proxies
+    if_none_match: Conditional GET using ETag to test 304 Not Modified
+    if_match: "Optimistic concurrency check: succeed only if ETag matches"
+    if_modified_since: Return the resource only if modified after the given timestamp
+    range_bytes: Request a specific byte range to test 206 Partial Content
+    authorization_bearer: Bearer token header (overrides the Auth tab)
+    x_api_key: Common custom header for API key authentication
+    cookie: Manually send a Cookie header to test a specific session
+    x_csrf_token: Cross-Site Request Forgery protection token
+    x_xsrf_token: XSRF protection token used by Axios, Angular, and Spring
+    origin: Simulate a browser origin to test CORS response headers
+    referer: Simulate the referring page URL (anti-hotlink checks)
+    user_agent_chrome: Impersonate a desktop Chrome User-Agent
+    cors_request_method: Target HTTP method for a manual CORS OPTIONS preflight
+    cors_request_headers: Requested custom headers for a manual CORS OPTIONS preflight
+    x_requested_with: Mark the request as an AJAX call for legacy backends
+    x_forwarded_for: Simulate client IP behind a proxy (rate limits, geo checks)
+    x_real_ip: Client IP header commonly forwarded by Nginx
+    x_forwarded_proto: Inform the backend of the original protocol (http or https)
+    x_forwarded_host: Inform the backend of the original Host header
+    forwarded: Standard RFC 7239 proxy forwarding header
+    x_request_id: Unique per-request trace ID using dynamic UUID
+    x_correlation_id: Cross-service correlation ID using dynamic UUID
+    traceparent: W3C Trace Context header for OpenTelemetry tracing
+    idempotency_key: Idempotency key to prevent duplicate writes on retry
+    x_http_method_override: Tunnel PUT/PATCH/DELETE over POST through strict gateways
+    prefer: RFC 7240 preference hint (e.g. return=minimal, respond-async)
+    ws_subprotocol_graphql: Negotiate the graphql-transport-ws subprotocol for GraphQL subscriptions
+    ws_subprotocol_custom: Negotiate an application subprotocol during the WebSocket handshake
+    ws_extensions_deflate: Request RFC 7692 permessage-deflate frame compression
+    mcp_protocol_version: MCP protocol version header (for manual Streamable HTTP testing)
+    mcp_session_id: MCP stateful session ID header (for manual Streamable HTTP testing)
+    x_tenant_id: Multi-tenant routing header commonly used by MCP gateways and APIs
+    x_workspace_id: Workspace or project context header for MCP servers and gateways
+    x_client_id: Client application identifier header for gateways and audit logs
+diag:
+  target_placeholder: Enter IP, domain, or URL (e.g. api.example.com)
+  start: Start
+  stop: Stop
+  options_aria: "Diagnostics options: %{summary}"
+  opt_ip_family: IP family
+  opt_max_hops: Max traceroute hops
+  opt_public_dns: Comparison public DNS
+  opt_resolve_ptr: Reverse DNS (PTR) for hops
+  hops_count: "%{count} hops"
+  status_running: Running · %{elapsed}
+  status_done: Completed in %{elapsed}
+  copy_report: Copy Markdown report
+  tab_overview: Overview
+  tab_dns: DNS
+  tab_route: Traceroute
+  tab_tls: TLS & Certs
+  empty_title: Network Diagnostics
+  empty_desc: Inspect local egress, DNS records, IPv4/IPv6 reachability, traceroute hops, and TLS/QUIC certificates for any IP, domain, or API URL.
+  detail_idle_hint: Click Start to inspect DNS records, traceroute hops, reachability, and TLS certificates.
+  probing: Probing…
+  failed: Failed
+  unreachable: Unreachable
+  proxy_active: Proxy active
+  proxy_direct: Direct
+  proxy_bypass_note: "Note: DNS wire queries, TCP/ICMP probes, and traceroute use the OS network stack directly (HTTP proxy settings do not tunnel ICMP/traceroute; TUN VPNs appear as hops)."
+  loss_fmt: loss %{pct}%
+  tls_unavailable: No TLS
+  tls_skipped: Skipped
+  tls_not_applicable: TLS probe is skipped for plain HTTP targets on port 80.
+  cert_days_left: "%{days}d left"
+  route_hops_reached: "%{hops} hops"
+  route_incomplete: "%{hops} hops (incomplete)"
+  route_dest_timeout: Destination did not reply to ICMP
+  route_hops_progress: "%{count} hops seen"
+  route_empty: No traceroute hops were returned.
+  card_egress: Egress & Proxy
+  card_dns: DNS Resolution
+  card_latency: Reachability
+  card_tls: TLS & Protocols
+  card_route: Traceroute
+  tag_loopback: Loopback
+  tag_fake_ip: Fake-IP
+  tag_cgnat: CGNAT / TUN
+  tag_lan: LAN
+  tag_link_local: Link-local
+  warn_fake_ip: Target resolved to %{ip} (198.18.0.0/15 Fake-IP range, typically Clash/Surge TUN mode). Direct traceroute hops reflect the local virtual tunnel.
+  warn_cgnat: Target IP %{ip} is in CGNAT / virtual overlay space (100.64.0.0/10 or ULA, such as Tailscale or carrier NAT).
+  warn_dns_mismatch: System DNS returned private/Fake-IP addresses while public DNS returned public IPs (likely hosts override, split-DNS, or TUN proxy).
+  warn_ipv6_unreachable: IPv4 connects normally, but IPv6 TCP failed. Broken IPv6 routing on the local network may cause connection delays.
+  warn_rate_limited: Intermediate hops show packet loss while the destination reached 0% loss — this is normal router ICMP rate-limiting, not real link loss.
+  section_egress: Local Egress & Proxy Routing
+  label_proxy: HTTP Proxy
+  label_local_v4: Local IPv4 source
+  label_local_v6: Local IPv6 source
+  section_reachability: Dual-Stack Reachability (port %{port})
+  section_dns_compare: Resolver Comparison
+  label_system_dns: System DNS (%{ms} ms)
+  label_public_dns: Public DNS (%{server})
+  section_dns_records: DNS Resource Records
+  no_records: No DNS resource records returned.
+  col_hop_node: Hop IP / Hostname
+  col_loss: Loss
+  col_rtt: Min / Avg / Max
+  col_bar: Latency
+  section_protocols: Protocol Capability Matrix
+  proto_pq: Post-Quantum (ML-KEM)
+  supported: Supported
+  unsupported: Unsupported
+  section_cert_chain: Certificate Chain
+  no_certs: No peer certificates received.
+  cert_leaf: Leaf Certificate
+  cert_chain_idx: "Intermediate / CA #%{index}"
+  cert_subject: Subject
+  cert_issuer: Issuer
+  error_empty: Enter an IP address, domain, or URL to start diagnostics.
+  error_invalid: "Invalid target: %{detail}"
+  error_dns: "DNS resolution failed: %{detail}"
+  error_no_ip_family: No resolved address matched the selected IP family.
+  error_panicked: "Diagnostics task crashed unexpectedly: %{detail}"
+workspaces:
+  title: Local Workspaces
+  manage: Manage Workspaces…
+  switcher_aria: Switch workspace
+  switcher_prefix: Workspace
+  tab_list: Workspaces
+  tab_security: Security & Keys
+  tab_sync: Sync (S3 / WebDAV)
+  tab_network: Network Overrides
+  name_placeholder: Workspace name (e.g. Payment API)
+  create_managed: Create Managed
+  create_external: Create in Folder…
+  open_existing: Open Existing Folder…
+  move_to_folder: Move to Folder…
+  relink_folder: Relink Folder…
+  switch_action: Switch
+  active_badge: Active
+  read_only_badge: Read-only
+  storage_managed: Managed
+  storage_legacy: Default root
+  storage_external: External folder
+  policy_valid: Security policy verified (ML-DSA-65)
+  policy_unsigned: Unsigned legacy workspace (local encryption ready)
+  policy_tampered: "Warning: security policy signature invalid (%{detail})"
+  encryption_toggle: Post-quantum secret encryption (ML-KEM-768 + X25519)
+  encryption_admin_only: Only workspace admins can toggle encryption or manage recipients.
+  my_public_key: My Post-Quantum Public Key
+  copy_public_key: Copy Public Key
+  copied_notice: Copied to clipboard
+  recipients_title: Authorized Team / CI Recipients
+  recipient_label_placeholder: Member or CI name
+  recipient_key_placeholder: Paste teammate's ML-KEM-768+X25519 public key…
+  add_recipient: Add Recipient
+  team_secret_title: Add Encrypted Team Secret
+  secret_key_placeholder: Variable key (e.g. API_TOKEN)
+  secret_value_placeholder: Secret value
+  allowed_hosts_placeholder: Allowed hosts, comma-separated (e.g. *.company.com)
+  save_team_secret: Encrypt & Save
+  import_dotenv: Import .env…
+  sync_now: Sync Now
+  sync_save_config: Save Sync Config
+  sync_copy_template: Copy Shareable Template
+  sync_e2ee: Client-side E2EE (zero-knowledge remote storage)
+  sync_read_only: Pull-only (read-only mode)
+  sync_status_syncing: Syncing…
+  sync_status_done: "Synced: %{pulled} pulled, %{pushed} pushed, %{conflicts} conflicts"
+  sync_conflicts_title: Sync Conflicts
+  conflict_keep_local: Keep Local
+  conflict_use_remote: Use Remote
+  conflict_keep_both: Keep Both
+  overrides_tls: Verify TLS certificates (workspace override)
+  overrides_proxy_placeholder: Workspace proxy URL (leave empty to inherit global)
+  overrides_clear: Reset Overrides
+  git_conflict_banner: Git merge conflict detected in %{count} file(s); fix in Git to reload
+  leak_guard_title: Possible hardcoded secret detected
+  leak_guard_body: Saving to a shared workspace with raw credentials may expose them in Git or remote storage. Consider extracting them into {{variable}} secrets instead.
+  leak_guard_save_anyway: Save Anyway
+  prod_guard_label: Protected (Prod Guard)
+  missing_secrets_badge: "%{count} local secret(s) missing"
+  key_storage_local: "Key storage: Local file (OS keychain off — configurable in Settings → Data)"
+  key_storage_os: "Key storage: OS keychain (configurable in Settings → Data)"
+  identity_not_initialized: Device encryption identity not created yet
+  identity_not_initialized_desc: Generate a local ML-KEM-768 + ML-DSA-65 identity only when you need team shared secrets or signed security policies.
+  generate_identity: Generate identity
+  vault_locked_banner: Encrypted secrets vault is locked. Unlock to read stored secrets, or enable OS keychain in Settings → Data if keys were previously saved there.
+  unlock_vault_action: Unlock vault
+  remove_from_list: Remove
+  confirm_delete_title: Remove Workspace "%{name}"?
+  confirm_delete_external_body: This workspace points to an external folder (e.g. a Git repository). GetCat will only remove it from your workspace list and will NEVER delete any files inside %{path}.
+  confirm_delete_synced_body: This workspace is linked to remote storage (S3 / WebDAV). Removing it only disconnects this device and will NEVER delete shared files on your remote storage.
+  confirm_delete_managed_body: By default, this only removes the workspace from GetCat and keeps its files on disk at %{path}. Check the box below if you also want to permanently delete all local files.
+  delete_files_checkbox: Also permanently delete local workspace files and local cache (cannot be undone)
+  confirm_remove_action: Remove from App
+  confirm_delete_permanently_action: Delete Permanently
+  create_section_title: Create or Open Workspace
+  list_section_title: Registered Workspaces
+  field_name: Workspace Name
+  field_sync_backend: Storage Backend
+  field_s3_endpoint: Endpoint URL
+  field_s3_bucket: Bucket
+  field_s3_prefix: Key Prefix
+  field_s3_region: Region
+  field_s3_access_key: Access Key ID
+  field_s3_secret_key: Secret Access Key
+  field_dav_url: WebDAV Base URL
+  field_dav_user: Username
+  field_dav_pass: Password / App Password
+  field_recipient_label: Member / CI Label
+  field_recipient_key: Post-Quantum Public Key
+  field_secret_key: Variable Key
+  field_secret_value: Secret Value
+  field_allowed_hosts: Allowed Domains
+  field_override_proxy: Workspace Proxy URL
+  field_override_timeout: Timeout Override (s)
+  overrides_timeout_placeholder: Leave empty to inherit global
+  s3_endpoint_placeholder: https://s3.us-east-1.amazonaws.com or http://127.0.0.1:9000
+  name_required: Workspace name cannot be empty
+  secret_key_required: Secret variable key cannot be empty
+  invalid_timeout: Timeout must be a non-negative integer
+  search_placeholder: Search workspaces…
+  create_new_btn: New Workspace
+  open_existing_btn: Open Existing
+  view_details: Details
+  more_actions: More workspace actions
+  back_to_list: Back to Workspaces
+  switch_to_this: Switch to Workspace
+  default_badge: Default
+  dir_missing_badge: Folder missing
+  policy_tampered_short: Signature invalid
+  enable_readonly_action: Enable Read-Only Mode
+  disable_readonly_action: Disable Read-Only Mode
+  detail_overview: Overview & Storage
+  detail_security: Encryption & Access
+  detail_sync: Remote Sync
+  detail_network: Request & Network
+  device_identity_title: Device Post-Quantum Identity
+  device_identity_desc: Shared across all workspaces on this device. Share your public key with workspace admins to decrypt team secrets.
+  copy_admin_key: Copy Admin Key
+  footer_identity_ready: Device Identity · ML-KEM %{fp}
+  wizard_create_title: Create Workspace
+  wizard_open_title: Open Existing Workspace
+  wizard_tab_create: Create New
+  wizard_tab_open: Open Existing
+  wizard_basic_info: Basic Information
+  wizard_storage_section: Storage & Sync
+  wizard_encryption_section: Encryption Mode
+  wizard_submit_create: Create Workspace
+  wizard_submit_open: Open Workspace
+  wizard_submit_pull_open: Pull & Open
+  desc_placeholder: Optional description (e.g. Core payment APIs)
+  creator_label_placeholder: Admin display name (e.g. admin)
+  alias_placeholder: Optional local display name
+  field_description: Description
+  field_color: Badge Color
+  field_creator_label: Admin Name
+  field_storage_location: Local Storage
+  field_workspace_id: Workspace ID
+  field_local_alias: Local Display Name
+  field_local_cache_dir: Local Cache Location
+  managed_path_hint: Stored automatically at %{path} and migrates with your global data directory.
+  no_folder_selected: No folder selected
+  select_folder_required: Please choose a folder first
+  git_detected_hint: "Git repository detected (branch: %{branch}). .gitignore and live file watching will be enabled automatically."
+  dir_already_has_workspace: This folder already contains GetCat workspace data.
+  switch_to_open_existing: Switch to Open Existing →
+  switch_to_create_here: Create New Workspace Here →
+  not_a_workspace_dir: No existing GetCat workspace data was found in this folder.
+  bind_remote_sync_now: Also bind remote storage sync now (OSS / S3 / WebDAV)
+  switch_after_create: Switch to this workspace immediately after creating
+  recommended_badge: Recommended
+  create_tab_local: Local Workspace
+  create_tab_local_desc: Personal use on this device. Stored locally and unencrypted by default.
+  create_tab_shared: Shared Workspace
+  create_tab_shared_desc: Team collaboration or multi-device sync via Git folder or OSS / S3 / WebDAV.
+  wizard_local_storage_section: Local Storage
+  wizard_shared_sync_section: Collaboration & Sync
+  shared_transport_label: Sharing Method
+  shared_transport_folder: Git / Shared Folder
+  shared_transport_remote: Remote Storage (OSS / S3 / WebDAV)
+  local_enc_plaintext_label: No Encryption (Plaintext)
+  local_enc_plaintext_desc: Store variables directly in this workspace folder with zero key setup or prompts.
+  local_enc_local_desc: Encrypt secret variable values on this device in secrets.enc; workspace JSON holds placeholders only.
+  local_plaintext_note: Best for personal local API testing. You can switch encryption mode or enable sharing anytime in Workspace Details.
+  local_switch_shared_hint: Need team secret sharing, passphrase lock, or remote sync?
+  learn_encryption_docs: Encryption Guide ↗
+  learn_sync_docs: Sync Docs ↗
+  enc_mode_pq: Post-Quantum Team Encryption
+  enc_mode_pq_desc: ML-KEM-768 + X25519 multi-recipient envelopes with ML-DSA-65 admin-signed policy. Best for Git & OSS teams.
+  enc_mode_passphrase: Shared Team Passphrase
+  enc_mode_passphrase_desc: PBKDF2-HMAC-SHA256 + ChaCha20-Poly1305. Teammates unlock shared secrets with one workspace passphrase, no public-key exchange needed.
+  enc_mode_local: Local-Only Secret Encryption
+  enc_mode_local_desc: Shared files only store secret placeholders; each user keeps real secret values encrypted locally in secrets.enc.
+  enc_mode_plaintext: No Encryption (Plaintext)
+  enc_mode_plaintext_desc: Writes variable values directly to shared files. Only use for public demos or trusted private internal sandboxes.
+  pq_identity_autogen_hint: No device post-quantum identity exists yet; one will be generated automatically when creating this workspace.
+  plaintext_warning: "Warning: Plaintext mode writes secret values directly into shared JSON files. Never store production credentials here."
+  field_passphrase: Workspace Passphrase
+  field_passphrase_confirm: Confirm Passphrase
+  field_passphrase_optional: Passphrase (if encrypted)
+  field_set_passphrase: New Passphrase (for Passphrase mode)
+  passphrase_placeholder: Enter a strong workspace passphrase…
+  passphrase_confirm_placeholder: Re-enter passphrase to confirm…
+  passphrase_unlock_placeholder: Enter workspace passphrase to unlock…
+  passphrase_required: Please enter a workspace passphrase
+  passphrase_mismatch: Passphrases do not match
+  passphrase_verified: Passphrase verified — ready to unlock team secrets
+  passphrase_invalid: Incorrect passphrase
+  passphrase_card_title: Passphrase Unlock
+  passphrase_saved_badge: Unlocked on this device
+  passphrase_needed_badge: Passphrase required
+  passphrase_unlock_action: Verify & Save Passphrase
+  open_source_local: Local Folder (Git / Disk)
+  open_source_remote: Remote Storage (OSS / S3 / WebDAV)
+  open_local_section: Choose Existing Workspace Directory
+  open_remote_section: Connect to Existing Remote Workspace
+  open_local_display_section: Local Mount Options (Device Only)
+  open_as_readonly: Mount as read-only (never modify shared workspace files)
+  inspect_preview_title: Workspace Inspection Preview (Read-Only)
+  inspect_encryption_readonly: "Detected Encryption & Permissions:"
+  inspect_stats: "%{requests} requests · %{envs} environments · %{folders} folders"
+  legacy_no_id: Legacy (no workspace.meta.json)
+  perm_writable: Writable
+  perm_readonly_disk: Read-only directory
+  role_admin: Admin
+  role_member: Authorized Member
+  role_unauthorized: Key Not Authorized
+  role_local_owner: Local Owner
+  role_admin_desc: You can change encryption mode, manage admins/members, and edit team secrets.
+  role_member_desc: Your device can decrypt shared team secrets. Security policy changes require a workspace admin.
+  role_local_owner_desc: Unsigned or local-managed workspace. You can configure security policy on this device.
+  inspect_unauthorized_hint: Your device key is not in this workspace's authorized recipients yet. You can still open non-secret requests; send your public key to an admin to unlock team secrets.
+  duplicate_id_title: Same workspace already registered (%{name} at %{path})
+  duplicate_relink_action: Update Existing Path (Keep History & Keys)
+  duplicate_copy_action: Open as Independent Copy
+  detail_storage_card: Storage Location & Maintenance
+  detail_access_card: Local Access Protection
+  readonly_toggle_title: Read-Only Mount
+  readonly_toggle_desc: Prevents this client from modifying shared workspace files. Local drafts, history, and variable overrides still work.
+  gitignore_missing_hint: Git repository detected, but .gitignore is missing GetCat rules.
+  gitignore_fix_action: Add .gitignore Rules
+  danger_zone_title: Remove / Delete Workspace
+  danger_managed_desc: Remove from list, or optionally delete local managed files permanently.
+  danger_external_desc: Removes this entry from GetCat only. External folders and remote storage data are never deleted.
+  your_role_in_workspace: Your Role in This Workspace
+  encryption_admin_can_change: As admin/owner, you may switch this workspace's encryption mode (re-signs security policy).
+  switch_mode_action: Switch to This Mode
+  admins_title: Workspace Admins (ML-DSA-65)
+  admins_empty_hint: No signed admins yet. Switching to Post-Quantum mode or adding a member/admin initializes policy signing.
+  this_device_badge: This Device
+  field_admin_label: Admin Name
+  field_admin_key: ML-DSA-65 Public Key
+  admin_label_placeholder: Backup admin name (e.g. Bob)
+  admin_key_placeholder: Paste teammate's ML-DSA-65 admin public key…
+  add_admin_action: Add Backup Admin
+  name_and_key_required: Name and public key are both required
+  field_recipient_role: Role
+  recipient_role_member: Team Member
+  recipient_role_ci: CI Runner
+  team_secrets_empty_hint: No encrypted team secrets saved yet.
+  team_secrets_locked_hint: Team secrets vault is locked. Unlock it above to view or edit.
+  any_host_label: Any host
+  preset_aliyun_oss: Aliyun OSS
+  preset_tencent_cos: Tencent COS
+  preset_aws_s3: AWS S3
+  preset_cloudflare_r2: Cloudflare R2
+  preset_minio: MinIO / Self-hosted
+  preset_custom_s3: Custom S3
+  field_s3_provider: Storage Provider
+  field_s3_path_style: Use Path-Style URLs (disable for Aliyun OSS / Tencent COS / AWS S3)
+  field_sync_trigger: Sync Schedule
+  sync_trigger_manual: Manual
+  sync_trigger_5m: Every 5 min
+  sync_trigger_15m: Every 15 min
+  sync_trigger_30m: Every 30 min
+  sync_status_card_title: Sync Status & Actions
+  sync_config_card_title: Remote Storage Connection
+  sync_last_at: "Last synced: %{time}"
+  sync_never: Not synced yet
+  sync_not_configured_hint: Bind an Aliyun OSS, S3-compatible bucket, or WebDAV folder below to collaborate without any GetCat cloud account.
+  sync_pull_only_action: Pull Latest
+  sync_edit_config: Edit Connection
+  sync_hide_config: Hide Connection
+  sync_disconnect_action: Disconnect
+  sync_creds_saved_badge: Credentials saved in local keystore
+  sync_creds_local_only_badge: Credentials stay on this device only
+  sync_creds_leave_blank_hint: Leave Access Key / Secret Key (or password) blank to keep your saved credentials unchanged.
+  sync_creds_required: Please enter storage credentials first
+  sync_endpoint_bucket_required: S3/OSS endpoint and bucket name are required
+  sync_dav_url_required: WebDAV base URL is required
+  sync_paste_template: Paste Shareable Template
+  sync_paste_template_hint: Paste a template shared by your workspace admin, then enter your own credentials.
+  sync_template_clipboard_empty: Clipboard does not contain text
+  sync_template_pasted: Connection template loaded — enter your credentials and probe.
+  sync_template_invalid: "Invalid connection template: %{error}"
+  sync_test_connection: Test Connection
+  sync_probe_action: Connect & Probe Workspace
+  sync_probing: Probing…
+  sync_test_ok: Connection succeeded (%{count} syncable objects found).
+  sync_probe_summary: "Remote connected: %{objects} objects (%{requests} requests · %{envs} environments · %{folders} folders)"
+  remote_e2ee_locked_error: Remote workspace is E2EE encrypted and locked — authorize your key or provide the correct passphrase first.
+  remote_e2ee_passphrase_needed: Remote uses Passphrase E2EE — enter the workspace passphrase above and probe again.
+  remote_e2ee_pq_unauthorized: Remote uses Post-Quantum E2EE and your device key is not authorized to decrypt it yet.
+  effective_summary_prefix: "Effective:"
+  source_global_default: Global
+  source_workspace_shared: Workspace
+  source_local_override: Local Override
+  network_shared_defaults_title: Workspace Shared Request Defaults
+  network_shared_defaults_desc: Stored in workspace.meta.json and shared with teammates. Leave blank to inherit global app settings.
+  network_local_overrides_title: Machine-Local Overrides (Device Only)
+  network_local_overrides_desc: Stored only in local-state/ on this machine. Overrides both global settings and workspace shared defaults.
+  field_shared_timeout: Shared Timeout (s)
+  field_shared_redirects: Follow Redirects
+  field_shared_max_redirects: Max Redirects
+  save_shared_defaults: Save Shared Defaults
+  field_override_proxy_mode: Proxy Mode
+  inherit_global: Inherit Global
+  option_on: "On"
+  option_off: "Off"
+  new_or_open: New / Open Workspace…
+  vaults_locked_short: Vaults locked
+  policy_valid_short: Verified
+  policy_unsigned_short: Unsigned
+  sync_not_configured: Not configured
+  overview_title: Workspace Overview
+  overview_new_request: New Request
+  overview_settings: Workspace Settings
+  overview_back_to_requests: Back to Requests
+  overview_vaults_locked_hint: Encrypted secret vaults in this workspace are locked. Unlock them to resolve secret variables.
+  overview_kpi_requests: Saved Requests
+  overview_kpi_folders: API Folders
+  overview_kpi_folders_openapi: "%{top} top-level · %{openapi} OpenAPI"
+  overview_kpi_folders_top: "%{top} top-level folders"
+  overview_kpi_envs: Environments
+  overview_no_active_env: None
+  overview_kpi_env_detail: "Active: %{active} · %{globals} globals"
+  overview_kpi_history: History & Cookies
+  overview_kpi_cookies: "%{cookies} cookies in active scope"
+  overview_envs_section: Environment Groups
+  overview_envs_empty: No environments yet. Create environments like Dev, Staging, or Prod to switch variables cleanly.
+  overview_env_counts_secrets: "%{vars} vars · %{secrets} secrets"
+  overview_env_counts: "%{vars} vars"
+  overview_env_clear: Deactivate
+  overview_manage_vars: Manage Variables
+  overview_globals_summary: "Global variables: %{vars} total (%{secrets} secrets)"
+  overview_edit_globals: Edit Globals
+  overview_folders_section: API Groups
+  overview_folders_empty: No API folders or saved requests yet. Create a folder or import an OpenAPI/Postman collection.
+  overview_folder_stats_sub: "%{requests} requests · %{subfolders} subfolders"
+  overview_folder_stats: "%{requests} requests"
+  overview_uncategorized: Uncategorized Requests
+  overview_run_all: Run All
+  overview_recent_section: Recent Activity
+  overview_recent_empty: No saved requests or history yet.
+  overview_all_history: All History
+  overview_storage_sync: Storage & Sync
+  overview_sync_idle: Remote sync ready
+  overview_external_changed: External edits detected
+  overview_manage: Manage
+  overview_encryption: Encryption
+  overview_local_vault: Local Vault
+  overview_team_vault: Team Vault
+  overview_vault_empty: Empty
+  overview_vault_unlocked: Unlocked
+  overview_vault_locked: Locked
+  overview_configure: Configure
+  overview_timeout_unlimited: Unlimited
+  overview_enabled: Enabled
+  overview_disabled: Disabled
+  overview_quick_tools: Workspace Tools
+  overview_export_archive: Export…
+  export_archive_btn: Export Archive…
+  migrate_folder: Migrate Folder…
+  export_title: Export Workspace Archive
+  export_scanning: Scanning workspace files and checking for secrets…
+  export_preset_team: Team Share (Safe)
+  export_preset_team_desc: Normalized shared requests, folders, and environments. Excludes cookies, tokens, history, and local secrets.
+  export_preset_backup: Full Personal Backup
+  export_preset_backup_desc: Includes shared files plus optional local overrides, drafts, history, and passphrase-protected local secrets.
+  export_shared_section: Shared Workspace Data
+  export_include_shared_secrets: Include encrypted team vault (secrets.shared.enc)
+  export_strip_plaintext: Strip plaintext secret values in JSON (%{count} detected)
+  export_local_section: Personal Local State Backup
+  export_include_overrides: Local variable & network overrides
+  export_include_drafts: Unsaved tab drafts
+  export_include_history: Request history index
+  export_include_history_bodies: Include response body files (may increase archive size)
+  export_include_cookies: Cookies & OAuth2 tokens (sensitive credentials)
+  export_cookies_warning: Cookies and OAuth2 tokens contain active session credentials. Enable archive encryption before sharing or storing externally.
+  export_include_local_secrets: Include machine-local secrets (secrets.enc, protected with backup passphrase)
+  export_local_vault_locked: Local secrets vault is currently locked. Unlock it before exporting.
+  export_local_secrets_pass: Backup Secrets Passphrase
+  export_local_secrets_pass_required: Please enter a backup passphrase to protect local secrets.
+  export_archive_encryption_title: Archive File Protection
+  export_encrypt_entire_archive: Encrypt entire archive as .getcat.enc (PBKDF2-SHA256 + ChaCha20-Poly1305)
+  export_action: Export…
+  export_running: Exporting…
+  export_success_banner: Exported %{files} file(s) (%{kb} KB).
+  export_result_card: Archive Saved
+  export_stripped_summary: "%{count} secret variable value(s) were stripped from shared JSON files."
+  leak_guard_hint: "%{count} potential hardcoded credential(s) found in requests or non-secret variables. Review before sharing."
+  leak_guard_clean: "Leak Guard scan passed: no hardcoded credentials detected."
+  show_details: Show details
+  hide_details: Hide details
+  migrate_title: Migrate Workspace Directory
+  migrate_step_target: Target & Mode
+  migrate_step_encryption: Encryption & Secrets
+  migrate_step_review: Audit & Confirm
+  migrate_source_card: Current Workspace Source
+  migrate_target_card: Destination Directory
+  migrate_target_external: External Folder (Git / Local Path)
+  migrate_target_managed: App Managed Storage
+  migrate_preflight_pending: Inspecting target directory and workspace files…
+  migrate_git_detected: Git repository detected — team collaboration defaults enabled.
+  migrate_git_root_warning: You selected a Git repository root that contains other project files. Using a dedicated subfolder (such as .getcat) keeps the repo tidy.
+  migrate_subdir_placeholder: .getcat
+  migrate_use_subdir: Use Subfolder
+  migrate_invalid_subdir: Please enter a valid relative subfolder name (without '..').
+  migrate_enable_git_watch: Enable automatic Git external file change watcher
+  migrate_write_gitignore: Write/update safe .gitignore rules (blocks private local state)
+  migrate_err_overlapping: Source and target directories cannot be the same or nested inside each other.
+  migrate_err_not_empty: Target directory already contains GetCat workspace data.
+  migrate_err_not_writable: Target directory is not writable.
+  migrate_already_managed: This workspace is already in app-managed storage. Choose an external folder or clone as a new copy.
+  migrate_mode_card: Migration Mode
+  migrate_mode_move: Move & Switch
+  migrate_mode_move_desc: Points this workspace to the new directory while preserving local history, drafts, overrides, and cookies.
+  migrate_mode_clone: Clone as New Workspace
+  migrate_mode_clone_desc: Creates an independent workspace with a new workspace ID at the target location, leaving the original untouched.
+  migrate_cleanup_managed: Delete old app-managed shared folder after migration succeeds
+  migrate_external_source_kept: "Note: GetCat never deletes existing external folders; your source directory will remain intact as a backup."
+  migrate_recommended: Recommended
+  migrate_git_plaintext_warning: Plaintext mode writes secret variable values directly into Git-tracked JSON files. Choose Post-Quantum Team or Passphrase for shared repos.
+  migrate_recipients_optional: Authorized Team Recipients (Optional — can add later)
+  migrate_secrets_card: Secret Variables Migration
+  migrate_plaintext_found: Detected %{count} secret variable(s) with plaintext values in the source workspace.
+  migrate_secret_keep_local: Keep Local-Only (strip from Git JSON → secrets.enc)
+  migrate_secret_promote_team: Promote to Team Shared Vault (secrets.shared.enc)
+  migrate_secret_keep_plaintext: "Plaintext mode: existing secret values will remain in shared JSON files."
+  migrate_include_local_secrets: Also include existing machine-local secrets (secrets.enc) into team vault
+  migrate_summary_card: Migration Plan Summary
+  migrate_source_label: Source Path
+  migrate_target_label: Target Path
+  migrate_legacy_split_note: Legacy single-file layout will be normalized into Git-friendly split files
+  migrate_back: Back
+  migrate_next: Next
+  migrate_confirm: Migrate Workspace
+  migrate_running: Migrating…
+  migrate_success_banner: Workspace migrated successfully (%{files} files written).
+  migrate_result_card: Migration Complete
+  migrate_git_ready_hint: Ready to commit with git add && git commit.
+  migrate_result_local_secrets: "%{count} secret(s) moved to machine-local encrypted vault (secrets.enc)."
+  migrate_result_team_secrets: "%{count} secret(s) encrypted into team shared vault (secrets.shared.enc)."
+  open_source_archive: Archive (.zip / .getcat.enc)
+  archive_file_section: Workspace Archive File
+  archive_no_file: No archive file selected
+  archive_inspecting: Inspecting archive…
+  archive_unlock_section: Encrypted Archive
+  archive_encrypted_hint: Enter the archive passphrase to decrypt and preview its contents.
+  archive_unlock_action: Unlock Archive
+  archive_passphrase_placeholder: Archive passphrase
+  archive_local_secrets_pass_placeholder: Leave empty to skip restoring local secrets
+  archive_has_local_backup: Includes Local Backup
+  archive_destination_section: Destination Storage
+  archive_restore_local_backup: Restore local runtime backup (overrides, drafts, history)
+  archive_select_required: Please choose a valid GetCat workspace archive first.
+  archive_unlock_required: Please unlock the encrypted archive before importing.
+  wizard_submit_import_archive: Import & Open
