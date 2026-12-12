@@ -137,6 +137,10 @@ impl SseLiveView {
                     self.plain_text = SharedString::default();
                 }
             } else {
+                if len > MARKDOWN_RENDER_LIMIT && self.text_view.take().is_some() {
+                    self.pushed_len = 0;
+                    self.synced_is_delta = false;
+                }
                 let next_plain = live.display_text();
                 if self.plain_text != next_plain {
                     self.plain_text = next_plain;
@@ -166,9 +170,15 @@ impl SseLiveView {
                 if !self.plain_text.is_empty() {
                     self.plain_text = SharedString::default();
                 }
-            } else if self.plain_text != display {
-                self.plain_text = display;
-                needs_view_notify = true;
+            } else {
+                if len > MARKDOWN_RENDER_LIMIT && self.text_view.take().is_some() {
+                    self.pushed_len = 0;
+                    self.synced_is_delta = false;
+                }
+                if self.plain_text != display {
+                    self.plain_text = display;
+                    needs_view_notify = true;
+                }
             }
         }
 
@@ -884,16 +894,33 @@ impl RequestTab {
                     // 只有存在美化文本时才提供 Pretty/Raw 切换（SSE 响应没有 Pretty，
                     // 段控换成 文本 / 事件流 / 原始 三视图）
                     .when(has_pretty, |h| {
+                        let formatting = self.is_pretty_formatting();
                         h.child(
-                            TabBar::new("pretty-raw")
-                                .segmented()
-                                .xsmall()
-                                .selected_index(if self.pretty { 0 } else { 1 })
-                                .on_click(cx.listener(|this, ix: &usize, window, cx| {
-                                    this.set_pretty(*ix == 0, window, cx)
-                                }))
-                                .child("Pretty")
-                                .child("Raw"),
+                            h_flex()
+                                .gap_1p5()
+                                .items_center()
+                                .when(formatting, |inner| {
+                                    inner.child(
+                                        h_flex()
+                                            .gap_1()
+                                            .items_center()
+                                            .text_xs()
+                                            .text_color(cx.theme().muted_foreground)
+                                            .child(crate::ui::animated_spinner(cx))
+                                            .child(tr!("response.formatting_pretty")),
+                                    )
+                                })
+                                .child(
+                                    TabBar::new("pretty-raw")
+                                        .segmented()
+                                        .xsmall()
+                                        .selected_index(if self.pretty { 0 } else { 1 })
+                                        .on_click(cx.listener(|this, ix: &usize, window, cx| {
+                                            this.set_pretty(*ix == 0, window, cx)
+                                        }))
+                                        .child("Pretty")
+                                        .child("Raw"),
+                                ),
                         )
                     })
                     .when(is_markdown, |h| {
@@ -920,10 +947,15 @@ impl RequestTab {
                                             .segmented()
                                             .xsmall()
                                             .selected_index(if self.sse_markdown { 0 } else { 1 })
-                                            .on_click(cx.listener(|this, ix: &usize, _, cx| {
-                                                this.sse_markdown = *ix == 0;
-                                                cx.notify();
-                                            }))
+                                            .on_click(cx.listener(
+                                                |this, ix: &usize, window, cx| {
+                                                    this.set_done_sse_markdown(
+                                                        *ix == 0,
+                                                        window,
+                                                        cx,
+                                                    );
+                                                },
+                                            ))
                                             .child(tr!("response.markdown_mode"))
                                             .child(tr!("response.raw_mode")),
                                     )

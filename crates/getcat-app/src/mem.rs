@@ -1,11 +1,19 @@
-//! Cross-platform allocator heap trimming to return freed memory pages to the OS
+//! Platform allocator heap trimming to return freed memory pages to the OS
 //! after releasing large responses or closing tabs.
+
+/// Whether this platform has an explicit allocator purge hook.
+///
+/// Windows UCRT already returns freed large allocations via `VirtualFree` and decommits
+/// small-object heap segments on drop, so scheduling a debounced trim timer is unnecessary there.
+pub const HAS_HEAP_TRIM: bool = cfg!(any(
+    target_os = "macos",
+    all(target_os = "linux", target_env = "gnu")
+));
 
 /// Advises the platform C allocator to purge unused free-list pages back to the OS.
 ///
 /// Safe to invoke from a background thread after dropping large allocations or
-/// tree-sitter / syntax-highlighter buffers. No-op on platforms without a standard
-/// purge hook.
+/// tree-sitter / syntax-highlighter buffers. No-op on platforms where [`HAS_HEAP_TRIM`] is false.
 pub fn trim_heap() {
     #[cfg(target_os = "macos")]
     {

@@ -495,6 +495,7 @@ response:
   copy_result: Copier le contenu affiché
   markdown_mode: Markdown
   raw_mode: Brut
+  formatting_pretty: Mise en forme…
   copy_body_preview: Copier la partie prévisualisée
   copy_headers: Copier tous les en-têtes
   copy_header: Copier cet en-tête

@@ -495,6 +495,7 @@ response:
   copy_result: 表示中の内容をコピー
   markdown_mode: Markdown
   raw_mode: 原文
+  formatting_pretty: 整形中…
   copy_body_preview: プレビュー部分をコピー
   copy_headers: すべてのヘッダーをコピー
   copy_header: このヘッダーをコピー

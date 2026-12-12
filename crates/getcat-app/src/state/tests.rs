@@ -567,15 +567,28 @@ fn sse_stream_displays_incrementally_and_builds_view(cx: &mut TestAppContext) {
         assert_eq!(sse.usage.input_tokens, Some(3));
         assert_eq!(sse.usage.output_tokens, Some(2));
         assert!(sse.first_delta.is_some(), "TTFT 必须从在途状态合并进来");
-        // 默认视图是拼装文本：编辑器里是 "Hello" 而不是原始事件流
+        // Default view is assembled text in Markdown preview: skip eager response_editor
+        // allocation until the user switches to Raw text or triggers Find.
         assert_eq!(t.sse_mode, SseBodyMode::Text);
+        assert!(t.is_http_markdown_active());
+        assert!(t.response_editor().is_none());
+        assert_eq!(t.current_doc(view).unwrap().doc.text(), "Hello");
+    });
+
+    // Three views render cleanly: Markdown preview -> Raw text editor -> Events -> Raw SSE wire.
+    draw_tab(&tab, cx);
+    cx.update(|window, cx| tab.update(cx, |t, cx| t.set_done_sse_markdown(false, window, cx)));
+    cx.read(|app| {
         assert_eq!(
-            t.response_editor().unwrap().read(app).value().as_ref(),
+            tab.read(app)
+                .response_editor()
+                .unwrap()
+                .read(app)
+                .value()
+                .as_ref(),
             "Hello"
         );
     });
-
-    // 三种视图各真实渲染一帧：统计条 + 文本编辑器 / 事件列表 / 原始文本
     draw_tab(&tab, cx);
     cx.update(|window, cx| tab.update(cx, |t, cx| t.set_sse_mode(SseBodyMode::Events, window, cx)));
     draw_tab(&tab, cx);
@@ -15418,6 +15431,190 @@ fn dehydrating_during_async_pretty_restarts_on_reactivation(cx: &mut TestAppCont
                 .doc
                 .text()
                 .starts_with("{\n  \"k\": 42,\n  \"pad\": \"")
+        );
+    });
+}
+
+#[gpui_kit::test]
+fn large_json_auto_raw_restores_pretty_on_next_small_json_unless_user_overrides(
+    cx: &mut TestAppContext,
+) {
+    cx.executor().allow_parking();
+    let cx = init(cx);
+    let tab = new_tab(cx);
+
+    // 1. >16 MiB JSON auto-defers Pretty to Raw and tracks `pretty_auto_deferred`.
+    let huge_len = crate::state::response::PRETTY_AUTO_MAX_BYTES + 64;
+    let mut huge = String::with_capacity(huge_len + 32);
+    huge.push_str(r#"{"big":""#);
+    huge.extend(std::iter::repeat_n('x', huge_len));
+    huge.push_str(r#""}"#);
+    let huge_body = BodyStore::in_memory(huge.into_bytes());
+    let huge_view = ResponseView::prepare(meta("application/json", huge_body.len()), &huge_body);
+    assert!(huge_view.pretty.is_none() && huge_view.can_pretty);
+
+    let gen1 = cx.read(|app| tab.read(app).generation);
+    cx.update(|window, cx| {
+        tab.update(cx, |t, cx| {
+            t.apply_outcome(gen1, Ok((huge_body, huge_view, None)), window, cx);
+        });
+    });
+    cx.read(|app| {
+        let t = tab.read(app);
+        assert!(
+            !t.pretty,
+            ">16 MiB JSON should auto-switch to Raw for instant opening"
+        );
+        assert!(!t.is_pretty_formatting());
+    });
+
+    // 2. Next small JSON response restores Pretty automatically without eagerly building raw.
+    let small_body = BodyStore::in_memory(br#"{"ok":true}"#.to_vec());
+    let small_view = ResponseView::prepare(meta("application/json", small_body.len()), &small_body);
+    let gen2 = cx.read(|app| tab.read(app).generation);
+    cx.update(|window, cx| {
+        tab.update(cx, |t, cx| {
+            t.apply_outcome(gen2, Ok((small_body, small_view, None)), window, cx);
+        });
+    });
+    cx.read(|app| {
+        let t = tab.read(app);
+        assert!(
+            t.pretty,
+            "subsequent small JSON must restore Pretty mode after an auto-deferred >16 MiB JSON"
+        );
+        let ResponseState::Done { view, .. } = &t.response else {
+            panic!("expected Done");
+        };
+        assert!(view.pretty.is_some());
+        assert!(
+            view.raw.is_none(),
+            "raw doc should stay deferred when Pretty mode is restored"
+        );
+    });
+
+    // 3. Explicit user Raw selection stays sticky on subsequent small JSON responses.
+    cx.update(|window, cx| tab.update(cx, |t, cx| t.set_pretty(false, window, cx)));
+    let small_body2 = BodyStore::in_memory(br#"{"stay_raw":1}"#.to_vec());
+    let small_view2 =
+        ResponseView::prepare(meta("application/json", small_body2.len()), &small_body2);
+    let gen3 = cx.read(|app| tab.read(app).generation);
+    cx.update(|window, cx| {
+        tab.update(cx, |t, cx| {
+            t.apply_outcome(gen3, Ok((small_body2, small_view2, None)), window, cx);
+        });
+    });
+    cx.read(|app| {
+        assert!(
+            !tab.read(app).pretty,
+            "explicit user Raw selection must stay sticky"
+        );
+    });
+}
+
+#[gpui_kit::test]
+fn sse_live_view_drops_text_view_when_exceeding_markdown_limit(cx: &mut TestAppContext) {
+    let cx = init(cx);
+    let tab = new_tab(cx);
+    let view = cx.update(|_, cx| {
+        let weak = tab.downgrade();
+        let scroll = tab.read(cx).sse_live_scroll.clone();
+        cx.new(|_| crate::ui::response_pane::SseLiveView::new(true, weak, scroll))
+    });
+
+    let mut live = crate::state::response::SseLive::default();
+    live.push(
+        b"data: {\"choices\":[{\"delta\":{\"content\":\"Hello\"}}]}\n\n",
+        Duration::from_millis(10),
+    );
+    cx.update(|_, cx| view.update(cx, |v, cx| v.sync_live(&live, true, cx)));
+    cx.read(|app| assert!(view.read(app).has_text_view()));
+
+    // Push enough text to exceed MARKDOWN_RENDER_LIMIT; SseLiveView must drop its TextViewState.
+    let big_chunk = "a".repeat(crate::ui::result_viewer::MARKDOWN_RENDER_LIMIT + 128);
+    let payload =
+        format!("data: {{\"choices\":[{{\"delta\":{{\"content\":\"{big_chunk}\"}}}}]}}\n\n");
+    live.push(payload.as_bytes(), Duration::from_millis(20));
+    cx.update(|_, cx| view.update(cx, |v, cx| v.sync_live(&live, true, cx)));
+    cx.read(|app| {
+        assert!(
+            !view.read(app).has_text_view(),
+            "SseLiveView must release TextViewState once stream exceeds MARKDOWN_RENDER_LIMIT"
+        );
+        assert_eq!(view.read(app).pushed_len(), 0);
+    });
+}
+
+#[gpui_kit::test]
+fn markdown_and_sse_markdown_skip_eager_response_editor_until_raw_or_find(cx: &mut TestAppContext) {
+    cx.executor().allow_parking();
+    let cx = init(cx);
+    let tab = new_tab(cx);
+
+    // 1. Plain text/markdown response starts in Markdown preview with no eager response_editor.
+    let md_body = BodyStore::in_memory(b"# Heading\n\nBody text".to_vec());
+    let md_view = ResponseView::prepare(meta("text/markdown", md_body.len()), &md_body);
+    let gen1 = cx.read(|app| tab.read(app).generation);
+    cx.update(|window, cx| {
+        tab.update(cx, |t, cx| {
+            t.apply_outcome(gen1, Ok((md_body, md_view, None)), window, cx);
+        });
+    });
+    cx.read(|app| {
+        let t = tab.read(app);
+        assert!(t.is_http_markdown_active());
+        assert!(
+            t.response_editor().is_none(),
+            "Markdown preview must not eagerly allocate response_editor"
+        );
+    });
+
+    // Switching to Raw materializes and populates response_editor; switching back drops it.
+    cx.update(|window, cx| tab.update(cx, |t, cx| t.set_pretty(false, window, cx)));
+    cx.read(|app| {
+        let t = tab.read(app);
+        assert_eq!(
+            t.response_editor()
+                .expect("Raw mode must materialize response_editor")
+                .read(app)
+                .value()
+                .as_ref(),
+            "# Heading\n\nBody text"
+        );
+    });
+    cx.update(|window, cx| tab.update(cx, |t, cx| t.set_pretty(true, window, cx)));
+    cx.read(|app| assert!(tab.read(app).response_editor().is_none()));
+
+    // 2. Completed SSE Markdown response also skips eager response_editor, and Find populates it.
+    let sse_raw = b"data: {\"choices\":[{\"delta\":{\"content\":\"**hi**\"}}]}\n\ndata: [DONE]\n\n";
+    let sse_body = BodyStore::in_memory(sse_raw.to_vec());
+    let sse_view = ResponseView::prepare(meta("text/event-stream", sse_body.len()), &sse_body);
+    let gen2 = cx.read(|app| tab.read(app).generation);
+    cx.update(|window, cx| {
+        tab.update(cx, |t, cx| {
+            t.apply_outcome(gen2, Ok((sse_body, sse_view, None)), window, cx);
+        });
+    });
+    cx.read(|app| {
+        let t = tab.read(app);
+        assert!(t.is_http_markdown_active());
+        assert!(
+            t.response_editor().is_none(),
+            "SSE Markdown preview must not eagerly allocate response_editor"
+        );
+    });
+
+    cx.update(|window, cx| tab.update(cx, |t, cx| t.find_in_response(window, cx)));
+    cx.read(|app| {
+        let t = tab.read(app);
+        assert!(!t.sse_markdown);
+        assert_eq!(
+            t.response_editor()
+                .expect("Find must populate response_editor for SSE text")
+                .read(app)
+                .value()
+                .as_ref(),
+            "**hi**"
         );
     });
 }

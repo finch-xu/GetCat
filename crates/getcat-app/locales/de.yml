@@ -495,6 +495,7 @@ response:
   copy_result: Angezeigten Inhalt kopieren
   markdown_mode: Markdown
   raw_mode: Raw
+  formatting_pretty: Wird formatiert…
   copy_body_preview: Vorschauteil kopieren
   copy_headers: Alle Header kopieren
   copy_header: Diesen Header kopieren

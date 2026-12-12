@@ -495,6 +495,7 @@ response:
   copy_result: 複製目前顯示內容
   markdown_mode: Markdown
   raw_mode: 原始碼
+  formatting_pretty: 格式化中…
   copy_body_preview: 複製預覽部分
   copy_headers: 複製全部回應標頭
   copy_header: 複製這一行

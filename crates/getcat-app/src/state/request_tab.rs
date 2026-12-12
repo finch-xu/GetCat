@@ -547,6 +547,10 @@ pub struct RequestTab {
     pub request_section: RequestSection,
     pub response_section: ResponseSection,
     pub pretty: bool,
+    /// True when `pretty` was automatically turned off because a JSON response exceeded
+    /// `PRETTY_AUTO_MAX_BYTES`; cleared once the user explicitly toggles Pretty/Raw or when a
+    /// smaller JSON response restores Pretty mode.
+    pretty_auto_deferred: bool,
     /// SSE 响应 Body 区当前的视图；跨请求保持（会话内的用户偏好）。
     pub sse_mode: SseBodyMode,
     /// Whether SSE `Text` mode (and live SSE streaming) renders as Markdown.
@@ -757,6 +761,7 @@ impl RequestTab {
             request_section: RequestSection::Params,
             response_section: ResponseSection::Body,
             pretty: true,
+            pretty_auto_deferred: false,
             sse_mode: SseBodyMode::Text,
             sse_markdown: true,
             split: SplitDirection::Vertical,
@@ -1440,7 +1445,7 @@ impl RequestTab {
         if let ResponseState::Done { view, .. } = &self.response {
             if let Some(doc) = self.current_doc(view) {
                 if doc.tier == ViewTier::Editor {
-                    if self.response_editor.is_none() {
+                    if !self.is_markdown_preview_for(view) && self.response_editor.is_none() {
                         let text = doc.shared_text();
                         let lang = view.kind.editor_language();
                         let editor = self.ensure_response_editor(lang, window, cx);
@@ -1470,13 +1475,18 @@ impl RequestTab {
     /// Schedules a debounced background allocator purge after releasing a large response so freed
     /// pages return to the OS without stalling the UI thread.
     fn schedule_heap_trim(&mut self, cx: &mut Context<Self>) {
-        if cfg!(test) {
+        if cfg!(test) || !crate::mem::HAS_HEAP_TRIM {
             return;
         }
         self.heap_trim_task = Some(cx.spawn(async move |_, cx| {
             cx.background_executor().timer(HEAP_TRIM_DEBOUNCE).await;
             cx.background_spawn(async { crate::mem::trim_heap() }).await;
         }));
+    }
+
+    /// Whether an on-demand background JSON pretty-printing task is currently running.
+    pub fn is_pretty_formatting(&self) -> bool {
+        self.pretty_task.is_some()
     }
 
     /// Formats an in-memory JSON response on a background thread (used for >16 MiB responses when
@@ -1519,6 +1529,7 @@ impl RequestTab {
             });
         });
         self.pretty_task = Some((task, cancel));
+        cx.notify();
     }
 
     pub fn has_path_params(&self, cx: &App) -> bool {
@@ -1650,6 +1661,7 @@ impl RequestTab {
     }
 
     pub fn set_pretty(&mut self, pretty: bool, window: &mut Window, cx: &mut Context<Self>) {
+        self.pretty_auto_deferred = false;
         if self.pretty == pretty {
             return;
         }
@@ -1693,6 +1705,21 @@ impl RequestTab {
         } else {
             cx.notify();
         }
+    }
+
+    /// Switches completed SSE Markdown rendering mode and syncs the lazy `response_editor`
+    /// (dropping it when entering Markdown preview, or materializing it when switching to Raw).
+    pub fn set_done_sse_markdown(
+        &mut self,
+        markdown: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.sse_markdown == markdown {
+            return;
+        }
+        self.sse_markdown = markdown;
+        self.sync_response_editor(window, cx);
     }
 
     /// Pushes accumulated SSE live deltas to the isolated `SseLiveView` and updates sticky-bottom
@@ -1749,10 +1776,10 @@ impl RequestTab {
         }
     }
 
-    /// Pretty/Raw 或 SSE 视图切换后，把新选中的文档写回只读编辑器（仅 A 档需要）。
+    /// Pretty/Raw 或 SSE 视图切换后，把新选中的文档写回只读编辑器（仅 A 档且非 Markdown 预览时需要）。
     fn sync_response_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let editor_payload = match &self.response {
-            ResponseState::Done { view, .. } => self
+            ResponseState::Done { view, .. } if !self.is_markdown_preview_for(view) => self
                 .current_doc(view)
                 .filter(|doc| doc.tier == ViewTier::Editor)
                 .map(|doc| (view.kind.editor_language(), doc.shared_text())),
@@ -2742,11 +2769,17 @@ impl RequestTab {
         match outcome {
             Ok((body, mut view, report)) => {
                 // For JSON responses above `PRETTY_AUTO_MAX_BYTES`, eager pretty-printing was
-                // skipped: default the tab to Raw so Virtual Raw opens immediately and the user
-                // can toggle Pretty on demand. Otherwise, if Raw is currently selected and `raw`
-                // was deferred, materialize it zero-copy from `body`.
+                // skipped: temporarily switch the tab to Raw so Virtual Raw opens immediately,
+                // and remember to restore Pretty on the next smaller JSON response unless the user
+                // explicitly toggles Pretty/Raw.
                 if view.pretty.is_none() && view.can_pretty {
-                    self.pretty = false;
+                    if self.pretty {
+                        self.pretty = false;
+                        self.pretty_auto_deferred = true;
+                    }
+                } else if view.pretty.is_some() && self.pretty_auto_deferred {
+                    self.pretty = true;
+                    self.pretty_auto_deferred = false;
                 } else if !self.pretty && view.raw.is_none() {
                     view.ensure_raw(&body);
                 }
@@ -2781,9 +2814,10 @@ impl RequestTab {
                     sse.first_delta = live.first_delta;
                 }
                 if self.is_active {
-                    // A-tier: load into the single lazy read-only editor; B/C-tier render directly
-                    // from the virtualized line list without allocating an editor.
-                    if let Some(doc) = self.current_doc(&view)
+                    // A-tier: load into the single lazy read-only editor (unless rendered as a
+                    // Markdown preview); B/C-tier render directly from the virtualized line list.
+                    if !self.is_markdown_preview_for(&view)
+                        && let Some(doc) = self.current_doc(&view)
                         && doc.tier == ViewTier::Editor
                     {
                         let lang = view.kind.editor_language();
@@ -3023,7 +3057,7 @@ impl RequestTab {
         let switched = self.response_section != ResponseSection::Body || was_markdown;
         if was_markdown {
             if is_sse {
-                self.sse_markdown = false;
+                self.set_done_sse_markdown(false, window, cx);
             } else {
                 self.set_pretty(false, window, cx);
             }
@@ -3262,8 +3296,7 @@ impl RequestTab {
             ResponseState::Done { view, .. } => {
                 if let Some(sse) = &view.sse {
                     if self.effective_sse_mode(sse) == SseBodyMode::Text {
-                        self.sse_markdown = !self.sse_markdown;
-                        cx.notify();
+                        self.set_done_sse_markdown(!self.sse_markdown, window, cx);
                     }
                 } else if view.has_pretty()
                     || is_markdown_content_type(view.meta.content_type.as_deref())
@@ -3275,14 +3308,9 @@ impl RequestTab {
         }
     }
 
-    /// Whether the HTTP response pane is currently rendering a rich Markdown view.
-    pub fn is_http_markdown_active(&self) -> bool {
-        if self.response_section != ResponseSection::Body {
-            return false;
-        }
-        let ResponseState::Done { view, .. } = &self.response else {
-            return false;
-        };
+    /// Whether `view` should currently render as a rich Markdown preview (avoiding eager
+    /// `EditorState` allocation until the user switches to Raw or triggers Find).
+    fn is_markdown_preview_for(&self, view: &ResponseView) -> bool {
         if let Some(sse) = &view.sse {
             self.effective_sse_mode(sse) == SseBodyMode::Text
                 && self.sse_markdown
@@ -3296,6 +3324,17 @@ impl RequestTab {
                     d.tier == ViewTier::Editor && d.doc.text().len() <= MARKDOWN_RENDER_LIMIT
                 })
         }
+    }
+
+    /// Whether the HTTP response pane is currently rendering a rich Markdown view.
+    pub fn is_http_markdown_active(&self) -> bool {
+        if self.response_section != ResponseSection::Body {
+            return false;
+        }
+        let ResponseState::Done { view, .. } = &self.response else {
+            return false;
+        };
+        self.is_markdown_preview_for(view)
     }
 
     fn ws_detail_key(&self) -> Option<WsDetailKey> {

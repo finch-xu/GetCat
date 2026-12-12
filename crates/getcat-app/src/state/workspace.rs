@@ -1395,7 +1395,7 @@ impl Workspace {
     /// Schedules a debounced background allocator purge after closing tabs so freed Rust and
     /// tree-sitter C-heap pages are returned to the OS without blocking the UI thread.
     fn schedule_heap_trim(&mut self, cx: &mut Context<Self>) {
-        if cfg!(test) {
+        if cfg!(test) || !crate::mem::HAS_HEAP_TRIM {
             return;
         }
         self.heap_trim_task = Some(cx.spawn(async move |_, cx| {
