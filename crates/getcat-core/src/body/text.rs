@@ -1,6 +1,11 @@
 //! 只读文本文档：文本 + 行索引，渲染线程只做切片。
 //! 通过 `Arc<TextDoc>` 在实体与渲染闭包之间共享，每帧只 clone Arc。
 
+use std::fmt;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+use bytes::Bytes;
+
 use crate::body::line_index::LineIndex;
 
 /// 单行最多显示的字符数；更长的行截断并提示剩余字符数。
@@ -16,9 +21,50 @@ pub struct LinePos {
     pub col: usize,
 }
 
+/// Backing storage for [`TextDoc`]: either an owned `String` or an immutable UTF-8-validated `Bytes`.
+enum TextBacking {
+    Owned(String),
+    /// Invariant: bytes were validated with `std::str::from_utf8` before construction.
+    Bytes(Bytes),
+}
+
+impl TextBacking {
+    fn from_shared_bytes(bytes: Bytes) -> TextBacking {
+        if std::str::from_utf8(&bytes).is_ok() {
+            TextBacking::Bytes(bytes)
+        } else {
+            let owned = String::from_utf8_lossy(&bytes).into_owned();
+            TextBacking::Owned(owned)
+        }
+    }
+
+    #[inline]
+    fn as_str(&self) -> &str {
+        match self {
+            TextBacking::Owned(s) => s.as_str(),
+            // SAFETY: `TextBacking::Bytes` is only constructed after `std::str::from_utf8` succeeds,
+            // and `Bytes` is immutable.
+            TextBacking::Bytes(b) => unsafe { std::str::from_utf8_unchecked(b) },
+        }
+    }
+
+    fn heap_bytes(&self) -> usize {
+        match self {
+            TextBacking::Owned(s) => s.capacity(),
+            TextBacking::Bytes(b) => b.len(),
+        }
+    }
+}
+
+impl fmt::Debug for TextBacking {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        fmt::Debug::fmt(self.as_str(), f)
+    }
+}
+
 #[derive(Debug)]
 pub struct TextDoc {
-    text: String,
+    text: TextBacking,
     lines: LineIndex,
     longest_line: Option<usize>,
 }
@@ -29,14 +75,7 @@ impl TextDoc {
     }
 
     pub fn new_cancellable(text: String, should_cancel: impl FnMut() -> bool) -> Option<TextDoc> {
-        let lines = LineIndex::build_cancellable(text.as_bytes(), should_cancel)?;
-        // 按字节数取最长行（用于虚拟列表的横向宽度测量）；O(行数)，在后台线程执行
-        let longest_line = (0..lines.len()).max_by_key(|ix| lines.span(*ix).len());
-        Some(TextDoc {
-            text,
-            lines,
-            longest_line,
-        })
+        Self::from_backing_cancellable(TextBacking::Owned(text), should_cancel)
     }
 
     /// 从字节构建：合法 UTF-8 直接接管 Vec（零拷贝），不合法则有损转换。
@@ -55,12 +94,67 @@ impl TextDoc {
         Self::new_cancellable(text, should_cancel)
     }
 
+    /// Builds a `TextDoc` directly over a shared `Bytes` buffer without copying when it is valid UTF-8.
+    /// Falls back to a lossy owned `String` only if invalid UTF-8 is encountered.
+    pub fn from_shared_bytes(bytes: Bytes) -> TextDoc {
+        Self::from_shared_bytes_with(bytes, || false).expect("never cancelled")
+    }
+
+    /// Cancellable variant of [`Self::from_shared_bytes`] taking an `AtomicBool` cancel flag.
+    pub fn from_shared_bytes_cancellable(bytes: Bytes, cancel: &AtomicBool) -> Option<TextDoc> {
+        Self::from_shared_bytes_with(bytes, || cancel.load(Ordering::Relaxed))
+    }
+
+    /// Cancellable variant of [`Self::from_shared_bytes`] taking a closure predicate.
+    pub fn from_shared_bytes_with(
+        bytes: Bytes,
+        mut should_cancel: impl FnMut() -> bool,
+    ) -> Option<TextDoc> {
+        if should_cancel() {
+            return None;
+        }
+        let backing = TextBacking::from_shared_bytes(bytes);
+        Self::from_backing_cancellable(backing, should_cancel)
+    }
+
+    fn from_backing_cancellable(
+        text: TextBacking,
+        should_cancel: impl FnMut() -> bool,
+    ) -> Option<TextDoc> {
+        let lines = LineIndex::build_cancellable(text.as_str().as_bytes(), should_cancel)?;
+        // 按字节数取最长行（用于虚拟列表的横向宽度测量）；O(行数)，在后台线程执行
+        let longest_line = (0..lines.len()).max_by_key(|ix| lines.span(*ix).len());
+        Some(TextDoc {
+            text,
+            lines,
+            longest_line,
+        })
+    }
+
+    /// Constructs a `TextDoc` from prebuilt owned text and precomputed index/longest line.
+    pub(crate) fn from_parts(
+        text: String,
+        lines: LineIndex,
+        longest_line: Option<usize>,
+    ) -> TextDoc {
+        TextDoc {
+            text: TextBacking::Owned(text),
+            lines,
+            longest_line,
+        }
+    }
+
+    /// Whether this document is zero-copy backed by a shared `Bytes` allocation.
+    pub fn is_shared_bytes(&self) -> bool {
+        matches!(self.text, TextBacking::Bytes(_))
+    }
+
     pub fn text(&self) -> &str {
-        &self.text
+        self.text.as_str()
     }
 
     pub fn len_bytes(&self) -> usize {
-        self.text.len()
+        self.text.as_str().len()
     }
 
     pub fn line_count(&self) -> usize {
@@ -78,12 +172,12 @@ impl TextDoc {
 
     /// 文本缓冲 + 索引占用的堆内存（性能回归测试用；按 capacity 计）。
     pub fn heap_bytes(&self) -> usize {
-        self.text.capacity() + self.lines.heap_bytes()
+        self.text.heap_bytes() + self.lines.heap_bytes()
     }
 
     /// 第 `ix` 行文本，不含行尾 `\n` / `\r\n`。越界 panic。
     pub fn line(&self, ix: usize) -> &str {
-        let s = &self.text[self.lines.span(ix)];
+        let s = &self.text.as_str()[self.lines.span(ix)];
         let s = s.strip_suffix('\n').unwrap_or(s);
         s.strip_suffix('\r').unwrap_or(s)
     }
@@ -116,7 +210,7 @@ impl TextDoc {
         } else {
             (end, start)
         };
-        &self.text[start..end]
+        &self.text.as_str()[start..end]
     }
 }
 
@@ -246,6 +340,43 @@ mod tests {
     fn cancellation_propagates() {
         assert!(TextDoc::new_cancellable("x".to_string(), || true).is_none());
         assert!(TextDoc::from_bytes_cancellable(b"x".to_vec(), || true).is_none());
+        let cancel = AtomicBool::new(true);
+        assert!(
+            TextDoc::from_shared_bytes_cancellable(Bytes::from_static(b"x"), &cancel).is_none()
+        );
+    }
+
+    #[test]
+    fn shared_bytes_is_zero_copy_for_valid_utf8_and_lossy_for_invalid() {
+        let raw = Bytes::from(b"first\nsecond line\r\n\xe5\x90\x8d".to_vec());
+        let raw_ptr = raw.as_ptr();
+        let doc = TextDoc::from_shared_bytes(raw.clone());
+        assert!(doc.is_shared_bytes());
+        assert_eq!(
+            doc.text().as_ptr(),
+            raw_ptr,
+            "valid UTF-8 Bytes must be referenced zero-copy"
+        );
+        assert_eq!(doc.line_count(), 3);
+        assert_eq!(doc.line(0), "first");
+        assert_eq!(doc.line(1), "second line");
+        assert_eq!(doc.line(2), "名");
+        assert_eq!(doc.longest_line(), Some(1));
+        assert_eq!(
+            doc.slice(LinePos { line: 0, col: 2 }, LinePos { line: 1, col: 6 }),
+            "rst\nsecond"
+        );
+
+        let cancel = AtomicBool::new(false);
+        let doc_atomic = TextDoc::from_shared_bytes_cancellable(raw.clone(), &cancel).unwrap();
+        assert!(doc_atomic.is_shared_bytes());
+        assert_eq!(doc_atomic.text().as_ptr(), raw_ptr);
+
+        // Invalid UTF-8 falls back to lossy owned String.
+        let invalid = Bytes::from(vec![b'a', 0xFF, b'b']);
+        let lossy = TextDoc::from_shared_bytes(invalid);
+        assert!(!lossy.is_shared_bytes());
+        assert_eq!(lossy.line(0), "a\u{FFFD}b");
     }
 
     #[test]

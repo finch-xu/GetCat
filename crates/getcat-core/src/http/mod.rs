@@ -21,7 +21,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use bytes::{Bytes, BytesMut};
+use bytes::Bytes;
 use futures::StreamExt;
 use reqwest::header::{
     ACCEPT_ENCODING, CONTENT_LENGTH, CONTENT_TYPE, HeaderMap, HeaderName, HeaderValue,
@@ -195,6 +195,14 @@ impl BodyStore {
         }
     }
 
+    /// Cheap reference-counted handle to the in-memory bytes; `None` when spilled to disk.
+    pub fn memory_bytes(&self) -> Option<Bytes> {
+        match self {
+            BodyStore::Memory(b) => Some(b.clone()),
+            BodyStore::Spilled { .. } => None,
+        }
+    }
+
     /// 前 `n` 字节：Memory 取切片；Spilled 取 head 的切片（最多 HEAD_BYTES）。
     pub fn head(&self, n: usize) -> &[u8] {
         let bytes: &[u8] = match self {
@@ -215,10 +223,16 @@ impl BodyStore {
 
 /// Buffer size for spilled response writes to amortize tokio `spawn_blocking` dispatches.
 const SPILL_WRITE_BUF_BYTES: usize = 256 * 1024;
+/// Above this in-memory buffer capacity, chunked/unknown-length responses grow in fixed
+/// [`SINK_GROWTH_STEP`] increments instead of 2× doubling.
+const SINK_CHUNKED_THRESHOLD: usize = 16 * 1024 * 1024;
+const SINK_GROWTH_STEP: usize = 8 * 1024 * 1024;
+/// Shrink trailing unused capacity before freezing into `Bytes` if excess exceeds this threshold.
+const SINK_SHRINK_EXCESS: usize = 4 * 1024 * 1024;
 
 /// 接收端：先进内存，超过阈值时把已收内容写入临时文件并继续追加。
 enum Sink {
-    Memory(BytesMut),
+    Memory(Vec<u8>),
     Disk {
         file: tokio::io::BufWriter<tokio::fs::File>,
         guard: SpillFile,
@@ -233,8 +247,8 @@ fn spill_err(e: std::io::Error) -> RequestError {
 
 impl Sink {
     fn with_capacity(expected: Option<u64>, threshold: u64) -> Sink {
-        Sink::Memory(BytesMut::with_capacity(
-            expected.unwrap_or(0).min(threshold) as usize,
+        Sink::Memory(Vec::with_capacity(
+            expected.unwrap_or(0).min(threshold) as usize
         ))
     }
 
@@ -251,7 +265,7 @@ impl Sink {
             Sink::Memory(buf) if (buf.len() + chunk.len()) as u64 > threshold
         );
         if must_spill {
-            let Sink::Memory(buf) = std::mem::replace(self, Sink::Memory(BytesMut::new())) else {
+            let Sink::Memory(buf) = std::mem::replace(self, Sink::Memory(Vec::new())) else {
                 unreachable!("checked above");
             };
             let (guard, file) = SpillFile::create().map_err(spill_err)?;
@@ -269,7 +283,17 @@ impl Sink {
             };
         }
         match self {
-            Sink::Memory(buf) => buf.extend_from_slice(chunk),
+            Sink::Memory(buf) => {
+                let needed = buf.len().saturating_add(chunk.len());
+                if needed > buf.capacity() && buf.capacity() >= SINK_CHUNKED_THRESHOLD {
+                    let cap_limit = usize::try_from(threshold).unwrap_or(usize::MAX);
+                    let target = needed
+                        .max(buf.capacity().saturating_add(SINK_GROWTH_STEP))
+                        .min(cap_limit);
+                    buf.reserve_exact(target.saturating_sub(buf.len()));
+                }
+                buf.extend_from_slice(chunk);
+            }
             Sink::Disk {
                 file, head, len, ..
             } => {
@@ -286,7 +310,12 @@ impl Sink {
 
     async fn finish(self) -> Result<BodyStore, RequestError> {
         match self {
-            Sink::Memory(buf) => Ok(BodyStore::Memory(buf.freeze())),
+            Sink::Memory(mut buf) => {
+                if buf.capacity() - buf.len() > SINK_SHRINK_EXCESS {
+                    buf.shrink_to_fit();
+                }
+                Ok(BodyStore::Memory(Bytes::from(buf)))
+            }
             Sink::Disk {
                 mut file,
                 guard,
@@ -561,17 +590,16 @@ struct ClientsInner {
 
 impl HttpClients {
     fn new(settings: &RequestSettings, jar: Option<&SharedJar>, identity: Option<Vec<u8>>) -> Self {
-        let clients = HttpClients {
+        // Defer building even the default client until first request so cold startup does not
+        // synchronously load platform TLS trust stores or query OS proxy settings before first paint.
+        HttpClients {
             inner: Arc::new(ClientsInner {
                 settings: settings.clone(),
                 jar: jar.cloned(),
                 identity,
                 built: Mutex::default(),
             }),
-        };
-        // 默认组合立即建好：启动后第一个请求不必等
-        clients.get(ClientKey::default());
-        clients
+        }
     }
 
     pub fn get(&self, key: impl Into<ClientKey>) -> Client {
@@ -1424,10 +1452,11 @@ async fn receive(
         sink.push(&chunk, spill_threshold).await?;
         if let Some(tx) = &progress {
             if forward_chunks {
-                // 接收端被 drop（取消 / 重发）时发送失败：继续收完即可，错误不致命
+                // 接收端被 drop（取消 / 重发）时发送失败：继续收完即可，错误不致命。
+                // SSE chunks already carry byte counts; skip redundant Progress events that would
+                // bypass the UI's SSE notify coalescing window.
                 let _ = tx.send(StreamEvent::Chunk(chunk)).await;
-            }
-            if last_report.elapsed() >= progress_interval {
+            } else if last_report.elapsed() >= progress_interval {
                 let _ = tx.try_send(StreamEvent::Progress(Progress {
                     received: sink.len(),
                     total,
@@ -1438,7 +1467,7 @@ async fn receive(
         }
     }
     let duration = started.elapsed();
-    if let Some(tx) = &progress {
+    if !forward_chunks && let Some(tx) = &progress {
         let _ = tx.try_send(StreamEvent::Progress(Progress {
             received: sink.len(),
             total,
@@ -1930,12 +1959,49 @@ mod tests {
                     assert!(crate::sse::is_sse(content_type.as_deref()));
                 }
                 StreamEvent::Chunk(c) => chunks.extend_from_slice(&c),
-                StreamEvent::Progress(_) | StreamEvent::Timeline(_) => {}
+                StreamEvent::Progress(_) => {
+                    panic!("SSE responses must not emit redundant Progress events")
+                }
+                StreamEvent::Timeline(_) => {}
             }
         }
         assert!(saw_head);
         assert_eq!(chunks, body.as_bytes(), "chunks must reassemble the body");
         assert_eq!(resp.body.memory().unwrap(), body.as_bytes());
+    }
+
+    #[test]
+    fn http_clients_builds_default_client_lazily() {
+        let clients = build_clients();
+        assert!(
+            clients.inner.built.lock().unwrap().is_empty(),
+            "HttpClients::new must not eagerly initialize reqwest/TLS before first request"
+        );
+        let _ = clients.get(ClientKey::default());
+        assert_eq!(clients.inner.built.lock().unwrap().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn chunked_sink_uses_stepped_growth_above_threshold_and_shrinks_excess() {
+        let mut sink = Sink::with_capacity(None, MAX_BODY_BYTES);
+        let chunk = vec![b'a'; 1024 * 1024];
+        // Push 19 MiB without Content-Length: past 16 MiB it grows by +8 MiB (to 24 MiB) instead
+        // of doubling to 32 MiB, then finish() shrinks >4 MiB excess before freezing to Bytes.
+        for _ in 0..19 {
+            sink.push(&chunk, MAX_BODY_BYTES).await.unwrap();
+        }
+        if let Sink::Memory(ref buf) = sink {
+            assert!(
+                buf.capacity() <= 24 * 1024 * 1024,
+                "expected stepped growth <= 24 MiB, got {} bytes",
+                buf.capacity()
+            );
+        } else {
+            panic!("expected in-memory sink");
+        }
+        let body = sink.finish().await.unwrap();
+        assert_eq!(body.len(), 19 * 1024 * 1024);
+        assert_eq!(body.memory_bytes().unwrap().len(), 19 * 1024 * 1024);
     }
 
     /// 声明 `Accept: text/event-stream` 或 JSON 体带 `"stream": true` 时，自动发

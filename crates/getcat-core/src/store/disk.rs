@@ -233,17 +233,14 @@ impl Layout {
         };
         let mut probe = temp_file_in(&self.shared_root, perms).map_err(|e| self.unwritable(e))?;
         probe.write_all(b"probe").map_err(|e| self.unwritable(e))?;
-        probe.as_file().sync_all().map_err(|e| self.unwritable(e))?;
+        // Creating, writing, and unlinking the temp file already verifies directory writability;
+        // omit `sync_all()` so startup does not stall on APFS `F_FULLFSYNC`.
         probe.close().map_err(|e| self.unwritable(e))?;
         if self.is_split() {
             let mut local_probe = temp_file_in(&self.local_root, FilePerms::Private)
                 .map_err(|e| self.unwritable(e))?;
             local_probe
                 .write_all(b"probe")
-                .map_err(|e| self.unwritable(e))?;
-            local_probe
-                .as_file()
-                .sync_all()
                 .map_err(|e| self.unwritable(e))?;
             local_probe.close().map_err(|e| self.unwritable(e))?;
         }

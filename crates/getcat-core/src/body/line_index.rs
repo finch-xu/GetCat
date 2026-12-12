@@ -16,6 +16,18 @@ impl LineIndex {
         Self::build_cancellable(bytes, || false).expect("never cancelled")
     }
 
+    /// Constructs a `LineIndex` from precomputed line starts and total byte length.
+    ///
+    /// Caller guarantees `starts` matches `LineIndex::build` invariants (empty iff `total_len == 0`,
+    /// `starts[0] == 0`, strictly increasing, and every offset `< total_len`).
+    pub(crate) fn from_parts(starts: Vec<u32>, total_len: usize) -> LineIndex {
+        debug_assert!(total_len <= u32::MAX as usize);
+        debug_assert_eq!(starts.is_empty(), total_len == 0);
+        debug_assert!(starts.first().is_none_or(|&s| s == 0));
+        debug_assert!(starts.last().is_none_or(|&s| (s as usize) < total_len));
+        LineIndex { starts, total_len }
+    }
+
     /// 每 CHECK_INTERVAL 字节至少检查一次取消（含偏移 0），与换行密度无关；返回 None 表示已取消。
     pub fn build_cancellable(
         bytes: &[u8],
@@ -28,13 +40,22 @@ impl LineIndex {
         if should_cancel() {
             return None;
         }
-        // 先数一遍换行拿到精确行数：多一次 memchr 扫描（64 MiB 约 10–30 ms，在后台线程），
-        // 换来 Vec 不再倍增扩容——峰值内存等于最终值，也不需要 shrink_to_fit。
+        // Pass 1: count newlines in CHECK_INTERVAL chunks so cancellation never blocks on a full scan,
+        // while keeping exact Vec capacity without doubling reallocations.
         let line_count = if bytes.is_empty() {
             0
         } else {
-            let newlines = memchr::memchr_iter(b'\n', bytes).count();
-            // 末尾的换行不多算一行
+            let mut newlines = 0usize;
+            let mut chunk_start = 0usize;
+            while chunk_start < bytes.len() {
+                let chunk_end = (chunk_start + CHECK_INTERVAL).min(bytes.len());
+                newlines += memchr::memchr_iter(b'\n', &bytes[chunk_start..chunk_end]).count();
+                chunk_start = chunk_end;
+                if chunk_start < bytes.len() && should_cancel() {
+                    return None;
+                }
+            }
+            // Trailing newline does not start a new line.
             newlines + usize::from(bytes[bytes.len() - 1] != b'\n')
         };
         let mut starts: Vec<u32> = Vec::with_capacity(line_count);
@@ -175,5 +196,18 @@ mod tests {
                 bytes.len()
             );
         }
+    }
+
+    #[test]
+    fn pass_one_cancels_before_allocating_full_index() {
+        let big = vec![b'\n'; 3 * CHECK_INTERVAL + 1];
+        let mut calls = 0;
+        let out = LineIndex::build_cancellable(&big, || {
+            calls += 1;
+            // Cancel after the first CHECK_INTERVAL chunk of Pass 1.
+            calls == 2
+        });
+        assert_eq!(out, None);
+        assert_eq!(calls, 2);
     }
 }

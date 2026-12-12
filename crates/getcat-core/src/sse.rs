@@ -5,7 +5,11 @@
 //! 三种主流大模型流格式（OpenAI Chat Completions / OpenAI Responses /
 //! Anthropic Messages），从事件里抽出增量文本与 token 用量。
 
-use serde_json::Value;
+use std::borrow::Cow;
+use std::fmt;
+
+use serde::Deserialize;
+use serde::de::{Deserializer, IgnoredAny, MapAccess, SeqAccess, Visitor};
 
 /// Content-Type 是否为 SSE。参数是完整的头值（可带 `; charset=utf-8` 参数）。
 pub fn is_sse(content_type: Option<&str>) -> bool {
@@ -58,7 +62,11 @@ impl SseParser {
                 out.push(ev);
             }
         }
-        self.buf.drain(..start);
+        if start == self.buf.len() {
+            self.buf.clear();
+        } else if start > 0 {
+            self.buf.drain(..start);
+        }
         out
     }
 
@@ -165,14 +173,34 @@ impl LlmStream {
         if event.data == "[DONE]" {
             return false;
         }
-        let Ok(v) = serde_json::from_str::<Value>(&event.data) else {
+        let Ok(payload) = serde_json::from_str::<SsePayload<'_>>(&event.data) else {
             return false;
         };
-        self.merge_usage(&v);
-        let delta = extract_delta(&v);
+        for u in [payload.usage, payload.response, payload.message]
+            .into_iter()
+            .flatten()
+        {
+            if let Some(n) = u.prompt_tokens.or(u.input_tokens) {
+                self.usage.input_tokens = Some(n);
+            }
+            if let Some(n) = u.completion_tokens.or(u.output_tokens) {
+                self.usage.output_tokens = Some(n);
+            }
+        }
+        let delta = payload.choices.or(match payload.kind.as_deref() {
+            Some("response.output_text.delta") => match payload.delta {
+                TopDelta::Text(s) => Some(s),
+                _ => None,
+            },
+            Some("content_block_delta") => match payload.delta {
+                TopDelta::ObjText(s) => Some(s),
+                _ => None,
+            },
+            _ => None,
+        });
         match delta {
             Some(d) if !d.is_empty() => {
-                self.text.push_str(d);
+                self.text.push_str(&d);
                 true
             }
             _ => false,
@@ -182,41 +210,473 @@ impl LlmStream {
     pub fn has_text(&self) -> bool {
         !self.text.is_empty()
     }
+}
 
-    fn merge_usage(&mut self, v: &Value) {
-        // OpenAI Chat Completions：末块 `usage`（需 stream_options.include_usage）
-        let openai = &v["usage"];
-        // OpenAI Responses：response.completed 事件的 `response.usage`
-        let responses = &v["response"]["usage"];
-        // Anthropic：message_start 的 `message.usage`（input），message_delta 的 `usage`（output）
-        let anthropic_start = &v["message"]["usage"];
-        for u in [openai, responses, anthropic_start] {
-            if let Some(n) = u["prompt_tokens"].as_u64().or(u["input_tokens"].as_u64()) {
-                self.usage.input_tokens = Some(n);
-            }
-            if let Some(n) = u["completion_tokens"]
-                .as_u64()
-                .or(u["output_tokens"].as_u64())
-            {
-                self.usage.output_tokens = Some(n);
-            }
+/// Minimal zero-DOM representation of supported LLM SSE event payloads.
+/// Unknown keys are skipped via `serde`, and mismatched field types are tolerated silently so
+/// non-LLM JSON events never fail parsing of valid sibling fields.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct SsePayload<'a> {
+    #[serde(borrow, deserialize_with = "de_first_choice_content")]
+    choices: Option<Cow<'a, str>>,
+    #[serde(rename = "type", borrow, deserialize_with = "de_opt_str")]
+    kind: Option<Cow<'a, str>>,
+    #[serde(borrow, deserialize_with = "de_top_delta")]
+    delta: TopDelta<'a>,
+    #[serde(deserialize_with = "de_opt_usage")]
+    usage: Option<UsageFields>,
+    #[serde(deserialize_with = "de_opt_usage_holder")]
+    response: Option<UsageFields>,
+    #[serde(deserialize_with = "de_opt_usage_holder")]
+    message: Option<UsageFields>,
+}
+
+#[derive(Default, Clone, Copy)]
+struct UsageFields {
+    prompt_tokens: Option<u64>,
+    input_tokens: Option<u64>,
+    completion_tokens: Option<u64>,
+    output_tokens: Option<u64>,
+}
+
+#[derive(Default)]
+enum TopDelta<'a> {
+    #[default]
+    None,
+    /// OpenAI Responses: `"delta": "text"`
+    Text(Cow<'a, str>),
+    /// Anthropic Messages: `"delta": { "text": "..." }`
+    ObjText(Cow<'a, str>),
+}
+
+fn drain_seq<'de, A: SeqAccess<'de>>(mut seq: A) -> Result<(), A::Error> {
+    while seq.next_element::<IgnoredAny>()?.is_some() {}
+    Ok(())
+}
+
+fn drain_map<'de, A: MapAccess<'de>>(mut map: A) -> Result<(), A::Error> {
+    while map.next_entry::<IgnoredAny, IgnoredAny>()?.is_some() {}
+    Ok(())
+}
+
+fn de_opt_str<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<Cow<'de, str>>, D::Error> {
+    struct OptStrVisitor;
+    impl<'de> Visitor<'de> for OptStrVisitor {
+        type Value = Option<Cow<'de, str>>;
+        fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+            f.write_str("optional string")
         }
+        fn visit_borrowed_str<E>(self, v: &'de str) -> Result<Self::Value, E> {
+            Ok(Some(Cow::Borrowed(v)))
+        }
+        fn visit_str<E>(self, v: &str) -> Result<Self::Value, E> {
+            Ok(Some(Cow::Owned(v.to_owned())))
+        }
+        fn visit_string<E>(self, v: String) -> Result<Self::Value, E> {
+            Ok(Some(Cow::Owned(v)))
+        }
+        fn visit_unit<E>(self) -> Result<Self::Value, E> {
+            Ok(None)
+        }
+        fn visit_bool<E>(self, _: bool) -> Result<Self::Value, E> {
+            Ok(None)
+        }
+        fn visit_i64<E>(self, _: i64) -> Result<Self::Value, E> {
+            Ok(None)
+        }
+        fn visit_u64<E>(self, _: u64) -> Result<Self::Value, E> {
+            Ok(None)
+        }
+        fn visit_f64<E>(self, _: f64) -> Result<Self::Value, E> {
+            Ok(None)
+        }
+        fn visit_seq<A: SeqAccess<'de>>(self, seq: A) -> Result<Self::Value, A::Error> {
+            drain_seq(seq)?;
+            Ok(None)
+        }
+        fn visit_map<A: MapAccess<'de>>(self, map: A) -> Result<Self::Value, A::Error> {
+            drain_map(map)?;
+            Ok(None)
+        }
+    }
+    deserializer.deserialize_any(OptStrVisitor)
+}
+
+fn de_opt_u64<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<u64>, D::Error> {
+    struct OptU64Visitor;
+    impl<'de> Visitor<'de> for OptU64Visitor {
+        type Value = Option<u64>;
+        fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+            f.write_str("optional u64")
+        }
+        fn visit_u64<E>(self, v: u64) -> Result<Self::Value, E> {
+            Ok(Some(v))
+        }
+        fn visit_i64<E>(self, v: i64) -> Result<Self::Value, E> {
+            Ok(u64::try_from(v).ok())
+        }
+        fn visit_unit<E>(self) -> Result<Self::Value, E> {
+            Ok(None)
+        }
+        fn visit_bool<E>(self, _: bool) -> Result<Self::Value, E> {
+            Ok(None)
+        }
+        fn visit_f64<E>(self, _: f64) -> Result<Self::Value, E> {
+            Ok(None)
+        }
+        fn visit_str<E>(self, _: &str) -> Result<Self::Value, E> {
+            Ok(None)
+        }
+        fn visit_seq<A: SeqAccess<'de>>(self, seq: A) -> Result<Self::Value, A::Error> {
+            drain_seq(seq)?;
+            Ok(None)
+        }
+        fn visit_map<A: MapAccess<'de>>(self, map: A) -> Result<Self::Value, A::Error> {
+            drain_map(map)?;
+            Ok(None)
+        }
+    }
+    deserializer.deserialize_any(OptU64Visitor)
+}
+
+struct TolerantU64(Option<u64>);
+
+impl<'de> Deserialize<'de> for TolerantU64 {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        de_opt_u64(deserializer).map(TolerantU64)
     }
 }
 
-/// 从一个流事件的 JSON 里抽出增量文本；认不出格式时 None。
-fn extract_delta(v: &Value) -> Option<&str> {
-    // OpenAI Chat Completions：choices[0].delta.content
-    if let Some(s) = v["choices"][0]["delta"]["content"].as_str() {
-        return Some(s);
+struct TolerantStr<'a>(Option<Cow<'a, str>>);
+
+impl<'de> Deserialize<'de> for TolerantStr<'de> {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        de_opt_str(deserializer).map(TolerantStr)
     }
-    match v["type"].as_str() {
-        // OpenAI Responses：response.output_text.delta 的顶层 delta 字符串
-        Some("response.output_text.delta") => v["delta"].as_str(),
-        // Anthropic：content_block_delta 的 delta.text（thinking 流是 delta.thinking，不拼）
-        Some("content_block_delta") => v["delta"]["text"].as_str(),
-        _ => None,
+}
+
+struct BorrowedKey<'a>(Cow<'a, str>);
+
+impl<'de> Deserialize<'de> for BorrowedKey<'de> {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct KeyVisitor;
+        impl<'de> Visitor<'de> for KeyVisitor {
+            type Value = BorrowedKey<'de>;
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("object key")
+            }
+            fn visit_borrowed_str<E>(self, v: &'de str) -> Result<Self::Value, E> {
+                Ok(BorrowedKey(Cow::Borrowed(v)))
+            }
+            fn visit_str<E>(self, v: &str) -> Result<Self::Value, E> {
+                Ok(BorrowedKey(Cow::Owned(v.to_owned())))
+            }
+            fn visit_string<E>(self, v: String) -> Result<Self::Value, E> {
+                Ok(BorrowedKey(Cow::Owned(v)))
+            }
+        }
+        deserializer.deserialize_str(KeyVisitor)
     }
+}
+
+fn de_opt_usage<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<UsageFields>, D::Error> {
+    struct OptUsageVisitor;
+    impl<'de> Visitor<'de> for OptUsageVisitor {
+        type Value = Option<UsageFields>;
+        fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+            f.write_str("optional usage object")
+        }
+        fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+            let mut usage = UsageFields::default();
+            while let Some(key) = map.next_key::<BorrowedKey<'de>>()? {
+                match key.0.as_ref() {
+                    "prompt_tokens" => usage.prompt_tokens = map.next_value::<TolerantU64>()?.0,
+                    "input_tokens" => usage.input_tokens = map.next_value::<TolerantU64>()?.0,
+                    "completion_tokens" => {
+                        usage.completion_tokens = map.next_value::<TolerantU64>()?.0;
+                    }
+                    "output_tokens" => usage.output_tokens = map.next_value::<TolerantU64>()?.0,
+                    _ => {
+                        let _ = map.next_value::<IgnoredAny>()?;
+                    }
+                }
+            }
+            Ok(Some(usage))
+        }
+        fn visit_unit<E>(self) -> Result<Self::Value, E> {
+            Ok(None)
+        }
+        fn visit_bool<E>(self, _: bool) -> Result<Self::Value, E> {
+            Ok(None)
+        }
+        fn visit_i64<E>(self, _: i64) -> Result<Self::Value, E> {
+            Ok(None)
+        }
+        fn visit_u64<E>(self, _: u64) -> Result<Self::Value, E> {
+            Ok(None)
+        }
+        fn visit_f64<E>(self, _: f64) -> Result<Self::Value, E> {
+            Ok(None)
+        }
+        fn visit_str<E>(self, _: &str) -> Result<Self::Value, E> {
+            Ok(None)
+        }
+        fn visit_seq<A: SeqAccess<'de>>(self, seq: A) -> Result<Self::Value, A::Error> {
+            drain_seq(seq)?;
+            Ok(None)
+        }
+    }
+    deserializer.deserialize_any(OptUsageVisitor)
+}
+
+struct TolerantUsage(Option<UsageFields>);
+
+impl<'de> Deserialize<'de> for TolerantUsage {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        de_opt_usage(deserializer).map(TolerantUsage)
+    }
+}
+
+fn de_opt_usage_holder<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<UsageFields>, D::Error> {
+    struct HolderVisitor;
+    impl<'de> Visitor<'de> for HolderVisitor {
+        type Value = Option<UsageFields>;
+        fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+            f.write_str("optional object containing usage")
+        }
+        fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+            let mut usage = None;
+            while let Some(key) = map.next_key::<BorrowedKey<'de>>()? {
+                if key.0.as_ref() == "usage" {
+                    usage = map.next_value::<TolerantUsage>()?.0;
+                } else {
+                    let _ = map.next_value::<IgnoredAny>()?;
+                }
+            }
+            Ok(usage)
+        }
+        fn visit_unit<E>(self) -> Result<Self::Value, E> {
+            Ok(None)
+        }
+        fn visit_bool<E>(self, _: bool) -> Result<Self::Value, E> {
+            Ok(None)
+        }
+        fn visit_i64<E>(self, _: i64) -> Result<Self::Value, E> {
+            Ok(None)
+        }
+        fn visit_u64<E>(self, _: u64) -> Result<Self::Value, E> {
+            Ok(None)
+        }
+        fn visit_f64<E>(self, _: f64) -> Result<Self::Value, E> {
+            Ok(None)
+        }
+        fn visit_str<E>(self, _: &str) -> Result<Self::Value, E> {
+            Ok(None)
+        }
+        fn visit_seq<A: SeqAccess<'de>>(self, seq: A) -> Result<Self::Value, A::Error> {
+            drain_seq(seq)?;
+            Ok(None)
+        }
+    }
+    deserializer.deserialize_any(HolderVisitor)
+}
+
+struct ChoiceDeltaContent<'a>(Option<Cow<'a, str>>);
+
+impl<'de> Deserialize<'de> for ChoiceDeltaContent<'de> {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct DeltaVisitor;
+        impl<'de> Visitor<'de> for DeltaVisitor {
+            type Value = ChoiceDeltaContent<'de>;
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("choice delta object")
+            }
+            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+                let mut content = None;
+                while let Some(key) = map.next_key::<BorrowedKey<'de>>()? {
+                    if key.0.as_ref() == "content" {
+                        content = map.next_value::<TolerantStr<'de>>()?.0;
+                    } else {
+                        let _ = map.next_value::<IgnoredAny>()?;
+                    }
+                }
+                Ok(ChoiceDeltaContent(content))
+            }
+            fn visit_unit<E>(self) -> Result<Self::Value, E> {
+                Ok(ChoiceDeltaContent(None))
+            }
+            fn visit_bool<E>(self, _: bool) -> Result<Self::Value, E> {
+                Ok(ChoiceDeltaContent(None))
+            }
+            fn visit_i64<E>(self, _: i64) -> Result<Self::Value, E> {
+                Ok(ChoiceDeltaContent(None))
+            }
+            fn visit_u64<E>(self, _: u64) -> Result<Self::Value, E> {
+                Ok(ChoiceDeltaContent(None))
+            }
+            fn visit_f64<E>(self, _: f64) -> Result<Self::Value, E> {
+                Ok(ChoiceDeltaContent(None))
+            }
+            fn visit_str<E>(self, _: &str) -> Result<Self::Value, E> {
+                Ok(ChoiceDeltaContent(None))
+            }
+            fn visit_seq<A: SeqAccess<'de>>(self, seq: A) -> Result<Self::Value, A::Error> {
+                drain_seq(seq)?;
+                Ok(ChoiceDeltaContent(None))
+            }
+        }
+        deserializer.deserialize_any(DeltaVisitor)
+    }
+}
+
+struct FirstChoice<'a>(Option<Cow<'a, str>>);
+
+impl<'de> Deserialize<'de> for FirstChoice<'de> {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct ChoiceVisitor;
+        impl<'de> Visitor<'de> for ChoiceVisitor {
+            type Value = FirstChoice<'de>;
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("choice object")
+            }
+            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+                let mut content = None;
+                while let Some(key) = map.next_key::<BorrowedKey<'de>>()? {
+                    if key.0.as_ref() == "delta" {
+                        content = map.next_value::<ChoiceDeltaContent<'de>>()?.0;
+                    } else {
+                        let _ = map.next_value::<IgnoredAny>()?;
+                    }
+                }
+                Ok(FirstChoice(content))
+            }
+            fn visit_unit<E>(self) -> Result<Self::Value, E> {
+                Ok(FirstChoice(None))
+            }
+            fn visit_bool<E>(self, _: bool) -> Result<Self::Value, E> {
+                Ok(FirstChoice(None))
+            }
+            fn visit_i64<E>(self, _: i64) -> Result<Self::Value, E> {
+                Ok(FirstChoice(None))
+            }
+            fn visit_u64<E>(self, _: u64) -> Result<Self::Value, E> {
+                Ok(FirstChoice(None))
+            }
+            fn visit_f64<E>(self, _: f64) -> Result<Self::Value, E> {
+                Ok(FirstChoice(None))
+            }
+            fn visit_str<E>(self, _: &str) -> Result<Self::Value, E> {
+                Ok(FirstChoice(None))
+            }
+            fn visit_seq<A: SeqAccess<'de>>(self, seq: A) -> Result<Self::Value, A::Error> {
+                drain_seq(seq)?;
+                Ok(FirstChoice(None))
+            }
+        }
+        deserializer.deserialize_any(ChoiceVisitor)
+    }
+}
+
+fn de_first_choice_content<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<Cow<'de, str>>, D::Error> {
+    struct ChoicesVisitor;
+    impl<'de> Visitor<'de> for ChoicesVisitor {
+        type Value = Option<Cow<'de, str>>;
+        fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+            f.write_str("choices array")
+        }
+        fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
+            let first = seq
+                .next_element::<FirstChoice<'de>>()?
+                .and_then(|choice| choice.0);
+            drain_seq(seq)?;
+            Ok(first)
+        }
+        fn visit_unit<E>(self) -> Result<Self::Value, E> {
+            Ok(None)
+        }
+        fn visit_bool<E>(self, _: bool) -> Result<Self::Value, E> {
+            Ok(None)
+        }
+        fn visit_i64<E>(self, _: i64) -> Result<Self::Value, E> {
+            Ok(None)
+        }
+        fn visit_u64<E>(self, _: u64) -> Result<Self::Value, E> {
+            Ok(None)
+        }
+        fn visit_f64<E>(self, _: f64) -> Result<Self::Value, E> {
+            Ok(None)
+        }
+        fn visit_str<E>(self, _: &str) -> Result<Self::Value, E> {
+            Ok(None)
+        }
+        fn visit_map<A: MapAccess<'de>>(self, map: A) -> Result<Self::Value, A::Error> {
+            drain_map(map)?;
+            Ok(None)
+        }
+    }
+    deserializer.deserialize_any(ChoicesVisitor)
+}
+
+fn de_top_delta<'de, D: Deserializer<'de>>(deserializer: D) -> Result<TopDelta<'de>, D::Error> {
+    struct TopDeltaVisitor;
+    impl<'de> Visitor<'de> for TopDeltaVisitor {
+        type Value = TopDelta<'de>;
+        fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+            f.write_str("delta string or object")
+        }
+        fn visit_borrowed_str<E>(self, v: &'de str) -> Result<Self::Value, E> {
+            Ok(TopDelta::Text(Cow::Borrowed(v)))
+        }
+        fn visit_str<E>(self, v: &str) -> Result<Self::Value, E> {
+            Ok(TopDelta::Text(Cow::Owned(v.to_owned())))
+        }
+        fn visit_string<E>(self, v: String) -> Result<Self::Value, E> {
+            Ok(TopDelta::Text(Cow::Owned(v)))
+        }
+        fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+            let mut text = None;
+            while let Some(key) = map.next_key::<BorrowedKey<'de>>()? {
+                if key.0.as_ref() == "text" {
+                    text = map.next_value::<TolerantStr<'de>>()?.0;
+                } else {
+                    let _ = map.next_value::<IgnoredAny>()?;
+                }
+            }
+            Ok(match text {
+                Some(t) => TopDelta::ObjText(t),
+                None => TopDelta::None,
+            })
+        }
+        fn visit_unit<E>(self) -> Result<Self::Value, E> {
+            Ok(TopDelta::None)
+        }
+        fn visit_bool<E>(self, _: bool) -> Result<Self::Value, E> {
+            Ok(TopDelta::None)
+        }
+        fn visit_i64<E>(self, _: i64) -> Result<Self::Value, E> {
+            Ok(TopDelta::None)
+        }
+        fn visit_u64<E>(self, _: u64) -> Result<Self::Value, E> {
+            Ok(TopDelta::None)
+        }
+        fn visit_f64<E>(self, _: f64) -> Result<Self::Value, E> {
+            Ok(TopDelta::None)
+        }
+        fn visit_seq<A: SeqAccess<'de>>(self, seq: A) -> Result<Self::Value, A::Error> {
+            drain_seq(seq)?;
+            Ok(TopDelta::None)
+        }
+    }
+    deserializer.deserialize_any(TopDeltaVisitor)
 }
 
 #[cfg(test)]
@@ -374,5 +834,36 @@ mod tests {
         assert!(!s.push(&ev(None, r#"{"choices":[{"delta":{"content":""}}]}"#)));
         assert!(!s.has_text());
         assert!(s.usage.is_empty());
+    }
+
+    #[test]
+    fn zero_dom_parser_handles_escapes_extra_choices_thinking_and_mismatched_types() {
+        let mut s = LlmStream::new();
+        // Escaped quotes, newlines, and unicode escapes in OpenAI delta + ignored second choice.
+        assert!(s.push(&ev(
+            None,
+            r#"{"id":"cmpl-1","choices":[{"index":0,"delta":{"role":"assistant","content":"line1\n\"quoted\"\u0021"}},{"index":1,"delta":{"content":"ignored"}}]}"#
+        )));
+        // Anthropic thinking delta must be ignored.
+        assert!(!s.push(&ev(
+            Some("content_block_delta"),
+            r#"{"type":"content_block_delta","delta":{"type":"thinking_delta","thinking":"secret"}}"#
+        )));
+        // OpenAI Responses delta with escape sequence.
+        assert!(s.push(&ev(
+            Some("response.output_text.delta"),
+            r#"{"type":"response.output_text.delta","delta":" -> \tOK"}"#
+        )));
+        // Mismatched field types on unrelated keys must not break usage extraction.
+        assert!(!s.push(&ev(
+            None,
+            r#"{"choices":"unexpected","delta":123,"type":456,"usage":{"prompt_tokens":10,"completion_tokens":20,"extra":{"nested":[1,2]}}}"#
+        )));
+        // Non-object JSON values are safely ignored.
+        assert!(!s.push(&ev(None, "[1,2,3]")));
+        assert!(!s.push(&ev(None, "null")));
+        assert_eq!(s.text, "line1\n\"quoted\"! -> \tOK");
+        assert_eq!(s.usage.input_tokens, Some(10));
+        assert_eq!(s.usage.output_tokens, Some(20));
     }
 }
