@@ -21,12 +21,32 @@ impl Global for SettingsHandle {}
 
 static DEFAULT: LazyLock<AppSettings> = LazyLock::new(AppSettings::default);
 
-/// 启动时安装：`loaded` 为 `settings.json` 的内容（没有文件则用默认值），并立刻生效。
+/// Installs stored settings (`loaded` from `settings.json`, or defaults) and applies them immediately.
+///
+/// Production startup uses [`install_without_client`] before opening the main window and
+/// [`install_client`] once the window is open; tests use this combined helper.
+#[cfg(test)]
 pub fn install(cx: &mut App, loaded: Option<AppSettings>) {
+    install_without_client(cx, loaded);
+    install_client(cx);
+}
+
+/// Installs stored preferences needed before the first window frame (editor font, UI locale)
+/// without eagerly building the HTTP client set or loading client certificates.
+///
+/// Call [`install_client`] after the window opens and variables are installed.
+pub fn install_without_client(cx: &mut App, loaded: Option<AppSettings>) {
     let settings = loaded.unwrap_or_default();
-    apply(&settings, cx);
+    apply_ui(&settings, cx);
     cx.set_global(SettingsHandle { settings });
-    // 代理地址引用了变量时，变量（含切换环境）一变就重建 client
+}
+
+/// Builds the global HTTP client set from effective request settings and subscribes to variable
+/// updates so proxy URLs referencing `{{var}}` rebuild automatically.
+pub fn install_client(cx: &mut App) {
+    let effective = effective_request_settings(cx);
+    bridge::rebuild_client(cx, &effective);
+    // Rebuild the client when variables or the active environment change and the proxy uses them.
     cx.observe_global::<VariablesHandle>(|cx| {
         let effective = workspaces::effective_request_settings(cx);
         if bridge::proxy_uses_variables(&effective) {
@@ -105,19 +125,20 @@ pub fn reset(cx: &mut App) {
     });
 }
 
-/// Apply the stored preferences before the first window renders.
-fn apply(settings: &AppSettings, cx: &mut App) {
-    let effective = if let Some(h) = workspaces::handle(cx) {
-        h.overrides.apply(
-            &settings.request,
-            h.active_meta.as_ref().map(|m| &m.default_request),
-        )
-    } else {
-        settings.request.clone()
-    };
-    bridge::rebuild_client(cx, &effective);
+/// Apply the stored UI preferences before the first window renders.
+fn apply_ui(settings: &AppSettings, cx: &mut App) {
     apply_editor_font(settings, cx);
     i18n::apply(settings.language, cx);
+}
+
+fn effective_request_settings(cx: &App) -> getcat_core::model::RequestSettings {
+    let req = &current(cx).request;
+    if let Some(h) = workspaces::handle(cx) {
+        h.overrides
+            .apply(req, h.active_meta.as_ref().map(|m| &m.default_request))
+    } else {
+        req.clone()
+    }
 }
 
 fn apply_editor_font(settings: &AppSettings, cx: &mut App) {

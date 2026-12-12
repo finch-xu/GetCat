@@ -1707,22 +1707,18 @@ pub fn start_external_watcher(workspace: Entity<Workspace>, window: &mut Window,
         return;
     }
     let shared_root = entry.shared_root(&h.app_root);
-    let Ok((watcher, rx)) = WorkspaceWatcher::start(&shared_root) else {
+    let Ok((watcher, mut rx)) = WorkspaceWatcher::start(&shared_root) else {
         return;
     };
     let window_handle = window.window_handle();
     let task = cx.spawn(async move |cx| {
-        loop {
+        while let Some(WorkspaceFsEvent::Changed(_)) = rx.recv().await {
+            // Coalesce bursty external writes (such as git pull / branch switches) with a short
+            // trailing debounce after the first event arrives, avoiding periodic wakeups when idle.
             cx.background_executor()
-                .timer(Duration::from_millis(600))
+                .timer(Duration::from_millis(400))
                 .await;
-            let mut changed = false;
-            while let Ok(WorkspaceFsEvent::Changed(_)) = rx.try_recv() {
-                changed = true;
-            }
-            if !changed {
-                continue;
-            }
+            while rx.try_recv().is_ok() {}
             let reload_target = cx.update(|cx| {
                 let h = cx.try_global::<WorkspacesHandle>()?;
                 let active = h.registry.active()?;

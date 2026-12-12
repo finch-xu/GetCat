@@ -1,13 +1,11 @@
 //! File watcher for external folder-backed workspaces (Git pull / branch switch hot-reload).
 
 use std::path::{Path, PathBuf};
-use std::sync::{
-    Arc, Mutex,
-    mpsc::{self, Receiver},
-};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use notify::{Event, EventKind, RecommendedWatcher, RecursiveMode, Watcher};
+use tokio::sync::mpsc::{self, UnboundedReceiver};
 
 /// Events emitted when shared workspace files change externally on disk.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -24,8 +22,10 @@ pub struct WorkspaceWatcher {
 
 impl WorkspaceWatcher {
     /// Starts watching `root` recursively and returns `(watcher_guard, receiver)`.
-    pub fn start(root: &Path) -> Result<(Self, Receiver<WorkspaceFsEvent>), notify::Error> {
-        let (tx, rx) = mpsc::channel();
+    pub fn start(
+        root: &Path,
+    ) -> Result<(Self, UnboundedReceiver<WorkspaceFsEvent>), notify::Error> {
+        let (tx, rx) = mpsc::unbounded_channel();
         let suppress_until: Arc<Mutex<Option<Instant>>> = Arc::new(Mutex::new(None));
         let suppress_clone = suppress_until.clone();
 
@@ -97,5 +97,45 @@ mod tests {
         assert!(is_relevant_workspace_path(Path::new(
             "/repo/secrets.shared.enc"
         )));
+    }
+
+    #[tokio::test]
+    async fn delivers_events_asynchronously_for_relevant_files() {
+        // Avoid `tempfile`'s default `.tmp*` directory prefix, which `is_relevant_workspace_path`
+        // intentionally ignores as an atomic-write staging path.
+        let dir = tempfile::Builder::new()
+            .prefix("getcat-watch-")
+            .tempdir()
+            .unwrap();
+        let root = std::fs::canonicalize(dir.path()).unwrap();
+        let (_watcher, mut rx) = WorkspaceWatcher::start(&root).unwrap();
+
+        let target = root.join("workspace.json");
+        let event = tokio::time::timeout(Duration::from_secs(5), async {
+            // macOS FSEvents starts its stream asynchronously ("since now"), so writing once
+            // immediately can race stream registration; touch periodically until observed.
+            let mut n = 0u32;
+            loop {
+                std::fs::write(&target, format!("{{\"n\":{n}}}")).unwrap();
+                n += 1;
+                tokio::select! {
+                    ev = rx.recv() => break ev,
+                    () = tokio::time::sleep(Duration::from_millis(100)) => {}
+                }
+            }
+        })
+        .await
+        .expect("watcher should deliver event without polling")
+        .expect("channel should remain open while watcher is alive");
+        match event {
+            WorkspaceFsEvent::Changed(paths) => {
+                assert!(
+                    paths
+                        .iter()
+                        .any(|p| p.file_name() == Some(std::ffi::OsStr::new("workspace.json"))),
+                    "expected workspace.json in {paths:?}"
+                );
+            }
+        }
     }
 }

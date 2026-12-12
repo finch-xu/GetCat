@@ -175,6 +175,9 @@ pub(crate) const MAX_INLINE_RUNNING: usize = 4;
 /// Refresh interval of the elapsed-time readouts in the running list.
 const ACTIVITY_TICK: Duration = Duration::from_millis(500);
 
+/// Trailing delay before purging freed allocator pages after closing tabs.
+const HEAP_TRIM_DEBOUNCE: Duration = Duration::from_millis(300);
+
 /// One row of the running list: a collection run (shown as a single aggregate) or a tab.
 #[derive(Debug, Clone)]
 pub(crate) enum RunningActivity {
@@ -281,6 +284,8 @@ pub struct Workspace {
     last_persisted_workspace: RefCell<Option<WorkspaceState>>,
     /// 去抖中的「按新上限截断」；设置再变就替换（drop 即取消）。
     history_limit_task: Option<Task<()>>,
+    /// Debounced background heap trim scheduled after tabs are closed.
+    heap_trim_task: Option<Task<()>>,
     /// 标签栏的横向滚动句柄：单行模式下左右箭头与「激活项滚入视口」都靠它。
     tab_scroll: ScrollHandle,
     /// 标签栏行数：1 = 单行横向滚动，`MAX_TAB_ROWS` = 多行分页。写入 workspace.json。
@@ -298,19 +303,19 @@ pub struct Workspace {
     update_status: UpdateStatus,
     /// 「生成代码」抽屉的正文。**必须是独立实体**：它由 `Sheet` 的 builder 在
     /// `Workspace::render` 内部渲染，做成 Workspace 上的 render 方法会二次借用本实体而 panic
-    /// （详见 [`crate::ui::code_sheet`] 的模块注释）。抽屉是窗口级单例，全局一份。
-    pub(crate) code_sheet: Entity<CodeSheet>,
-    /// 「导入 cURL」抽屉的正文。与 `code_sheet` 同样的约束：必须是独立实体。
-    pub(crate) curl_sheet: Entity<CurlSheet>,
-    pub(crate) import_sheet: Entity<ImportSheet>,
-    /// 「变量」抽屉的正文。同上：必须是独立实体。
-    pub(crate) variables_sheet: Entity<VariablesSheet>,
-    pub(crate) folder_settings_sheet: Entity<FolderSettingsSheet>,
-    pub(crate) cookies_sheet: Entity<CookiesSheet>,
-    pub(crate) compare_sheet: Entity<CompareSheet>,
-    pub(crate) runner_sheet: Entity<RunnerSheet>,
-    pub(crate) model_compare_sheet: Entity<ModelCompareSheet>,
-    pub(crate) palette: Entity<CommandPalette>,
+    /// （详见 [`crate::ui::code_sheet`] 的模块注释）。抽屉是窗口级单例，首次打开时按需创建。
+    pub(crate) code_sheet: Option<Entity<CodeSheet>>,
+    /// 「导入 cURL」抽屉的正文。与 `code_sheet` 同样的约束：必须是独立实体，首次打开时创建。
+    pub(crate) curl_sheet: Option<Entity<CurlSheet>>,
+    pub(crate) import_sheet: Option<Entity<ImportSheet>>,
+    /// 「变量」抽屉的正文。同上：必须是独立实体，首次打开时创建。
+    pub(crate) variables_sheet: Option<Entity<VariablesSheet>>,
+    pub(crate) folder_settings_sheet: Option<Entity<FolderSettingsSheet>>,
+    pub(crate) cookies_sheet: Option<Entity<CookiesSheet>>,
+    pub(crate) compare_sheet: Option<Entity<CompareSheet>>,
+    pub(crate) runner_sheet: Option<Entity<RunnerSheet>>,
+    pub(crate) model_compare_sheet: Option<Entity<ModelCompareSheet>>,
+    pub(crate) palette: Option<Entity<CommandPalette>>,
     /// 命令面板是否开着（对话框没法从测试窗口里查询，自己记）。
     palette_open: bool,
     /// 历史行「标记以对比」记下的条目；会话状态，不落盘。
@@ -496,6 +501,7 @@ impl Workspace {
             activity_ticking: false,
             runner_was_running: false,
             history_limit_task: None,
+            heap_trim_task: None,
             tab_scroll: ScrollHandle::new(),
             tab_rows: state.tab_rows.clamp(1, MAX_TAB_ROWS),
             tab_page: 0,
@@ -503,16 +509,16 @@ impl Workspace {
             tab_drag: TabDragState::default(),
             focus_handle: cx.focus_handle(),
             update_status: update::status(cx),
-            code_sheet: cx.new(|cx| CodeSheet::new(window, cx)),
-            curl_sheet: cx.new(|cx| CurlSheet::new(window, cx)),
-            import_sheet: cx.new(|_| ImportSheet::new()),
-            variables_sheet: cx.new(|cx| VariablesSheet::new(window, cx)),
-            folder_settings_sheet: cx.new(|cx| FolderSettingsSheet::new(window, cx)),
-            cookies_sheet: cx.new(|cx| CookiesSheet::new(window, cx)),
-            compare_sheet: cx.new(|_| CompareSheet::new()),
-            runner_sheet: cx.new(|cx| RunnerSheet::new(window, cx)),
-            model_compare_sheet: cx.new(|cx| ModelCompareSheet::new(window, cx)),
-            palette: cx.new(|cx| CommandPalette::new(window, cx)),
+            code_sheet: None,
+            curl_sheet: None,
+            import_sheet: None,
+            variables_sheet: None,
+            folder_settings_sheet: None,
+            cookies_sheet: None,
+            compare_sheet: None,
+            runner_sheet: None,
+            model_compare_sheet: None,
+            palette: None,
             palette_open: false,
             compare_mark: None,
             open_tool: None,
@@ -539,40 +545,6 @@ impl Workspace {
         ws.rebuild_tree_rows(cx);
         ws.refilter_history();
         ws.prune_history_bodies(cx);
-        let runner_sheet = ws.runner_sheet.clone();
-        ws._subs.push(cx.subscribe_in(
-            &runner_sheet,
-            window,
-            |this, _, event: &RunnerSheetEvent, _, cx| match event {
-                RunnerSheetEvent::SelectFolder(id) => this.select_runner_folder(*id, cx),
-                RunnerSheetEvent::Start => this.start_runner(cx),
-            },
-        ));
-        // 导入 cURL / 导入集合的底部按钮由 Workspace 抽屉壳渲染，内容实体解析完成后需通知宿主刷新禁用态
-        let curl_sheet = ws.curl_sheet.clone();
-        ws._subs.push(cx.observe(&curl_sheet, |this, _, cx| {
-            if this.open_tool == Some(ToolSection::ImportCurl) {
-                cx.notify();
-            }
-        }));
-        let import_sheet = ws.import_sheet.clone();
-        ws._subs.push(cx.observe(&import_sheet, |this, _, cx| {
-            if this.open_tool == Some(ToolSection::ImportCollection) {
-                cx.notify();
-            }
-        }));
-        let palette = ws.palette.clone();
-        ws._subs.push(cx.subscribe_in(
-            &palette,
-            window,
-            |this, _, event: &PaletteEvent, window, cx| match event {
-                PaletteEvent::Run(item) => {
-                    this.close_palette(window, cx);
-                    this.run_palette_item(*item, window, cx);
-                }
-                PaletteEvent::Dismiss => this.close_palette(window, cx),
-            },
-        ));
         // 「保留条数」调小后生效。要去抖：数字框每按一个键就写一次设置（输入 500 时会先经过
         // 被夹到 10 的「5」），立刻截断会把历史永久删掉
         ws._subs
@@ -603,20 +575,6 @@ impl Workspace {
                 this.sync_activity_ticker(cx);
                 cx.notify();
             }));
-        let runner_state = ws.runner_sheet.read(cx).state.clone();
-        ws._subs.push(cx.observe(&runner_state, |this, state, cx| {
-            let is_running = state.read(cx).is_running();
-            let transitioned = is_running != this.runner_was_running;
-            this.runner_was_running = is_running;
-            if transitioned {
-                this.sync_activity_ticker(cx);
-            }
-            if transitioned
-                || (!this.sidebar_collapsed && this.sidebar_section == SidebarSection::History)
-            {
-                cx.notify();
-            }
-        }));
         // 任意 Tab 发出请求 → 重绘图标栏，让 logo 晃一下（见 `ui::sidebar::render_logo`）
         ws._subs
             .push(cx.observe_global::<SendPulse>(|_, cx| cx.notify()));
@@ -706,8 +664,10 @@ impl Workspace {
         ws.active_tab().update(cx, |t, cx| t.focus_url(window, cx));
 
         // 恢复出来的激活标签可能在很靠后的位置：光设 `active` 是不够的，标签栏还得滚 / 翻过去。
-        // 但这两件事都要等布局算完才做得准，所以推迟到首帧之后（见函数注释）。
-        Self::reveal_active_tab_after_first_frame(window, cx);
+        // 但这两件事都要等布局算完才做得准，所以推迟到首帧之后（见函数注释）；只有一个标签时无需额外重绘。
+        if ws.tabs.len() > 1 {
+            Self::reveal_active_tab_after_first_frame(window, cx);
+        }
 
         apply_theme(ws.theme, Some(window), cx);
         // 跟随系统：系统外观变化时重新同步（固定明 / 暗时忽略）
@@ -1019,6 +979,9 @@ impl Workspace {
             if let Some(store) = store(cx) {
                 store.delete_draft(gone.read(cx).id);
             }
+        }
+        if closed_any {
+            self.schedule_heap_trim(cx);
         }
         let tabs_changed = ordered.len() != self.tabs.len()
             || ordered
@@ -1425,7 +1388,20 @@ impl Workspace {
         }
         tab.update(cx, |t, cx| t.focus_url(window, cx));
         self.sync_from_dock(window, cx);
+        self.schedule_heap_trim(cx);
         self.reveal_active_tab(cx);
+    }
+
+    /// Schedules a debounced background allocator purge after closing tabs so freed Rust and
+    /// tree-sitter C-heap pages are returned to the OS without blocking the UI thread.
+    fn schedule_heap_trim(&mut self, cx: &mut Context<Self>) {
+        if cfg!(test) {
+            return;
+        }
+        self.heap_trim_task = Some(cx.spawn(async move |_, cx| {
+            cx.background_executor().timer(HEAP_TRIM_DEBOUNCE).await;
+            cx.background_spawn(async { crate::mem::trim_heap() }).await;
+        }));
     }
 
     /// Makes tab `ix` the active one: shows it in its pane, focuses that pane and, when another
@@ -2121,7 +2097,7 @@ impl Workspace {
             return;
         }
         let candidates = self.palette_candidates(cx);
-        let palette = self.palette.clone();
+        let palette = self.ensure_palette(window, cx);
         palette.update(cx, |p, cx| p.reset(candidates, window, cx));
         self.palette_open = true;
         let ws = cx.entity().downgrade();
@@ -2320,7 +2296,7 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         let sides = [self.compare_side(left, cx), self.compare_side(right, cx)];
-        let sheet = self.compare_sheet.clone();
+        let sheet = self.ensure_compare_sheet(cx);
         let [l, r] = sides;
         let (l, r) = match (l, r) {
             (Ok(l), Ok(r)) => (l, r),
@@ -2409,6 +2385,7 @@ impl Workspace {
     }
 
     pub(crate) fn open_compare_sheet(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.ensure_compare_sheet(cx);
         self.show_tool_drawer(ToolSection::Compare, window, cx);
     }
 
@@ -2525,23 +2502,25 @@ impl Workspace {
     /// every tab with a request in flight, an open WebSocket / MCP session or a diagnostics run.
     pub(crate) fn running_activities(&self, cx: &App) -> Vec<RunningActivity> {
         let mut out = Vec::new();
-        let runner = self.runner_sheet.read(cx).state.read(cx);
-        if let RunPhase::Running { done, total } = runner.phase {
-            out.push(RunningActivity::Runner {
-                folder_label: runner
-                    .folder
-                    .map(|id| collections::collections(cx).path_label(id))
-                    .unwrap_or_default()
-                    .into(),
-                done,
-                total,
-                iteration: runner.current_iteration,
-                iterations: runner.iteration_count(),
-                passed: runner.passed_count(),
-                failed: runner.failed_count(),
-                current_item: runner.current_item.clone().map(SharedString::from),
-                started: runner.started_at(),
-            });
+        if let Some(runner_sheet) = &self.runner_sheet {
+            let runner = runner_sheet.read(cx).state.read(cx);
+            if let RunPhase::Running { done, total } = runner.phase {
+                out.push(RunningActivity::Runner {
+                    folder_label: runner
+                        .folder
+                        .map(|id| collections::collections(cx).path_label(id))
+                        .unwrap_or_default()
+                        .into(),
+                    done,
+                    total,
+                    iteration: runner.current_iteration,
+                    iterations: runner.iteration_count(),
+                    passed: runner.passed_count(),
+                    failed: runner.failed_count(),
+                    current_item: runner.current_item.clone().map(SharedString::from),
+                    started: runner.started_at(),
+                });
+            }
         }
         for tab in &self.tabs {
             let t = tab.read(cx);
@@ -2614,10 +2593,12 @@ impl Workspace {
     }
 
     pub(crate) fn running_activity_count(&self, cx: &App) -> usize {
-        let mut count = usize::from(matches!(
-            self.runner_sheet.read(cx).state.read(cx).phase,
-            RunPhase::Running { .. }
-        ));
+        let mut count = usize::from(self.runner_sheet.as_ref().is_some_and(|sheet| {
+            matches!(
+                sheet.read(cx).state.read(cx).phase,
+                RunPhase::Running { .. }
+            )
+        }));
         for tab in &self.tabs {
             let t = tab.read(cx);
             let active = match t.kind {
@@ -2712,8 +2693,10 @@ impl Workspace {
 
     /// Stops the collection run and every running tab.
     pub fn stop_all_running(&mut self, cx: &mut Context<Self>) {
-        let runner = self.runner_sheet.read(cx).state.clone();
-        runner.update(cx, |r, cx| r.stop(cx));
+        if let Some(sheet) = &self.runner_sheet {
+            let runner = sheet.read(cx).state.clone();
+            runner.update(cx, |r, cx| r.stop(cx));
+        }
         let ids: Vec<TabId> = self
             .running_activities(cx)
             .into_iter()
@@ -2729,8 +2712,10 @@ impl Workspace {
 
     /// Stops the collection run only.
     pub fn stop_runner(&mut self, cx: &mut Context<Self>) {
-        let runner = self.runner_sheet.read(cx).state.clone();
-        runner.update(cx, |r, cx| r.stop(cx));
+        if let Some(sheet) = &self.runner_sheet {
+            let runner = sheet.read(cx).state.clone();
+            runner.update(cx, |r, cx| r.stop(cx));
+        }
     }
 
     /// 清空全部历史记录。
@@ -4711,16 +4696,176 @@ pub(crate) fn sort_saved(list: &mut [SavedRequest]) {
 
 /// 把主题偏好应用到 gpui-component 的主题系统：System 跟随窗口外观，其余固定。
 /// `window` 为 None 时只改全局主题（gpui-component 会刷新所有窗口）。
+/// 目标模式已经生效时直接跳过，避免启动阶段重复触发 `Theme::change` 与全窗重绘。
 pub(crate) fn apply_theme(pref: ThemePref, window: Option<&mut Window>, cx: &mut App) {
-    match pref {
-        ThemePref::System => Theme::sync_system_appearance(window, cx),
-        ThemePref::Light => Theme::change(ThemeMode::Light, window, cx),
-        ThemePref::Dark => Theme::change(ThemeMode::Dark, window, cx),
+    let target = match pref {
+        ThemePref::System => ThemeMode::from(
+            window
+                .as_ref()
+                .map(|w| w.appearance())
+                .unwrap_or_else(|| cx.window_appearance()),
+        ),
+        ThemePref::Light => ThemeMode::Light,
+        ThemePref::Dark => ThemeMode::Dark,
+    };
+    if cx.try_global::<Theme>().is_some_and(|t| t.mode == target) {
+        return;
     }
+    Theme::change(target, window, cx);
 }
 
 /// 右侧图标栏的功能入口与「生成代码」抽屉的开合。
 impl Workspace {
+    pub(crate) fn ensure_code_sheet(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Entity<CodeSheet> {
+        self.code_sheet
+            .get_or_insert_with(|| cx.new(|cx| CodeSheet::new(window, cx)))
+            .clone()
+    }
+
+    pub(crate) fn ensure_curl_sheet(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Entity<CurlSheet> {
+        if let Some(sheet) = &self.curl_sheet {
+            return sheet.clone();
+        }
+        let sheet = cx.new(|cx| CurlSheet::new(window, cx));
+        // The Import cURL footer button lives on the Workspace drawer shell; redraw it when
+        // the sheet finishes parsing a command so its disabled state stays accurate.
+        self._subs.push(cx.observe(&sheet, |this, _, cx| {
+            if this.open_tool == Some(ToolSection::ImportCurl) {
+                cx.notify();
+            }
+        }));
+        self.curl_sheet = Some(sheet.clone());
+        sheet
+    }
+
+    pub(crate) fn ensure_import_sheet(&mut self, cx: &mut Context<Self>) -> Entity<ImportSheet> {
+        if let Some(sheet) = &self.import_sheet {
+            return sheet.clone();
+        }
+        let sheet = cx.new(|_| ImportSheet::new());
+        self._subs.push(cx.observe(&sheet, |this, _, cx| {
+            if this.open_tool == Some(ToolSection::ImportCollection) {
+                cx.notify();
+            }
+        }));
+        self.import_sheet = Some(sheet.clone());
+        sheet
+    }
+
+    pub(crate) fn ensure_variables_sheet(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Entity<VariablesSheet> {
+        self.variables_sheet
+            .get_or_insert_with(|| cx.new(|cx| VariablesSheet::new(window, cx)))
+            .clone()
+    }
+
+    pub(crate) fn ensure_folder_settings_sheet(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Entity<FolderSettingsSheet> {
+        self.folder_settings_sheet
+            .get_or_insert_with(|| cx.new(|cx| FolderSettingsSheet::new(window, cx)))
+            .clone()
+    }
+
+    pub(crate) fn ensure_cookies_sheet(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Entity<CookiesSheet> {
+        self.cookies_sheet
+            .get_or_insert_with(|| cx.new(|cx| CookiesSheet::new(window, cx)))
+            .clone()
+    }
+
+    pub(crate) fn ensure_compare_sheet(&mut self, cx: &mut Context<Self>) -> Entity<CompareSheet> {
+        self.compare_sheet
+            .get_or_insert_with(|| cx.new(|_| CompareSheet::new()))
+            .clone()
+    }
+
+    pub(crate) fn ensure_runner_sheet(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Entity<RunnerSheet> {
+        if let Some(sheet) = &self.runner_sheet {
+            return sheet.clone();
+        }
+        let sheet = cx.new(|cx| RunnerSheet::new(window, cx));
+        self._subs.push(cx.subscribe_in(
+            &sheet,
+            window,
+            |this, _, event: &RunnerSheetEvent, _, cx| match event {
+                RunnerSheetEvent::SelectFolder(id) => this.select_runner_folder(*id, cx),
+                RunnerSheetEvent::Start => this.start_runner(cx),
+            },
+        ));
+        let runner_state = sheet.read(cx).state.clone();
+        self._subs
+            .push(cx.observe(&runner_state, |this, state, cx| {
+                let is_running = state.read(cx).is_running();
+                let transitioned = is_running != this.runner_was_running;
+                this.runner_was_running = is_running;
+                if transitioned {
+                    this.sync_activity_ticker(cx);
+                }
+                if transitioned
+                    || (!this.sidebar_collapsed && this.sidebar_section == SidebarSection::History)
+                {
+                    cx.notify();
+                }
+            }));
+        self.runner_sheet = Some(sheet.clone());
+        sheet
+    }
+
+    pub(crate) fn ensure_model_compare_sheet(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Entity<ModelCompareSheet> {
+        self.model_compare_sheet
+            .get_or_insert_with(|| cx.new(|cx| ModelCompareSheet::new(window, cx)))
+            .clone()
+    }
+
+    pub(crate) fn ensure_palette(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Entity<CommandPalette> {
+        if let Some(palette) = &self.palette {
+            return palette.clone();
+        }
+        let palette = cx.new(|cx| CommandPalette::new(window, cx));
+        self._subs.push(cx.subscribe_in(
+            &palette,
+            window,
+            |this, _, event: &PaletteEvent, window, cx| match event {
+                PaletteEvent::Run(item) => {
+                    this.close_palette(window, cx);
+                    this.run_palette_item(*item, window, cx);
+                }
+                PaletteEvent::Dismiss => this.close_palette(window, cx),
+            },
+        ));
+        self.palette = Some(palette.clone());
+        palette
+    }
+
     /// 右侧图标栏的点击入口。
     pub fn open_tool_section(
         &mut self,
@@ -4734,8 +4879,10 @@ impl Workspace {
             return;
         }
         // 抽屉直接换成别的内容（不经过收起）：模型对比的在途请求同样放弃
-        if self.open_tool == Some(ToolSection::ModelCompare) {
-            self.model_compare_sheet.update(cx, |s, cx| s.stop(cx));
+        if self.open_tool == Some(ToolSection::ModelCompare)
+            && let Some(sheet) = &self.model_compare_sheet
+        {
+            sheet.update(cx, |s, cx| s.stop(cx));
         }
         match section {
             ToolSection::CodeGen => self.open_code_sheet(window, cx),
@@ -4749,12 +4896,20 @@ impl Workspace {
             ToolSection::ModelCompare => self.open_model_compare(window, cx),
             // 不在图标栏上，只从侧栏右键带着文件夹 id 打开
             ToolSection::FolderSettings => {
-                if let Some(id) = self.folder_settings_sheet.read(cx).folder() {
+                if let Some(id) = self
+                    .folder_settings_sheet
+                    .as_ref()
+                    .and_then(|s| s.read(cx).folder())
+                {
                     self.open_folder_settings(id, window, cx);
                 }
             }
             ToolSection::Compare => {
-                if self.compare_sheet.read(cx).has_content() {
+                if self
+                    .compare_sheet
+                    .as_ref()
+                    .is_some_and(|s| s.read(cx).has_content())
+                {
                     self.open_compare_sheet(window, cx);
                 }
             }
@@ -4769,9 +4924,11 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.open_tool == Some(ToolSection::ModelCompare) && section != ToolSection::ModelCompare
+        if self.open_tool == Some(ToolSection::ModelCompare)
+            && section != ToolSection::ModelCompare
+            && let Some(sheet) = &self.model_compare_sheet
         {
-            self.model_compare_sheet.update(cx, |s, cx| s.stop(cx));
+            sheet.update(cx, |s, cx| s.stop(cx));
         }
         if self.open_tool.is_none() {
             self.tool_drawer_prev_focus = window.focused(cx).map(|h| h.downgrade());
@@ -4785,8 +4942,10 @@ impl Workspace {
     /// 收起当前抽屉：清理选中状态、必要时中止模型对比在途请求，并尽量还原打开前的焦点。
     pub(crate) fn close_tool_sheet(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         // 模型对比的在途请求随抽屉关闭而放弃（不在后台继续烧 token）
-        if self.open_tool == Some(ToolSection::ModelCompare) {
-            self.model_compare_sheet.update(cx, |s, cx| s.stop(cx));
+        if self.open_tool == Some(ToolSection::ModelCompare)
+            && let Some(sheet) = &self.model_compare_sheet
+        {
+            sheet.update(cx, |s, cx| s.stop(cx));
         }
         if self.open_tool.take().is_some() {
             if let Some(prev) = self
@@ -4808,9 +4967,9 @@ impl Workspace {
 
     /// 打开「导入 cURL」抽屉。
     pub fn open_curl_sheet(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let sheet = self.ensure_curl_sheet(window, cx);
         self.show_tool_drawer(ToolSection::ImportCurl, window, cx);
         // 这个抽屉的第一动作就是粘贴，等下一帧抽屉挂进树后再把光标放进输入框
-        let sheet = self.curl_sheet.clone();
         window.on_next_frame(move |window, cx| {
             sheet.update(cx, |sheet, cx| sheet.focus(window, cx));
         });
@@ -4824,8 +4983,8 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.variables_sheet
-            .update(cx, |s, cx| s.load(scope, folder, window, cx));
+        let sheet = self.ensure_variables_sheet(window, cx);
+        sheet.update(cx, |s, cx| s.load(scope, folder, window, cx));
         self.show_tool_drawer(ToolSection::Variables, window, cx);
     }
 
@@ -4835,7 +4994,8 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.variables_sheet.update(cx, |s, cx| {
+        let sheet = self.ensure_variables_sheet(window, cx);
+        sheet.update(cx, |s, cx| {
             s.load_with_env(SheetScope::Environment, Some(env_id), None, window, cx)
         });
         self.show_tool_drawer(ToolSection::Variables, window, cx);
@@ -4843,12 +5003,16 @@ impl Workspace {
 
     /// 打开「导入集合」抽屉。
     pub fn open_import_sheet(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.ensure_import_sheet(cx);
         self.show_tool_drawer(ToolSection::ImportCollection, window, cx);
     }
 
     /// 抽屉里解析好的集合落进侧栏，关掉抽屉。
     pub fn import_collection(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(bundle) = self.import_sheet.update(cx, |s, cx| s.take_bundle(cx)) else {
+        let Some(sheet) = self.import_sheet.clone() else {
+            return;
+        };
+        let Some(bundle) = sheet.update(cx, |s, cx| s.take_bundle(cx)) else {
             return;
         };
         self.apply_import(bundle, cx);
@@ -5160,6 +5324,7 @@ impl Workspace {
 
     /// 打开「Cookies」抽屉。
     pub fn open_cookies_sheet(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.ensure_cookies_sheet(window, cx);
         self.show_tool_drawer(ToolSection::Cookies, window, cx);
     }
 
@@ -5172,21 +5337,21 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         let saved = self.saved.clone();
-        let runner = self.runner_sheet.read(cx).state.clone();
+        let sheet = self.ensure_runner_sheet(window, cx);
+        let runner = sheet.read(cx).state.clone();
         runner.update(cx, |r, cx| match folder {
             Some(id) => r.select_folder(id, &saved, cx),
             None => r.sync(&saved, cx),
         });
-        self.runner_sheet
-            .update(cx, |s, cx| s.refresh_folders(window, cx));
+        sheet.update(cx, |s, cx| s.refresh_folders(window, cx));
         self.show_tool_drawer(ToolSection::Runner, window, cx);
     }
 
     /// 打开「模型对比」抽屉；候选列表与最新保存的请求对齐。
     pub fn open_model_compare(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let saved = self.saved.clone();
-        self.model_compare_sheet
-            .update(cx, |s, cx| s.refresh(&saved, window, cx));
+        let sheet = self.ensure_model_compare_sheet(window, cx);
+        sheet.update(cx, |s, cx| s.refresh(&saved, window, cx));
         self.show_tool_drawer(ToolSection::ModelCompare, window, cx);
     }
 
@@ -5195,14 +5360,20 @@ impl Workspace {
     }
 
     pub(crate) fn select_runner_folder(&mut self, id: Ulid, cx: &mut Context<Self>) {
+        let Some(sheet) = &self.runner_sheet else {
+            return;
+        };
         let saved = self.saved.clone();
-        let runner = self.runner_sheet.read(cx).state.clone();
+        let runner = sheet.read(cx).state.clone();
         runner.update(cx, |r, cx| r.select_folder(id, &saved, cx));
     }
 
     pub(crate) fn start_runner(&mut self, cx: &mut Context<Self>) {
+        let Some(sheet) = &self.runner_sheet else {
+            return;
+        };
         let saved = self.saved.clone();
-        let runner = self.runner_sheet.read(cx).state.clone();
+        let runner = sheet.read(cx).state.clone();
         runner.update(cx, |r, cx| r.start(&saved, cx));
     }
 
@@ -5211,8 +5382,8 @@ impl Workspace {
         if collections::collections(cx).get(id).is_none() {
             return;
         }
-        self.folder_settings_sheet
-            .update(cx, |s, cx| s.load(id, window, cx));
+        let sheet = self.ensure_folder_settings_sheet(window, cx);
+        sheet.update(cx, |s, cx| s.load(id, window, cx));
         self.show_tool_drawer(ToolSection::FolderSettings, window, cx);
     }
 
@@ -5220,7 +5391,10 @@ impl Workspace {
     ///
     /// 开新 Tab 而不是改当前那个：当前 Tab 多半正编到一半，导入不该把它冲掉。
     pub fn import_curl(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(draft) = self.curl_sheet.read(cx).draft().cloned() else {
+        let Some(sheet) = self.curl_sheet.clone() else {
+            return;
+        };
+        let Some(draft) = sheet.read(cx).draft().cloned() else {
             return;
         };
         // 与 duplicate_tab 同一条路径：建实体 → 装草稿 → 置脏 → 立即落草稿
@@ -5234,8 +5408,7 @@ impl Workspace {
             window,
             cx,
         );
-        self.curl_sheet
-            .update(cx, |sheet, cx| sheet.clear(window, cx));
+        sheet.update(cx, |sheet, cx| sheet.clear(window, cx));
         self.close_tool_sheet(window, cx);
     }
 
@@ -5259,7 +5432,8 @@ impl Workspace {
             .request
             .disabled_default_headers
             .clone();
-        self.code_sheet.update(cx, |sheet, cx| {
+        let sheet = self.ensure_code_sheet(window, cx);
+        sheet.update(cx, |sheet, cx| {
             sheet.load(draft, disabled, has_pre_script, window, cx);
         });
     }

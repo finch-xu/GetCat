@@ -2620,18 +2620,42 @@ fn code_sheet_generates_from_the_active_tab(cx: &mut TestAppContext) {
     let first = cx.read(|app| ws.read(app).active_tab());
     change_url(&first, "https://api.test/v1/first", cx);
     cx.update(|window, cx| ws.update(cx, |ws, cx| ws.refresh_code_sheet(window, cx)));
-    let code = cx.read(|app| ws.read(app).code_sheet.read(app).text().clone());
+    let code = cx.read(|app| {
+        ws.read(app)
+            .code_sheet
+            .as_ref()
+            .unwrap()
+            .read(app)
+            .text()
+            .clone()
+    });
     assert!(
         code.contains("curl -X GET 'https://api.test/v1/first'"),
         "{code}"
     );
-    assert!(cx.read(|app| ws.read(app).code_sheet.read(app).error().is_none()));
+    assert!(cx.read(|app| {
+        ws.read(app)
+            .code_sheet
+            .as_ref()
+            .unwrap()
+            .read(app)
+            .error()
+            .is_none()
+    }));
 
     cx.update(|window, cx| ws.update(cx, |ws, cx| ws.new_tab(window, cx)));
     let second = cx.read(|app| ws.read(app).active_tab());
     change_url(&second, "https://api.test/v2/second", cx);
     cx.update(|window, cx| ws.update(cx, |ws, cx| ws.refresh_code_sheet(window, cx)));
-    let code = cx.read(|app| ws.read(app).code_sheet.read(app).text().clone());
+    let code = cx.read(|app| {
+        ws.read(app)
+            .code_sheet
+            .as_ref()
+            .unwrap()
+            .read(app)
+            .text()
+            .clone()
+    });
     assert!(code.contains("https://api.test/v2/second"), "{code}");
     assert!(
         !code.contains("v1/first"),
@@ -2647,17 +2671,38 @@ fn switching_the_target_regenerates_the_code(cx: &mut TestAppContext) {
     let tab = cx.read(|app| ws.read(app).active_tab());
     change_url(&tab, "https://api.test/ping", cx);
     cx.update(|window, cx| ws.update(cx, |ws, cx| ws.refresh_code_sheet(window, cx)));
-    assert!(cx.read(|app| ws.read(app).code_sheet.read(app).text().starts_with("curl")));
+    assert!(cx.read(|app| {
+        ws.read(app)
+            .code_sheet
+            .as_ref()
+            .unwrap()
+            .read(app)
+            .text()
+            .starts_with("curl")
+    }));
 
     cx.update(|window, cx| {
-        ws.read(cx).code_sheet.clone().update(cx, |sheet, cx| {
-            sheet.set_target_for_test(CodeTarget::PythonRequests, window, cx)
-        })
+        ws.read(cx)
+            .code_sheet
+            .as_ref()
+            .unwrap()
+            .clone()
+            .update(cx, |sheet, cx| {
+                sheet.set_target_for_test(CodeTarget::PythonRequests, window, cx)
+            })
     });
-    let code = cx.read(|app| ws.read(app).code_sheet.read(app).text().clone());
+    let code = cx.read(|app| {
+        ws.read(app)
+            .code_sheet
+            .as_ref()
+            .unwrap()
+            .read(app)
+            .text()
+            .clone()
+    });
     assert!(code.starts_with("import requests"), "{code}");
     assert_eq!(
-        cx.read(|app| ws.read(app).code_sheet.read(app).target()),
+        cx.read(|app| ws.read(app).code_sheet.as_ref().unwrap().read(app).target()),
         CodeTarget::PythonRequests
     );
 }
@@ -2680,7 +2725,7 @@ fn code_sheet_renders_without_touching_the_workspace(cx: &mut TestAppContext) {
     change_url(&tab, "https://api.test/ping", cx);
     cx.update(|window, cx| ws.update(cx, |ws, cx| ws.refresh_code_sheet(window, cx)));
 
-    let sheet = cx.read(|app| ws.read(app).code_sheet.clone());
+    let sheet = cx.read(|app| ws.read(app).code_sheet.as_ref().unwrap().clone());
     cx.update(|window, cx| window.blur(cx));
     // Workspace 同时被自己的 render 借着，抽屉照样画得出来——这正是修复的要点
     cx.draw(point(px(0.), px(0.)), size(px(560.), px(700.)), |_, _| {
@@ -2699,7 +2744,7 @@ fn an_unfilled_url_shows_a_placeholder_skeleton(cx: &mut TestAppContext) {
     let ws = cx.update(|window, cx| cx.new(|cx| Workspace::new(window, cx)));
     cx.update(|window, cx| ws.update(cx, |ws, cx| ws.refresh_code_sheet(window, cx)));
     cx.read(|app| {
-        let sheet = ws.read(app).code_sheet.read(app);
+        let sheet = ws.read(app).code_sheet.as_ref().unwrap().read(app);
         assert!(sheet.error().is_none(), "空 URL 不该报错");
         assert!(sheet.text().contains(PLACEHOLDER_URL), "{}", sheet.text());
     });
@@ -2714,7 +2759,7 @@ fn a_malformed_url_still_shows_the_error(cx: &mut TestAppContext) {
     change_url(&tab, "ftp://files.example.com", cx);
     cx.update(|window, cx| ws.update(cx, |ws, cx| ws.refresh_code_sheet(window, cx)));
     cx.read(|app| {
-        let sheet = ws.read(app).code_sheet.read(app);
+        let sheet = ws.read(app).code_sheet.as_ref().unwrap().read(app);
         assert!(matches!(sheet.error(), Some(RequestError::InvalidUrl(_))));
         assert!(sheet.text().is_empty(), "报错时不该留着上一次的代码");
     });
@@ -2732,6 +2777,8 @@ fn disabling_a_default_header_shows_up_in_the_generated_code(cx: &mut TestAppCon
     assert!(cx.read(|app| {
         ws.read(app)
             .code_sheet
+            .as_ref()
+            .unwrap()
             .read(app)
             .text()
             .contains("User-Agent")
@@ -2743,7 +2790,15 @@ fn disabling_a_default_header_shows_up_in_the_generated_code(cx: &mut TestAppCon
         })
     });
     cx.update(|window, cx| ws.update(cx, |ws, cx| ws.refresh_code_sheet(window, cx)));
-    let code = cx.read(|app| ws.read(app).code_sheet.read(app).text().clone());
+    let code = cx.read(|app| {
+        ws.read(app)
+            .code_sheet
+            .as_ref()
+            .unwrap()
+            .read(app)
+            .text()
+            .clone()
+    });
     assert!(!code.contains("User-Agent"), "{code}");
     assert!(code.contains("Accept"), "其余默认头还在：{code}");
 }
@@ -2777,7 +2832,15 @@ fn code_sheet_uses_resolved_variables_without_running_pre_ops(cx: &mut TestAppCo
         })
     });
     cx.update(|window, cx| ws.update(cx, |ws, cx| ws.refresh_code_sheet(window, cx)));
-    let code = cx.read(|app| ws.read(app).code_sheet.read(app).text().clone());
+    let code = cx.read(|app| {
+        ws.read(app)
+            .code_sheet
+            .as_ref()
+            .unwrap()
+            .read(app)
+            .text()
+            .clone()
+    });
     assert!(code.contains("'https://api.test/v1'"), "{code}");
     cx.read(|app| {
         assert!(
@@ -3148,7 +3211,7 @@ fn variables_sheet_and_delete_dialog_draw_over_the_workspace(cx: &mut TestAppCon
     draw(cx);
     cx.read(|app| assert_eq!(ws.read(app).open_tool(), Some(ToolSection::Variables)));
 
-    let sheet = cx.read(|app| ws.read(app).variables_sheet.clone());
+    let sheet = cx.read(|app| ws.read(app).variables_sheet.as_ref().unwrap().clone());
     cx.update(|window, cx| {
         sheet.update(cx, |s, cx| {
             s.load(SheetScope::Environment, None, window, cx);
@@ -4906,6 +4969,13 @@ fn switching_language_updates_all_persistent_placeholders(cx: &mut TestAppContex
     let cx = init(cx);
     cx.update(|_, cx| settings::install(cx, None));
     let ws = cx.update(|window, cx| cx.new(|cx| Workspace::new(window, cx)));
+    // Materialize lazy sheets so this test verifies runtime locale updates on live sheets.
+    cx.update(|window, cx| {
+        ws.update(cx, |ws, cx| {
+            ws.ensure_palette(window, cx);
+            ws.ensure_curl_sheet(window, cx);
+        })
+    });
     let tab = ws.read_with(cx, |ws, _| ws.active_tab().clone());
 
     cx.update(|_, cx| settings::update(cx, |s| s.language = LanguagePref::Chinese));
@@ -4943,6 +5013,8 @@ fn switching_language_updates_all_persistent_placeholders(cx: &mut TestAppContex
         assert_eq!(
             ws.read(app)
                 .palette
+                .as_ref()
+                .unwrap()
                 .read(app)
                 .input
                 .read(app)
@@ -4954,6 +5026,8 @@ fn switching_language_updates_all_persistent_placeholders(cx: &mut TestAppContex
         assert_eq!(
             ws.read(app)
                 .curl_sheet
+                .as_ref()
+                .unwrap()
                 .read(app)
                 .input_placeholder(app)
                 .as_ref(),
@@ -6149,15 +6223,13 @@ fn importing_a_curl_command_opens_a_new_tab(cx: &mut TestAppContext) {
   --data-raw '{"name":"cat"}' \
   --compressed"#;
     cx.update(|window, cx| {
-        ws.read(cx)
-            .curl_sheet
-            .clone()
-            .update(cx, |sheet, cx| sheet.set_text_for_test(cmd, window, cx))
+        let sheet = ws.update(cx, |ws, cx| ws.ensure_curl_sheet(window, cx));
+        sheet.update(cx, |sheet, cx| sheet.set_text_for_test(cmd, window, cx))
     });
 
     // 解析结果先在抽屉里显示，运行时选项如实报出来
     cx.read(|app| {
-        let sheet = ws.read(app).curl_sheet.read(app);
+        let sheet = ws.read(app).curl_sheet.as_ref().unwrap().read(app);
         assert!(sheet.error().is_none());
         let draft = sheet.draft().expect("解析成功");
         assert_eq!(draft.method, Method::Post);
@@ -6181,7 +6253,17 @@ fn importing_a_curl_command_opens_a_new_tab(cx: &mut TestAppContext) {
     });
 
     // 抽屉清空，下次打开不会还留着上一条命令
-    cx.read(|app| assert!(ws.read(app).curl_sheet.read(app).draft().is_none()));
+    cx.read(|app| {
+        assert!(
+            ws.read(app)
+                .curl_sheet
+                .as_ref()
+                .unwrap()
+                .read(app)
+                .draft()
+                .is_none()
+        )
+    });
 
     // 新 Tab 的草稿要落盘，重启后还在
     assert!(store.flush());
@@ -6199,7 +6281,7 @@ fn importing_a_curl_command_opens_a_new_tab(cx: &mut TestAppContext) {
 fn a_command_that_is_not_curl_yields_no_draft(cx: &mut TestAppContext) {
     let cx = init(cx);
     let ws = cx.update(|window, cx| cx.new(|cx| Workspace::new(window, cx)));
-    let sheet = cx.read(|app| ws.read(app).curl_sheet.clone());
+    let sheet = cx.update(|window, cx| ws.update(cx, |ws, cx| ws.ensure_curl_sheet(window, cx)));
 
     cx.update(|window, cx| {
         sheet.update(cx, |s, cx| {
@@ -6893,7 +6975,7 @@ fn select_environment_refreshes_the_open_code_sheet(cx: &mut TestAppContext) {
             ws.open_tool_section(ToolSection::CodeGen, window, cx)
         })
     });
-    let code_sheet = cx.read(|app| ws.read(app).code_sheet.clone());
+    let code_sheet = cx.read(|app| ws.read(app).code_sheet.as_ref().unwrap().clone());
     let code_text = |cx: &mut VisualTestContext| cx.read(|app| code_sheet.read(app).text().clone());
     let before = code_text(cx);
     assert!(before.contains("dev.test"), "{before}");
@@ -7628,7 +7710,7 @@ fn folder_settings_sheet_edits_persist(cx: &mut TestAppContext) {
     cx.update(|window, cx| ws.update(cx, |ws, cx| ws.open_folder_settings(folder, window, cx)));
     draw_window(cx);
     cx.read(|app| assert_eq!(ws.read(app).open_tool(), Some(ToolSection::FolderSettings)));
-    let sheet = cx.read(|app| ws.read(app).folder_settings_sheet.clone());
+    let sheet = cx.read(|app| ws.read(app).folder_settings_sheet.as_ref().unwrap().clone());
     let (base_url, auth) = cx.read(|app| {
         let s = sheet.read(app);
         (s.base_url.clone(), s.auth.clone())
@@ -7825,7 +7907,15 @@ fn code_sheet_uses_the_effective_request(cx: &mut TestAppContext) {
     })
     .unwrap();
     cx.update(|window, cx| ws.update(cx, |ws, cx| ws.refresh_code_sheet(window, cx)));
-    let code = cx.read(|app| ws.read(app).code_sheet.read(app).text().clone());
+    let code = cx.read(|app| {
+        ws.read(app)
+            .code_sheet
+            .as_ref()
+            .unwrap()
+            .read(app)
+            .text()
+            .clone()
+    });
     assert!(code.contains("'https://api.test/users'"), "{code}");
     assert!(code.contains("Authorization: Bearer T"), "{code}");
 }
@@ -8699,7 +8789,7 @@ fn import_root_name_is_deduplicated(cx: &mut TestAppContext) {
 fn import_sheet_previews_and_reports_errors(cx: &mut TestAppContext) {
     let (cx, _store, _dir) = init_with_store(cx);
     let ws = cx.update(|window, cx| cx.new(|cx| Workspace::new(window, cx)));
-    let sheet = cx.read(|app| ws.read(app).import_sheet.clone());
+    let sheet = cx.update(|_, cx| ws.update(cx, |ws, cx| ws.ensure_import_sheet(cx)));
     cx.update(|_, cx| {
         sheet.update(cx, |s, cx| {
             s.load_text_for_test(r#"{"hello":1}"#, "a.json", cx)
@@ -9280,17 +9370,31 @@ fn compare_status_text(
     wait_until(cx, |cx| {
         cx.read(|app| {
             !matches!(
-                ws.read(app).compare_sheet.read(app).status,
+                ws.read(app)
+                    .compare_sheet
+                    .as_ref()
+                    .unwrap()
+                    .read(app)
+                    .status,
                 CompareStatus::Loading | CompareStatus::Idle
             )
         })
     });
-    cx.read(|app| match &ws.read(app).compare_sheet.read(app).status {
-        CompareStatus::Ready {
-            deleted, inserted, ..
-        } => Ok((*deleted, *inserted)),
-        CompareStatus::Failed(e) => Err(e.to_string()),
-        _ => unreachable!(),
+    cx.read(|app| {
+        match &ws
+            .read(app)
+            .compare_sheet
+            .as_ref()
+            .unwrap()
+            .read(app)
+            .status
+        {
+            CompareStatus::Ready {
+                deleted, inserted, ..
+            } => Ok((*deleted, *inserted)),
+            CompareStatus::Failed(e) => Err(e.to_string()),
+            _ => unreachable!(),
+        }
     })
 }
 
@@ -9311,12 +9415,12 @@ fn compare_history_with_current_response(cx: &mut TestAppContext) {
     });
     assert_eq!(compare_status_text(&ws, cx), Ok((1, 1)));
     cx.read(|app| {
-        let sheet = ws.read(app).compare_sheet.read(app);
+        let sheet = ws.read(app).compare_sheet.as_ref().unwrap().read(app);
         assert!(sheet.left.contains("GET"));
         assert!(sheet.right.contains("200"));
     });
     // 渲染抽屉内容不崩
-    let sheet = cx.read(|app| ws.read(app).compare_sheet.clone());
+    let sheet = cx.read(|app| ws.read(app).compare_sheet.as_ref().unwrap().clone());
     cx.draw(
         gpui_kit::point(gpui_kit::px(0.), gpui_kit::px(0.)),
         gpui_kit::size(gpui_kit::px(760.), gpui_kit::px(600.)),
@@ -9400,7 +9504,7 @@ fn open_palette(
     cx.update(|window, cx| {
         ws.update(cx, |ws, cx| {
             let candidates = ws.palette_candidates(cx);
-            let palette = ws.palette.clone();
+            let palette = ws.ensure_palette(window, cx);
             palette.update(cx, |p, cx| p.reset(candidates, window, cx));
             palette
         })
@@ -9689,7 +9793,7 @@ fn compare_marks_truncated_side(cx: &mut TestAppContext) {
     });
     let _ = compare_status_text(&ws, cx);
     cx.read(|app| {
-        let sheet = ws.read(app).compare_sheet.read(app);
+        let sheet = ws.read(app).compare_sheet.as_ref().unwrap().read(app);
         assert!(sheet.left_note.is_some(), "截断的一侧要有说明");
         assert!(sheet.right_note.is_none());
     });
@@ -10084,7 +10188,7 @@ fn folder_menu_opens_runner_with_folder(cx: &mut TestAppContext) {
     cx.read(|app| {
         let ws = ws.read(app);
         assert_eq!(ws.open_tool(), Some(ToolSection::Runner));
-        let runner = ws.runner_sheet.read(app).state.read(app);
+        let runner = ws.runner_sheet.as_ref().unwrap().read(app).state.read(app);
         assert_eq!(runner.folder, Some(id));
         assert_eq!(runner.rows.len(), 1);
         assert_eq!(runner.rows[0].item.name, "ping");
@@ -11441,7 +11545,7 @@ fn closing_model_compare_abandons_requests(cx: &mut TestAppContext) {
     cx.update(|window, cx| {
         ws.update(cx, |ws, cx| {
             ws.open_tool_section(ToolSection::ModelCompare, window, cx);
-            let sheet = ws.model_compare_sheet.clone();
+            let sheet = ws.model_compare_sheet.as_ref().unwrap().clone();
             sheet.update(cx, |s, cx| {
                 for id in ids {
                     s.toggle(id, window, cx);
@@ -11450,7 +11554,7 @@ fn closing_model_compare_abandons_requests(cx: &mut TestAppContext) {
             });
         })
     });
-    let sheet = cx.read(|app| ws.read(app).model_compare_sheet.clone());
+    let sheet = cx.read(|app| ws.read(app).model_compare_sheet.as_ref().unwrap().clone());
     cx.read(|app| assert!(sheet.read(app).is_running()));
     // 再点一次图标 = 收起抽屉：在途请求被放弃
     cx.update(|window, cx| {
@@ -11469,7 +11573,10 @@ fn closing_model_compare_abandons_requests(cx: &mut TestAppContext) {
     cx.update(|window, cx| {
         ws.update(cx, |ws, cx| {
             ws.open_tool_section(ToolSection::ModelCompare, window, cx);
-            ws.model_compare_sheet.update(cx, |s, cx| s.run(cx));
+            ws.model_compare_sheet
+                .as_ref()
+                .unwrap()
+                .update(cx, |s, cx| s.run(cx));
         })
     });
     cx.read(|app| assert!(sheet.read(app).is_running()));
@@ -11485,7 +11592,10 @@ fn closing_model_compare_abandons_requests(cx: &mut TestAppContext) {
     cx.update(|window, cx| {
         ws.update(cx, |ws, cx| {
             ws.open_tool_section(ToolSection::ModelCompare, window, cx);
-            ws.model_compare_sheet.update(cx, |s, cx| s.run(cx));
+            ws.model_compare_sheet
+                .as_ref()
+                .unwrap()
+                .update(cx, |s, cx| s.run(cx));
         })
     });
     cx.run_until_parked();
@@ -14569,5 +14679,144 @@ fn workspace_guided_migration_updates_registry_encryption_and_switches_layout(
         assert_eq!(h.team_secrets.globals[0].value, "sk-promoted-999");
         let globals_raw = std::fs::read_to_string(target_dir.join("globals.json")).unwrap();
         assert!(!globals_raw.contains("sk-promoted-999"));
+    });
+}
+
+#[gpui_kit::test]
+fn workspace_sheets_and_palette_are_lazy_until_opened(cx: &mut TestAppContext) {
+    let _locale = crate::i18n::locale_test_lock();
+    let cx = init(cx);
+    cx.update(|_, cx| settings::install(cx, None));
+    let ws = cx.update(|window, cx| cx.new(|cx| Workspace::new(window, cx)));
+
+    // Cold restore must not eagerly construct any closed tool sheet or the command palette.
+    cx.read(|app| {
+        let w = ws.read(app);
+        assert!(w.code_sheet.is_none());
+        assert!(w.curl_sheet.is_none());
+        assert!(w.import_sheet.is_none());
+        assert!(w.variables_sheet.is_none());
+        assert!(w.folder_settings_sheet.is_none());
+        assert!(w.cookies_sheet.is_none());
+        assert!(w.compare_sheet.is_none());
+        assert!(w.runner_sheet.is_none());
+        assert!(w.model_compare_sheet.is_none());
+        assert!(w.palette.is_none());
+        assert_eq!(w.running_activity_count(app), 0);
+        assert!(w.running_activities(app).is_empty());
+    });
+
+    // Switching locale, changing theme, or stopping runner must not force unopened sheets to build.
+    cx.update(|window, cx| {
+        settings::update(cx, |s| s.language = LanguagePref::Chinese);
+        ws.update(cx, |ws, cx| {
+            ws.set_theme(ThemePref::Dark, window, cx);
+            ws.stop_runner(cx);
+            ws.stop_all_running(cx);
+        });
+    });
+    cx.run_until_parked();
+    cx.read(|app| {
+        let w = ws.read(app);
+        assert!(w.code_sheet.is_none());
+        assert!(w.curl_sheet.is_none());
+        assert!(w.import_sheet.is_none());
+        assert!(w.variables_sheet.is_none());
+        assert!(w.folder_settings_sheet.is_none());
+        assert!(w.cookies_sheet.is_none());
+        assert!(w.compare_sheet.is_none());
+        assert!(w.runner_sheet.is_none());
+        assert!(w.model_compare_sheet.is_none());
+        assert!(w.palette.is_none());
+    });
+
+    // Opening a sheet constructs only that sheet and picks up the active locale.
+    cx.update(|window, cx| {
+        crate::i18n::apply(LanguagePref::Chinese, cx);
+        ws.update(cx, |ws, cx| {
+            ws.open_curl_sheet(window, cx);
+        });
+    });
+    let curl_first = cx.read(|app| {
+        let w = ws.read(app);
+        assert!(w.code_sheet.is_none());
+        assert!(w.folder_settings_sheet.is_none());
+        assert!(w.palette.is_none());
+        let sheet = w
+            .curl_sheet
+            .as_ref()
+            .expect("curl_sheet should materialize");
+        assert_eq!(
+            sheet.read(app).input_placeholder(app).as_ref(),
+            rust_i18n::t!("tools.import_curl.placeholder", locale = "zh-CN").as_ref()
+        );
+        sheet.entity_id()
+    });
+
+    // Reopening reuses the same entity instead of recreating it.
+    cx.update(|window, cx| {
+        ws.update(cx, |ws, cx| {
+            ws.close_tool_sheet(window, cx);
+            ws.open_curl_sheet(window, cx);
+        });
+    });
+    cx.read(|app| {
+        assert_eq!(
+            ws.read(app).curl_sheet.as_ref().unwrap().entity_id(),
+            curl_first
+        );
+    });
+
+    cx.update(|_, cx| settings::update(cx, |s| s.language = LanguagePref::English));
+    cx.run_until_parked();
+}
+
+#[gpui_kit::test]
+fn settings_install_without_client_defers_http_client_creation(cx: &mut TestAppContext) {
+    let _locale = crate::i18n::locale_test_lock();
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+        crate::theme::install(cx);
+        crate::bridge::init_runtime(cx);
+
+        let prefs = getcat_core::model::AppSettings {
+            editor_font_size: 16,
+            language: LanguagePref::Chinese,
+            ..Default::default()
+        };
+        settings::install_without_client(cx, Some(prefs));
+
+        assert!(
+            cx.try_global::<crate::bridge::HttpClient>().is_none(),
+            "startup UI settings install must not eagerly construct HttpClient"
+        );
+        assert_eq!(cx.theme().mono_font_size, gpui_kit::px(16.));
+        assert_eq!(settings::current(cx).language, LanguagePref::Chinese);
+
+        settings::install_client(cx);
+        assert!(cx.try_global::<crate::bridge::HttpClient>().is_some());
+
+        settings::update(cx, |s| s.language = LanguagePref::English);
+    });
+}
+
+#[gpui_kit::test]
+fn apply_theme_is_noop_when_mode_already_matches(cx: &mut TestAppContext) {
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+        crate::theme::install(cx);
+        gpui_kit::component::Theme::change(gpui_kit::component::ThemeMode::Light, None, cx);
+
+        // Mutate a non-mode field via global_mut: a redundant Theme::change would reload
+        // light_theme and overwrite this marker, while an idempotent apply_theme leaves it alone.
+        let marker = gpui_kit::rgb(0x123456).into();
+        gpui_kit::component::Theme::global_mut(cx).primary = marker;
+
+        crate::state::workspace::apply_theme(ThemePref::Light, None, cx);
+        assert_eq!(gpui_kit::component::Theme::global(cx).primary, marker);
+
+        crate::state::workspace::apply_theme(ThemePref::Dark, None, cx);
+        assert!(gpui_kit::component::Theme::global(cx).is_dark());
+        assert_ne!(gpui_kit::component::Theme::global(cx).primary, marker);
     });
 }

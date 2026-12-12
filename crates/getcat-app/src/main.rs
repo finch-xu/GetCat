@@ -11,6 +11,7 @@ mod brand;
 mod bridge;
 mod header_presets;
 mod i18n;
+mod mem;
 mod script_snippets;
 mod state;
 mod templates;
@@ -175,8 +176,13 @@ fn main() {
                     cx.set_global(ws_handle);
                 }
                 install(cx, opened);
-                // 设置在开窗前生效：HTTP client、编辑器字号与界面语言都要在第一帧就是用户的值
-                settings::install(cx, app_settings.or_else(|| loaded.settings.take()));
+                // Apply UI preferences (editor font, UI locale) before the first frame; defer
+                // HTTP client / client-cert initialization until after the window opens and
+                // variables are loaded.
+                settings::install_without_client(
+                    cx,
+                    app_settings.or_else(|| loaded.settings.take()),
+                );
                 // 变量在开窗前装好：首帧的环境切换器与第一次发送都要读它
                 // variables.json 在但读不出来（例如权限问题）时只改内存，免得覆盖用户的环境与 secret
                 let persist = state::store::store(cx).is_none_or(|store| {
@@ -219,6 +225,7 @@ fn main() {
             match opened_window {
                 Ok(_) => cx.update(|cx| {
                     cx.activate(true);
+                    settings::install_client(cx);
                     // 启动后延迟几秒检查一次新版本（设置可关；开发构建默认不查）
                     update::schedule_launch_check(cx);
                 }),

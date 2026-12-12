@@ -147,19 +147,49 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let body: AnyElement = match section {
-            ToolSection::CodeGen => self.code_sheet.clone().into_any_element(),
-            ToolSection::ImportCurl => self.curl_sheet.clone().into_any_element(),
-            ToolSection::ImportCollection => self.import_sheet.clone().into_any_element(),
-            ToolSection::Variables => self.variables_sheet.clone().into_any_element(),
-            ToolSection::Cookies => self.cookies_sheet.clone().into_any_element(),
-            ToolSection::Runner => self.runner_sheet.clone().into_any_element(),
-            ToolSection::ModelCompare => self.model_compare_sheet.clone().into_any_element(),
-            ToolSection::FolderSettings => self.folder_settings_sheet.clone().into_any_element(),
-            ToolSection::Compare => self.compare_sheet.clone().into_any_element(),
+            ToolSection::CodeGen => self
+                .code_sheet
+                .clone()
+                .map_or_else(|| div().into_any_element(), |s| s.into_any_element()),
+            ToolSection::ImportCurl => self
+                .curl_sheet
+                .clone()
+                .map_or_else(|| div().into_any_element(), |s| s.into_any_element()),
+            ToolSection::ImportCollection => self
+                .import_sheet
+                .clone()
+                .map_or_else(|| div().into_any_element(), |s| s.into_any_element()),
+            ToolSection::Variables => self
+                .variables_sheet
+                .clone()
+                .map_or_else(|| div().into_any_element(), |s| s.into_any_element()),
+            ToolSection::Cookies => self
+                .cookies_sheet
+                .clone()
+                .map_or_else(|| div().into_any_element(), |s| s.into_any_element()),
+            ToolSection::Runner => self
+                .runner_sheet
+                .clone()
+                .map_or_else(|| div().into_any_element(), |s| s.into_any_element()),
+            ToolSection::ModelCompare => self
+                .model_compare_sheet
+                .clone()
+                .map_or_else(|| div().into_any_element(), |s| s.into_any_element()),
+            ToolSection::FolderSettings => self
+                .folder_settings_sheet
+                .clone()
+                .map_or_else(|| div().into_any_element(), |s| s.into_any_element()),
+            ToolSection::Compare => self
+                .compare_sheet
+                .clone()
+                .map_or_else(|| div().into_any_element(), |s| s.into_any_element()),
         };
         let footer: Option<AnyElement> = match section {
             ToolSection::ImportCurl => {
-                let ready = self.curl_sheet.read(cx).draft().is_some();
+                let ready = self
+                    .curl_sheet
+                    .as_ref()
+                    .is_some_and(|s| s.read(cx).draft().is_some());
                 Some(
                     import_button(
                         ready,
@@ -169,7 +199,10 @@ impl Workspace {
                 )
             }
             ToolSection::ImportCollection => {
-                let ready = self.import_sheet.read(cx).bundle().is_some();
+                let ready = self
+                    .import_sheet
+                    .as_ref()
+                    .is_some_and(|s| s.read(cx).bundle().is_some());
                 Some(
                     collection_import_button(
                         ready,

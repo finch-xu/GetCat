@@ -21,7 +21,9 @@ use std::cell::OnceCell;
 use std::collections::HashSet;
 use std::rc::Rc;
 use std::sync::{Arc, OnceLock};
+use std::time::Duration;
 
+use gpui_kit::base::input::CursorBlink;
 use gpui_kit::component::{
     ActiveTheme, Theme, ThemeConfig, ThemeRegistry, highlighter::HighlightTheme,
     scroll::ScrollbarMode,
@@ -31,6 +33,8 @@ use gpui_kit::{App, Global, Hsla, SharedString, TextSystem, font, px, rgb};
 const THEME_JSON: &str = include_str!("theme.json");
 const LIGHT: &str = "GetCat Light";
 const DARK: &str = "GetCat Dark";
+const CURSOR_BLINK_INTERVAL: Duration = Duration::from_millis(500);
+const CURSOR_BLINK_IDLE_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// 产品级调色板：gpui-component 的 Theme 没有「HTTP 方法」「状态码」这两个语义角色，
 /// 按设计指南它们属于产品自己的 token 层——原始色值只允许出现在这里，
@@ -297,9 +301,14 @@ pub(crate) fn apply_editor_font(family: Option<&str>, size: u32, cx: &mut App) {
     let family = family
         .filter(|family| is_available_editor_font(family, cx))
         .map_or(default_family, |family| family.to_owned().into());
+    let size = px(size as f32);
+    let current = Theme::global(cx);
+    if current.mono_font_family == family && current.mono_font_size == size {
+        return;
+    }
     Theme::update(cx, |theme| {
         theme.mono_font_family = family;
-        theme.mono_font_size = px(size as f32);
+        theme.mono_font_size = size;
     });
 }
 
@@ -325,18 +334,14 @@ pub fn install(cx: &mut App) {
     let theme = Theme::global_mut(cx);
     theme.light_theme = with_highlight(&light, HighlightTheme::default_light(), LIGHT_EDITOR_BG);
     theme.dark_theme = with_highlight(&dark, HighlightTheme::default_dark(), DARK_EDITOR_BG);
+    // Keep scrollbars visible so wide response lines have a clear horizontal scroll affordance,
+    // and stop the caret blink timer after 10 s of inactivity so an idle window stops waking up.
+    // Both fields are preserved by `Theme::change` and projected onto `gpui_base::Theme` in one pass.
+    theme.scrollbar_mode = ScrollbarMode::Always;
+    theme.cursor_blink =
+        CursorBlink::blinking(CURSOR_BLINK_INTERVAL).with_idle_timeout(CURSOR_BLINK_IDLE_TIMEOUT);
     let mode = theme.mode;
-    // 重新套用当前模式，让刚换上的配置立刻生效（并同步 Base 层）。
     Theme::change(mode, None, cx);
-
-    // 滚动条常驻。上游默认是 `Scrolling`——只在滚动时画、静止后淡出，于是「这块内容
-    // 还能往右拉」这件事根本没有可见线索：响应体里一行超宽 JSON 看上去就只是被切掉了。
-    // 接口调试要盯的恰恰是长行，所以这里换成 `Always`。
-    //
-    // 必须放在 `Theme::change` **之后**：`change` 会用 `scrollbar_mode` 重建 Base 层投影，
-    // 反过来写就被它按旧值覆盖了。此后 `change` / `sync_system_appearance` 都从
-    // `Theme::scrollbar_mode` 读，切明暗不会退回默认（有测试钉住）。
-    Theme::set_scrollbar_mode(ScrollbarMode::Always, cx);
 }
 
 #[cfg(test)]
@@ -520,6 +525,28 @@ mod tests {
                     ScrollbarMode::Always,
                     "切到 {mode:?} 后滚动条退回了默认模式"
                 );
+                assert_eq!(
+                    gpui_kit::base::Theme::global(cx).scrollbar.mode(),
+                    gpui_kit::base::ScrollbarMode::Always,
+                );
+            }
+        });
+    }
+
+    #[gpui_kit::test]
+    fn install_configures_cursor_blink_idle_timeout_and_preserves_it(cx: &mut TestAppContext) {
+        let expected = CursorBlink::blinking(Duration::from_millis(500))
+            .with_idle_timeout(Duration::from_secs(10));
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            install(cx);
+            assert_eq!(Theme::global(cx).cursor_blink, expected);
+            assert_eq!(gpui_kit::base::Theme::global(cx).cursor_blink, expected);
+
+            for mode in [ThemeMode::Light, ThemeMode::Dark, ThemeMode::Light] {
+                Theme::change(mode, None, cx);
+                assert_eq!(Theme::global(cx).cursor_blink, expected);
+                assert_eq!(gpui_kit::base::Theme::global(cx).cursor_blink, expected);
             }
         });
     }

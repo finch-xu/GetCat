@@ -14,7 +14,9 @@ use getcat_core::mcp::{
     McpVersion,
 };
 use gpui_kit::component::input::InputState;
-use gpui_kit::{App, AppContext, Context, Entity, EventEmitter, SharedString, Task, Window};
+use gpui_kit::{
+    App, AppContext, Context, Entity, EventEmitter, SharedString, Subscription, Task, Window,
+};
 use gpui_tokio::Tokio;
 use tokio::sync::Mutex;
 
@@ -140,6 +142,7 @@ pub struct McpSession {
     generation: u64,
     connect_task: Option<Task<()>>,
     call_task: Option<Task<()>>,
+    _subs: Vec<Subscription>,
 }
 
 /// Asks the owner (the request tab) to connect: only it can build the target from the
@@ -169,17 +172,17 @@ impl McpSession {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let list_filter =
             cx.new(|cx| InputState::new(window, cx).placeholder(tr!("mcp.search_placeholder")));
-        cx.observe(&list_filter, |this, _, cx| {
-            this.selected = None;
-            cx.notify();
-        })
-        .detach();
-        cx.observe_global_in::<Locale>(window, |this, window, cx| {
-            this.list_filter.update(cx, |s, cx| {
-                s.set_placeholder(tr!("mcp.search_placeholder"), window, cx)
-            });
-        })
-        .detach();
+        let subs = vec![
+            cx.observe(&list_filter, |this, _, cx| {
+                this.selected = None;
+                cx.notify();
+            }),
+            cx.observe_global_in::<Locale>(window, |this, window, cx| {
+                this.list_filter.update(cx, |s, cx| {
+                    s.set_placeholder(tr!("mcp.search_placeholder"), window, cx)
+                });
+            }),
+        ];
         let viewer = ResultViewerState::new(window, cx);
         Self {
             phase: McpPhase::Idle,
@@ -202,6 +205,7 @@ impl McpSession {
             connect_task: None,
             call_task: None,
             connected_at: None,
+            _subs: subs,
         }
     }
 
@@ -804,5 +808,43 @@ mod tests {
         let text = result_text(&big);
         assert!(text.len() <= RESULT_JSON_LIMIT + "\n…".len());
         assert!(text.ends_with('…'));
+    }
+
+    #[gpui_kit::test]
+    fn session_owns_observers_and_releases_them_on_drop(cx: &mut gpui_kit::TestAppContext) {
+        use getcat_core::model::LanguagePref;
+        use gpui_kit::AppContext as _;
+
+        let _locale_guard = crate::i18n::locale_test_lock();
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            crate::theme::install(cx);
+            crate::i18n::apply(LanguagePref::English, cx);
+        });
+        let cx = cx.add_empty_window();
+        let session = cx.update(|window, cx| cx.new(|cx| super::McpSession::new(window, cx)));
+        let weak_session = session.downgrade();
+        let filter = cx.read(|cx| {
+            let s = session.read(cx);
+            assert_eq!(s._subs.len(), 2);
+            s.list_filter.clone()
+        });
+
+        cx.update(|_, cx| crate::i18n::apply(LanguagePref::Chinese, cx));
+        let zh_placeholder = rust_i18n::t!("mcp.search_placeholder", locale = "zh-CN").to_string();
+        assert_eq!(
+            cx.read(|cx| filter.read(cx).presentation().placeholder().to_string()),
+            zh_placeholder
+        );
+
+        // Dropping the last strong handle releases the session and its owned subscriptions,
+        // so subsequent locale changes no longer mutate the orphaned filter input.
+        drop(session);
+        cx.update(|_, cx| crate::i18n::apply(LanguagePref::English, cx));
+        assert!(weak_session.upgrade().is_none());
+        assert_eq!(
+            cx.read(|cx| filter.read(cx).presentation().placeholder().to_string()),
+            zh_placeholder
+        );
     }
 }
