@@ -1,5 +1,5 @@
 <div align="right">
-<a href="README.md">English</a> · <a href="README.zh-CN.md">简体中文</a> · <b>繁體中文</b> · <a href="README.ja.md">日本語</a> · <a href="README.fr.md">Français</a>
+<a href="README.md">English</a> · <a href="README.zh-CN.md">简体中文</a> · <b>繁體中文</b> · <a href="README.ja.md">日本語</a> · <a href="README.fr.md">Français</a> · <a href="README.de.md">Deutsch</a> · <a href="README.es.md">Español</a>
 </div>
 
 <div align="center">
@@ -42,7 +42,7 @@ GPU 繪製 · 低資源占用 · 免帳號 · 資料全在本機 · No Electron,
 - **不只 REST**：GraphQL 請求本文（introspection 取得 schema、欄位補全）；WebSocket 連線（收發時間軸、訊息範本）；MCP 用戶端（列出 tools / resources / prompts，以表單呼叫工具）；多模型並排比較（TTFT、token 用量、吞吐量與成本估算）。
 - **變數、前後置操作與指令碼**：全域 / 資料夾 / 環境三層變數，支援 `{{var}}` 與 `{{$timestamp}}` 替換；傳送前設定變數、回應後擷取欄位到變數並做斷言可零程式碼完成，亦支援沙箱化 JavaScript 前置/後置指令碼（`request`、`response`、`test` / `expect`、`crypto`）；JSON 請求主體支援 `//`、`#`、`/* */` 註解（JSONC）並在傳送前自動移除；可匯入匯出 Postman environment；敏感變數在介面上以遮罩顯示。
 - **資料屬於你**：不需帳號，不上傳任何東西。已儲存的請求、資料夾、變數、歷史與設定都是排版過的 JSON 檔案，可手動編輯、可用 Git 管理；在歷史中儲存回應本文需要手動開啟。
-- **主題與語言跟隨系統**，也可固定為淺色 / 深色、English / 简体中文 / 繁體中文 / 日本語 / Français；自繪標題列，三平台外觀一致。
+- **主題與語言跟隨系統**，也可固定為淺色 / 深色、English / 简体中文 / 繁體中文 / 日本語 / Français / Deutsch / Español；自繪標題列，三平台外觀一致。
 - **無障礙**：所有控制項都有無障礙名稱，可搭配螢幕閱讀器使用。
 
 ## 效能實測
@@ -163,7 +163,7 @@ vulkaninfo --summary
 | 命令面板 | ⌘ K | Ctrl K |
 | 設定 | ⌘ , | Ctrl , |
 
-設定裡可以調整介面語言（跟隨系統 / English / 简体中文 / 繁體中文 / 日本語 / Français）、請求逾時、重新導向、TLS 驗證、代理、用戶端憑證、Cookie、歷史保留、編輯器字級，以及是否在啟動時檢查更新。
+設定裡可以調整介面語言（跟隨系統 / English / 简体中文 / 繁體中文 / 日本語 / Français / Deutsch / Español）、請求逾時、重新導向、TLS 驗證、代理、用戶端憑證、Cookie、歷史保留、編輯器字級，以及是否在啟動時檢查更新。
 
 ### 命令列
 

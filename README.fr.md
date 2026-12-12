@@ -1,5 +1,5 @@
 <div align="right">
-<a href="README.md">English</a> · <a href="README.zh-CN.md">简体中文</a> · <a href="README.zh-TW.md">繁體中文</a> · <a href="README.ja.md">日本語</a> · <b>Français</b>
+<a href="README.md">English</a> · <a href="README.zh-CN.md">简体中文</a> · <a href="README.zh-TW.md">繁體中文</a> · <a href="README.ja.md">日本語</a> · <b>Français</b> · <a href="README.de.md">Deutsch</a> · <a href="README.es.md">Español</a>
 </div>
 
 <div align="center">
@@ -42,7 +42,7 @@ Rendu GPU · Léger en ressources · Sans compte · Vos données restent en loca
 - **Au-delà de REST** : corps GraphQL avec introspection du schéma et complétion des champs ; connexions WebSocket avec chronologie des messages et modèles de messages enregistrés ; un client MCP qui liste les tools / resources / prompts et appelle les outils via des formulaires générés ; comparaison côte à côte de modèles avec TTFT, usage des tokens, débit et estimation du coût.
 - **Variables, opérations pré/post et scripts** : portées globale / dossier / environnement avec `{{var}}` et `{{$timestamp}}` ; définissez des variables avant l’envoi, extrayez des champs et faites des assertions sans écrire de code, ou utilisez des scripts JavaScript en bac à sable (`request`, `response`, `test` / `expect`, `crypto`) ; les commentaires `//`, `#` et `/* */` (JSONC) dans les corps JSON sont retirés automatiquement avant l’envoi ; import/export des environnements Postman ; les variables secrètes sont masquées dans l’interface.
 - **Vos données vous appartiennent** : pas de compte, rien n’est envoyé nulle part. Les requêtes enregistrées, dossiers, variables, l’historique et les paramètres sont des fichiers JSON indentés, modifiables à la main et versionnables avec Git ; l’enregistrement des corps de réponse dans l’historique est facultatif.
-- **Le thème et la langue suivent le système**, ou se fixent sur clair / sombre et English / chinois simplifié / chinois traditionnel / japonais / français. La barre de titre est dessinée par l’application, donc les trois plateformes ont le même aspect.
+- **Le thème et la langue suivent le système**, ou se fixent sur clair / sombre et English / chinois simplifié / chinois traditionnel / japonais / français / allemand / espagnol. La barre de titre est dessinée par l’application, donc les trois plateformes ont le même aspect.
 - **Accessible** : chaque contrôle a un nom accessible et fonctionne avec les lecteurs d’écran.
 
 ## Performances mesurées
@@ -163,7 +163,7 @@ Aucun des deux n’est encore signé, SmartScreen les bloque donc au premier lan
 | Palette de commandes | ⌘ K | Ctrl K |
 | Paramètres | ⌘ , | Ctrl , |
 
-Les paramètres couvrent la langue de l’interface (système / English / chinois simplifié / chinois traditionnel / japonais / français), le délai d’expiration des requêtes, les redirections, la vérification TLS, le proxy, les certificats client, les cookies, la conservation de l’historique, la taille de police de l’éditeur et la recherche de mises à jour au démarrage.
+Les paramètres couvrent la langue de l’interface (système / English / chinois simplifié / chinois traditionnel / japonais / français / allemand / espagnol), le délai d’expiration des requêtes, les redirections, la vérification TLS, le proxy, les certificats client, les cookies, la conservation de l’historique, la taille de police de l’éditeur et la recherche de mises à jour au démarrage.
 
 ### Ligne de commande
 

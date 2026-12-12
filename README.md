@@ -1,5 +1,5 @@
 <div align="right">
-<b>English</b> · <a href="README.zh-CN.md">简体中文</a> · <a href="README.zh-TW.md">繁體中文</a> · <a href="README.ja.md">日本語</a> · <a href="README.fr.md">Français</a>
+<b>English</b> · <a href="README.zh-CN.md">简体中文</a> · <a href="README.zh-TW.md">繁體中文</a> · <a href="README.ja.md">日本語</a> · <a href="README.fr.md">Français</a> · <a href="README.de.md">Deutsch</a> · <a href="README.es.md">Español</a>
 </div>
 
 <div align="center">
@@ -42,7 +42,7 @@ GPU-rendered · Light on resources · No account · Your data stays local · No 
 - **Beyond REST**: GraphQL bodies with schema introspection and field completion; WebSocket connections with a message timeline and saved message templates; an MCP client that lists tools / resources / prompts and calls tools through generated forms; side-by-side model comparison with TTFT, token usage, throughput, and cost estimates.
 - **Variables, pre/post operations & scripts**: global / folder / environment scopes with `{{var}}` and `{{$timestamp}}`; set variables before sending, extract response fields and assert afterwards without scripting, or write sandboxed JavaScript pre/post scripts (`request`, `response`, `test` / `expect`, `crypto`); JSONC comments (`//`, `#`, `/* */`) in JSON bodies are stripped automatically before sending; Postman environment import/export; secret variables are masked in the UI.
 - **Your data is yours**: no account, nothing uploaded anywhere. Saved requests, folders, variables, history, and settings are pretty-printed JSON files you can hand-edit and track in Git; storing response bodies in history is opt-in.
-- **Theme and language follow the system**, or pin them to light / dark and English / Simplified Chinese / Traditional Chinese / Japanese / French. The title bar is custom-drawn, so all three platforms look the same.
+- **Theme and language follow the system**, or pin them to light / dark and English / Simplified Chinese / Traditional Chinese / Japanese / French / German / Spanish. The title bar is custom-drawn, so all three platforms look the same.
 - **Accessible**: every control has an accessible name and works with screen readers.
 
 ## Performance
@@ -163,7 +163,7 @@ Neither is code-signed yet, so SmartScreen will stop it the first time. For the 
 | Command palette | ⌘ K | Ctrl K |
 | Settings | ⌘ , | Ctrl , |
 
-Settings cover the interface language (system / English / Simplified Chinese / Traditional Chinese / Japanese / French), request timeout, redirects, TLS verification, proxy, client certificates, cookies, history retention, editor font size, and whether to check for updates at startup.
+Settings cover the interface language (system / English / Simplified Chinese / Traditional Chinese / Japanese / French / German / Spanish), request timeout, redirects, TLS verification, proxy, client certificates, cookies, history retention, editor font size, and whether to check for updates at startup.
 
 ### Command line
 
