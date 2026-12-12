@@ -36,6 +36,9 @@ pub struct ResponseFilter {
     pub status: FilterStatus,
     /// 当前响应解析出的 JSON；`None` 表示还没解析（或响应换了）。
     source: Option<Result<Arc<Value>, SharedString>>,
+    /// Set when `dehydrate()` drops a materialized `output` editor so reactivation re-runs the
+    /// filter once instead of looping on `Error` / `Unavailable` states where `output` is `None`.
+    pub(crate) dehydrated: bool,
     _input_sub: Option<Subscription>,
 }
 
@@ -46,6 +49,7 @@ impl ResponseFilter {
             output: None,
             status: FilterStatus::Off,
             source: None,
+            dehydrated: false,
             _input_sub: None,
         }
     }
@@ -60,7 +64,9 @@ impl ResponseFilter {
     /// Drops cached parsed JSON and the output editor (used on background tab dehydration).
     pub fn dehydrate(&mut self) {
         self.source = None;
-        self.output = None;
+        if self.output.take().is_some() {
+            self.dehydrated = true;
+        }
     }
 
     /// 能直接写成后置操作取值路径的表达式。
@@ -120,6 +126,7 @@ impl RequestTab {
     /// 新响应到达 / 清空时：丢掉缓存的解析结果，已有表达式对新响应重跑。
     pub(crate) fn reset_filter_source(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.filter.source = None;
+        self.filter.dehydrated = false;
         self.apply_response_filter(window, cx);
     }
 
@@ -131,6 +138,7 @@ impl RequestTab {
     }
 
     pub(crate) fn apply_response_filter(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.filter.dehydrated = false;
         let expr = self.filter.expression(cx);
         if expr.is_empty() {
             self.filter.source = None;
@@ -143,7 +151,10 @@ impl RequestTab {
             return;
         }
         let status = match self.filter_source() {
-            Err(reason) => FilterStatus::Unavailable(reason),
+            Err(reason) => {
+                self.filter.output = None;
+                FilterStatus::Unavailable(reason)
+            }
             Ok(value) => match jsonpath::query(&value, &expr) {
                 Ok(matches) => {
                     let text = jsonpath::render(&matches);
@@ -151,7 +162,10 @@ impl RequestTab {
                     output.update(cx, |e, cx| e.set_value(text, window, cx));
                     FilterStatus::Matches(matches.len())
                 }
-                Err(e) => FilterStatus::Error(tr!("response.filter_error", error = e)),
+                Err(e) => {
+                    self.filter.output = None;
+                    FilterStatus::Error(tr!("response.filter_error", error = e))
+                }
             },
         };
         if status != self.filter.status {

@@ -15216,3 +15216,208 @@ fn sse_live_view_toggles_markdown_and_transitions_to_done(cx: &mut TestAppContex
         );
     });
 }
+
+#[gpui_kit::test]
+fn invalid_or_unavailable_response_filter_does_not_loop_render_notifications(
+    cx: &mut TestAppContext,
+) {
+    use crate::state::response_filter::FilterStatus;
+    use gpui_kit::component::dock::BasePanel as _;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    let cx = init(cx);
+    let tab = new_tab(cx);
+
+    // 1. Invalid JSONPath on an A-tier JSON response -> FilterStatus::Error, output is None.
+    install_done(&tab, BodyStore::in_memory(&br#"{"name":"getcat"}"#[..]), cx);
+    cx.update(|window, cx| {
+        tab.update(cx, |t, cx| t.set_response_filter("$.[", window, cx));
+    });
+    draw_tab(&tab, cx);
+
+    let notifications = Arc::new(AtomicUsize::new(0));
+    let n = notifications.clone();
+    let _sub = cx.update(|_, cx| {
+        cx.observe(&tab, move |_, _| {
+            n.fetch_add(1, Ordering::SeqCst);
+        })
+    });
+
+    cx.read(|app| {
+        assert!(matches!(
+            tab.read(app).filter.status,
+            FilterStatus::Error(_)
+        ));
+        assert!(tab.read(app).filter.output.is_none());
+    });
+
+    // Repeated renders must NOT re-trigger apply_response_filter or notify RequestTab.
+    for _ in 0..3 {
+        draw_tab(&tab, cx);
+    }
+    assert_eq!(
+        notifications.load(Ordering::SeqCst),
+        0,
+        "FilterStatus::Error must not trigger infinite render notifications"
+    );
+
+    // Dehydrating & reactivating with FilterStatus::Error must also not loop notifications.
+    cx.update(|window, cx| tab.update(cx, |t, cx| t.set_active(false, window, cx)));
+    cx.update(|window, cx| tab.update(cx, |t, cx| t.set_active(true, window, cx)));
+    notifications.store(0, Ordering::SeqCst);
+    for _ in 0..3 {
+        draw_tab(&tab, cx);
+    }
+    assert_eq!(
+        notifications.load(Ordering::SeqCst),
+        0,
+        "reactivated FilterStatus::Error must not loop render notifications"
+    );
+
+    // 2. Non-JSON response -> FilterStatus::Unavailable, output is None.
+    let body = BodyStore::in_memory(&b"plain text"[..]);
+    let view = ResponseView::prepare(meta("text/plain", body.len()), &body);
+    cx.update(|window, cx| {
+        tab.update(cx, |t, cx| {
+            let g = t.generation;
+            t.apply_outcome(g, Ok((body, view, None)), window, cx);
+            t.set_response_filter("$.name", window, cx);
+        });
+    });
+    draw_tab(&tab, cx);
+    cx.read(|app| {
+        assert!(matches!(
+            tab.read(app).filter.status,
+            FilterStatus::Unavailable(_)
+        ));
+        assert!(tab.read(app).filter.output.is_none());
+    });
+    notifications.store(0, Ordering::SeqCst);
+    for _ in 0..3 {
+        draw_tab(&tab, cx);
+    }
+    assert_eq!(
+        notifications.load(Ordering::SeqCst),
+        0,
+        "FilterStatus::Unavailable must not trigger infinite render notifications"
+    );
+
+    // 3. Valid JSONPath match dehydrates output on set_active(false) and restores it once on
+    // reactivation without looping on subsequent frames.
+    install_done(&tab, BodyStore::in_memory(&br#"{"name":"getcat"}"#[..]), cx);
+    draw_tab(&tab, cx);
+    cx.read(|app| {
+        assert_eq!(tab.read(app).filter.status, FilterStatus::Matches(1));
+        assert!(tab.read(app).filter.output.is_some());
+    });
+    cx.update(|window, cx| tab.update(cx, |t, cx| t.set_active(false, window, cx)));
+    cx.read(|app| assert!(tab.read(app).filter.output.is_none()));
+    cx.update(|window, cx| tab.update(cx, |t, cx| t.set_active(true, window, cx)));
+    cx.read(|app| {
+        assert_eq!(tab.read(app).filter.status, FilterStatus::Matches(1));
+        let out = tab
+            .read(app)
+            .filter
+            .output
+            .as_ref()
+            .expect("reactivation must restore matched filter output");
+        assert!(out.read(app).value().contains("getcat"));
+    });
+    notifications.store(0, Ordering::SeqCst);
+    for _ in 0..3 {
+        draw_tab(&tab, cx);
+    }
+    assert_eq!(
+        notifications.load(Ordering::SeqCst),
+        0,
+        "rehydrated FilterStatus::Matches must settle with zero extra notifications"
+    );
+}
+
+#[gpui_kit::test]
+fn dehydrating_during_async_pretty_restarts_on_reactivation(cx: &mut TestAppContext) {
+    use crate::state::response::PRETTY_SYNC_REHYDRATE_MAX_BYTES;
+    use gpui_kit::component::dock::BasePanel as _;
+
+    cx.executor().allow_parking();
+    let cx = init(cx);
+    let tab = new_tab(cx);
+
+    // Build a >2 MiB (and <=16 MiB) JSON payload so rehydration uses async pretty-printing.
+    let target_len = PRETTY_SYNC_REHYDRATE_MAX_BYTES + 256 * 1024;
+    let mut payload = Vec::with_capacity(target_len + 32);
+    payload.extend_from_slice(br#"{"k":42,"pad":""#);
+    payload.resize(target_len, b'a');
+    payload.extend_from_slice(br#""}"#);
+    let body = BodyStore::in_memory(payload);
+    let view = ResponseView::prepare(meta("application/json", body.len()), &body);
+
+    cx.update(|window, cx| {
+        tab.update(cx, |t, cx| {
+            let g = t.generation;
+            t.apply_outcome(g, Ok((body, view, None)), window, cx);
+        });
+    });
+    cx.read(|app| {
+        let t = tab.read(app);
+        assert!(t.pretty);
+        let ResponseState::Done { view, .. } = &t.response else {
+            panic!("expected Done");
+        };
+        assert!(view.pretty.is_some());
+    });
+
+    // Deactivate -> drops pretty doc and marks pretty_dehydrated.
+    cx.update(|window, cx| tab.update(cx, |t, cx| t.set_active(false, window, cx)));
+    cx.read(|app| {
+        let ResponseState::Done { view, .. } = &tab.read(app).response else {
+            panic!("expected Done");
+        };
+        assert!(view.pretty.is_none());
+        assert!(view.pretty_dehydrated);
+    });
+
+    // Reactivate (starts async pretty_task) and IMMEDIATELY deactivate again before it finishes.
+    cx.update(|window, cx| {
+        tab.update(cx, |t, cx| {
+            t.set_active(true, window, cx);
+            // Deactivate before background formatting completes; task is cancelled and
+            // pretty_dehydrated must remain true so the next reactivation restarts it.
+            t.set_active(false, window, cx);
+        });
+    });
+    cx.read(|app| {
+        let ResponseState::Done { view, .. } = &tab.read(app).response else {
+            panic!("expected Done");
+        };
+        assert!(view.pretty.is_none());
+        assert!(
+            view.pretty_dehydrated,
+            "dehydrating while async pretty_task is in flight must preserve pretty_dehydrated"
+        );
+    });
+
+    // Reactivating again must restart async pretty formatting and eventually populate view.pretty.
+    cx.update(|window, cx| tab.update(cx, |t, cx| t.set_active(true, window, cx)));
+    wait_until(cx, |cx| {
+        cx.read(|app| match &tab.read(app).response {
+            ResponseState::Done { view, .. } => view.pretty.is_some(),
+            _ => false,
+        })
+    });
+    cx.read(|app| {
+        let t = tab.read(app);
+        assert!(t.pretty);
+        let ResponseState::Done { view, .. } = &t.response else {
+            panic!("expected Done");
+        };
+        assert!(
+            view.pretty
+                .as_ref()
+                .unwrap()
+                .doc
+                .text()
+                .starts_with("{\n  \"k\": 42,\n  \"pad\": \"")
+        );
+    });
+}

@@ -1405,12 +1405,15 @@ impl RequestTab {
     /// tab is deactivated so background tabs do not retain C-heap tree-sitter state or duplicate
     /// response buffers. `BodyStore` stays intact for instant re-hydration on reactivation.
     pub(crate) fn dehydrate_response(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.pretty_task = None;
+        let had_pretty_task = self.pretty_task.take().is_some();
         self.response_editor = None;
         self.lines_selection.set_doc(None, window, cx);
         self.filter.dehydrate();
         if let ResponseState::Done { view, .. } = &mut self.response {
             view.dehydrate();
+            if had_pretty_task && view.can_pretty {
+                view.pretty_dehydrated = true;
+            }
         }
     }
 
@@ -1418,18 +1421,20 @@ impl RequestTab {
     /// `response_editor`, `lines_selection`, and any active JSONPath filter output) when the tab
     /// becomes active again or is rendered.
     pub(crate) fn rehydrate_response(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let mut needs_filter_rerun = false;
         let mut needs_async_pretty = false;
         if let ResponseState::Done { body, view, .. } = &mut self.response {
             if view.pretty_dehydrated {
                 needs_async_pretty = view.rehydrate(body);
-                needs_filter_rerun = true;
             }
-            if (!self.pretty || needs_async_pretty) && view.raw.is_none() {
+            if self.pretty && view.can_pretty && view.pretty.is_none() && self.pretty_task.is_none()
+            {
+                needs_async_pretty = true;
+            }
+            if (!self.pretty || needs_async_pretty || view.pretty.is_none()) && view.raw.is_none() {
                 view.ensure_raw(body);
             }
         }
-        if needs_async_pretty && self.pretty {
+        if needs_async_pretty && self.pretty && self.pretty_task.is_none() {
             self.start_pretty_json_task(window, cx);
         }
         if let ResponseState::Done { view, .. } = &self.response {
@@ -1445,10 +1450,12 @@ impl RequestTab {
                     self.sync_lines_selection(window, cx);
                 }
             }
-            if (needs_filter_rerun || self.filter.output.is_none())
-                && !self.filter.expression(cx).is_empty()
-            {
-                self.apply_response_filter(window, cx);
+            if self.filter.dehydrated {
+                if !self.filter.expression(cx).is_empty() {
+                    self.apply_response_filter(window, cx);
+                } else {
+                    self.filter.dehydrated = false;
+                }
             }
         }
     }
