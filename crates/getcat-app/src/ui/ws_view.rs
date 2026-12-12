@@ -110,12 +110,22 @@ impl RequestTab {
 
     /// The whole WebSocket session area below the URL bar: status line, handshake settings
     /// and saved messages on the left, timeline and composer on the right.
-    pub fn render_ws_session(&self, cx: &mut Context<Self>) -> AnyElement {
+    pub fn render_ws_session(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let filter_input = self.ensure_ws_filter_input(window, cx);
+        let composer = self.ensure_ws_composer(window, cx);
         let visible = Rc::new(self.ws_visible(cx));
+        let status = self.render_ws_status(cx);
+        let sidebar = self.render_ws_sidebar(cx);
+        let toolbar = self.render_ws_toolbar(&filter_input, visible.is_empty(), cx);
+        let timeline = self.render_ws_timeline(visible, cx);
+        let composer_el = self.render_ws_composer(&composer, cx);
+        let header_presets = (self.header_presets_open
+            && self.request_section == RequestSection::Headers)
+            .then(|| self.render_header_presets_panel(true, window, cx));
         v_flex()
             .size_full()
             .min_h_0()
-            .child(self.render_ws_status(cx))
+            .child(status)
             .child(
                 div().flex_1().min_h_0().child(
                     h_resizable(SharedString::from(format!("ws-session-h-{}", self.id)))
@@ -123,7 +133,7 @@ impl RequestTab {
                             resizable_panel()
                                 .size(px(SIDEBAR_WIDTH))
                                 .size_range(px(200.)..px(460.))
-                                .child(self.render_ws_sidebar(cx)),
+                                .child(sidebar),
                         )
                         .child(
                             resizable_panel()
@@ -140,19 +150,13 @@ impl RequestTab {
                                                 .size_full()
                                                 .min_w_0()
                                                 .min_h_0()
-                                                .child(
-                                                    self.render_ws_toolbar(visible.is_empty(), cx),
-                                                )
-                                                .child(self.render_ws_timeline(visible, cx))
-                                                .child(self.render_ws_composer(cx)),
+                                                .child(toolbar)
+                                                .child(timeline)
+                                                .child(composer_el),
                                         )
                                         // Slide the common-headers picker out to the right of the
                                         // handshake sidebar so the Headers table stays visible.
-                                        .when(
-                                            self.header_presets_open
-                                                && self.request_section == RequestSection::Headers,
-                                            |d| d.child(self.render_header_presets_panel(true, cx)),
-                                        ),
+                                        .when_some(header_presets, |d, panel| d.child(panel)),
                                 ),
                         ),
                 ),
@@ -334,7 +338,12 @@ impl RequestTab {
     }
 
     /// Direction filter, search box and clear button above the timeline.
-    fn render_ws_toolbar(&self, visible_empty: bool, cx: &mut Context<Self>) -> AnyElement {
+    fn render_ws_toolbar(
+        &self,
+        filter_input: &Entity<gpui_kit::component::input::InputState>,
+        visible_empty: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let filter = self.ws.dir_filter;
         let count = self.ws.messages.len();
         h_flex()
@@ -363,7 +372,7 @@ impl RequestTab {
             )
             .child(
                 div().flex_1().min_w_0().child(
-                    Input::new(&self.ws_filter_input)
+                    Input::new(filter_input)
                         .small()
                         .cleanable(true)
                         .aria_label(tr!("ws.filter_aria")),
@@ -401,7 +410,11 @@ impl RequestTab {
     }
 
     /// Composer docked under the timeline.
-    fn render_ws_composer(&self, cx: &mut Context<Self>) -> AnyElement {
+    fn render_ws_composer(
+        &self,
+        composer: &Entity<gpui_kit::component::input::EditorState>,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let muted = cx.theme().muted_foreground;
         let can_send = self.ws.can_send();
         v_flex()
@@ -419,7 +432,7 @@ impl RequestTab {
                     .border_color(cx.theme().border)
                     .overflow_hidden()
                     .child(
-                        Editor::new(&self.ws_composer)
+                        Editor::new(composer)
                             .bordered(false)
                             .aria_label(tr!("ws.composer_aria"))
                             .font_family(cx.theme().mono_font_family.clone())

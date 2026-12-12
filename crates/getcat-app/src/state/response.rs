@@ -11,7 +11,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use getcat_core::body::pretty::pretty_json_cancellable;
+use getcat_core::body::pretty::{pretty_json_cancellable, pretty_json_to_text_doc};
 use getcat_core::body::spill::HEAD_BYTES;
 use getcat_core::body::text::{TextDoc, trim_partial_utf8};
 use getcat_core::body::tier::{ViewTier, select_tier};
@@ -53,6 +53,11 @@ impl PreparedDoc {
             .get_or_init(|| SharedString::from(self.doc.text().to_string()))
             .clone()
     }
+
+    /// Drops the cached `SharedString` copy when a background tab dehydrates.
+    pub fn clear_shared_cache(&mut self) {
+        self.shared = Arc::new(OnceLock::new());
+    }
 }
 
 pub struct ResponseView {
@@ -62,6 +67,9 @@ pub struct ResponseView {
     pub raw: Option<PreparedDoc>,
     /// 美化后的 JSON；非 JSON 或落盘响应为 None
     pub pretty: Option<PreparedDoc>,
+    /// True when `pretty` was dropped during background tab dehydration and should be
+    /// re-materialized from `BodyStore` when the tab becomes active again.
+    pub(crate) pretty_dehydrated: bool,
     /// SSE 响应的事件视图（Content-Type 为 text/event-stream 且未落盘时）
     pub sse: Option<SseView>,
     /// 响应头的渲染行：后台一次性转成 SharedString，渲染时只 clone Arc
@@ -158,6 +166,7 @@ impl ResponseView {
                 kind,
                 raw: None,
                 pretty: None,
+                pretty_dehydrated: false,
                 sse: None,
                 header_rows,
             });
@@ -187,6 +196,7 @@ impl ResponseView {
                     kind,
                     raw: Some(raw),
                     pretty,
+                    pretty_dehydrated: false,
                     sse,
                     header_rows,
                 })
@@ -203,6 +213,7 @@ impl ResponseView {
                     kind,
                     raw: Some(raw),
                     pretty: None,
+                    pretty_dehydrated: false,
                     sse: None,
                     header_rows,
                 })
@@ -220,7 +231,42 @@ impl ResponseView {
     }
 
     pub fn has_pretty(&self) -> bool {
-        self.pretty.is_some()
+        self.pretty.is_some() || self.pretty_dehydrated
+    }
+
+    /// Releases formatted JSON and `SharedString` caches while keeping `BodyStore` intact so
+    /// reactivating the tab can re-hydrate on demand.
+    pub fn dehydrate(&mut self) {
+        if self.pretty.take().is_some() {
+            self.pretty_dehydrated = true;
+        }
+        if let Some(raw) = &mut self.raw {
+            raw.clear_shared_cache();
+        }
+        if let Some(sse) = &mut self.sse
+            && let Some(text) = &mut sse.text
+        {
+            text.clear_shared_cache();
+        }
+    }
+
+    /// Re-materializes any dehydrated `pretty` document from `body`.
+    pub fn rehydrate(&mut self, body: &BodyStore) {
+        if self.pretty_dehydrated && self.pretty.is_none() {
+            if let Some(bytes) = body.memory() {
+                let doc = pretty_json_to_text_doc(bytes);
+                self.pretty = Some(PreparedDoc::new(doc, false));
+            }
+            self.pretty_dehydrated = false;
+        }
+    }
+
+    /// Drops heavy document buffers immediately when a tab is closed (`on_removed`).
+    pub fn clear_docs_for_removal(&mut self) {
+        self.raw = None;
+        self.pretty = None;
+        self.pretty_dehydrated = false;
+        self.sse = None;
     }
 
     /// 落盘响应：raw 只是前 HEAD_BYTES 的预览。`response_pane.rs` 据此决定是否显示

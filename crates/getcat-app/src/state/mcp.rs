@@ -743,15 +743,16 @@ fn default_result_view_mode(outcome: &McpOutcome) -> ViewMode {
 impl RequestTab {
     /// Connects with the merged request (folder inheritance, variables, auth). Pre/post ops do
     /// not run, and nothing goes to history.
-    pub fn mcp_connect(&mut self, cx: &mut Context<Self>) {
+    pub fn mcp_connect(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let (draft, _) = self.resolve_effective_draft(self.draft(cx), cx);
+        let mcp = self.ensure_mcp(window, cx);
         match mcp::target_from_draft(&draft) {
             Ok(target) => {
                 self.prepare_error = None;
-                self.mcp.update(cx, |s, cx| s.connect(target, cx));
+                mcp.update(cx, |s, cx| s.connect(target, cx));
             }
             Err(e) => {
-                self.mcp.update(cx, |s, cx| s.reset(cx));
+                mcp.update(cx, |s, cx| s.reset(cx));
                 self.prepare_error = Some(e);
             }
         }
@@ -760,28 +761,33 @@ impl RequestTab {
 
     /// ⌘⏎ / Enter / the URL bar button: connect when not connected, otherwise call the
     /// selected tool / resource / prompt.
-    pub(crate) fn mcp_primary(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
-        let (connected, connecting, selected) = {
-            let s = self.mcp.read(cx);
-            (
-                s.is_connected(),
-                matches!(s.phase, McpPhase::Connecting),
-                s.selected.is_some(),
-            )
+    pub(crate) fn mcp_primary(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let (connected, connecting, selected) = match &self.mcp {
+            Some(mcp) => {
+                let s = mcp.read(cx);
+                (
+                    s.is_connected(),
+                    matches!(s.phase, McpPhase::Connecting),
+                    s.selected.is_some(),
+                )
+            }
+            None => (false, false, false),
         };
         if connecting {
             return;
         }
         if !connected {
-            self.mcp_connect(cx);
-        } else if selected {
-            self.mcp.update(cx, |s, cx| s.invoke(cx));
+            self.mcp_connect(window, cx);
+        } else if selected && let Some(mcp) = &self.mcp {
+            mcp.update(cx, |s, cx| s.invoke(cx));
         }
     }
 
     /// Ends the MCP session (URL, version or kind changed).
     pub(crate) fn mcp_reset(&mut self, cx: &mut Context<Self>) {
-        self.mcp.update(cx, |s, cx| s.reset(cx));
+        if let Some(mcp) = &self.mcp {
+            mcp.update(cx, |s, cx| s.reset(cx));
+        }
     }
 
     pub fn set_mcp_version(&mut self, version: McpVersion, cx: &mut Context<Self>) {

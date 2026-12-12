@@ -70,9 +70,7 @@ struct OAuth2Inputs {
 
 pub struct AuthEditor {
     pub mode: AuthMode,
-    // Kept eager in Wave 1 because `state/tests.rs` accesses `a.bearer` directly;
-    // all other 15 mode inputs are materialized lazily per active `AuthMode`.
-    pub bearer: Entity<InputState>,
+    pub bearer: Option<Entity<InputState>>,
     basic: Option<BasicInputs>,
     apikey: Option<ApiKeyInputs>,
     pub apikey_location: ApiKeyLocation,
@@ -97,25 +95,14 @@ impl EventEmitter<AuthEditorEvent> for AuthEditor {}
 
 impl AuthEditor {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let bearer = cx.new(|cx| {
-            InputState::new(window, cx)
-                .placeholder(tr!("request.auth_token_placeholder"))
-                .masked(true)
-        });
-
         let subs = vec![
-            cx.subscribe_in(&bearer, window, |_, _, ev: &InputEvent, _, cx| {
-                if matches!(ev, InputEvent::Change) {
-                    cx.emit(AuthEditorEvent::Changed);
-                }
-            }),
-            // 占位符驻留在 InputState 里，切换界面语言时只刷新已物化的输入框
+            // Placeholders live inside InputState; refresh only materialized inputs on locale switch.
             cx.observe_global_in::<Locale>(window, Self::refresh_placeholders),
         ];
 
         Self {
             mode: AuthMode::Inherit,
-            bearer,
+            bearer: None,
             basic: None,
             apikey: None,
             apikey_location: ApiKeyLocation::Header,
@@ -154,6 +141,18 @@ impl AuthEditor {
             },
         ));
         input
+    }
+
+    pub fn ensure_bearer(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> &Entity<InputState> {
+        if self.bearer.is_none() {
+            let bearer = self.new_input(tr!("request.auth_token_placeholder"), true, window, cx);
+            self.bearer = Some(bearer);
+        }
+        self.bearer.as_ref().expect("initialized above")
     }
 
     fn ensure_basic(&mut self, window: &mut Window, cx: &mut Context<Self>) -> &BasicInputs {
@@ -246,7 +245,9 @@ impl AuthEditor {
         let mut update = |input: &Entity<InputState>, key: &'static str| {
             input.update(cx, |s, cx| s.set_placeholder(tr!(key), window, cx));
         };
-        update(&self.bearer, "request.auth_token_placeholder");
+        if let Some(bearer) = &self.bearer {
+            update(bearer, "request.auth_token_placeholder");
+        }
         if let Some(basic) = &self.basic {
             update(&basic.username, "request.auth_username_placeholder");
             update(&basic.password, "request.auth_password_placeholder");
@@ -281,7 +282,8 @@ impl AuthEditor {
     /// Number of materialized `InputState` entities currently owned by this editor.
     #[cfg(test)]
     pub fn materialized_input_count(&self) -> usize {
-        1 + usize::from(self.basic.is_some()) * 2
+        usize::from(self.bearer.is_some())
+            + usize::from(self.basic.is_some()) * 2
             + usize::from(self.apikey.is_some()) * 2
             + usize::from(self.aws.is_some()) * 5
             + usize::from(self.oauth2.is_some()) * 6
@@ -309,7 +311,7 @@ impl AuthEditor {
             AuthMode::Inherit => AuthConfig::Inherit,
             AuthMode::None => AuthConfig::None,
             AuthMode::Bearer => AuthConfig::Bearer {
-                token: value(&self.bearer),
+                token: self.bearer.as_ref().map(value).unwrap_or_default(),
             },
             AuthMode::Basic => AuthConfig::Basic {
                 username: self
@@ -419,8 +421,8 @@ impl AuthEditor {
             AuthConfig::None => self.mode = AuthMode::None,
             AuthConfig::Bearer { token } => {
                 self.mode = AuthMode::Bearer;
-                self.bearer
-                    .update(cx, |s, cx| s.set_value(token.clone(), window, cx));
+                let bearer = self.ensure_bearer(window, cx).clone();
+                bearer.update(cx, |s, cx| s.set_value(token.clone(), window, cx));
             }
             AuthConfig::Basic { username, password } => {
                 self.mode = AuthMode::Basic;
@@ -533,8 +535,9 @@ impl AuthEditor {
     pub fn toggle_secret(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.reveal_secret = !self.reveal_secret;
         let masked = !self.reveal_secret;
-        self.bearer
-            .update(cx, |s, cx| s.set_masked(masked, window, cx));
+        if let Some(bearer) = &self.bearer {
+            bearer.update(cx, |s, cx| s.set_masked(masked, window, cx));
+        }
         if let Some(basic) = &self.basic {
             basic
                 .password
@@ -916,7 +919,10 @@ impl Render for AuthEditor {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let mode = self.mode;
         match mode {
-            AuthMode::Inherit | AuthMode::None | AuthMode::Bearer => {}
+            AuthMode::Inherit | AuthMode::None => {}
+            AuthMode::Bearer => {
+                self.ensure_bearer(window, cx);
+            }
             AuthMode::Basic | AuthMode::Digest => {
                 self.ensure_basic(window, cx);
             }
@@ -984,14 +990,17 @@ impl Render for AuthEditor {
                     .text_color(muted)
                     .child(tr!("request.auth_none_desc"))
                     .into_any_element(),
-                AuthMode::Bearer => v_flex()
-                    .max_w(px(560.))
-                    .child(field(
-                        tr!("request.auth_token_label"),
-                        Input::new(&self.bearer).suffix(secret_toggle("auth-reveal-bearer", cx)),
-                        cx,
-                    ))
-                    .into_any_element(),
+                AuthMode::Bearer => {
+                    let bearer = self.bearer.as_ref().expect("materialized above");
+                    v_flex()
+                        .max_w(px(560.))
+                        .child(field(
+                            tr!("request.auth_token_label"),
+                            Input::new(bearer).suffix(secret_toggle("auth-reveal-bearer", cx)),
+                            cx,
+                        ))
+                        .into_any_element()
+                }
                 AuthMode::Basic | AuthMode::Digest => {
                     let inputs = self.basic.as_ref().expect("materialized above");
                     v_flex()
@@ -1116,10 +1125,10 @@ mod tests {
         let (_, visual_cx) = cx.add_window_view(|_, _| EmptyView);
         let auth = visual_cx.update(|window, cx| cx.new(|cx| AuthEditor::new(window, cx)));
 
-        // Fresh Inherit editor only has eager bearer (1), none of the 15 lazy inputs.
+        // Fresh Inherit editor allocates zero InputState entities.
         visual_cx.read(|app| {
             let a = auth.read(app);
-            assert_eq!(a.materialized_input_count(), 1);
+            assert_eq!(a.materialized_input_count(), 0);
             assert_eq!(a.config(app), AuthConfig::Inherit);
         });
 
@@ -1127,8 +1136,28 @@ mod tests {
         visual_cx.update(|window, cx| {
             auth.update(cx, |a, cx| {
                 a.set_config(&AuthConfig::None, window, cx);
-                assert_eq!(a.materialized_input_count(), 1);
+                assert_eq!(a.materialized_input_count(), 0);
                 assert_eq!(a.config(cx), AuthConfig::None);
+            });
+        });
+
+        // Bearer materializes only its single token input.
+        let bearer = AuthConfig::Bearer {
+            token: "tok-123".into(),
+        };
+        visual_cx.update(|window, cx| {
+            auth.update(cx, |a, cx| {
+                a.set_config(&bearer, window, cx);
+                assert_eq!(a.materialized_input_count(), 1);
+                assert_eq!(a.config(cx), bearer);
+                assert!(
+                    a.bearer
+                        .as_ref()
+                        .unwrap()
+                        .read(cx)
+                        .presentation()
+                        .is_masked()
+                );
             });
         });
 
@@ -1234,7 +1263,7 @@ mod tests {
             auth.update(cx, |a, cx| {
                 a.set_mode(AuthMode::AwsSigV4, cx);
                 // Before render, inputs are not materialized yet, but config() still works.
-                assert_eq!(a.materialized_input_count(), 1);
+                assert_eq!(a.materialized_input_count(), 0);
                 assert_eq!(
                     a.config(cx),
                     AuthConfig::AwsSigV4 {
@@ -1253,7 +1282,7 @@ mod tests {
         });
 
         visual_cx.read(|app| {
-            assert_eq!(auth.read(app).materialized_input_count(), 6);
+            assert_eq!(auth.read(app).materialized_input_count(), 5);
         });
     }
 
@@ -1283,7 +1312,7 @@ mod tests {
         });
         visual_cx.read(|app| {
             let a = auth.read(app);
-            assert_eq!(a.materialized_input_count(), 3);
+            assert_eq!(a.materialized_input_count(), 2);
             assert_eq!(
                 a.basic
                     .as_ref()
@@ -1302,7 +1331,7 @@ mod tests {
         visual_cx.read(|app| {
             let a = auth.read(app);
             // Switching locale must not materialize unused modes.
-            assert_eq!(a.materialized_input_count(), 3);
+            assert_eq!(a.materialized_input_count(), 2);
             assert_eq!(
                 a.basic
                     .as_ref()

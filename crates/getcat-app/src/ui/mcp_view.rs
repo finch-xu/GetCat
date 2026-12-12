@@ -531,36 +531,40 @@ impl McpSession {
 
 impl RequestTab {
     /// The MCP area below the URL bar: status line, optional connection settings, console.
-    pub fn render_mcp_console(&self, cx: &mut Context<Self>) -> AnyElement {
+    pub fn render_mcp_console(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let mcp = self.ensure_mcp(window, cx);
+        let status = self.render_mcp_status(&mcp, cx);
+        let settings = self.mcp_settings_open.then(|| self.render_mcp_settings(cx));
+        let header_presets = (self.mcp_settings_open
+            && self.header_presets_open
+            && self.request_section == RequestSection::Headers)
+            .then(|| self.render_header_presets_panel(false, window, cx));
         v_flex()
             .size_full()
             .min_h_0()
-            .child(self.render_mcp_status(cx))
-            .when(self.mcp_settings_open, |v| {
-                v.child(self.render_mcp_settings(cx))
-            })
+            .child(status)
+            .when_some(settings, |v, band| v.child(band))
             .child(
                 div()
                     .relative()
                     .flex_1()
                     .min_h_0()
-                    .child(self.mcp.clone())
+                    .child(mcp)
                     // Slide the common-headers picker down below the MCP settings band so the
                     // Headers table above remains fully visible.
-                    .when(
-                        self.mcp_settings_open
-                            && self.header_presets_open
-                            && self.request_section == RequestSection::Headers,
-                        |d| d.child(self.render_header_presets_panel(false, cx)),
-                    ),
+                    .when_some(header_presets, |d, panel| d.child(panel)),
             )
             .into_any_element()
     }
 
-    fn render_mcp_status(&self, cx: &mut Context<Self>) -> AnyElement {
+    fn render_mcp_status(&self, mcp: &Entity<McpSession>, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme();
         let muted = theme.muted_foreground;
-        let session = self.mcp.read(cx);
+        let session = mcp.read(cx);
         let (status, color): (SharedString, Hsla) = match &session.phase {
             McpPhase::Idle => (tr!("mcp.status_idle"), muted),
             McpPhase::Connecting => (tr!("mcp.status_connecting"), muted),
@@ -675,9 +679,16 @@ impl RequestTab {
 
     /// URL bar primary button of an MCP tab: connect, or reconnect once connected.
     pub fn render_mcp_action(&self, cx: &mut Context<Self>) -> AnyElement {
-        let session = self.mcp.read(cx);
-        let connecting = matches!(session.phase, McpPhase::Connecting);
-        let connected = session.is_connected();
+        let (connecting, connected) = match &self.mcp {
+            Some(mcp) => {
+                let session = mcp.read(cx);
+                (
+                    matches!(session.phase, McpPhase::Connecting),
+                    session.is_connected(),
+                )
+            }
+            None => (false, false),
+        };
         let label = if connected {
             tr!("mcp.reconnect")
         } else {
@@ -688,7 +699,7 @@ impl RequestTab {
             .label(label.clone())
             .accessibility_label(label)
             .loading(connecting)
-            .on_click(cx.listener(|this, _, _, cx| this.mcp_connect(cx)));
+            .on_click(cx.listener(|this, _, window, cx| this.mcp_connect(window, cx)));
         if connected {
             button.outline().into_any_element()
         } else {

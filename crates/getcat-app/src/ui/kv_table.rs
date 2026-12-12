@@ -225,6 +225,7 @@ impl KvTable {
         }
     }
 
+    #[cfg(test)]
     pub fn locked_keys(mut self, locked: bool) -> Self {
         self.locked_keys = locked;
         if locked {

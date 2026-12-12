@@ -254,9 +254,6 @@ impl BodyMode {
     }
 }
 
-/// 响应编辑器按语言各一个（gpui-component 的 EditorState 创建后不能换语言）。
-const RESPONSE_LANGUAGES: [&str; 3] = ["json", "html", "text"];
-
 /// Coalescing window for SSE live chunk `cx.notify()` bursts (30 Hz in default, ~120 Hz in quality).
 const SSE_NOTIFY_INTERVAL: Duration = Duration::from_millis(33);
 const SSE_NOTIFY_INTERVAL_QUALITY: Duration = Duration::from_millis(8);
@@ -445,12 +442,14 @@ pub struct RequestTab {
     /// 前置 / 后置操作表：与 [`crate::ui::ops_table::OpsTable`] 一一对应的子实体。
     pub pre_ops: Entity<OpsTable>,
     pub post_ops: Entity<OpsTable>,
-    /// JavaScript pre/post script state & editors.
+    /// JavaScript pre/post script state & lazy editors.
     pub script_phase: ScriptPhase,
     pub pre_script_enabled: bool,
     pub post_script_enabled: bool,
-    pub pre_script_editor: Entity<EditorState>,
-    pub post_script_editor: Entity<EditorState>,
+    pub pre_script_editor: Option<Entity<EditorState>>,
+    pre_script_sub: Option<Subscription>,
+    pub post_script_editor: Option<Entity<EditorState>>,
+    post_script_sub: Option<Subscription>,
     /// 本次发送的前置结果，等响应到达后并进 `Done.ops` / `Failed.ops`。
     pre_results: Vec<(PreOp, OpOutcome)>,
     pre_scripts: Vec<ScriptRunOutcome>,
@@ -474,7 +473,8 @@ pub struct RequestTab {
     /// 常用 HTTP 请求头浮层面板开关与检索状态（会话态，不落盘）。
     pub header_presets_open: bool,
     pub header_preset_category: Option<HeaderCategory>,
-    pub header_preset_search: Entity<InputState>,
+    pub header_preset_search: Option<Entity<InputState>>,
+    header_preset_search_sub: Option<Subscription>,
     pub header_preset_scroll: ScrollHandle,
     pub(crate) header_presets_seq: u64,
     pub form: Entity<KvTable>,
@@ -491,15 +491,18 @@ pub struct RequestTab {
     /// 非阻塞的 Body 提示：raw 模式下是文本过大提示，form-data 模式下是 Content-Type 冲突提示。
     pub body_hint: Option<BodyHint>,
     /// GraphQL 模式的查询与变量编辑器；查询编辑器挂着按 schema 补全的提供者。
-    pub gql_query: Entity<EditorState>,
-    pub gql_variables: Entity<EditorState>,
+    pub gql_query: Option<Entity<EditorState>>,
+    gql_query_sub: Option<Subscription>,
+    pub gql_variables: Option<Entity<EditorState>>,
+    gql_variables_sub: Option<Subscription>,
     pub gql_schema: SchemaStatus,
     gql_slot: SchemaSlot,
     gql_task: Option<Task<()>>,
     /// WebSocket 会话（URL 为 ws:// / wss:// 时使用；会话内，不落盘）
     pub ws: WsConn,
     /// MCP debugging session (MCP requests; session only, not saved).
-    pub mcp: Entity<McpSession>,
+    pub mcp: Option<Entity<McpSession>>,
+    mcp_subs: Vec<Subscription>,
     /// Whether the MCP console shows the headers / params / auth band.
     pub mcp_settings_open: bool,
     /// Network diagnostics session (Diagnostics requests; session only, not saved).
@@ -509,11 +512,13 @@ pub struct RequestTab {
     /// WebSocket handshake sidebar scroll state.
     pub ws_handshake_scroll: ScrollHandle,
     /// WebSocket 消息编辑器
-    pub ws_composer: Entity<EditorState>,
+    pub ws_composer: Option<Entity<EditorState>>,
+    ws_composer_sub: Option<Subscription>,
     /// Non-blocking hint shown when formatting invalid JSON in the WebSocket composer.
     pub ws_composer_invalid_json: bool,
     /// Search box above the WebSocket timeline (session only).
-    pub ws_filter_input: Entity<InputState>,
+    pub ws_filter_input: Option<Entity<InputState>>,
+    ws_filter_sub: Option<Subscription>,
     /// WebSocket 消息模板（随请求落盘）
     pub ws_templates: Vec<WsTemplate>,
     /// Read-only result viewer for the selected WebSocket message.
@@ -521,8 +526,14 @@ pub struct RequestTab {
     pub ws_detail_mode: ViewMode,
     pub(crate) ws_detail_cache: RefCell<Option<(WsDetailKey, PreparedResult)>>,
     ws_detail_synced: Option<(Option<WsDetailKey>, bool)>,
-    body_editors: Vec<(RawFormat, Entity<EditorState>)>,
-    response_editors: Vec<(&'static str, Entity<EditorState>)>,
+    body_editor: Option<Entity<EditorState>>,
+    body_editor_language: &'static str,
+    body_editor_sub: Option<Subscription>,
+    response_editor: Option<Entity<EditorState>>,
+    response_editor_language: &'static str,
+    /// Whether this tab is currently the active tab in its dock pane (defaults to true for
+    /// standalone tabs outside a dock).
+    is_active: bool,
     /// 已套用到编辑器上的换行开关 `(请求体, 响应体)`。偏好是全局的，但 `set_soft_wrap`
     /// 只能在有 `Window` 时调用，所以由 `render` 比对这份缓存来补齐——任何一个 Tab
     /// 改了偏好，其余 Tab 下一帧自动跟上，不需要 Workspace 逐个广播。
@@ -567,31 +578,15 @@ pub struct RequestTab {
 impl RequestTab {
     pub fn new(id: TabId, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let url = cx.new(|cx| InputState::new(window, cx).placeholder(tr!("url_bar.placeholder")));
-        let path_params =
-            cx.new(|cx| KvTable::new(KvPlaceholder::Param, window, cx).locked_keys(true));
-        let params = cx.new(|cx| KvTable::new(KvPlaceholder::Param, window, cx));
-        let headers = cx.new(|cx| KvTable::new(KvPlaceholder::Header, window, cx));
-        let header_preset_search = cx.new(|cx| {
-            InputState::new(window, cx).placeholder(tr!("headers_presets.search_placeholder"))
-        });
-        let form = cx.new(|cx| KvTable::new(KvPlaceholder::Field, window, cx));
+        let path_params = cx.new(|cx| KvTable::new_locked(KvPlaceholder::Param, window, cx));
+        let params = cx.new(|cx| KvTable::new_empty(KvPlaceholder::Param, window, cx));
+        let headers = cx.new(|cx| KvTable::new_empty(KvPlaceholder::Header, window, cx));
+        let form = cx.new(|cx| KvTable::new_empty(KvPlaceholder::Field, window, cx));
         let form_data =
-            cx.new(|cx| KvTable::new(KvPlaceholder::Field, window, cx).file_capable(true));
-        let pre_ops = cx.new(|cx| OpsTable::new(OpsMode::Pre, window, cx));
-        let post_ops = cx.new(|cx| OpsTable::new(OpsMode::Post, window, cx));
+            cx.new(|cx| KvTable::new_empty(KvPlaceholder::Field, window, cx).file_capable(true));
+        let pre_ops = cx.new(|cx| OpsTable::new_empty(OpsMode::Pre, window, cx));
+        let post_ops = cx.new(|cx| OpsTable::new_empty(OpsMode::Post, window, cx));
         let wrap = wrap_prefs(cx);
-        let pre_script_editor = cx.new(|cx| {
-            EditorState::new(window, cx)
-                .language("javascript")
-                .line_number(true)
-                .soft_wrap(wrap.0)
-        });
-        let post_script_editor = cx.new(|cx| {
-            EditorState::new(window, cx)
-                .language("javascript")
-                .line_number(true)
-                .soft_wrap(wrap.0)
-        });
         // 「继承」说明与「手写头顶掉鉴权」都要读本 Tab 的状态：闭包里拿弱引用回读
         let me = cx.entity().downgrade();
         let me_for_headers = me.clone();
@@ -611,70 +606,12 @@ impl RequestTab {
                 })
         });
 
-        // 换行是全局偏好：新建的 Tab 直接按当前设置建，不必等第一次 render 去纠正
-        let body_editors: Vec<(RawFormat, Entity<EditorState>)> = RawFormat::ALL
-            .iter()
-            .map(|f| {
-                let lang = f.editor_language();
-                (
-                    *f,
-                    cx.new(|cx| {
-                        EditorState::new(window, cx)
-                            .language(lang)
-                            .line_number(true)
-                            .soft_wrap(wrap.0)
-                    }),
-                )
-            })
-            .collect();
         let gql_slot: SchemaSlot = Rc::new(RefCell::new(None));
-        let gql_query = cx.new(|cx| {
-            EditorState::new(window, cx)
-                .language("text")
-                .line_number(true)
-                .soft_wrap(wrap.0)
-        });
-        gql_query.update(cx, |e, _| {
-            e.lsp_mut().completion_provider = Some(Rc::new(GraphQlCompletions {
-                schema: gql_slot.clone(),
-            }));
-        });
-        let gql_variables = cx.new(|cx| {
-            EditorState::new(window, cx)
-                .language("json")
-                .line_number(true)
-                .soft_wrap(wrap.0)
-        });
-        let ws_composer = cx.new(|cx| {
-            // Keep soft wrap off by default so the WebSocket composer exposes both vertical and
-            // horizontal scrollbars for wide JSON payloads.
-            EditorState::new(window, cx)
-                .language("json")
-                .line_number(true)
-                .soft_wrap(false)
-        });
-        let mcp = cx.new(|cx| McpSession::new(window, cx));
-        let ws_filter_input =
-            cx.new(|cx| InputState::new(window, cx).placeholder(tr!("ws.filter_placeholder")));
         let ws_detail_viewer = ResultViewerState::new(window, cx);
-        let response_editors = RESPONSE_LANGUAGES
-            .iter()
-            .map(|lang| {
-                (
-                    *lang,
-                    cx.new(|cx| {
-                        EditorState::new(window, cx)
-                            .language(*lang)
-                            .line_number(true)
-                            .soft_wrap(wrap.1)
-                            .searchable(true)
-                    }),
-                )
-            })
-            .collect();
+        let filter = ResponseFilter::new();
 
         // 任何会改变 draft() 的用户操作都经 mark_dirty（置脏 + 去抖写草稿）
-        let mut subs = vec![
+        let subs = vec![
             cx.subscribe_in(&url, window, Self::on_url_event),
             cx.subscribe_in(&path_params, window, |this, _, _: &KvTableEvent, _, cx| {
                 this.mark_dirty(cx)
@@ -682,23 +619,6 @@ impl RequestTab {
             cx.subscribe_in(&params, window, |this, _, _: &KvTableEvent, _, cx| {
                 this.mark_dirty(cx)
             }),
-            cx.observe(&mcp, |_, _, cx| cx.notify()),
-            cx.subscribe(&mcp, |this, _, _: &McpConnectRequested, cx| {
-                this.mcp_connect(cx)
-            }),
-            cx.subscribe_in(
-                &ws_filter_input,
-                window,
-                |this, _, ev: &InputEvent, _, cx| {
-                    if matches!(ev, InputEvent::Change) {
-                        this.ws.selected = None;
-                        if this.ws_handle_is_at_bottom() {
-                            this.ws_scroll_to_bottom_inner(cx);
-                        }
-                        cx.notify();
-                    }
-                },
-            ),
             // Headers 改动可能新增 / 删除 Content-Type，form-data 的冲突提示要跟着重算
             cx.subscribe_in(&headers, window, |this, _, _: &KvTableEvent, _, cx| {
                 this.refresh_body_hint(cx);
@@ -719,59 +639,26 @@ impl RequestTab {
             cx.subscribe_in(&auth, window, |this, _, _: &AuthEditorEvent, _, cx| {
                 this.mark_dirty(cx)
             }),
-        ];
-        for (_, editor) in &body_editors {
-            subs.push(cx.subscribe_in(editor, window, Self::on_body_editor_event));
-        }
-        // Composer text is session-only (templates are persisted), so edits do not mark the tab
-        // dirty, but they clear any stale invalid-JSON formatting hint.
-        subs.push(
-            cx.subscribe_in(&ws_composer, window, |this, _, ev: &InputEvent, _, cx| {
-                if matches!(ev, InputEvent::Change) && this.ws_composer_invalid_json {
-                    this.ws_composer_invalid_json = false;
-                    cx.notify();
+            // Refresh placeholders cached inside materialized InputState entities on locale switch.
+            cx.observe_global_in::<Locale>(window, |this, window, cx| {
+                this.sync_url_placeholder(window, cx);
+                if let Some(input) = &this.filter.input {
+                    input.update(cx, |state, cx| {
+                        state.set_placeholder(tr!("response.filter_placeholder"), window, cx)
+                    });
+                }
+                if let Some(search) = &this.header_preset_search {
+                    search.update(cx, |state, cx| {
+                        state.set_placeholder(tr!("headers_presets.search_placeholder"), window, cx)
+                    });
+                }
+                if let Some(ws_filter) = &this.ws_filter_input {
+                    ws_filter.update(cx, |state, cx| {
+                        state.set_placeholder(tr!("ws.filter_placeholder"), window, cx)
+                    });
                 }
             }),
-        );
-        for editor in [
-            &gql_query,
-            &gql_variables,
-            &pre_script_editor,
-            &post_script_editor,
-        ] {
-            subs.push(
-                cx.subscribe_in(editor, window, |this, _, ev: &InputEvent, _, cx| {
-                    if matches!(ev, InputEvent::Change) {
-                        this.mark_dirty(cx);
-                    }
-                }),
-            );
-        }
-        let filter = ResponseFilter::new(window, cx);
-        subs.push(cx.subscribe_in(&filter.input, window, Self::on_filter_event));
-        subs.push(cx.subscribe_in(
-            &header_preset_search,
-            window,
-            |this, _, ev: &InputEvent, _, cx| {
-                if matches!(ev, InputEvent::Change) {
-                    this.header_preset_scroll.set_offset(point(px(0.), px(0.)));
-                    cx.notify();
-                }
-            },
-        ));
-        // Refresh placeholders cached inside InputState entities on runtime locale switches.
-        subs.push(cx.observe_global_in::<Locale>(window, |this, window, cx| {
-            this.sync_url_placeholder(window, cx);
-            this.filter.input.update(cx, |state, cx| {
-                state.set_placeholder(tr!("response.filter_placeholder"), window, cx)
-            });
-            this.header_preset_search.update(cx, |state, cx| {
-                state.set_placeholder(tr!("headers_presets.search_placeholder"), window, cx)
-            });
-            this.ws_filter_input.update(cx, |state, cx| {
-                state.set_placeholder(tr!("ws.filter_placeholder"), window, cx)
-            });
-        }));
+        ];
         // body 编辑器内的 ⌘⏎ 由全局 SendRequest 动作处理（见 main.rs 的 bind_keys），不在此订阅
 
         Self {
@@ -795,8 +682,10 @@ impl RequestTab {
             script_phase: ScriptPhase::Pre,
             pre_script_enabled: true,
             post_script_enabled: true,
-            pre_script_editor,
-            post_script_editor,
+            pre_script_editor: None,
+            pre_script_sub: None,
+            post_script_editor: None,
+            post_script_sub: None,
             pre_results: Vec::new(),
             pre_scripts: Vec::new(),
             sent_post_ops: Vec::new(),
@@ -810,7 +699,8 @@ impl RequestTab {
             headers,
             header_presets_open: false,
             header_preset_category: None,
-            header_preset_search,
+            header_preset_search: None,
+            header_preset_search_sub: None,
             header_preset_scroll: ScrollHandle::new(),
             header_presets_seq: 0,
             form,
@@ -822,18 +712,23 @@ impl RequestTab {
             file_path: None,
             file_size: None,
             body_hint: None,
-            gql_query,
-            gql_variables,
+            gql_query: None,
+            gql_query_sub: None,
+            gql_variables: None,
+            gql_variables_sub: None,
             gql_schema: SchemaStatus::Idle,
             gql_slot,
             gql_task: None,
             ws: WsConn::default(),
             ws_timeline_scroll: UniformListScrollHandle::new(),
             ws_handshake_scroll: ScrollHandle::new(),
-            ws_composer,
+            ws_composer: None,
+            ws_composer_sub: None,
             ws_composer_invalid_json: false,
-            ws_filter_input,
-            mcp,
+            ws_filter_input: None,
+            ws_filter_sub: None,
+            mcp: None,
+            mcp_subs: Vec::new(),
             mcp_settings_open: false,
             diag: DiagSession::default(),
             ws_templates: Vec::new(),
@@ -841,8 +736,12 @@ impl RequestTab {
             ws_detail_mode: ViewMode::Formatted,
             ws_detail_cache: RefCell::new(None),
             ws_detail_synced: None,
-            body_editors,
-            response_editors,
+            body_editor: None,
+            body_editor_language: RawFormat::Json.editor_language(),
+            body_editor_sub: None,
+            response_editor: None,
+            response_editor_language: "text",
+            is_active: true,
             applied_wrap: wrap,
             request_section: RequestSection::Params,
             response_section: ResponseSection::Body,
@@ -910,8 +809,7 @@ impl RequestTab {
         if !matches!(ev, InputEvent::Change) {
             return;
         }
-        // 三个格式各一个编辑器，只看当前格式的那个
-        if editor != self.editor_for(self.raw_format) {
+        if self.body_editor.as_ref() != Some(editor) {
             return;
         }
         self.refresh_body_hint(cx);
@@ -924,7 +822,10 @@ impl RequestTab {
     /// 或者漏掉一个通过 `set_value`（不发 Change 事件）灌入内容的编辑器。
     pub(crate) fn refresh_body_hint(&mut self, cx: &mut Context<Self>) {
         let hint = match self.body_mode {
-            BodyMode::Raw => body_hint_for(self.editor_for(self.raw_format).read(cx).text().len()),
+            BodyMode::Raw => self
+                .body_editor
+                .as_ref()
+                .and_then(|e| body_hint_for(e.read(cx).text().len())),
             BodyMode::FormData if self.has_user_content_type(cx) => {
                 Some(BodyHint::FormDataContentType)
             }
@@ -950,7 +851,7 @@ impl RequestTab {
             self.request_section = RequestSection::Headers;
             self.header_presets_seq += 1;
             self.header_preset_scroll.set_offset(point(px(0.), px(0.)));
-            let search = self.header_preset_search.clone();
+            let search = self.ensure_header_preset_search(window, cx);
             window.on_next_frame(move |window, cx| {
                 search.update(cx, |s, cx| s.focus(window, cx));
             });
@@ -1191,22 +1092,344 @@ impl RequestTab {
         self.method
     }
 
-    pub fn editor_for(&self, format: RawFormat) -> &Entity<EditorState> {
-        &self
-            .body_editors
-            .iter()
-            .find(|(f, _)| *f == format)
-            .expect("editor per format")
-            .1
+    #[cfg(test)]
+    pub fn body_editor(&self) -> Option<&Entity<EditorState>> {
+        self.body_editor.as_ref()
     }
 
-    pub fn response_editor_for(&self, language: &str) -> &Entity<EditorState> {
-        &self
-            .response_editors
-            .iter()
-            .find(|(l, _)| *l == language)
-            .unwrap_or(&self.response_editors[2])
-            .1
+    /// Lazily materializes the single raw-body editor and keeps its syntax highlighter synced with
+    /// `self.raw_format`, preserving content and cursor position across format switches.
+    pub fn ensure_body_editor(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Entity<EditorState> {
+        let lang = self.raw_format.editor_language();
+        if let Some(editor) = &self.body_editor {
+            if self.body_editor_language != lang {
+                editor.update(cx, |e, cx| e.set_highlighter(lang, cx));
+                self.body_editor_language = lang;
+            }
+            return editor.clone();
+        }
+        let wrap = self.applied_wrap.0;
+        let editor = cx.new(|cx| {
+            EditorState::new(window, cx)
+                .language(lang)
+                .line_number(true)
+                .soft_wrap(wrap)
+        });
+        self.body_editor_sub = Some(cx.subscribe_in(&editor, window, Self::on_body_editor_event));
+        self.body_editor_language = lang;
+        self.body_editor = Some(editor.clone());
+        editor
+    }
+
+    /// Switches raw body format and updates the active highlighter in place when materialized.
+    pub fn set_raw_format(&mut self, format: RawFormat, cx: &mut Context<Self>) {
+        if self.raw_format == format {
+            return;
+        }
+        self.raw_format = format;
+        let lang = format.editor_language();
+        if let Some(editor) = &self.body_editor
+            && self.body_editor_language != lang
+        {
+            editor.update(cx, |e, cx| e.set_highlighter(lang, cx));
+            self.body_editor_language = lang;
+        }
+        self.refresh_body_hint(cx);
+        self.mark_dirty(cx);
+    }
+
+    pub fn response_editor(&self) -> Option<&Entity<EditorState>> {
+        self.response_editor.as_ref()
+    }
+
+    /// Lazily materializes the single read-only response editor (only needed for A-tier responses)
+    /// and switches its highlighter language when needed.
+    pub fn ensure_response_editor(
+        &mut self,
+        language: &'static str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Entity<EditorState> {
+        if let Some(editor) = &self.response_editor {
+            if self.response_editor_language != language {
+                editor.update(cx, |e, cx| e.set_highlighter(language, cx));
+                self.response_editor_language = language;
+            }
+            return editor.clone();
+        }
+        let wrap = self.applied_wrap.1;
+        let editor = cx.new(|cx| {
+            EditorState::new(window, cx)
+                .language(language)
+                .line_number(true)
+                .soft_wrap(wrap)
+                .searchable(true)
+        });
+        self.response_editor_language = language;
+        self.response_editor = Some(editor.clone());
+        editor
+    }
+
+    pub fn ensure_pre_script_editor(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Entity<EditorState> {
+        if let Some(editor) = &self.pre_script_editor {
+            return editor.clone();
+        }
+        let wrap = self.applied_wrap.0;
+        let editor = cx.new(|cx| {
+            EditorState::new(window, cx)
+                .language("javascript")
+                .line_number(true)
+                .soft_wrap(wrap)
+        });
+        self.pre_script_sub =
+            Some(
+                cx.subscribe_in(&editor, window, |this, _, ev: &InputEvent, _, cx| {
+                    if matches!(ev, InputEvent::Change) {
+                        this.mark_dirty(cx);
+                    }
+                }),
+            );
+        self.pre_script_editor = Some(editor.clone());
+        editor
+    }
+
+    pub fn ensure_post_script_editor(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Entity<EditorState> {
+        if let Some(editor) = &self.post_script_editor {
+            return editor.clone();
+        }
+        let wrap = self.applied_wrap.0;
+        let editor = cx.new(|cx| {
+            EditorState::new(window, cx)
+                .language("javascript")
+                .line_number(true)
+                .soft_wrap(wrap)
+        });
+        self.post_script_sub =
+            Some(
+                cx.subscribe_in(&editor, window, |this, _, ev: &InputEvent, _, cx| {
+                    if matches!(ev, InputEvent::Change) {
+                        this.mark_dirty(cx);
+                    }
+                }),
+            );
+        self.post_script_editor = Some(editor.clone());
+        editor
+    }
+
+    pub fn ensure_gql_query(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Entity<EditorState> {
+        if let Some(editor) = &self.gql_query {
+            return editor.clone();
+        }
+        let wrap = self.applied_wrap.0;
+        let editor = cx.new(|cx| {
+            EditorState::new(window, cx)
+                .language("text")
+                .line_number(true)
+                .soft_wrap(wrap)
+        });
+        let schema = self.gql_slot.clone();
+        editor.update(cx, |e, _| {
+            e.lsp_mut().completion_provider = Some(Rc::new(GraphQlCompletions { schema }));
+        });
+        self.gql_query_sub =
+            Some(
+                cx.subscribe_in(&editor, window, |this, _, ev: &InputEvent, _, cx| {
+                    if matches!(ev, InputEvent::Change) {
+                        this.mark_dirty(cx);
+                    }
+                }),
+            );
+        self.gql_query = Some(editor.clone());
+        editor
+    }
+
+    pub fn ensure_gql_variables(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Entity<EditorState> {
+        if let Some(editor) = &self.gql_variables {
+            return editor.clone();
+        }
+        let wrap = self.applied_wrap.0;
+        let editor = cx.new(|cx| {
+            EditorState::new(window, cx)
+                .language("json")
+                .line_number(true)
+                .soft_wrap(wrap)
+        });
+        self.gql_variables_sub =
+            Some(
+                cx.subscribe_in(&editor, window, |this, _, ev: &InputEvent, _, cx| {
+                    if matches!(ev, InputEvent::Change) {
+                        this.mark_dirty(cx);
+                    }
+                }),
+            );
+        self.gql_variables = Some(editor.clone());
+        editor
+    }
+
+    pub fn ensure_ws_composer(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Entity<EditorState> {
+        if let Some(editor) = &self.ws_composer {
+            return editor.clone();
+        }
+        let editor = cx.new(|cx| {
+            // Keep soft wrap off by default so the WebSocket composer exposes both vertical and
+            // horizontal scrollbars for wide JSON payloads.
+            EditorState::new(window, cx)
+                .language("json")
+                .line_number(true)
+                .soft_wrap(false)
+        });
+        // Composer text is session-only (templates are persisted), so edits do not mark the tab
+        // dirty, but they clear any stale invalid-JSON formatting hint.
+        self.ws_composer_sub =
+            Some(
+                cx.subscribe_in(&editor, window, |this, _, ev: &InputEvent, _, cx| {
+                    if matches!(ev, InputEvent::Change) && this.ws_composer_invalid_json {
+                        this.ws_composer_invalid_json = false;
+                        cx.notify();
+                    }
+                }),
+            );
+        self.ws_composer = Some(editor.clone());
+        editor
+    }
+
+    pub fn ensure_ws_filter_input(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Entity<InputState> {
+        if let Some(input) = &self.ws_filter_input {
+            return input.clone();
+        }
+        let input =
+            cx.new(|cx| InputState::new(window, cx).placeholder(tr!("ws.filter_placeholder")));
+        self.ws_filter_sub =
+            Some(
+                cx.subscribe_in(&input, window, |this, _, ev: &InputEvent, _, cx| {
+                    if matches!(ev, InputEvent::Change) {
+                        this.ws.selected = None;
+                        if this.ws_handle_is_at_bottom() {
+                            this.ws_scroll_to_bottom_inner(cx);
+                        }
+                        cx.notify();
+                    }
+                }),
+            );
+        self.ws_filter_input = Some(input.clone());
+        input
+    }
+
+    pub fn ensure_mcp(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Entity<McpSession> {
+        if let Some(mcp) = &self.mcp {
+            return mcp.clone();
+        }
+        let mcp = cx.new(|cx| McpSession::new(window, cx));
+        self.mcp_subs = vec![
+            cx.observe(&mcp, |_, _, cx| cx.notify()),
+            cx.subscribe_in(
+                &mcp,
+                window,
+                |this, _, _: &McpConnectRequested, window, cx| this.mcp_connect(window, cx),
+            ),
+        ];
+        self.mcp = Some(mcp.clone());
+        mcp
+    }
+
+    pub fn ensure_header_preset_search(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Entity<InputState> {
+        if let Some(search) = &self.header_preset_search {
+            return search.clone();
+        }
+        let search = cx.new(|cx| {
+            InputState::new(window, cx).placeholder(tr!("headers_presets.search_placeholder"))
+        });
+        self.header_preset_search_sub =
+            Some(
+                cx.subscribe_in(&search, window, |this, _, ev: &InputEvent, _, cx| {
+                    if matches!(ev, InputEvent::Change) {
+                        this.header_preset_scroll.set_offset(point(px(0.), px(0.)));
+                        cx.notify();
+                    }
+                }),
+            );
+        self.header_preset_search = Some(search.clone());
+        search
+    }
+
+    /// Drops response editor, selection doc, filter cache, and formatted `pretty` doc when this
+    /// tab is deactivated so background tabs do not retain C-heap tree-sitter state or duplicate
+    /// response buffers. `BodyStore` stays intact for instant re-hydration on reactivation.
+    pub(crate) fn dehydrate_response(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.response_editor = None;
+        self.lines_selection.set_doc(None, window, cx);
+        self.filter.dehydrate();
+        if let ResponseState::Done { view, .. } = &mut self.response {
+            view.dehydrate();
+        }
+    }
+
+    /// Re-hydrates a dehydrated `Done` response (rebuilding `pretty`, the read-only A-tier
+    /// `response_editor`, `lines_selection`, and any active JSONPath filter output) when the tab
+    /// becomes active again or is rendered.
+    pub(crate) fn rehydrate_response(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let mut needs_filter_rerun = false;
+        if let ResponseState::Done { body, view, .. } = &mut self.response
+            && view.pretty_dehydrated
+        {
+            view.rehydrate(body);
+            needs_filter_rerun = true;
+        }
+        if let ResponseState::Done { view, .. } = &self.response {
+            if let Some(doc) = self.current_doc(view) {
+                if doc.tier == ViewTier::Editor {
+                    if self.response_editor.is_none() {
+                        let text = doc.shared_text();
+                        let lang = view.kind.editor_language();
+                        let editor = self.ensure_response_editor(lang, window, cx);
+                        editor.update(cx, |e, cx| e.set_value(text, window, cx));
+                    }
+                } else {
+                    self.sync_lines_selection(window, cx);
+                }
+            }
+            if (needs_filter_rerun || self.filter.output.is_none())
+                && !self.filter.expression(cx).is_empty()
+            {
+                self.apply_response_filter(window, cx);
+            }
+        }
     }
 
     pub fn has_path_params(&self, cx: &App) -> bool {
@@ -1219,7 +1442,11 @@ impl RequestTab {
             BodyMode::None => BodyKind::None,
             BodyMode::Raw => BodyKind::Raw {
                 format: self.raw_format,
-                text: self.editor_for(self.raw_format).read(cx).text().to_string(),
+                text: self
+                    .body_editor
+                    .as_ref()
+                    .map(|e| e.read(cx).text().to_string())
+                    .unwrap_or_default(),
             },
             BodyMode::FormData => BodyKind::FormData {
                 fields: self.form_data.read(cx).form_fields(cx),
@@ -1228,8 +1455,16 @@ impl RequestTab {
                 fields: self.form.read(cx).values(cx),
             },
             BodyMode::GraphQl => BodyKind::GraphQl {
-                query: self.gql_query.read(cx).text().to_string(),
-                variables: self.gql_variables.read(cx).text().to_string(),
+                query: self
+                    .gql_query
+                    .as_ref()
+                    .map(|e| e.read(cx).text().to_string())
+                    .unwrap_or_default(),
+                variables: self
+                    .gql_variables
+                    .as_ref()
+                    .map(|e| e.read(cx).text().to_string())
+                    .unwrap_or_default(),
             },
             BodyMode::Binary => BodyKind::Binary {
                 path: self.file_path.clone().unwrap_or_default(),
@@ -1252,11 +1487,19 @@ impl RequestTab {
             post_ops: self.post_ops.read(cx).post_ops(cx),
             pre_script: ScriptSlot {
                 enabled: self.pre_script_enabled,
-                code: self.pre_script_editor.read(cx).text().to_string(),
+                code: self
+                    .pre_script_editor
+                    .as_ref()
+                    .map(|e| e.read(cx).text().to_string())
+                    .unwrap_or_default(),
             },
             post_script: ScriptSlot {
                 enabled: self.post_script_enabled,
-                code: self.post_script_editor.read(cx).text().to_string(),
+                code: self
+                    .post_script_editor
+                    .as_ref()
+                    .map(|e| e.read(cx).text().to_string())
+                    .unwrap_or_default(),
             },
             kind: self.kind,
             mcp: self.mcp_settings,
@@ -1363,15 +1606,18 @@ impl RequestTab {
 
     /// Pretty/Raw 或 SSE 视图切换后，把新选中的文档写回只读编辑器（仅 A 档需要）。
     fn sync_response_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let ResponseState::Done { view, .. } = &self.response
-            && let Some(doc) = self.current_doc(view)
-            && doc.tier == ViewTier::Editor
-        {
-            let text = doc.shared_text();
-            let editor = self
-                .response_editor_for(view.kind.editor_language())
-                .clone();
+        let editor_payload = match &self.response {
+            ResponseState::Done { view, .. } => self
+                .current_doc(view)
+                .filter(|doc| doc.tier == ViewTier::Editor)
+                .map(|doc| (view.kind.editor_language(), doc.shared_text())),
+            _ => None,
+        };
+        if let Some((lang, text)) = editor_payload {
+            let editor = self.ensure_response_editor(lang, window, cx);
             editor.update(cx, |e, cx| e.set_value(text, window, cx));
+        } else {
+            self.response_editor = None;
         }
         self.body_scroll.scroll_to_item(0, ScrollStrategy::Top);
         cx.notify();
@@ -1385,7 +1631,9 @@ impl RequestTab {
         if self.body_mode != BodyMode::Raw || self.raw_format != RawFormat::Json {
             return;
         }
-        let editor = self.editor_for(RawFormat::Json).clone();
+        let Some(editor) = self.body_editor.clone() else {
+            return;
+        };
         let text = editor.read(cx).text().to_string();
         // 空请求体：什么也不做，别拿「不是合法 JSON」去烦用户
         if text.trim().is_empty() {
@@ -1577,8 +1825,10 @@ impl RequestTab {
             BodyKind::Raw { format, text } => {
                 self.body_mode = BodyMode::Raw;
                 self.raw_format = *format;
-                let editor = self.editor_for(*format).clone();
-                editor.update(cx, |e, cx| e.set_value(text.clone(), window, cx));
+                if !text.is_empty() || self.body_editor.is_some() {
+                    let editor = self.ensure_body_editor(window, cx);
+                    editor.update(cx, |e, cx| e.set_value(text.clone(), window, cx));
+                }
             }
             BodyKind::FormData { fields } => {
                 self.body_mode = BodyMode::FormData;
@@ -1592,10 +1842,14 @@ impl RequestTab {
             }
             BodyKind::GraphQl { query, variables } => {
                 self.body_mode = BodyMode::GraphQl;
-                self.gql_query
-                    .update(cx, |e, cx| e.set_value(query.clone(), window, cx));
-                self.gql_variables
-                    .update(cx, |e, cx| e.set_value(variables.clone(), window, cx));
+                if !query.is_empty() || self.gql_query.is_some() {
+                    let editor = self.ensure_gql_query(window, cx);
+                    editor.update(cx, |e, cx| e.set_value(query.clone(), window, cx));
+                }
+                if !variables.is_empty() || self.gql_variables.is_some() {
+                    let editor = self.ensure_gql_variables(window, cx);
+                    editor.update(cx, |e, cx| e.set_value(variables.clone(), window, cx));
+                }
             }
             BodyKind::Binary { path, .. } => {
                 self.body_mode = BodyMode::Binary;
@@ -1611,12 +1865,18 @@ impl RequestTab {
             .update(cx, |t, cx| t.set_post_ops(&draft.post_ops, window, cx));
         self.pre_script_enabled = draft.pre_script.enabled;
         self.post_script_enabled = draft.post_script.enabled;
-        self.pre_script_editor.update(cx, |e, cx| {
-            e.set_value(draft.pre_script.code.clone(), window, cx)
-        });
-        self.post_script_editor.update(cx, |e, cx| {
-            e.set_value(draft.post_script.code.clone(), window, cx)
-        });
+        if !draft.pre_script.code.is_empty() || self.pre_script_editor.is_some() {
+            let editor = self.ensure_pre_script_editor(window, cx);
+            editor.update(cx, |e, cx| {
+                e.set_value(draft.pre_script.code.clone(), window, cx)
+            });
+        }
+        if !draft.post_script.code.is_empty() || self.post_script_editor.is_some() {
+            let editor = self.ensure_post_script_editor(window, cx);
+            editor.update(cx, |e, cx| {
+                e.set_value(draft.post_script.code.clone(), window, cx)
+            });
+        }
         self.ws_templates = draft.ws_messages.clone();
         self.options = draft.options;
         self.prepare_error = None;
@@ -1634,20 +1894,26 @@ impl RequestTab {
         cx: &mut Context<Self>,
     ) {
         match phase {
-            ScriptPhase::Pre => crate::script_snippets::insert_into_editor(
-                &self.pre_script_editor,
-                &mut self.pre_script_enabled,
-                snippet,
-                window,
-                cx,
-            ),
-            ScriptPhase::Post => crate::script_snippets::insert_into_editor(
-                &self.post_script_editor,
-                &mut self.post_script_enabled,
-                snippet,
-                window,
-                cx,
-            ),
+            ScriptPhase::Pre => {
+                let editor = self.ensure_pre_script_editor(window, cx);
+                crate::script_snippets::insert_into_editor(
+                    &editor,
+                    &mut self.pre_script_enabled,
+                    snippet,
+                    window,
+                    cx,
+                );
+            }
+            ScriptPhase::Post => {
+                let editor = self.ensure_post_script_editor(window, cx);
+                crate::script_snippets::insert_into_editor(
+                    &editor,
+                    &mut self.post_script_enabled,
+                    snippet,
+                    window,
+                    cx,
+                );
+            }
         }
         self.mark_dirty(cx);
     }
@@ -2293,7 +2559,7 @@ impl RequestTab {
         let saved_id = self.saved_id;
         let saved_name = self.saved_name.as_ref().map(|s| s.to_string());
         let mut history_entry = None;
-        let mut active_editor_lang: Option<&str> = None;
+        let mut keep_response_editor = false;
         match outcome {
             Ok((body, mut view, report)) => {
                 if let Some(raw_draft) = sent_draft {
@@ -2326,14 +2592,22 @@ impl RequestTab {
                 {
                     sse.first_delta = live.first_delta;
                 }
-                // A 档：整段文本写入对应语言的只读编辑器；B/C 档由虚拟列表直接切片，不经过编辑器
-                if let Some(doc) = self.current_doc(&view)
-                    && doc.tier == ViewTier::Editor
-                {
-                    let lang = view.kind.editor_language();
-                    active_editor_lang = Some(lang);
-                    let editor = self.response_editor_for(lang).clone();
-                    editor.update(cx, |e, cx| e.set_value(doc.shared_text(), window, cx));
+                if self.is_active {
+                    // A-tier: load into the single lazy read-only editor; B/C-tier render directly
+                    // from the virtualized line list without allocating an editor.
+                    if let Some(doc) = self.current_doc(&view)
+                        && doc.tier == ViewTier::Editor
+                    {
+                        let lang = view.kind.editor_language();
+                        let text = doc.shared_text();
+                        let editor = self.ensure_response_editor(lang, window, cx);
+                        editor.update(cx, |e, cx| e.set_value(text, window, cx));
+                        keep_response_editor = true;
+                    }
+                } else {
+                    // Response finished in a background tab: dehydrate formatted docs immediately
+                    // and hydrate on demand when the tab is reactivated.
+                    view.dehydrate();
                 }
                 self.body_scroll.scroll_to_item(0, ScrollStrategy::Top);
                 self.md_scroll.set_offset(point(px(0.), px(0.)));
@@ -2362,7 +2636,11 @@ impl RequestTab {
                 {
                     self.start_probe(&url, cx);
                 }
-                self.sync_lines_selection(window, cx);
+                if self.is_active {
+                    self.sync_lines_selection(window, cx);
+                } else {
+                    self.lines_selection.set_doc(None, window, cx);
+                }
             }
             Err(error) => {
                 // 取消是用户主动放弃，结果丢弃；其余失败（网络错误、后台处理异常）保留前置结果
@@ -2414,12 +2692,10 @@ impl RequestTab {
                 };
             }
         }
-        // Reclaim stale text and syntax trees from inactive response editors (e.g. after switching
-        // response languages, moving to B/C-tier or binary bodies, or failing).
-        for (lang, editor) in &self.response_editors {
-            if Some(*lang) != active_editor_lang && editor.read(cx).text().len() > 0 {
-                editor.update(cx, |e, cx| e.set_value("", window, cx));
-            }
+        // Drop the response editor whenever the new state does not need one (background tab,
+        // B/C-tier, binary, or error) so its tree-sitter parser and Rope are reclaimed immediately.
+        if !keep_response_editor {
+            self.response_editor = None;
         }
         if let Some(entry) = history_entry {
             cx.default_global::<CompletedRequest>()
@@ -2481,11 +2757,9 @@ impl RequestTab {
         self.sent_draft = None;
         self.sent_env = None;
         self.sent_at = None;
-        // 编辑器是常驻实体，不随 response 一起 drop。留着上一条响应的文本，
-        // 下一条非 A 档响应到来时 apply_outcome 不会覆写它，残留内容会在 ⌘F 里冒出来
-        for (_, editor) in &self.response_editors {
-            editor.update(cx, |e, cx| e.set_value("", window, cx));
-        }
+        // Drop the lazy response editor so its Rope and tree-sitter state are reclaimed cleanly
+        // and stale text cannot reappear in a later search.
+        self.response_editor = None;
         self.notice = None;
         self.reset_filter_source(window, cx);
         // 未解析变量提示挂在这次响应上（发送时算的），响应被清空后一起清掉
@@ -2503,48 +2777,50 @@ impl RequestTab {
     /// ⌘F / 工具栏搜索按钮：按协议分派到 MCP 结果区、WebSocket 详情/过滤框，或 HTTP 只读编辑器。
     pub fn find_in_response(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.is_mcp() {
-            self.mcp.update(cx, |m, cx| m.open_find(window, cx));
+            let mcp = self.ensure_mcp(window, cx);
+            mcp.update(cx, |m, cx| m.open_find(window, cx));
             return;
         }
         if self.is_websocket(cx) {
             if self.ws.selected.is_some() {
                 self.ws_open_find(window, cx);
             } else {
-                self.ws_filter_input.update(cx, |i, cx| i.focus(window, cx));
+                let input = self.ensure_ws_filter_input(window, cx);
+                input.update(cx, |i, cx| i.focus(window, cx));
             }
             return;
         }
+        self.rehydrate_response(window, cx);
         let was_markdown = self.is_http_markdown_active();
-        let ResponseState::Done { view, .. } = &self.response else {
-            self.notice = Some(Notice::NoResponse);
-            cx.notify();
-            return;
+        let (lang, is_sse) = {
+            let ResponseState::Done { view, .. } = &self.response else {
+                self.notice = Some(Notice::NoResponse);
+                cx.notify();
+                return;
+            };
+            // SSE 的事件列表视图与 B/C 档一样没有编辑器可搜
+            if view.sse.is_some() && self.current_doc(view).is_none() {
+                self.notice = Some(Notice::SseEventsSearch);
+                cx.notify();
+                return;
+            }
+            let Some(doc) = self.current_doc(view) else {
+                self.notice = Some(Notice::BinarySearch);
+                cx.notify();
+                return;
+            };
+            if doc.tier != ViewTier::Editor {
+                self.notice = Some(Notice::VirtualSearch);
+                cx.notify();
+                return;
+            }
+            if doc.doc.line_count() == 0 {
+                self.notice = Some(Notice::EmptyBodySearch);
+                cx.notify();
+                return;
+            }
+            (view.kind.editor_language(), view.sse.is_some())
         };
-        // SSE 的事件列表视图与 B/C 档一样没有编辑器可搜
-        if view.sse.is_some() && self.current_doc(view).is_none() {
-            self.notice = Some(Notice::SseEventsSearch);
-            cx.notify();
-            return;
-        }
-        let Some(doc) = self.current_doc(view) else {
-            self.notice = Some(Notice::BinarySearch);
-            cx.notify();
-            return;
-        };
-        if doc.tier != ViewTier::Editor {
-            self.notice = Some(Notice::VirtualSearch);
-            cx.notify();
-            return;
-        }
-        if doc.doc.line_count() == 0 {
-            self.notice = Some(Notice::EmptyBodySearch);
-            cx.notify();
-            return;
-        }
-        let editor = self
-            .response_editor_for(view.kind.editor_language())
-            .clone();
-        let is_sse = view.sse.is_some();
         let switched = self.response_section != ResponseSection::Body || was_markdown;
         if was_markdown {
             if is_sse {
@@ -2553,6 +2829,7 @@ impl RequestTab {
                 self.set_pretty(false, window, cx);
             }
         }
+        let editor = self.ensure_response_editor(lang, window, cx);
         self.response_section = ResponseSection::Body;
         self.notice = None;
         // 立即聚焦：调用返回时焦点就该在编辑器上（"已在 Body"路径紧接着就要 `dispatch_action`，
@@ -2638,22 +2915,23 @@ impl RequestTab {
             return;
         }
         if wanted.0 != self.applied_wrap.0 {
-            for (_, editor) in &self.body_editors {
-                editor.update(cx, |e, cx| e.set_soft_wrap(wanted.0, window, cx));
-            }
             for editor in [
+                &self.body_editor,
                 &self.gql_query,
                 &self.gql_variables,
                 &self.pre_script_editor,
                 &self.post_script_editor,
-            ] {
+            ]
+            .into_iter()
+            .flatten()
+            {
                 editor.update(cx, |e, cx| e.set_soft_wrap(wanted.0, window, cx));
             }
         }
-        if wanted.1 != self.applied_wrap.1 {
-            for (_, editor) in &self.response_editors {
-                editor.update(cx, |e, cx| e.set_soft_wrap(wanted.1, window, cx));
-            }
+        if wanted.1 != self.applied_wrap.1
+            && let Some(editor) = &self.response_editor
+        {
+            editor.update(cx, |e, cx| e.set_soft_wrap(wanted.1, window, cx));
         }
         self.applied_wrap = wanted;
     }
@@ -2730,14 +3008,18 @@ impl RequestTab {
 
     pub fn toggle_response_wrap(&mut self, cx: &mut Context<Self>) {
         settings::update(cx, |s| s.wrap_response_body = !s.wrap_response_body);
-        self.mcp.update(cx, |_, cx| cx.notify());
+        if let Some(mcp) = &self.mcp {
+            mcp.update(cx, |_, cx| cx.notify());
+        }
         cx.notify();
     }
 
     /// ⌘⇧C / Ctrl+Shift+C: copies whatever the active protocol's result view currently displays.
     pub fn copy_active_response(&self, cx: &mut Context<Self>) {
         let text = if self.is_mcp() {
-            self.mcp.read(cx).current_displayed_text()
+            self.mcp
+                .as_ref()
+                .and_then(|m| m.read(cx).current_displayed_text())
         } else if self.is_websocket(cx) {
             self.ws_current_displayed_text()
         } else {
@@ -2751,7 +3033,9 @@ impl RequestTab {
     /// ⌥⇧F / Alt+Shift+F: toggles Pretty/Raw or Markdown/Raw in the active protocol's result view.
     pub fn toggle_active_pretty(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.is_mcp() {
-            self.mcp.update(cx, |m, cx| m.toggle_view_mode(cx));
+            if let Some(mcp) = &self.mcp {
+                mcp.update(cx, |m, cx| m.toggle_view_mode(cx));
+            }
             return;
         }
         if self.is_websocket(cx) {
@@ -2915,10 +3199,36 @@ impl Focusable for RequestTab {
 }
 
 /// A request tab is a dockable panel: the dock area owns where it sits (pane, order, zoom) while
-/// the workspace keeps owning its lifecycle, so the dock hooks need no behavior of their own.
+/// the workspace owns its lifecycle. Activation hooks dehydrate background tabs and re-hydrate on
+/// demand so inactive tabs do not keep C-heap tree-sitter state or duplicate response copies alive.
 impl BasePanel for RequestTab {
     fn panel_name(&self) -> &'static str {
         "RequestTab"
+    }
+
+    fn set_active(&mut self, active: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if self.is_active == active {
+            return;
+        }
+        self.is_active = active;
+        if active {
+            self.rehydrate_response(window, cx);
+            cx.notify();
+        } else {
+            self.dehydrate_response(window, cx);
+        }
+    }
+
+    fn on_removed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.is_active = false;
+        self.response_editor = None;
+        self.body_editor = None;
+        self.body_editor_sub = None;
+        self.lines_selection.set_doc(None, window, cx);
+        self.filter.dehydrate();
+        if let ResponseState::Done { view, .. } = &mut self.response {
+            view.clear_docs_for_removal();
+        }
     }
 
     /// The dumped dock layout names each panel by tab id; the workspace reads it back into the
@@ -3033,35 +3343,22 @@ impl Render for RequestTab {
         let horizontal = split == SplitDirection::Horizontal;
         let first_gap = |d: Div| if horizontal { d.pr_1p5() } else { d.pb_1p5() };
         let second_gap = |d: Div| if horizontal { d.pl_1p5() } else { d.pt_1p5() };
-        v_flex()
-            .size_full()
-            .relative()
-            .gap_3()
-            // Measures this pane's width (no notify while painting) so a narrow pane can stack
-            // the request above the response; see `effective_split`.
-            .child(self.measure_pane_width(cx))
-            // 左右紧贴两侧的图标栏（它们自带留白），下面留出与卡片间同宽的缝
-            .pb_3()
-            .child(self.render_url_bar(cx))
-            .when(self.is_websocket(cx), |v| {
-                v.child(
-                    div()
-                        .flex_1()
-                        .min_h_0()
-                        .min_w_0()
-                        .child(card(cx).child(self.render_ws_session(cx))),
-                )
-            })
-            .when(self.is_mcp(), |v| {
-                v.child(
-                    div()
-                        .flex_1()
-                        .min_h_0()
-                        .min_w_0()
-                        .child(card(cx).child(self.render_mcp_console(cx))),
-                )
-            })
-            .when(self.is_diagnostics(), |v| {
+        let main_content =
+            if self.is_websocket(cx) {
+                let ws_session = self.render_ws_session(window, cx);
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .min_w_0()
+                    .child(card(cx).child(ws_session))
+            } else if self.is_mcp() {
+                let mcp_console = self.render_mcp_console(window, cx);
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .min_w_0()
+                    .child(card(cx).child(mcp_console))
+            } else if self.is_diagnostics() {
                 // Reuse the workspace split direction so the bottom-right layout toggle switches
                 // Diagnostics between left/right and top/bottom just like HTTP tabs.
                 let diag_group = match split {
@@ -3086,58 +3383,56 @@ impl Render for RequestTab {
                 let detail_panel = resizable_panel()
                     .flex_basis(px(0.))
                     .size_range(px(220.)..px(4000.));
-                v.child(
-                    div().flex_1().min_h_0().min_w_0().child(
-                        diag_group
-                            .child(summary_panel.child(first_gap(div().size_full()).child(
+                div().flex_1().min_h_0().min_w_0().child(
+                    diag_group
+                        .child(summary_panel.child(
+                            first_gap(div().size_full()).child(
                                 card(cx).child(self.render_diag_summary_pane(horizontal, cx)),
-                            )))
-                            .child(
-                                detail_panel.child(
-                                    second_gap(div().size_full())
-                                        .child(card(cx).child(self.render_diag_detail_pane(cx))),
+                            ),
+                        ))
+                        .child(
+                            detail_panel.child(
+                                second_gap(div().size_full())
+                                    .child(card(cx).child(self.render_diag_detail_pane(cx))),
+                            ),
+                        ),
+                )
+            } else {
+                let request_pane = self.render_request_pane(window, cx);
+                let response_pane = self.render_response_pane(window, cx);
+                let header_presets = (self.header_presets_open
+                    && self.request_section == RequestSection::Headers)
+                    .then(|| self.render_header_presets_panel(horizontal, window, cx));
+                div().flex_1().min_h_0().min_w_0().child(
+                    group
+                        .child(half().child(
+                            first_gap(div().size_full()).child(card(cx).child(request_pane)),
+                        ))
+                        .child(
+                            half().child(
+                                second_gap(div().size_full()).child(
+                                    card(cx)
+                                        .relative()
+                                        .child(response_pane)
+                                        // 常用 Headers 浮层弹在相邻面板（左右分栏时在请求区右侧、
+                                        // 上下分栏时在请求区下方），完全不遮挡左侧/上方现有的 Headers 表。
+                                        .when_some(header_presets, |c, panel| c.child(panel)),
                                 ),
                             ),
-                    ),
-                )
-            })
-            .when(
-                !self.is_websocket(cx) && !self.is_mcp() && !self.is_diagnostics(),
-                |v| {
-                    v.child(
-                        div().flex_1().min_h_0().min_w_0().child(
-                            group
-                                .child(
-                                    half().child(
-                                        first_gap(div().size_full())
-                                            .child(card(cx).child(self.render_request_pane(cx))),
-                                    ),
-                                )
-                                .child(
-                                    half().child(
-                                        second_gap(div().size_full()).child(
-                                            card(cx)
-                                                .relative()
-                                                .child(self.render_response_pane(window, cx))
-                                                // 常用 Headers 浮层弹在相邻面板（左右分栏时在请求区右侧、
-                                                // 上下分栏时在请求区下方），完全不遮挡左侧/上方现有的 Headers 表。
-                                                .when(
-                                                    self.header_presets_open
-                                                        && self.request_section
-                                                            == RequestSection::Headers,
-                                                    |c| {
-                                                        c.child(self.render_header_presets_panel(
-                                                            horizontal, cx,
-                                                        ))
-                                                    },
-                                                ),
-                                        ),
-                                    ),
-                                ),
                         ),
-                    )
-                },
-            )
+                )
+            };
+        v_flex()
+            .size_full()
+            .relative()
+            .gap_3()
+            // Measures this pane's width (no notify while painting) so a narrow pane can stack
+            // the request above the response; see `effective_split`.
+            .child(self.measure_pane_width(cx))
+            // 左右紧贴两侧的图标栏（它们自带留白），下面留出与卡片间同宽的缝
+            .pb_3()
+            .child(self.render_url_bar(cx))
+            .child(main_content)
     }
 }
 

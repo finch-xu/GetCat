@@ -44,25 +44,25 @@ fn toggle_default_header(key_lower: &str, checked: bool, cx: &mut App) {
 }
 
 impl RequestTab {
-    pub fn render_request_pane(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    pub fn render_request_pane(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
         let params_count = self.params.read(cx).count(cx) + self.path_params.read(cx).count(cx);
         let headers_count = self.headers.read(cx).count(cx);
         let scripts_count = usize::from(
             self.pre_script_enabled
                 && self
                     .pre_script_editor
-                    .read(cx)
-                    .text()
-                    .chars()
-                    .any(|c| !c.is_whitespace()),
+                    .as_ref()
+                    .is_some_and(|e| e.read(cx).text().chars().any(|c| !c.is_whitespace())),
         ) + usize::from(
             self.post_script_enabled
                 && self
                     .post_script_editor
-                    .read(cx)
-                    .text()
-                    .chars()
-                    .any(|c| !c.is_whitespace()),
+                    .as_ref()
+                    .is_some_and(|e| e.read(cx).text().chars().any(|c| !c.is_whitespace())),
         );
         let section = self.request_section;
         let label = |name: &str, n: usize| -> SharedString {
@@ -71,6 +71,20 @@ impl RequestTab {
             } else {
                 name.to_string().into()
             }
+        };
+        let section_content = match section {
+            RequestSection::Params | RequestSection::Auth | RequestSection::Headers => {
+                self.render_basic_section(section, cx)
+            }
+            RequestSection::Body => self.render_body_section(window, cx),
+            RequestSection::Ops => v_flex()
+                .gap_3()
+                .child(section_label(tr!("ops.pre_title"), cx))
+                .child(self.pre_ops.clone())
+                .child(section_label(tr!("ops.post_title"), cx))
+                .child(self.post_ops.clone())
+                .into_any_element(),
+            RequestSection::Scripts => self.render_scripts_section(window, cx),
         };
 
         v_flex()
@@ -116,20 +130,7 @@ impl RequestTab {
                         section != RequestSection::Body && section != RequestSection::Scripts,
                         |d| d.overflow_y_scroll(),
                     )
-                    .child(match section {
-                        RequestSection::Params | RequestSection::Auth | RequestSection::Headers => {
-                            self.render_basic_section(section, cx)
-                        }
-                        RequestSection::Body => self.render_body_section(cx),
-                        RequestSection::Ops => v_flex()
-                            .gap_3()
-                            .child(section_label(tr!("ops.pre_title"), cx))
-                            .child(self.pre_ops.clone())
-                            .child(section_label(tr!("ops.post_title"), cx))
-                            .child(self.post_ops.clone())
-                            .into_any_element(),
-                        RequestSection::Scripts => self.render_scripts_section(cx),
-                    }),
+                    .child(section_content),
             )
     }
 
@@ -384,15 +385,19 @@ impl RequestTab {
             .into_any_element()
     }
 
-    fn render_scripts_section(&self, cx: &mut Context<Self>) -> AnyElement {
+    fn render_scripts_section(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let phase = self.script_phase;
         let enabled = match phase {
             ScriptPhase::Pre => self.pre_script_enabled,
             ScriptPhase::Post => self.post_script_enabled,
         };
         let editor = match phase {
-            ScriptPhase::Pre => &self.pre_script_editor,
-            ScriptPhase::Post => &self.post_script_editor,
+            ScriptPhase::Pre => self.ensure_pre_script_editor(window, cx),
+            ScriptPhase::Post => self.ensure_post_script_editor(window, cx),
         };
         let aria = match phase {
             ScriptPhase::Pre => tr!("scripts.pre_editor_aria"),
@@ -420,17 +425,13 @@ impl RequestTab {
         let pre_has_code = self.pre_script_enabled
             && self
                 .pre_script_editor
-                .read(cx)
-                .text()
-                .chars()
-                .any(|c| !c.is_whitespace());
+                .as_ref()
+                .is_some_and(|e| e.read(cx).text().chars().any(|c| !c.is_whitespace()));
         let post_has_code = self.post_script_enabled
             && self
                 .post_script_editor
-                .read(cx)
-                .text()
-                .chars()
-                .any(|c| !c.is_whitespace());
+                .as_ref()
+                .is_some_and(|e| e.read(cx).text().chars().any(|c| !c.is_whitespace()));
         let phase_label = |label: SharedString, active: bool| -> SharedString {
             if active {
                 format!("{label} •").into()
@@ -502,7 +503,7 @@ impl RequestTab {
                     .border_color(cx.theme().border)
                     .overflow_hidden()
                     .child(
-                        Editor::new(editor)
+                        Editor::new(&editor)
                             .aria_label(aria)
                             .font_family(cx.theme().mono_font_family.clone())
                             .text_size(cx.theme().mono_font_size)
@@ -513,10 +514,84 @@ impl RequestTab {
             .into_any_element()
     }
 
-    pub fn render_body_section(&self, cx: &mut Context<Self>) -> AnyElement {
+    pub fn render_body_section(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let mode = self.body_mode;
         let current_format = self.raw_format;
         let wrap_request = settings::current(cx).wrap_request_body;
+        let body_content = match mode {
+            BodyMode::None => div()
+                .py_2()
+                .text_sm()
+                .text_color(cx.theme().muted_foreground)
+                .child(tr!("request.no_body"))
+                .into_any_element(),
+            BodyMode::Raw => {
+                let editor = self.ensure_body_editor(window, cx);
+                v_flex()
+                    .flex_1()
+                    .min_h_0()
+                    .gap_1()
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_h_0()
+                            .rounded(cx.theme().radius)
+                            .border_1()
+                            .border_color(cx.theme().border)
+                            .overflow_hidden()
+                            .child(
+                                Editor::new(&editor)
+                                    .aria_label(tr!("request.body_editor_aria"))
+                                    .font_family(cx.theme().mono_font_family.clone())
+                                    .text_size(cx.theme().mono_font_size)
+                                    .size_full(),
+                            ),
+                    )
+                    .when_some(self.body_hint, |v, hint| {
+                        v.child(
+                            div()
+                                .text_xs()
+                                .text_color(cx.theme().warning)
+                                .child(hint.text()),
+                        )
+                    })
+                    .into_any_element()
+            }
+            BodyMode::FormData => v_flex()
+                .flex_1()
+                .min_h_0()
+                .gap_1()
+                .child(
+                    div()
+                        .id("form-data-body")
+                        .flex_1()
+                        .min_h_0()
+                        .overflow_y_scroll()
+                        .child(self.form_data.clone()),
+                )
+                .when_some(self.body_hint, |v, hint| {
+                    v.child(
+                        div()
+                            .text_xs()
+                            .text_color(cx.theme().warning)
+                            .child(hint.text()),
+                    )
+                })
+                .into_any_element(),
+            BodyMode::FormUrlEncoded => div()
+                .id("form-body")
+                .flex_1()
+                .min_h_0()
+                .overflow_y_scroll()
+                .child(self.form.clone())
+                .into_any_element(),
+            BodyMode::Binary => self.render_file_body(cx),
+            BodyMode::GraphQl => self.render_graphql_body(window, cx),
+        };
         v_flex()
             .size_full()
             .gap_3()
@@ -560,9 +635,7 @@ impl RequestTab {
                                         .small()
                                         .selected_index(current_format.index())
                                         .on_click(cx.listener(|this, ix: &usize, _, cx| {
-                                            this.raw_format = RawFormat::from_index(*ix);
-                                            this.refresh_body_hint(cx);
-                                            this.mark_dirty(cx);
+                                            this.set_raw_format(RawFormat::from_index(*ix), cx);
                                         }))
                                         .children(RawFormat::ALL.map(|f| f.label())),
                                 )
@@ -598,77 +671,13 @@ impl RequestTab {
                         )
                     }),
             )
-            .child(match mode {
-                BodyMode::None => div()
-                    .py_2()
-                    .text_sm()
-                    .text_color(cx.theme().muted_foreground)
-                    .child(tr!("request.no_body"))
-                    .into_any_element(),
-                BodyMode::Raw => v_flex()
-                    .flex_1()
-                    .min_h_0()
-                    .gap_1()
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_h_0()
-                            .rounded(cx.theme().radius)
-                            .border_1()
-                            .border_color(cx.theme().border)
-                            .overflow_hidden()
-                            .child(
-                                Editor::new(self.editor_for(self.raw_format))
-                                    .aria_label(tr!("request.body_editor_aria"))
-                                    .font_family(cx.theme().mono_font_family.clone())
-                                    .text_size(cx.theme().mono_font_size)
-                                    .size_full(),
-                            ),
-                    )
-                    .when_some(self.body_hint, |v, hint| {
-                        v.child(
-                            div()
-                                .text_xs()
-                                .text_color(cx.theme().warning)
-                                .child(hint.text()),
-                        )
-                    })
-                    .into_any_element(),
-                BodyMode::FormData => v_flex()
-                    .flex_1()
-                    .min_h_0()
-                    .gap_1()
-                    .child(
-                        div()
-                            .id("form-data-body")
-                            .flex_1()
-                            .min_h_0()
-                            .overflow_y_scroll()
-                            .child(self.form_data.clone()),
-                    )
-                    .when_some(self.body_hint, |v, hint| {
-                        v.child(
-                            div()
-                                .text_xs()
-                                .text_color(cx.theme().warning)
-                                .child(hint.text()),
-                        )
-                    })
-                    .into_any_element(),
-                BodyMode::FormUrlEncoded => div()
-                    .id("form-body")
-                    .flex_1()
-                    .min_h_0()
-                    .overflow_y_scroll()
-                    .child(self.form.clone())
-                    .into_any_element(),
-                BodyMode::Binary => self.render_file_body(cx),
-                BodyMode::GraphQl => self.render_graphql_body(cx),
-            })
+            .child(body_content)
             .into_any_element()
     }
 
-    fn render_graphql_body(&self, cx: &mut Context<Self>) -> AnyElement {
+    fn render_graphql_body(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let gql_query = self.ensure_gql_query(window, cx);
+        let gql_variables = self.ensure_gql_variables(window, cx);
         let muted = cx.theme().muted_foreground;
         let (status, failed): (SharedString, bool) = match &self.gql_schema {
             SchemaStatus::Idle => (tr!("request.graphql_schema_hint"), false),
@@ -725,7 +734,7 @@ impl RequestTab {
                     ),
             )
             .child(div().flex_1().min_h_0().flex().flex_col().child(editor(
-                &self.gql_query,
+                &gql_query,
                 tr!("request.graphql_query_aria"),
                 cx,
             )))
@@ -736,7 +745,7 @@ impl RequestTab {
                     .child(tr!("request.graphql_variables")),
             )
             .child(div().h(px(120.)).flex().flex_col().child(editor(
-                &self.gql_variables,
+                &gql_variables,
                 tr!("request.graphql_variables_aria"),
                 cx,
             )))
@@ -803,11 +812,13 @@ impl RequestTab {
     /// - 左右分栏时贴着请求区右边缘向右滑出（盖在右侧响应卡片上），完全不遮挡左侧的 Headers 表格；
     /// - 上下分栏时从响应卡片右上角向下滑出，同样让上方现有的 Headers 表格保持完整可见。
     pub fn render_header_presets_panel(
-        &self,
+        &mut self,
         horizontal: bool,
+        window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> impl IntoElement {
-        let query = self.header_preset_search.read(cx).value().to_string();
+    ) -> impl IntoElement + use<> {
+        let search = self.ensure_header_preset_search(window, cx);
+        let query = search.read(cx).value().to_string();
         let presets = header_presets::filter(self.kind, self.header_preset_category, &query);
         let ordered_categories = HeaderCategory::ordered_for(self.kind);
         let existing: Vec<(String, String)> = self
@@ -1070,7 +1081,7 @@ impl RequestTab {
                     .border_b_1()
                     .border_color(border)
                     .child(
-                        Input::new(&self.header_preset_search)
+                        Input::new(&search)
                             .small()
                             .cleanable(true)
                             .prefix(Icon::new(IconName::Search).size_4().text_color(muted))

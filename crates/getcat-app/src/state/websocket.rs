@@ -418,7 +418,10 @@ impl RequestTab {
                 self.ws_scroll_to_bottom_inner(cx);
             } else if total_trimmed > 0
                 && self.ws.dir_filter == WsDirFilter::All
-                && self.ws_filter_input.read(cx).value().trim().is_empty()
+                && self
+                    .ws_filter_input
+                    .as_ref()
+                    .is_none_or(|i| i.read(cx).value().trim().is_empty())
             {
                 // Keep the inspected historical viewport steady when old leading frames are evicted.
                 let cur = self.ws_timeline_scroll.offset();
@@ -460,12 +463,20 @@ impl RequestTab {
     }
 
     fn ws_visible_count(&self, cx: &App) -> usize {
-        let needle = self.ws_filter_input.read(cx).value();
+        let needle = self
+            .ws_filter_input
+            .as_ref()
+            .map(|i| i.read(cx).value())
+            .unwrap_or_default();
         self.ws.visible_count(self.ws.dir_filter, &needle)
     }
 
     fn ws_has_visible(&self, cx: &App) -> bool {
-        let needle = self.ws_filter_input.read(cx).value();
+        let needle = self
+            .ws_filter_input
+            .as_ref()
+            .map(|i| i.read(cx).value())
+            .unwrap_or_default();
         self.ws.has_visible(self.ws.dir_filter, &needle)
     }
 
@@ -514,7 +525,10 @@ impl RequestTab {
         let Some(tx) = self.ws.outgoing.clone() else {
             return;
         };
-        let mut text = self.ws_composer.read(cx).text().to_string();
+        let Some(composer) = self.ws_composer.clone() else {
+            return;
+        };
+        let mut text = composer.read(cx).text().to_string();
         if text.is_empty() {
             return;
         }
@@ -526,8 +540,7 @@ impl RequestTab {
             // Channel full means peer is slow or closing: warn without discarding the unsent draft.
             self.notice = Some(crate::state::request_tab::Notice::WsBusy);
         } else {
-            self.ws_composer
-                .update(cx, |e, cx| e.set_value("", window, cx));
+            composer.update(cx, |e, cx| e.set_value("", window, cx));
             self.ws_composer_invalid_json = false;
             self.ws_scroll_to_bottom_inner(cx);
         }
@@ -560,7 +573,14 @@ impl RequestTab {
     /// Re-indent JSON in the WebSocket composer without reordering keys. Invalid JSON leaves
     /// the editor untouched and shows a non-blocking hint under the composer.
     pub fn ws_format_composer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let text = self.ws_composer.read(cx).text().to_string();
+        let Some(composer) = self.ws_composer.clone() else {
+            if self.ws_composer_invalid_json {
+                self.ws_composer_invalid_json = false;
+                cx.notify();
+            }
+            return;
+        };
+        let text = composer.read(cx).text().to_string();
         if text.trim().is_empty() {
             if self.ws_composer_invalid_json {
                 self.ws_composer_invalid_json = false;
@@ -580,8 +600,7 @@ impl RequestTab {
             return;
         }
         // `replace_all` keeps a single undo step so the user can revert formatting with Cmd/Ctrl+Z.
-        self.ws_composer
-            .update(cx, |e, cx| e.replace_all(formatted, window, cx));
+        composer.update(cx, |e, cx| e.replace_all(formatted, window, cx));
     }
 
     pub fn set_ws_dir_filter(&mut self, filter: WsDirFilter, cx: &mut Context<Self>) {
@@ -596,7 +615,11 @@ impl RequestTab {
 
     /// Timeline rows after the direction filter and the search box.
     pub fn ws_visible(&self, cx: &App) -> Vec<usize> {
-        let needle = self.ws_filter_input.read(cx).value();
+        let needle = self
+            .ws_filter_input
+            .as_ref()
+            .map(|i| i.read(cx).value())
+            .unwrap_or_default();
         self.ws.visible_messages(self.ws.dir_filter, &needle)
     }
 
@@ -609,7 +632,10 @@ impl RequestTab {
 
     /// 把编辑器当前内容存为模板（随请求保存）
     pub fn ws_save_template(&mut self, cx: &mut Context<Self>) {
-        let text = self.ws_composer.read(cx).text().to_string();
+        let Some(composer) = &self.ws_composer else {
+            return;
+        };
+        let text = composer.read(cx).text().to_string();
         if text.trim().is_empty() {
             return;
         }
@@ -625,8 +651,8 @@ impl RequestTab {
         };
         let text = t.text.clone();
         self.ws_composer_invalid_json = false;
-        self.ws_composer
-            .update(cx, |e, cx| e.set_value(text, window, cx));
+        let composer = self.ensure_ws_composer(window, cx);
+        composer.update(cx, |e, cx| e.set_value(text, window, cx));
         cx.notify();
     }
 

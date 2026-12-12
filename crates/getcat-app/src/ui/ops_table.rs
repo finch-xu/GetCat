@@ -10,12 +10,12 @@ use gpui_kit::prelude::FluentBuilder as _;
 // 显式导入而非 `use gpui_kit::*`：本文件含 `#[cfg(test)] mod tests`，通配符会引入 gpui 重导出的
 // `#[test]` 属性宏并与标准库同名冲突。编译器报"找不到 X"时把 X 加进这里，不要改回通配符。
 use gpui_kit::component::{
-    ActiveTheme, IconName, IndexPath, Sizable,
+    ActiveTheme, IconName, Sizable,
     button::{Button, ButtonVariants},
     checkbox::Checkbox,
     h_flex,
     input::{Input, InputEvent, InputState},
-    select::{Select, SelectEvent, SelectState},
+    menu::{DropdownMenu as _, PopupMenuItem},
     v_flex,
 };
 use gpui_kit::{
@@ -58,10 +58,12 @@ impl PostRowKind {
         PostRowKind::AssertJson,
     ];
 
+    #[cfg(test)]
     pub fn index(self) -> usize {
         Self::ALL.iter().position(|k| *k == self).unwrap_or(0)
     }
 
+    #[cfg(test)]
     pub fn from_index(ix: usize) -> Self {
         Self::ALL
             .get(ix)
@@ -195,17 +197,11 @@ fn active_inputs(mode: OpsMode, kind: PostRowKind, op: AssertOp) -> (bool, bool)
     }
 }
 
-type LabelSelect = SelectState<Vec<SharedString>>;
-
 struct OpsRow {
     enabled: bool,
     kind: PostRowKind,
     scope: VarScope,
     op: AssertOp,
-    /// Only materialized for `OpsMode::Post`; `OpsMode::Pre` never renders kind/op selectors.
-    kind_select: Option<Entity<LabelSelect>>,
-    scope_select: Entity<LabelSelect>,
-    op_select: Option<Entity<LabelSelect>>,
     a: Entity<InputState>,
     b: Entity<InputState>,
     _subs: Vec<Subscription>,
@@ -217,27 +213,11 @@ pub struct OpsTable {
     /// When true, defer creating the trailing editable empty row until the table is first
     /// rendered or populated with non-empty data.
     defer_empty_row: bool,
-    /// 下拉项与占位符都驻留在实体里，切换界面语言时由这个订阅整表重建。
+    /// Input placeholders are cached on each `InputState`; refresh them on locale switch.
     _locale_sub: Subscription,
 }
 
 impl EventEmitter<OpsTableEvent> for OpsTable {}
-
-fn kind_items() -> Vec<SharedString> {
-    PostRowKind::ALL.iter().map(|k| k.label()).collect()
-}
-
-fn scope_items() -> Vec<SharedString> {
-    VarScope::ALL.iter().map(|s| scope_label(*s)).collect()
-}
-
-fn op_items() -> Vec<SharedString> {
-    AssertOp::ALL.iter().map(|o| assert_op_label(*o)).collect()
-}
-
-fn selected_row(sel: &Entity<LabelSelect>, cx: &App) -> usize {
-    sel.read(cx).selected_index(cx).map(|p| p.row).unwrap_or(0)
-}
 
 impl OpsTable {
     pub fn new(mode: OpsMode, window: &mut Window, cx: &mut Context<Self>) -> Self {
@@ -247,7 +227,7 @@ impl OpsTable {
         this
     }
 
-    /// Creates an empty ops table with zero initial rows (`InputState` / `SelectState` entities).
+    /// Creates an empty ops table with zero initial rows (`InputState` entities).
     ///
     /// The trailing editable empty row is materialized lazily on first render or when non-empty
     /// operations are loaded.
@@ -261,18 +241,17 @@ impl OpsTable {
         }
     }
 
-    /// 界面语言变了：下拉项与占位符都是文案，整表重建（行数少，代价可忽略）。
+    /// Refreshes cached input placeholders when the UI locale changes; dropdown labels are
+    /// translated dynamically during render.
     fn refresh_locale(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        match self.mode {
-            OpsMode::Pre => {
-                let ops = self.pre_ops(cx);
-                self.set_pre_ops(&ops, window, cx);
-            }
-            OpsMode::Post => {
-                let ops = self.post_ops(cx);
-                self.set_post_ops(&ops, window, cx);
-            }
+        for row in &self.rows {
+            let (a_ph, b_ph) = self.placeholders(row.kind);
+            row.a
+                .update(cx, |s, cx| s.set_placeholder(a_ph, window, cx));
+            row.b
+                .update(cx, |s, cx| s.set_placeholder(b_ph, window, cx));
         }
+        cx.notify();
     }
 
     // 私有构造器，逐个字段传参比临时建一个只用一次的参数结构体更直观。
@@ -288,22 +267,6 @@ impl OpsTable {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let kind_select = (self.mode == OpsMode::Post).then(|| {
-            cx.new(|cx| {
-                SelectState::new(kind_items(), Some(IndexPath::new(kind.index())), window, cx)
-            })
-        });
-        let scope_select = cx.new(|cx| {
-            SelectState::new(
-                scope_items(),
-                Some(IndexPath::new(scope.index())),
-                window,
-                cx,
-            )
-        });
-        let op_select = (self.mode == OpsMode::Post).then(|| {
-            cx.new(|cx| SelectState::new(op_items(), Some(IndexPath::new(op.index())), window, cx))
-        });
         let (a_ph, b_ph) = self.placeholders(kind);
         let a_state = cx.new(|cx| {
             InputState::new(window, cx)
@@ -315,64 +278,15 @@ impl OpsTable {
                 .placeholder(b_ph)
                 .default_value(b.to_string())
         });
-        // 订阅里不捕获行号：删掉前面的行后，后面的行整体上移，创建时记下的行号就指错了行。
-        // 一律按下拉实体找回它所在的行，找不到（行已删）就忽略。
-        let mut subs = Vec::with_capacity(5);
-        if let Some(kind_select) = &kind_select {
-            subs.push(cx.subscribe_in(
-                kind_select,
-                window,
-                |this, sel, _: &SelectEvent<Vec<SharedString>>, window, cx| {
-                    let Some(ix) = this
-                        .rows
-                        .iter()
-                        .position(|r| r.kind_select.as_ref() == Some(sel))
-                    else {
-                        return;
-                    };
-                    let kind = PostRowKind::from_index(selected_row(sel, cx));
-                    this.set_row_kind(ix, kind, window, cx);
-                },
-            ));
-        }
-        subs.push(cx.subscribe_in(
-            &scope_select,
-            window,
-            |this, sel, _: &SelectEvent<Vec<SharedString>>, window, cx| {
-                let scope = VarScope::from_index(selected_row(sel, cx));
-                let Some(ix) = this.rows.iter().position(|r| r.scope_select == *sel) else {
-                    return;
-                };
-                this.set_row_scope(ix, scope, window, cx);
-            },
-        ));
-        if let Some(op_select) = &op_select {
-            subs.push(cx.subscribe_in(
-                op_select,
-                window,
-                |this, sel, _: &SelectEvent<Vec<SharedString>>, window, cx| {
-                    let op = AssertOp::from_index(selected_row(sel, cx));
-                    let Some(ix) = this
-                        .rows
-                        .iter()
-                        .position(|r| r.op_select.as_ref() == Some(sel))
-                    else {
-                        return;
-                    };
-                    this.set_row_op(ix, op, window, cx);
-                },
-            ));
-        }
-        subs.push(cx.subscribe_in(&a_state, window, Self::on_input_event));
-        subs.push(cx.subscribe_in(&b_state, window, Self::on_input_event));
+        let subs = vec![
+            cx.subscribe_in(&a_state, window, Self::on_input_event),
+            cx.subscribe_in(&b_state, window, Self::on_input_event),
+        ];
         self.rows.push(OpsRow {
             enabled,
             kind,
             scope,
             op,
-            kind_select,
-            scope_select,
-            op_select,
             a: a_state,
             b: b_state,
             _subs: subs,
@@ -648,33 +562,6 @@ impl OpsTable {
     }
 
     #[cfg(test)]
-    pub fn row_kind_select(&self, ix: usize) -> Entity<LabelSelect> {
-        self.rows[ix]
-            .kind_select
-            .clone()
-            .expect("kind_select only exists for OpsMode::Post")
-    }
-
-    #[cfg(test)]
-    pub fn row_scope_select(&self, ix: usize) -> Entity<LabelSelect> {
-        self.rows[ix].scope_select.clone()
-    }
-
-    #[cfg(test)]
-    pub fn row_op_select(&self, ix: usize) -> Entity<LabelSelect> {
-        self.rows[ix]
-            .op_select
-            .clone()
-            .expect("op_select only exists for OpsMode::Post")
-    }
-
-    #[cfg(test)]
-    pub fn row_select_entity_count(&self, ix: usize) -> usize {
-        let row = &self.rows[ix];
-        1 + usize::from(row.kind_select.is_some()) + usize::from(row.op_select.is_some())
-    }
-
-    #[cfg(test)]
     pub fn row_a_input(&self, ix: usize) -> Entity<InputState> {
         self.rows[ix].a.clone()
     }
@@ -728,18 +615,43 @@ impl OpsTable {
             )
             .when(mode == OpsMode::Post, |h| {
                 let label = row_aria_label(ix, &tr!("ops.kind_aria"));
-                let Some(kind_select) = &row.kind_select else {
-                    return h;
-                };
+                let me = cx.entity().downgrade();
+                let current_kind = kind;
                 h.child(
-                    // Select 外层无条件 size_full()，必须用定宽 flex_none 容器约束
                     div()
                         .id(("ops-kind", ix))
                         .role(Role::Group)
                         .aria_label(label.clone())
                         .w_40()
                         .flex_none()
-                        .child(Select::new(kind_select).small().accessibility_label(label)),
+                        .child(
+                            Button::new(("ops-kind-btn", ix))
+                                .outline()
+                                .small()
+                                .w_full()
+                                .label(current_kind.label())
+                                .dropdown_caret(true)
+                                .accessibility_label(label)
+                                .dropdown_menu(move |mut menu, _, _| {
+                                    for option in PostRowKind::ALL {
+                                        let me = me.clone();
+                                        menu = menu.item(
+                                            PopupMenuItem::new(option.label())
+                                                .checked(option == current_kind)
+                                                .on_click(move |_, window, cx| {
+                                                    if let Some(me) = me.upgrade() {
+                                                        me.update(cx, |this, cx| {
+                                                            this.set_row_kind(
+                                                                ix, option, window, cx,
+                                                            );
+                                                        });
+                                                    }
+                                                }),
+                                        );
+                                    }
+                                    menu
+                                }),
+                        ),
                 )
             })
             .child(
@@ -761,22 +673,69 @@ impl OpsTable {
                         tr!("ops.scope_aria")
                     },
                 );
-                let select_entity = if is_assert_row {
-                    row.op_select.as_ref().unwrap_or(&row.scope_select)
+                let me = cx.entity().downgrade();
+                let picker: AnyElement = if is_assert_row {
+                    let current_op = row.op;
+                    Button::new(("ops-op-btn", ix))
+                        .outline()
+                        .small()
+                        .w_full()
+                        .label(assert_op_label(current_op))
+                        .dropdown_caret(true)
+                        .accessibility_label(label.clone())
+                        .dropdown_menu(move |mut menu, _, _| {
+                            for option in AssertOp::ALL {
+                                let me = me.clone();
+                                menu = menu.item(
+                                    PopupMenuItem::new(assert_op_label(option))
+                                        .checked(option == current_op)
+                                        .on_click(move |_, window, cx| {
+                                            if let Some(me) = me.upgrade() {
+                                                me.update(cx, |this, cx| {
+                                                    this.set_row_op(ix, option, window, cx);
+                                                });
+                                            }
+                                        }),
+                                );
+                            }
+                            menu
+                        })
+                        .into_any_element()
                 } else {
-                    &row.scope_select
+                    let current_scope = row.scope;
+                    Button::new(("ops-scope-btn", ix))
+                        .outline()
+                        .small()
+                        .w_full()
+                        .label(scope_label(current_scope))
+                        .dropdown_caret(true)
+                        .accessibility_label(label.clone())
+                        .dropdown_menu(move |mut menu, _, _| {
+                            for option in VarScope::ALL {
+                                let me = me.clone();
+                                menu = menu.item(
+                                    PopupMenuItem::new(scope_label(option))
+                                        .checked(option == current_scope)
+                                        .on_click(move |_, window, cx| {
+                                            if let Some(me) = me.upgrade() {
+                                                me.update(cx, |this, cx| {
+                                                    this.set_row_scope(ix, option, window, cx);
+                                                });
+                                            }
+                                        }),
+                                );
+                            }
+                            menu
+                        })
+                        .into_any_element()
                 };
                 div()
                     .id(("ops-scope-or-op", ix))
                     .role(Role::Group)
-                    .aria_label(label.clone())
+                    .aria_label(label)
                     .w_32()
                     .flex_none()
-                    .child(
-                        Select::new(select_entity)
-                            .small()
-                            .accessibility_label(label),
-                    )
+                    .child(picker)
             })
             .child(
                 div().flex_1().min_w_0().child(
@@ -912,7 +871,7 @@ mod tests {
     }
 
     #[gpui_kit::test]
-    fn pre_mode_skips_unused_kind_and_op_selects_and_new_empty_defers_row(
+    fn new_empty_defers_row_until_render_and_draws_dropdown_menus(
         cx: &mut gpui_kit::TestAppContext,
     ) {
         cx.update(gpui_kit::init);
@@ -922,7 +881,6 @@ mod tests {
             visual_cx.update(|window, cx| cx.new(|cx| OpsTable::new(OpsMode::Pre, window, cx)));
         visual_cx.read(|app| {
             assert_eq!(pre.read(app).row_count(), 1);
-            assert_eq!(pre.read(app).row_select_entity_count(0), 1);
         });
 
         let post_lazy = visual_cx
@@ -938,7 +896,7 @@ mod tests {
         });
         visual_cx.read(|app| assert_eq!(post_lazy.read(app).row_count(), 0));
 
-        // First render materializes the editable trailing empty row.
+        // First render materializes the editable trailing empty row and draws dropdown buttons.
         visual_cx.draw(
             gpui_kit::point(gpui_kit::px(0.), gpui_kit::px(0.)),
             gpui_kit::size(gpui_kit::px(640.), gpui_kit::px(240.)),
@@ -946,7 +904,6 @@ mod tests {
         );
         visual_cx.read(|app| {
             assert_eq!(post_lazy.read(app).row_count(), 1);
-            assert_eq!(post_lazy.read(app).row_select_entity_count(0), 3);
         });
     }
 }

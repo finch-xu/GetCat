@@ -467,10 +467,12 @@ fn render_ops_report(
 
 impl RequestTab {
     pub fn render_response_pane(
-        &self,
+        &mut self,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> impl IntoElement {
+    ) -> impl IntoElement + use<> {
+        // Ensure any dehydrated response is hydrated before reading docs/editor below.
+        self.rehydrate_response(window, cx);
         // 只取用得上的两样（一个 bool、一个 Copy 枚举），不整份 clone 证书——
         // 那是八个 String，每帧重绘都要重新分配一遍
         let (is_done, has_pretty, is_markdown, sse_done, sse_text_mode, banner, is_json) =
@@ -498,6 +500,15 @@ impl RequestTab {
                 _ => (false, false, false, false, false, None, false),
             };
         let section = self.response_section;
+        let filter_bar = (is_json && section == ResponseSection::Body)
+            .then(|| self.render_filter_bar(window, cx));
+        let filter_output = (matches!(self.response, ResponseState::Done { .. })
+            && section == ResponseSection::Body
+            && matches!(
+                self.filter.status,
+                crate::state::response_filter::FilterStatus::Matches(_)
+            ))
+        .then(|| self.render_filter_output(window, cx));
         let ops_report = self.ops_report();
         // 页签随响应变：没有完成的响应就没有「高级信息」，没有启用操作时没有「操作」
         let sections = ResponseSection::visible(is_done, ops_report.is_some());
@@ -736,15 +747,13 @@ impl RequestTab {
                 v.child(self.render_certificate_banner(warning, cx))
             })
             // JSON 响应的 Body 页才有过滤条；表达式为空时它只是一行输入框
-            .when(is_json && section == ResponseSection::Body, |v| {
-                v.child(self.render_filter_bar(cx))
-            })
-            .child(
-                div()
-                    .flex_1()
-                    .min_h_0()
-                    .child(self.render_response_body(section, window, cx)),
-            )
+            .when_some(filter_bar, |v, bar| v.child(bar))
+            .child(div().flex_1().min_h_0().child(self.render_response_body(
+                section,
+                filter_output,
+                window,
+                cx,
+            )))
     }
 
     /// 证书体检出问题时挂在响应上方的常驻横幅。
@@ -784,6 +793,7 @@ impl RequestTab {
     fn render_response_body(
         &self,
         section: ResponseSection,
+        filter_output: Option<AnyElement>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -893,7 +903,7 @@ impl RequestTab {
                     .into_any_element()
             }
             ResponseState::Done { body, view, ops } => match section {
-                ResponseSection::Body => self.render_body_view(body, view, cx),
+                ResponseSection::Body => self.render_body_view(body, view, filter_output, cx),
                 ResponseSection::Headers => self.render_headers(view, cx),
                 ResponseSection::Advanced => self.render_advanced_info(view, cx),
                 ResponseSection::Ops => match ops {
@@ -904,7 +914,7 @@ impl RequestTab {
                         cx,
                     ),
                     // 没有报告时页签本就不出现，防御性地回落到 Body
-                    None => self.render_body_view(body, view, cx),
+                    None => self.render_body_view(body, view, filter_output, cx),
                 },
             },
         }
@@ -989,7 +999,6 @@ impl RequestTab {
     fn render_prepared_doc(
         &self,
         doc: &PreparedDoc,
-        editor_language: &str,
         md_prefix: &'static str,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -1006,13 +1015,16 @@ impl RequestTab {
             );
         }
         match doc.tier {
-            ViewTier::Editor => Editor::new(self.response_editor_for(editor_language))
-                .aria_label(tr!("response.body_aria"))
-                .font_family(cx.theme().mono_font_family.clone())
-                .text_size(cx.theme().mono_font_size)
-                .readonly(true)
-                .size_full()
-                .into_any_element(),
+            ViewTier::Editor => match self.response_editor() {
+                Some(editor) => Editor::new(editor)
+                    .aria_label(tr!("response.body_aria"))
+                    .font_family(cx.theme().mono_font_family.clone())
+                    .text_size(cx.theme().mono_font_size)
+                    .readonly(true)
+                    .size_full()
+                    .into_any_element(),
+                None => empty_state(tr!("response.empty_body"), cx),
+            },
             ViewTier::Virtual | ViewTier::Preview => render_text_lines(
                 "response-lines",
                 doc.doc.clone(),
@@ -1041,9 +1053,7 @@ impl RequestTab {
             }
             // Text / Raw：与普通响应一样按档位分派（current_doc 已按模式选好文档）
             _ => match self.current_doc(view) {
-                Some(doc) => {
-                    self.render_prepared_doc(doc, view.kind.editor_language(), "sse-md", cx)
-                }
+                Some(doc) => self.render_prepared_doc(doc, "sse-md", cx),
                 None => empty_state(tr!("response.empty_body"), cx),
             },
         };
@@ -1103,17 +1113,15 @@ impl RequestTab {
         &self,
         body: &BodyStore,
         view: &ResponseView,
+        filter_output: Option<AnyElement>,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         // SSE 响应整块换成 统计条 + 三视图
         if let Some(sse) = &view.sse {
             return self.render_sse_body(view, sse, cx);
         }
-        if matches!(
-            self.filter.status,
-            crate::state::response_filter::FilterStatus::Matches(_)
-        ) {
-            return self.render_filter_output(cx);
+        if let Some(output) = filter_output {
+            return output;
         }
         let Some(doc) = view.doc(self.pretty) else {
             return v_flex()
@@ -1122,7 +1130,7 @@ impl RequestTab {
                 .child(empty_state(tr!("response.binary_no_preview"), cx))
                 .into_any_element();
         };
-        let lines = self.render_prepared_doc(doc, view.kind.editor_language(), "http-md", cx);
+        let lines = self.render_prepared_doc(doc, "http-md", cx);
         v_flex()
             .size_full()
             .when_some(tier_notice(doc.tier), |v, text| v.child(notice_bar(text)))

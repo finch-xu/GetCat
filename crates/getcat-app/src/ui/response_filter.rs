@@ -22,7 +22,12 @@ use crate::ui::ops_table::scope_label;
 
 impl RequestTab {
     /// Body 页签下的过滤条：输入框 + 「提取为变量」+ 状态 / 错误行。
-    pub(crate) fn render_filter_bar(&self, cx: &mut Context<Self>) -> AnyElement {
+    pub(crate) fn render_filter_bar(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let input = self.ensure_filter_input(window, cx);
         let muted = cx.theme().muted_foreground;
         let can_extract = self.filter.simple_path(cx).is_some();
         let (line, danger) = match &self.filter.status {
@@ -43,7 +48,7 @@ impl RequestTab {
                     .items_center()
                     .child(
                         div().flex_1().min_w_0().child(
-                            Input::new(&self.filter.input)
+                            Input::new(&input)
                                 .small()
                                 .cleanable(true)
                                 .aria_label(tr!("response.filter_aria")),
@@ -78,8 +83,13 @@ impl RequestTab {
     }
 
     /// 过滤命中时正文区显示的只读结果。
-    pub(crate) fn render_filter_output(&self, cx: &mut Context<Self>) -> AnyElement {
-        Editor::new(&self.filter.output)
+    pub(crate) fn render_filter_output(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let output = self.ensure_filter_output(window, cx);
+        Editor::new(&output)
             .aria_label(tr!("response.filter_result_aria"))
             .font_family(cx.theme().mono_font_family.clone())
             .text_size(cx.theme().mono_font_size)

@@ -493,7 +493,7 @@ fn send_to_json_server_ends_in_done(cx: &mut TestAppContext) {
         assert!(tab.response.is_done(), "{:?}", tab.response.error());
         // 响应编辑器已被写入美化后的文本
         assert_eq!(
-            tab.response_editor_for("json").read(app).value().as_ref(),
+            tab.response_editor().unwrap().read(app).value().as_ref(),
             "{\n  \"a\": 1\n}"
         );
     });
@@ -570,7 +570,7 @@ fn sse_stream_displays_incrementally_and_builds_view(cx: &mut TestAppContext) {
         // 默认视图是拼装文本：编辑器里是 "Hello" 而不是原始事件流
         assert_eq!(t.sse_mode, SseBodyMode::Text);
         assert_eq!(
-            t.response_editor_for("text").read(app).value().as_ref(),
+            t.response_editor().unwrap().read(app).value().as_ref(),
             "Hello"
         );
     });
@@ -586,7 +586,8 @@ fn sse_stream_displays_incrementally_and_builds_view(cx: &mut TestAppContext) {
     cx.read(|app| {
         let t = tab.read(app);
         assert!(
-            t.response_editor_for("text")
+            t.response_editor()
+                .unwrap()
                 .read(app)
                 .value()
                 .starts_with("data: {\"choices\""),
@@ -857,14 +858,8 @@ fn large_text_body_renders_as_virtual_rows(cx: &mut TestAppContext) {
         let doc = view.doc(true).expect("text body has a doc");
         assert_eq!(doc.tier, ViewTier::Virtual);
         assert_eq!(doc.doc.line_count(), EDITOR_MAX_LINES + 1);
-        // B 档不经过只读编辑器：编辑器仍为空，主线程没有搬运过 2 MB 文本
-        assert!(
-            t.response_editor_for("text")
-                .read(app)
-                .value()
-                .as_ref()
-                .is_empty()
-        );
+        // B-tier does not allocate the read-only response editor.
+        assert!(t.response_editor().is_none());
     });
 
     // 真正绘制整个 Tab（Body 页签 → B 档行视图，再切到 Headers 页签 → Headers 列表）。
@@ -1302,7 +1297,7 @@ fn oversized_raw_body_shows_file_hint(cx: &mut TestAppContext) {
     cx.update(|window, cx| {
         tab.update(cx, |t, cx| {
             t.body_mode = BodyMode::Raw;
-            let editor = t.editor_for(RawFormat::Json).clone();
+            let editor = t.ensure_body_editor(window, cx);
             // set_value 不发 Change 事件（gpui-component 如此设计），这里直接驱动事件处理器模拟一次粘贴
             editor.update(cx, |e, cx| e.set_value(big, window, cx));
             t.on_body_editor_event(&editor, &InputEvent::Change, window, cx);
@@ -1314,8 +1309,7 @@ fn oversized_raw_body_shows_file_hint(cx: &mut TestAppContext) {
     });
 }
 
-/// P2-3：切换 raw_format / body_mode 必须重新计算提示，否则会残留上一个编辑器的提示，
-/// 或者漏掉一个只通过 `set_value`（不发 Change 事件）灌入内容的编辑器。
+/// Switching raw_format keeps content via `set_highlighter`; leaving BodyMode::Raw clears the hint.
 #[gpui_kit::test]
 fn switching_raw_format_or_body_mode_recomputes_hint(cx: &mut TestAppContext) {
     let cx = init(cx);
@@ -1324,23 +1318,21 @@ fn switching_raw_format_or_body_mode_recomputes_hint(cx: &mut TestAppContext) {
     cx.update(|window, cx| {
         tab.update(cx, |t, cx| {
             t.body_mode = BodyMode::Raw;
-            // JSON 编辑器灌入超大内容，但不经过事件处理器（模拟程序化写入 / 未触发 Change）
-            let json_editor = t.editor_for(RawFormat::Json).clone();
-            json_editor.update(cx, |e, cx| e.set_value(big, window, cx));
+            let editor = t.ensure_body_editor(window, cx);
+            editor.update(cx, |e, cx| e.set_value(big, window, cx));
             t.refresh_body_hint(cx);
             assert!(t.body_hint.unwrap().text().contains("10 MB"));
 
-            // 切到 Text 格式：该编辑器是空的，提示应清空
-            t.raw_format = RawFormat::Text;
-            t.refresh_body_hint(cx);
-            assert!(t.body_hint.is_none());
+            // Switching format preserves content and re-highlights in place, so the size hint stays.
+            t.set_raw_format(RawFormat::Text, cx);
+            assert!(t.body_hint.unwrap().text().contains("10 MB"));
+            assert_eq!(editor.read(cx).text().len(), BODY_HINT_BYTES + 1);
 
-            // 切回 JSON：重新看到超大内容的提示
-            t.raw_format = RawFormat::Json;
-            t.refresh_body_hint(cx);
+            // Switching back to JSON keeps the content and hint.
+            t.set_raw_format(RawFormat::Json, cx);
             assert!(t.body_hint.unwrap().text().contains("10 MB"));
 
-            // 离开 raw 模式：提示必须清空
+            // Leaving raw mode clears the hint.
             t.body_mode = BodyMode::None;
             t.refresh_body_hint(cx);
             assert!(t.body_hint.is_none());
@@ -1358,7 +1350,7 @@ fn format_body_reindents_without_reordering_keys(cx: &mut TestAppContext) {
         tab.update(cx, |t, cx| {
             t.body_mode = BodyMode::Raw;
             t.raw_format = RawFormat::Json;
-            let editor = t.editor_for(RawFormat::Json).clone();
+            let editor = t.ensure_body_editor(window, cx);
             // 字母序会把 model 排到 messages 后面；这里刻意反着写
             editor.update(cx, |e, cx| {
                 e.set_value(
@@ -1400,7 +1392,7 @@ fn format_body_rejects_invalid_json(cx: &mut TestAppContext) {
         tab.update(cx, |t, cx| {
             t.body_mode = BodyMode::Raw;
             t.raw_format = RawFormat::Json;
-            let editor = t.editor_for(RawFormat::Json).clone();
+            let editor = t.ensure_body_editor(window, cx);
             let broken = r#"{"a": 1,}"#;
             editor.update(cx, |e, cx| e.set_value(broken, window, cx));
             t.dirty = false;
@@ -1427,7 +1419,7 @@ fn format_body_is_idempotent_and_scoped_to_json(cx: &mut TestAppContext) {
         tab.update(cx, |t, cx| {
             t.body_mode = BodyMode::Raw;
             t.raw_format = RawFormat::Json;
-            let editor = t.editor_for(RawFormat::Json).clone();
+            let editor = t.ensure_body_editor(window, cx);
             editor.update(cx, |e, cx| e.set_value(r#"{"a":1}"#, window, cx));
             t.format_body(window, cx);
             let once = editor.read(cx).text().to_string();
@@ -1445,13 +1437,12 @@ fn format_body_is_idempotent_and_scoped_to_json(cx: &mut TestAppContext) {
             assert!(t.body_hint.is_none(), "空请求体不该报错");
 
             // 非 JSON 格式 / 非 raw 模式：no-op
-            let text_editor = t.editor_for(RawFormat::Text).clone();
-            text_editor.update(cx, |e, cx| e.set_value(r#"{"a":1}"#, window, cx));
-            t.raw_format = RawFormat::Text;
+            editor.update(cx, |e, cx| e.set_value(r#"{"a":1}"#, window, cx));
+            t.set_raw_format(RawFormat::Text, cx);
             t.format_body(window, cx);
-            assert_eq!(text_editor.read(cx).text().to_string(), r#"{"a":1}"#);
+            assert_eq!(editor.read(cx).text().to_string(), r#"{"a":1}"#);
 
-            t.raw_format = RawFormat::Json;
+            t.set_raw_format(RawFormat::Json, cx);
             t.body_mode = BodyMode::None;
             editor.update(cx, |e, cx| e.set_value(r#"{"a":1}"#, window, cx));
             t.format_body(window, cx);
@@ -1468,7 +1459,7 @@ fn format_body_formats_jsonc_while_preserving_comments(cx: &mut TestAppContext) 
         tab.update(cx, |t, cx| {
             t.body_mode = BodyMode::Raw;
             t.raw_format = RawFormat::Json;
-            let editor = t.editor_for(RawFormat::Json).clone();
+            let editor = t.ensure_body_editor(window, cx);
             editor.update(cx, |e, cx| {
                 e.set_value("{\n// keep comment\n\"z\":1,\"a\":2,\n}", window, cx)
             });
@@ -1498,7 +1489,7 @@ fn raw_body_draft_reads_editor_text_directly(cx: &mut TestAppContext) {
         tab.update(cx, |t, cx| {
             t.body_mode = BodyMode::Raw;
             t.raw_format = RawFormat::Json;
-            let editor = t.editor_for(RawFormat::Json).clone();
+            let editor = t.ensure_body_editor(window, cx);
             editor.update(cx, |e, cx| e.set_value(r#"{"a":1}"#, window, cx));
             assert_eq!(
                 t.draft(cx).body,
@@ -3539,7 +3530,8 @@ fn clear_response_resets_everything_including_the_editor(cx: &mut TestAppContext
             t.unresolved_vars.insert("ghost".to_string());
             let before = t.generation;
             assert!(
-                !t.response_editor_for("json")
+                !t.response_editor()
+                    .unwrap()
                     .read(cx)
                     .text()
                     .to_string()
@@ -3549,11 +3541,8 @@ fn clear_response_resets_everything_including_the_editor(cx: &mut TestAppContext
             t.clear_response(window, cx);
 
             assert!(matches!(t.response, ResponseState::Idle));
-            // 编辑器是常驻实体、不随 response 一起 drop，留着旧文本会在 ⌘F 里冒出来
-            assert_eq!(
-                t.response_editor_for("json").read(cx).text().to_string(),
-                ""
-            );
+            // Clearing response drops the lazy response editor so stale text cannot reappear.
+            assert!(t.response_editor().is_none());
             assert_eq!(t.response_section, ResponseSection::Body);
             assert!(t.notice.is_none());
             // 未定义变量提示描述的是刚清掉的那份响应，一起清空
@@ -3591,7 +3580,8 @@ fn find_in_response_focuses_the_editor_on_editor_tier(cx: &mut TestAppContext) {
             t.find_in_response(window, cx);
             assert_eq!(t.response_section, ResponseSection::Body);
             assert!(
-                t.response_editor_for("json")
+                t.response_editor()
+                    .unwrap()
                     .read(cx)
                     .focus_handle(cx)
                     .is_focused(window),
@@ -3618,12 +3608,7 @@ fn find_in_response_only_notices_on_virtual_tier(cx: &mut TestAppContext) {
             t.apply_outcome(g, Ok((body, view, None)), window, cx);
             t.find_in_response(window, cx);
             assert_eq!(t.notice, Some(Notice::VirtualSearch));
-            assert!(
-                !t.response_editor_for("text")
-                    .read(cx)
-                    .focus_handle(cx)
-                    .is_focused(window)
-            );
+            assert!(t.response_editor().is_none());
         })
     });
 }
@@ -3658,12 +3643,7 @@ fn find_in_response_on_a_binary_body_notices(cx: &mut TestAppContext) {
             assert_eq!(t.notice, Some(Notice::BinarySearch));
             // 提前返回：既不切回 Body，也不把焦点交给（二进制用的）text 编辑器
             assert_eq!(t.response_section, ResponseSection::Headers);
-            assert!(
-                !t.response_editor_for("text")
-                    .read(cx)
-                    .focus_handle(cx)
-                    .is_focused(window)
-            );
+            assert!(t.response_editor().is_none());
         })
     });
 }
@@ -3679,10 +3659,8 @@ fn find_in_response_on_an_empty_body_notices(cx: &mut TestAppContext) {
             t.find_in_response(window, cx);
             assert_eq!(t.notice, Some(Notice::EmptyBodySearch));
             assert!(
-                !t.response_editor_for("json")
-                    .read(cx)
-                    .focus_handle(cx)
-                    .is_focused(window)
+                t.response_editor()
+                    .is_none_or(|e| !e.read(cx).focus_handle(cx).is_focused(window))
             );
         })
     });
@@ -4293,8 +4271,11 @@ fn ops_table_select_changes_after_removing_a_row_land_on_the_right_row(cx: &mut 
     cx.read(|app| assert_eq!(table.read(app).post_ops(app), ops[1..].to_vec()));
 
     // 第 0 行（原第 1 行）作用域 → 当前环境
-    let scope_select = cx.read(|app| table.read(app).row_scope_select(0));
-    pick_select(cx, &scope_select, VarScope::Environment.index());
+    cx.update(|window, cx| {
+        table.update(cx, |t, cx| {
+            t.set_row_scope(0, VarScope::Environment, window, cx)
+        })
+    });
     let row0_extract = PostOp {
         enabled: true,
         kind: PostOpKind::Extract {
@@ -4311,8 +4292,9 @@ fn ops_table_select_changes_after_removing_a_row_land_on_the_right_row(cx: &mut 
     });
 
     // 第 1 行（原第 2 行）算子 → 包含
-    let op_select = cx.read(|app| table.read(app).row_op_select(1));
-    pick_select(cx, &op_select, AssertOp::Contains.index());
+    cx.update(|window, cx| {
+        table.update(cx, |t, cx| t.set_row_op(1, AssertOp::Contains, window, cx))
+    });
     let row1_contains = PostOp {
         enabled: true,
         kind: PostOpKind::Assert {
@@ -4329,8 +4311,11 @@ fn ops_table_select_changes_after_removing_a_row_land_on_the_right_row(cx: &mut 
     });
 
     // 第 0 行类型 → 断言响应头：参数 A / B 原样沿用，第 1 行不受影响
-    let kind_select = cx.read(|app| table.read(app).row_kind_select(0));
-    pick_select(cx, &kind_select, PostRowKind::AssertHeader.index());
+    cx.update(|window, cx| {
+        table.update(cx, |t, cx| {
+            t.set_row_kind(0, PostRowKind::AssertHeader, window, cx)
+        })
+    });
     cx.read(|app| {
         assert_eq!(
             table.read(app).post_ops(app),
@@ -4389,15 +4374,22 @@ fn ops_table_disabled_source_input_keeps_text_but_produces_no_op(cx: &mut TestAp
     });
 
     // 切到「断言状态码」：参数 A 禁用，这一行没有任何生效的输入 → 不产出操作
-    let kind_select = cx.read(|app| table.read(app).row_kind_select(0));
-    pick_select(cx, &kind_select, PostRowKind::AssertStatus.index());
+    cx.update(|window, cx| {
+        table.update(cx, |t, cx| {
+            t.set_row_kind(0, PostRowKind::AssertStatus, window, cx)
+        })
+    });
     cx.read(|app| {
         assert!(table.read(app).post_ops(app).is_empty());
         assert_eq!(a.read(app).value().as_ref(), "$.data.token");
     });
 
     // 切回「提取 JSON 路径」并填变量名：路径原样恢复，操作重新出现
-    pick_select(cx, &kind_select, PostRowKind::ExtractJson.index());
+    cx.update(|window, cx| {
+        table.update(cx, |t, cx| {
+            t.set_row_kind(0, PostRowKind::ExtractJson, window, cx)
+        })
+    });
     let b = cx.read(|app| table.read(app).row_b_input(0));
     type_input(cx, &b, "tok");
     cx.read(|app| {
@@ -4438,8 +4430,7 @@ fn ops_table_exists_ignores_leftover_expected_value(cx: &mut TestAppContext) {
         })
     });
 
-    let op_select = cx.read(|app| table.read(app).row_op_select(0));
-    pick_select(cx, &op_select, AssertOp::Exists.index());
+    cx.update(|window, cx| table.update(cx, |t, cx| t.set_row_op(0, AssertOp::Exists, window, cx)));
     cx.read(|app| {
         assert_eq!(
             table.read(app).post_ops(app),
@@ -4449,7 +4440,7 @@ fn ops_table_exists_ignores_leftover_expected_value(cx: &mut TestAppContext) {
         assert_eq!(b.read(app).value().as_ref(), "true");
     });
 
-    pick_select(cx, &op_select, AssertOp::Equals.index());
+    cx.update(|window, cx| table.update(cx, |t, cx| t.set_row_op(0, AssertOp::Equals, window, cx)));
     cx.read(|app| {
         assert_eq!(
             table.read(app).post_ops(app),
@@ -4472,18 +4463,14 @@ fn ops_table_only_emits_changed_when_ops_can_change(cx: &mut TestAppContext) {
     });
 
     // 末尾空行（第 0 行）上改三个下拉、再删掉它：都不发
-    let (kind_select, scope_select, op_select) = cx.read(|app| {
-        let t = table.read(app);
-        (
-            t.row_kind_select(0),
-            t.row_scope_select(0),
-            t.row_op_select(0),
-        )
+    cx.update(|window, cx| {
+        table.update(cx, |t, cx| {
+            t.set_row_scope(0, VarScope::Environment, window, cx);
+            t.set_row_kind(0, PostRowKind::AssertHeader, window, cx);
+            t.set_row_op(0, AssertOp::Contains, window, cx);
+            t.remove_row(0, window, cx);
+        })
     });
-    pick_select(cx, &scope_select, VarScope::Environment.index());
-    pick_select(cx, &kind_select, PostRowKind::AssertHeader.index());
-    pick_select(cx, &op_select, AssertOp::Contains.index());
-    cx.update(|window, cx| table.update(cx, |t, cx| t.remove_row(0, window, cx)));
     assert_eq!(changed.get(), 0);
     cx.read(|app| {
         assert!(table.read(app).post_ops(app).is_empty());
@@ -4503,13 +4490,17 @@ fn ops_table_only_emits_changed_when_ops_can_change(cx: &mut TestAppContext) {
     assert_eq!(changed.get(), 0);
 
     // 非空行（第 0 行）改作用域：发一次
-    let scope_select = cx.read(|app| table.read(app).row_scope_select(0));
-    pick_select(cx, &scope_select, VarScope::Folder.index());
+    cx.update(|window, cx| {
+        table.update(cx, |t, cx| t.set_row_scope(0, VarScope::Folder, window, cx))
+    });
     assert_eq!(changed.get(), 1);
 
     // 新的末尾空行（第 1 行）改类型：不发
-    let kind_select = cx.read(|app| table.read(app).row_kind_select(1));
-    pick_select(cx, &kind_select, PostRowKind::AssertJson.index());
+    cx.update(|window, cx| {
+        table.update(cx, |t, cx| {
+            t.set_row_kind(1, PostRowKind::AssertJson, window, cx)
+        })
+    });
     assert_eq!(changed.get(), 1);
 }
 
@@ -4758,6 +4749,10 @@ fn switching_language_updates_placeholders_immediately(cx: &mut TestAppContext) 
     let cx = init(cx);
     cx.update(|_, cx| settings::install(cx, None));
     let tab = new_tab(cx);
+    // Draw Params and Headers once so lazy KvTables materialize their editable empty row.
+    draw_tab(&tab, cx);
+    cx.update(|_, cx| tab.update(cx, |t, _| t.request_section = RequestSection::Headers));
+    draw_tab(&tab, cx);
     cx.read(|app| {
         assert_eq!(app.global::<Locale>().0, "en");
         assert_eq!(
@@ -4977,6 +4972,13 @@ fn switching_language_updates_all_persistent_placeholders(cx: &mut TestAppContex
         })
     });
     let tab = ws.read_with(cx, |ws, _| ws.active_tab().clone());
+    // Materialize lazy tab sub-entities to verify runtime locale updates on live inputs.
+    cx.update(|window, cx| {
+        tab.update(cx, |t, cx| {
+            t.ensure_ws_filter_input(window, cx);
+            t.ensure_mcp(window, cx);
+        })
+    });
 
     cx.update(|_, cx| settings::update(cx, |s| s.language = LanguagePref::Chinese));
     cx.run_until_parked();
@@ -4984,6 +4986,8 @@ fn switching_language_updates_all_persistent_placeholders(cx: &mut TestAppContex
         assert_eq!(
             tab.read(app)
                 .ws_filter_input
+                .as_ref()
+                .unwrap()
                 .read(app)
                 .presentation()
                 .placeholder()
@@ -4993,6 +4997,8 @@ fn switching_language_updates_all_persistent_placeholders(cx: &mut TestAppContex
         assert_eq!(
             tab.read(app)
                 .mcp
+                .as_ref()
+                .unwrap()
                 .read(app)
                 .list_filter
                 .read(app)
@@ -7721,7 +7727,8 @@ fn folder_settings_sheet_edits_persist(cx: &mut TestAppContext) {
             cx.emit(InputEvent::Change);
         });
         auth.update(cx, |a, cx| {
-            a.bearer.update(cx, |s, cx| s.set_value("T", window, cx));
+            let bearer = a.ensure_bearer(window, cx).clone();
+            bearer.update(cx, |s, cx| s.set_value("T", window, cx));
             a.set_mode(crate::state::request_tab::AuthMode::Bearer, cx);
         });
     });
@@ -8140,11 +8147,12 @@ fn auth_section_round_trips_masks_and_renders_all_modes(cx: &mut TestAppContext)
     cx.update(|window, cx| {
         auth.update(cx, |a, cx| {
             a.set_mode(AuthMode::Bearer, cx);
+            let bearer = a.ensure_bearer(window, cx).clone();
             assert!(!a.reveal_secret);
-            assert!(a.bearer.read(cx).presentation().is_masked());
+            assert!(bearer.read(cx).presentation().is_masked());
             a.toggle_secret(window, cx);
             assert!(a.reveal_secret);
-            assert!(!a.bearer.read(cx).presentation().is_masked());
+            assert!(!bearer.read(cx).presentation().is_masked());
         });
         tab.update(cx, |t, cx| {
             t.headers.update(cx, |h, cx| {
@@ -9278,7 +9286,7 @@ fn response_filter_shows_matches(cx: &mut TestAppContext) {
         let t = tab.read(app);
         assert_eq!(t.filter.status, FilterStatus::Matches(2));
         assert_eq!(
-            t.filter.output.read(app).value().as_ref(),
+            t.filter.output.as_ref().unwrap().read(app).value().as_ref(),
             "[\n  1,\n  2\n]"
         );
         // 通配表达式不能写成后置操作路径
@@ -10670,8 +10678,8 @@ fn ws_tab_connects_sends_and_receives(cx: &mut TestAppContext) {
     let (tab, _closed) = ws_connect_tab(cx);
     cx.update(|window, cx| {
         tab.update(cx, |t, cx| {
-            t.ws_composer
-                .update(cx, |e, cx| e.set_value("hello", window, cx));
+            let composer = t.ensure_ws_composer(window, cx);
+            composer.update(cx, |e, cx| e.set_value("hello", window, cx));
             t.ws_send(window, cx);
         })
     });
@@ -10679,7 +10687,13 @@ fn ws_tab_connects_sends_and_receives(cx: &mut TestAppContext) {
     cx.read(|app| {
         let t = tab.read(app);
         assert!(
-            t.ws_composer.read(app).text().to_string().is_empty(),
+            t.ws_composer
+                .as_ref()
+                .unwrap()
+                .read(app)
+                .text()
+                .to_string()
+                .is_empty(),
             "composer should clear immediately after sending"
         );
         let msgs = &t.ws.messages;
@@ -10690,15 +10704,23 @@ fn ws_tab_connects_sends_and_receives(cx: &mut TestAppContext) {
     // 连接中再点「发送」（⌘⏎）发的是消息，不会重复连接，发完同样清空输入框
     cx.update(|window, cx| {
         tab.update(cx, |t, cx| {
-            t.ws_composer
-                .update(cx, |e, cx| e.set_value("world", window, cx));
+            let composer = t.ensure_ws_composer(window, cx);
+            composer.update(cx, |e, cx| e.set_value("world", window, cx));
             t.send(window, cx);
         })
     });
     wait_until(cx, |cx| cx.read(|app| tab.read(app).ws.messages.len() == 4));
     cx.read(|app| {
         let t = tab.read(app);
-        assert!(t.ws_composer.read(app).text().to_string().is_empty());
+        assert!(
+            t.ws_composer
+                .as_ref()
+                .unwrap()
+                .read(app)
+                .text()
+                .to_string()
+                .is_empty()
+        );
         assert_eq!(t.ws.messages[3].data, b"world");
     });
     // 主动断开：收到服务器的关闭回应后进入 Closed
@@ -10720,8 +10742,8 @@ fn ws_templates_round_trip_in_draft(cx: &mut TestAppContext) {
     change_url(&tab, "wss://example.com/socket", cx);
     cx.update(|window, cx| {
         tab.update(cx, |t, cx| {
-            t.ws_composer
-                .update(cx, |e, cx| e.set_value("{\"op\":\"ping\"}", window, cx));
+            let composer = t.ensure_ws_composer(window, cx);
+            composer.update(cx, |e, cx| e.set_value("{\"op\":\"ping\"}", window, cx));
             t.ws_save_template(cx);
         })
     });
@@ -10739,7 +10761,7 @@ fn ws_templates_round_trip_in_draft(cx: &mut TestAppContext) {
         let t = other.read(app);
         assert_eq!(t.draft(app).ws_messages, draft.ws_messages);
         assert_eq!(
-            t.ws_composer.read(app).text().to_string(),
+            t.ws_composer.as_ref().unwrap().read(app).text().to_string(),
             "{\"op\":\"ping\"}"
         );
     });
@@ -10786,8 +10808,8 @@ fn ws_tab_draws_composer_templates_and_timeline(cx: &mut TestAppContext) {
     cx.update(|window, cx| {
         tab.update(cx, |t, cx| {
             t.request_section = RequestSection::Body;
-            t.ws_composer
-                .update(cx, |e, cx| e.set_value("ping", window, cx));
+            let composer = t.ensure_ws_composer(window, cx);
+            composer.update(cx, |e, cx| e.set_value("ping", window, cx));
             t.ws_save_template(cx);
             t.ws_send(window, cx);
         })
@@ -11200,10 +11222,9 @@ fn wait_mcp_settled(tab: &Entity<RequestTab>, cx: &mut VisualTestContext) {
     use crate::state::mcp::McpPhase;
     wait_until(cx, |cx| {
         cx.read(|app| {
-            !matches!(
-                tab.read(app).mcp.read(app).phase,
-                McpPhase::Connecting | McpPhase::Idle
-            )
+            tab.read(app).mcp.as_ref().is_some_and(|mcp| {
+                !matches!(mcp.read(app).phase, McpPhase::Connecting | McpPhase::Idle)
+            })
         })
     });
 }
@@ -11251,7 +11272,7 @@ fn mcp_tab_connects_with_folder_auth_and_vars(cx: &mut TestAppContext) {
     cx.update(|window, cx| tab.update(cx, |t, cx| t.send(window, cx)));
     wait_mcp_settled(&tab, cx);
     cx.read(|app| {
-        let phase = tab.read(app).mcp.read(app).phase.clone();
+        let phase = tab.read(app).mcp.as_ref().unwrap().read(app).phase.clone();
         assert!(matches!(phase, McpPhase::Connected { .. }), "{phase:?}");
     });
     let heads = log.lock().unwrap().clone();
@@ -11278,7 +11299,8 @@ fn mcp_primary_connects_then_invokes(cx: &mut TestAppContext) {
     // Select "add" and fill the required fields, then ⌘⏎ calls it.
     cx.update(|window, cx| {
         tab.update(cx, |t, cx| {
-            t.mcp.update(cx, |s, cx| {
+            let mcp = t.ensure_mcp(window, cx);
+            mcp.update(cx, |s, cx| {
                 s.select(0, window, cx);
                 s.form[0]
                     .input
@@ -11292,12 +11314,17 @@ fn mcp_primary_connects_then_invokes(cx: &mut TestAppContext) {
     cx.update(|window, cx| tab.update(cx, |t, cx| t.send(window, cx)));
     cx.read(|app| {
         assert!(matches!(
-            tab.read(app).mcp.read(app).call,
+            tab.read(app).mcp.as_ref().unwrap().read(app).call,
             CallState::Running
         ))
     });
     wait_until(cx, |cx| {
-        cx.read(|app| matches!(tab.read(app).mcp.read(app).call, CallState::Done { .. }))
+        cx.read(|app| {
+            matches!(
+                tab.read(app).mcp.as_ref().unwrap().read(app).call,
+                CallState::Done { .. }
+            )
+        })
     });
     // The console draws in every state: each result view, and with the settings band open.
     draw_tab(&tab, cx);
@@ -11305,7 +11332,10 @@ fn mcp_primary_connects_then_invokes(cx: &mut TestAppContext) {
         cx.update(|_, cx| {
             tab.update(cx, |t, cx| {
                 t.mcp_settings_open = true;
-                t.mcp.update(cx, |s, cx| s.set_result_view(view, cx));
+                t.mcp
+                    .as_ref()
+                    .unwrap()
+                    .update(cx, |s, cx| s.set_result_view(view, cx));
             })
         });
         draw_tab(&tab, cx);
@@ -11325,7 +11355,12 @@ fn mcp_url_or_version_change_resets_session(cx: &mut TestAppContext) {
     cx.update(|window, cx| tab.update(cx, |t, cx| t.send(window, cx)));
     wait_mcp_settled(&tab, cx);
     change_url(&tab, &format!("{url}/"), cx);
-    cx.read(|app| assert_eq!(tab.read(app).mcp.read(app).phase, McpPhase::Idle));
+    cx.read(|app| {
+        assert_eq!(
+            tab.read(app).mcp.as_ref().unwrap().read(app).phase,
+            McpPhase::Idle
+        )
+    });
     change_url(&tab, &url, cx);
     cx.update(|window, cx| tab.update(cx, |t, cx| t.send(window, cx)));
     wait_mcp_settled(&tab, cx);
@@ -11334,11 +11369,21 @@ fn mcp_url_or_version_change_resets_session(cx: &mut TestAppContext) {
             t.set_mcp_version(getcat_core::mcp::McpVersion::Session2025, cx)
         })
     });
-    cx.read(|app| assert_eq!(tab.read(app).mcp.read(app).phase, McpPhase::Idle));
+    cx.read(|app| {
+        assert_eq!(
+            tab.read(app).mcp.as_ref().unwrap().read(app).phase,
+            McpPhase::Idle
+        )
+    });
     // Leaving the MCP kind ends the session too.
     cx.update(|window, cx| tab.update(cx, |t, cx| t.send(window, cx)));
     set_kind(&tab, RequestKind::Http, cx);
-    cx.read(|app| assert_eq!(tab.read(app).mcp.read(app).phase, McpPhase::Idle));
+    cx.read(|app| {
+        assert_eq!(
+            tab.read(app).mcp.as_ref().unwrap().read(app).phase,
+            McpPhase::Idle
+        )
+    });
 }
 
 #[gpui_kit::test]
@@ -11848,8 +11893,8 @@ fn header_presets_panel_opens_right_of_headers_and_upserts(cx: &mut TestAppConte
     cx.update(|window, cx| {
         tab.update(cx, |t, cx| {
             t.select_header_preset_category(Some(HeaderCategory::Streaming), cx);
-            t.header_preset_search
-                .update(cx, |s, cx| s.set_value("sse", window, cx));
+            let search = t.ensure_header_preset_search(window, cx);
+            search.update(cx, |s, cx| s.set_value("sse", window, cx));
         });
         window.blur(cx);
     });
@@ -12155,7 +12200,8 @@ fn cross_protocol_shortcuts_copy_wrap_and_pretty_work_uniformly(cx: &mut TestApp
     wait_mcp_settled(&tab, cx);
     cx.update(|window, cx| {
         tab.update(cx, |t, cx| {
-            t.mcp.update(cx, |s, cx| {
+            let mcp = t.ensure_mcp(window, cx);
+            mcp.update(cx, |s, cx| {
                 s.select(0, window, cx);
                 s.form[0]
                     .input
@@ -12170,7 +12216,7 @@ fn cross_protocol_shortcuts_copy_wrap_and_pretty_work_uniformly(cx: &mut TestApp
     wait_until(cx, |cx| {
         cx.read(|app| {
             matches!(
-                tab.read(app).mcp.read(app).call,
+                tab.read(app).mcp.as_ref().unwrap().read(app).call,
                 crate::state::mcp::CallState::Done { .. }
             )
         })
@@ -12192,7 +12238,7 @@ fn cross_protocol_shortcuts_copy_wrap_and_pretty_work_uniformly(cx: &mut TestApp
                 Some(ClipboardItem::new_string(r#"{"a":3,"b":4}"#.to_string()))
             );
             // Switch to JSON-RPC tab: check Response vs Request WYSIWYC copy and Pretty/Raw toggle.
-            t.mcp.update(cx, |s, cx| {
+            t.mcp.as_ref().unwrap().update(cx, |s, cx| {
                 s.set_result_view(McpResultView::Raw, cx);
                 s.set_wire_side(McpWireSide::Response, cx);
             });
@@ -12207,6 +12253,8 @@ fn cross_protocol_shortcuts_copy_wrap_and_pretty_work_uniformly(cx: &mut TestApp
             assert!(resp_pretty.contains('\n'), "{resp_pretty}");
 
             t.mcp
+                .as_ref()
+                .unwrap()
                 .update(cx, |s, cx| s.set_wire_side(McpWireSide::Request, cx));
             t.toggle_active_pretty(window, cx);
             t.copy_active_response(cx);
@@ -12391,15 +12439,15 @@ fn ws_format_composer_reindents_valid_json_and_tracks_invalid_hint(cx: &mut Test
         tab.update(cx, |t, cx| {
             t.set_kind(RequestKind::WebSocket, window, cx);
             t.dirty = false;
-            t.ws_composer
-                .update(cx, |e, cx| e.set_value(r#"{"z":1,"a":[2,3]}"#, window, cx));
+            let composer = t.ensure_ws_composer(window, cx);
+            composer.update(cx, |e, cx| e.set_value(r#"{"z":1,"a":[2,3]}"#, window, cx));
             t.ws_format_composer(window, cx);
         })
     });
     cx.read(|app| {
         let t = tab.read(app);
         assert_eq!(
-            t.ws_composer.read(app).text().to_string(),
+            t.ws_composer.as_ref().unwrap().read(app).text().to_string(),
             "{\n  \"z\": 1,\n  \"a\": [\n    2,\n    3\n  ]\n}"
         );
         assert!(!t.ws_composer_invalid_json);
@@ -12412,22 +12460,25 @@ fn ws_format_composer_reindents_valid_json_and_tracks_invalid_hint(cx: &mut Test
     // Invalid JSON leaves content untouched and raises the non-blocking hint.
     cx.update(|window, cx| {
         tab.update(cx, |t, cx| {
-            t.ws_composer
-                .update(cx, |e, cx| e.set_value("{not valid", window, cx));
+            let composer = t.ensure_ws_composer(window, cx);
+            composer.update(cx, |e, cx| e.set_value("{not valid", window, cx));
             t.ws_format_composer(window, cx);
         })
     });
     cx.read(|app| {
         let t = tab.read(app);
-        assert_eq!(t.ws_composer.read(app).text().to_string(), "{not valid");
+        assert_eq!(
+            t.ws_composer.as_ref().unwrap().read(app).text().to_string(),
+            "{not valid"
+        );
         assert!(t.ws_composer_invalid_json);
     });
 
     // Subsequent edits emit Change and clear the hint without marking the tab dirty.
     cx.update(|window, cx| {
         tab.update(cx, |t, cx| {
-            t.ws_composer
-                .update(cx, |e, cx| e.replace_all("{}", window, cx));
+            let composer = t.ensure_ws_composer(window, cx);
+            composer.update(cx, |e, cx| e.replace_all("{}", window, cx));
         })
     });
     cx.read(|app| {
@@ -12440,14 +12491,17 @@ fn ws_format_composer_reindents_valid_json_and_tracks_invalid_hint(cx: &mut Test
     cx.update(|window, cx| {
         tab.update(cx, |t, cx| {
             t.ws_composer_invalid_json = true;
-            t.ws_composer
-                .update(cx, |e, cx| e.set_value("   ", window, cx));
+            let composer = t.ensure_ws_composer(window, cx);
+            composer.update(cx, |e, cx| e.set_value("   ", window, cx));
             t.ws_format_composer(window, cx);
         })
     });
     cx.read(|app| {
         let t = tab.read(app);
-        assert_eq!(t.ws_composer.read(app).text().to_string(), "   ");
+        assert_eq!(
+            t.ws_composer.as_ref().unwrap().read(app).text().to_string(),
+            "   "
+        );
         assert!(!t.ws_composer_invalid_json);
     });
 }
@@ -12609,8 +12663,8 @@ fn ws_composer_and_timeline_support_long_lines_with_scrollbars(cx: &mut TestAppC
     cx.update(|window, cx| {
         tab.update(cx, |t, cx| {
             t.set_kind(RequestKind::WebSocket, window, cx);
-            t.ws_composer
-                .update(cx, |e, cx| e.set_value(wide_payload.clone(), window, cx));
+            let composer = t.ensure_ws_composer(window, cx);
+            composer.update(cx, |e, cx| e.set_value(wide_payload.clone(), window, cx));
             for i in 0..30 {
                 t.ws.messages.push(WsMessage {
                     dir: if i % 2 == 0 {
@@ -12780,8 +12834,8 @@ fn ws_timeline_sticky_bottom_pauses_on_scroll_up_and_resumes(cx: &mut TestAppCon
     let before_send = cx.read(|app| tab.read(app).ws.messages.len());
     cx.update(|window, cx| {
         tab.update(cx, |t, cx| {
-            t.ws_composer
-                .update(cx, |e, cx| e.set_value("resume-via-send", window, cx));
+            let composer = t.ensure_ws_composer(window, cx);
+            composer.update(cx, |e, cx| e.set_value("resume-via-send", window, cx));
             t.ws_send(window, cx);
         });
     });
@@ -12798,6 +12852,8 @@ fn ws_timeline_sticky_bottom_pauses_on_scroll_up_and_resumes(cx: &mut TestAppCon
         assert!(
             tab.read(app)
                 .ws_composer
+                .as_ref()
+                .unwrap()
                 .read(app)
                 .text()
                 .to_string()
@@ -13854,11 +13910,12 @@ fn scripts_tab_draws_and_draft_round_trips(cx: &mut TestAppContext) {
             t.request_section = RequestSection::Scripts;
             t.pre_script_enabled = true;
             t.post_script_enabled = false;
-            t.pre_script_editor.update(cx, |e, cx| {
+            let pre_ed = t.ensure_pre_script_editor(window, cx);
+            pre_ed.update(cx, |e, cx| {
                 e.set_value("request.setHeader('A', '1');", window, cx)
             });
-            t.post_script_editor
-                .update(cx, |e, cx| e.set_value("test('ok', () => {});", window, cx));
+            let post_ed = t.ensure_post_script_editor(window, cx);
+            post_ed.update(cx, |e, cx| e.set_value("test('ok', () => {});", window, cx));
             let draft = t.draft(cx);
             assert!(draft.pre_script.enabled);
             assert_eq!(draft.pre_script.code, "request.setHeader('A', '1');");
@@ -13867,12 +13924,25 @@ fn scripts_tab_draws_and_draft_round_trips(cx: &mut TestAppContext) {
 
             t.load_draft(&RequestDraft::default(), window, cx);
             assert!(t.pre_script_enabled);
-            assert!(t.pre_script_editor.read(cx).text().to_string().is_empty());
+            assert!(
+                t.pre_script_editor
+                    .as_ref()
+                    .unwrap()
+                    .read(cx)
+                    .text()
+                    .to_string()
+                    .is_empty()
+            );
 
             t.load_draft(&draft, window, cx);
             assert!(!t.post_script_enabled);
             assert_eq!(
-                t.pre_script_editor.read(cx).text().to_string(),
+                t.pre_script_editor
+                    .as_ref()
+                    .unwrap()
+                    .read(cx)
+                    .text()
+                    .to_string(),
                 "request.setHeader('A', '1');"
             );
         })
@@ -13927,7 +13997,8 @@ fn send_runs_pre_and_post_scripts_off_ui_thread_and_populates_ops_report(cx: &mu
     cx.update(|window, cx| {
         tab.update(cx, |t, cx| {
             t.pre_script_enabled = true;
-            t.pre_script_editor.update(cx, |e, cx| {
+            let pre_ed = t.ensure_pre_script_editor(window, cx);
+            pre_ed.update(cx, |e, cx| {
                 e.set_value(
                     "request.setHeader('X-Pre-Sig', crypto.sha256('hello')); console.log('pre-ran');",
                     window,
@@ -13935,7 +14006,8 @@ fn send_runs_pre_and_post_scripts_off_ui_thread_and_populates_ops_report(cx: &mu
                 )
             });
             t.post_script_enabled = true;
-            t.post_script_editor.update(cx, |e, cx| {
+            let post_ed = t.ensure_post_script_editor(window, cx);
+            post_ed.update(cx, |e, cx| {
                 e.set_value(
                     r#"
                     test("token matches", () => {
@@ -13997,7 +14069,8 @@ fn pre_script_failure_leaves_variables_untouched_and_reports_error(cx: &mut Test
     cx.update(|window, cx| {
         tab.update(cx, |t, cx| {
             t.pre_script_enabled = true;
-            t.pre_script_editor.update(cx, |e, cx| {
+            let pre_ed = t.ensure_pre_script_editor(window, cx);
+            pre_ed.update(cx, |e, cx| {
                 e.set_value(
                     "globals.set('should_not_commit', '1'); throw new Error('bad sig');",
                     window,
@@ -14063,7 +14136,15 @@ fn insert_script_snippet_appends_and_enables_empty_slot(cx: &mut TestAppContext)
             );
             assert!(t.pre_script_enabled);
             assert!(t.dirty);
-            assert_eq!(t.pre_script_editor.read(cx).text().to_string(), first_pre);
+            assert_eq!(
+                t.pre_script_editor
+                    .as_ref()
+                    .unwrap()
+                    .read(cx)
+                    .text()
+                    .to_string(),
+                first_pre
+            );
 
             t.insert_script_snippet(
                 crate::state::request_tab::ScriptPhase::Pre,
@@ -14072,13 +14153,18 @@ fn insert_script_snippet_appends_and_enables_empty_slot(cx: &mut TestAppContext)
                 cx,
             );
             assert_eq!(
-                t.pre_script_editor.read(cx).text().to_string(),
+                t.pre_script_editor
+                    .as_ref()
+                    .unwrap()
+                    .read(cx)
+                    .text()
+                    .to_string(),
                 format!("{first_pre}\n\n{second_pre}")
             );
 
             t.post_script_enabled = false;
-            t.post_script_editor
-                .update(cx, |e, cx| e.set_value("// existing", window, cx));
+            let post_ed = t.ensure_post_script_editor(window, cx);
+            post_ed.update(cx, |e, cx| e.set_value("// existing", window, cx));
             t.insert_script_snippet(
                 crate::state::request_tab::ScriptPhase::Post,
                 first_post,
@@ -14087,7 +14173,12 @@ fn insert_script_snippet_appends_and_enables_empty_slot(cx: &mut TestAppContext)
             );
             assert!(!t.post_script_enabled);
             assert_eq!(
-                t.post_script_editor.read(cx).text().to_string(),
+                t.post_script_editor
+                    .as_ref()
+                    .unwrap()
+                    .read(cx)
+                    .text()
+                    .to_string(),
                 format!("// existing\n\n{first_post}")
             );
         });
@@ -14818,5 +14909,109 @@ fn apply_theme_is_noop_when_mode_already_matches(cx: &mut TestAppContext) {
         crate::state::workspace::apply_theme(ThemePref::Dark, None, cx);
         assert!(gpui_kit::component::Theme::global(cx).is_dark());
         assert_ne!(gpui_kit::component::Theme::global(cx).primary, marker);
+    });
+}
+
+#[gpui_kit::test]
+fn blank_request_tab_keeps_lazy_sub_entities_unmaterialized(cx: &mut TestAppContext) {
+    let cx = init(cx);
+    let tab = new_tab(cx);
+
+    cx.read(|app| {
+        let t = tab.read(app);
+        assert!(t.body_editor().is_none());
+        assert!(t.response_editor().is_none());
+        assert!(t.pre_script_editor.is_none());
+        assert!(t.post_script_editor.is_none());
+        assert!(t.gql_query.is_none());
+        assert!(t.gql_variables.is_none());
+        assert!(t.ws_composer.is_none());
+        assert!(t.ws_filter_input.is_none());
+        assert!(t.mcp.is_none());
+        assert!(t.header_preset_search.is_none());
+        assert!(t.filter.input.is_none());
+        assert!(t.filter.output.is_none());
+
+        assert_eq!(t.auth.read(app).materialized_input_count(), 0);
+        assert_eq!(t.path_params.read(app).row_count(), 0);
+        assert_eq!(t.params.read(app).row_count(), 0);
+        assert_eq!(t.headers.read(app).row_count(), 0);
+        assert_eq!(t.form.read(app).row_count(), 0);
+        assert_eq!(t.form_data.read(app).row_count(), 0);
+        assert_eq!(t.pre_ops.read(app).row_count(), 0);
+        assert_eq!(t.post_ops.read(app).row_count(), 0);
+    });
+}
+
+#[gpui_kit::test]
+fn switching_tabs_dehydrates_and_rehydrates_response_cleanly(cx: &mut TestAppContext) {
+    let (ws, cx, _store, _dir) = workspace_in_root_window(cx);
+    let tab0 = cx.read(|app| ws.read(app).active_tab());
+
+    // Hydrate tab0 with an A-tier JSON response.
+    install_done(
+        &tab0,
+        BodyStore::in_memory(&br#"{"hello":"world"}"#[..]),
+        cx,
+    );
+    draw_window(cx);
+    cx.read(|app| {
+        let t0 = tab0.read(app);
+        assert!(t0.response_editor().is_some());
+        assert_eq!(
+            t0.response_editor().unwrap().read(app).value().as_ref(),
+            "{\n  \"hello\": \"world\"\n}"
+        );
+        let ResponseState::Done { view, .. } = &t0.response else {
+            panic!("expected Done");
+        };
+        assert!(view.pretty.is_some());
+    });
+
+    // Opening and activating a second tab deactivates tab0, dehydrating its editor & pretty doc.
+    cx.update(|window, cx| ws.update(cx, |ws, cx| ws.new_tab(window, cx)));
+    draw_window(cx);
+    cx.run_until_parked();
+    cx.read(|app| {
+        let t0 = tab0.read(app);
+        assert!(
+            t0.response_editor().is_none(),
+            "inactive tab must drop response_editor to release tree-sitter and Rope memory"
+        );
+        let ResponseState::Done { view, .. } = &t0.response else {
+            panic!("expected Done");
+        };
+        assert!(
+            view.pretty.is_none(),
+            "inactive tab must drop formatted pretty doc"
+        );
+        assert!(
+            view.has_pretty(),
+            "dehydrated JSON view must remember it supports Pretty"
+        );
+    });
+
+    // Switching back to tab0 re-hydrates both pretty doc and response_editor seamlessly.
+    cx.update(|window, cx| ws.update(cx, |ws, cx| ws.activate(0, window, cx)));
+    draw_window(cx);
+    cx.run_until_parked();
+    cx.read(|app| {
+        let t0 = tab0.read(app);
+        assert_eq!(
+            t0.response_editor()
+                .expect("reactivated tab must rehydrate response_editor")
+                .read(app)
+                .value()
+                .as_ref(),
+            "{\n  \"hello\": \"world\"\n}"
+        );
+        let ResponseState::Done { view, .. } = &t0.response else {
+            panic!("expected Done");
+        };
+        assert!(view.pretty.is_some());
+        assert_eq!(
+            view.pretty.as_ref().unwrap().doc.text(),
+            "{\n  \"hello\": \"world\"\n}"
+        );
     });
 }

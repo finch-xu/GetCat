@@ -11,7 +11,7 @@ use getcat_core::jsonpath;
 use getcat_core::jsonpath::Value;
 use getcat_core::model::{PostOp, PostOpKind, ResponseSource, VarScope};
 use gpui_kit::component::input::{EditorState, InputEvent, InputState};
-use gpui_kit::{AppContext as _, Context, Entity, SharedString, Window};
+use gpui_kit::{AppContext as _, Context, Entity, SharedString, Subscription, Window};
 
 use crate::i18n::tr;
 use crate::state::request_tab::RequestTab;
@@ -30,32 +30,37 @@ pub enum FilterStatus {
 }
 
 pub struct ResponseFilter {
-    pub input: Entity<InputState>,
-    /// 过滤结果的只读编辑器（美化 JSON）。
-    pub output: Entity<EditorState>,
+    pub input: Option<Entity<InputState>>,
+    /// Read-only editor for matched JSONPath results; created lazily on first match.
+    pub output: Option<Entity<EditorState>>,
     pub status: FilterStatus,
     /// 当前响应解析出的 JSON；`None` 表示还没解析（或响应换了）。
     source: Option<Result<Arc<Value>, SharedString>>,
+    _input_sub: Option<Subscription>,
 }
 
 impl ResponseFilter {
-    pub fn new<T: 'static>(window: &mut Window, cx: &mut Context<T>) -> Self {
+    pub fn new() -> Self {
         Self {
-            input: cx.new(|cx| {
-                InputState::new(window, cx).placeholder(tr!("response.filter_placeholder"))
-            }),
-            output: cx.new(|cx| {
-                EditorState::new(window, cx)
-                    .language("json")
-                    .line_number(true)
-            }),
+            input: None,
+            output: None,
             status: FilterStatus::Off,
             source: None,
+            _input_sub: None,
         }
     }
 
     pub fn expression(&self, cx: &gpui_kit::App) -> String {
-        self.input.read(cx).value().trim().to_string()
+        self.input
+            .as_ref()
+            .map(|input| input.read(cx).value().trim().to_string())
+            .unwrap_or_default()
+    }
+
+    /// Drops cached parsed JSON and the output editor (used on background tab dehydration).
+    pub fn dehydrate(&mut self) {
+        self.source = None;
+        self.output = None;
     }
 
     /// 能直接写成后置操作取值路径的表达式。
@@ -68,6 +73,38 @@ impl ResponseFilter {
 }
 
 impl RequestTab {
+    pub(crate) fn ensure_filter_input(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Entity<InputState> {
+        if let Some(input) = &self.filter.input {
+            return input.clone();
+        }
+        let input = cx
+            .new(|cx| InputState::new(window, cx).placeholder(tr!("response.filter_placeholder")));
+        self.filter._input_sub = Some(cx.subscribe_in(&input, window, Self::on_filter_event));
+        self.filter.input = Some(input.clone());
+        input
+    }
+
+    pub(crate) fn ensure_filter_output(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Entity<EditorState> {
+        if let Some(output) = &self.filter.output {
+            return output.clone();
+        }
+        let output = cx.new(|cx| {
+            EditorState::new(window, cx)
+                .language("json")
+                .line_number(true)
+        });
+        self.filter.output = Some(output.clone());
+        output
+    }
+
     pub(crate) fn on_filter_event(
         &mut self,
         _: &Entity<InputState>,
@@ -88,9 +125,8 @@ impl RequestTab {
 
     #[cfg(test)]
     pub fn set_response_filter(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
-        self.filter
-            .input
-            .update(cx, |s, cx| s.set_value(text.to_string(), window, cx));
+        let input = self.ensure_filter_input(window, cx);
+        input.update(cx, |s, cx| s.set_value(text.to_string(), window, cx));
         self.apply_response_filter(window, cx);
     }
 
@@ -98,11 +134,7 @@ impl RequestTab {
         let expr = self.filter.expression(cx);
         if expr.is_empty() {
             self.filter.source = None;
-            if self.filter.output.read(cx).text().len() > 0 {
-                self.filter
-                    .output
-                    .update(cx, |e, cx| e.set_value("", window, cx));
-            }
+            self.filter.output = None;
             if self.filter.status == FilterStatus::Off {
                 return;
             }
@@ -115,9 +147,8 @@ impl RequestTab {
             Ok(value) => match jsonpath::query(&value, &expr) {
                 Ok(matches) => {
                     let text = jsonpath::render(&matches);
-                    self.filter
-                        .output
-                        .update(cx, |e, cx| e.set_value(text, window, cx));
+                    let output = self.ensure_filter_output(window, cx);
+                    output.update(cx, |e, cx| e.set_value(text, window, cx));
                     FilterStatus::Matches(matches.len())
                 }
                 Err(e) => FilterStatus::Error(tr!("response.filter_error", error = e)),

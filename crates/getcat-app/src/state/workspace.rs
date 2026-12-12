@@ -2359,7 +2359,7 @@ impl Workspace {
                 let ResponseState::Done { body, view, .. } = &tab.response else {
                     return Err(tr!("compare.no_current"));
                 };
-                if view.raw.is_none() {
+                if !view.kind.is_text() {
                     return Err(tr!("compare.no_current"));
                 }
                 let Some(bytes) = body.memory() else {
@@ -2555,8 +2555,8 @@ impl Workspace {
                     };
                     Some((t.ws.started_at, detail, false))
                 }
-                getcat_core::model::RequestKind::Mcp => {
-                    let mcp = t.mcp.read(cx);
+                getcat_core::model::RequestKind::Mcp => t.mcp.as_ref().and_then(|mcp| {
+                    let mcp = mcp.read(cx);
                     mcp.is_active().then(|| {
                         let detail = if matches!(mcp.call, CallState::Running) {
                             tr!("sidebar.history.status_calling")
@@ -2567,7 +2567,7 @@ impl Workspace {
                         };
                         (mcp.connected_at, detail, false)
                     })
-                }
+                }),
                 getcat_core::model::RequestKind::Diagnostics => match t.diag.phase {
                     DiagPhase::Running { started } => Some((
                         Some(started),
@@ -2606,7 +2606,9 @@ impl Workspace {
                     matches!(t.response, ResponseState::InFlight { .. })
                 }
                 getcat_core::model::RequestKind::WebSocket => t.ws.is_active(),
-                getcat_core::model::RequestKind::Mcp => t.mcp.read(cx).is_active(),
+                getcat_core::model::RequestKind::Mcp => {
+                    t.mcp.as_ref().is_some_and(|m| m.read(cx).is_active())
+                }
                 getcat_core::model::RequestKind::Diagnostics => {
                     matches!(t.diag.phase, DiagPhase::Running { .. })
                 }
@@ -2682,8 +2684,10 @@ impl Workspace {
             if t.ws.is_active() {
                 t.ws_disconnect(cx);
             }
-            if t.mcp.read(cx).is_active() {
-                t.mcp.update(cx, |m, cx| m.reset(cx));
+            if let Some(mcp) = &t.mcp
+                && mcp.read(cx).is_active()
+            {
+                mcp.update(cx, |m, cx| m.reset(cx));
             }
             if t.diag.phase.is_running() {
                 t.diag_stop(cx);
