@@ -61,35 +61,103 @@ fn source_parts(e: &dyn std::error::Error) -> Vec<String> {
     parts
 }
 
+fn has_io_error_kind(e: &dyn std::error::Error, kind: std::io::ErrorKind) -> bool {
+    let mut cur = e.source();
+    while let Some(s) = cur {
+        if let Some(io_err) = s.downcast_ref::<std::io::Error>()
+            && io_err.kind() == kind
+        {
+            return true;
+        }
+        cur = s.source();
+    }
+    false
+}
+
+fn classify_connect_error(e: &dyn std::error::Error, chain: String) -> RequestError {
+    let lower = source_chain(e).to_ascii_lowercase();
+    // "fatal alert" is a TLS alert (protocol/cipher mismatch, etc.) whose rustls text omits "tls".
+    if lower.contains("certificate")
+        || lower.contains("tls")
+        || lower.contains("handshake")
+        || lower.contains("alert")
+    {
+        return RequestError::Tls(chain);
+    }
+    if lower.contains("dns")
+        || lower.contains("lookup")
+        || lower.contains("resolve")
+        || lower.contains("nodename")
+        || lower.contains("name or service not known")
+    {
+        return RequestError::Dns(chain);
+    }
+    // Check structured `io::ErrorKind` first so localized OS error messages (e.g. Chinese
+    // Windows Winsock error 10061) are still classified as ConnectionRefused.
+    if has_io_error_kind(e, std::io::ErrorKind::ConnectionRefused) || lower.contains("refused") {
+        return RequestError::ConnectionRefused(chain);
+    }
+    RequestError::Other(chain)
+}
+
 impl From<reqwest::Error> for RequestError {
     fn from(e: reqwest::Error) -> Self {
         if e.is_timeout() {
             return RequestError::Timeout;
         }
         let chain = error_chain(&e);
-        // 只有连接阶段的错误才做 Dns/Tls/Refused 细分，且只看 source 链的关键词。
+        // Only classify Dns/Tls/ConnectionRefused for connect-stage failures, inspecting sources.
         if e.is_connect() {
-            let lower = source_chain(&e).to_ascii_lowercase();
-            // 「fatal alert」是 TLS 告警（版本 / 套件谈不拢等），rustls 的文案里不带 tls 字样
-            if lower.contains("certificate")
-                || lower.contains("tls")
-                || lower.contains("handshake")
-                || lower.contains("alert")
-            {
-                return RequestError::Tls(chain);
-            }
-            if lower.contains("dns")
-                || lower.contains("lookup")
-                || lower.contains("resolve")
-                || lower.contains("nodename")
-                || lower.contains("name or service not known")
-            {
-                return RequestError::Dns(chain);
-            }
-            if lower.contains("refused") {
-                return RequestError::ConnectionRefused(chain);
-            }
+            return classify_connect_error(&e, chain);
         }
         RequestError::Other(chain)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fmt;
+
+    #[derive(Debug)]
+    struct Wrapper {
+        msg: &'static str,
+        source: Box<dyn std::error::Error + Send + Sync>,
+    }
+
+    impl fmt::Display for Wrapper {
+        fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+            f.write_str(self.msg)
+        }
+    }
+
+    impl std::error::Error for Wrapper {
+        fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+            Some(self.source.as_ref())
+        }
+    }
+
+    #[test]
+    fn localized_windows_connection_refused_is_classified_by_io_error_kind() {
+        // Mirrors non-English Windows FormatMessage output for WSAECONNREFUSED (os error 10061),
+        // which does not contain the English word "refused".
+        let io_err = std::io::Error::new(
+            std::io::ErrorKind::ConnectionRefused,
+            "由于目标计算机积极拒绝，无法连接。 (os error 10061)",
+        );
+        let connect_err = Wrapper {
+            msg: "tcp connect error",
+            source: Box::new(io_err),
+        };
+        let top = Wrapper {
+            msg: "error sending request for url (http://127.0.0.1:59999/)",
+            source: Box::new(connect_err),
+        };
+
+        let classified = classify_connect_error(&top, error_chain(&top));
+        assert!(
+            matches!(classified, RequestError::ConnectionRefused(_)),
+            "expected ConnectionRefused, got {classified:?}"
+        );
     }
 }

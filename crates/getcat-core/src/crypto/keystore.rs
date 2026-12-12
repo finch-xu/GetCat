@@ -282,6 +282,7 @@ impl FileKeyStore {
         self.write_file(&file)
     }
 
+    #[cfg(target_os = "macos")]
     fn remove_accounts(&self, accounts: &[String]) -> Result<(), CryptoError> {
         if accounts.is_empty() {
             return Ok(());

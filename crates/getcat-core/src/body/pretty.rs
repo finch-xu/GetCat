@@ -20,11 +20,9 @@ const NEWLINE_SPACES: [u8; 1 + MAX_INDENT_DEPTH * 2] = {
 
 /// Above this buffer capacity, grow in fixed [`CHUNKED_GROWTH_STEP`] increments via
 /// `reserve_exact` instead of `Vec`'s default 2× doubling, preventing transient 150+ MiB spikes
-/// on dense compact JSON.
+/// on dense compact JSON without needing a trailing `shrink_to_fit()` copy.
 const CHUNKED_GROWTH_THRESHOLD: usize = 16 * 1024 * 1024;
 const CHUNKED_GROWTH_STEP: usize = 8 * 1024 * 1024;
-/// Shrink trailing unused capacity once formatting finishes if it exceeds this threshold.
-const SHRINK_EXCESS_THRESHOLD: usize = 4 * 1024 * 1024;
 /// Shrink `LineIndex` starts vector if trailing unused capacity exceeds this many entries (1 MiB).
 const LINE_STARTS_SHRINK_EXCESS: usize = 256 * 1024;
 
@@ -88,25 +86,27 @@ pub fn pretty_json_to_text_doc_with(
 
 #[inline]
 fn initial_capacity(input_len: usize) -> usize {
-    if input_len > CHUNKED_GROWTH_THRESHOLD {
-        // Modest 1.25× pre-allocation for large inputs; chunked 8 MiB steps handle denser payloads.
-        input_len.saturating_add(input_len / 4)
-    } else {
-        input_len.saturating_add(input_len / 2)
-    }
+    // 1.5× covers typical record-style JSON (~1.25×–1.45×) in a single allocation, avoiding a
+    // full-buffer realloc copy (which doubles transient peak working set on Windows VirtualAlloc).
+    // Untouched tail pages stay unmapped under demand-zero paging; denser inputs grow in 8 MiB steps.
+    input_len.saturating_add(input_len / 2)
 }
 
-#[inline]
-fn ensure_capacity(out: &mut Vec<u8>, additional: usize) {
-    let needed = out.len().saturating_add(additional);
-    if needed <= out.capacity() {
-        return;
-    }
+#[cold]
+#[inline(never)]
+fn grow_capacity(out: &mut Vec<u8>, additional: usize) {
     if out.capacity() >= CHUNKED_GROWTH_THRESHOLD {
         let extra = additional.max(CHUNKED_GROWTH_STEP);
         out.reserve_exact(extra);
     } else {
         out.reserve(additional);
+    }
+}
+
+#[inline]
+fn ensure_capacity(out: &mut Vec<u8>, additional: usize) {
+    if out.capacity() - out.len() < additional {
+        grow_capacity(out, additional);
     }
 }
 
@@ -292,9 +292,6 @@ fn pretty_json_core<const INDEXED: bool>(
         chunk_start = chunk_end;
     }
 
-    if out.capacity() - out.len() > SHRINK_EXCESS_THRESHOLD {
-        out.shrink_to_fit();
-    }
     let (starts, longest_line) = match tracker {
         Some(t) => t.finish(out.len()),
         None => (Vec::new(), None),
@@ -499,10 +496,11 @@ mod tests {
     }
 
     #[test]
-    fn guarded_growth_avoids_doubling_and_shrinks_excess_capacity() {
-        // Construct > 16 MiB dense JSON (`[1,1,...]`) whose pretty output exceeds initial 1.25×
-        // capacity so chunked growth and trailing shrink are both exercised.
-        let count = 9_000_000; // ~18 MB input ("1," * 9M) -> ~36 MB pretty output
+    fn guarded_growth_avoids_doubling_on_dense_json() {
+        // Construct > 16 MiB dense JSON (`[1,1,...]`) whose pretty output (~43 MiB) exceeds
+        // initial 1.5× capacity (~26 MiB), verifying stepped 8 MiB growth caps excess capacity
+        // strictly below CHUNKED_GROWTH_STEP without a doubling spike or shrink_to_fit copy.
+        let count = 9_000_000;
         let mut input = Vec::with_capacity(count * 2 + 2);
         input.push(b'[');
         for i in 0..count {
@@ -515,9 +513,10 @@ mod tests {
 
         let out = pretty_json(&input);
         assert!(
-            out.capacity() - out.len() <= SHRINK_EXCESS_THRESHOLD,
-            "excess capacity {} exceeded threshold",
-            out.capacity() - out.len()
+            out.capacity() - out.len() <= CHUNKED_GROWTH_STEP,
+            "excess capacity {} exceeded chunked growth step {}",
+            out.capacity() - out.len(),
+            CHUNKED_GROWTH_STEP,
         );
     }
 }

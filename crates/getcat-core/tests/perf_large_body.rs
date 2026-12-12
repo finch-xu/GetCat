@@ -13,7 +13,7 @@
 
 use std::time::Instant;
 
-use getcat_core::body::{pretty::pretty_json, text::TextDoc};
+use getcat_core::body::pretty::pretty_json_to_text_doc;
 
 fn synthetic_json(target: usize) -> Vec<u8> {
     let mut out = Vec::with_capacity(target + 256);
@@ -44,8 +44,7 @@ fn pretty_and_index_100mb_under_two_seconds() {
     let input_len = input.len();
 
     let started = Instant::now();
-    let pretty = pretty_json(&input);
-    let doc = TextDoc::from_bytes(pretty);
+    let doc = pretty_json_to_text_doc(&input);
     let elapsed = started.elapsed();
 
     let owned = input.capacity() + doc.heap_bytes();
