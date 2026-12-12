@@ -40,7 +40,7 @@ python3 tools/testserver/server.py               # Local test server at 127.0.0.
 
 Rust ≥ 1.100 (edition 2024). For Linux build dependencies, see "Install Linux dependencies" in `.github/workflows/ci.yml`.
 
-**Required before every commit**: `cargo fmt --all`, `cargo clippy --workspace --all-targets --locked -- -D warnings`, and `cargo test --workspace --locked` must all pass.
+**Required before every code commit**: `cargo fmt --all`, `cargo clippy --workspace --all-targets --locked -- -D warnings`, and `cargo test --workspace --locked` must all pass (skip for documentation-only changes such as `README*.md`, `CHANGELOG.md`, `release-notes/`, or `AGENTS.md` that do not touch Rust code, `Cargo.*`, or locale YAML files).
 
 ## CI & Releases
 
