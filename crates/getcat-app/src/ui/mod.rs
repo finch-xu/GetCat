@@ -153,16 +153,30 @@ pub fn format_live_elapsed_for(d: Duration, mode: RenderMode) -> String {
     }
 }
 
+/// Frame-rate cap for scene-level loading spinners in [`RenderMode::Default`].
+/// 30 FPS divides both 60 Hz and 120 Hz displays evenly while halving Metal wakeups during
+/// active requests and SSE streams.
+pub const SPINNER_DEFAULT_MAX_FPS: f32 = 30.0;
+
+/// Maximum frame rate for [`animated_spinner`] under the given [`RenderMode`], or `None` when
+/// uncapped (native display refresh rate).
+pub(crate) fn spinner_max_fps(mode: RenderMode) -> Option<f32> {
+    match mode {
+        RenderMode::Default => Some(SPINNER_DEFAULT_MAX_FPS),
+        RenderMode::Quality => None,
+    }
+}
+
 /// Scene-level loading spinner matching `Spinner::new().xsmall()` size & icon, driven by
 /// GPUI's `Svg::with_timed_transformation` so it advances in the scene without triggering
-/// `Window::draw()`. Caps at 60 FPS in `RenderMode::Default` and runs uncapped (native
+/// `Window::draw()`. Caps at 30 FPS in `RenderMode::Default` and runs uncapped (native
 /// display refresh rate) in `RenderMode::Quality`. Automatically stops under `reduce_motion`.
 pub(crate) fn animated_spinner(cx: &App) -> Svg {
     let mut spin =
         TimedTransformation::rotation(Duration::from_millis(800), Transformation::default())
             .with_easing(Easing::EaseInOut);
-    if crate::state::settings::current(cx).render_mode == RenderMode::Default {
-        spin = spin.with_max_fps(60.0);
+    if let Some(fps) = spinner_max_fps(crate::state::settings::current(cx).render_mode) {
+        spin = spin.with_max_fps(fps);
     }
     svg()
         .flex_shrink_0()
@@ -396,6 +410,16 @@ mod tests {
             format_live_elapsed_for(Duration::from_secs(42), RenderMode::Quality),
             "42.00 s"
         );
+    }
+
+    #[test]
+    fn spinner_fps_is_capped_in_default_mode_and_uncapped_in_quality_mode() {
+        assert_eq!(
+            spinner_max_fps(RenderMode::Default),
+            Some(SPINNER_DEFAULT_MAX_FPS)
+        );
+        assert!((24.0..=30.0).contains(&SPINNER_DEFAULT_MAX_FPS));
+        assert_eq!(spinner_max_fps(RenderMode::Quality), None);
     }
 
     #[gpui_kit::test]

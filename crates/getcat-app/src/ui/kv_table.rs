@@ -152,6 +152,10 @@ pub struct KvTable {
     file_capable: bool,
     /// 变量表模式：每行可标记为敏感值，值输入框掩码显示（与 `file_capable` 互斥）。
     secret_capable: bool,
+    /// When true, defer creating the trailing editable empty row until the table is first
+    /// rendered or populated with non-empty data, avoiding eager `InputState` allocations for
+    /// hidden empty tables (e.g. unused Form / Form-Data tabs).
+    defer_empty_row: bool,
     /// 三列占可变区域的比例，和为 1；拖表头分隔线改。按比例而不是像素记，
     /// 请求区被拖宽拖窄时各列跟着等比缩放。
     column_fractions: [f32; COLUMNS],
@@ -163,17 +167,45 @@ impl EventEmitter<KvTableEvent> for KvTable {}
 
 impl KvTable {
     pub fn new(placeholder: KvPlaceholder, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let mut this = Self::new_empty(placeholder, window, cx);
+        this.defer_empty_row = false;
+        this.push_row("", "", "", true, false, window, cx);
+        this
+    }
+
+    /// Creates an empty table with zero initial `InputState` rows.
+    ///
+    /// For unlocked tables, the trailing editable empty row is materialized lazily on first
+    /// render or once non-empty data is loaded/inserted, keeping hidden empty tables cheap.
+    pub fn new_empty(
+        placeholder: KvPlaceholder,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let locale_sub = cx.observe_global_in::<Locale>(window, Self::refresh_placeholders);
-        let mut this = Self {
+        Self {
             placeholder,
             rows: Vec::new(),
             locked_keys: false,
             file_capable: false,
             secret_capable: false,
+            defer_empty_row: true,
             column_fractions: DEFAULT_COLUMN_FRACTIONS,
             _locale_sub: locale_sub,
-        };
-        this.push_row("", "", "", true, false, window, cx);
+        }
+    }
+
+    /// Creates a locked-key table (e.g. URL path params) without allocating and immediately
+    /// discarding a dummy empty row.
+    #[allow(dead_code)] // Exposed for Wave 2 RequestTab (`path_params`) migration.
+    pub fn new_locked(
+        placeholder: KvPlaceholder,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let mut this = Self::new_empty(placeholder, window, cx);
+        this.locked_keys = true;
+        this.defer_empty_row = false;
         this
     }
 
@@ -196,6 +228,7 @@ impl KvTable {
     pub fn locked_keys(mut self, locked: bool) -> Self {
         self.locked_keys = locked;
         if locked {
+            self.defer_empty_row = false;
             self.rows.clear();
         }
         self
@@ -296,6 +329,7 @@ impl KvTable {
         if self.locked_keys {
             return;
         }
+        self.defer_empty_row = false;
         let last_is_empty = self
             .rows
             .last()
@@ -392,7 +426,8 @@ impl KvTable {
                 cx,
             );
         }
-        if !self.locked_keys {
+        if !self.locked_keys && (!values.is_empty() || !self.defer_empty_row) {
+            self.defer_empty_row = false;
             self.push_row("", "", "", true, false, window, cx);
         }
         cx.notify();
@@ -454,7 +489,10 @@ impl KvTable {
                 }
             }
         }
-        self.push_row("", "", "", true, false, window, cx);
+        if !fields.is_empty() || !self.defer_empty_row {
+            self.defer_empty_row = false;
+            self.push_row("", "", "", true, false, window, cx);
+        }
         cx.notify();
     }
 
@@ -624,7 +662,10 @@ impl KvTable {
                 cx,
             );
         }
-        self.push_row("", "", "", true, false, window, cx);
+        if !vars.is_empty() || !self.defer_empty_row {
+            self.defer_empty_row = false;
+            self.push_row("", "", "", true, false, window, cx);
+        }
         cx.notify();
     }
 
@@ -1006,7 +1047,11 @@ impl KvTable {
 }
 
 impl Render for KvTable {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if !self.locked_keys && self.rows.is_empty() {
+            self.defer_empty_row = false;
+            self.push_row("", "", "", true, false, window, cx);
+        }
         let locked = self.locked_keys;
         let has_builtin_name_clash = self.has_builtin_name_clash(cx);
         v_flex()
@@ -1105,5 +1150,53 @@ mod tests {
         let mut f = DEFAULT_COLUMN_FRACTIONS;
         move_column_boundary(&mut f, COLUMNS - 1, 0.5);
         assert_eq!(f, DEFAULT_COLUMN_FRACTIONS);
+    }
+
+    #[gpui_kit::test]
+    fn new_locked_and_new_empty_defer_initial_row_allocation(cx: &mut gpui_kit::TestAppContext) {
+        use super::{KvPlaceholder, KvTable};
+        use getcat_core::model::KeyValue;
+        use gpui_kit::{AppContext as _, EmptyView, IntoElement as _, point, px, size};
+
+        cx.update(gpui_kit::init);
+        let (_, visual_cx) = cx.add_window_view(|_, _| EmptyView);
+
+        let locked = visual_cx.update(|window, cx| {
+            cx.new(|cx| KvTable::new_locked(KvPlaceholder::Param, window, cx))
+        });
+        visual_cx.read(|app| {
+            assert_eq!(locked.read(app).row_count(), 0);
+            assert!(locked.read(app).values(app).is_empty());
+        });
+        visual_cx.draw(point(px(0.), px(0.)), size(px(500.), px(200.)), |_, _| {
+            locked.clone().into_any_element()
+        });
+        // Locked tables stay at 0 rows even after render.
+        visual_cx.read(|app| assert_eq!(locked.read(app).row_count(), 0));
+        visual_cx.update(|window, cx| {
+            locked.update(cx, |t, cx| t.sync_keys(&["id".into()], window, cx));
+        });
+        visual_cx.read(|app| assert_eq!(locked.read(app).row_count(), 1));
+
+        let empty = visual_cx
+            .update(|window, cx| cx.new(|cx| KvTable::new_empty(KvPlaceholder::Field, window, cx)));
+        visual_cx.read(|app| assert_eq!(empty.read(app).row_count(), 0));
+        // Loading empty data keeps it deferred at 0 rows.
+        visual_cx.update(|window, cx| empty.update(cx, |t, cx| t.set_values(&[], window, cx)));
+        visual_cx.read(|app| assert_eq!(empty.read(app).row_count(), 0));
+        // First render materializes the editable trailing empty row.
+        visual_cx.draw(point(px(0.), px(0.)), size(px(500.), px(200.)), |_, _| {
+            empty.clone().into_any_element()
+        });
+        visual_cx.read(|app| assert_eq!(empty.read(app).row_count(), 1));
+        // Subsequent set_values(&[]) keeps 1 editable trailing row once materialized.
+        visual_cx.update(|window, cx| {
+            empty.update(cx, |t, cx| {
+                t.set_values(&[KeyValue::new("k", "v")], window, cx);
+                assert_eq!(t.row_count(), 2);
+                t.set_values(&[], window, cx);
+                assert_eq!(t.row_count(), 1);
+            });
+        });
     }
 }

@@ -292,6 +292,19 @@ impl LinesSelection {
     }
 }
 
+impl Drop for LinesSelection {
+    fn drop(&mut self) {
+        // Release the document immediately so closures held by `TextSelectionHandle` or
+        // in-flight `RowsSelection` clones cannot pin a multi-megabyte `Arc<TextDoc>`.
+        *self.shared.doc.borrow_mut() = None;
+        self.shared.snapshot.set(None);
+        self.shared.select_all.set(false);
+        self.shared.anchor_col.set(None);
+        self.shared.cursor_col.set(None);
+        *self.shared.frame.borrow_mut() = Frame::default();
+    }
+}
+
 /// [`LinesSelection`] 里行元素需要的那一部分。
 #[derive(Clone)]
 pub struct RowsSelection {
@@ -458,5 +471,33 @@ impl Element for LineText {
             window,
             cx,
         );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gpui_kit::{EmptyView, TestAppContext};
+
+    #[gpui_kit::test]
+    fn dropping_lines_selection_releases_pinned_text_doc_even_if_rows_clone_lingers(
+        cx: &mut TestAppContext,
+    ) {
+        cx.update(gpui_kit::init);
+        let (_, visual_cx) = cx.add_window_view(|_, _| EmptyView);
+        let selection = visual_cx.update(|window, cx| LinesSelection::new(window, cx));
+        let rows = selection.clone_for_rows();
+
+        let doc = Arc::new(TextDoc::new("line 1\nline 2\nline 3".into()));
+        visual_cx.update(|window, cx| selection.set_doc(Some(doc.clone()), window, cx));
+        assert_eq!(Arc::strong_count(&doc), 2);
+
+        drop(selection);
+        assert_eq!(
+            Arc::strong_count(&doc),
+            1,
+            "dropping LinesSelection must immediately clear shared.doc even while RowsSelection is alive"
+        );
+        drop(rows);
     }
 }

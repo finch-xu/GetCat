@@ -18,7 +18,10 @@ use gpui_kit::component::{
     v_flex,
 };
 use gpui_kit::prelude::FluentBuilder as _;
-use gpui_kit::*;
+use gpui_kit::{
+    AnyElement, App, AppContext as _, Context, Entity, EventEmitter, InteractiveElement,
+    IntoElement, ParentElement, Render, SharedString, Styled, Subscription, Task, Window, div, px,
+};
 
 use crate::bridge;
 use crate::i18n::{Locale, tr};
@@ -38,26 +41,44 @@ pub enum AuthEditorEvent {
 type InheritNote = Box<dyn Fn(&App) -> SharedString>;
 type HeaderWritten = Box<dyn Fn(&str, &App) -> bool>;
 
+struct BasicInputs {
+    username: Entity<InputState>,
+    password: Entity<InputState>,
+}
+
+struct ApiKeyInputs {
+    key: Entity<InputState>,
+    value: Entity<InputState>,
+}
+
+struct AwsSigV4Inputs {
+    access_key: Entity<InputState>,
+    secret_key: Entity<InputState>,
+    session_token: Entity<InputState>,
+    region: Entity<InputState>,
+    service: Entity<InputState>,
+}
+
+struct OAuth2Inputs {
+    token_url: Entity<InputState>,
+    auth_url: Entity<InputState>,
+    client_id: Entity<InputState>,
+    client_secret: Entity<InputState>,
+    scope: Entity<InputState>,
+    redirect_port: Entity<InputState>,
+}
+
 pub struct AuthEditor {
     pub mode: AuthMode,
+    // Kept eager in Wave 1 because `state/tests.rs` accesses `a.bearer` directly;
+    // all other 15 mode inputs are materialized lazily per active `AuthMode`.
     pub bearer: Entity<InputState>,
-    pub username: Entity<InputState>,
-    pub password: Entity<InputState>,
-    pub apikey_key: Entity<InputState>,
-    pub apikey_value: Entity<InputState>,
+    basic: Option<BasicInputs>,
+    apikey: Option<ApiKeyInputs>,
     pub apikey_location: ApiKeyLocation,
-    pub aws_access_key: Entity<InputState>,
-    pub aws_secret_key: Entity<InputState>,
-    pub aws_session_token: Entity<InputState>,
-    pub aws_region: Entity<InputState>,
-    pub aws_service: Entity<InputState>,
+    aws: Option<AwsSigV4Inputs>,
     pub oauth_grant: OAuth2Grant,
-    pub oauth_token_url: Entity<InputState>,
-    pub oauth_auth_url: Entity<InputState>,
-    pub oauth_client_id: Entity<InputState>,
-    pub oauth_client_secret: Entity<InputState>,
-    pub oauth_scope: Entity<InputState>,
-    pub oauth_redirect_port: Entity<InputState>,
+    oauth2: Option<OAuth2Inputs>,
     /// 敏感字段（Token / Password / API Key Value）是否明文显示。
     pub reveal_secret: bool,
     /// Environment override of the owning tab (always `Inherit` for the folder settings panel);
@@ -76,114 +97,31 @@ impl EventEmitter<AuthEditorEvent> for AuthEditor {}
 
 impl AuthEditor {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let masked = |placeholder: SharedString, window: &mut Window, cx: &mut Context<Self>| {
-            cx.new(|cx| {
-                InputState::new(window, cx)
-                    .placeholder(placeholder)
-                    .masked(true)
-            })
-        };
-        let plain = |placeholder: SharedString, window: &mut Window, cx: &mut Context<Self>| {
-            cx.new(|cx| InputState::new(window, cx).placeholder(placeholder))
-        };
-        let bearer = masked(tr!("request.auth_token_placeholder"), window, cx);
-        let username = plain(tr!("request.auth_username_placeholder"), window, cx);
-        let password = masked(tr!("request.auth_password_placeholder"), window, cx);
-        let apikey_key = plain(tr!("request.auth_key_placeholder"), window, cx);
-        let apikey_value = masked(tr!("request.auth_value_placeholder"), window, cx);
-        let aws_access_key = plain(tr!("request.aws_access_key_placeholder"), window, cx);
-        let aws_secret_key = masked(tr!("request.aws_secret_key_placeholder"), window, cx);
-        let aws_session_token = masked(tr!("request.aws_session_token_placeholder"), window, cx);
-        let aws_region = plain(tr!("request.aws_region_placeholder"), window, cx);
-        let aws_service = plain(tr!("request.aws_service_placeholder"), window, cx);
-        let oauth_token_url = plain(tr!("request.oauth_token_url_placeholder"), window, cx);
-        let oauth_auth_url = plain(tr!("request.oauth_auth_url_placeholder"), window, cx);
-        let oauth_client_id = plain(tr!("request.oauth_client_id_placeholder"), window, cx);
-        let oauth_client_secret =
-            masked(tr!("request.oauth_client_secret_placeholder"), window, cx);
-        let oauth_scope = plain(tr!("request.oauth_scope_placeholder"), window, cx);
-        let oauth_redirect_port = plain(tr!("request.oauth_redirect_port_placeholder"), window, cx);
+        let bearer = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder(tr!("request.auth_token_placeholder"))
+                .masked(true)
+        });
 
-        let mut subs = Vec::new();
-        for input in [
-            &bearer,
-            &username,
-            &password,
-            &apikey_key,
-            &apikey_value,
-            &aws_access_key,
-            &aws_secret_key,
-            &aws_session_token,
-            &aws_region,
-            &aws_service,
-            &oauth_token_url,
-            &oauth_auth_url,
-            &oauth_client_id,
-            &oauth_client_secret,
-            &oauth_scope,
-            &oauth_redirect_port,
-        ] {
-            subs.push(
-                cx.subscribe_in(input, window, |_, _, ev: &InputEvent, _, cx| {
-                    if matches!(ev, InputEvent::Change) {
-                        cx.emit(AuthEditorEvent::Changed);
-                    }
-                }),
-            );
-        }
-        // 占位符驻留在 InputState 里，切换界面语言时要自己刷新
-        subs.push(cx.observe_global_in::<Locale>(window, |this, window, cx| {
-            for (input, key) in [
-                (&this.bearer, "request.auth_token_placeholder"),
-                (&this.username, "request.auth_username_placeholder"),
-                (&this.password, "request.auth_password_placeholder"),
-                (&this.apikey_key, "request.auth_key_placeholder"),
-                (&this.apikey_value, "request.auth_value_placeholder"),
-                (&this.aws_access_key, "request.aws_access_key_placeholder"),
-                (&this.aws_secret_key, "request.aws_secret_key_placeholder"),
-                (
-                    &this.aws_session_token,
-                    "request.aws_session_token_placeholder",
-                ),
-                (&this.aws_region, "request.aws_region_placeholder"),
-                (&this.aws_service, "request.aws_service_placeholder"),
-                (&this.oauth_token_url, "request.oauth_token_url_placeholder"),
-                (&this.oauth_auth_url, "request.oauth_auth_url_placeholder"),
-                (&this.oauth_client_id, "request.oauth_client_id_placeholder"),
-                (
-                    &this.oauth_client_secret,
-                    "request.oauth_client_secret_placeholder",
-                ),
-                (&this.oauth_scope, "request.oauth_scope_placeholder"),
-                (
-                    &this.oauth_redirect_port,
-                    "request.oauth_redirect_port_placeholder",
-                ),
-            ] {
-                input.update(cx, |s, cx| s.set_placeholder(tr!(key), window, cx));
-            }
-        }));
+        let subs = vec![
+            cx.subscribe_in(&bearer, window, |_, _, ev: &InputEvent, _, cx| {
+                if matches!(ev, InputEvent::Change) {
+                    cx.emit(AuthEditorEvent::Changed);
+                }
+            }),
+            // 占位符驻留在 InputState 里，切换界面语言时只刷新已物化的输入框
+            cx.observe_global_in::<Locale>(window, Self::refresh_placeholders),
+        ];
 
         Self {
             mode: AuthMode::Inherit,
             bearer,
-            username,
-            password,
-            apikey_key,
-            apikey_value,
+            basic: None,
+            apikey: None,
             apikey_location: ApiKeyLocation::Header,
-            aws_access_key,
-            aws_secret_key,
-            aws_session_token,
-            aws_region,
-            aws_service,
+            aws: None,
             oauth_grant: OAuth2Grant::ClientCredentials,
-            oauth_token_url,
-            oauth_auth_url,
-            oauth_client_id,
-            oauth_client_secret,
-            oauth_scope,
-            oauth_redirect_port,
+            oauth2: None,
             reveal_secret: false,
             environment: TabEnvironment::Inherit,
             inherit_note: Box::new(|_| tr!("request.auth_inherit_none")),
@@ -192,6 +130,161 @@ impl AuthEditor {
             oauth_message: None,
             _subscriptions: subs,
         }
+    }
+
+    fn new_input(
+        &mut self,
+        placeholder: SharedString,
+        secret: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Entity<InputState> {
+        let masked = secret && !self.reveal_secret;
+        let input = cx.new(|cx| {
+            let state = InputState::new(window, cx).placeholder(placeholder);
+            if masked { state.masked(true) } else { state }
+        });
+        self._subscriptions.push(cx.subscribe_in(
+            &input,
+            window,
+            |_, _, ev: &InputEvent, _, cx| {
+                if matches!(ev, InputEvent::Change) {
+                    cx.emit(AuthEditorEvent::Changed);
+                }
+            },
+        ));
+        input
+    }
+
+    fn ensure_basic(&mut self, window: &mut Window, cx: &mut Context<Self>) -> &BasicInputs {
+        if self.basic.is_none() {
+            let username =
+                self.new_input(tr!("request.auth_username_placeholder"), false, window, cx);
+            let password =
+                self.new_input(tr!("request.auth_password_placeholder"), true, window, cx);
+            self.basic = Some(BasicInputs { username, password });
+        }
+        self.basic.as_ref().expect("initialized above")
+    }
+
+    fn ensure_apikey(&mut self, window: &mut Window, cx: &mut Context<Self>) -> &ApiKeyInputs {
+        if self.apikey.is_none() {
+            let key = self.new_input(tr!("request.auth_key_placeholder"), false, window, cx);
+            let value = self.new_input(tr!("request.auth_value_placeholder"), true, window, cx);
+            self.apikey = Some(ApiKeyInputs { key, value });
+        }
+        self.apikey.as_ref().expect("initialized above")
+    }
+
+    fn ensure_aws(&mut self, window: &mut Window, cx: &mut Context<Self>) -> &AwsSigV4Inputs {
+        if self.aws.is_none() {
+            let access_key =
+                self.new_input(tr!("request.aws_access_key_placeholder"), false, window, cx);
+            let secret_key =
+                self.new_input(tr!("request.aws_secret_key_placeholder"), true, window, cx);
+            let session_token = self.new_input(
+                tr!("request.aws_session_token_placeholder"),
+                true,
+                window,
+                cx,
+            );
+            let region = self.new_input(tr!("request.aws_region_placeholder"), false, window, cx);
+            let service = self.new_input(tr!("request.aws_service_placeholder"), false, window, cx);
+            self.aws = Some(AwsSigV4Inputs {
+                access_key,
+                secret_key,
+                session_token,
+                region,
+                service,
+            });
+        }
+        self.aws.as_ref().expect("initialized above")
+    }
+
+    fn ensure_oauth2(&mut self, window: &mut Window, cx: &mut Context<Self>) -> &OAuth2Inputs {
+        if self.oauth2.is_none() {
+            let token_url = self.new_input(
+                tr!("request.oauth_token_url_placeholder"),
+                false,
+                window,
+                cx,
+            );
+            let auth_url =
+                self.new_input(tr!("request.oauth_auth_url_placeholder"), false, window, cx);
+            let client_id = self.new_input(
+                tr!("request.oauth_client_id_placeholder"),
+                false,
+                window,
+                cx,
+            );
+            let client_secret = self.new_input(
+                tr!("request.oauth_client_secret_placeholder"),
+                true,
+                window,
+                cx,
+            );
+            let scope = self.new_input(tr!("request.oauth_scope_placeholder"), false, window, cx);
+            let redirect_port = self.new_input(
+                tr!("request.oauth_redirect_port_placeholder"),
+                false,
+                window,
+                cx,
+            );
+            self.oauth2 = Some(OAuth2Inputs {
+                token_url,
+                auth_url,
+                client_id,
+                client_secret,
+                scope,
+                redirect_port,
+            });
+        }
+        self.oauth2.as_ref().expect("initialized above")
+    }
+
+    fn refresh_placeholders(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let mut update = |input: &Entity<InputState>, key: &'static str| {
+            input.update(cx, |s, cx| s.set_placeholder(tr!(key), window, cx));
+        };
+        update(&self.bearer, "request.auth_token_placeholder");
+        if let Some(basic) = &self.basic {
+            update(&basic.username, "request.auth_username_placeholder");
+            update(&basic.password, "request.auth_password_placeholder");
+        }
+        if let Some(apikey) = &self.apikey {
+            update(&apikey.key, "request.auth_key_placeholder");
+            update(&apikey.value, "request.auth_value_placeholder");
+        }
+        if let Some(aws) = &self.aws {
+            update(&aws.access_key, "request.aws_access_key_placeholder");
+            update(&aws.secret_key, "request.aws_secret_key_placeholder");
+            update(&aws.session_token, "request.aws_session_token_placeholder");
+            update(&aws.region, "request.aws_region_placeholder");
+            update(&aws.service, "request.aws_service_placeholder");
+        }
+        if let Some(oauth) = &self.oauth2 {
+            update(&oauth.token_url, "request.oauth_token_url_placeholder");
+            update(&oauth.auth_url, "request.oauth_auth_url_placeholder");
+            update(&oauth.client_id, "request.oauth_client_id_placeholder");
+            update(
+                &oauth.client_secret,
+                "request.oauth_client_secret_placeholder",
+            );
+            update(&oauth.scope, "request.oauth_scope_placeholder");
+            update(
+                &oauth.redirect_port,
+                "request.oauth_redirect_port_placeholder",
+            );
+        }
+    }
+
+    /// Number of materialized `InputState` entities currently owned by this editor.
+    #[cfg(test)]
+    pub fn materialized_input_count(&self) -> usize {
+        1 + usize::from(self.basic.is_some()) * 2
+            + usize::from(self.apikey.is_some()) * 2
+            + usize::from(self.aws.is_some()) * 5
+            + usize::from(self.oauth2.is_some()) * 6
     }
 
     /// 「继承」模式下的说明文字（来源文件夹、生效的鉴权类型）。
@@ -219,59 +312,135 @@ impl AuthEditor {
                 token: value(&self.bearer),
             },
             AuthMode::Basic => AuthConfig::Basic {
-                username: value(&self.username),
-                password: value(&self.password),
+                username: self
+                    .basic
+                    .as_ref()
+                    .map(|b| value(&b.username))
+                    .unwrap_or_default(),
+                password: self
+                    .basic
+                    .as_ref()
+                    .map(|b| value(&b.password))
+                    .unwrap_or_default(),
             },
             AuthMode::Digest => AuthConfig::Digest {
-                username: value(&self.username),
-                password: value(&self.password),
+                username: self
+                    .basic
+                    .as_ref()
+                    .map(|b| value(&b.username))
+                    .unwrap_or_default(),
+                password: self
+                    .basic
+                    .as_ref()
+                    .map(|b| value(&b.password))
+                    .unwrap_or_default(),
             },
             AuthMode::ApiKey => AuthConfig::ApiKey {
-                key: value(&self.apikey_key),
-                value: value(&self.apikey_value),
+                key: self
+                    .apikey
+                    .as_ref()
+                    .map(|a| value(&a.key))
+                    .unwrap_or_default(),
+                value: self
+                    .apikey
+                    .as_ref()
+                    .map(|a| value(&a.value))
+                    .unwrap_or_default(),
                 location: self.apikey_location,
             },
             AuthMode::AwsSigV4 => AuthConfig::AwsSigV4 {
-                access_key: value(&self.aws_access_key),
-                secret_key: value(&self.aws_secret_key),
-                session_token: value(&self.aws_session_token),
-                region: value(&self.aws_region),
-                service: value(&self.aws_service),
+                access_key: self
+                    .aws
+                    .as_ref()
+                    .map(|a| value(&a.access_key))
+                    .unwrap_or_default(),
+                secret_key: self
+                    .aws
+                    .as_ref()
+                    .map(|a| value(&a.secret_key))
+                    .unwrap_or_default(),
+                session_token: self
+                    .aws
+                    .as_ref()
+                    .map(|a| value(&a.session_token))
+                    .unwrap_or_default(),
+                region: self
+                    .aws
+                    .as_ref()
+                    .map(|a| value(&a.region))
+                    .unwrap_or_default(),
+                service: self
+                    .aws
+                    .as_ref()
+                    .map(|a| value(&a.service))
+                    .unwrap_or_default(),
             },
             AuthMode::OAuth2 => AuthConfig::OAuth2 {
                 grant: self.oauth_grant,
-                token_url: value(&self.oauth_token_url),
-                auth_url: value(&self.oauth_auth_url),
-                client_id: value(&self.oauth_client_id),
-                client_secret: value(&self.oauth_client_secret),
-                scope: value(&self.oauth_scope),
+                token_url: self
+                    .oauth2
+                    .as_ref()
+                    .map(|o| value(&o.token_url))
+                    .unwrap_or_default(),
+                auth_url: self
+                    .oauth2
+                    .as_ref()
+                    .map(|o| value(&o.auth_url))
+                    .unwrap_or_default(),
+                client_id: self
+                    .oauth2
+                    .as_ref()
+                    .map(|o| value(&o.client_id))
+                    .unwrap_or_default(),
+                client_secret: self
+                    .oauth2
+                    .as_ref()
+                    .map(|o| value(&o.client_secret))
+                    .unwrap_or_default(),
+                scope: self
+                    .oauth2
+                    .as_ref()
+                    .map(|o| value(&o.scope))
+                    .unwrap_or_default(),
                 // 端口填错（非数字 / 越界）按随机处理，界面上有提示
-                redirect_port: value(&self.oauth_redirect_port).trim().parse().unwrap_or(0),
+                redirect_port: self
+                    .oauth2
+                    .as_ref()
+                    .and_then(|o| value(&o.redirect_port).trim().parse().ok())
+                    .unwrap_or(0),
             },
         }
     }
 
     /// 载入配置；不发 Changed（是程序设置，不是用户编辑）。
     pub fn set_config(&mut self, auth: &AuthConfig, window: &mut Window, cx: &mut Context<Self>) {
-        let mut set = |input: &Entity<InputState>, v: &str| {
-            input.update(cx, |s, cx| s.set_value(v.to_string(), window, cx));
-        };
         match auth {
             AuthConfig::Inherit => self.mode = AuthMode::Inherit,
             AuthConfig::None => self.mode = AuthMode::None,
             AuthConfig::Bearer { token } => {
                 self.mode = AuthMode::Bearer;
-                set(&self.bearer, token);
+                self.bearer
+                    .update(cx, |s, cx| s.set_value(token.clone(), window, cx));
             }
             AuthConfig::Basic { username, password } => {
                 self.mode = AuthMode::Basic;
-                set(&self.username, username);
-                set(&self.password, password);
+                let inputs = self.ensure_basic(window, cx);
+                inputs
+                    .username
+                    .update(cx, |s, cx| s.set_value(username.clone(), window, cx));
+                inputs
+                    .password
+                    .update(cx, |s, cx| s.set_value(password.clone(), window, cx));
             }
             AuthConfig::Digest { username, password } => {
                 self.mode = AuthMode::Digest;
-                set(&self.username, username);
-                set(&self.password, password);
+                let inputs = self.ensure_basic(window, cx);
+                inputs
+                    .username
+                    .update(cx, |s, cx| s.set_value(username.clone(), window, cx));
+                inputs
+                    .password
+                    .update(cx, |s, cx| s.set_value(password.clone(), window, cx));
             }
             AuthConfig::ApiKey {
                 key,
@@ -279,9 +448,14 @@ impl AuthEditor {
                 location,
             } => {
                 self.mode = AuthMode::ApiKey;
-                set(&self.apikey_key, key);
-                set(&self.apikey_value, value);
                 self.apikey_location = *location;
+                let inputs = self.ensure_apikey(window, cx);
+                inputs
+                    .key
+                    .update(cx, |s, cx| s.set_value(key.clone(), window, cx));
+                inputs
+                    .value
+                    .update(cx, |s, cx| s.set_value(value.clone(), window, cx));
             }
             AuthConfig::AwsSigV4 {
                 access_key,
@@ -291,11 +465,22 @@ impl AuthEditor {
                 service,
             } => {
                 self.mode = AuthMode::AwsSigV4;
-                set(&self.aws_access_key, access_key);
-                set(&self.aws_secret_key, secret_key);
-                set(&self.aws_session_token, session_token);
-                set(&self.aws_region, region);
-                set(&self.aws_service, service);
+                let inputs = self.ensure_aws(window, cx);
+                inputs
+                    .access_key
+                    .update(cx, |s, cx| s.set_value(access_key.clone(), window, cx));
+                inputs
+                    .secret_key
+                    .update(cx, |s, cx| s.set_value(secret_key.clone(), window, cx));
+                inputs
+                    .session_token
+                    .update(cx, |s, cx| s.set_value(session_token.clone(), window, cx));
+                inputs
+                    .region
+                    .update(cx, |s, cx| s.set_value(region.clone(), window, cx));
+                inputs
+                    .service
+                    .update(cx, |s, cx| s.set_value(service.clone(), window, cx));
             }
             AuthConfig::OAuth2 {
                 grant,
@@ -308,17 +493,30 @@ impl AuthEditor {
             } => {
                 self.mode = AuthMode::OAuth2;
                 self.oauth_grant = *grant;
-                set(&self.oauth_token_url, token_url);
-                set(&self.oauth_auth_url, auth_url);
-                set(&self.oauth_client_id, client_id);
-                set(&self.oauth_client_secret, client_secret);
-                set(&self.oauth_scope, scope);
                 let port = if *redirect_port == 0 {
                     String::new()
                 } else {
                     redirect_port.to_string()
                 };
-                set(&self.oauth_redirect_port, &port);
+                let inputs = self.ensure_oauth2(window, cx);
+                inputs
+                    .token_url
+                    .update(cx, |s, cx| s.set_value(token_url.clone(), window, cx));
+                inputs
+                    .auth_url
+                    .update(cx, |s, cx| s.set_value(auth_url.clone(), window, cx));
+                inputs
+                    .client_id
+                    .update(cx, |s, cx| s.set_value(client_id.clone(), window, cx));
+                inputs
+                    .client_secret
+                    .update(cx, |s, cx| s.set_value(client_secret.clone(), window, cx));
+                inputs
+                    .scope
+                    .update(cx, |s, cx| s.set_value(scope.clone(), window, cx));
+                inputs
+                    .redirect_port
+                    .update(cx, |s, cx| s.set_value(port, window, cx));
             }
         }
         cx.notify();
@@ -335,15 +533,28 @@ impl AuthEditor {
     pub fn toggle_secret(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.reveal_secret = !self.reveal_secret;
         let masked = !self.reveal_secret;
-        for field in [
-            &self.bearer,
-            &self.password,
-            &self.apikey_value,
-            &self.aws_secret_key,
-            &self.aws_session_token,
-            &self.oauth_client_secret,
-        ] {
-            field.update(cx, |s, cx| s.set_masked(masked, window, cx));
+        self.bearer
+            .update(cx, |s, cx| s.set_masked(masked, window, cx));
+        if let Some(basic) = &self.basic {
+            basic
+                .password
+                .update(cx, |s, cx| s.set_masked(masked, window, cx));
+        }
+        if let Some(apikey) = &self.apikey {
+            apikey
+                .value
+                .update(cx, |s, cx| s.set_masked(masked, window, cx));
+        }
+        if let Some(aws) = &self.aws {
+            aws.secret_key
+                .update(cx, |s, cx| s.set_masked(masked, window, cx));
+            aws.session_token
+                .update(cx, |s, cx| s.set_masked(masked, window, cx));
+        }
+        if let Some(oauth) = &self.oauth2 {
+            oauth
+                .client_secret
+                .update(cx, |s, cx| s.set_masked(masked, window, cx));
         }
         cx.notify();
     }
@@ -358,7 +569,11 @@ impl AuthEditor {
             | AuthMode::AwsSigV4
             | AuthMode::OAuth2 => Some("Authorization".to_string()),
             AuthMode::ApiKey => {
-                let key = self.apikey_key.read(cx).value().trim().to_string();
+                let key = self
+                    .apikey
+                    .as_ref()
+                    .map(|a| a.key.read(cx).value().trim().to_string())
+                    .unwrap_or_default();
                 (self.apikey_location == ApiKeyLocation::Header && !key.is_empty()).then_some(key)
             }
         }
@@ -491,7 +706,7 @@ impl AuthEditor {
         cx.notify();
     }
 
-    fn render_oauth2(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render_oauth2(&self, inputs: &OAuth2Inputs, cx: &mut Context<Self>) -> impl IntoElement {
         let muted = cx.theme().muted_foreground;
         let field = |label: SharedString, input: Input, cx: &App| {
             v_flex()
@@ -555,13 +770,13 @@ impl AuthEditor {
             .when(code, |el| {
                 el.child(field(
                     tr!("request.oauth_auth_url"),
-                    Input::new(&self.oauth_auth_url),
+                    Input::new(&inputs.auth_url),
                     cx,
                 ))
             })
             .child(field(
                 tr!("request.oauth_token_url"),
-                Input::new(&self.oauth_token_url),
+                Input::new(&inputs.token_url),
                 cx,
             ))
             .child(
@@ -569,12 +784,12 @@ impl AuthEditor {
                     .gap_3()
                     .child(field(
                         tr!("request.oauth_client_id"),
-                        Input::new(&self.oauth_client_id),
+                        Input::new(&inputs.client_id),
                         cx,
                     ))
                     .child(field(
                         tr!("request.oauth_client_secret"),
-                        Input::new(&self.oauth_client_secret).suffix(
+                        Input::new(&inputs.client_secret).suffix(
                             Button::new("auth-reveal-oauth-secret")
                                 .ghost()
                                 .xsmall()
@@ -597,13 +812,13 @@ impl AuthEditor {
                     .gap_3()
                     .child(field(
                         tr!("request.oauth_scope"),
-                        Input::new(&self.oauth_scope),
+                        Input::new(&inputs.scope),
                         cx,
                     ))
                     .when(code, |el| {
                         el.child(div().w(px(140.)).child(field(
                             tr!("request.oauth_redirect_port"),
-                            Input::new(&self.oauth_redirect_port),
+                            Input::new(&inputs.redirect_port),
                             cx,
                         )))
                     }),
@@ -698,8 +913,23 @@ impl AuthEditor {
 }
 
 impl Render for AuthEditor {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let mode = self.mode;
+        match mode {
+            AuthMode::Inherit | AuthMode::None | AuthMode::Bearer => {}
+            AuthMode::Basic | AuthMode::Digest => {
+                self.ensure_basic(window, cx);
+            }
+            AuthMode::ApiKey => {
+                self.ensure_apikey(window, cx);
+            }
+            AuthMode::AwsSigV4 => {
+                self.ensure_aws(window, cx);
+            }
+            AuthMode::OAuth2 => {
+                self.ensure_oauth2(window, cx);
+            }
+        }
         let reveal = self.reveal_secret;
         let overridden = self.overridden_header(cx);
         let muted = cx.theme().muted_foreground;
@@ -762,101 +992,329 @@ impl Render for AuthEditor {
                         cx,
                     ))
                     .into_any_element(),
-                AuthMode::Basic | AuthMode::Digest => v_flex()
-                    .gap_3()
-                    .max_w(px(560.))
-                    .child(field(
-                        tr!("request.auth_username_label"),
-                        Input::new(&self.username),
-                        cx,
-                    ))
-                    .child(field(
-                        tr!("request.auth_password_label"),
-                        Input::new(&self.password)
-                            .suffix(secret_toggle("auth-reveal-password", cx)),
-                        cx,
-                    ))
-                    .into_any_element(),
-                AuthMode::ApiKey => v_flex()
-                    .gap_3()
-                    .max_w(px(560.))
-                    .child(field(
-                        tr!("request.auth_key_label"),
-                        Input::new(&self.apikey_key),
-                        cx,
-                    ))
-                    .child(field(
-                        tr!("request.auth_value_label"),
-                        Input::new(&self.apikey_value)
-                            .suffix(secret_toggle("auth-reveal-apikey", cx)),
-                        cx,
-                    ))
-                    .child(
-                        v_flex()
-                            .gap_1p5()
-                            .child(section_label(tr!("request.auth_add_to_label"), cx))
-                            .child(
-                                h_flex().child(
-                                    TabBar::new("auth-apikey-location")
-                                        .segmented()
-                                        .small()
-                                        .selected_index(self.apikey_location.index())
-                                        .on_click(cx.listener(|this, ix: &usize, _, cx| {
-                                            let next = ApiKeyLocation::from_index(*ix);
-                                            if this.apikey_location != next {
-                                                this.apikey_location = next;
-                                                cx.emit(AuthEditorEvent::Changed);
-                                                cx.notify();
-                                            }
-                                        }))
-                                        .child(tr!("request.auth_location_header"))
-                                        .child(tr!("request.auth_location_query")),
+                AuthMode::Basic | AuthMode::Digest => {
+                    let inputs = self.basic.as_ref().expect("materialized above");
+                    v_flex()
+                        .gap_3()
+                        .max_w(px(560.))
+                        .child(field(
+                            tr!("request.auth_username_label"),
+                            Input::new(&inputs.username),
+                            cx,
+                        ))
+                        .child(field(
+                            tr!("request.auth_password_label"),
+                            Input::new(&inputs.password)
+                                .suffix(secret_toggle("auth-reveal-password", cx)),
+                            cx,
+                        ))
+                        .into_any_element()
+                }
+                AuthMode::ApiKey => {
+                    let inputs = self.apikey.as_ref().expect("materialized above");
+                    v_flex()
+                        .gap_3()
+                        .max_w(px(560.))
+                        .child(field(
+                            tr!("request.auth_key_label"),
+                            Input::new(&inputs.key),
+                            cx,
+                        ))
+                        .child(field(
+                            tr!("request.auth_value_label"),
+                            Input::new(&inputs.value)
+                                .suffix(secret_toggle("auth-reveal-apikey", cx)),
+                            cx,
+                        ))
+                        .child(
+                            v_flex()
+                                .gap_1p5()
+                                .child(section_label(tr!("request.auth_add_to_label"), cx))
+                                .child(
+                                    h_flex().child(
+                                        TabBar::new("auth-apikey-location")
+                                            .segmented()
+                                            .small()
+                                            .selected_index(self.apikey_location.index())
+                                            .on_click(cx.listener(|this, ix: &usize, _, cx| {
+                                                let next = ApiKeyLocation::from_index(*ix);
+                                                if this.apikey_location != next {
+                                                    this.apikey_location = next;
+                                                    cx.emit(AuthEditorEvent::Changed);
+                                                    cx.notify();
+                                                }
+                                            }))
+                                            .child(tr!("request.auth_location_header"))
+                                            .child(tr!("request.auth_location_query")),
+                                    ),
                                 ),
-                            ),
-                    )
-                    .into_any_element(),
-                AuthMode::OAuth2 => self.render_oauth2(cx).into_any_element(),
-                AuthMode::AwsSigV4 => v_flex()
-                    .gap_3()
-                    .max_w(px(560.))
-                    .child(field(
-                        tr!("request.aws_access_key"),
-                        Input::new(&self.aws_access_key),
-                        cx,
-                    ))
-                    .child(field(
-                        tr!("request.aws_secret_key"),
-                        Input::new(&self.aws_secret_key)
-                            .suffix(secret_toggle("auth-reveal-aws-secret", cx)),
-                        cx,
-                    ))
-                    .child(
-                        h_flex()
-                            .gap_3()
-                            .child(div().flex_1().child(field(
-                                tr!("request.aws_region"),
-                                Input::new(&self.aws_region),
-                                cx,
-                            )))
-                            .child(div().flex_1().child(field(
-                                tr!("request.aws_service"),
-                                Input::new(&self.aws_service),
-                                cx,
-                            ))),
-                    )
-                    .child(field(
-                        tr!("request.aws_session_token"),
-                        Input::new(&self.aws_session_token)
-                            .suffix(secret_toggle("auth-reveal-aws-token", cx)),
-                        cx,
-                    ))
-                    .child(
-                        div()
-                            .text_xs()
-                            .text_color(muted)
-                            .child(tr!("request.aws_sigv4_hint")),
-                    )
-                    .into_any_element(),
+                        )
+                        .into_any_element()
+                }
+                AuthMode::OAuth2 => {
+                    let inputs = self.oauth2.as_ref().expect("materialized above");
+                    self.render_oauth2(inputs, cx).into_any_element()
+                }
+                AuthMode::AwsSigV4 => {
+                    let inputs = self.aws.as_ref().expect("materialized above");
+                    v_flex()
+                        .gap_3()
+                        .max_w(px(560.))
+                        .child(field(
+                            tr!("request.aws_access_key"),
+                            Input::new(&inputs.access_key),
+                            cx,
+                        ))
+                        .child(field(
+                            tr!("request.aws_secret_key"),
+                            Input::new(&inputs.secret_key)
+                                .suffix(secret_toggle("auth-reveal-aws-secret", cx)),
+                            cx,
+                        ))
+                        .child(
+                            h_flex()
+                                .gap_3()
+                                .child(div().flex_1().child(field(
+                                    tr!("request.aws_region"),
+                                    Input::new(&inputs.region),
+                                    cx,
+                                )))
+                                .child(div().flex_1().child(field(
+                                    tr!("request.aws_service"),
+                                    Input::new(&inputs.service),
+                                    cx,
+                                ))),
+                        )
+                        .child(field(
+                            tr!("request.aws_session_token"),
+                            Input::new(&inputs.session_token)
+                                .suffix(secret_toggle("auth-reveal-aws-token", cx)),
+                            cx,
+                        ))
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(muted)
+                                .child(tr!("request.aws_sigv4_hint")),
+                        )
+                        .into_any_element()
+                }
             })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use getcat_core::model::LanguagePref;
+    use gpui_kit::{EmptyView, TestAppContext, point, size};
+
+    #[gpui_kit::test]
+    fn lazy_inputs_materialize_only_for_active_modes_and_round_trip(cx: &mut TestAppContext) {
+        let _locale = crate::i18n::locale_test_lock();
+        cx.update(gpui_kit::init);
+        let (_, visual_cx) = cx.add_window_view(|_, _| EmptyView);
+        let auth = visual_cx.update(|window, cx| cx.new(|cx| AuthEditor::new(window, cx)));
+
+        // Fresh Inherit editor only has eager bearer (1), none of the 15 lazy inputs.
+        visual_cx.read(|app| {
+            let a = auth.read(app);
+            assert_eq!(a.materialized_input_count(), 1);
+            assert_eq!(a.config(app), AuthConfig::Inherit);
+        });
+
+        // Inherit / None keep all lazy inputs unmaterialized.
+        visual_cx.update(|window, cx| {
+            auth.update(cx, |a, cx| {
+                a.set_config(&AuthConfig::None, window, cx);
+                assert_eq!(a.materialized_input_count(), 1);
+                assert_eq!(a.config(cx), AuthConfig::None);
+            });
+        });
+
+        // Basic materializes only basic (2 inputs -> total 3).
+        let basic = AuthConfig::Basic {
+            username: "alice".into(),
+            password: "secret".into(),
+        };
+        visual_cx.update(|window, cx| {
+            auth.update(cx, |a, cx| {
+                a.set_config(&basic, window, cx);
+                assert_eq!(a.materialized_input_count(), 3);
+                assert_eq!(a.config(cx), basic);
+                assert!(
+                    a.basic
+                        .as_ref()
+                        .unwrap()
+                        .password
+                        .read(cx)
+                        .presentation()
+                        .is_masked()
+                );
+                // Revealing secrets applies to already-materialized AND future lazy inputs.
+                a.toggle_secret(window, cx);
+                assert!(
+                    !a.basic
+                        .as_ref()
+                        .unwrap()
+                        .password
+                        .read(cx)
+                        .presentation()
+                        .is_masked()
+                );
+            });
+        });
+
+        // ApiKey materializes its 2 inputs with reveal_secret=true already respected.
+        let apikey = AuthConfig::ApiKey {
+            key: "X-API-Key".into(),
+            value: "k123".into(),
+            location: ApiKeyLocation::Header,
+        };
+        visual_cx.update(|window, cx| {
+            auth.update(cx, |a, cx| {
+                a.set_config(&apikey, window, cx);
+                assert_eq!(a.materialized_input_count(), 5);
+                assert_eq!(a.config(cx), apikey);
+                assert_eq!(a.target_header(cx).as_deref(), Some("X-API-Key"));
+                assert!(
+                    !a.apikey
+                        .as_ref()
+                        .unwrap()
+                        .value
+                        .read(cx)
+                        .presentation()
+                        .is_masked()
+                );
+            });
+        });
+
+        // AWS SigV4 and OAuth2 round-trip accurately when materialized.
+        let aws = AuthConfig::AwsSigV4 {
+            access_key: "AKIA".into(),
+            secret_key: "SEC".into(),
+            session_token: "TOK".into(),
+            region: "us-east-1".into(),
+            service: "s3".into(),
+        };
+        visual_cx.update(|window, cx| {
+            auth.update(cx, |a, cx| {
+                a.set_config(&aws, window, cx);
+                assert_eq!(a.materialized_input_count(), 10);
+                assert_eq!(a.config(cx), aws);
+            });
+        });
+
+        let oauth = AuthConfig::OAuth2 {
+            grant: OAuth2Grant::AuthorizationCode,
+            token_url: "https://auth.example/token".into(),
+            auth_url: "https://auth.example/authorize".into(),
+            client_id: "cid".into(),
+            client_secret: "csec".into(),
+            scope: "read".into(),
+            redirect_port: 8787,
+        };
+        visual_cx.update(|window, cx| {
+            auth.update(cx, |a, cx| {
+                a.set_config(&oauth, window, cx);
+                assert_eq!(a.materialized_input_count(), 16);
+                assert_eq!(a.config(cx), oauth);
+            });
+        });
+    }
+
+    #[gpui_kit::test]
+    fn switching_mode_and_rendering_materializes_inputs_on_demand(cx: &mut TestAppContext) {
+        let _locale = crate::i18n::locale_test_lock();
+        cx.update(gpui_kit::init);
+        let (_, visual_cx) = cx.add_window_view(|_, _| EmptyView);
+        let auth = visual_cx.update(|window, cx| cx.new(|cx| AuthEditor::new(window, cx)));
+
+        visual_cx.update(|_, cx| {
+            auth.update(cx, |a, cx| {
+                a.set_mode(AuthMode::AwsSigV4, cx);
+                // Before render, inputs are not materialized yet, but config() still works.
+                assert_eq!(a.materialized_input_count(), 1);
+                assert_eq!(
+                    a.config(cx),
+                    AuthConfig::AwsSigV4 {
+                        access_key: String::new(),
+                        secret_key: String::new(),
+                        session_token: String::new(),
+                        region: String::new(),
+                        service: String::new(),
+                    }
+                );
+            });
+        });
+
+        visual_cx.draw(point(px(0.), px(0.)), size(px(640.), px(480.)), |_, _| {
+            auth.clone().into_any_element()
+        });
+
+        visual_cx.read(|app| {
+            assert_eq!(auth.read(app).materialized_input_count(), 6);
+        });
+    }
+
+    #[gpui_kit::test]
+    fn locale_switch_refreshes_materialized_placeholders_without_materializing_lazy_modes(
+        cx: &mut TestAppContext,
+    ) {
+        let _locale = crate::i18n::locale_test_lock();
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            crate::i18n::apply(LanguagePref::English, cx);
+        });
+        let (_, visual_cx) = cx.add_window_view(|_, _| EmptyView);
+        let auth = visual_cx.update(|window, cx| cx.new(|cx| AuthEditor::new(window, cx)));
+
+        visual_cx.update(|window, cx| {
+            auth.update(cx, |a, cx| {
+                a.set_config(
+                    &AuthConfig::Basic {
+                        username: String::new(),
+                        password: String::new(),
+                    },
+                    window,
+                    cx,
+                );
+            });
+        });
+        visual_cx.read(|app| {
+            let a = auth.read(app);
+            assert_eq!(a.materialized_input_count(), 3);
+            assert_eq!(
+                a.basic
+                    .as_ref()
+                    .unwrap()
+                    .username
+                    .read(app)
+                    .presentation()
+                    .placeholder()
+                    .as_ref(),
+                tr!("request.auth_username_placeholder").as_ref()
+            );
+        });
+
+        visual_cx.update(|_, cx| crate::i18n::apply(LanguagePref::Chinese, cx));
+        visual_cx.run_until_parked();
+        visual_cx.read(|app| {
+            let a = auth.read(app);
+            // Switching locale must not materialize unused modes.
+            assert_eq!(a.materialized_input_count(), 3);
+            assert_eq!(
+                a.basic
+                    .as_ref()
+                    .unwrap()
+                    .username
+                    .read(app)
+                    .presentation()
+                    .placeholder()
+                    .as_ref(),
+                tr!("request.auth_username_placeholder").as_ref()
+            );
+        });
+        visual_cx.update(|_, cx| crate::i18n::apply(LanguagePref::English, cx));
     }
 }

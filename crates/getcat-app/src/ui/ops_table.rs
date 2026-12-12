@@ -202,9 +202,10 @@ struct OpsRow {
     kind: PostRowKind,
     scope: VarScope,
     op: AssertOp,
-    kind_select: Entity<LabelSelect>,
+    /// Only materialized for `OpsMode::Post`; `OpsMode::Pre` never renders kind/op selectors.
+    kind_select: Option<Entity<LabelSelect>>,
     scope_select: Entity<LabelSelect>,
-    op_select: Entity<LabelSelect>,
+    op_select: Option<Entity<LabelSelect>>,
     a: Entity<InputState>,
     b: Entity<InputState>,
     _subs: Vec<Subscription>,
@@ -213,6 +214,9 @@ struct OpsRow {
 pub struct OpsTable {
     mode: OpsMode,
     rows: Vec<OpsRow>,
+    /// When true, defer creating the trailing editable empty row until the table is first
+    /// rendered or populated with non-empty data.
+    defer_empty_row: bool,
     /// 下拉项与占位符都驻留在实体里，切换界面语言时由这个订阅整表重建。
     _locale_sub: Subscription,
 }
@@ -237,14 +241,24 @@ fn selected_row(sel: &Entity<LabelSelect>, cx: &App) -> usize {
 
 impl OpsTable {
     pub fn new(mode: OpsMode, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let locale_sub = cx.observe_global_in::<Locale>(window, Self::refresh_locale);
-        let mut this = Self {
-            mode,
-            rows: Vec::new(),
-            _locale_sub: locale_sub,
-        };
+        let mut this = Self::new_empty(mode, window, cx);
+        this.defer_empty_row = false;
         this.push_empty_row(window, cx);
         this
+    }
+
+    /// Creates an empty ops table with zero initial rows (`InputState` / `SelectState` entities).
+    ///
+    /// The trailing editable empty row is materialized lazily on first render or when non-empty
+    /// operations are loaded.
+    pub fn new_empty(mode: OpsMode, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let locale_sub = cx.observe_global_in::<Locale>(window, Self::refresh_locale);
+        Self {
+            mode,
+            rows: Vec::new(),
+            defer_empty_row: true,
+            _locale_sub: locale_sub,
+        }
     }
 
     /// 界面语言变了：下拉项与占位符都是文案，整表重建（行数少，代价可忽略）。
@@ -274,8 +288,10 @@ impl OpsTable {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let kind_select = cx.new(|cx| {
-            SelectState::new(kind_items(), Some(IndexPath::new(kind.index())), window, cx)
+        let kind_select = (self.mode == OpsMode::Post).then(|| {
+            cx.new(|cx| {
+                SelectState::new(kind_items(), Some(IndexPath::new(kind.index())), window, cx)
+            })
         });
         let scope_select = cx.new(|cx| {
             SelectState::new(
@@ -285,8 +301,9 @@ impl OpsTable {
                 cx,
             )
         });
-        let op_select =
-            cx.new(|cx| SelectState::new(op_items(), Some(IndexPath::new(op.index())), window, cx));
+        let op_select = (self.mode == OpsMode::Post).then(|| {
+            cx.new(|cx| SelectState::new(op_items(), Some(IndexPath::new(op.index())), window, cx))
+        });
         let (a_ph, b_ph) = self.placeholders(kind);
         let a_state = cx.new(|cx| {
             InputState::new(window, cx)
@@ -300,54 +317,54 @@ impl OpsTable {
         });
         // 订阅里不捕获行号：删掉前面的行后，后面的行整体上移，创建时记下的行号就指错了行。
         // 一律按下拉实体找回它所在的行，找不到（行已删）就忽略。
-        let subs = vec![
-            cx.subscribe_in(
-                &kind_select,
+        let mut subs = Vec::with_capacity(5);
+        if let Some(kind_select) = &kind_select {
+            subs.push(cx.subscribe_in(
+                kind_select,
                 window,
                 |this, sel, _: &SelectEvent<Vec<SharedString>>, window, cx| {
-                    let Some(ix) = this.rows.iter().position(|r| r.kind_select == *sel) else {
+                    let Some(ix) = this
+                        .rows
+                        .iter()
+                        .position(|r| r.kind_select.as_ref() == Some(sel))
+                    else {
                         return;
                     };
                     let kind = PostRowKind::from_index(selected_row(sel, cx));
                     this.set_row_kind(ix, kind, window, cx);
                 },
-            ),
-            cx.subscribe_in(
-                &scope_select,
-                window,
-                |this, sel, _: &SelectEvent<Vec<SharedString>>, window, cx| {
-                    let scope = VarScope::from_index(selected_row(sel, cx));
-                    let Some(ix) = this.rows.iter().position(|r| r.scope_select == *sel) else {
-                        return;
-                    };
-                    if this.rows[ix].scope == scope {
-                        return;
-                    }
-                    let was_empty = this.row_is_empty_at(ix, cx);
-                    this.rows[ix].scope = scope;
-                    this.after_row_select_change(ix, was_empty, window, cx);
-                },
-            ),
-            cx.subscribe_in(
-                &op_select,
+            ));
+        }
+        subs.push(cx.subscribe_in(
+            &scope_select,
+            window,
+            |this, sel, _: &SelectEvent<Vec<SharedString>>, window, cx| {
+                let scope = VarScope::from_index(selected_row(sel, cx));
+                let Some(ix) = this.rows.iter().position(|r| r.scope_select == *sel) else {
+                    return;
+                };
+                this.set_row_scope(ix, scope, window, cx);
+            },
+        ));
+        if let Some(op_select) = &op_select {
+            subs.push(cx.subscribe_in(
+                op_select,
                 window,
                 |this, sel, _: &SelectEvent<Vec<SharedString>>, window, cx| {
                     let op = AssertOp::from_index(selected_row(sel, cx));
-                    let Some(ix) = this.rows.iter().position(|r| r.op_select == *sel) else {
+                    let Some(ix) = this
+                        .rows
+                        .iter()
+                        .position(|r| r.op_select.as_ref() == Some(sel))
+                    else {
                         return;
                     };
-                    if this.rows[ix].op == op {
-                        return;
-                    }
-                    // 算子决定期望值输入框是否生效（Exists），可能改变这一行是否为空
-                    let was_empty = this.row_is_empty_at(ix, cx);
-                    this.rows[ix].op = op;
-                    this.after_row_select_change(ix, was_empty, window, cx);
+                    this.set_row_op(ix, op, window, cx);
                 },
-            ),
-            cx.subscribe_in(&a_state, window, Self::on_input_event),
-            cx.subscribe_in(&b_state, window, Self::on_input_event),
-        ];
+            ));
+        }
+        subs.push(cx.subscribe_in(&a_state, window, Self::on_input_event));
+        subs.push(cx.subscribe_in(&b_state, window, Self::on_input_event));
         self.rows.push(OpsRow {
             enabled,
             kind,
@@ -447,6 +464,7 @@ impl OpsTable {
     }
 
     fn ensure_trailing_empty_row(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.defer_empty_row = false;
         let last_is_empty = self
             .rows
             .last()
@@ -458,7 +476,7 @@ impl OpsTable {
         }
     }
 
-    fn set_row_kind(
+    pub fn set_row_kind(
         &mut self,
         ix: usize,
         kind: PostRowKind,
@@ -479,6 +497,43 @@ impl OpsTable {
             .update(cx, |s, cx| s.set_placeholder(a_ph, window, cx));
         row.b
             .update(cx, |s, cx| s.set_placeholder(b_ph, window, cx));
+        self.after_row_select_change(ix, was_empty, window, cx);
+    }
+
+    pub fn set_row_scope(
+        &mut self,
+        ix: usize,
+        scope: VarScope,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(row) = self.rows.get(ix) else {
+            return;
+        };
+        if row.scope == scope {
+            return;
+        }
+        let was_empty = self.row_is_empty(row, cx);
+        self.rows[ix].scope = scope;
+        self.after_row_select_change(ix, was_empty, window, cx);
+    }
+
+    pub fn set_row_op(
+        &mut self,
+        ix: usize,
+        op: AssertOp,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(row) = self.rows.get(ix) else {
+            return;
+        };
+        if row.op == op {
+            return;
+        }
+        // 算子决定期望值输入框是否生效（Exists），可能改变这一行是否为空
+        let was_empty = self.row_is_empty(row, cx);
+        self.rows[ix].op = op;
         self.after_row_select_change(ix, was_empty, window, cx);
     }
 
@@ -542,7 +597,10 @@ impl OpsTable {
                 cx,
             );
         }
-        self.push_empty_row(window, cx);
+        if !ops.is_empty() || !self.defer_empty_row {
+            self.defer_empty_row = false;
+            self.push_empty_row(window, cx);
+        }
         cx.notify();
     }
 
@@ -569,7 +627,10 @@ impl OpsTable {
             let (a, b) = row_texts(op);
             self.push_row(op.enabled, kind, scope, aop, &a, &b, window, cx);
         }
-        self.push_empty_row(window, cx);
+        if !ops.is_empty() || !self.defer_empty_row {
+            self.defer_empty_row = false;
+            self.push_empty_row(window, cx);
+        }
         cx.notify();
     }
 
@@ -588,7 +649,10 @@ impl OpsTable {
 
     #[cfg(test)]
     pub fn row_kind_select(&self, ix: usize) -> Entity<LabelSelect> {
-        self.rows[ix].kind_select.clone()
+        self.rows[ix]
+            .kind_select
+            .clone()
+            .expect("kind_select only exists for OpsMode::Post")
     }
 
     #[cfg(test)]
@@ -598,7 +662,16 @@ impl OpsTable {
 
     #[cfg(test)]
     pub fn row_op_select(&self, ix: usize) -> Entity<LabelSelect> {
-        self.rows[ix].op_select.clone()
+        self.rows[ix]
+            .op_select
+            .clone()
+            .expect("op_select only exists for OpsMode::Post")
+    }
+
+    #[cfg(test)]
+    pub fn row_select_entity_count(&self, ix: usize) -> usize {
+        let row = &self.rows[ix];
+        1 + usize::from(row.kind_select.is_some()) + usize::from(row.op_select.is_some())
     }
 
     #[cfg(test)]
@@ -655,6 +728,9 @@ impl OpsTable {
             )
             .when(mode == OpsMode::Post, |h| {
                 let label = row_aria_label(ix, &tr!("ops.kind_aria"));
+                let Some(kind_select) = &row.kind_select else {
+                    return h;
+                };
                 h.child(
                     // Select 外层无条件 size_full()，必须用定宽 flex_none 容器约束
                     div()
@@ -663,11 +739,7 @@ impl OpsTable {
                         .aria_label(label.clone())
                         .w_40()
                         .flex_none()
-                        .child(
-                            Select::new(&row.kind_select)
-                                .small()
-                                .accessibility_label(label),
-                        ),
+                        .child(Select::new(kind_select).small().accessibility_label(label)),
                 )
             })
             .child(
@@ -689,6 +761,11 @@ impl OpsTable {
                         tr!("ops.scope_aria")
                     },
                 );
+                let select_entity = if is_assert_row {
+                    row.op_select.as_ref().unwrap_or(&row.scope_select)
+                } else {
+                    &row.scope_select
+                };
                 div()
                     .id(("ops-scope-or-op", ix))
                     .role(Role::Group)
@@ -696,13 +773,9 @@ impl OpsTable {
                     .w_32()
                     .flex_none()
                     .child(
-                        Select::new(if is_assert_row {
-                            &row.op_select
-                        } else {
-                            &row.scope_select
-                        })
-                        .small()
-                        .accessibility_label(label),
+                        Select::new(select_entity)
+                            .small()
+                            .accessibility_label(label),
                     )
             })
             .child(
@@ -742,7 +815,11 @@ impl OpsTable {
 }
 
 impl Render for OpsTable {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.rows.is_empty() {
+            self.defer_empty_row = false;
+            self.push_empty_row(window, cx);
+        }
         let hint = match self.mode {
             OpsMode::Pre => tr!("ops.pre_hint"),
             OpsMode::Post => tr!("ops.post_hint"),
@@ -832,5 +909,44 @@ mod tests {
                 },
             }
         );
+    }
+
+    #[gpui_kit::test]
+    fn pre_mode_skips_unused_kind_and_op_selects_and_new_empty_defers_row(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        cx.update(gpui_kit::init);
+        let (_, visual_cx) = cx.add_window_view(|_, _| gpui_kit::EmptyView);
+
+        let pre =
+            visual_cx.update(|window, cx| cx.new(|cx| OpsTable::new(OpsMode::Pre, window, cx)));
+        visual_cx.read(|app| {
+            assert_eq!(pre.read(app).row_count(), 1);
+            assert_eq!(pre.read(app).row_select_entity_count(0), 1);
+        });
+
+        let post_lazy = visual_cx
+            .update(|window, cx| cx.new(|cx| OpsTable::new_empty(OpsMode::Post, window, cx)));
+        visual_cx.read(|app| {
+            assert_eq!(post_lazy.read(app).row_count(), 0);
+            assert!(post_lazy.read(app).post_ops(app).is_empty());
+        });
+
+        // Empty programmatic loads keep deferred table at zero rows.
+        visual_cx.update(|window, cx| {
+            post_lazy.update(cx, |t, cx| t.set_post_ops(&[], window, cx));
+        });
+        visual_cx.read(|app| assert_eq!(post_lazy.read(app).row_count(), 0));
+
+        // First render materializes the editable trailing empty row.
+        visual_cx.draw(
+            gpui_kit::point(gpui_kit::px(0.), gpui_kit::px(0.)),
+            gpui_kit::size(gpui_kit::px(640.), gpui_kit::px(240.)),
+            |_, _| post_lazy.clone().into_any_element(),
+        );
+        visual_cx.read(|app| {
+            assert_eq!(post_lazy.read(app).row_count(), 1);
+            assert_eq!(post_lazy.read(app).row_select_entity_count(0), 3);
+        });
     }
 }
