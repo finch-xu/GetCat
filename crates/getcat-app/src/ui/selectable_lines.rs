@@ -266,6 +266,25 @@ impl LinesSelection {
         TextSelection::clear(window, cx);
     }
 
+    /// Drops any pinned `Arc<TextDoc>` and local selection state without requiring a `Window`
+    /// (used by window-less teardown paths such as `RequestTab::cancel`).
+    pub fn clear_doc(&self) {
+        self.shared.doc.borrow_mut().take();
+        self.shared.snapshot.set(None);
+        self.shared.select_all.set(false);
+        self.shared.anchor_col.set(None);
+        self.shared.cursor_col.set(None);
+        let mut frame = self.shared.frame.borrow_mut();
+        frame.lines.clear();
+        frame.runs.clear();
+        frame.ranges = None;
+    }
+
+    #[cfg(test)]
+    pub fn has_doc(&self) -> bool {
+        self.shared.doc.borrow().is_some()
+    }
+
     /// ⌘A：整份文档进入选中态（引擎用它决定 ⌘C 时要不要问本参与者要文本）。
     pub fn select_all(&self, window: &mut Window, cx: &mut App) {
         if self.shared.doc.borrow().is_none() {

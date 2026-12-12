@@ -9,6 +9,7 @@ use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
 use getcat_core::body::jsonc::pretty_jsonc;
+use getcat_core::body::pretty::{pretty_json_to_text_doc, pretty_json_to_text_doc_cancellable};
 use getcat_core::body::tier::{ViewTier, mib_label};
 use getcat_core::detect::SNIFF_LEN;
 use getcat_core::folders::effective::{EffectiveSources, ScriptUnit};
@@ -51,8 +52,8 @@ use crate::state::diagnostics::DiagSession;
 use crate::state::graphql::{GraphQlCompletions, SchemaSlot, SchemaStatus};
 use crate::state::mcp::{McpConnectRequested, McpSession};
 use crate::state::response::{
-    CancelFlag, OpsReport, PostScriptContext, Prepared, ResponseState, ResponseView, SseLive,
-    prepare_guarded_with_scripts,
+    CancelFlag, OpsReport, PRETTY_SYNC_REHYDRATE_MAX_BYTES, PostScriptContext, Prepared,
+    ResponseState, ResponseView, SseLive, prepare_guarded_with_scripts,
 };
 use crate::state::response_filter::ResponseFilter;
 use crate::state::settings;
@@ -62,6 +63,7 @@ use crate::state::websocket::WsConn;
 use crate::ui::auth_editor::{AuthEditor, AuthEditorEvent};
 use crate::ui::kv_table::{KvPlaceholder, KvTable, KvTableEvent};
 use crate::ui::ops_table::{OpsMode, OpsTable, OpsTableEvent};
+use crate::ui::response_pane::SseLiveView;
 use crate::ui::result_viewer::{
     MARKDOWN_RENDER_LIMIT, PreparedResult, ResultFormat, ResultViewerState, ViewMode,
     is_markdown_content_type, prepare_result,
@@ -254,9 +256,13 @@ impl BodyMode {
     }
 }
 
-/// Coalescing window for SSE live chunk `cx.notify()` bursts (30 Hz in default, ~120 Hz in quality).
-const SSE_NOTIFY_INTERVAL: Duration = Duration::from_millis(33);
-const SSE_NOTIFY_INTERVAL_QUALITY: Duration = Duration::from_millis(8);
+/// Coalescing window for SSE live chunk delta pushes (20 Hz in default, ~30 Hz in quality).
+const SSE_NOTIFY_INTERVAL: Duration = Duration::from_millis(50);
+const SSE_NOTIFY_INTERVAL_QUALITY: Duration = Duration::from_millis(33);
+
+/// Responses larger than 1 MiB schedule a debounced background heap trim when cleared or replaced.
+const LARGE_RESPONSE_TRIM_BYTES: u64 = 1024 * 1024;
+const HEAP_TRIM_DEBOUNCE: Duration = Duration::from_millis(300);
 
 /// 文本 Body 超过此大小时提示改用文件 Body（spec §6.5）。
 pub const BODY_HINT_BYTES: usize = 10 * 1024 * 1024;
@@ -568,6 +574,11 @@ pub struct RequestTab {
     pub generation: u64,
     /// 去抖中的草稿写入任务；每次改动替换（drop 即取消旧计时器）。
     draft_save: Option<Task<()>>,
+    /// On-demand background JSON pretty-printing task (for >16 MiB responses or large rehydration);
+    /// dropping it cancels the worker at the next checkpoint.
+    pretty_task: Option<(Task<()>, CancelFlag)>,
+    /// Debounced background heap-trim task after clearing or replacing a large response.
+    heap_trim_task: Option<Task<()>>,
     /// Focus target of the dock panel this tab lives in.
     focus_handle: FocusHandle,
     /// Width of the pane this tab was last drawn in; written during prepaint.
@@ -761,6 +772,8 @@ impl RequestTab {
             filter,
             generation: 0,
             draft_save: None,
+            pretty_task: None,
+            heap_trim_task: None,
             focus_handle: cx.focus_handle(),
             pane_width: Rc::new(Cell::new(0.)),
             _subs: subs,
@@ -1392,6 +1405,7 @@ impl RequestTab {
     /// tab is deactivated so background tabs do not retain C-heap tree-sitter state or duplicate
     /// response buffers. `BodyStore` stays intact for instant re-hydration on reactivation.
     pub(crate) fn dehydrate_response(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.pretty_task = None;
         self.response_editor = None;
         self.lines_selection.set_doc(None, window, cx);
         self.filter.dehydrate();
@@ -1405,11 +1419,18 @@ impl RequestTab {
     /// becomes active again or is rendered.
     pub(crate) fn rehydrate_response(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let mut needs_filter_rerun = false;
-        if let ResponseState::Done { body, view, .. } = &mut self.response
-            && view.pretty_dehydrated
-        {
-            view.rehydrate(body);
-            needs_filter_rerun = true;
+        let mut needs_async_pretty = false;
+        if let ResponseState::Done { body, view, .. } = &mut self.response {
+            if view.pretty_dehydrated {
+                needs_async_pretty = view.rehydrate(body);
+                needs_filter_rerun = true;
+            }
+            if (!self.pretty || needs_async_pretty) && view.raw.is_none() {
+                view.ensure_raw(body);
+            }
+        }
+        if needs_async_pretty && self.pretty {
+            self.start_pretty_json_task(window, cx);
         }
         if let ResponseState::Done { view, .. } = &self.response {
             if let Some(doc) = self.current_doc(view) {
@@ -1430,6 +1451,67 @@ impl RequestTab {
                 self.apply_response_filter(window, cx);
             }
         }
+    }
+
+    fn should_trim_previous_response(&self) -> bool {
+        matches!(
+            &self.response,
+            ResponseState::Done { body, .. } if body.len() > LARGE_RESPONSE_TRIM_BYTES
+        )
+    }
+
+    /// Schedules a debounced background allocator purge after releasing a large response so freed
+    /// pages return to the OS without stalling the UI thread.
+    fn schedule_heap_trim(&mut self, cx: &mut Context<Self>) {
+        if cfg!(test) {
+            return;
+        }
+        self.heap_trim_task = Some(cx.spawn(async move |_, cx| {
+            cx.background_executor().timer(HEAP_TRIM_DEBOUNCE).await;
+            cx.background_spawn(async { crate::mem::trim_heap() }).await;
+        }));
+    }
+
+    /// Formats an in-memory JSON response on a background thread (used for >16 MiB responses when
+    /// the user toggles to Pretty on demand, or when re-hydrating a large JSON tab).
+    fn start_pretty_json_task(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(bytes) = (match &self.response {
+            ResponseState::Done { body, view, .. } if view.can_pretty && view.pretty.is_none() => {
+                body.memory_bytes()
+            }
+            _ => None,
+        }) else {
+            return;
+        };
+        let generation = self.generation;
+        let cancel = CancelFlag::new();
+        let cancelled = cancel.handle();
+        let task = cx.spawn_in(window, async move |this, cx| {
+            let doc = cx
+                .background_spawn(
+                    async move { pretty_json_to_text_doc_cancellable(&bytes, &cancelled) },
+                )
+                .await;
+            let Some(doc) = doc else {
+                return;
+            };
+            let _ = this.update_in(cx, |this, window, cx| {
+                if this.generation != generation {
+                    return;
+                }
+                this.pretty_task = None;
+                if let ResponseState::Done { view, .. } = &mut this.response {
+                    view.set_pretty_doc(doc);
+                }
+                if this.pretty && this.is_active {
+                    this.sync_response_editor(window, cx);
+                    this.sync_lines_selection(window, cx);
+                } else {
+                    cx.notify();
+                }
+            });
+        });
+        self.pretty_task = Some((task, cancel));
     }
 
     pub fn has_path_params(&self, cx: &App) -> bool {
@@ -1565,8 +1647,64 @@ impl RequestTab {
             return;
         }
         self.pretty = pretty;
+        let mut start_async_pretty = false;
+        if let ResponseState::Done { body, view, .. } = &mut self.response {
+            if !pretty {
+                self.pretty_task = None;
+                view.ensure_raw(body);
+            } else if view.pretty.is_none()
+                && view.can_pretty
+                && let Some(bytes) = body.memory()
+            {
+                if bytes.len() <= PRETTY_SYNC_REHYDRATE_MAX_BYTES {
+                    view.set_pretty_doc(pretty_json_to_text_doc(bytes));
+                } else {
+                    start_async_pretty = true;
+                }
+            }
+        }
+        if start_async_pretty {
+            self.start_pretty_json_task(window, cx);
+        }
         self.sync_response_editor(window, cx);
         self.sync_lines_selection(window, cx);
+    }
+
+    /// Switches live/completed SSE Markdown rendering mode and syncs any active `SseLiveView`.
+    pub fn set_sse_markdown(&mut self, markdown: bool, cx: &mut Context<Self>) {
+        if self.sse_markdown == markdown {
+            return;
+        }
+        self.sse_markdown = markdown;
+        if let ResponseState::InFlight {
+            live: Some(live),
+            live_view: Some(view),
+            ..
+        } = &self.response
+        {
+            view.update(cx, |v, cx| v.sync_live(live, markdown, cx));
+        } else {
+            cx.notify();
+        }
+    }
+
+    /// Pushes accumulated SSE live deltas to the isolated `SseLiveView` and updates sticky-bottom
+    /// scroll only when actually flushing (rather than on every chunk batch).
+    fn flush_sse_live(&self, cx: &mut Context<Self>) {
+        if let ResponseState::InFlight {
+            live: Some(live),
+            live_view: Some(view),
+            ..
+        } = &self.response
+        {
+            let markdown = self.sse_markdown;
+            view.update(cx, |v, cx| v.sync_live(live, markdown, cx));
+            let offset = self.sse_live_scroll.offset();
+            let max = self.sse_live_scroll.max_offset();
+            if max.y <= px(0.) || (-offset.y + px(24.)) >= max.y {
+                self.sse_live_scroll.scroll_to_bottom();
+            }
+        }
     }
 
     /// 切换 SSE Body 区的视图（文本 / 事件流 / 原始）。
@@ -2097,6 +2235,11 @@ impl RequestTab {
         self.probe = ProbeState::Idle;
         self.prepare_error = None;
         self.notice = None;
+        self.pretty_task = None;
+        self.lines_selection.set_doc(None, window, cx);
+        if self.should_trim_previous_response() {
+            self.schedule_heap_trim(cx);
+        }
         self.sse_live_scroll.set_offset(point(px(0.), px(0.)));
         self.generation += 1;
         let generation = self.generation;
@@ -2226,6 +2369,7 @@ impl RequestTab {
             received: 0,
             total: None,
             live: None,
+            live_view: None,
             timeline: None,
             _tasks: vec![pre_task],
             _cancel: cancel,
@@ -2247,6 +2391,11 @@ impl RequestTab {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.pretty_task = None;
+        self.lines_selection.set_doc(None, window, cx);
+        if self.should_trim_previous_response() {
+            self.schedule_heap_trim(cx);
+        }
         cx.default_global::<SendPulse>().0 += 1;
 
         let post_script_sets = (!post_scripts.is_empty())
@@ -2255,10 +2404,14 @@ impl RequestTab {
         let request_task =
             bridge::send_since_with_env(cx, req, self.options, env_id, Some(tx), origin);
 
-        // 进度任务：把 tokio 侧的流事件写回 Entity。进度已节流到 ≤ 30 Hz；
-        // SSE 的 body 分片逐块到达，在这里增量解析——这就是"收到就展示"的入口。
-        // Progress is throttled to 10 Hz in core; SSE chunk bursts are coalesced here to ~30 Hz
-        // (`SSE_NOTIFY_INTERVAL`), flushing immediately on non-chunk events or channel close.
+        // Shared timestamp of the last `RequestTab` notify emitted by `progress_task` so
+        // `tick_task` skips redundant full-tab redraws within the same tick window.
+        let last_progress_notify: Rc<Cell<Option<Instant>>> = Rc::new(Cell::new(None));
+        let last_progress_for_progress = last_progress_notify.clone();
+
+        // Stream event receiver: SSE chunk bursts are pushed incrementally into the isolated
+        // `SseLiveView` child entity at `SSE_NOTIFY_INTERVAL` (20 Hz Default / 30 Hz Quality)
+        // without triggering full `RequestTab::render()` frames.
         let progress_task = cx.spawn_in(window, async move |this, cx| {
             enum Wake {
                 Event(Option<http::StreamEvent>),
@@ -2290,7 +2443,7 @@ impl RequestTab {
                                 if this.generation != generation {
                                     return false;
                                 }
-                                cx.notify();
+                                this.flush_sse_live(cx);
                                 true
                             })
                             .unwrap_or(false);
@@ -2303,7 +2456,7 @@ impl RequestTab {
                         if flush_timer.take().is_some() {
                             let _ = this.update(cx, |this, cx| {
                                 if this.generation == generation {
-                                    cx.notify();
+                                    this.flush_sse_live(cx);
                                 }
                             });
                         }
@@ -2315,16 +2468,21 @@ impl RequestTab {
                             batch.push(ev);
                         }
                         let now = cx.background_executor().now();
+                        let last_progress = last_progress_for_progress.clone();
                         let outcome = this
                             .update(cx, |this, cx| {
                                 if this.generation != generation {
                                     return BatchOutcome::Stop;
                                 }
+                                let sse_markdown = this.sse_markdown;
+                                let sse_scroll = this.sse_live_scroll.clone();
+                                let tab_weak = cx.entity().downgrade();
                                 let ResponseState::InFlight {
                                     started,
                                     received,
                                     total,
                                     live,
+                                    live_view,
                                     timeline,
                                     ..
                                 } = &mut this.response
@@ -2339,6 +2497,13 @@ impl RequestTab {
                                         http::StreamEvent::Head { content_type, .. } => {
                                             if getcat_core::sse::is_sse(content_type.as_deref()) {
                                                 *live = Some(SseLive::default());
+                                                *live_view = Some(cx.new(|_| {
+                                                    SseLiveView::new(
+                                                        sse_markdown,
+                                                        tab_weak.clone(),
+                                                        sse_scroll.clone(),
+                                                    )
+                                                }));
                                                 changed = true;
                                                 non_chunk_changed = true;
                                             }
@@ -2366,14 +2531,6 @@ impl RequestTab {
                                         }
                                     }
                                 }
-                                if pushed_chunk {
-                                    // 用户停在底部附近时自动跟随新到达的流式内容；手动往上翻看则不打断
-                                    let offset = this.sse_live_scroll.offset();
-                                    let max = this.sse_live_scroll.max_offset();
-                                    if max.y <= px(0.) || (-offset.y + px(24.)) >= max.y {
-                                        this.sse_live_scroll.scroll_to_bottom();
-                                    }
-                                }
                                 if !changed {
                                     return BatchOutcome::Unchanged;
                                 }
@@ -2394,7 +2551,13 @@ impl RequestTab {
                                         remaining: sse_interval - elapsed,
                                     };
                                 }
-                                cx.notify();
+                                if pushed_chunk {
+                                    this.flush_sse_live(cx);
+                                }
+                                if non_chunk_changed {
+                                    last_progress.set(Some(now));
+                                    cx.notify();
+                                }
                                 BatchOutcome::Notified { pushed_chunk }
                             })
                             .unwrap_or(BatchOutcome::Stop);
@@ -2417,7 +2580,8 @@ impl RequestTab {
         });
 
         // 计时任务：每 TICK_INTERVAL 触发一次重绘，让状态行的耗时实时更新；generation 变化即退出。
-        // Relaxes from 100 ms (< 10 s) to 1000 ms (>= 10 s) to match `format_live_elapsed`.
+        // Relaxes from 100 ms (< 10 s) to 1000 ms (>= 10 s) to match `format_live_elapsed`, and
+        // skips its notify when `progress_task` already notified `RequestTab` within the interval.
         let tick_started = cx.background_executor().now();
         let tick_task = cx.spawn(async move |this, cx| {
             loop {
@@ -2428,15 +2592,20 @@ impl RequestTab {
                 let mode = this
                     .read_with(cx, |_, cx| settings::current(cx).render_mode)
                     .unwrap_or_default();
-                cx.background_executor()
-                    .timer(elapsed_tick_interval_for(elapsed, mode))
-                    .await;
+                let tick_interval = elapsed_tick_interval_for(elapsed, mode);
+                cx.background_executor().timer(tick_interval).await;
+                let now = cx.background_executor().now();
                 let keep_going = this
                     .update(cx, |this, cx| {
                         if this.generation != generation {
                             return false;
                         }
-                        cx.notify();
+                        let recently_notified = last_progress_notify.get().is_some_and(|prev| {
+                            now.saturating_duration_since(prev) < tick_interval
+                        });
+                        if !recently_notified {
+                            cx.notify();
+                        }
                         true
                     })
                     .unwrap_or(false);
@@ -2495,6 +2664,7 @@ impl RequestTab {
             received: 0,
             total: None,
             live: None,
+            live_view: None,
             timeline: None,
             _tasks: vec![progress_task, tick_task, completion_task],
             _cancel: cancel,
@@ -2558,10 +2728,21 @@ impl RequestTab {
         });
         let saved_id = self.saved_id;
         let saved_name = self.saved_name.as_ref().map(|s| s.to_string());
+        self.pretty_task = None;
+        let had_large_prev = self.should_trim_previous_response();
         let mut history_entry = None;
         let mut keep_response_editor = false;
         match outcome {
             Ok((body, mut view, report)) => {
+                // For JSON responses above `PRETTY_AUTO_MAX_BYTES`, eager pretty-printing was
+                // skipped: default the tab to Raw so Virtual Raw opens immediately and the user
+                // can toggle Pretty on demand. Otherwise, if Raw is currently selected and `raw`
+                // was deferred, materialize it zero-copy from `body`.
+                if view.pretty.is_none() && view.can_pretty {
+                    self.pretty = false;
+                } else if !self.pretty && view.raw.is_none() {
+                    view.ensure_raw(&body);
+                }
                 if let Some(raw_draft) = sent_draft {
                     history_entry = Some(HistoryEntry {
                         id: Ulid::generate(),
@@ -2690,7 +2871,11 @@ impl RequestTab {
                     timeline,
                     ops,
                 };
+                self.lines_selection.set_doc(None, window, cx);
             }
+        }
+        if had_large_prev {
+            self.schedule_heap_trim(cx);
         }
         // Drop the response editor whenever the new state does not need one (background tab,
         // B/C-tier, binary, or error) so its tree-sitter parser and Rope are reclaimed immediately.
@@ -2714,6 +2899,8 @@ impl RequestTab {
             return;
         }
         self.generation += 1;
+        self.pretty_task = None;
+        self.lines_selection.clear_doc();
         self.pre_results.clear();
         self.pre_scripts.clear();
         self.sent_post_ops.clear();
@@ -2738,6 +2925,7 @@ impl RequestTab {
     /// 所以不弹确认框。
     pub fn clear_response(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.lines_selection.set_doc(None, window, cx);
+        self.pretty_task = None;
         if matches!(self.response, ResponseState::Idle) {
             return;
         }
@@ -2745,7 +2933,11 @@ impl RequestTab {
         // 先把号改掉，换 response 时被 drop 的任务就再也写不回来了
         self.generation += 1;
         let was_in_flight = self.response.is_in_flight();
+        let had_done = matches!(self.response, ResponseState::Done { .. });
         self.response = ResponseState::Idle;
+        if had_done {
+            self.schedule_heap_trim(cx);
+        }
         if was_in_flight {
             bump_activity_pulse(cx);
         }
@@ -2971,12 +3163,17 @@ impl RequestTab {
     /// 顶栏"复制"按钮要复制的文本：Body 页是当前显示的文档（Pretty / Raw、SSE 的文本 / 原始视图；
     /// 落盘响应只有内存里的预览部分），Headers 页是全部响应头（每行 `Name: value`），证书页没有。
     pub fn copy_target_text(&self) -> Option<String> {
-        let ResponseState::Done { view, .. } = &self.response else {
+        let ResponseState::Done { body, view, .. } = &self.response else {
             return None;
         };
         match self.copy_target()? {
             CopyTarget::Body | CopyTarget::BodyPreview => {
-                self.current_doc(view).map(|d| d.doc.text().to_string())
+                if !self.pretty && view.sse.is_none() && view.raw.is_none() {
+                    body.memory()
+                        .map(|b| String::from_utf8_lossy(b).into_owned())
+                } else {
+                    self.current_doc(view).map(|d| d.doc.text().to_string())
+                }
             }
             CopyTarget::Headers => Some(
                 view.header_rows
@@ -3053,8 +3250,7 @@ impl RequestTab {
         }
         match &self.response {
             ResponseState::InFlight { live: Some(_), .. } => {
-                self.sse_markdown = !self.sse_markdown;
-                cx.notify();
+                self.set_sse_markdown(!self.sse_markdown, cx);
             }
             ResponseState::Done { view, .. } => {
                 if let Some(sse) = &view.sse {
@@ -3221,6 +3417,7 @@ impl BasePanel for RequestTab {
 
     fn on_removed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.is_active = false;
+        self.pretty_task = None;
         self.response_editor = None;
         self.body_editor = None;
         self.body_editor_sub = None;

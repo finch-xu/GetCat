@@ -165,16 +165,34 @@ impl RequestTab {
             return cached.clone();
         }
         let parsed = match &self.response {
-            ResponseState::Done { view, .. }
+            ResponseState::Done { body, view, .. }
                 if view.kind == ContentKind::Json && view.sse.is_none() =>
             {
-                match view.raw.as_ref() {
-                    Some(doc) if doc.tier == ViewTier::Editor => {
+                if let Some(doc) = view.raw.as_ref() {
+                    if doc.tier == ViewTier::Editor {
                         jsonpath::parse_document(doc.doc.text())
                             .map(Arc::new)
                             .ok_or_else(|| tr!("response.filter_invalid_json"))
+                    } else {
+                        Err(tr!("response.filter_too_large"))
                     }
-                    _ => Err(tr!("response.filter_too_large")),
+                } else if let Some(bytes) = body.memory()
+                    && bytes.len() <= getcat_core::body::tier::EDITOR_MAX_BYTES
+                {
+                    let lines = bytes.iter().filter(|&&b| b == b'\n').count() + 1;
+                    if getcat_core::body::tier::select_tier(bytes.len(), lines) == ViewTier::Editor
+                    {
+                        match std::str::from_utf8(bytes) {
+                            Ok(text) => jsonpath::parse_document(text)
+                                .map(Arc::new)
+                                .ok_or_else(|| tr!("response.filter_invalid_json")),
+                            Err(_) => Err(tr!("response.filter_invalid_json")),
+                        }
+                    } else {
+                        Err(tr!("response.filter_too_large"))
+                    }
+                } else {
+                    Err(tr!("response.filter_too_large"))
                 }
             }
             ResponseState::Done { .. } => Err(tr!("response.filter_not_json")),

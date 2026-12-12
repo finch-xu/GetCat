@@ -14,7 +14,7 @@ use gpui_kit::component::{
     scroll::Scrollbar,
     tab::{Tab, TabBar},
     tag::Tag,
-    text::TextView,
+    text::{TextView, TextViewState},
     tooltip::Tooltip,
     v_flex,
 };
@@ -23,9 +23,10 @@ use gpui_kit::prelude::FluentBuilder as _;
 // `#[test]` 属性宏并与标准库同名冲突。编译器报"找不到 X"时把 X 加进这里，不要改回通配符。
 use gpui_kit::base::{Presence, Transition, animation};
 use gpui_kit::{
-    Animation, AnimationExt as _, AnyElement, App, Context, DefiniteLength, Div, ElementId,
-    FontWeight, InteractiveElement, IntoElement, ParentElement, Role, SharedString,
-    StatefulInteractiveElement, Styled, Window, bounce, div, ease_in_out, px, relative, rems,
+    Animation, AnimationExt as _, AnyElement, App, AppContext as _, Context, DefiniteLength, Div,
+    ElementId, Entity, FontWeight, InteractiveElement, IntoElement, ParentElement, Render, Role,
+    ScrollHandle, SharedString, StatefulInteractiveElement, Styled, WeakEntity, Window, bounce,
+    div, ease_in_out, px, relative, rems,
 };
 
 use crate::assets::ICON_WRAP_TEXT;
@@ -54,6 +55,216 @@ const STATUS_ARRIVAL_DURATION: std::time::Duration = std::time::Duration::from_m
 use getcat_core::model::{PreOpKind, RenderMode, Ulid, VarScope, VariableSets};
 use getcat_core::ops::OpOutcome;
 use getcat_core::script::ConsoleLevel;
+
+/// Isolated child view for live SSE streaming.
+///
+/// Keeps a persistent `Entity<TextViewState>` and feeds only incremental delta slices via
+/// `TextViewState::push_str`, avoiding O(N^2) full-string cloning, `strip_prefix` scanning, and
+/// full `RequestTab::render()` redraws on every token batch.
+pub struct SseLiveView {
+    text_view: Option<Entity<TextViewState>>,
+    /// Byte offset into `SseLive::stream.text` already pushed to `text_view` when `synced_is_delta`.
+    pushed_len: usize,
+    /// True when `text_view` reflects `SseLive::stream.text` rather than raw fallback bytes.
+    synced_is_delta: bool,
+    event_count: usize,
+    plain_text: SharedString,
+    markdown: bool,
+    text_len: usize,
+    tab: WeakEntity<RequestTab>,
+    scroll: ScrollHandle,
+}
+
+impl SseLiveView {
+    pub fn new(markdown: bool, tab: WeakEntity<RequestTab>, scroll: ScrollHandle) -> Self {
+        Self {
+            text_view: None,
+            pushed_len: 0,
+            synced_is_delta: false,
+            event_count: 0,
+            plain_text: SharedString::default(),
+            markdown,
+            text_len: 0,
+            tab,
+            scroll,
+        }
+    }
+
+    /// Synchronizes live SSE state into this isolated child view, pushing only the newly arrived
+    /// delta slice into `TextViewState` whenever streaming Markdown text grows.
+    pub fn sync_live(&mut self, live: &SseLive, markdown: bool, cx: &mut Context<Self>) {
+        let mut needs_view_notify = false;
+        if self.markdown != markdown {
+            self.markdown = markdown;
+            needs_view_notify = true;
+        }
+        if self.event_count != live.event_count {
+            self.event_count = live.event_count;
+            needs_view_notify = true;
+        }
+
+        if live.stream.has_text() {
+            let full = &live.stream.text;
+            let len = full.len();
+            let was_empty = self.text_len == 0;
+            let was_md = self.text_len <= MARKDOWN_RENDER_LIMIT;
+            self.text_len = len;
+            let use_md = self.markdown && len > 0 && len <= MARKDOWN_RENDER_LIMIT;
+
+            if use_md {
+                if let Some(tv) = &self.text_view {
+                    if !self.synced_is_delta {
+                        tv.update(cx, |s, cx| s.set_text(full, cx));
+                        self.pushed_len = len;
+                        self.synced_is_delta = true;
+                        needs_view_notify = true;
+                    } else if len > self.pushed_len {
+                        let delta = &full[self.pushed_len..];
+                        tv.update(cx, |s, cx| s.push_str(delta, cx));
+                        self.pushed_len = len;
+                    }
+                } else {
+                    let tv = cx.new(|cx| TextViewState::markdown(full, cx).selectable(true));
+                    self.text_view = Some(tv);
+                    self.pushed_len = len;
+                    self.synced_is_delta = true;
+                    needs_view_notify = true;
+                }
+                if was_empty || !was_md {
+                    needs_view_notify = true;
+                }
+                if !self.plain_text.is_empty() {
+                    self.plain_text = SharedString::default();
+                }
+            } else {
+                let next_plain = live.display_text();
+                if self.plain_text != next_plain {
+                    self.plain_text = next_plain;
+                    needs_view_notify = true;
+                }
+            }
+        } else {
+            let display = live.display_text();
+            let len = display.len();
+            let was_empty = self.text_len == 0;
+            self.text_len = len;
+            let use_md = self.markdown && len > 0 && len <= MARKDOWN_RENDER_LIMIT;
+            if use_md {
+                if let Some(tv) = &self.text_view {
+                    tv.update(cx, |s, cx| s.set_text(display.as_ref(), cx));
+                } else {
+                    let tv =
+                        cx.new(|cx| TextViewState::markdown(display.as_ref(), cx).selectable(true));
+                    self.text_view = Some(tv);
+                    needs_view_notify = true;
+                }
+                self.synced_is_delta = false;
+                self.pushed_len = 0;
+                if was_empty {
+                    needs_view_notify = true;
+                }
+                if !self.plain_text.is_empty() {
+                    self.plain_text = SharedString::default();
+                }
+            } else if self.plain_text != display {
+                self.plain_text = display;
+                needs_view_notify = true;
+            }
+        }
+
+        if needs_view_notify {
+            cx.notify();
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn pushed_len(&self) -> usize {
+        self.pushed_len
+    }
+
+    #[cfg(test)]
+    pub(crate) fn has_text_view(&self) -> bool {
+        self.text_view.is_some()
+    }
+}
+
+impl Render for SseLiveView {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let empty = self.text_len == 0;
+        let render_md = self.markdown
+            && !empty
+            && self.text_len <= MARKDOWN_RENDER_LIMIT
+            && self.text_view.is_some();
+        let tab = self.tab.clone();
+        v_flex()
+            .size_full()
+            .min_h_0()
+            .child(
+                h_flex()
+                    .flex_none()
+                    .px_3()
+                    .py_1()
+                    .gap_2()
+                    .items_center()
+                    .justify_between()
+                    .border_b_1()
+                    .border_color(cx.theme().border)
+                    .text_xs()
+                    .text_color(cx.theme().muted_foreground)
+                    .child(tr!("response.sse_streaming", events = self.event_count))
+                    .child(
+                        TabBar::new("sse-live-markdown-toggle")
+                            .segmented()
+                            .xsmall()
+                            .selected_index(if self.markdown { 0 } else { 1 })
+                            .on_click(move |ix: &usize, _, cx| {
+                                if let Some(tab) = tab.upgrade() {
+                                    let md = *ix == 0;
+                                    tab.update(cx, |this, cx| this.set_sse_markdown(md, cx));
+                                }
+                            })
+                            .child(tr!("response.markdown_mode"))
+                            .child(tr!("response.raw_mode")),
+                    ),
+            )
+            .child(
+                div()
+                    .relative()
+                    .flex_1()
+                    .min_h_0()
+                    .w_full()
+                    .child(
+                        div()
+                            .id("sse-live-body")
+                            .debug_selector(|| "sse-live-body".into())
+                            .size_full()
+                            .min_w_0()
+                            .overflow_y_scroll()
+                            .track_scroll(&self.scroll)
+                            .p_3()
+                            .role(Role::Group)
+                            .aria_label(tr!("response.sse_live_aria"))
+                            .when(!render_md, |d| {
+                                d.font_family(cx.theme().mono_font_family.clone())
+                                    .text_size(cx.theme().mono_font_size)
+                            })
+                            .when(render_md, |d| d.text_sm())
+                            .when(empty, |d| {
+                                d.text_color(cx.theme().muted_foreground)
+                                    .child(tr!("response.waiting_first_byte"))
+                            })
+                            .when(!empty, |d| {
+                                if let Some(tv) = self.text_view.as_ref().filter(|_| render_md) {
+                                    d.child(TextView::new(tv).selectable(true))
+                                } else {
+                                    d.child(self.plain_text.clone())
+                                }
+                            }),
+                    )
+                    .child(Scrollbar::vertical(&self.scroll)),
+            )
+    }
+}
 
 pub(crate) fn empty_state(text: impl Into<SharedString>, cx: &App) -> AnyElement {
     empty_state_frame(cx).child(text.into()).into_any_element()
@@ -813,12 +1024,12 @@ impl RequestTab {
             ResponseState::InFlight {
                 received,
                 total,
-                live,
+                live_view,
                 ..
             } => {
-                // SSE：收到就展示。拼出的文本（或原始流）随 Chunk 事件实时增长。
-                if let Some(live) = live {
-                    return self.render_sse_live(live, cx);
+                // SSE: rendered by an isolated child view receiving incremental delta pushes.
+                if let Some(view) = live_view {
+                    return view.clone().into_any_element();
                 }
                 // 首字节之前：几行骨架占住正文的位置，一有字节就撤掉换成进度文字
                 if *received == 0 {
@@ -918,80 +1129,6 @@ impl RequestTab {
                 },
             },
         }
-    }
-
-    /// SSE 在途的实时视图：顶部一行接收状态，正文是逐 chunk 增长的拼装文本 / 原始流。
-    fn render_sse_live(&self, live: &SseLive, cx: &mut Context<Self>) -> AnyElement {
-        let text = live.display_text();
-        let empty = text.is_empty();
-        let render_md = self.sse_markdown && !empty && text.len() <= MARKDOWN_RENDER_LIMIT;
-        let md_id = SharedString::from(format!("sse-live-md-{}", self.id));
-        v_flex()
-            .size_full()
-            .min_h_0()
-            .child(
-                h_flex()
-                    .flex_none()
-                    .px_3()
-                    .py_1()
-                    .gap_2()
-                    .items_center()
-                    .justify_between()
-                    .border_b_1()
-                    .border_color(cx.theme().border)
-                    .text_xs()
-                    .text_color(cx.theme().muted_foreground)
-                    .child(tr!("response.sse_streaming", events = live.event_count))
-                    .child(
-                        TabBar::new("sse-live-markdown-toggle")
-                            .segmented()
-                            .xsmall()
-                            .selected_index(if self.sse_markdown { 0 } else { 1 })
-                            .on_click(cx.listener(|this, ix: &usize, _, cx| {
-                                this.sse_markdown = *ix == 0;
-                                cx.notify();
-                            }))
-                            .child(tr!("response.markdown_mode"))
-                            .child(tr!("response.raw_mode")),
-                    ),
-            )
-            .child(
-                div()
-                    .relative()
-                    .flex_1()
-                    .min_h_0()
-                    .w_full()
-                    .child(
-                        div()
-                            .id("sse-live-body")
-                            .debug_selector(|| "sse-live-body".into())
-                            .size_full()
-                            .min_w_0()
-                            .overflow_y_scroll()
-                            .track_scroll(&self.sse_live_scroll)
-                            .p_3()
-                            .role(Role::Group)
-                            .aria_label(tr!("response.sse_live_aria"))
-                            .when(!render_md, |d| {
-                                d.font_family(cx.theme().mono_font_family.clone())
-                                    .text_size(cx.theme().mono_font_size)
-                            })
-                            .when(render_md, |d| d.text_sm())
-                            .when(empty, |d| {
-                                d.text_color(cx.theme().muted_foreground)
-                                    .child(tr!("response.waiting_first_byte"))
-                            })
-                            .when(!empty, |d| {
-                                if render_md {
-                                    d.child(TextView::markdown(md_id, text).selectable(true))
-                                } else {
-                                    d.child(text)
-                                }
-                            }),
-                    )
-                    .child(Scrollbar::vertical(&self.sse_live_scroll)),
-            )
-            .into_any_element()
     }
 
     /// Renders a prepared text document by tier (Markdown preview, read-only Editor, or virtualized

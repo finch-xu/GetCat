@@ -11,7 +11,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use getcat_core::body::pretty::{pretty_json_cancellable, pretty_json_to_text_doc};
+use getcat_core::body::pretty::{pretty_json_to_text_doc, pretty_json_to_text_doc_with};
 use getcat_core::body::spill::HEAD_BYTES;
 use getcat_core::body::text::{TextDoc, trim_partial_utf8};
 use getcat_core::body::tier::{ViewTier, select_tier};
@@ -22,7 +22,19 @@ use getcat_core::model::{PostOp, PreOp, ResponseMeta, Ulid, VariableSets};
 use getcat_core::ops::{self, OpOutcome, PostReport};
 use getcat_core::script::{self, ScriptRunOutcome};
 use getcat_core::sse::{self, LlmStream, SseParser, Usage};
-use gpui_kit::{SharedString, Task};
+use gpui_kit::{Entity, SharedString, Task};
+
+use crate::ui::response_pane::SseLiveView;
+
+/// Maximum JSON response size eagerly pretty-printed on arrival (16 MiB).
+///
+/// Larger in-memory JSON responses open immediately in Virtual Raw with zero-copy `Bytes`
+/// sharing (~1x memory overhead); switching to Pretty triggers on-demand background formatting.
+pub const PRETTY_AUTO_MAX_BYTES: usize = 16 * 1024 * 1024;
+
+/// Maximum JSON size re-formatted synchronously when re-hydrating a reactivated tab (2 MiB).
+/// Larger JSON responses re-hydrate `pretty` on a background thread so tab switches never hitch.
+pub(crate) const PRETTY_SYNC_REHYDRATE_MAX_BYTES: usize = 2 * 1024 * 1024;
 
 /// 一份可渲染的文本：A 档交给 Editor（整段文本），B/C 档交给虚拟列表（按行切片）。
 /// 通过 `Arc<TextDoc>` 与渲染闭包共享，每帧只 clone Arc。
@@ -63,10 +75,15 @@ impl PreparedDoc {
 pub struct ResponseView {
     pub meta: ResponseMeta,
     pub kind: ContentKind,
-    /// 原始文本；二进制内容为 None
+    /// Raw text document. For non-SSE JSON responses <= `PRETTY_AUTO_MAX_BYTES`, deferred (`None`)
+    /// until the user switches to Raw and built zero-copy from `BodyStore::memory_bytes()`.
     pub raw: Option<PreparedDoc>,
-    /// 美化后的 JSON；非 JSON 或落盘响应为 None
+    /// Pretty-printed JSON; `None` for non-JSON, spilled responses, > `PRETTY_AUTO_MAX_BYTES`
+    /// until requested on demand, or while dehydrated in a background tab.
     pub pretty: Option<PreparedDoc>,
+    /// True when this response is in-memory non-SSE JSON that supports Pretty/Raw switching
+    /// (even if `pretty` was deferred above `PRETTY_AUTO_MAX_BYTES` or dropped on dehydration).
+    pub(crate) can_pretty: bool,
     /// True when `pretty` was dropped during background tab dehydration and should be
     /// re-materialized from `BodyStore` when the tab becomes active again.
     pub(crate) pretty_dehydrated: bool,
@@ -166,40 +183,64 @@ impl ResponseView {
                 kind,
                 raw: None,
                 pretty: None,
+                can_pretty: false,
                 pretty_dehydrated: false,
                 sse: None,
                 header_rows,
             });
         }
-        match body.memory() {
+        match body.memory_bytes() {
             Some(bytes) => {
-                let pretty = if kind == ContentKind::Json {
-                    let out = pretty_json_cancellable(bytes, &mut should_cancel)?;
-                    Some(PreparedDoc::new(
-                        TextDoc::from_bytes_cancellable(out, &mut should_cancel)?,
-                        false,
-                    ))
+                let is_sse = sse::is_sse(meta.content_type.as_deref());
+                let is_json = kind == ContentKind::Json && !is_sse;
+                let sse = if is_sse {
+                    Some(SseView::prepare(&bytes, &mut should_cancel)?)
                 } else {
                     None
                 };
-                let sse = if sse::is_sse(meta.content_type.as_deref()) {
-                    Some(SseView::prepare(bytes, &mut should_cancel)?)
+                if is_json {
+                    if bytes.len() <= PRETTY_AUTO_MAX_BYTES {
+                        let pretty_doc = pretty_json_to_text_doc_with(&bytes, &mut should_cancel)?;
+                        // Defer building `raw` (and its LineIndex) until Raw view is requested;
+                        // Pretty is shown by default for JSON <= PRETTY_AUTO_MAX_BYTES.
+                        Some(ResponseView {
+                            meta,
+                            kind,
+                            raw: None,
+                            pretty: Some(PreparedDoc::new(pretty_doc, false)),
+                            can_pretty: true,
+                            pretty_dehydrated: false,
+                            sse: None,
+                            header_rows,
+                        })
+                    } else {
+                        // Above PRETTY_AUTO_MAX_BYTES: skip eager pretty-printing so huge JSON
+                        // opens immediately in zero-copy Virtual Raw; user can format on demand.
+                        let raw_doc = TextDoc::from_shared_bytes_with(bytes, &mut should_cancel)?;
+                        Some(ResponseView {
+                            meta,
+                            kind,
+                            raw: Some(PreparedDoc::new(raw_doc, false)),
+                            pretty: None,
+                            can_pretty: true,
+                            pretty_dehydrated: false,
+                            sse: None,
+                            header_rows,
+                        })
+                    }
                 } else {
-                    None
-                };
-                let raw = PreparedDoc::new(
-                    TextDoc::from_bytes_cancellable(bytes.to_vec(), &mut should_cancel)?,
-                    false,
-                );
-                Some(ResponseView {
-                    meta,
-                    kind,
-                    raw: Some(raw),
-                    pretty,
-                    pretty_dehydrated: false,
-                    sse,
-                    header_rows,
-                })
+                    let raw_doc = TextDoc::from_shared_bytes_with(bytes, &mut should_cancel)?;
+                    Some(ResponseView {
+                        meta,
+                        kind,
+                        raw: Some(PreparedDoc::new(raw_doc, false)),
+                        pretty: None,
+                        can_pretty: false,
+                        pretty_dehydrated: false,
+                        sse,
+                        header_rows,
+                    })
+                }
             }
             None => {
                 // 落盘：不美化，只对前 HEAD_BYTES 建索引（C 档）；切口可能落在一个多字节字符中间，先裁掉残缺的尾巴
@@ -213,6 +254,7 @@ impl ResponseView {
                     kind,
                     raw: Some(raw),
                     pretty: None,
+                    can_pretty: false,
                     pretty_dehydrated: false,
                     sse: None,
                     header_rows,
@@ -226,12 +268,29 @@ impl ResponseView {
         if pretty {
             self.pretty.as_ref().or(self.raw.as_ref())
         } else {
-            self.raw.as_ref()
+            self.raw.as_ref().or(self.pretty.as_ref())
         }
     }
 
     pub fn has_pretty(&self) -> bool {
-        self.pretty.is_some() || self.pretty_dehydrated
+        self.pretty.is_some() || self.can_pretty
+    }
+
+    /// Lazily materializes `raw` zero-copy from `body.memory_bytes()` when deferred for JSON.
+    pub fn ensure_raw(&mut self, body: &BodyStore) -> Option<&PreparedDoc> {
+        if self.raw.is_none()
+            && self.kind.is_text()
+            && let Some(bytes) = body.memory_bytes()
+        {
+            self.raw = Some(PreparedDoc::new(TextDoc::from_shared_bytes(bytes), false));
+        }
+        self.raw.as_ref()
+    }
+
+    /// Installs an on-demand background pretty-printed document.
+    pub fn set_pretty_doc(&mut self, doc: TextDoc) {
+        self.pretty = Some(PreparedDoc::new(doc, false));
+        self.pretty_dehydrated = false;
     }
 
     /// Releases formatted JSON and `SharedString` caches while keeping `BodyStore` intact so
@@ -250,21 +309,31 @@ impl ResponseView {
         }
     }
 
-    /// Re-materializes any dehydrated `pretty` document from `body`.
-    pub fn rehydrate(&mut self, body: &BodyStore) {
+    /// Re-materializes any dehydrated `pretty` document synchronously for payloads up to
+    /// [`PRETTY_SYNC_REHYDRATE_MAX_BYTES`]. Returns `true` when the caller should spawn an async
+    /// background pretty-print task instead (payloads larger than the sync threshold).
+    pub fn rehydrate(&mut self, body: &BodyStore) -> bool {
         if self.pretty_dehydrated && self.pretty.is_none() {
             if let Some(bytes) = body.memory() {
-                let doc = pretty_json_to_text_doc(bytes);
-                self.pretty = Some(PreparedDoc::new(doc, false));
+                if bytes.len() <= PRETTY_SYNC_REHYDRATE_MAX_BYTES {
+                    let doc = pretty_json_to_text_doc(bytes);
+                    self.pretty = Some(PreparedDoc::new(doc, false));
+                    self.pretty_dehydrated = false;
+                    return false;
+                }
+                self.pretty_dehydrated = false;
+                return true;
             }
             self.pretty_dehydrated = false;
         }
+        false
     }
 
     /// Drops heavy document buffers immediately when a tab is closed (`on_removed`).
     pub fn clear_docs_for_removal(&mut self) {
         self.raw = None;
         self.pretty = None;
+        self.can_pretty = false;
         self.pretty_dehydrated = false;
         self.sse = None;
     }
@@ -449,7 +518,11 @@ pub struct SseLive {
     pub event_count: usize,
     /// 首个非空内容 delta 的到达耗时（TTFT）；完成后由 `apply_outcome` 并入 `SseView`。
     pub first_delta: Option<Duration>,
-    /// 原始 body 字节：识别不出 delta 的流（如 MCP）退回原文展示。
+    /// Total bytes fed into [`Self::push`] to enforce [`LIVE_CAP_BYTES`] even after `raw` is
+    /// discarded once delta text arrives.
+    received_bytes: usize,
+    /// Raw fallback bytes accumulated only before [`LlmStream::has_text`] becomes true (e.g. MCP
+    /// or custom SSE streams with no LLM delta); cleared and shrunk as soon as text deltas appear.
     raw: Vec<u8>,
     /// Cached display snapshot invalidated only when new chunks arrive in [`Self::push`].
     cached_display: RefCell<Option<SharedString>>,
@@ -463,17 +536,29 @@ pub(crate) const LIVE_CAP_BYTES: usize = 8 * 1024 * 1024;
 impl SseLive {
     /// 喂入一个 body 分片；`elapsed` 是分片到达时相对请求发起的耗时。
     pub fn push(&mut self, chunk: &[u8], elapsed: Duration) {
-        if self.raw.len() >= LIVE_CAP_BYTES {
+        if self.received_bytes >= LIVE_CAP_BYTES {
             return;
         }
+        self.received_bytes = self.received_bytes.saturating_add(chunk.len());
         self.cached_display.get_mut().take();
-        self.raw.extend_from_slice(chunk);
+        if !self.stream.has_text() {
+            self.raw.extend_from_slice(chunk);
+        }
         for ev in self.parser.push(chunk) {
             self.event_count += 1;
             if self.stream.push(&ev) && self.first_delta.is_none() {
                 self.first_delta = Some(elapsed);
             }
         }
+        if self.stream.has_text() && !self.raw.is_empty() {
+            self.raw.clear();
+            self.raw.shrink_to_fit();
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn raw_len(&self) -> usize {
+        self.raw.len()
     }
 
     /// 实时展示的正文：拼装出了文本给文本，否则给原始流（裁掉半个字符的尾巴）。
@@ -532,6 +617,8 @@ pub enum ResponseState {
         total: Option<u64>,
         /// SSE 响应的实时解析状态；`Head` 事件确认是 SSE 后建立。
         live: Option<SseLive>,
+        /// Isolated child entity rendering live SSE text incrementally via `TextViewState::push_str`.
+        live_view: Option<Entity<SseLiveView>>,
         /// 实时时间轴（每完成一个阶段更新一次）。
         timeline: Option<Box<Timeline>>,
         /// 持有进度任务、计时任务与完成任务；状态被替换即 drop → 底层 tokio 任务 abort。
@@ -619,20 +706,53 @@ mod tests {
     }
 
     #[test]
-    fn small_json_gets_editor_tier_with_pretty() {
-        let v = prepare(Some("application/json"), br#"{"a":1}"#);
+    fn small_json_gets_editor_tier_with_pretty_and_lazy_zero_copy_raw() {
+        let body = mem(br#"{"a":1}"#);
+        let mut v = ResponseView::prepare(meta(Some("application/json"), 7), &body);
         assert_eq!(v.kind, ContentKind::Json);
-        let raw = v.raw.as_ref().unwrap();
+        // Raw is deferred until requested when Pretty is eagerly built.
+        assert!(v.raw.is_none());
         let pretty = v.pretty.as_ref().unwrap();
-        assert_eq!(raw.tier, ViewTier::Editor);
         assert_eq!(pretty.tier, ViewTier::Editor);
-        assert_eq!(raw.doc.text(), r#"{"a":1}"#);
         assert_eq!(pretty.doc.text(), "{\n  \"a\": 1\n}");
         assert_eq!(pretty.doc.line_count(), 3);
         assert!(v.has_pretty());
         assert!(!v.is_preview());
         assert_eq!(v.doc(true).unwrap().doc.text(), pretty.doc.text());
-        assert_eq!(v.doc(false).unwrap().doc.text(), raw.doc.text());
+
+        let raw = v.ensure_raw(&body).unwrap();
+        assert_eq!(raw.tier, ViewTier::Editor);
+        assert_eq!(raw.doc.text(), r#"{"a":1}"#);
+        assert!(
+            raw.doc.is_shared_bytes(),
+            "raw TextDoc must share BodyStore Bytes zero-copy"
+        );
+        assert_eq!(v.doc(false).unwrap().doc.text(), r#"{"a":1}"#);
+    }
+
+    #[test]
+    fn json_above_pretty_auto_max_bytes_skips_eager_pretty_and_uses_zero_copy_raw() {
+        let mut buf = Vec::with_capacity(PRETTY_AUTO_MAX_BYTES + 64);
+        buf.extend_from_slice(br#"{"data":""#);
+        buf.resize(PRETTY_AUTO_MAX_BYTES + 16, b'a');
+        buf.extend_from_slice(br#""}"#);
+        let body = BodyStore::in_memory(buf);
+        let v = ResponseView::prepare(meta(Some("application/json"), body.len()), &body);
+        assert_eq!(v.kind, ContentKind::Json);
+        assert!(
+            v.pretty.is_none(),
+            "JSON > PRETTY_AUTO_MAX_BYTES must skip eager pretty-printing"
+        );
+        assert!(
+            v.has_pretty(),
+            "toggle stays available for on-demand pretty-printing"
+        );
+        let raw = v.raw.as_ref().expect("raw is built immediately");
+        assert_eq!(raw.tier, ViewTier::Virtual);
+        assert!(
+            raw.doc.is_shared_bytes(),
+            "large raw TextDoc must share BodyStore Bytes zero-copy"
+        );
     }
 
     #[test]
@@ -666,9 +786,10 @@ mod tests {
     fn pretty_and_raw_choose_tiers_independently() {
         // 紧凑 JSON 一行 500 KB → raw 是 A 档；美化后 25 万行 → pretty 是 B 档
         let compact = format!("[{}1]", "1,".repeat(250_000));
-        let v = prepare(Some("application/json"), compact.as_bytes());
-        assert_eq!(v.raw.as_ref().unwrap().tier, ViewTier::Editor);
+        let body = mem(compact.as_bytes());
+        let mut v = ResponseView::prepare(meta(Some("application/json"), body.len()), &body);
         assert_eq!(v.pretty.as_ref().unwrap().tier, ViewTier::Virtual);
+        assert_eq!(v.ensure_raw(&body).unwrap().tier, ViewTier::Editor);
     }
 
     #[test]
@@ -795,6 +916,21 @@ mod tests {
         assert_eq!(live.event_count, 2);
         assert_eq!(live.first_delta, Some(Duration::from_millis(30)));
         assert_eq!(live.display_text().as_ref(), "Hi");
+        assert_eq!(
+            live.raw_len(),
+            0,
+            "raw fallback buffer must be cleared once delta text arrives"
+        );
+        live.push(
+            b"data: {\"choices\":[{\"delta\":{\"content\":\"!\"}}]}\n\n",
+            Duration::from_millis(40),
+        );
+        assert_eq!(live.display_text().as_ref(), "Hi!");
+        assert_eq!(
+            live.raw_len(),
+            0,
+            "raw fallback buffer must stay empty on subsequent delta chunks"
+        );
     }
 
     #[test]
@@ -899,9 +1035,10 @@ mod tests {
             || false,
         );
         match result {
-            Some(Ok((_, view, report))) => {
+            Some(Ok((body, mut view, report))) => {
                 assert!(report.is_none());
-                assert_eq!(view.raw.as_ref().unwrap().doc.text(), r#"{"a":1}"#);
+                assert_eq!(view.pretty.as_ref().unwrap().doc.text(), "{\n  \"a\": 1\n}");
+                assert_eq!(view.ensure_raw(&body).unwrap().doc.text(), r#"{"a":1}"#);
                 assert!(view.has_pretty());
             }
             other => panic!(

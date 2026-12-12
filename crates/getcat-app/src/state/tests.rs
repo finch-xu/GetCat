@@ -760,14 +760,37 @@ fn sse_burst_coalesces_notifications_and_flushes_trailing_chunk(cx: &mut TestApp
     set_url_and_send(&tab, &format!("http://{addr}/"), cx);
     wait_until(cx, |cx| {
         cx.read(|app| match &tab.read(app).response {
-            ResponseState::InFlight { live: Some(l), .. } => l.event_count >= 1,
+            ResponseState::InFlight {
+                live: Some(l),
+                live_view: Some(_),
+                ..
+            } => l.event_count >= 1,
             _ => false,
         })
     });
-    let after_first = notifies.get();
+    let live_view = cx.read(|app| match &tab.read(app).response {
+        ResponseState::InFlight {
+            live_view: Some(view),
+            ..
+        } => view.clone(),
+        _ => panic!("expected SseLiveView"),
+    });
+    let live_notifies = Rc::new(Cell::new(0usize));
+    let live_counter = live_notifies.clone();
+    let _live_sub = cx.update(|_, cx| {
+        cx.observe(&live_view, move |_, _| {
+            live_counter.set(live_counter.get() + 1)
+        })
+    });
+    let after_first_tab = notifies.get();
+    let after_first_live = live_notifies.get();
+    cx.read(|app| {
+        assert!(live_view.read(app).has_text_view());
+        assert_eq!(live_view.read(app).pushed_len(), 1);
+    });
 
     // Send a burst of 3 chunks without advancing GPUI's virtual clock: all chunks are parsed
-    // into `live` immediately, while UI notifications are coalesced until the 33 ms flush timer.
+    // into `live` immediately, while UI updates are coalesced until the 50 ms flush timer.
     tx_burst.send(()).unwrap();
     for _ in 0..200 {
         cx.run_until_parked();
@@ -787,19 +810,31 @@ fn sse_burst_coalesces_notifications_and_flushes_trailing_chunk(cx: &mut TestApp
         }
         _ => panic!("expected live SSE state after burst"),
     });
-    let during_burst = notifies.get();
     assert_eq!(
-        during_burst, after_first,
-        "rapid SSE burst within 33 ms window should coalesce cx.notify()"
+        notifies.get(),
+        after_first_tab,
+        "rapid SSE burst must not trigger RequestTab::render()"
     );
+    assert_eq!(
+        live_notifies.get(),
+        after_first_live,
+        "rapid SSE burst within 50 ms window should coalesce SseLiveView updates"
+    );
+    cx.read(|app| assert_eq!(live_view.read(app).pushed_len(), 1));
 
-    // Advancing the virtual clock by 35 ms fires the trailing flush timer.
-    cx.executor().advance_clock(Duration::from_millis(35));
+    // Advancing the virtual clock by 55 ms fires the trailing flush timer on SseLiveView only.
+    cx.executor().advance_clock(Duration::from_millis(55));
     cx.run_until_parked();
-    assert!(
-        notifies.get() > during_burst,
-        "trailing SSE flush timer must notify after 33 ms"
+    assert_eq!(
+        notifies.get(),
+        after_first_tab,
+        "SSE trailing flush updates isolated SseLiveView without full RequestTab redraw"
     );
+    assert!(
+        live_notifies.get() > after_first_live,
+        "trailing SSE flush timer must notify SseLiveView after 50 ms"
+    );
+    cx.read(|app| assert_eq!(live_view.read(app).pushed_len(), 4));
 
     tx_close.send(()).unwrap();
     wait_until(cx, |cx| {
@@ -6163,6 +6198,7 @@ fn running_activities_list_and_stop_in_flight_requests(cx: &mut TestAppContext) 
                 received: 2048,
                 total: None,
                 live: None,
+                live_view: None,
                 timeline: None,
                 _tasks: Vec::new(),
                 _cancel: CancelFlag::new(),
@@ -15012,6 +15048,171 @@ fn switching_tabs_dehydrates_and_rehydrates_response_cleanly(cx: &mut TestAppCon
         assert_eq!(
             view.pretty.as_ref().unwrap().doc.text(),
             "{\n  \"hello\": \"world\"\n}"
+        );
+    });
+}
+
+#[gpui_kit::test]
+fn large_json_above_16mb_opens_virtual_raw_zero_copy_and_formats_pretty_on_demand(
+    cx: &mut TestAppContext,
+) {
+    use crate::state::response::PRETTY_AUTO_MAX_BYTES;
+
+    cx.executor().allow_parking();
+    let cx = init(cx);
+    let tab = new_tab(cx);
+
+    let mut payload = Vec::with_capacity(PRETTY_AUTO_MAX_BYTES + 64);
+    payload.extend_from_slice(br#"{"a":1,"pad":""#);
+    payload.resize(PRETTY_AUTO_MAX_BYTES + 32, b'x');
+    payload.extend_from_slice(br#""}"#);
+    let body = BodyStore::in_memory(payload);
+    let view = ResponseView::prepare(meta("application/json", body.len()), &body);
+
+    cx.update(|window, cx| {
+        tab.update(cx, |t, cx| {
+            let g = t.generation;
+            t.apply_outcome(g, Ok((body, view, None)), window, cx);
+        })
+    });
+
+    cx.read(|app| {
+        let t = tab.read(app);
+        assert!(
+            !t.pretty,
+            ">16 MiB JSON must default to Virtual Raw on arrival"
+        );
+        assert!(t.response_editor().is_none());
+        let ResponseState::Done { view, .. } = &t.response else {
+            panic!("expected Done");
+        };
+        assert!(view.pretty.is_none());
+        assert!(view.has_pretty());
+        let raw = view.raw.as_ref().expect("raw doc must exist");
+        assert_eq!(raw.tier, ViewTier::Virtual);
+        assert!(raw.doc.is_shared_bytes());
+    });
+
+    // Toggling Pretty triggers on-demand background formatting.
+    cx.update(|window, cx| tab.update(cx, |t, cx| t.set_pretty(true, window, cx)));
+    wait_until(cx, |cx| {
+        cx.read(|app| match &tab.read(app).response {
+            ResponseState::Done { view, .. } => view.pretty.is_some(),
+            _ => false,
+        })
+    });
+    cx.read(|app| {
+        let t = tab.read(app);
+        assert!(t.pretty);
+        let ResponseState::Done { view, .. } = &t.response else {
+            panic!("expected Done");
+        };
+        let pretty = view.pretty.as_ref().unwrap();
+        assert!(
+            pretty
+                .doc
+                .text()
+                .starts_with("{\n  \"a\": 1,\n  \"pad\": \"")
+        );
+    });
+}
+
+#[gpui_kit::test]
+fn lines_selection_clears_doc_on_resend_cancel_and_error(cx: &mut TestAppContext) {
+    cx.executor().allow_parking();
+    let cx = init(cx);
+    let tab = new_tab(cx);
+
+    let install_virtual = |tab: &Entity<RequestTab>, cx: &mut VisualTestContext| {
+        let text: String = (0..EDITOR_MAX_LINES + 1)
+            .map(|i| format!("line {i}\n"))
+            .collect();
+        let body = BodyStore::in_memory(text.into_bytes());
+        let view = ResponseView::prepare(meta("text/plain", body.len()), &body);
+        cx.update(|window, cx| {
+            tab.update(cx, |t, cx| {
+                let g = t.generation;
+                t.apply_outcome(g, Ok((body, view, None)), window, cx);
+            })
+        });
+        cx.read(|app| {
+            assert!(
+                tab.read(app).lines_selection.has_doc(),
+                "Virtual-tier Done response must bind lines_selection doc"
+            );
+        });
+    };
+
+    // 1. Re-sending immediately drops the previous Virtual-tier Arc<TextDoc> before network completes.
+    install_virtual(&tab, cx);
+    set_url_and_send(&tab, &hanging_server(), cx);
+    cx.read(|app| {
+        assert!(
+            !tab.read(app).lines_selection.has_doc(),
+            "dispatch_http_request must clear lines_selection doc so previous response is not pinned"
+        );
+    });
+    cx.update(|_, cx| tab.update(cx, |t, cx| t.cancel(cx)));
+    cx.read(|app| assert!(!tab.read(app).lines_selection.has_doc()));
+
+    // 2. apply_outcome(Err) clears any previously bound doc.
+    install_virtual(&tab, cx);
+    cx.update(|window, cx| {
+        tab.update(cx, |t, cx| {
+            let g = t.generation;
+            t.apply_outcome(g, Err(RequestError::Other("boom".into())), window, cx);
+        })
+    });
+    cx.read(|app| {
+        assert!(
+            !tab.read(app).lines_selection.has_doc(),
+            "apply_outcome(Err) must release lines_selection doc"
+        );
+    });
+}
+
+#[gpui_kit::test]
+fn sse_live_view_toggles_markdown_and_transitions_to_done(cx: &mut TestAppContext) {
+    cx.executor().allow_parking();
+    let cx = init(cx);
+    let tab = new_tab(cx);
+    let first = "data: {\"choices\":[{\"delta\":{\"content\":\"**Bold** \"}}]}\n\n";
+    let rest = concat!(
+        "data: {\"choices\":[{\"delta\":{\"content\":\"world\"}}]}\n\n",
+        "data: [DONE]\n\n",
+    );
+    let (url, release) = sse_drip_server(first, rest);
+    set_url_and_send(&tab, &url, cx);
+
+    wait_until(cx, |cx| {
+        cx.read(|app| match &tab.read(app).response {
+            ResponseState::InFlight {
+                live: Some(l),
+                live_view: Some(_),
+                ..
+            } => l.stream.has_text(),
+            _ => false,
+        })
+    });
+    draw_tab(&tab, cx);
+    // Toggle Markdown -> Raw -> Markdown during live streaming and draw cleanly in both modes.
+    cx.update(|_, cx| tab.update(cx, |t, cx| t.set_sse_markdown(false, cx)));
+    draw_tab(&tab, cx);
+    cx.update(|_, cx| tab.update(cx, |t, cx| t.set_sse_markdown(true, cx)));
+    draw_tab(&tab, cx);
+
+    release.send(()).unwrap();
+    wait_until(cx, |cx| {
+        cx.read(|app| !tab.read(app).response.is_in_flight())
+    });
+    draw_tab(&tab, cx);
+    cx.read(|app| {
+        let ResponseState::Done { view, .. } = &tab.read(app).response else {
+            panic!("expected Done");
+        };
+        assert_eq!(
+            view.sse.as_ref().unwrap().text.as_ref().unwrap().doc.text(),
+            "**Bold** world"
         );
     });
 }
