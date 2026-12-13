@@ -49,8 +49,8 @@ Rendu GPU · Léger en ressources · Sans compte · Vos données restent en loca
 
 Mesuré côte à côte sur Apple M5 (24 Go RAM, macOS) face à **Product X** (un client API desktop courant basé sur Electron) sur un serveur local déterministe, en agrégeant tout l’arbre de processus (`phys_footprint` et CPU) :
 
-- **11,0× moins de mémoire de pointe sur un JSON de 50 Mo** (`337 Mo` vs `3 705 Mo`, pic CPU `58,8 %` vs `544,8 %`) et **9,5× moins de mémoire après fermeture** (`126 Mo` vs `1 202 Mo`).
-- **6,6× plus léger sur disque** (`55,2 Mo` vs `365,6 Mo`), **3,3× plus rapide au démarrage** (`1,45 s` vs `4,73 s`) et **2,9× moins de mémoire stable après ouverture/fermeture de 20 requêtes** (`181 Mo` / `0,00 %` CPU vs `532 Mo`).
+- **18,3× moins de mémoire de pointe sur un JSON de 50 Mo** (`196 Mo` vs `3 596 Mo`, pic CPU `29,8 %` vs `356,6 %`) et **9,8× moins de mémoire après fermeture** (`99 Mo` vs `964 Mo`).
+- **11,3× plus léger sur disque** (`42,2 Mo` vs `476,6 Mo`), **5,5× plus rapide au démarrage** (`0,75 s` vs `4,12 s`) et **5,6× moins de mémoire stable après ouverture/fermeture de 20 requêtes** (`100 Mo` / `0,00 %` CPU vs `559 Mo`).
 
 <p align="center">
   <a href="https://getcat.io/fr/benchmark">
@@ -64,7 +64,7 @@ Mesuré côte à côte sur Apple M5 (24 Go RAM, macOS) face à **Product X** (un
   </a>
 </p>
 
-👉 **[Consulter le rapport interactif complet (3 suites) →](https://getcat.io/fr/benchmark)**
+👉 **[Consulter le rapport interactif complet (macOS, Windows 11 et v1.3 → v1.5) →](https://getcat.io/fr/benchmark)**
 
 ## Installation
 

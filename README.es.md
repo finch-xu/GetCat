@@ -49,8 +49,8 @@ Renderizado por GPU · Ligero en recursos · Sin cuenta · Tus datos permanecen 
 
 Medido lado a lado en Apple M5 (24 GB de RAM, macOS) frente a **Product X** (un cliente API de escritorio convencional basado en Electron) contra un servidor de pruebas 100 % local, sumando la memoria (`phys_footprint`) y CPU de todo el árbol de procesos:
 
-- **11.0× menos pico de memoria con una respuesta JSON de 50 MB** (`337 MB` frente a `3,705 MB`, pico de CPU de `58.8%` frente a `544.8%`) y **9.5× menos memoria tras cerrar la pestaña** (`126 MB` frente a `1,202 MB`).
-- **Paquete de la app 6.6× más ligero** (`55.2 MB` frente a `365.6 MB`), **arranque en frío hasta estar listo 3.3× más rápido** (`1.45 s` frente a `4.73 s`) y **2.9× menos memoria en estado estable tras abrir y cerrar 20 solicitudes** (`181 MB` / `0.00%` CPU frente a `532 MB`).
+- **18.3× menos pico de memoria con una respuesta JSON de 50 MB** (`196 MB` frente a `3,596 MB`, pico de CPU de `29.8%` frente a `356.6%`) y **9.8× menos memoria tras cerrar la pestaña** (`99 MB` frente a `964 MB`).
+- **Paquete de la app 11.3× más ligero** (`42.2 MB` frente a `476.6 MB`), **arranque en frío hasta estar listo 5.5× más rápido** (`0.75 s` frente a `4.12 s`) y **5.6× menos memoria en estado estable tras abrir y cerrar 20 solicitudes** (`100 MB` / `0.00%` CPU frente a `559 MB`).
 
 <p align="center">
   <a href="https://getcat.io/es/benchmark">
@@ -64,7 +64,7 @@ Medido lado a lado en Apple M5 (24 GB de RAM, macOS) frente a **Product X** (un 
   </a>
 </p>
 
-👉 **[Ver el informe interactivo completo de las 3 suites y la metodología →](https://getcat.io/es/benchmark)**
+👉 **[Ver el informe interactivo completo (macOS, Windows 11 y v1.3 → v1.5) →](https://getcat.io/es/benchmark)**
 
 ## Instalación
 

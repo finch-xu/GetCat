@@ -49,8 +49,8 @@ GPU-gerendert · Ressourcenschonend · Kein Konto · Ihre Daten bleiben lokal ·
 
 Im Direktvergleich auf einem Apple M5 (24 GB RAM, macOS) gegen **Produkt X** (einen gängigen Desktop-API-Client auf Basis von Electron) über einen zu 100 % lokalen Testserver gemessen, aggregiert über Speicher (`phys_footprint`) und CPU des gesamten Prozessbaums:
 
-- **11,0× weniger Spitzenspeicher bei einer 50-MB-JSON-Antwort** (`337 MB` vs. `3.705 MB`, CPU-Spitze `58,8 %` vs. `544,8 %`) und **9,5× weniger Speicher nach dem Schließen des Tabs** (`126 MB` vs. `1.202 MB`).
-- **6,6× kleineres App-Paket** (`55,2 MB` vs. `365,6 MB`), **3,3× schnellerer Kaltstart bis bereit** (`1,45 s` vs. `4,73 s`) und **2,9× weniger Ruhe-RAM nach dem Öffnen und Schließen von 20 Anfragen** (`181 MB` / `0,00 %` CPU vs. `532 MB`).
+- **18,3× weniger Spitzenspeicher bei einer 50-MB-JSON-Antwort** (`196 MB` vs. `3.596 MB`, CPU-Spitze `29,8 %` vs. `356,6 %`) und **9,8× weniger Speicher nach dem Schließen des Tabs** (`99 MB` vs. `964 MB`).
+- **11,3× kleineres App-Paket** (`42,2 MB` vs. `476,6 MB`), **5,5× schnellerer Kaltstart bis bereit** (`0,75 s` vs. `4,12 s`) und **5,6× weniger Ruhe-RAM nach dem Öffnen und Schließen von 20 Anfragen** (`100 MB` / `0,00 %` CPU vs. `559 MB`).
 
 <p align="center">
   <a href="https://getcat.io/de/benchmark">
@@ -64,7 +64,7 @@ Im Direktvergleich auf einem Apple M5 (24 GB RAM, macOS) gegen **Produkt X** (ei
   </a>
 </p>
 
-👉 **[Vollständigen interaktiven 3-Suite-Benchmark-Bericht & Methodik ansehen →](https://getcat.io/de/benchmark)**
+👉 **[Vollständigen interaktiven Benchmark-Bericht (macOS, Windows 11 & v1.3 → v1.5) ansehen →](https://getcat.io/de/benchmark)**
 
 ## Installation
 

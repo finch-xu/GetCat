@@ -49,8 +49,8 @@ GPU-rendered · Light on resources · No account · Your data stays local · No 
 
 Measured side-by-side on Apple M5 (24 GB RAM, macOS) against **Product X** (a mainstream desktop API client built with Electron) over a 100% local test server, aggregating full process-tree memory (`phys_footprint`) and CPU:
 
-- **11.0× less peak memory on a 50 MB JSON response** (`337 MB` vs. `3,705 MB`, CPU peak `58.8%` vs. `544.8%`) and **9.5× less memory after closing the tab** (`126 MB` vs. `1,202 MB`).
-- **6.6× smaller app bundle** (`55.2 MB` vs. `365.6 MB`), **3.3× faster cold start to ready** (`1.45 s` vs. `4.73 s`), and **2.9× less steady-state memory after opening & closing 20 requests** (`181 MB` / `0.00%` CPU vs. `532 MB`).
+- **18.3× less peak memory on a 50 MB JSON response** (`196 MB` vs. `3,596 MB`, CPU peak `29.8%` vs. `356.6%`) and **9.8× less memory after closing the tab** (`99 MB` vs. `964 MB`).
+- **11.3× smaller app bundle** (`42.2 MB` vs. `476.6 MB`), **5.5× faster cold start to ready** (`0.75 s` vs. `4.12 s`), and **5.6× less steady-state memory after opening & closing 20 requests** (`100 MB` / `0.00%` CPU vs. `559 MB`).
 
 <p align="center">
   <a href="https://getcat.io/benchmark">
@@ -64,7 +64,7 @@ Measured side-by-side on Apple M5 (24 GB RAM, macOS) against **Product X** (a ma
   </a>
 </p>
 
-👉 **[View the full interactive 3-suite benchmark report & methodology →](https://getcat.io/benchmark)**
+👉 **[View the full interactive macOS, Windows 11 & v1.3 → v1.5 benchmark report →](https://getcat.io/benchmark)**
 
 ## Install
 
