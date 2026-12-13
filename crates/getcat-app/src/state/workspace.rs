@@ -22,8 +22,8 @@ use getcat_core::model::{
 };
 use getcat_core::store::Loaded;
 use gpui_kit::component::{
-    ActiveTheme, Disableable, Icon, IconName, IndexPath, Placement, Sizable, Theme, ThemeMode,
-    TitleBar, WindowExt,
+    ActiveTheme, Disableable, Icon, IconName, IndexPath, Placement, Sizable, TITLE_BAR_HEIGHT,
+    Theme, ThemeMode, TitleBar, WindowExt,
     alert::Alert,
     button::{Button, ButtonVariant, ButtonVariants},
     dialog::{DialogAction, DialogButtonProps, DialogClose, DialogFooter},
@@ -41,10 +41,11 @@ use gpui_kit::component::{
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AnyElement, App, AppContext, Axis, Context, Entity, FocusHandle, FontWeight,
-    InteractiveElement, IntoElement, MouseButton, ParentElement, Render, Role, ScrollHandle,
-    SharedString, StatefulInteractiveElement, Styled, Subscription, Task, UniformListScrollHandle,
-    WeakEntity, WeakFocusHandle, Window, div, point, px, relative,
+    AnyElement, App, AppContext, Axis, Context, Decorations, Entity, FocusHandle, FontWeight,
+    InteractiveElement, IntoElement, MAX_BUTTONS_PER_SIDE, MouseButton, ParentElement, Pixels,
+    Render, Role, ScrollHandle, SharedString, StatefulInteractiveElement, Styled, Subscription,
+    Task, UniformListScrollHandle, WeakEntity, WeakFocusHandle, Window, WindowButton,
+    WindowButtonLayout, WindowControls, div, point, px, relative,
 };
 
 use gpui_updater_core::UpdateStatus;
@@ -4399,10 +4400,20 @@ impl Workspace {
     /// Custom titlebar: interactive workspace switcher on the left, draggable `GetCat · subtitle`
     /// centered symmetrically in the window. Interactive controls sit inside an `.occlude()` wrapper
     /// so Windows `WM_NCHITTEST` routes them as `HTCLIENT` while keeping the rest of the bar
-    /// draggable. Counterweight spacers match `TitleBar`'s asymmetric traffic-light / window-button
-    /// insets so the title stays horizontally centered.
-    fn render_title_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    /// draggable. Counterweight spacers match `TitleBar`'s actual left/right chrome insets (macOS
+    /// traffic lights, Windows controls, and Linux CSD/SSD + dynamic button layout) so the title
+    /// stays horizontally centered on every platform.
+    fn render_title_bar(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
         let ws_controls = self.render_titlebar_workspace_controls(cx);
+        let (left_cw, right_cw) = compute_titlebar_counterweights(
+            cfg!(target_os = "macos"),
+            cfg!(target_os = "linux"),
+            window.is_fullscreen(),
+            window.rem_size(),
+            matches!(window.window_decorations(), Decorations::Client { .. }),
+            window.window_controls(),
+            cx.button_layout(),
+        );
         TitleBar::new().bg(cx.theme().title_bar).border_b_0().child(
             h_flex()
                 .size_full()
@@ -4415,9 +4426,7 @@ impl Workspace {
                         .items_center()
                         .children(ws_controls),
                 )
-                .when(!cfg!(target_os = "macos"), |h| {
-                    h.child(div().w(px(3. * 34. - 12.)).flex_none())
-                })
+                .when(left_cw > px(0.), |h| h.child(div().w(left_cw).flex_none()))
                 .child(
                     h_flex()
                         .debug_selector(|| "titlebar-drag-title".into())
@@ -4454,10 +4463,66 @@ impl Workspace {
                         ),
                 )
                 .child(div().flex_1().min_w_0())
-                .when(cfg!(target_os = "macos"), |h| {
-                    h.child(div().w(px(80.)).flex_none())
+                .when(right_cw > px(0.), |h| {
+                    h.child(div().w(right_cw).flex_none())
                 }),
         )
+    }
+}
+
+/// Compute `(left_counterweight, right_counterweight)` spacers needed inside `TitleBar`'s `#bar`
+/// slot so a centered title aligns with the window's horizontal midpoint across macOS, Windows,
+/// and Linux (both server-side and client-side decorations with arbitrary button layouts).
+fn compute_titlebar_counterweights(
+    is_macos: bool,
+    is_linux: bool,
+    is_fullscreen: bool,
+    rem_size: Pixels,
+    is_client_decorated: bool,
+    controls: WindowControls,
+    button_layout: Option<WindowButtonLayout>,
+) -> (Pixels, Pixels) {
+    let mut left_inset = if is_macos { px(80.) } else { px(12.) };
+    if is_fullscreen {
+        left_inset += rem_size * 0.75;
+    }
+
+    let mut right_inset = px(0.);
+    if !is_macos && (!is_linux || is_client_decorated) {
+        let count_supported = |buttons: [Option<WindowButton>; MAX_BUTTONS_PER_SIDE]| {
+            buttons
+                .into_iter()
+                .flatten()
+                .filter(|b| match b {
+                    WindowButton::Minimize => controls.minimize,
+                    WindowButton::Maximize => controls.maximize,
+                    WindowButton::Close => true,
+                })
+                .count() as f32
+        };
+        let default_right_layout = WindowButtonLayout {
+            left: [None; MAX_BUTTONS_PER_SIDE],
+            right: [
+                Some(WindowButton::Minimize),
+                Some(WindowButton::Maximize),
+                Some(WindowButton::Close),
+            ],
+        };
+        let layout = if is_linux {
+            button_layout.unwrap_or(default_right_layout)
+        } else {
+            default_right_layout
+        };
+        if is_linux {
+            left_inset += TITLE_BAR_HEIGHT * count_supported(layout.left);
+        }
+        right_inset += TITLE_BAR_HEIGHT * count_supported(layout.right);
+    }
+
+    if right_inset > left_inset {
+        (right_inset - left_inset, px(0.))
+    } else {
+        (px(0.), left_inset - right_inset)
     }
 }
 
@@ -5559,7 +5624,7 @@ impl Render for Workspace {
             .on_action(cx.listener(|this, _: &OpenCommandPalette, window, cx| {
                 this.open_command_palette(window, cx)
             }))
-            .child(self.render_title_bar(cx))
+            .child(self.render_title_bar(window, cx))
             .when_some(banner(cx), |d, text| d.child(render_banner(text)))
             .child(
                 h_flex()
@@ -5793,5 +5858,79 @@ mod tests {
         let ids: Vec<Ulid> = ordered.iter().map(|d| d.id).collect();
         assert_eq!(ids, vec![a, b]);
         assert_eq!(active, None);
+    }
+
+    #[test]
+    fn titlebar_counterweights_balance_macos_windows_and_linux_decorations() {
+        use super::{
+            MAX_BUTTONS_PER_SIDE, WindowButton, WindowButtonLayout, WindowControls,
+            compute_titlebar_counterweights, px,
+        };
+        let all_controls = WindowControls {
+            minimize: true,
+            maximize: true,
+            fullscreen: true,
+            window_menu: true,
+        };
+        // macOS: 80px left traffic lights -> 80px right counterweight.
+        assert_eq!(
+            compute_titlebar_counterweights(true, false, false, px(16.), false, all_controls, None),
+            (px(0.), px(80.))
+        );
+        // Windows: 12px left padding, 3*34=102px right controls -> 90px left counterweight.
+        assert_eq!(
+            compute_titlebar_counterweights(
+                false,
+                false,
+                false,
+                px(16.),
+                false,
+                all_controls,
+                None
+            ),
+            (px(90.), px(0.))
+        );
+        // Linux SSD (e.g. X11 without compositor / test window): 12px left padding, no buttons -> 12px right counterweight.
+        assert_eq!(
+            compute_titlebar_counterweights(false, true, false, px(16.), false, all_controls, None),
+            (px(0.), px(12.))
+        );
+        // Linux CSD default (right min/max/close): 12px left padding, 102px right -> 90px left counterweight.
+        assert_eq!(
+            compute_titlebar_counterweights(false, true, false, px(16.), true, all_controls, None),
+            (px(90.), px(0.))
+        );
+        // Linux CSD with GNOME left-side buttons ("close,minimize,maximize:"): 12+102=114px left -> 114px right counterweight.
+        let left_layout = WindowButtonLayout {
+            left: [
+                Some(WindowButton::Close),
+                Some(WindowButton::Minimize),
+                Some(WindowButton::Maximize),
+            ],
+            right: [None; MAX_BUTTONS_PER_SIDE],
+        };
+        assert_eq!(
+            compute_titlebar_counterweights(
+                false,
+                true,
+                false,
+                px(16.),
+                true,
+                all_controls,
+                Some(left_layout)
+            ),
+            (px(0.), px(114.))
+        );
+        // Linux CSD tiling WM (only close supported on right): 12px left, 34px right -> 22px left counterweight.
+        let close_only = WindowControls {
+            minimize: false,
+            maximize: false,
+            fullscreen: false,
+            window_menu: false,
+        };
+        assert_eq!(
+            compute_titlebar_counterweights(false, true, false, px(16.), true, close_only, None),
+            (px(22.), px(0.))
+        );
     }
 }

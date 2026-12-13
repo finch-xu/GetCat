@@ -9293,8 +9293,13 @@ fn deleting_history_removes_body_file(cx: &mut TestAppContext) {
     assert!(store.flush());
     assert!(store.read_history_body(second).is_err());
 
-    // 孤儿：正文写了但 history.json 里没有（例如写历史前崩溃）——重启时清掉
-    let orphan = Ulid::generate();
+    // Orphan body left on disk without a history.json entry (e.g. crash before flush) must be
+    // pruned on startup. Backdate the ULID so fast runners do not land in the same millisecond
+    // as Workspace::new's cutoff guard.
+    let orphan_ms = u64::try_from(getcat_core::model::now_ms())
+        .unwrap_or(1_000)
+        .saturating_sub(1_000);
+    let orphan = Ulid::from_parts(orphan_ms, 1);
     store.write_history_body(orphan, b"o".to_vec());
     assert!(store.flush());
     let _ws2 = cx.update(|window, cx| cx.new(|cx| Workspace::new(window, cx)));
