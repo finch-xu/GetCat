@@ -36,6 +36,8 @@ tools:
   layout_to_vertical: 上下レイアウトに切り替え
   layout_to_horizontal: 左右レイアウトに切り替え
   rail_aria: ツールバー
+  global_headers:
+    title: グローバルヘッダー
   code:
     title: コードを生成
     copy: コードをコピー
@@ -302,6 +304,13 @@ request:
   default_headers_global: グローバル
   default_headers_desc: すべてのリクエストに自動で付与されます。このリクエストに同名のヘッダーがある場合はそちらが優先されます
   default_headers_overridden: このリクエストの同名ヘッダーで上書きされています
+  global_headers: グローバルヘッダー
+  global_headers_workspace: ワークスペース
+  global_headers_manage: グローバルヘッダーを管理
+  global_headers_toggle_tooltip: このリクエストでワークスペースのグローバルヘッダーを送信する
+  global_headers_disabled_for_request: このリクエストでは無効
+  global_headers_overridden_folder: フォルダのヘッダーで上書きされています
+  global_headers_overridden_auth: 認証設定で上書きされています
   section_auth: 認証
   auth_none: なし
   auth_bearer: Bearer トークン
@@ -825,6 +834,14 @@ folder_settings:
   base_url_hint: 空、または「/」で始まるリクエスト URL の前に付加されます。最も近いフォルダの設定が優先されます。
   headers: ヘッダー
   missing: このフォルダはもう存在しません。
+global_headers:
+  description: このワークスペース内のすべてのリクエストに自動付与される共通ヘッダーです。フォルダおよび各リクエストの同名設定が優先されます。
+  secret_hint: "ヒント: 認証情報には {{api_token}} などのシークレット変数参照を使用してください。"
+  system_defaults_desc: 全ワークスペース共通の組み込みデフォルトヘッダーです。チェックを外して無効化するか、下のヘッダーで上書きできます。
+  custom_title: ワークスペースのグローバルヘッダー
+  overridden_by_global: ワークスペースのグローバルヘッダーで上書きされています
+  read_only_notice: このワークスペースは読み取り専用のため、グローバルヘッダーを編集できません。
+  empty_readonly: ワークスペースのグローバルヘッダーは設定されていません。
 cookies:
   title: Cookie
   scope_env: 環境：%{name}
@@ -883,6 +900,7 @@ palette:
     import_collection: コレクションをインポート
     variables: 変数
     cookies: Cookie
+    global_headers: グローバルヘッダー
     code_gen: コードを生成
     open_history: 履歴を開く
     clear_history: 履歴をクリア…
@@ -1572,6 +1590,7 @@ workspaces:
   field_shared_timeout: 共有タイムアウト（秒）
   field_shared_redirects: リダイレクト追跡
   field_shared_max_redirects: 最大リダイレクト数
+  field_shared_global_headers: グローバルヘッダー
   save_shared_defaults: 共有デフォルトを保存
   field_override_proxy_mode: プロキシモード
   inherit_global: 全体設定を継承
@@ -1627,6 +1646,9 @@ workspaces:
   overview_timeout_unlimited: 無制限
   overview_enabled: 有効
   overview_disabled: 無効
+  overview_global_headers: グローバルヘッダー
+  overview_global_headers_count: "%{count} 件有効"
+  overview_none: なし
   overview_quick_tools: ワークスペースツール
   overview_export_archive: エクスポート…
   export_archive_btn: アーカイブをエクスポート…

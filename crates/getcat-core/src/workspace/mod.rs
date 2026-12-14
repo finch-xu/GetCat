@@ -36,7 +36,7 @@ use crate::crypto::{
     PassphraseEnvelope, SIG_ALG_ML_DSA_65, create_passphrase_check, decode_b64, encode_b64,
     key_fingerprint, keystore::PublicIdentity, verify_ml_dsa_65, verify_passphrase_check,
 };
-use crate::model::{ClientCert, ProxySettings, RequestSettings, Ulid, now_ms};
+use crate::model::{ClientCert, KeyValue, ProxySettings, RequestSettings, Ulid, now_ms};
 use crate::store::codec::{StoreError, decode, encode};
 use crate::store::disk::{
     COLLECTIONS_FILE, ENVIRONMENTS_DIR, FOLDERS_DIR, GLOBALS_FILE, Layout, REQUESTS_DIR,
@@ -244,6 +244,8 @@ pub struct WorkspaceRequestDefaults {
     pub follow_redirects: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_redirects: Option<u32>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub headers: Vec<KeyValue>,
 }
 
 impl WorkspaceRequestDefaults {
@@ -2401,5 +2403,33 @@ mod tests {
         let meta = WorkspaceMeta::new_with_options(&opts, Some(&sig), Some(&kem)).unwrap();
         assert_eq!(meta.security_policy.admins[0].label, "admin");
         assert_eq!(meta.security_policy.recipients[0].label, "admin");
+    }
+
+    #[test]
+    fn workspace_request_defaults_headers_roundtrip_and_preserve_signature() {
+        let legacy_json = r#"{"id":"01ARZ3NDEKTSV4RRFFQ69G5FAV","name":"Legacy"}"#;
+        let legacy: WorkspaceMeta = serde_json::from_str(legacy_json).unwrap();
+        assert!(legacy.default_request.headers.is_empty());
+        assert!(legacy.default_request.is_empty());
+        let encoded_empty = String::from_utf8(encode(&legacy).unwrap()).unwrap();
+        assert!(
+            !encoded_empty.contains("default_request"),
+            "{encoded_empty}"
+        );
+
+        let sig = AdminSigningKeyPair::generate().unwrap();
+        let kem = HybridKemKeyPair::generate().unwrap();
+        let mut meta = WorkspaceMeta::new_signed("Signed WS", "admin", &sig, &kem).unwrap();
+        assert_eq!(meta.verify_policy(), PolicyVerification::Valid);
+
+        meta.default_request.headers = vec![KeyValue::new("X-Tenant-Id", "{{tenant}}")];
+        assert!(!meta.default_request.is_empty());
+        let raw = encode(&meta).unwrap();
+        let decoded: WorkspaceMeta = decode(&raw).unwrap();
+        assert_eq!(
+            decoded.default_request.headers,
+            meta.default_request.headers
+        );
+        assert_eq!(decoded.verify_policy(), PolicyVerification::Valid);
     }
 }

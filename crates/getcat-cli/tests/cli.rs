@@ -433,3 +433,55 @@ async fn cli_runs_js_pre_and_post_scripts_and_reports_failing_test() {
         stdout(&out)
     );
 }
+
+#[tokio::test]
+async fn cli_sends_workspace_global_headers_from_workspace_meta() {
+    use getcat_core::model::{KeyValue, Variable};
+    use getcat_core::workspace::WorkspaceMeta;
+
+    let server = MockServer::start().await;
+    Mock::given(path("/ping"))
+        .and(wiremock::matchers::header("x-tenant", "team-alpha"))
+        .respond_with(ResponseTemplate::new(200))
+        .mount(&server)
+        .await;
+
+    let dir = tempfile::tempdir().unwrap();
+    let layout = Layout::new(dir.path().to_path_buf());
+    layout.ensure().unwrap();
+    let folder = Folder::new("API", None);
+    let folder_id = folder.id;
+    let collections = Collections {
+        folders: vec![folder],
+    };
+    let mut meta = WorkspaceMeta::new_unsigned(getcat_core::model::Ulid::generate(), "CLI WS");
+    meta.default_request.headers = vec![KeyValue::new("X-Tenant", "{{tenant}}")];
+    let mut sets = VariableSets::default();
+    sets.globals.push(Variable::new("tenant", "team-alpha"));
+
+    let mut req = SavedRequest::new(
+        "ping",
+        RequestDraft {
+            url: format!("{}/ping", server.uri()),
+            ..Default::default()
+        },
+    );
+    req.folder = Some(folder_id);
+    write_atomic(&layout.workspace_meta_path(), &encode(&meta).unwrap()).unwrap();
+    write_atomic(&layout.collections_path(), &encode(&collections).unwrap()).unwrap();
+    write_atomic(&layout.variables_path(), &encode(&sets).unwrap()).unwrap();
+    write_atomic(&layout.request_path(req.id), &encode(&req).unwrap()).unwrap();
+
+    let out = Command::new(env!("CARGO_BIN_EXE_getcat-cli"))
+        .args(["run", "API", "--data-dir"])
+        .arg(dir.path())
+        .output()
+        .unwrap();
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "stdout={}\nstderr={}",
+        stdout(&out),
+        stderr(&out)
+    );
+}

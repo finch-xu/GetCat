@@ -36,6 +36,8 @@ tools:
   layout_to_vertical: 切換為上下佈局
   layout_to_horizontal: 切換為左右佈局
   rail_aria: 工具列
+  global_headers:
+    title: 全域請求標頭
   code:
     title: 產生程式碼
     copy: 複製程式碼
@@ -302,6 +304,13 @@ request:
   default_headers_global: 全域
   default_headers_desc: 每個請求都會自動帶上；本請求填了同名 Header 時以本請求為準
   default_headers_overridden: 已被本請求的同名 Header 覆寫
+  global_headers: 全域請求標頭
+  global_headers_workspace: 工作區
+  global_headers_manage: 管理全域請求標頭
+  global_headers_toggle_tooltip: 在此請求中帶入此工作區全域請求標頭
+  global_headers_disabled_for_request: 已在此請求中停用
+  global_headers_overridden_folder: 已被資料夾請求標頭覆寫
+  global_headers_overridden_auth: 已被驗證設定覆寫
   section_auth: 驗證
   auth_none: 無
   auth_bearer: Bearer Token
@@ -825,6 +834,14 @@ folder_settings:
   base_url_hint: 請求 URL 為空或以「/」開頭時拼接在前面；以最近一層資料夾的為準。
   headers: 請求標頭
   missing: 該資料夾已不存在。
+global_headers:
+  description: 目前工作區下所有請求都會自動帶入這些標頭；資料夾與單一請求的同名設定優先順序更高。
+  secret_hint: "提示：敏感憑證請使用 {{api_token}} 等密鑰變數參照，避免明文儲存。"
+  system_defaults_desc: 跨工作區生效的內建預設標頭；取消勾選可停用，或在下方新增同名標頭覆寫。
+  custom_title: 工作區全域請求標頭
+  overridden_by_global: 已被工作區全域請求標頭覆寫
+  read_only_notice: 目前工作區為唯讀掛載，無法修改全域請求標頭。
+  empty_readonly: 尚未設定工作區全域請求標頭。
 cookies:
   title: Cookies
   scope_env: 環境：%{name}
@@ -883,6 +900,7 @@ palette:
     import_collection: 匯入集合
     variables: 變數
     cookies: Cookies
+    global_headers: 全域請求標頭
     code_gen: 產生程式碼
     open_history: 開啟歷史紀錄
     clear_history: 清空歷史紀錄…
@@ -1572,6 +1590,7 @@ workspaces:
   field_shared_timeout: 共享預設逾時（秒）
   field_shared_redirects: 跟隨重新導向
   field_shared_max_redirects: 最大重新導向次數
+  field_shared_global_headers: 全域請求標頭
   save_shared_defaults: 儲存共享預設設定
   field_override_proxy_mode: 代理模式
   inherit_global: 繼承全域
@@ -1627,6 +1646,9 @@ workspaces:
   overview_timeout_unlimited: 無限制
   overview_enabled: 開啟
   overview_disabled: 關閉
+  overview_global_headers: 全域請求標頭
+  overview_global_headers_count: "已啟用 %{count} 項"
+  overview_none: 無
   overview_quick_tools: 工作區工具
   overview_export_archive: 匯出…
   export_archive_btn: 匯出壓縮檔…

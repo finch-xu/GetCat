@@ -25,13 +25,14 @@ pub enum PaletteCommand {
     ImportCollection,
     Variables,
     Cookies,
+    GlobalHeaders,
     CodeGen,
     OpenHistory,
     ClearHistory,
 }
 
 impl PaletteCommand {
-    pub const ALL: [PaletteCommand; 13] = [
+    pub const ALL: [PaletteCommand; 14] = [
         PaletteCommand::NewTab,
         PaletteCommand::Save,
         PaletteCommand::Send,
@@ -42,6 +43,7 @@ impl PaletteCommand {
         PaletteCommand::ImportCollection,
         PaletteCommand::Variables,
         PaletteCommand::Cookies,
+        PaletteCommand::GlobalHeaders,
         PaletteCommand::CodeGen,
         PaletteCommand::OpenHistory,
         PaletteCommand::ClearHistory,
@@ -59,6 +61,7 @@ impl PaletteCommand {
             PaletteCommand::ImportCollection => tr!("palette.cmd.import_collection"),
             PaletteCommand::Variables => tr!("palette.cmd.variables"),
             PaletteCommand::Cookies => tr!("palette.cmd.cookies"),
+            PaletteCommand::GlobalHeaders => tr!("palette.cmd.global_headers"),
             PaletteCommand::CodeGen => tr!("palette.cmd.code_gen"),
             PaletteCommand::OpenHistory => tr!("palette.cmd.open_history"),
             PaletteCommand::ClearHistory => tr!("palette.cmd.clear_history"),

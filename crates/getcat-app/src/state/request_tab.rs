@@ -60,6 +60,7 @@ use crate::state::settings;
 use crate::state::store::store;
 use crate::state::variables;
 use crate::state::websocket::WsConn;
+use crate::state::workspaces;
 use crate::ui::auth_editor::{AuthEditor, AuthEditorEvent};
 use crate::ui::kv_table::{KvPlaceholder, KvTable, KvTableEvent};
 use crate::ui::ops_table::{OpsMode, OpsTable, OpsTableEvent};
@@ -476,6 +477,8 @@ pub struct RequestTab {
     pub path_params: Entity<KvTable>,
     pub params: Entity<KvTable>,
     pub headers: Entity<KvTable>,
+    /// Workspace global header names (lowercased) disabled for this specific request.
+    pub disabled_global_headers: Vec<String>,
     /// 常用 HTTP 请求头浮层面板开关与检索状态（会话态，不落盘）。
     pub header_presets_open: bool,
     pub header_preset_category: Option<HeaderCategory>,
@@ -712,6 +715,7 @@ impl RequestTab {
             path_params,
             params,
             headers,
+            disabled_global_headers: Vec::new(),
             header_presets_open: false,
             header_preset_category: None,
             header_preset_search: None,
@@ -1581,6 +1585,7 @@ impl RequestTab {
             path_params: self.path_params.read(cx).values(cx),
             params: self.params.read(cx).values(cx),
             headers: self.headers.read(cx).values(cx),
+            disabled_global_headers: self.disabled_global_headers.clone(),
             auth,
             body,
             pre_ops: self.pre_ops.read(cx).pre_ops(cx),
@@ -1609,17 +1614,45 @@ impl RequestTab {
         }
     }
 
-    /// 当前编辑内容会从文件夹继承什么（只看 URL 与请求头，不读正文，渲染路径上调用也便宜）。
+    /// 当前编辑内容会从工作区全局与文件夹继承什么（只看 URL、请求头与鉴权，不读正文，渲染路径上调用也便宜）。
     pub fn inheritance_preview(&self, cx: &App) -> EffectiveSources {
-        if self.saved_folder.is_none() {
+        if self.saved_folder.is_none() && workspaces::global_headers(cx).is_empty() {
             return EffectiveSources::default();
         }
         let draft = RequestDraft {
             url: self.url.read(cx).value().to_string(),
             headers: self.headers.read(cx).values(cx),
+            disabled_global_headers: self.disabled_global_headers.clone(),
+            auth: self.auth.read(cx).config(cx),
             ..RequestDraft::default()
         };
         collections::effective_draft(cx, self.saved_folder, draft).1
+    }
+
+    /// Enables or disables a workspace global header for this specific request tab.
+    pub fn toggle_global_header(&mut self, key: &str, enabled: bool, cx: &mut Context<Self>) {
+        let key_lower = key.trim().to_ascii_lowercase();
+        if key_lower.is_empty() {
+            return;
+        }
+        let changed = if enabled {
+            let before = self.disabled_global_headers.len();
+            self.disabled_global_headers
+                .retain(|d| !d.trim().eq_ignore_ascii_case(&key_lower));
+            self.disabled_global_headers.len() != before
+        } else if !self
+            .disabled_global_headers
+            .iter()
+            .any(|d| d.trim().eq_ignore_ascii_case(&key_lower))
+        {
+            self.disabled_global_headers.push(key_lower);
+            true
+        } else {
+            false
+        };
+        if changed {
+            self.mark_dirty(cx);
+        }
     }
 
     /// Resolves folder inheritance and `{{variables}}` read-only without running pre/post ops
@@ -1988,6 +2021,7 @@ impl RequestTab {
             .update(cx, |t, cx| t.set_values(&draft.params, window, cx));
         self.headers
             .update(cx, |t, cx| t.set_values(&draft.headers, window, cx));
+        self.disabled_global_headers = draft.disabled_global_headers.clone();
         self.auth
             .update(cx, |a, cx| a.set_config(&draft.auth, window, cx));
         self.file_path = None;

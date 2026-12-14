@@ -7,9 +7,11 @@ use std::time::{Duration, Instant};
 use crate::auth::oauth2::TokenStore;
 use crate::client_cert::ClientSet;
 use crate::folders::Collections;
-use crate::folders::effective::compose;
+use crate::folders::effective::compose_with_globals;
 use crate::http::{self, HttpResponse, RequestError};
-use crate::model::{Method, PostOp, PostOpKind, PreOp, PreOpKind, Ulid, Variable, VariableSets};
+use crate::model::{
+    KeyValue, Method, PostOp, PostOpKind, PreOp, PreOpKind, Ulid, Variable, VariableSets,
+};
 use crate::ops::{self, OpFailure, OpOutcome, PostReport};
 use crate::pipeline;
 use crate::runner::RunItem;
@@ -52,6 +54,7 @@ impl RunOptions {
 pub struct RunEnv {
     pub collections: Collections,
     pub sets: VariableSets,
+    pub global_headers: Vec<KeyValue>,
     pub clients: ClientSet,
     pub tokens: Option<TokenStore>,
 }
@@ -262,8 +265,9 @@ async fn run_one(
     env: &mut RunEnv,
 ) -> RequestResult {
     let chain = env.collections.chain(item.folder);
-    let (effective, sources) = compose(
+    let (effective, sources) = compose_with_globals(
         item.draft.clone(),
+        &env.global_headers,
         &env.collections.config_chain(item.folder),
     );
     let pre_scripts = sources.effective_pre_scripts(&effective.pre_script);
@@ -373,6 +377,7 @@ mod tests {
         RunEnv {
             collections: Collections::default(),
             sets: VariableSets::default(),
+            global_headers: Vec::new(),
             clients: http::build_client_set(&RequestSettings::default(), None),
             tokens: None,
         }
@@ -697,5 +702,44 @@ mod tests {
             summary.results[0].pre_scripts[0].logs[0].message,
             "secret=***"
         );
+    }
+
+    #[tokio::test]
+    async fn runner_applies_global_headers_with_vars_and_respects_per_request_opt_out() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/with-global"))
+            .and(header("x-tenant", "acme"))
+            .and(header("x-client", "cli-test"))
+            .respond_with(ResponseTemplate::new(200))
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/without-tenant"))
+            .and(header("x-client", "cli-test"))
+            .respond_with(ResponseTemplate::new(200))
+            .mount(&server)
+            .await;
+
+        let mut env = env();
+        env.sets.globals.push(Variable::new("tenant", "acme"));
+        env.global_headers = vec![
+            KeyValue::new("X-Tenant", "{{tenant}}"),
+            KeyValue::new("X-Client", "cli-test"),
+        ];
+
+        let first = item("with-global", format!("{}/with-global", server.uri()));
+        let mut second = item("without-tenant", format!("{}/without-tenant", server.uri()));
+        second.draft.disabled_global_headers = vec!["x-tenant".into()];
+
+        let summary = run(
+            &[first, second],
+            &RunOptions::default(),
+            &mut env,
+            &AtomicBool::new(false),
+            |_| {},
+        )
+        .await;
+        assert_eq!(summary.failed(), 0, "{:?}", summary.results);
     }
 }

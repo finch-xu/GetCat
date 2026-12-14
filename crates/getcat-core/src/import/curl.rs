@@ -273,6 +273,7 @@ impl Collected {
                 path_params,
                 params,
                 headers: self.headers,
+                disabled_global_headers: Vec::new(),
                 auth: Default::default(),
                 body,
                 pre_ops: Vec::new(),

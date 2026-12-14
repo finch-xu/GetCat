@@ -5,7 +5,9 @@ use std::collections::BTreeMap;
 use std::io::Read as _;
 use std::path::{Path, PathBuf};
 
-use crate::crypto::leak_guard::{LeakFinding, scan_request_draft, scan_shared_variables};
+use crate::crypto::leak_guard::{
+    LeakFinding, scan_headers, scan_request_draft, scan_shared_variables,
+};
 use crate::folders::Collections;
 use crate::model::{Environment, SavedRequest, Ulid, Variable, VariableSets};
 use crate::store::codec::encode;
@@ -165,6 +167,14 @@ impl NormalizedWorkspaceSnapshot {
             for finding in scan_shared_variables(vars) {
                 out.push(WorkspaceLeakItem {
                     entity_label: label.clone(),
+                    finding,
+                });
+            }
+        }
+        if let Some(meta) = &self.meta {
+            for finding in scan_headers(&meta.default_request.headers) {
+                out.push(WorkspaceLeakItem {
+                    entity_label: "Workspace Global Headers".into(),
                     finding,
                 });
             }
@@ -404,5 +414,28 @@ mod tests {
         );
         assert_eq!(sanitize_archive_stem("CON"), "_CON");
         assert_eq!(sanitize_archive_stem("...   "), "workspace");
+    }
+
+    #[test]
+    fn scan_leaks_flags_hardcoded_secret_in_workspace_global_headers() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open_with_delay(dir.path().to_path_buf(), Duration::ZERO).unwrap();
+        let mut meta = WorkspaceMeta::new_unsigned(Ulid::generate(), "WS");
+        meta.default_request.headers = vec![
+            crate::model::KeyValue::new("X-Template", "Bearer {{api_token}}"),
+            crate::model::KeyValue::new(
+                "X-Leaked-Jwt",
+                "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.signature123456",
+            ),
+        ];
+        store.write_workspace_meta(meta);
+        assert!(store.flush());
+
+        let layout = Layout::new(dir.path().to_path_buf());
+        let snap = NormalizedWorkspaceSnapshot::capture(&layout);
+        let leaks = snap.scan_leaks();
+        assert_eq!(leaks.len(), 1, "{leaks:?}");
+        assert_eq!(leaks[0].entity_label, "Workspace Global Headers");
+        assert_eq!(leaks[0].finding.location, "Header: X-Leaked-Jwt");
     }
 }

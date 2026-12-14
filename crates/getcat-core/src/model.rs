@@ -751,6 +751,9 @@ pub struct RequestDraft {
     pub params: Vec<KeyValue>,
     #[serde(default)]
     pub headers: Vec<KeyValue>,
+    /// Workspace global header names (lowercased) disabled for this specific request.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub disabled_global_headers: Vec<String>,
     /// 鉴权配置；缺省即「继承」且不写进 JSON。显式「无鉴权」写成 `{"kind":"none"}`（旧版本可读）。
     #[serde(default, skip_serializing_if = "AuthConfig::is_inherit")]
     pub auth: AuthConfig,
@@ -1867,6 +1870,7 @@ mod tests {
                 enabled: false,
                 ..KeyValue::new("X", "1")
             }],
+            disabled_global_headers: vec!["x-ignored".into()],
             auth: AuthConfig::Bearer {
                 token: "tok-123".into(),
             },
@@ -2689,5 +2693,23 @@ mod tests {
         let back: WorkspaceState =
             serde_json::from_str(&serde_json::to_string(&with_layout).unwrap()).unwrap();
         assert_eq!(back, with_layout);
+    }
+
+    #[test]
+    fn disabled_global_headers_is_optional_and_roundtrips() {
+        let minimal = r#"{"method":"GET","url":"https://example.com"}"#;
+        let parsed: RequestDraft = serde_json::from_str(minimal).unwrap();
+        assert!(parsed.disabled_global_headers.is_empty());
+        let json = serde_json::to_string(&parsed).unwrap();
+        assert!(!json.contains("disabled_global_headers"), "{json}");
+
+        let draft = RequestDraft {
+            disabled_global_headers: vec!["x-tenant-id".into()],
+            ..Default::default()
+        };
+        let encoded = serde_json::to_string(&draft).unwrap();
+        assert!(encoded.contains("disabled_global_headers"), "{encoded}");
+        let back: RequestDraft = serde_json::from_str(&encoded).unwrap();
+        assert_eq!(back.disabled_global_headers, vec!["x-tenant-id"]);
     }
 }

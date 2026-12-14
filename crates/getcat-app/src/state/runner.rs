@@ -16,7 +16,7 @@ use gpui_tokio::Tokio;
 use tokio::sync::mpsc;
 
 use crate::bridge;
-use crate::state::{collections, cookies, oauth, settings, variables};
+use crate::state::{collections, cookies, oauth, settings, variables, workspaces};
 
 /// 数据文件上限：再大就不是"测试数据"了，读进内存、逐行建变量表也不划算。
 pub const DATA_FILE_MAX_BYTES: u64 = 10 * 1024 * 1024;
@@ -314,6 +314,7 @@ impl RunnerState {
         let mut env = RunEnv {
             collections: collections::collections(cx).clone(),
             sets: base.clone(),
+            global_headers: workspaces::global_headers(cx).to_vec(),
             clients,
             tokens: oauth::tokens(cx),
         };

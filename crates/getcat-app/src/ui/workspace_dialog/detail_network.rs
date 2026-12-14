@@ -2,8 +2,8 @@
 //! (Global App Settings → Workspace Shared Defaults → Machine-Local Overrides).
 //! Works directly for both active and inactive workspaces.
 
+use getcat_core::folders::effective::active_global_headers;
 use getcat_core::model::{ProxyMode, ProxySettings};
-use getcat_core::workspace::WorkspaceRequestDefaults;
 use gpui_kit::component::{
     ActiveTheme, Disableable, Sizable,
     button::{Button, ButtonVariants},
@@ -41,6 +41,16 @@ impl WorkspacesDialogView {
             .snapshot
             .overrides
             .apply(&global_req, Some(&shared_def));
+        let shared_headers_count = active_global_headers(&shared_def.headers).len();
+        let shared_headers_label: SharedString = if shared_headers_count == 0 {
+            tr!("workspaces.overview_none")
+        } else {
+            tr!(
+                "workspaces.overview_global_headers_count",
+                count = shared_headers_count
+            )
+        };
+
         let muted = cx.theme().muted_foreground;
 
         let timeout_source: SharedString = if info.snapshot.overrides.timeout_secs.is_some() {
@@ -138,6 +148,14 @@ impl WorkspacesDialogView {
                         Input::new(&self.shared_max_redirects).small(),
                         cx,
                     ))
+                    .child(form_row(
+                        tr!("workspaces.field_shared_global_headers"),
+                        div()
+                            .text_xs()
+                            .text_color(muted)
+                            .child(shared_headers_label),
+                        cx,
+                    ))
                     .child(
                         h_flex().pt_1().justify_end().child(
                             Button::new("ws-det-save-shared-req")
@@ -184,13 +202,12 @@ impl WorkspacesDialogView {
                                             }
                                         }
                                     };
-                                    let defaults = WorkspaceRequestDefaults {
+                                    match workspaces::update_workspace_shared_network_defaults(
+                                        target_id,
                                         timeout_secs,
-                                        follow_redirects: this.shared_follow_redirects,
+                                        this.shared_follow_redirects,
                                         max_redirects,
-                                    };
-                                    match workspaces::update_workspace_shared_defaults(
-                                        target_id, defaults, cx,
+                                        cx,
                                     ) {
                                         Ok(()) => this.set_notice(false, tr!("common.done"), cx),
                                         Err(e) => this.set_notice(true, e.to_string(), cx),

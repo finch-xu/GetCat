@@ -87,6 +87,7 @@ impl RequestTemplate {
                 .iter()
                 .map(|(k, v)| KeyValue::new(*k, *v))
                 .collect(),
+            disabled_global_headers: Vec::new(),
             auth: Default::default(),
             body: BodyKind::Raw {
                 format: RawFormat::Json,

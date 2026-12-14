@@ -283,6 +283,9 @@ fn run(args: RunArgs) -> Result<ExitCode, UsageError> {
     let base_settings = loaded.settings.take().unwrap_or_default().request;
     let ws_overrides = loaded.workspace_overrides.take().unwrap_or_default();
     let shared_defaults = loaded.workspace_meta.as_ref().map(|m| &m.default_request);
+    let global_headers = shared_defaults
+        .map(|d| d.headers.clone())
+        .unwrap_or_default();
     let mut settings = ws_overrides.apply(&base_settings, shared_defaults);
     if args.insecure {
         settings.verify_tls = false;
@@ -313,6 +316,7 @@ fn run(args: RunArgs) -> Result<ExitCode, UsageError> {
     let mut env = RunEnv {
         collections,
         sets,
+        global_headers,
         clients,
         tokens: Some(tokens),
     };

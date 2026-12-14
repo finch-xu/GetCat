@@ -68,6 +68,7 @@ use crate::state::store::{banner, store};
 use crate::state::update;
 use crate::state::variables;
 use crate::state::websocket::WsPhase;
+use crate::state::workspaces;
 use crate::templates;
 use crate::ui::card_gap_resizable;
 use crate::ui::code_sheet::CodeSheet;
@@ -77,6 +78,7 @@ use crate::ui::cookies_sheet::CookiesSheet;
 use crate::ui::curl_sheet::CurlSheet;
 use crate::ui::dock_renderer::GetCatDockRenderer;
 use crate::ui::folder_settings_sheet::FolderSettingsSheet;
+use crate::ui::global_headers_sheet::GlobalHeadersSheet;
 use crate::ui::import_sheet::ImportSheet;
 use crate::ui::model_compare_sheet::ModelCompareSheet;
 use crate::ui::runner_sheet::{RunnerSheet, RunnerSheetEvent};
@@ -87,8 +89,8 @@ use crate::ui::tab_strip::{
 use crate::ui::variables_sheet::{SheetScope, VariablesSheet};
 use crate::{
     CloseTab, CopyResponse, DiagnoseActiveTab, DuplicateTab, FindInResponse, NewTab,
-    OpenClearHistory, OpenCommandPalette, OpenHistory, OpenSettings, SaveRequest, SendRequest,
-    ToggleResponsePretty, ToggleResponseWrap, ToggleSidebar,
+    OpenClearHistory, OpenCommandPalette, OpenGlobalHeaders, OpenHistory, OpenSettings,
+    SaveRequest, SendRequest, ToggleResponsePretty, ToggleResponseWrap, ToggleSidebar,
 };
 
 /// 侧栏默认宽度（spec §4.3：两栏主从式分类列上线后加宽，容纳分类列 + 请求列）。
@@ -147,6 +149,8 @@ pub enum ToolSection {
     FolderSettings,
     /// 对比响应抽屉：从历史行右键打开，同样不在图标栏上。
     Compare,
+    /// Workspace global headers drawer: opened from Request Headers, Workspace Overview, or ⌘K (not in `ALL`).
+    GlobalHeaders,
 }
 
 impl ToolSection {
@@ -312,6 +316,7 @@ pub struct Workspace {
     /// 「变量」抽屉的正文。同上：必须是独立实体，首次打开时创建。
     pub(crate) variables_sheet: Option<Entity<VariablesSheet>>,
     pub(crate) folder_settings_sheet: Option<Entity<FolderSettingsSheet>>,
+    pub(crate) global_headers_sheet: Option<Entity<GlobalHeadersSheet>>,
     pub(crate) cookies_sheet: Option<Entity<CookiesSheet>>,
     pub(crate) compare_sheet: Option<Entity<CompareSheet>>,
     pub(crate) runner_sheet: Option<Entity<RunnerSheet>>,
@@ -515,6 +520,7 @@ impl Workspace {
             import_sheet: None,
             variables_sheet: None,
             folder_settings_sheet: None,
+            global_headers_sheet: None,
             cookies_sheet: None,
             compare_sheet: None,
             runner_sheet: None,
@@ -615,6 +621,17 @@ impl Workspace {
                 window,
                 |this, _window, cx| {
                     this.rebuild_tree_rows(cx);
+                    cx.notify();
+                },
+            ));
+        // Refresh codegen and request previews when workspace metadata (including global headers) changes.
+        ws._subs
+            .push(cx.observe_global_in::<workspaces::WorkspacesHandle>(
+                window,
+                |this, window, cx| {
+                    if this.open_tool == Some(ToolSection::CodeGen) {
+                        this.refresh_code_sheet(window, cx);
+                    }
                     cx.notify();
                 },
             ));
@@ -2218,6 +2235,7 @@ impl Workspace {
                     self.open_variables_sheet(SheetScope::Global, None, window, cx)
                 }
                 PaletteCommand::Cookies => self.open_cookies_sheet(window, cx),
+                PaletteCommand::GlobalHeaders => self.open_global_headers(window, cx),
                 PaletteCommand::CodeGen => self.open_code_sheet(window, cx),
                 PaletteCommand::OpenHistory => self.open_history_panel(cx),
                 PaletteCommand::ClearHistory => self.open_clear_history_dialog(window, cx),
@@ -4849,6 +4867,16 @@ impl Workspace {
             .clone()
     }
 
+    pub(crate) fn ensure_global_headers_sheet(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Entity<GlobalHeadersSheet> {
+        self.global_headers_sheet
+            .get_or_insert_with(|| cx.new(|cx| GlobalHeadersSheet::new(window, cx)))
+            .clone()
+    }
+
     pub(crate) fn ensure_cookies_sheet(
         &mut self,
         window: &mut Window,
@@ -4982,6 +5010,7 @@ impl Workspace {
                     self.open_compare_sheet(window, cx);
                 }
             }
+            ToolSection::GlobalHeaders => self.open_global_headers(window, cx),
         }
     }
 
@@ -5456,6 +5485,13 @@ impl Workspace {
         self.show_tool_drawer(ToolSection::FolderSettings, window, cx);
     }
 
+    /// Opens the workspace Global Headers drawer.
+    pub fn open_global_headers(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let sheet = self.ensure_global_headers_sheet(window, cx);
+        sheet.update(cx, |s, cx| s.load(window, cx));
+        self.show_tool_drawer(ToolSection::GlobalHeaders, window, cx);
+    }
+
     /// 把抽屉里解析好的草稿开成一个新 Tab。
     ///
     /// 开新 Tab 而不是改当前那个：当前 Tab 多半正编到一半，导入不该把它冲掉。
@@ -5621,6 +5657,9 @@ impl Render for Workspace {
             .on_action(
                 cx.listener(|this, _: &OpenSettings, window, cx| this.open_settings(window, cx)),
             )
+            .on_action(cx.listener(|this, _: &OpenGlobalHeaders, window, cx| {
+                this.open_global_headers(window, cx)
+            }))
             .on_action(cx.listener(|this, _: &OpenCommandPalette, window, cx| {
                 this.open_command_palette(window, cx)
             }))

@@ -36,6 +36,8 @@ tools:
   layout_to_vertical: Zu Oben-/Unten-Layout wechseln
   layout_to_horizontal: Zu Nebeneinander-Layout wechseln
   rail_aria: Werkzeugleiste
+  global_headers:
+    title: Globale Header
   code:
     title: Code generieren
     copy: Code kopieren
@@ -302,6 +304,13 @@ request:
   default_headers_global: Global
   default_headers_desc: Wird bei jedem Request gesendet, sofern dieser Request nicht denselben Header setzt
   default_headers_overridden: Durch einen Header in diesem Request überschrieben
+  global_headers: Globale Header
+  global_headers_workspace: Arbeitsbereich
+  global_headers_manage: Globale Header verwalten
+  global_headers_toggle_tooltip: Diesen globalen Workspace-Header in diesem Request mitsenden
+  global_headers_disabled_for_request: Für diesen Request deaktiviert
+  global_headers_overridden_folder: Durch einen Ordner-Header überschrieben
+  global_headers_overridden_auth: Durch Authentifizierung überschrieben
   section_auth: Auth
   auth_none: Keine
   auth_bearer: Bearer Token
@@ -825,6 +834,14 @@ folder_settings:
   base_url_hint: Wird Anfrage-URLs vorangestellt, die leer sind oder mit „/“ beginnen. Die Basis-URL des nächstgelegenen Ordners gewinnt.
   headers: Header
   missing: Dieser Ordner existiert nicht mehr.
+global_headers:
+  description: Gemeinsame Header, die automatisch mit jedem Request in diesem Arbeitsbereich gesendet werden. Ordner- und Request-Header haben Vorrang.
+  secret_hint: "Tipp: Verwende Geheimvariablen wie {{api_token}} statt hartcodierter Zugangsdaten."
+  system_defaults_desc: Integrierte Client-Standardheader für alle Arbeitsbereiche. Abwählen zum Auslassen oder unten überschreiben.
+  custom_title: Globale Workspace-Header
+  overridden_by_global: Durch einen globalen Workspace-Header überschrieben
+  read_only_notice: Dieser Arbeitsbereich ist schreibgeschützt eingebunden; globale Header können nicht geändert werden.
+  empty_readonly: Keine globalen Workspace-Header konfiguriert.
 cookies:
   title: Cookies
   scope_env: "Umgebung: %{name}"
@@ -883,6 +900,7 @@ palette:
     import_collection: Collection importieren
     variables: Variablen
     cookies: Cookies
+    global_headers: Globale Header
     code_gen: Code generieren
     open_history: Verlauf öffnen
     clear_history: Verlauf löschen…
@@ -1572,6 +1590,7 @@ workspaces:
   field_shared_timeout: Geteiltes Timeout (s)
   field_shared_redirects: Weiterleitungen folgen
   field_shared_max_redirects: Max. Weiterleitungen
+  field_shared_global_headers: Globale Header
   save_shared_defaults: Geteilte Standards speichern
   field_override_proxy_mode: Proxy-Modus
   inherit_global: Global erben
@@ -1627,6 +1646,9 @@ workspaces:
   overview_timeout_unlimited: Unbegrenzt
   overview_enabled: Aktiviert
   overview_disabled: Deaktiviert
+  overview_global_headers: Globale Header
+  overview_global_headers_count: "%{count} aktiv"
+  overview_none: Keine
   overview_quick_tools: Arbeitsbereichs-Werkzeuge
   overview_export_archive: Exportieren…
   export_archive_btn: Archiv exportieren…

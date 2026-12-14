@@ -15,7 +15,7 @@ use getcat_core::export::archive::{
     ArchivePreset, ExportArchiveReport, ImportArchiveOptions, InspectedArchive,
     WorkspaceArchiveOptions,
 };
-use getcat_core::model::{AppSettings, RequestSettings, Ulid, Variable, VariableSets};
+use getcat_core::model::{AppSettings, KeyValue, RequestSettings, Ulid, Variable, VariableSets};
 use getcat_core::store::codec::{decode, encode};
 use getcat_core::store::disk::{load_all, write_atomic, write_atomic_user};
 use getcat_core::store::{Layout, LoadError, Loaded, Store, StoreError};
@@ -34,8 +34,8 @@ use getcat_core::workspace::{
     NormalizedWorkspaceSnapshot, OpenExternalOptions, OpenExternalOutcome, PolicyVerification,
     RecipientRole, SecretMigrationPolicy, WorkspaceEncryptionMode, WorkspaceEntry,
     WorkspaceEntrySnapshot, WorkspaceError, WorkspaceInspection, WorkspaceLeakItem,
-    WorkspaceManager, WorkspaceMeta, WorkspaceOverrides, WorkspaceRegistry,
-    WorkspaceRequestDefaults, WorkspaceSyncConfig, git,
+    WorkspaceManager, WorkspaceMeta, WorkspaceOverrides, WorkspaceRegistry, WorkspaceSyncConfig,
+    git,
 };
 use gpui_kit::{App, AppContext as _, Entity, Global, Task, Window};
 use gpui_tokio::Tokio;
@@ -341,6 +341,51 @@ pub fn active_layout(cx: &App) -> Option<Layout> {
 
 pub fn is_read_only(cx: &App) -> bool {
     active_entry(cx).is_some_and(|e| e.read_only)
+}
+
+/// Active workspace display name, if loaded.
+pub fn active_workspace_name(cx: &App) -> Option<&str> {
+    active_entry(cx).map(|e| e.name.as_str())
+}
+
+/// Active workspace's shared global headers from `workspace.meta.json`.
+pub fn global_headers(cx: &App) -> &[KeyValue] {
+    cx.try_global::<WorkspacesHandle>()
+        .and_then(|h| h.active_meta.as_ref())
+        .map(|m| m.default_request.headers.as_slice())
+        .unwrap_or(&[])
+}
+
+/// Updates the active workspace's shared global headers in `workspace.meta.json`.
+pub fn update_active_global_headers(
+    headers: Vec<KeyValue>,
+    cx: &mut App,
+) -> Result<(), WorkspaceError> {
+    if !cx.has_global::<WorkspacesHandle>() {
+        return Ok(());
+    }
+    if headers == global_headers(cx) {
+        return Ok(());
+    }
+    let (target_id, entry, existing_meta) = {
+        let h = cx.global::<WorkspacesHandle>();
+        let Some(target_id) = h.registry.active_workspace_id else {
+            return Ok(());
+        };
+        let entry = h
+            .registry
+            .get(target_id)
+            .cloned()
+            .ok_or(WorkspaceError::NotFound(target_id))?;
+        (target_id, entry, h.active_meta.clone())
+    };
+    if entry.read_only {
+        return Err(WorkspaceError::AdminRequired);
+    }
+    let mut meta = existing_meta
+        .unwrap_or_else(|| WorkspaceMeta::new_unsigned(entry.workspace_id, &entry.name));
+    meta.default_request.headers = headers;
+    persist_meta_for_target(cx, target_id, meta)
 }
 
 /// Whether secret variable values must be stripped when writing shared environment/global files.
@@ -2838,9 +2883,10 @@ fn save_team_secrets_for_mode(
 }
 
 /// Updates shared default request settings inside `workspace.meta.json` for ANY workspace.
+#[cfg(test)]
 pub fn update_workspace_shared_defaults(
     target_id: Ulid,
-    defaults: WorkspaceRequestDefaults,
+    defaults: getcat_core::workspace::WorkspaceRequestDefaults,
     cx: &mut App,
 ) -> Result<(), WorkspaceError> {
     let (entry, existing_meta, is_active) = {
@@ -2858,6 +2904,40 @@ pub fn update_workspace_shared_defaults(
     let mut meta = existing_meta
         .unwrap_or_else(|| WorkspaceMeta::new_unsigned(entry.workspace_id, &entry.name));
     meta.default_request = defaults;
+    persist_meta_for_target(cx, target_id, meta)?;
+    if is_active {
+        let effective = effective_request_settings(cx);
+        bridge::rebuild_client(cx, &effective);
+    }
+    Ok(())
+}
+
+/// Updates only the network timeout/redirect fields of `workspace.meta.json`'s `default_request`,
+/// preserving existing shared global `headers`.
+pub fn update_workspace_shared_network_defaults(
+    target_id: Ulid,
+    timeout_secs: Option<u64>,
+    follow_redirects: Option<bool>,
+    max_redirects: Option<u32>,
+    cx: &mut App,
+) -> Result<(), WorkspaceError> {
+    let (entry, existing_meta, is_active) = {
+        let h = cx.global::<WorkspacesHandle>();
+        let (entry, _layout, meta) = load_target_meta(h, target_id)?;
+        (
+            entry,
+            meta,
+            h.registry.active_workspace_id == Some(target_id),
+        )
+    };
+    if entry.read_only {
+        return Err(WorkspaceError::AdminRequired);
+    }
+    let mut meta = existing_meta
+        .unwrap_or_else(|| WorkspaceMeta::new_unsigned(entry.workspace_id, &entry.name));
+    meta.default_request.timeout_secs = timeout_secs;
+    meta.default_request.follow_redirects = follow_redirects;
+    meta.default_request.max_redirects = max_redirects;
     persist_meta_for_target(cx, target_id, meta)?;
     if is_active {
         let effective = effective_request_settings(cx);

@@ -6,6 +6,7 @@
 use std::collections::HashSet;
 use std::path::Path;
 
+use getcat_core::folders::effective::active_global_headers;
 use getcat_core::model::{AuthConfig, ProxyMode, RenderMode, RequestKind, Ulid, now_ms};
 use getcat_core::sync::SyncConfig;
 use getcat_core::workspace::{
@@ -1437,6 +1438,15 @@ impl Workspace {
         } else {
             tr!("workspaces.overview_disabled")
         };
+        let global_headers_count = active_global_headers(&shared_def.headers).len();
+        let global_headers_val: SharedString = if global_headers_count == 0 {
+            tr!("workspaces.overview_none")
+        } else {
+            tr!(
+                "workspaces.overview_global_headers_count",
+                count = global_headers_count
+            )
+        };
 
         v_flex()
             .w_full()
@@ -1480,6 +1490,12 @@ impl Workspace {
                         tr!("settings.timeout_total"),
                         timeout_val,
                         Some(timeout_src),
+                        cx,
+                    ))
+                    .child(kv_summary_row(
+                        tr!("workspaces.overview_global_headers"),
+                        global_headers_val,
+                        None,
                         cx,
                     )),
             )
@@ -1535,6 +1551,15 @@ impl Workspace {
                                     .label(tr!("cookies.title"))
                                     .on_click(cx.listener(|this, _, window, cx| {
                                         this.open_cookies_sheet(window, cx);
+                                    })),
+                            )
+                            .child(
+                                Button::new("overview-tool-global-headers")
+                                    .outline()
+                                    .xsmall()
+                                    .label(tr!("tools.global_headers.title"))
+                                    .on_click(cx.listener(|this, _, window, cx| {
+                                        this.open_global_headers(window, cx);
                                     })),
                             ),
                     ),

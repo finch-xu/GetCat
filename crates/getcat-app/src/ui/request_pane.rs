@@ -2,6 +2,9 @@
 
 use std::time::Duration;
 
+use getcat_core::folders::effective::{
+    EffectiveSources, HeaderSource, active_global_headers, global_header_disabled,
+};
 use getcat_core::http::{DEFAULT_HEADERS, default_header_enabled};
 use getcat_core::model::{AuthConfig, RawFormat};
 use gpui_kit::base::{actions::Cancel, animation};
@@ -19,12 +22,13 @@ use gpui_kit::component::{
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
+use crate::OpenGlobalHeaders;
 use crate::assets::ICON_WRAP_TEXT;
 use crate::header_presets::{self, HeaderCategory};
 use crate::i18n::tr;
 use crate::state::graphql::SchemaStatus;
 use crate::state::request_tab::{BodyMode, RequestSection, RequestTab, ScriptPhase};
-use crate::state::{collections, settings};
+use crate::state::{collections, settings, workspaces};
 use crate::ui::kv_table::{DEFAULT_COLUMN_FRACTIONS, TABLE_SIZE};
 use crate::ui::{format_bytes, section_label, snippets_dropdown_button};
 
@@ -32,7 +36,7 @@ const HEADER_PRESETS_SLIDE_DURATION: Duration = Duration::from_millis(140);
 
 /// 增删全局的默认头禁用清单。存禁用项而非启用项，往 `DEFAULT_HEADERS` 里加条目时
 /// 老的 settings.json 不必迁移。
-fn toggle_default_header(key_lower: &str, checked: bool, cx: &mut App) {
+pub(crate) fn toggle_default_header(key_lower: &str, checked: bool, cx: &mut App) {
     settings::update(cx, |s| {
         let list = &mut s.request.disabled_default_headers;
         if checked {
@@ -153,12 +157,14 @@ impl RequestTab {
                 .into_any_element(),
             RequestSection::Auth => self.auth.clone().into_any_element(),
             RequestSection::Headers => {
+                let preview = self.inheritance_preview(cx);
                 v_flex()
                     .id("request-headers-region")
                     .debug_selector(|| "request-headers-region".into())
                     .gap_3()
-                    .child(self.render_default_headers(cx))
-                    .children(self.render_inherited_headers(cx))
+                    .child(self.render_default_headers(&preview, cx))
+                    .child(self.render_global_headers(&preview, cx))
+                    .children(self.render_inherited_headers(&preview, cx))
                     .child(
                         v_flex()
                             .gap_2()
@@ -196,8 +202,19 @@ impl RequestTab {
     }
 
     /// 从文件夹继承、且没被本请求同名头覆盖的请求头：只读列出，注明来源文件夹。
-    fn render_inherited_headers(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let inherited = self.inheritance_preview(cx).inherited_headers;
+    fn render_inherited_headers(
+        &self,
+        preview: &EffectiveSources,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let inherited: Vec<_> = preview
+            .inherited_headers
+            .iter()
+            .filter_map(|(src, h)| match src {
+                HeaderSource::Folder(folder) => Some((*folder, h)),
+                HeaderSource::Workspace => None,
+            })
+            .collect();
         if inherited.is_empty() {
             return None;
         }
@@ -232,6 +249,178 @@ impl RequestTab {
         )
     }
 
+    /// Workspace-level custom global headers with per-request toggle opt-out and quick access to the drawer.
+    fn render_global_headers(
+        &self,
+        preview: &EffectiveSources,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let globals = active_global_headers(workspaces::global_headers(cx));
+        let header_row = h_flex()
+            .items_center()
+            .justify_between()
+            .gap_2()
+            .child(
+                h_flex()
+                    .gap_2()
+                    .items_center()
+                    .min_w_0()
+                    .child(section_label(tr!("request.global_headers"), cx))
+                    .child(
+                        Tag::secondary()
+                            .xsmall()
+                            .child(tr!("request.global_headers_workspace")),
+                    ),
+            )
+            .child(
+                Button::new("manage-global-headers")
+                    .outline()
+                    .xsmall()
+                    .label(tr!("request.global_headers_manage"))
+                    .accessibility_label(tr!("request.global_headers_manage"))
+                    .on_click(|_, window, cx| {
+                        window.dispatch_action(Box::new(OpenGlobalHeaders), cx);
+                    }),
+            );
+
+        if globals.is_empty() {
+            return v_flex().gap_2().child(header_row).into_any_element();
+        }
+
+        let table = self.headers.read(cx);
+        let muted = cx.theme().muted_foreground;
+        let row_border = cx.theme().table_row_border;
+        let last = globals.len().saturating_sub(1);
+
+        v_flex()
+            .gap_2()
+            .child(header_row)
+            .child(
+                v_flex()
+                    .w_full()
+                    .rounded(cx.theme().radius)
+                    .border_1()
+                    .border_color(cx.theme().border)
+                    .bg(cx.theme().table)
+                    .overflow_hidden()
+                    .children(globals.into_iter().enumerate().map(|(ix, h)| {
+                        let enabled_here =
+                            !global_header_disabled(&self.disabled_global_headers, &h.key);
+                        let overridden_by_own = table.has_enabled_key_ignore_ascii_case(&h.key, cx);
+                        let overridden_by_folder =
+                            preview.inherited_headers.iter().any(|(src, ih)| {
+                                matches!(src, HeaderSource::Folder(_))
+                                    && ih.key.trim().eq_ignore_ascii_case(h.key.trim())
+                            });
+                        let overridden_by_auth = enabled_here
+                            && !overridden_by_own
+                            && !overridden_by_folder
+                            && !preview.inherited_headers.iter().any(|(src, ih)| {
+                                matches!(src, HeaderSource::Workspace)
+                                    && ih.key.trim().eq_ignore_ascii_case(h.key.trim())
+                            });
+                        let is_overridden = enabled_here
+                            && (overridden_by_own || overridden_by_folder || overridden_by_auth);
+                        let inactive = !enabled_here || is_overridden;
+                        let hint: Option<SharedString> = if !enabled_here {
+                            Some(tr!("request.global_headers_disabled_for_request"))
+                        } else if overridden_by_own {
+                            Some(tr!("request.default_headers_overridden"))
+                        } else if overridden_by_folder {
+                            Some(tr!("request.global_headers_overridden_folder"))
+                        } else if overridden_by_auth {
+                            Some(tr!("request.global_headers_overridden_auth"))
+                        } else {
+                            None
+                        };
+                        let key_for_toggle = h.key.clone();
+
+                        h_flex()
+                            .w_full()
+                            .h(TABLE_SIZE.table_row_height())
+                            .flex_none()
+                            .when(ix < last, |d| d.border_b_1().border_color(row_border))
+                            .text_sm()
+                            .child(
+                                div()
+                                    .w_8()
+                                    .flex_none()
+                                    .h_full()
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .child(
+                                        Checkbox::new(("request-global-header", ix))
+                                            .checked(enabled_here)
+                                            .tooltip(tr!("request.global_headers_toggle_tooltip"))
+                                            .on_click(cx.listener(
+                                                move |this, checked: &bool, _, cx| {
+                                                    this.toggle_global_header(
+                                                        &key_for_toggle,
+                                                        *checked,
+                                                        cx,
+                                                    );
+                                                    cx.notify();
+                                                },
+                                            )),
+                                    ),
+                            )
+                            .child(
+                                h_flex()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .h_full()
+                                    .child(
+                                        div()
+                                            .flex_none()
+                                            .flex_basis(relative(DEFAULT_COLUMN_FRACTIONS[0]))
+                                            .min_w_0()
+                                            .h_full()
+                                            .flex()
+                                            .items_center()
+                                            .border_r_1()
+                                            .border_color(row_border)
+                                            .px_2()
+                                            .child(
+                                                div()
+                                                    .truncate()
+                                                    .when(inactive, |d| d.text_color(muted))
+                                                    .when(is_overridden, |d| d.line_through())
+                                                    .child(h.key),
+                                            ),
+                                    )
+                                    .child(
+                                        h_flex()
+                                            .flex_1()
+                                            .min_w_0()
+                                            .h_full()
+                                            .gap_2()
+                                            .px_2()
+                                            .when(inactive, |d| d.text_color(muted))
+                                            .child(
+                                                div()
+                                                    .min_w_0()
+                                                    .truncate()
+                                                    .when(is_overridden, |d| d.line_through())
+                                                    .child(h.value),
+                                            )
+                                            .when_some(hint, |row, hint| {
+                                                row.child(
+                                                    div()
+                                                        .flex_none()
+                                                        .text_xs()
+                                                        .text_color(muted)
+                                                        .child(hint),
+                                                )
+                                            }),
+                                    ),
+                            )
+                            .child(div().w_8().flex_none())
+                    })),
+            )
+            .into_any_element()
+    }
+
     /// 「默认参数（Header）」：每次请求都自动带上的那几个头。
     ///
     /// 这块存在的意义是把原本隐形的客户端行为摆到台面上——在此之前 User-Agent 由
@@ -240,7 +429,11 @@ impl RequestTab {
     ///
     /// 值固定不可编辑，只能整条开关；开关是**全局**的（落在 settings.json 的 request
     /// 段），所以标题旁挂了「全局」标签，避免被当成本请求的参数。
-    fn render_default_headers(&self, cx: &mut Context<Self>) -> AnyElement {
+    fn render_default_headers(
+        &self,
+        preview: &EffectiveSources,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let disabled = &settings::current(cx).request.disabled_default_headers;
         // 本请求自己填了同名 header 时，默认那条不会生效——reqwest 是以 vacant-entry
         // 语义合并 client 级默认头的。界面上得说清楚，否则「我明明把 Accept 改成
@@ -287,7 +480,10 @@ impl RequestTab {
                                 let key_name = *key;
                                 let enabled = default_header_enabled(disabled, key_name);
                                 let is_overridden = enabled
-                                    && table.has_enabled_key_ignore_ascii_case(key_name, cx);
+                                    && (table.has_enabled_key_ignore_ascii_case(key_name, cx)
+                                        || preview.inherited_headers.iter().any(|(_, h)| {
+                                            h.key.trim().eq_ignore_ascii_case(key_name)
+                                        }));
                                 // 关掉的和被覆盖的都发不出去，一律淡化；被覆盖的额外加删除线
                                 let inactive = !enabled || is_overridden;
 

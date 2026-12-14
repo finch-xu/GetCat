@@ -47,6 +47,7 @@ actions!(
         ToggleResponseWrap,
         ToggleResponsePretty,
         OpenSettings,
+        OpenGlobalHeaders,
         OpenCommandPalette,
         OpenHistory,
         OpenClearHistory

@@ -36,6 +36,8 @@ tools:
   layout_to_vertical: Switch to top / bottom layout
   layout_to_horizontal: Switch to side-by-side layout
   rail_aria: Tools rail
+  global_headers:
+    title: Global Headers
   code:
     title: Generate code
     copy: Copy code
@@ -302,6 +304,13 @@ request:
   default_headers_global: Global
   default_headers_desc: Sent with every request unless this request sets the same header
   default_headers_overridden: Overridden by a header in this request
+  global_headers: Global headers
+  global_headers_workspace: Workspace
+  global_headers_manage: Manage Global Headers
+  global_headers_toggle_tooltip: Include this workspace global header in this request
+  global_headers_disabled_for_request: Disabled for this request
+  global_headers_overridden_folder: Overridden by a folder header
+  global_headers_overridden_auth: Overridden by Auth
   section_auth: Auth
   auth_none: None
   auth_bearer: Bearer Token
@@ -825,6 +834,14 @@ folder_settings:
   base_url_hint: Prepended to request URLs that are empty or start with “/”. The nearest folder's base URL wins.
   headers: Headers
   missing: This folder no longer exists.
+global_headers:
+  description: Shared headers automatically sent with every request in this workspace. Folder and request headers take precedence.
+  secret_hint: "Tip: reference secret variables like {{api_token}} instead of hardcoding credentials."
+  system_defaults_desc: Built-in client defaults shared across all workspaces. Uncheck to omit or override with a header below.
+  custom_title: Workspace Global Headers
+  overridden_by_global: Overridden by a workspace global header
+  read_only_notice: This workspace is mounted read-only; global headers cannot be modified.
+  empty_readonly: No workspace global headers configured.
 cookies:
   title: Cookies
   scope_env: "Environment: %{name}"
@@ -883,6 +900,7 @@ palette:
     import_collection: Import collection
     variables: Variables
     cookies: Cookies
+    global_headers: Global Headers
     code_gen: Generate code
     open_history: Open history
     clear_history: Clear history…
@@ -1572,6 +1590,7 @@ workspaces:
   field_shared_timeout: Shared Timeout (s)
   field_shared_redirects: Follow Redirects
   field_shared_max_redirects: Max Redirects
+  field_shared_global_headers: Global Headers
   save_shared_defaults: Save Shared Defaults
   field_override_proxy_mode: Proxy Mode
   inherit_global: Inherit Global
@@ -1627,6 +1646,9 @@ workspaces:
   overview_timeout_unlimited: Unlimited
   overview_enabled: Enabled
   overview_disabled: Disabled
+  overview_global_headers: Global Headers
+  overview_global_headers_count: "%{count} enabled"
+  overview_none: None
   overview_quick_tools: Workspace Tools
   overview_export_archive: Export…
   export_archive_btn: Export Archive…

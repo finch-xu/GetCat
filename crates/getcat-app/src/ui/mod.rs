@@ -12,6 +12,7 @@ pub mod data_directory;
 pub mod diag_view;
 pub mod dock_renderer;
 pub mod folder_settings_sheet;
+pub mod global_headers_sheet;
 pub mod import_sheet;
 pub mod kind_menu;
 pub mod kv_table;

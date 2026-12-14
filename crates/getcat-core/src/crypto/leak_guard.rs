@@ -4,7 +4,7 @@
 //! (JWTs, API keys, AWS keys, private keys, or high-entropy auth tokens) into shared workspace
 //! files.
 
-use crate::model::{AuthConfig, BodyKind, RequestDraft, Variable};
+use crate::model::{AuthConfig, BodyKind, KeyValue, RequestDraft, Variable};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum LeakKind {
@@ -23,12 +23,10 @@ pub struct LeakFinding {
     pub suggested_var: String,
 }
 
-/// Scans a [`RequestDraft`] for hardcoded credentials outside `{{variable}}` templates.
-pub fn scan_request_draft(draft: &RequestDraft) -> Vec<LeakFinding> {
+/// Scans enabled headers for hardcoded credentials outside `{{variable}}` templates.
+pub fn scan_headers(headers: &[KeyValue]) -> Vec<LeakFinding> {
     let mut findings = Vec::new();
-    scan_text("URL", &draft.url, "API_KEY", &mut findings);
-
-    for kv in draft.headers.iter().filter(|h| h.enabled) {
+    for kv in headers.iter().filter(|h| h.enabled) {
         let loc = format!("Header: {}", kv.key);
         let lower = kv.key.to_ascii_lowercase();
         let suggested = suggest_var_name(&kv.key);
@@ -46,6 +44,15 @@ pub fn scan_request_draft(draft: &RequestDraft) -> Vec<LeakFinding> {
             });
         }
     }
+    findings
+}
+
+/// Scans a [`RequestDraft`] for hardcoded credentials outside `{{variable}}` templates.
+pub fn scan_request_draft(draft: &RequestDraft) -> Vec<LeakFinding> {
+    let mut findings = Vec::new();
+    scan_text("URL", &draft.url, "API_KEY", &mut findings);
+
+    findings.extend(scan_headers(&draft.headers));
 
     for kv in draft.params.iter().filter(|p| p.enabled) {
         let loc = format!("Query: {}", kv.key);

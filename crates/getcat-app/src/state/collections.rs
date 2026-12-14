@@ -78,13 +78,17 @@ pub fn chain(cx: &App, folder: Option<Ulid>) -> Vec<Ulid> {
     collections(cx).chain(folder)
 }
 
-/// 合成发送 / 代码生成用的有效请求：按祖先链继承文件夹的 base URL、鉴权、请求头与前后置操作。
+/// 合成发送 / 代码生成用的有效请求：按工作区全局请求头 + 祖先链继承文件夹配置（base URL、鉴权、请求头与前后置操作）。
 pub fn effective_draft(
     cx: &App,
     folder: Option<Ulid>,
     draft: RequestDraft,
 ) -> (RequestDraft, EffectiveSources) {
-    effective::compose(draft, &collections(cx).config_chain(folder))
+    effective::compose_with_globals(
+        draft,
+        workspaces::global_headers(cx),
+        &collections(cx).config_chain(folder),
+    )
 }
 
 /// 把旧版分类迁移成文件夹（启动与重开窗口都调；幂等）。

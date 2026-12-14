@@ -36,6 +36,8 @@ tools:
   layout_to_vertical: Cambiar a diseño superior / inferior
   layout_to_horizontal: Cambiar a diseño en paralelo
   rail_aria: Barra de herramientas
+  global_headers:
+    title: Encabezados globales
   code:
     title: Generar código
     copy: Copiar código
@@ -302,6 +304,13 @@ request:
   default_headers_global: Global
   default_headers_desc: Se envía con cada solicitud salvo que esta defina el mismo encabezado
   default_headers_overridden: Anulado por un encabezado de esta solicitud
+  global_headers: Encabezados globales
+  global_headers_workspace: Espacio de trabajo
+  global_headers_manage: Gestionar encabezados globales
+  global_headers_toggle_tooltip: Incluir este encabezado global en esta solicitud
+  global_headers_disabled_for_request: Desactivado para esta solicitud
+  global_headers_overridden_folder: Anulado por un encabezado de carpeta
+  global_headers_overridden_auth: Anulado por la autenticación
   section_auth: Autenticación
   auth_none: Ninguna
   auth_bearer: Bearer Token
@@ -825,6 +834,14 @@ folder_settings:
   base_url_hint: Se antepone a las URL de solicitud vacías o que empiezan por «/». Prevalece la URL base de la carpeta más cercana.
   headers: Cabeceras
   missing: Esta carpeta ya no existe.
+global_headers:
+  description: Encabezados compartidos enviados automáticamente en cada solicitud de este espacio de trabajo. Los encabezados de carpeta y solicitud tienen prioridad.
+  secret_hint: "Consejo: usa variables secretas como {{api_token}} en lugar de credenciales fijas."
+  system_defaults_desc: Encabezados predeterminados del cliente compartidos entre todos los espacios de trabajo. Desmarca para omitir o sobrescribe abajo.
+  custom_title: Encabezados globales del espacio de trabajo
+  overridden_by_global: Anulado por un encabezado global del espacio de trabajo
+  read_only_notice: Este espacio de trabajo está en modo solo lectura; no se pueden modificar los encabezados globales.
+  empty_readonly: No hay encabezados globales configurados en este espacio de trabajo.
 cookies:
   title: Cookies
   scope_env: "Entorno: %{name}"
@@ -883,6 +900,7 @@ palette:
     import_collection: Importar colección
     variables: Variables
     cookies: Cookies
+    global_headers: Encabezados globales
     code_gen: Generar código
     open_history: Abrir historial
     clear_history: Borrar historial…
@@ -1572,6 +1590,7 @@ workspaces:
   field_shared_timeout: Tiempo de espera compartido (s)
   field_shared_redirects: Seguir redirecciones
   field_shared_max_redirects: Máximo de redirecciones
+  field_shared_global_headers: Encabezados globales
   save_shared_defaults: Guardar valores predeterminados compartidos
   field_override_proxy_mode: Modo de proxy
   inherit_global: Heredar global
@@ -1627,6 +1646,9 @@ workspaces:
   overview_timeout_unlimited: Sin límite
   overview_enabled: Activado
   overview_disabled: Desactivado
+  overview_global_headers: Encabezados globales
+  overview_global_headers_count: "%{count} activo(s)"
+  overview_none: Ninguno
   overview_quick_tools: Herramientas del espacio de trabajo
   overview_export_archive: Exportar…
   export_archive_btn: Exportar archivo…

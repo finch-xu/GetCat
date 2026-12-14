@@ -13,15 +13,24 @@ pub struct ScriptUnit {
     pub code: String,
 }
 
-/// 有效请求里哪些部分来自文件夹，供界面显示「继承自 …」。
+/// Origin of an inherited header in [`EffectiveSources`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HeaderSource {
+    /// Configured at the workspace level (`workspace.meta.json`).
+    Workspace,
+    /// Inherited from a specific ancestor folder (`FolderConfig::headers`).
+    Folder(Ulid),
+}
+
+/// 有效请求里哪些部分来自文件夹或工作区全局，供界面显示来源。
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct EffectiveSources {
     /// 请求选「继承」且找到了提供鉴权的文件夹。
     pub auth_from: Option<Ulid>,
     /// 拼接了 base URL 时，提供它的文件夹。
     pub base_url_from: Option<Ulid>,
-    /// 最终生效的继承请求头（已去掉被更近层或请求自身覆盖的）及其来源文件夹。
-    pub inherited_headers: Vec<(Ulid, KeyValue)>,
+    /// 最终生效的继承请求头（含工作区全局头与文件夹头，已去掉被更近层或请求自身覆盖的）及其来源。
+    pub inherited_headers: Vec<(HeaderSource, KeyValue)>,
     pub inherited_pre_ops: usize,
     pub inherited_post_ops: usize,
     /// Active inherited pre-request scripts (root → leaf).
@@ -79,9 +88,43 @@ pub fn inherited_auth<'a>(chain: &[(Ulid, &'a FolderConfig)]) -> Option<(Ulid, &
         .map(|(id, c)| (*id, &c.auth))
 }
 
-/// 合成有效请求。`chain` 是请求所在文件夹的祖先链（根 → 叶），未归类时为空。
+/// Returns whether `key` (trimmed, case-insensitive) appears in a request's
+/// `disabled_global_headers` opt-out list.
+pub fn global_header_disabled(disabled: &[String], key: &str) -> bool {
+    let key = key.trim();
+    disabled.iter().any(|d| d.trim().eq_ignore_ascii_case(key))
+}
+
+/// Filters enabled, non-empty workspace global headers and deduplicates case-insensitively
+/// with last-wins semantics (matching folder merge behavior).
+pub fn active_global_headers(headers: &[KeyValue]) -> Vec<KeyValue> {
+    let mut out: Vec<KeyValue> = Vec::new();
+    for h in headers.iter().filter(|h| active(h)) {
+        out.retain(|e| !same_name(e, h));
+        out.push(h.clone());
+    }
+    out
+}
+
+/// 合成有效请求（不含工作区全局请求头）。`chain` 是请求所在文件夹的祖先链（根 → 叶），未归类时为空。
 pub fn compose(
+    draft: RequestDraft,
+    chain: &[(Ulid, &FolderConfig)],
+) -> (RequestDraft, EffectiveSources) {
+    compose_with_globals(draft, &[], chain)
+}
+
+/// Composes the effective request by merging workspace global headers, ancestor folder configs
+/// (root → leaf), and the request's own overrides.
+///
+/// Header precedence (low → high, case-insensitive):
+/// 1. Workspace global headers (unless listed in `draft.disabled_global_headers`),
+/// 2. Ancestor folder headers (root → leaf),
+/// 3. Effective Auth header (beats workspace global & folder headers),
+/// 4. Request's own enabled headers (beats everything including Auth).
+pub fn compose_with_globals(
     mut draft: RequestDraft,
+    global_headers: &[KeyValue],
     chain: &[(Ulid, &FolderConfig)],
 ) -> (RequestDraft, EffectiveSources) {
     let mut sources = EffectiveSources::default();
@@ -107,18 +150,22 @@ pub fn compose(
         sources.base_url_from = Some(id);
     }
 
-    // 请求头：文件夹从根到叶合并（同名后者覆盖），请求自身启用的同名头再覆盖；
-    // 继承的排在请求自己的前面
-    let mut inherited: Vec<(Ulid, KeyValue)> = Vec::new();
+    // Merge headers: workspace globals (not disabled per-request) → folder chain root-to-leaf
+    // → own enabled headers (case-insensitive replacement).
+    let mut inherited: Vec<(HeaderSource, KeyValue)> = active_global_headers(global_headers)
+        .into_iter()
+        .filter(|h| !global_header_disabled(&draft.disabled_global_headers, &h.key))
+        .map(|h| (HeaderSource::Workspace, h))
+        .collect();
     for (id, config) in chain {
         for h in config.headers.iter().filter(|h| active(h)) {
             inherited.retain(|(_, e)| !same_name(e, h));
-            inherited.push((*id, h.clone()));
+            inherited.push((HeaderSource::Folder(*id), h.clone()));
         }
     }
     inherited.retain(|(_, e)| !draft.headers.iter().any(|h| active(h) && same_name(h, e)));
-    // 生效的鉴权要注入的头，压过继承来的同名头：否则文件夹里手写的 Authorization 会悄悄顶掉
-    // 请求（或更近一层文件夹）明确配置的鉴权。只有请求自己手写的头才优先于鉴权（http::prepare）。
+    // Effective Auth beats both workspace global headers and folder headers; only the request's
+    // own explicit headers beat Auth (handled in `http::prepare`).
     if let Some(target) = auth_header_name(&draft.auth) {
         inherited.retain(|(_, e)| !e.key.trim().eq_ignore_ascii_case(&target));
     }
@@ -306,7 +353,10 @@ mod tests {
                 .iter()
                 .map(|(id, h)| (*id, h.key.as_str()))
                 .collect::<Vec<_>>(),
-            [(a, "X-Root"), (b, "x-env")]
+            [
+                (HeaderSource::Folder(a), "X-Root"),
+                (HeaderSource::Folder(b), "x-env")
+            ]
         );
     }
 
@@ -534,5 +584,123 @@ mod tests {
             }
         );
         assert_eq!(src, EffectiveSources::default());
+    }
+
+    #[test]
+    fn workspace_globals_apply_to_uncategorized_and_dedupe_last_wins() {
+        let mut disabled_global = KeyValue::new("X-Off", "no");
+        disabled_global.enabled = false;
+        let globals = vec![
+            disabled_global,
+            KeyValue::new("  ", "blank"),
+            KeyValue::new("X-Tenant", "first"),
+            KeyValue::new("x-tenant", "second"),
+            KeyValue::new("X-Client", "getcat"),
+        ];
+        let (out, src) = compose_with_globals(draft("https://api.test/ping"), &globals, &[]);
+        let pairs: Vec<_> = out
+            .headers
+            .iter()
+            .map(|h| (h.key.as_str(), h.value.as_str()))
+            .collect();
+        assert_eq!(pairs, [("x-tenant", "second"), ("X-Client", "getcat")]);
+        assert_eq!(
+            src.inherited_headers
+                .iter()
+                .map(|(s, h)| (*s, h.key.as_str()))
+                .collect::<Vec<_>>(),
+            [
+                (HeaderSource::Workspace, "x-tenant"),
+                (HeaderSource::Workspace, "X-Client")
+            ]
+        );
+    }
+
+    #[test]
+    fn workspace_globals_precedence_folder_own_and_auth() {
+        let folder_id = Ulid::generate();
+        let globals = vec![
+            KeyValue::new("X-Tenant", "ws"),
+            KeyValue::new("X-Override-Folder", "ws"),
+            KeyValue::new("X-Override-Own", "ws"),
+            KeyValue::new("Authorization", "Bearer ws-token"),
+        ];
+        let folder = FolderConfig {
+            headers: vec![KeyValue::new("x-override-folder", "folder")],
+            ..Default::default()
+        };
+        let mut own_disabled = KeyValue::new("X-Tenant", "disabled-own");
+        own_disabled.enabled = false;
+        let req = RequestDraft {
+            auth: bearer("req-auth"),
+            headers: vec![KeyValue::new("X-OVERRIDE-OWN", "own"), own_disabled.clone()],
+            ..draft("https://api.test/items")
+        };
+        let (out, src) = compose_with_globals(req, &globals, &[(folder_id, &folder)]);
+        let pairs: Vec<_> = out
+            .headers
+            .iter()
+            .filter(|h| h.enabled)
+            .map(|h| (h.key.as_str(), h.value.as_str()))
+            .collect();
+        assert_eq!(
+            pairs,
+            [
+                ("X-Tenant", "ws"),
+                ("x-override-folder", "folder"),
+                ("X-OVERRIDE-OWN", "own"),
+            ]
+        );
+        assert!(
+            out.headers
+                .iter()
+                .all(|h| !h.key.eq_ignore_ascii_case("authorization")),
+            "effective auth beats workspace global Authorization"
+        );
+        assert_eq!(
+            src.inherited_headers
+                .iter()
+                .map(|(s, h)| (*s, h.key.as_str()))
+                .collect::<Vec<_>>(),
+            [
+                (HeaderSource::Workspace, "X-Tenant"),
+                (HeaderSource::Folder(folder_id), "x-override-folder")
+            ]
+        );
+    }
+
+    #[test]
+    fn per_request_disabled_global_headers_suppresses_workspace_only() {
+        let folder_id = Ulid::generate();
+        let globals = vec![
+            KeyValue::new("X-Tenant", "ws"),
+            KeyValue::new("X-Shared", "ws"),
+            KeyValue::new("X-Keep", "ws"),
+        ];
+        let folder = FolderConfig {
+            headers: vec![KeyValue::new("X-Shared", "folder")],
+            ..Default::default()
+        };
+        let req = RequestDraft {
+            disabled_global_headers: vec!["x-tenant".into(), "  X-SHARED ".into()],
+            ..draft("https://api.test/health")
+        };
+        let (out, src) = compose_with_globals(req, &globals, &[(folder_id, &folder)]);
+        let pairs: Vec<_> = out
+            .headers
+            .iter()
+            .map(|h| (h.key.as_str(), h.value.as_str()))
+            .collect();
+        assert_eq!(pairs, [("X-Keep", "ws"), ("X-Shared", "folder")]);
+        assert_eq!(
+            src.inherited_headers
+                .iter()
+                .map(|(s, h)| (*s, h.key.as_str()))
+                .collect::<Vec<_>>(),
+            [
+                (HeaderSource::Workspace, "X-Keep"),
+                (HeaderSource::Folder(folder_id), "X-Shared")
+            ]
+        );
     }
 }

@@ -3,7 +3,7 @@
 use super::{
     COLLECTIONS_FILE, COOKIES_FILE, DRAFTS_DIR, HISTORY_BODY_EXT, HISTORY_DIR, HISTORY_FILE,
     Layout, OAUTH_TOKENS_FILE, REQUESTS_DIR, SETTINGS_FILE, StoreError, VARIABLES_FILE,
-    WORKSPACE_FILE, write_atomic,
+    WORKSPACE_FILE, WORKSPACE_META_FILE, write_atomic,
 };
 use crate::crypto::keystore::{FALLBACK_KEYFILE_NAME, IDENTITY_PUBLIC_FILE};
 use crate::workspace::{APP_SETTINGS_FILE, WORKSPACES_REGISTRY_FILE};
@@ -17,8 +17,9 @@ const CONFIG_FILE: &str = "storage-location.json";
 const PORTABLE_CONFIG_FILE: &str = "getcat-storage.json";
 const PORTABLE_DATA_DIR: &str = "GetCatData";
 const MIGRATION_MARKER: &str = ".getcat-migration-in-progress";
-const ROOT_FILES: [&str; 11] = [
+const ROOT_FILES: [&str; 12] = [
     WORKSPACE_FILE,
+    WORKSPACE_META_FILE,
     SETTINGS_FILE,
     APP_SETTINGS_FILE,
     WORKSPACES_REGISTRY_FILE,
@@ -794,6 +795,19 @@ mod tests {
         assert_eq!(
             fs::read(target.join("requests/old.json")).unwrap(),
             b"request"
+        );
+    }
+
+    #[test]
+    fn migration_includes_workspace_meta_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let loc = location(dir.path(), false);
+        data(&loc.system_root, WORKSPACE_META_FILE, b"{\"id\":\"1\"}");
+        let target = loc.select(&dir.path().join("target")).unwrap();
+        assert_eq!(loc.migrate_from_system(&target).unwrap(), 1);
+        assert_eq!(
+            fs::read(target.join(WORKSPACE_META_FILE)).unwrap(),
+            b"{\"id\":\"1\"}"
         );
     }
 }

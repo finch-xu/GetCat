@@ -1639,6 +1639,7 @@ fn load_draft_restores_every_body_kind_without_dirtying(cx: &mut TestAppContext)
                 ..KeyValue::new("q", "v")
             }],
             headers: vec![KeyValue::new("X-Token", "t")],
+            disabled_global_headers: Vec::new(),
             auth: getcat_core::model::AuthConfig::Bearer {
                 token: "tok-42".into(),
             },
@@ -13902,6 +13903,7 @@ fn workspace_detail_operations_work_directly_on_inactive_workspaces_and_passphra
                 timeout_secs: Some(45),
                 follow_redirects: Some(false),
                 max_redirects: Some(5),
+                ..Default::default()
             },
             cx,
         )
@@ -15620,6 +15622,273 @@ fn markdown_and_sse_markdown_skip_eager_response_editor_until_raw_or_find(cx: &m
                 .value()
                 .as_ref(),
             "**hi**"
+        );
+    });
+}
+
+#[gpui_kit::test]
+fn workspace_global_headers_preview_send_codegen_and_per_request_opt_out(cx: &mut TestAppContext) {
+    use crate::state::workspaces;
+    use getcat_core::folders::effective::HeaderSource;
+
+    cx.executor().allow_parking();
+    let dir = tempfile::tempdir().unwrap();
+    let initial = workspaces::open_initial(dir.path().to_path_buf(), false);
+    let mut loaded = initial.loaded;
+    let store_res = initial.store;
+    let handle = initial.handle;
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+        crate::theme::install(cx);
+        crate::bridge::init(cx);
+        cx.set_global(handle);
+        crate::state::store::install(cx, store_res);
+        crate::state::settings::install(cx, initial.app_settings);
+        variables::install(cx, loaded.variables.take(), true);
+        collections::install(cx, loaded.collections.take(), true);
+        crate::state::cookies::load(cx, loaded.cookies.take(), true);
+        crate::state::oauth::load(cx, loaded.oauth_tokens.take(), true);
+    });
+    let (ws, visual_cx) = cx.add_window_view(|window, cx| Workspace::restore(loaded, window, cx));
+    visual_cx.run_until_parked();
+
+    visual_cx.update(|_, cx| {
+        variables::update(cx, |s| s.globals.push(Variable::new("tenant", "acme")));
+        workspaces::update_active_global_headers(
+            vec![
+                KeyValue::new("X-Tenant", "{{tenant}}"),
+                KeyValue::new("X-Client", "getcat"),
+                KeyValue::new("X-Override", "ws"),
+            ],
+            cx,
+        )
+        .unwrap();
+    });
+
+    // Uncategorized tab still previews workspace global headers.
+    let tab = visual_cx.read(|app| ws.read(app).active_tab());
+    visual_cx.read(|app| {
+        let preview = tab.read(app).inheritance_preview(app);
+        let items: Vec<_> = preview
+            .inherited_headers
+            .iter()
+            .map(|(src, h)| (*src, h.key.as_str(), h.value.as_str()))
+            .collect();
+        assert_eq!(
+            items,
+            [
+                (HeaderSource::Workspace, "X-Tenant", "{{tenant}}"),
+                (HeaderSource::Workspace, "X-Client", "getcat"),
+                (HeaderSource::Workspace, "X-Override", "ws"),
+            ]
+        );
+    });
+
+    // CodeGen reflects resolved workspace global headers.
+    let (uri, rx) = echo_server("{}");
+    change_url(&tab, &format!("{uri}/items"), visual_cx);
+    visual_cx.update(|window, cx| ws.update(cx, |ws, cx| ws.refresh_code_sheet(window, cx)));
+    let code = visual_cx.read(|app| {
+        ws.read(app)
+            .code_sheet
+            .as_ref()
+            .unwrap()
+            .read(app)
+            .text()
+            .clone()
+    });
+    assert!(code.contains("-H 'X-Tenant: acme'"), "{code}");
+    assert!(code.contains("-H 'X-Client: getcat'"), "{code}");
+
+    // Per-request opt-out marks tab dirty, persists in draft(), and hides from preview & codegen.
+    visual_cx.update(|_, cx| tab.update(cx, |t, cx| t.toggle_global_header("X-Client", false, cx)));
+    visual_cx.read(|app| {
+        let t = tab.read(app);
+        assert!(t.dirty);
+        assert_eq!(t.draft(app).disabled_global_headers, vec!["x-client"]);
+        let preview = t.inheritance_preview(app);
+        assert!(
+            preview
+                .inherited_headers
+                .iter()
+                .all(|(_, h)| !h.key.eq_ignore_ascii_case("x-client"))
+        );
+    });
+    let saved_draft = visual_cx.read(|app| tab.read(app).draft(app));
+    visual_cx.update(|window, cx| tab.update(cx, |t, cx| t.load_draft(&saved_draft, window, cx)));
+    visual_cx.read(|app| {
+        assert_eq!(
+            tab.read(app).draft(app).disabled_global_headers,
+            vec!["x-client"]
+        );
+    });
+
+    // Folder overrides workspace global header; own header is sent too; opted-out header is omitted.
+    let folder = visual_cx
+        .update(|_, cx| ws.update(cx, |ws, cx| ws.create_folder(None, "api", cx)))
+        .unwrap();
+    visual_cx.update(|_, cx| {
+        ws.update(cx, |ws, cx| {
+            ws.set_folder_config(
+                folder,
+                FolderConfig {
+                    headers: vec![KeyValue::new("X-Override", "folder")],
+                    ..FolderConfig::default()
+                },
+                cx,
+            );
+        });
+        ws.update(cx, |ws, cx| {
+            ws.finish_save(tab.clone(), "req".into(), Some(folder), cx)
+        })
+        .unwrap();
+    });
+    visual_cx.update(|window, cx| {
+        tab.update(cx, |t, cx| {
+            t.headers.update(cx, |kv, cx| {
+                kv.set_values(&[KeyValue::new("X-Own", "1")], window, cx)
+            });
+        });
+    });
+
+    visual_cx.update(|window, cx| ws.update(cx, |ws, cx| ws.refresh_code_sheet(window, cx)));
+    let code = visual_cx.read(|app| {
+        ws.read(app)
+            .code_sheet
+            .as_ref()
+            .unwrap()
+            .read(app)
+            .text()
+            .clone()
+    });
+    assert!(code.contains("-H 'X-Tenant: acme'"), "{code}");
+    assert!(code.contains("-H 'X-Override: folder'"), "{code}");
+    assert!(code.contains("-H 'X-Own: 1'"), "{code}");
+    assert!(!code.contains("X-Client"), "{code}");
+
+    visual_cx.update(|window, cx| tab.update(cx, |t, cx| t.send(window, cx)));
+    let raw = rx.recv_timeout(Duration::from_secs(5)).unwrap();
+    let lower = raw.to_ascii_lowercase();
+    assert!(lower.contains("x-tenant: acme\r\n"), "{raw}");
+    assert!(lower.contains("x-override: folder\r\n"), "{raw}");
+    assert!(lower.contains("x-own: 1\r\n"), "{raw}");
+    assert!(!lower.contains("x-client:"), "{raw}");
+    wait_until(visual_cx, |cx| {
+        cx.read(|app| !tab.read(app).response.is_in_flight())
+    });
+}
+
+#[gpui_kit::test]
+fn global_headers_sheet_persists_syncs_defaults_and_preserves_network_defaults(
+    cx: &mut TestAppContext,
+) {
+    use crate::state::workspaces;
+    use crate::ui::kv_table::KvTableEvent;
+    use crate::ui::request_pane::toggle_default_header;
+    use getcat_core::workspace::WorkspaceError;
+
+    cx.executor().allow_parking();
+    let dir = tempfile::tempdir().unwrap();
+    let initial = workspaces::open_initial(dir.path().to_path_buf(), false);
+    let active_id = initial.handle.registry.active().unwrap().local_state_id;
+    let mut loaded = initial.loaded;
+    let store_res = initial.store;
+    let handle = initial.handle;
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+        crate::theme::install(cx);
+        crate::bridge::init(cx);
+        cx.set_global(handle);
+        crate::state::store::install(cx, store_res);
+        crate::state::settings::install(cx, initial.app_settings);
+        variables::install(cx, loaded.variables.take(), true);
+        collections::install(cx, loaded.collections.take(), true);
+        crate::state::cookies::load(cx, loaded.cookies.take(), true);
+        crate::state::oauth::load(cx, loaded.oauth_tokens.take(), true);
+    });
+    let slot: Rc<RefCell<Option<Entity<Workspace>>>> = Rc::new(RefCell::new(None));
+    let slot_for_root = slot.clone();
+    let (_, visual_cx) = cx.add_window_view(move |window, cx| {
+        let ws = cx.new(|cx| Workspace::restore(loaded, window, cx));
+        *slot_for_root.borrow_mut() = Some(ws.clone());
+        Root::new(ws, window, cx)
+    });
+    let ws = slot.borrow_mut().take().unwrap();
+    visual_cx.run_until_parked();
+
+    // Open GlobalHeadersSheet via Workspace::open_global_headers (not on ToolRail).
+    visual_cx.update(|window, cx| ws.update(cx, |ws, cx| ws.open_global_headers(window, cx)));
+    draw_window(visual_cx);
+    visual_cx.read(|app| assert_eq!(ws.read(app).open_tool(), Some(ToolSection::GlobalHeaders)));
+
+    let sheet = visual_cx.read(|app| ws.read(app).global_headers_sheet.as_ref().unwrap().clone());
+    let table = visual_cx.read(|app| sheet.read(app).headers().clone());
+
+    // Editing the sheet's KV table updates active workspace metadata and survives flush.
+    visual_cx.update(|window, cx| {
+        table.update(cx, |kv, cx| {
+            kv.set_values(&[KeyValue::new("X-Global-Sheet", "v1")], window, cx);
+            cx.emit(KvTableEvent::Changed);
+        });
+    });
+    visual_cx.run_until_parked();
+    draw_window(visual_cx);
+
+    visual_cx.read(|app| {
+        assert_eq!(
+            workspaces::global_headers(app),
+            &[KeyValue::new("X-Global-Sheet", "v1")]
+        );
+    });
+    let flushed = visual_cx.read(|app| crate::state::store::store(app).unwrap().flush());
+    assert!(flushed);
+
+    // Linked system default headers stay synced with global settings.
+    visual_cx.update(|_, cx| toggle_default_header("user-agent", false, cx));
+    visual_cx.run_until_parked();
+    draw_window(visual_cx);
+    visual_cx.read(|app| {
+        assert!(
+            settings::current(app)
+                .request
+                .disabled_default_headers
+                .iter()
+                .any(|k| k == "user-agent")
+        );
+    });
+
+    // Saving shared network defaults in workspace dialog preserves global headers.
+    visual_cx.update(|_, cx| {
+        workspaces::update_workspace_shared_network_defaults(
+            active_id,
+            Some(25),
+            Some(false),
+            Some(4),
+            cx,
+        )
+        .unwrap();
+    });
+    visual_cx.read(|app| {
+        assert_eq!(
+            workspaces::global_headers(app),
+            &[KeyValue::new("X-Global-Sheet", "v1")]
+        );
+        let eff = workspaces::effective_request_settings(app);
+        assert_eq!(eff.timeout_secs, 25);
+        assert!(!eff.follow_redirects);
+        assert_eq!(eff.max_redirects, 4);
+    });
+
+    // Read-only workspace rejects global header edits and renders read-only view cleanly.
+    visual_cx.update(|_, cx| workspaces::set_read_only(active_id, true, cx));
+    draw_window(visual_cx);
+    visual_cx.update(|_, cx| {
+        let err = workspaces::update_active_global_headers(vec![KeyValue::new("X-New", "2")], cx)
+            .unwrap_err();
+        assert!(matches!(err, WorkspaceError::AdminRequired));
+        assert_eq!(
+            workspaces::global_headers(cx),
+            &[KeyValue::new("X-Global-Sheet", "v1")]
         );
     });
 }

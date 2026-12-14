@@ -36,6 +36,8 @@ tools:
   layout_to_vertical: 切换为上下布局
   layout_to_horizontal: 切换为左右布局
   rail_aria: 工具栏
+  global_headers:
+    title: 全局请求头
   code:
     title: 生成代码
     copy: 复制代码
@@ -302,6 +304,13 @@ request:
   default_headers_global: 全局
   default_headers_desc: 每个请求都会自动带上；本请求填了同名 Header 时以本请求为准
   default_headers_overridden: 已被本请求的同名 Header 覆盖
+  global_headers: 全局请求头
+  global_headers_workspace: 工作区
+  global_headers_manage: 管理全局请求头
+  global_headers_toggle_tooltip: 在当前请求中携带此工作区全局请求头
+  global_headers_disabled_for_request: 已在当前请求中禁用
+  global_headers_overridden_folder: 已被文件夹请求头覆盖
+  global_headers_overridden_auth: 已被鉴权配置覆盖
   section_auth: 鉴权
   auth_none: 无
   auth_bearer: Bearer Token
@@ -825,6 +834,14 @@ folder_settings:
   base_url_hint: 请求 URL 为空或以「/」开头时拼接在前面；以最近一层文件夹的为准。
   headers: 请求头
   missing: 该文件夹已不存在。
+global_headers:
+  description: 当前工作区下所有请求都会自动携带这些请求头；文件夹和单请求中的同名配置优先级更高。
+  secret_hint: "提示：敏感凭据请使用 {{api_token}} 等密钥变量引用，避免明文保存。"
+  system_defaults_desc: 跨工作区生效的内置默认请求头；取消勾选可禁用，或在下方添加同名请求头覆盖。
+  custom_title: 工作区全局请求头
+  overridden_by_global: 已被工作区全局请求头覆盖
+  read_only_notice: 当前工作区以只读模式挂载，无法修改全局请求头。
+  empty_readonly: 暂未配置工作区全局请求头。
 cookies:
   title: Cookies
   scope_env: 环境：%{name}
@@ -883,6 +900,7 @@ palette:
     import_collection: 导入集合
     variables: 变量
     cookies: Cookies
+    global_headers: 全局请求头
     code_gen: 生成代码
     open_history: 打开历史记录
     clear_history: 清空历史记录…
@@ -1572,6 +1590,7 @@ workspaces:
   field_shared_timeout: 共享默认超时（秒）
   field_shared_redirects: 跟随重定向
   field_shared_max_redirects: 最大重定向次数
+  field_shared_global_headers: 全局请求头
   save_shared_defaults: 保存共享默认配置
   field_override_proxy_mode: 代理模式
   inherit_global: 继承全局
@@ -1627,6 +1646,9 @@ workspaces:
   overview_timeout_unlimited: 不限
   overview_enabled: 开启
   overview_disabled: 关闭
+  overview_global_headers: 全局请求头
+  overview_global_headers_count: "已启用 %{count} 条"
+  overview_none: 无
   overview_quick_tools: 工作区工具
   overview_export_archive: 导出…
   export_archive_btn: 导出压缩包…

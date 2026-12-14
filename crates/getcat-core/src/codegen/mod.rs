@@ -133,6 +133,7 @@ mod tests {
             path_params: vec![KeyValue::new("id", "42")],
             params: vec![KeyValue::new("page", "2")],
             headers: vec![KeyValue::new("Authorization", "Bearer sk-test")],
+            disabled_global_headers: Vec::new(),
             auth: Default::default(),
             body: BodyKind::Raw {
                 format: RawFormat::Json,

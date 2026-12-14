@@ -36,6 +36,8 @@ tools:
   layout_to_vertical: Passer à la disposition haut / bas
   layout_to_horizontal: Passer à la disposition côte à côte
   rail_aria: Barre d’outils
+  global_headers:
+    title: En-têtes globaux
   code:
     title: Générer du code
     copy: Copier le code
@@ -302,6 +304,13 @@ request:
   default_headers_global: Globaux
   default_headers_desc: Envoyés avec chaque requête, sauf si celle-ci définit le même en-tête
   default_headers_overridden: Remplacé par un en-tête de cette requête
+  global_headers: En-têtes globaux
+  global_headers_workspace: Espace de travail
+  global_headers_manage: Gérer les en-têtes globaux
+  global_headers_toggle_tooltip: Inclure cet en-tête global dans cette requête
+  global_headers_disabled_for_request: Désactivé pour cette requête
+  global_headers_overridden_folder: Remplacé par un en-tête de dossier
+  global_headers_overridden_auth: Remplacé par l'authentification
   section_auth: Auth
   auth_none: Aucune
   auth_bearer: Jeton Bearer
@@ -825,6 +834,14 @@ folder_settings:
   base_url_hint: Ajoutée devant les URL vides ou commençant par « / ». L’URL de base du dossier le plus proche l’emporte.
   headers: En-têtes
   missing: Ce dossier n’existe plus.
+global_headers:
+  description: En-têtes partagés envoyés automatiquement avec chaque requête de cet espace de travail. Les en-têtes de dossier et de requête sont prioritaires.
+  secret_hint: "Astuce : utilisez des variables secrètes comme {{api_token}} au lieu de saisir des identifiants en clair."
+  system_defaults_desc: En-têtes client intégrés partagés entre tous les espaces de travail. Décochez pour ignorer ou remplacez ci-dessous.
+  custom_title: En-têtes globaux de l'espace de travail
+  overridden_by_global: Remplacé par un en-tête global de l'espace de travail
+  read_only_notice: Cet espace de travail est monté en lecture seule ; les en-têtes globaux ne peuvent pas être modifiés.
+  empty_readonly: Aucun en-tête global configuré pour cet espace de travail.
 cookies:
   title: Cookies
   scope_env: "Environnement : %{name}"
@@ -883,6 +900,7 @@ palette:
     import_collection: Importer une collection
     variables: Variables
     cookies: Cookies
+    global_headers: En-têtes globaux
     code_gen: Générer du code
     open_history: Ouvrir l’historique
     clear_history: Vider l’historique…
@@ -1572,6 +1590,7 @@ workspaces:
   field_shared_timeout: Délai partagé (s)
   field_shared_redirects: Suivre les redirections
   field_shared_max_redirects: Redirections max.
+  field_shared_global_headers: En-têtes globaux
   save_shared_defaults: Enregistrer les défauts
   field_override_proxy_mode: Mode proxy
   inherit_global: Hériter global
@@ -1627,6 +1646,9 @@ workspaces:
   overview_timeout_unlimited: Illimité
   overview_enabled: Activé
   overview_disabled: Désactivé
+  overview_global_headers: En-têtes globaux
+  overview_global_headers_count: "%{count} actif(s)"
+  overview_none: Aucun
   overview_quick_tools: Outils de l’espace
   overview_export_archive: Exporter…
   export_archive_btn: Exporter l’archive…
