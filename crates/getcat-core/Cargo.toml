@@ -52,6 +52,12 @@ http-body-util.workspace = true
 socket2.workspace = true
 rquickjs.workspace = true
 zip.workspace = true
+flate2.workspace = true
+h2.workspace = true
+protox.workspace = true
+prost.workspace = true
+prost-reflect.workspace = true
+rumqttc.workspace = true
 
 [target.'cfg(target_os = "macos")'.dependencies]
 security-framework = "3.7.0"
@@ -65,4 +71,3 @@ windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_Netwo
 [dev-dependencies]
 rcgen.workspace = true
 wiremock.workspace = true
-flate2.workspace = true

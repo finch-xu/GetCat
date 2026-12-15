@@ -691,7 +691,18 @@ impl RequestTab {
         &mut self,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> impl IntoElement + use<> {
+    ) -> AnyElement {
+        if self.body_mode == crate::state::request_tab::BodyMode::GraphQl
+            && (self.gql_sub.phase.is_active()
+                || !self.gql_sub.items.is_empty()
+                || matches!(
+                    self.gql_sub.phase,
+                    crate::state::graphql::GqlSubPhase::Failed(_)
+                        | crate::state::graphql::GqlSubPhase::Completed
+                ))
+        {
+            return self.render_gql_subscription_pane(cx);
+        }
         // Ensure any dehydrated response is hydrated before reading docs/editor below.
         self.rehydrate_response(window, cx);
         // 只取用得上的两样（一个 bool、一个 Copy 枚举），不整份 clone 证书——
@@ -997,6 +1008,7 @@ impl RequestTab {
                 window,
                 cx,
             )))
+            .into_any_element()
     }
 
     /// 证书体检出问题时挂在响应上方的常驻横幅。
@@ -1502,6 +1514,126 @@ impl RequestTab {
                     .into_any_element()
             }
         }
+    }
+
+    fn render_gql_subscription_pane(&self, cx: &mut Context<Self>) -> AnyElement {
+        use crate::state::graphql::{GqlSubItemKind, GqlSubPhase};
+        let theme = cx.theme();
+        let muted = theme.muted_foreground;
+        let (status, status_color): (SharedString, gpui_kit::Hsla) = match &self.gql_sub.phase {
+            GqlSubPhase::Idle => (tr!("ws.status_idle"), muted),
+            GqlSubPhase::Connecting => (tr!("ws.status_connecting"), muted),
+            GqlSubPhase::Active => (tr!("request.graphql_sub_active"), theme.success),
+            GqlSubPhase::Completed => (tr!("request.graphql_sub_completed"), muted),
+            GqlSubPhase::Failed(err) => {
+                (tr!("ws.status_failed", error = err.clone()), theme.danger)
+            }
+        };
+        let rows = self
+            .gql_sub
+            .items
+            .iter()
+            .enumerate()
+            .map(|(ix, item)| {
+                let (tag, color) = match item.kind {
+                    GqlSubItemKind::Data => ("next", theme.success),
+                    GqlSubItemKind::Error => ("error", theme.danger),
+                    GqlSubItemKind::System => ("info", muted),
+                };
+                v_flex()
+                    .id(("gql-sub-row", ix))
+                    .px_3()
+                    .py_2()
+                    .gap_1()
+                    .border_b_1()
+                    .border_color(theme.border)
+                    .child(
+                        h_flex()
+                            .gap_2()
+                            .text_xs()
+                            .child(
+                                div()
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(color)
+                                    .child(tag),
+                            )
+                            .child(div().text_color(muted).child(format!(
+                                "{}.{:03}s",
+                                item.at_ms / 1000,
+                                item.at_ms % 1000
+                            ))),
+                    )
+                    .child(
+                        div()
+                            .font_family(theme.mono_font_family.clone())
+                            .text_xs()
+                            .child(item.text.clone()),
+                    )
+                    .into_any_element()
+            })
+            .collect::<Vec<_>>();
+
+        v_flex()
+            .size_full()
+            .min_h_0()
+            .child(
+                h_flex()
+                    .h_9()
+                    .px_3()
+                    .gap_3()
+                    .items_center()
+                    .justify_between()
+                    .border_b_1()
+                    .border_color(theme.border)
+                    .child(
+                        div()
+                            .text_xs()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(status_color)
+                            .child(status),
+                    )
+                    .child(
+                        h_flex()
+                            .gap_2()
+                            .items_center()
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(muted)
+                                    .child(self.gql_sub.items.len().to_string()),
+                            )
+                            .child(
+                                Button::new("gql-sub-clear")
+                                    .ghost()
+                                    .xsmall()
+                                    .label(tr!("common.clear"))
+                                    .on_click(cx.listener(|this, _, _, cx| this.gql_sub_clear(cx))),
+                            ),
+                    ),
+            )
+            .child(if rows.is_empty() {
+                div()
+                    .flex_1()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .text_xs()
+                    .text_color(muted)
+                    .child(tr!("ws.timeline_empty"))
+                    .into_any_element()
+            } else {
+                div()
+                    .id("gql-sub-scroll")
+                    .relative()
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .track_scroll(&self.gql_sub.scroll)
+                    .children(rows)
+                    .child(Scrollbar::vertical(&self.gql_sub.scroll))
+                    .into_any_element()
+            })
+            .into_any_element()
     }
 }
 

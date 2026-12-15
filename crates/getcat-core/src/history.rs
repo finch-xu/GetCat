@@ -5,7 +5,7 @@
 //! - 方法名：`get`、`POST` …
 //! - 状态：`200`、`4xx`、`status:5xx`；`failed` 表示网络错误（没有状态码）
 //! - 时间窗：`30m`、`1h`、`24h`、`7d`（最近这么久以内）
-//! - 协议：`type:http|sse|graphql|ws|mcp|diag`（`sse` / `gql` / `ws` / `mcp` / `diag` 可省略前缀）
+//! - 协议：`type:http|sse|graphql|ws|mcp|diag|grpc|socketio|mqtt`（`sse` / `gql` / `ws` / `mcp` / `diag` / `grpc` / `sio` / `mqtt` 可省略前缀）
 //! - 环境：`env:prod`、`env:none`（没用环境）
 //! - 来源：`saved`（来自已保存请求）、`temp`（临时 Tab）
 
@@ -20,16 +20,22 @@ pub enum HistoryProtocol {
     WebSocket,
     Mcp,
     Diagnostics,
+    Grpc,
+    SocketIo,
+    Mqtt,
 }
 
 impl HistoryProtocol {
-    pub const ALL: [HistoryProtocol; 6] = [
+    pub const ALL: [HistoryProtocol; 9] = [
         HistoryProtocol::Http,
         HistoryProtocol::Sse,
         HistoryProtocol::GraphQl,
         HistoryProtocol::WebSocket,
         HistoryProtocol::Mcp,
         HistoryProtocol::Diagnostics,
+        HistoryProtocol::Grpc,
+        HistoryProtocol::SocketIo,
+        HistoryProtocol::Mqtt,
     ];
 
     pub fn classify(entry: &HistoryEntry) -> HistoryProtocol {
@@ -37,6 +43,9 @@ impl HistoryProtocol {
             RequestKind::WebSocket => HistoryProtocol::WebSocket,
             RequestKind::Mcp => HistoryProtocol::Mcp,
             RequestKind::Diagnostics => HistoryProtocol::Diagnostics,
+            RequestKind::Grpc => HistoryProtocol::Grpc,
+            RequestKind::SocketIo => HistoryProtocol::SocketIo,
+            RequestKind::Mqtt => HistoryProtocol::Mqtt,
             RequestKind::Http => {
                 if entry.is_sse {
                     HistoryProtocol::Sse
@@ -57,6 +66,9 @@ impl HistoryProtocol {
             "ws" | "websocket" => Some(HistoryProtocol::WebSocket),
             "mcp" => Some(HistoryProtocol::Mcp),
             "diag" | "diagnostics" => Some(HistoryProtocol::Diagnostics),
+            "grpc" => Some(HistoryProtocol::Grpc),
+            "socketio" | "sio" | "socket.io" => Some(HistoryProtocol::SocketIo),
+            "mqtt" => Some(HistoryProtocol::Mqtt),
             _ => None,
         }
     }
@@ -559,6 +571,7 @@ mod tests {
                 e.draft.body = BodyKind::GraphQl {
                     query: "{a}".into(),
                     variables: String::new(),
+                    operation_name: String::new(),
                 }
             })),
             HistoryProtocol::GraphQl
@@ -570,6 +583,18 @@ mod tests {
         assert_eq!(
             HistoryProtocol::classify(&tagged(|e| e.draft.kind = RequestKind::Mcp)),
             HistoryProtocol::Mcp
+        );
+        assert_eq!(
+            HistoryProtocol::classify(&tagged(|e| e.draft.kind = RequestKind::Grpc)),
+            HistoryProtocol::Grpc
+        );
+        assert_eq!(
+            HistoryProtocol::classify(&tagged(|e| e.draft.kind = RequestKind::SocketIo)),
+            HistoryProtocol::SocketIo
+        );
+        assert_eq!(
+            HistoryProtocol::classify(&tagged(|e| e.draft.kind = RequestKind::Mqtt)),
+            HistoryProtocol::Mqtt
         );
     }
 

@@ -9,6 +9,8 @@ common:
   choose: 选择
   choose_file: 选择文件…
   copy: 复制
+  add: 添加
+  none: 无
 app:
   workspace_aria: GetCat 工作区
 theme:
@@ -148,6 +150,9 @@ sidebar:
     proto_ws: WebSocket
     proto_mcp: MCP
     proto_diag: 诊断
+    proto_grpc: gRPC
+    proto_socketio: Socket.IO
+    proto_mqtt: MQTT
     source_saved: 已保存
     source_temp: 临时
     menu_reveal_saved: 在已保存中定位
@@ -256,6 +261,16 @@ kind_menu:
   get_cat: Get a Cat
   get_cat_desc: GET getcat.io/cat · 领一只猫（JSON / 字符画 / SSE 流）
   get_cat_badge: 彩蛋
+  group_api_rpc: API 与 RPC
+  graphql: GraphQL
+  graphql_desc: Query、Mutation 与 Subscription · POST 预设
+  graphql_badge: POST 预设
+  grpc: gRPC
+  grpc_desc: 动态 .proto 与 Server Reflection · HTTP/2
+  socketio: Socket.IO
+  socketio_desc: Engine.IO v3/v4 事件与 Ack
+  mqtt: MQTT
+  mqtt_desc: 发布/订阅 Broker · MQTT 3.1.1 与 5.0
 url_bar:
   hint_ws_url: 这是 WebSocket 地址，%{method} 请求无法连接。
   hint_switch_ws: 切换到 WebSocket
@@ -296,6 +311,12 @@ request:
   graphql_schema_ready: Schema 已加载 · %{types} 个类型
   graphql_schema_failed: 无法获取 Schema：%{error}
   graphql_schema_too_large: 响应过大
+  graphql_operation_placeholder: 操作名称（可选）
+  graphql_operation_aria: GraphQL 操作名称
+  graphql_operations: 选择操作
+  graphql_unsubscribe: 停止订阅
+  graphql_sub_active: 订阅已连接
+  graphql_sub_completed: 订阅已结束
   body_editor_aria: 请求 Body 编辑器
   no_file: 尚未选择文件；发送时将以流式方式上传，内容不进入内存
   hint_body_too_large: 文本 Body 超过 %{size}，建议改用文件 Body 流式上传
@@ -1748,3 +1769,76 @@ workspaces:
   archive_select_required: 请先选择一个有效的 GetCat 工作区压缩包。
   archive_unlock_required: 请先解锁已加密的压缩包再导入。
   wizard_submit_import_archive: 导入并打开
+
+grpc:
+  url_placeholder: "输入 gRPC 地址，例如 grpc://127.0.0.1:50051 或 grpcs://api.example.com"
+  invoke: 调用
+  start_stream: 开始
+  reflect: 反射
+  add_proto: 添加 .proto
+  choose_proto_prompt: 选择 .proto 文件
+  schema_idle: 请加载 .proto 文件或拉取 Server Reflection
+  schema_loading: 正在加载 Schema…
+  schema_ready: "Schema 已就绪 · %{count} 个服务"
+  select_service: 选择服务
+  select_method: 选择方法
+  service_aria: gRPC 服务
+  method_aria: gRPC 方法
+  tab_message: 消息
+  tab_metadata: Metadata
+  generate_sample: 生成样例
+  send_message: 发送消息
+  half_close: 结束发送
+  message_aria: gRPC 请求消息 JSON
+  error_no_schema: 调用前请先加载 .proto 文件或获取 Server Reflection。
+  call_failed: gRPC 调用失败
+  empty_title: 准备就绪
+  empty_body: 填写服务端点并通过反射或 .proto 加载 Schema，选择方法后即可发起调用。
+  response_aria: gRPC 响应内容
+  resp_body: 消息
+  stream_count: "%{count} 条流事件"
+
+socketio:
+  url_placeholder: "输入 Socket.IO 服务地址，例如 http://127.0.0.1:3000"
+  status_connected: "已连接 · sid=%{sid} · ns=%{ns} (%{transport})"
+  status_disconnected: "已断开：%{reason}"
+  events_count: "%{count} 条事件"
+  settings_title: 连接设置
+  version_aria: Socket.IO 协议版本
+  transport_aria: Socket.IO 传输方式
+  path: 路径
+  namespace: 命名空间
+  handshake_auth: 握手 Auth (JSON)
+  listeners_title: 监听事件
+  listener_placeholder: 事件名（留空接收全部）…
+  listener_aria: 添加 Socket.IO 监听事件
+  filter_placeholder: 过滤事件…
+  filter_aria: 过滤 Socket.IO 事件
+  event_placeholder: 事件名
+  event_aria: Socket.IO 事件名
+  expect_ack: 等待 Ack
+  emit: 发送
+  payload_aria: Socket.IO 事件载荷 JSON
+
+mqtt:
+  url_placeholder: "输入 MQTT Broker 地址，例如 mqtt://127.0.0.1:1883 或 mqtts://broker.example.com"
+  status_connected: "已连接 · MQTT %{version} (%{session})"
+  stats_line: "↑ %{published}   ↓ %{received}"
+  broker_settings: Broker 设置
+  version_aria: MQTT 协议版本
+  clean_session: Clean Session
+  username: 用户名
+  password: 密码
+  last_will: 遗嘱消息
+  will_topic: 遗嘱 Topic
+  will_payload: 遗嘱内容
+  subscriptions_title: 订阅管理
+  sub_topic_aria: 要订阅的 Topic
+  subscribe: 订阅
+  filter_placeholder: 过滤 Topic 或消息内容…
+  filter_aria: 过滤 MQTT 消息
+  topic_placeholder: 发布 Topic，例如 sensors/temp
+  topic_aria: 发布 Topic
+  retain: Retain
+  publish: 发布
+  payload_aria: MQTT 发布内容

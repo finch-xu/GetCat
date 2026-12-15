@@ -193,6 +193,34 @@ pub fn client_config(
     Ok(config)
 }
 
+/// Builds a non-traced `rustls::ClientConfig` using the workspace `aws-lc-rs` crypto provider
+/// and platform verifier (or skip-verify), with optional ALPN protocols (e.g. `b"h2"` for gRPC).
+pub(crate) fn plain_rustls_config(
+    verify: bool,
+    alpn: &[&[u8]],
+) -> Result<Arc<rustls::ClientConfig>, String> {
+    let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
+    let builder = rustls::ClientConfig::builder_with_provider(provider.clone())
+        .with_safe_default_protocol_versions()
+        .map_err(|e| e.to_string())?;
+    let builder = if verify {
+        let verifier =
+            rustls_platform_verifier::Verifier::new(provider).map_err(|e| e.to_string())?;
+        builder
+            .dangerous()
+            .with_custom_certificate_verifier(Arc::new(verifier))
+    } else {
+        builder
+            .dangerous()
+            .with_custom_certificate_verifier(Arc::new(super::NoVerify(provider)))
+    };
+    let mut config = builder.with_no_client_auth();
+    if !alpn.is_empty() {
+        config.alpn_protocols = alpn.iter().map(|p| p.to_vec()).collect();
+    }
+    Ok(Arc::new(config))
+}
+
 /// PEM（证书链 + 私钥，顺序不限）拆成 rustls 要的形状。
 pub fn parse_identity(
     pem: &[u8],

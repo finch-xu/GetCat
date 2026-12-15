@@ -128,3 +128,44 @@ fn schema_from_response_reports_non_json() {
         Err(SchemaError::Errors("introspection disabled".into()))
     );
 }
+
+#[test]
+fn extract_operations_handles_named_anonymous_and_fragments() {
+    let doc = r#"
+        # comment with subscription fake { x }
+        fragment UserFields on User { id name }
+        query GetUser($id: ID!) { user(id: $id) { ...UserFields } }
+        mutation UpdateUser { updateUser { id } }
+        subscription OnMessage { messageAdded { text } }
+    "#;
+    let ops = extract_operations(doc);
+    assert_eq!(
+        ops,
+        vec![
+            GraphQlOperation {
+                kind: GraphQlOpKind::Query,
+                name: Some("GetUser".into()),
+            },
+            GraphQlOperation {
+                kind: GraphQlOpKind::Mutation,
+                name: Some("UpdateUser".into()),
+            },
+            GraphQlOperation {
+                kind: GraphQlOpKind::Subscription,
+                name: Some("OnMessage".into()),
+            },
+        ]
+    );
+    assert_eq!(
+        active_operation_kind(doc, "OnMessage"),
+        GraphQlOpKind::Subscription
+    );
+    assert_eq!(active_operation_kind(doc, ""), GraphQlOpKind::Query);
+    assert_eq!(
+        extract_operations("{ viewer { id } }"),
+        vec![GraphQlOperation {
+            kind: GraphQlOpKind::Query,
+            name: None
+        }]
+    );
+}

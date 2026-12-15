@@ -9,7 +9,7 @@ mod http3;
 #[cfg(test)]
 mod http3_tests;
 mod probe;
-mod tls_config;
+pub(crate) mod tls_config;
 mod trace;
 #[cfg(test)]
 mod trace_tests;
@@ -840,9 +840,13 @@ pub fn prepare(draft: &RequestDraft) -> Result<HttpRequest, RequestError> {
                 content_type: content_type.clone(),
             }
         }
-        BodyKind::GraphQl { query, variables } => OutboundBody::Bytes {
+        BodyKind::GraphQl {
+            query,
+            variables,
+            operation_name,
+        } => OutboundBody::Bytes {
             content_type: "application/json".to_string(),
-            data: graphql_payload(query, variables)?,
+            data: graphql_payload_with_op(query, variables, operation_name)?,
         },
     };
 
@@ -914,8 +918,24 @@ pub(crate) fn merge_effective_headers(
 
 /// GraphQL 请求体：`variables` 为空（或只有空白）时省略；否则必须是 JSON 对象（`null` 也接受，按省略处理）。
 pub fn graphql_payload(query: &str, variables: &str) -> Result<Vec<u8>, RequestError> {
+    graphql_payload_with_op(query, variables, "")
+}
+
+/// GraphQL request payload including optional `operationName`.
+pub fn graphql_payload_with_op(
+    query: &str,
+    variables: &str,
+    operation_name: &str,
+) -> Result<Vec<u8>, RequestError> {
     let mut payload = serde_json::Map::new();
     payload.insert("query".into(), serde_json::Value::String(query.to_string()));
+    let op = operation_name.trim();
+    if !op.is_empty() {
+        payload.insert(
+            "operationName".into(),
+            serde_json::Value::String(op.to_string()),
+        );
+    }
     if !variables.trim().is_empty() {
         let stripped = crate::body::jsonc::strip_json_comments(variables);
         let value: serde_json::Value = serde_json::from_str(&stripped)
@@ -1828,17 +1848,34 @@ mod tests {
         d.body = BodyKind::GraphQl {
             query: "{ me { id } }".into(),
             variables: "{ \"a\": 1 }".into(),
+            operation_name: String::new(),
         };
         assert_eq!(run(&d).await.unwrap().meta.status, 200);
         // 变量为空：省略 variables 字段
         d.body = BodyKind::GraphQl {
             query: "{ x }".into(),
             variables: "  ".into(),
+            operation_name: String::new(),
         };
         let OutboundBody::Bytes { data, .. } = prepare(&d).unwrap().body else {
             panic!("bytes body")
         };
         assert_eq!(data, br#"{"query":"{ x }"}"#);
+
+        // Non-empty operation_name is serialized as operationName.
+        d.body = BodyKind::GraphQl {
+            query: "query GetX { x }".into(),
+            variables: String::new(),
+            operation_name: "GetX".into(),
+        };
+        let OutboundBody::Bytes { data, .. } = prepare(&d).unwrap().body else {
+            panic!("bytes body")
+        };
+        let parsed: serde_json::Value = serde_json::from_slice(&data).unwrap();
+        assert_eq!(
+            parsed,
+            serde_json::json!({"query": "query GetX { x }", "operationName": "GetX"})
+        );
     }
 
     #[test]
@@ -1848,6 +1885,7 @@ mod tests {
             d.body = BodyKind::GraphQl {
                 query: "{ x }".into(),
                 variables: bad.into(),
+                operation_name: String::new(),
             };
             assert!(
                 matches!(prepare(&d), Err(RequestError::InvalidGraphQlVariables(_))),

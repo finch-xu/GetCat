@@ -1255,6 +1255,9 @@ fn protocol_label(p: HistoryProtocol) -> SharedString {
         HistoryProtocol::WebSocket => tr!("sidebar.history.proto_ws"),
         HistoryProtocol::Mcp => tr!("sidebar.history.proto_mcp"),
         HistoryProtocol::Diagnostics => tr!("sidebar.history.proto_diag"),
+        HistoryProtocol::Grpc => tr!("sidebar.history.proto_grpc"),
+        HistoryProtocol::SocketIo => tr!("sidebar.history.proto_socketio"),
+        HistoryProtocol::Mqtt => tr!("sidebar.history.proto_mqtt"),
     }
 }
 

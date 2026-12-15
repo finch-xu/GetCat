@@ -245,6 +245,7 @@ impl Cx {
                 BodyKind::GraphQl {
                     query: str_field(&gql, "query"),
                     variables,
+                    operation_name: str_field(&gql, "operationName"),
                 }
             }
             other => {
@@ -665,7 +666,10 @@ mod tests {
                 content_type: None
             }
         );
-        let BodyKind::GraphQl { query, variables } = body(5) else {
+        let BodyKind::GraphQl {
+            query, variables, ..
+        } = body(5)
+        else {
             panic!("{:?}", body(5))
         };
         assert_eq!(query, "{ me { id } }");

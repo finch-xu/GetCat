@@ -114,6 +114,31 @@ impl RequestTab {
             self.render_mcp_action(cx)
         } else if self.is_diagnostics() {
             self.render_diag_action(cx)
+        } else if self.is_grpc() {
+            self.render_grpc_action(cx)
+        } else if self.is_socketio() {
+            self.render_socketio_action(cx)
+        } else if self.is_mqtt() {
+            self.render_mqtt_action(cx)
+        } else if self.gql_sub.phase.is_active() {
+            let indicator = if cx.reduce_motion() {
+                Icon::new(IconName::Close).xsmall().into_any_element()
+            } else {
+                animated_spinner(cx).into_any_element()
+            };
+            Button::new("gql-sub-stop")
+                .outline()
+                .large()
+                .accessibility_label(tr!("request.graphql_unsubscribe"))
+                .child(
+                    h_flex()
+                        .gap_2()
+                        .items_center()
+                        .child(indicator)
+                        .child(div().text_sm().child(tr!("request.graphql_unsubscribe"))),
+                )
+                .on_click(cx.listener(|this, _, _, cx| this.gql_sub_stop(cx)))
+                .into_any_element()
         } else if let ResponseState::InFlight { started, .. } = &self.response {
             let label = format!(
                 "{} · {}",

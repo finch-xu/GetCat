@@ -280,10 +280,20 @@ fn body_json(body: &BodyKind) -> Option<Value> {
             "mode": "file",
             "file": { "src": path.to_string_lossy() },
         }),
-        BodyKind::GraphQl { query, variables } => json!({
-            "mode": "graphql",
-            "graphql": { "query": query, "variables": variables },
-        }),
+        BodyKind::GraphQl {
+            query,
+            variables,
+            operation_name,
+        } => {
+            let mut gql = json!({ "query": query, "variables": variables });
+            if !operation_name.is_empty() {
+                gql["operationName"] = json!(operation_name);
+            }
+            json!({
+                "mode": "graphql",
+                "graphql": gql,
+            })
+        }
     })
 }
 
@@ -435,6 +445,7 @@ mod tests {
         let v = body_json(&BodyKind::GraphQl {
             query: "{ me { id } }".into(),
             variables: "{\"a\":1}".into(),
+            operation_name: String::new(),
         })
         .unwrap();
         assert_eq!(v["mode"], "graphql");

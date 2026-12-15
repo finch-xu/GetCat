@@ -131,6 +131,7 @@ fn prompt_overlay_escapes_for_json_bodies() {
     let gql = BodyKind::GraphQl {
         query: String::new(),
         variables: String::new(),
+        operation_name: String::new(),
     };
     assert_eq!(prompt_overlay(&gql, prompt).value, v.value);
     // 纯文本正文原样插入

@@ -271,6 +271,12 @@ impl RequestTab {
     pub(crate) fn sync_url_placeholder(&self, window: &mut Window, cx: &mut Context<Self>) {
         let placeholder = if self.is_diagnostics() {
             tr!("diag.target_placeholder")
+        } else if self.is_grpc() {
+            tr!("grpc.url_placeholder")
+        } else if self.is_socketio() {
+            tr!("socketio.url_placeholder")
+        } else if self.is_mqtt() {
+            tr!("mqtt.url_placeholder")
         } else {
             tr!("url_bar.placeholder")
         };

@@ -2623,6 +2623,7 @@ impl Workspace {
             let active = match t.kind {
                 getcat_core::model::RequestKind::Http => {
                     matches!(t.response, ResponseState::InFlight { .. })
+                        || t.gql_sub.phase.is_active()
                 }
                 getcat_core::model::RequestKind::WebSocket => t.ws.is_active(),
                 getcat_core::model::RequestKind::Mcp => {
@@ -2631,6 +2632,9 @@ impl Workspace {
                 getcat_core::model::RequestKind::Diagnostics => {
                     matches!(t.diag.phase, DiagPhase::Running { .. })
                 }
+                getcat_core::model::RequestKind::Grpc => t.grpc_state.phase.is_active(),
+                getcat_core::model::RequestKind::SocketIo => t.socketio_state.phase.is_active(),
+                getcat_core::model::RequestKind::Mqtt => t.mqtt_state.phase.is_active(),
             };
             if active {
                 count += 1;

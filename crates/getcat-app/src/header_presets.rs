@@ -46,7 +46,11 @@ impl HeaderCategory {
     /// first in both the chip bar and the grouped "All" list.
     pub fn ordered_for(kind: RequestKind) -> [HeaderCategory; 9] {
         match kind {
-            RequestKind::Http | RequestKind::Diagnostics => Self::ALL,
+            RequestKind::Http
+            | RequestKind::Diagnostics
+            | RequestKind::Grpc
+            | RequestKind::SocketIo
+            | RequestKind::Mqtt => Self::ALL,
             RequestKind::WebSocket => [
                 HeaderCategory::WebSocket,
                 HeaderCategory::Auth,
@@ -120,8 +124,18 @@ impl HeaderPreset {
 /// for `kind` and should therefore be omitted from recommendations in that tab.
 pub fn is_managed_header(kind: RequestKind, name: &str) -> bool {
     match kind {
-        RequestKind::Http | RequestKind::Diagnostics => false,
-        RequestKind::WebSocket => [
+        RequestKind::Http | RequestKind::Diagnostics | RequestKind::Mqtt => false,
+        RequestKind::Grpc => [
+            "content-type",
+            "te",
+            "content-length",
+            "host",
+            "grpc-encoding",
+            "grpc-accept-encoding",
+        ]
+        .iter()
+        .any(|h| name.eq_ignore_ascii_case(h)),
+        RequestKind::WebSocket | RequestKind::SocketIo => [
             "connection",
             "upgrade",
             "sec-websocket-key",

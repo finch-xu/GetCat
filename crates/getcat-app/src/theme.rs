@@ -52,10 +52,13 @@ pub struct Palette {
     method_patch: u32,
     method_delete: u32,
     method_other: u32,
-    /// WebSocket / MCP / Diagnostics request badges; same contrast rule as the method colors.
+    /// WebSocket / MCP / Diagnostics / gRPC / Socket.IO / MQTT request badges; same contrast rule as the method colors.
     ws: u32,
     mcp: u32,
     diag: u32,
+    grpc: u32,
+    socketio: u32,
+    mqtt: u32,
     status_2xx: u32,
     status_3xx: u32,
     status_4xx: u32,
@@ -72,6 +75,9 @@ const LIGHT_PALETTE: Palette = Palette {
     ws: 0x0b6b8f,
     mcp: 0x7a4fc4,
     diag: 0xa23b6c,
+    grpc: 0x0a6c64,
+    socketio: 0x9c4800,
+    mqtt: 0x286e22,
     status_2xx: 0x007460,
     status_3xx: 0x67599f,
     status_4xx: 0x8a5600,
@@ -88,6 +94,9 @@ const DARK_PALETTE: Palette = Palette {
     ws: 0x5fb0d6,
     mcp: 0xc0a2f2,
     diag: 0xeb8ab6,
+    grpc: 0x54d2c7,
+    socketio: 0xf0a04b,
+    mqtt: 0x7ed06a,
     status_2xx: 0x6ccbb2,
     status_3xx: 0xb5a8e0,
     status_4xx: 0xe0ad50,
@@ -113,6 +122,9 @@ impl Palette {
             RequestBadge::WebSocket => rgb(self.ws).into(),
             RequestBadge::Mcp => rgb(self.mcp).into(),
             RequestBadge::Diagnostics => rgb(self.diag).into(),
+            RequestBadge::Grpc => rgb(self.grpc).into(),
+            RequestBadge::SocketIo => rgb(self.socketio).into(),
+            RequestBadge::Mqtt => rgb(self.mqtt).into(),
         }
     }
 

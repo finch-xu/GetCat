@@ -9,6 +9,8 @@ common:
   choose: 選択
   choose_file: ファイルを選択…
   copy: コピー
+  add: 追加
+  none: なし
 app:
   workspace_aria: GetCat ワークスペース
 theme:
@@ -148,6 +150,9 @@ sidebar:
     proto_ws: WebSocket
     proto_mcp: MCP
     proto_diag: 診断
+    proto_grpc: gRPC
+    proto_socketio: Socket.IO
+    proto_mqtt: MQTT
     source_saved: 保存済み
     source_temp: 一時
     menu_reveal_saved: 保存済みで表示
@@ -256,6 +261,16 @@ kind_menu:
   get_cat: Get a Cat
   get_cat_desc: GET getcat.io/cat · JSON・ASCII アート・SSE ストリーム
   get_cat_badge: イースターエッグ
+  group_api_rpc: API と RPC
+  graphql: GraphQL
+  graphql_desc: Query・Mutation・Subscription · POST プリセット
+  graphql_badge: POST プリセット
+  grpc: gRPC
+  grpc_desc: 動的 .proto と Server Reflection · HTTP/2
+  socketio: Socket.IO
+  socketio_desc: Engine.IO v3/v4 イベントと Ack
+  mqtt: MQTT
+  mqtt_desc: "Pub/Sub ブローカー · MQTT 3.1.1 & 5.0"
 url_bar:
   hint_ws_url: これは WebSocket の URL です。%{method} リクエストでは接続できません。
   hint_switch_ws: WebSocket に切り替え
@@ -296,6 +311,12 @@ request:
   graphql_schema_ready: スキーマ読み込み済み · %{types} 型
   graphql_schema_failed: スキーマを取得できません：%{error}
   graphql_schema_too_large: レスポンスが大きすぎます
+  graphql_operation_placeholder: オペレーション名（任意）
+  graphql_operation_aria: GraphQL オペレーション名
+  graphql_operations: 操作を選択
+  graphql_unsubscribe: 停止
+  graphql_sub_active: サブスクリプション接続中
+  graphql_sub_completed: サブスクリプション完了
   body_editor_aria: リクエストボディエディタ
   no_file: ファイルが未選択です。送信時にストリーミングでアップロードされ、メモリには読み込まれません
   hint_body_too_large: テキストボディが %{size} を超えています。ファイルボディでのストリーミング送信をおすすめします
@@ -1748,3 +1769,76 @@ workspaces:
   archive_select_required: 先に有効な GetCat ワークスペースアーカイブを選択してください。
   archive_unlock_required: インポート前に暗号化アーカイブをロック解除してください。
   wizard_submit_import_archive: インポートして開く
+
+grpc:
+  url_placeholder: "gRPC エンドポイントを入力 (例: grpc://127.0.0.1:50051)"
+  invoke: 呼び出し
+  start_stream: 開始
+  reflect: リフレクション
+  add_proto: .proto 追加
+  choose_proto_prompt: .proto ファイルを選択
+  schema_idle: .proto を読み込むか Server Reflection を取得してください
+  schema_loading: スキーマ読込中…
+  schema_ready: "スキーマ読込完了 · %{count} サービス"
+  select_service: サービスを選択
+  select_method: メソッドを選択
+  service_aria: gRPC サービス
+  method_aria: gRPC メソッド
+  tab_message: メッセージ
+  tab_metadata: メタデータ
+  generate_sample: サンプル生成
+  send_message: 送信
+  half_close: 送信終了
+  message_aria: gRPC リクエスト JSON
+  error_no_schema: 呼び出し前に .proto または Server Reflection を読み込んでください。
+  call_failed: gRPC 呼び出し失敗
+  empty_title: gRPC 準備完了
+  empty_body: エンドポイントとスキーマを設定してメソッドを選択し、呼び出してください。
+  response_aria: gRPC レスポンス
+  resp_body: メッセージ
+  stream_count: "%{count} 件のストリームイベント"
+
+socketio:
+  url_placeholder: "Socket.IO URL を入力 (例: http://127.0.0.1:3000)"
+  status_connected: "接続済み · sid=%{sid} · ns=%{ns} (%{transport})"
+  status_disconnected: "切断: %{reason}"
+  events_count: "%{count} 件のイベント"
+  settings_title: 接続設定
+  version_aria: Socket.IO プロトコルバージョン
+  transport_aria: Socket.IO トランスポート
+  path: パス
+  namespace: 名前空間
+  handshake_auth: ハンドシェイク Auth (JSON)
+  listeners_title: イベントリスナー
+  listener_placeholder: イベント名 (空で全受信)…
+  listener_aria: Socket.IO イベントリスナーを追加
+  filter_placeholder: イベントを絞り込み…
+  filter_aria: Socket.IO イベントを絞り込み
+  event_placeholder: イベント名
+  event_aria: Socket.IO イベント名
+  expect_ack: Ack を待つ
+  emit: 送信
+  payload_aria: Socket.IO ペイロード JSON
+
+mqtt:
+  url_placeholder: "MQTT Broker URL を入力 (例: mqtt://127.0.0.1:1883)"
+  status_connected: "接続済み · MQTT %{version} (%{session})"
+  stats_line: "↑ %{published}   ↓ %{received}"
+  broker_settings: ブローカー設定
+  version_aria: MQTT プロトコルバージョン
+  clean_session: クリーンセッション
+  username: ユーザー名
+  password: パスワード
+  last_will: 遺言メッセージ
+  will_topic: Will トピック
+  will_payload: Will ペイロード
+  subscriptions_title: サブスクリプション
+  sub_topic_aria: 購読するトピック
+  subscribe: 購読
+  filter_placeholder: トピックや内容を絞り込み…
+  filter_aria: MQTT メッセージを絞り込み
+  topic_placeholder: "トピック (例: sensors/temp)"
+  topic_aria: 配信トピック
+  retain: Retain
+  publish: 配信
+  payload_aria: MQTT 配信ペイロード

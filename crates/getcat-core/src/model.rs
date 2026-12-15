@@ -256,7 +256,7 @@ pub enum BodyKind {
         path: PathBuf,
         content_type: Option<String>,
     },
-    /// GraphQL：发送时编码成 `{"query": …, "variables": …}` 的 JSON。`variables` 存原文
+    /// GraphQL：发送时编码成 `{"query": …, "variables": …, "operationName": …}` 的 JSON。`variables` 存原文
     /// （编辑器里的 JSON 文本，可空），发送前才解析，非法时报错而不是悄悄丢掉。
     #[serde(rename = "graphql")]
     GraphQl {
@@ -264,6 +264,8 @@ pub enum BodyKind {
         query: String,
         #[serde(default)]
         variables: String,
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        operation_name: String,
     },
 }
 
@@ -780,6 +782,15 @@ pub struct RequestDraft {
     /// Network diagnostics settings (only meaningful when `kind` is `Diagnostics`).
     #[serde(default, skip_serializing_if = "DiagSettings::is_default")]
     pub diag: DiagSettings,
+    /// gRPC settings (only meaningful when `kind` is `Grpc`).
+    #[serde(default, skip_serializing_if = "GrpcSettings::is_default")]
+    pub grpc: GrpcSettings,
+    /// Socket.IO settings (only meaningful when `kind` is `SocketIo`).
+    #[serde(default, skip_serializing_if = "SocketIoSettings::is_default")]
+    pub socketio: SocketIoSettings,
+    /// MQTT settings (only meaningful when `kind` is `Mqtt`).
+    #[serde(default, skip_serializing_if = "MqttSettings::is_default")]
+    pub mqtt: MqttSettings,
     /// WebSocket 消息模板（URL 为 ws:// / wss:// 时使用）；空时不写进 JSON。
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub ws_messages: Vec<WsTemplate>,
@@ -798,6 +809,9 @@ pub enum RequestKind {
     WebSocket,
     Mcp,
     Diagnostics,
+    Grpc,
+    SocketIo,
+    Mqtt,
 }
 
 impl RequestKind {
@@ -892,6 +906,281 @@ impl DiagSettings {
     }
 }
 
+/// Per-request gRPC configuration.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct GrpcSettings {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub proto_files: Vec<PathBuf>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub import_paths: Vec<PathBuf>,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub service: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub method: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub message: String,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub use_reflection: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub use_tls: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub compression_gzip: bool,
+    /// Optional per-request gRPC deadline in milliseconds (0 = use app request timeout).
+    #[serde(default, skip_serializing_if = "is_zero_u64")]
+    pub timeout_ms: u64,
+}
+
+fn is_zero_u64(v: &u64) -> bool {
+    *v == 0
+}
+
+impl GrpcSettings {
+    pub fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
+/// Engine.IO / Socket.IO protocol version.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SocketIoVersion {
+    #[default]
+    V4,
+    V3,
+}
+
+impl SocketIoVersion {
+    pub const ALL: [SocketIoVersion; 2] = [SocketIoVersion::V4, SocketIoVersion::V3];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            SocketIoVersion::V4 => "v4 (EIO 4)",
+            SocketIoVersion::V3 => "v3 (EIO 3)",
+        }
+    }
+}
+
+/// Socket.IO connection transport strategy.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SocketIoTransport {
+    #[default]
+    PollingThenUpgrade,
+    WebSocketOnly,
+}
+
+impl SocketIoTransport {
+    pub const ALL: [SocketIoTransport; 2] = [
+        SocketIoTransport::PollingThenUpgrade,
+        SocketIoTransport::WebSocketOnly,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            SocketIoTransport::PollingThenUpgrade => "Polling → WS",
+            SocketIoTransport::WebSocketOnly => "WebSocket",
+        }
+    }
+}
+
+/// Saved Socket.IO emit message template.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct SocketIoTemplate {
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub event: String,
+    #[serde(default)]
+    pub payload: String,
+    #[serde(default)]
+    pub ack: bool,
+}
+
+fn default_socketio_path() -> String {
+    "/socket.io".to_string()
+}
+
+fn default_socketio_namespace() -> String {
+    "/".to_string()
+}
+
+/// Per-request Socket.IO configuration.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SocketIoSettings {
+    #[serde(default)]
+    pub version: SocketIoVersion,
+    #[serde(default)]
+    pub transport: SocketIoTransport,
+    #[serde(default = "default_socketio_path")]
+    pub path: String,
+    #[serde(default = "default_socketio_namespace")]
+    pub namespace: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub auth_json: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub listeners: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub templates: Vec<SocketIoTemplate>,
+}
+
+impl Default for SocketIoSettings {
+    fn default() -> Self {
+        Self {
+            version: SocketIoVersion::default(),
+            transport: SocketIoTransport::default(),
+            path: default_socketio_path(),
+            namespace: default_socketio_namespace(),
+            auth_json: String::new(),
+            listeners: Vec::new(),
+            templates: Vec::new(),
+        }
+    }
+}
+
+impl SocketIoSettings {
+    pub fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
+/// MQTT protocol version.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MqttVersion {
+    #[default]
+    V311,
+    V5,
+}
+
+impl MqttVersion {
+    pub const ALL: [MqttVersion; 2] = [MqttVersion::V311, MqttVersion::V5];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            MqttVersion::V311 => "3.1.1",
+            MqttVersion::V5 => "5.0",
+        }
+    }
+}
+
+/// MQTT Quality of Service level.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MqttQos {
+    #[default]
+    AtMostOnce,
+    AtLeastOnce,
+    ExactlyOnce,
+}
+
+impl MqttQos {
+    pub const ALL: [MqttQos; 3] = [
+        MqttQos::AtMostOnce,
+        MqttQos::AtLeastOnce,
+        MqttQos::ExactlyOnce,
+    ];
+
+    pub fn as_u8(self) -> u8 {
+        match self {
+            MqttQos::AtMostOnce => 0,
+            MqttQos::AtLeastOnce => 1,
+            MqttQos::ExactlyOnce => 2,
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            MqttQos::AtMostOnce => "QoS 0",
+            MqttQos::AtLeastOnce => "QoS 1",
+            MqttQos::ExactlyOnce => "QoS 2",
+        }
+    }
+}
+
+/// Persisted MQTT topic subscription entry.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct MqttSubscription {
+    #[serde(default)]
+    pub topic: String,
+    #[serde(default)]
+    pub qos: MqttQos,
+    #[serde(default = "default_true")]
+    pub enabled: bool,
+}
+
+/// Saved MQTT publish template.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct MqttTemplate {
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub topic: String,
+    #[serde(default)]
+    pub qos: MqttQos,
+    #[serde(default)]
+    pub retain: bool,
+    #[serde(default)]
+    pub payload: String,
+}
+
+fn default_mqtt_keep_alive() -> u16 {
+    30
+}
+
+/// Per-request MQTT configuration.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MqttSettings {
+    #[serde(default)]
+    pub version: MqttVersion,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub client_id: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub username: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub password: String,
+    #[serde(default = "default_mqtt_keep_alive")]
+    pub keep_alive_secs: u16,
+    #[serde(default = "default_true")]
+    pub clean_session: bool,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub will_topic: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub will_payload: String,
+    #[serde(default)]
+    pub will_qos: MqttQos,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub will_retain: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub subscriptions: Vec<MqttSubscription>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub templates: Vec<MqttTemplate>,
+}
+
+impl Default for MqttSettings {
+    fn default() -> Self {
+        Self {
+            version: MqttVersion::default(),
+            client_id: String::new(),
+            username: String::new(),
+            password: String::new(),
+            keep_alive_secs: default_mqtt_keep_alive(),
+            clean_session: true,
+            will_topic: String::new(),
+            will_payload: String::new(),
+            will_qos: MqttQos::default(),
+            will_retain: false,
+            subscriptions: Vec::new(),
+            templates: Vec::new(),
+        }
+    }
+}
+
+impl MqttSettings {
+    pub fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
 /// The short label shown for a request in tabs, the sidebar, the palette and the runner.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum RequestBadge {
@@ -899,6 +1188,9 @@ pub enum RequestBadge {
     WebSocket,
     Mcp,
     Diagnostics,
+    Grpc,
+    SocketIo,
+    Mqtt,
 }
 
 impl RequestBadge {
@@ -908,6 +1200,9 @@ impl RequestBadge {
             RequestBadge::WebSocket => "WS",
             RequestBadge::Mcp => "MCP",
             RequestBadge::Diagnostics => "DIAG",
+            RequestBadge::Grpc => "gRPC",
+            RequestBadge::SocketIo => "SIO",
+            RequestBadge::Mqtt => "MQTT",
         }
     }
 
@@ -936,6 +1231,9 @@ impl RequestDraft {
             RequestKind::WebSocket => RequestBadge::WebSocket,
             RequestKind::Mcp => RequestBadge::Mcp,
             RequestKind::Diagnostics => RequestBadge::Diagnostics,
+            RequestKind::Grpc => RequestBadge::Grpc,
+            RequestKind::SocketIo => RequestBadge::SocketIo,
+            RequestKind::Mqtt => RequestBadge::Mqtt,
         }
     }
 }
@@ -1885,6 +2183,9 @@ mod tests {
             kind: RequestKind::Http,
             mcp: McpSettings::default(),
             diag: DiagSettings::default(),
+            grpc: GrpcSettings::default(),
+            socketio: SocketIoSettings::default(),
+            mqtt: MqttSettings::default(),
             ws_messages: vec![WsTemplate {
                 name: "ping".into(),
                 text: r#"{"op":"ping"}"#.into(),
@@ -2626,6 +2927,105 @@ mod tests {
         assert_eq!(json["diag"]["ip_family"], "ipv6");
         assert_eq!(json["diag"]["max_hops"], 20);
         assert_eq!(serde_json::from_value::<RequestDraft>(json).unwrap(), d);
+    }
+
+    #[test]
+    fn grpc_socketio_mqtt_kinds_and_settings_round_trip() {
+        let default_json = serde_json::to_value(RequestDraft::default()).unwrap();
+        assert!(default_json.get("grpc").is_none());
+        assert!(default_json.get("socketio").is_none());
+        assert!(default_json.get("mqtt").is_none());
+
+        let grpc_draft = RequestDraft {
+            kind: RequestKind::Grpc,
+            url: "grpcs://api.example.com:443".into(),
+            grpc: GrpcSettings {
+                proto_files: vec![PathBuf::from("echo.proto")],
+                service: "echo.EchoService".into(),
+                method: "SayHello".into(),
+                message: r#"{"name":"cat"}"#.into(),
+                use_tls: true,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        assert_eq!(grpc_draft.badge(), RequestBadge::Grpc);
+        assert_eq!(grpc_draft.badge().label(), "gRPC");
+        let json = serde_json::to_value(&grpc_draft).unwrap();
+        assert_eq!(json["kind"], "grpc");
+        assert_eq!(
+            serde_json::from_value::<RequestDraft>(json).unwrap(),
+            grpc_draft
+        );
+
+        let sio_draft = RequestDraft {
+            kind: RequestKind::SocketIo,
+            url: "http://127.0.0.1:3000".into(),
+            socketio: SocketIoSettings {
+                namespace: "/chat".into(),
+                listeners: vec!["message".into()],
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        assert_eq!(sio_draft.badge(), RequestBadge::SocketIo);
+        assert_eq!(sio_draft.badge().label(), "SIO");
+        let json = serde_json::to_value(&sio_draft).unwrap();
+        assert_eq!(json["kind"], "socket_io");
+        assert_eq!(
+            serde_json::from_value::<RequestDraft>(json).unwrap(),
+            sio_draft
+        );
+
+        let mqtt_draft = RequestDraft {
+            kind: RequestKind::Mqtt,
+            url: "mqtt://127.0.0.1:1883".into(),
+            mqtt: MqttSettings {
+                version: MqttVersion::V5,
+                subscriptions: vec![MqttSubscription {
+                    topic: "sensors/#".into(),
+                    qos: MqttQos::AtLeastOnce,
+                    enabled: true,
+                }],
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        assert_eq!(mqtt_draft.badge(), RequestBadge::Mqtt);
+        assert_eq!(mqtt_draft.badge().label(), "MQTT");
+        let json = serde_json::to_value(&mqtt_draft).unwrap();
+        assert_eq!(json["kind"], "mqtt");
+        assert_eq!(
+            serde_json::from_value::<RequestDraft>(json).unwrap(),
+            mqtt_draft
+        );
+
+        // GraphQL operation_name is omitted when empty and round-tripped when non-empty.
+        let gql_empty = RequestDraft {
+            body: BodyKind::GraphQl {
+                query: "{ me { id } }".into(),
+                variables: String::new(),
+                operation_name: String::new(),
+            },
+            ..Default::default()
+        };
+        let gql_json = serde_json::to_value(&gql_empty).unwrap();
+        assert!(gql_json["body"].get("operation_name").is_none());
+
+        let gql_named = RequestDraft {
+            body: BodyKind::GraphQl {
+                query: "query Me { me { id } }".into(),
+                variables: String::new(),
+                operation_name: "Me".into(),
+            },
+            ..Default::default()
+        };
+        let gql_named_json = serde_json::to_value(&gql_named).unwrap();
+        assert_eq!(gql_named_json["body"]["operation_name"], "Me");
+        assert_eq!(
+            serde_json::from_value::<RequestDraft>(gql_named_json).unwrap(),
+            gql_named
+        );
     }
 
     #[test]

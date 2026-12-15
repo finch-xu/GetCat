@@ -268,6 +268,7 @@ fn ws_request_from_draft_injects_auth_and_headers() {
         body: crate::model::BodyKind::GraphQl {
             query: "{a}".into(),
             variables: "not json".into(),
+            operation_name: String::new(),
         },
         ..Default::default()
     };

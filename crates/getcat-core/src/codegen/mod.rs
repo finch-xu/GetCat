@@ -82,6 +82,9 @@ pub fn generate(
             windows,
         ));
     }
+    if draft.resolved_kind() == crate::model::RequestKind::Grpc {
+        return Ok(crate::grpc::format_grpcurl(draft));
+    }
 
     // URL 还没填是新建 Tab 的正常状态，不该当错误报——代入占位先给出骨架，
     // 用户至少能看到目标语言长什么样。填错了的（非法 scheme、非法 header、
@@ -146,6 +149,9 @@ mod tests {
             kind: crate::model::RequestKind::Http,
             mcp: crate::model::McpSettings::default(),
             diag: crate::model::DiagSettings::default(),
+            grpc: crate::model::GrpcSettings::default(),
+            socketio: crate::model::SocketIoSettings::default(),
+            mqtt: crate::model::MqttSettings::default(),
             ws_messages: Vec::new(),
             options: Default::default(),
         }
@@ -299,6 +305,7 @@ mod tests {
         draft.body = BodyKind::GraphQl {
             query: "{ me { id } }".into(),
             variables: "{\"a\": 1}".into(),
+            operation_name: String::new(),
         };
         let code = generate(&draft, &[], CodeTarget::Curl).unwrap();
         assert!(code.contains("Content-Type: application/json"), "{code}");

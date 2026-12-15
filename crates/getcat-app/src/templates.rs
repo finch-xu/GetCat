@@ -100,6 +100,9 @@ impl RequestTemplate {
             kind: Default::default(),
             mcp: Default::default(),
             diag: Default::default(),
+            grpc: Default::default(),
+            socketio: Default::default(),
+            mqtt: Default::default(),
             ws_messages: Vec::new(),
             options: Default::default(),
         }

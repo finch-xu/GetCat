@@ -9,6 +9,8 @@ common:
   choose: Choisir
   choose_file: Choisir un fichier…
   copy: Copier
+  add: Ajouter
+  none: Aucun
 app:
   workspace_aria: Espace de travail GetCat
 theme:
@@ -148,6 +150,9 @@ sidebar:
     proto_ws: WebSocket
     proto_mcp: MCP
     proto_diag: Diagnostic
+    proto_grpc: gRPC
+    proto_socketio: Socket.IO
+    proto_mqtt: MQTT
     source_saved: Enregistrée
     source_temp: Temp.
     menu_reveal_saved: Afficher dans les enregistrées
@@ -256,6 +261,16 @@ kind_menu:
   get_cat: Get a Cat
   get_cat_desc: GET getcat.io/cat · JSON, art ASCII ou flux SSE
   get_cat_badge: Clin d’œil
+  group_api_rpc: "API & RPC"
+  graphql: GraphQL
+  graphql_desc: Query, mutation et subscription · Préréglage POST
+  graphql_badge: Préréglage POST
+  grpc: gRPC
+  grpc_desc: ".proto dynamique & Server Reflection · HTTP/2"
+  socketio: Socket.IO
+  socketio_desc: Événements et acks Engine.IO v3/v4
+  mqtt: MQTT
+  mqtt_desc: "Broker Pub/Sub · MQTT 3.1.1 & 5.0"
 url_bar:
   hint_ws_url: Ceci est une URL WebSocket ; une requête %{method} ne peut pas s’y connecter.
   hint_switch_ws: Passer en WebSocket
@@ -296,6 +311,12 @@ request:
   graphql_schema_ready: Schéma chargé · %{types} types
   graphql_schema_failed: "Impossible de récupérer le schéma : %{error}"
   graphql_schema_too_large: la réponse est trop volumineuse
+  graphql_operation_placeholder: Nom d’opération (optionnel)
+  graphql_operation_aria: Nom de l’opération GraphQL
+  graphql_operations: Opérations
+  graphql_unsubscribe: Arrêter
+  graphql_sub_active: Abonnement actif
+  graphql_sub_completed: Abonnement terminé
   body_editor_aria: Éditeur du corps de la requête
   no_file: Aucun fichier sélectionné. Le fichier est envoyé en streaming et n’est jamais chargé en mémoire
   hint_body_too_large: Le corps texte dépasse %{size} ; envisagez un corps fichier pour l’envoyer en streaming
@@ -1748,3 +1769,76 @@ workspaces:
   archive_select_required: Veuillez d’abord sélectionner une archive GetCat valide.
   archive_unlock_required: Veuillez déverrouiller l’archive chiffrée avant d’importer.
   wizard_submit_import_archive: Importer et ouvrir
+
+grpc:
+  url_placeholder: "Endpoint gRPC, ex. grpc://127.0.0.1:50051 ou grpcs://api.example.com"
+  invoke: Invoquer
+  start_stream: Démarrer
+  reflect: Réflexion
+  add_proto: Ajouter .proto
+  choose_proto_prompt: Choisir des fichiers .proto
+  schema_idle: Chargez des fichiers .proto ou lancez la réflexion serveur
+  schema_loading: Chargement du schéma…
+  schema_ready: "Schéma prêt · %{count} services"
+  select_service: Choisir un service
+  select_method: Choisir une méthode
+  service_aria: Service gRPC
+  method_aria: Méthode gRPC
+  tab_message: Message
+  tab_metadata: Métadonnées
+  generate_sample: JSON exemple
+  send_message: Envoyer
+  half_close: Fermer l’envoi
+  message_aria: Message gRPC JSON
+  error_no_schema: Chargez un fichier .proto ou utilisez la réflexion avant d’invoquer.
+  call_failed: Échec de l’appel gRPC
+  empty_title: Prêt pour gRPC
+  empty_body: Saisissez un endpoint, chargez le schéma et choisissez une méthode.
+  response_aria: Réponse gRPC
+  resp_body: Message
+  stream_count: "%{count} événements de flux"
+
+socketio:
+  url_placeholder: "URL Socket.IO, ex. http://127.0.0.1:3000"
+  status_connected: "Connecté · sid=%{sid} · ns=%{ns} (%{transport})"
+  status_disconnected: "Déconnecté : %{reason}"
+  events_count: "%{count} événements"
+  settings_title: Connexion
+  version_aria: Version Socket.IO
+  transport_aria: Transport Socket.IO
+  path: Chemin
+  namespace: Namespace
+  handshake_auth: Auth handshake (JSON)
+  listeners_title: Écouteurs d’événements
+  listener_placeholder: Nom d’événement (vide = tous)…
+  listener_aria: Ajouter un écouteur Socket.IO
+  filter_placeholder: Filtrer les événements…
+  filter_aria: Filtrer les événements Socket.IO
+  event_placeholder: Nom de l’événement
+  event_aria: Nom d’événement Socket.IO
+  expect_ack: Attendre Ack
+  emit: Émettre
+  payload_aria: Payload Socket.IO JSON
+
+mqtt:
+  url_placeholder: "URL du broker MQTT, ex. mqtt://127.0.0.1:1883"
+  status_connected: "Connecté · MQTT %{version} (%{session})"
+  stats_line: "↑ %{published}   ↓ %{received}"
+  broker_settings: Broker
+  version_aria: Version du protocole MQTT
+  clean_session: Session propre
+  username: Utilisateur
+  password: Mot de passe
+  last_will: Testament (LWT)
+  will_topic: Sujet Will
+  will_payload: Contenu Will
+  subscriptions_title: Abonnements
+  sub_topic_aria: Sujet à suivre
+  subscribe: S’abonner
+  filter_placeholder: Filtrer sujets ou messages…
+  filter_aria: Filtrer les messages MQTT
+  topic_placeholder: Sujet, ex. sensors/temp
+  topic_aria: Sujet de publication
+  retain: Retain
+  publish: Publier
+  payload_aria: Contenu MQTT à publier

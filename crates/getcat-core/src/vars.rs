@@ -17,7 +17,7 @@ use crate::body::jsonc::{comment_spans, strip_json_comments};
 use crate::body::pretty::is_valid_json;
 use crate::model::{
     AssertOp, AuthConfig, BodyKind, FormValue, KeyValue, PostOpKind, RawFormat, RequestDraft,
-    Variable,
+    RequestKind, Variable,
 };
 
 /// 值里再引用变量时的最大展开层数。
@@ -365,10 +365,38 @@ pub fn resolve_draft(draft: RequestDraft, ctx: &VarContext) -> Resolved {
         }
         BodyKind::FormUrlEncoded { fields } => resolve_kvs(&mut r, fields, true),
         BodyKind::Binary { path, .. } => resolve_path(&mut r, path),
-        BodyKind::GraphQl { query, variables } => {
+        BodyKind::GraphQl {
+            query,
+            variables,
+            operation_name,
+        } => {
             r.resolve_in(query);
             r.resolve_json_with_comments(variables);
+            r.resolve_in(operation_name);
         }
+    }
+    match out.kind {
+        RequestKind::Grpc => {
+            r.resolve_in(&mut out.grpc.service);
+            r.resolve_in(&mut out.grpc.method);
+            r.resolve_json_with_comments(&mut out.grpc.message);
+        }
+        RequestKind::SocketIo => {
+            r.resolve_in(&mut out.socketio.path);
+            r.resolve_in(&mut out.socketio.namespace);
+            r.resolve_json_with_comments(&mut out.socketio.auth_json);
+        }
+        RequestKind::Mqtt => {
+            r.resolve_in(&mut out.mqtt.client_id);
+            r.resolve_in(&mut out.mqtt.username);
+            r.resolve_in(&mut out.mqtt.password);
+            r.resolve_in(&mut out.mqtt.will_topic);
+            r.resolve_in(&mut out.mqtt.will_payload);
+        }
+        RequestKind::Http
+        | RequestKind::WebSocket
+        | RequestKind::Mcp
+        | RequestKind::Diagnostics => {}
     }
     for post in out.post_ops.iter_mut().filter(|o| o.enabled) {
         // Exists 不看期望值：不替换，也就不会因残留的 `{{x}}` 报未解析
@@ -891,6 +919,7 @@ mod tests {
             body: BodyKind::GraphQl {
                 query: "{ {{k}} }".into(),
                 variables: "{\"id\": \"{{v}}\"}".into(),
+                operation_name: "{{k}}Op".into(),
             },
             ..Default::default()
         };
@@ -899,6 +928,7 @@ mod tests {
             BodyKind::GraphQl {
                 query: "{ K }".into(),
                 variables: "{\"id\": \"V\"}".into(),
+                operation_name: "KOp".into(),
             }
         );
     }

@@ -4,9 +4,149 @@
 //! 所在类型。参数括号、字符串、块字符串、注释里的内容都跳过；遇到不认识的类型就不给建议。
 //! 对不完整 / 非法的查询要稳：任何输入都不 panic、不越界。
 
+pub mod subscription;
+
 use std::collections::BTreeMap;
 
 use serde_json::Value;
+
+/// Kind of top-level GraphQL operation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum GraphQlOpKind {
+    Query,
+    Mutation,
+    Subscription,
+}
+
+/// Top-level operation extracted from a GraphQL document.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GraphQlOperation {
+    pub kind: GraphQlOpKind,
+    pub name: Option<String>,
+}
+
+/// Extracts top-level operations (`query`, `mutation`, `subscription`) and anonymous `{ ... }`
+/// shorthand queries from a GraphQL document while skipping comments, strings, and nested braces.
+pub fn extract_operations(query: &str) -> Vec<GraphQlOperation> {
+    let bytes = query.as_bytes();
+    let mut ops = Vec::new();
+    let mut i = 0usize;
+    let mut depth = 0usize;
+    let mut parens = 0usize;
+    let mut pending_kind: Option<GraphQlOpKind> = None;
+    let mut pending_name: Option<String> = None;
+    let mut skip_fragment_header = false;
+
+    while i < bytes.len() {
+        match bytes[i] {
+            b'#' => {
+                while i < bytes.len() && bytes[i] != b'\n' {
+                    i += 1;
+                }
+            }
+            b'"' => {
+                let block = bytes[i..].starts_with(b"\"\"\"");
+                i += if block { 3 } else { 1 };
+                while i < bytes.len() {
+                    if block && bytes[i..].starts_with(b"\"\"\"") {
+                        i += 3;
+                        break;
+                    }
+                    if !block && bytes[i] == b'\\' {
+                        i += 2;
+                        continue;
+                    }
+                    if !block && (bytes[i] == b'"' || bytes[i] == b'\n') {
+                        i += 1;
+                        break;
+                    }
+                    i += 1;
+                }
+                continue;
+            }
+            b'(' => {
+                parens += 1;
+                i += 1;
+                continue;
+            }
+            b')' => {
+                parens = parens.saturating_sub(1);
+                i += 1;
+                continue;
+            }
+            _ if parens > 0 => {
+                i += 1;
+                continue;
+            }
+            b'{' => {
+                if depth == 0 {
+                    if skip_fragment_header {
+                        skip_fragment_header = false;
+                    } else {
+                        ops.push(GraphQlOperation {
+                            kind: pending_kind.unwrap_or(GraphQlOpKind::Query),
+                            name: pending_name.take(),
+                        });
+                    }
+                    pending_kind = None;
+                    pending_name = None;
+                }
+                depth += 1;
+                i += 1;
+                continue;
+            }
+            b'}' => {
+                depth = depth.saturating_sub(1);
+                i += 1;
+                continue;
+            }
+            c if depth == 0 && (c.is_ascii_alphabetic() || c == b'_') => {
+                let start = i;
+                while i < bytes.len() && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'_') {
+                    i += 1;
+                }
+                let word = &query[start..i];
+                if !skip_fragment_header {
+                    match word {
+                        "query" if pending_kind.is_none() => {
+                            pending_kind = Some(GraphQlOpKind::Query);
+                        }
+                        "mutation" if pending_kind.is_none() => {
+                            pending_kind = Some(GraphQlOpKind::Mutation);
+                        }
+                        "subscription" if pending_kind.is_none() => {
+                            pending_kind = Some(GraphQlOpKind::Subscription);
+                        }
+                        "fragment" if pending_kind.is_none() => {
+                            skip_fragment_header = true;
+                        }
+                        _ if pending_kind.is_some() && pending_name.is_none() => {
+                            pending_name = Some(word.to_string());
+                        }
+                        _ => {}
+                    }
+                }
+                continue;
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    ops
+}
+
+/// Resolves which operation kind (`query` / `mutation` / `subscription`) will execute for a
+/// GraphQL document and optional `operation_name`.
+pub fn active_operation_kind(query: &str, operation_name: &str) -> GraphQlOpKind {
+    let ops = extract_operations(query);
+    let target = operation_name.trim();
+    if !target.is_empty()
+        && let Some(found) = ops.iter().find(|o| o.name.as_deref() == Some(target))
+    {
+        return found.kind;
+    }
+    ops.first().map(|o| o.kind).unwrap_or(GraphQlOpKind::Query)
+}
 
 /// 标准 introspection 查询（只取补全与浏览需要的部分：类型、字段、参数、描述）。
 pub const INTROSPECTION_QUERY: &str = "query IntrospectionQuery { __schema { queryType { name } mutationType { name } subscriptionType { name } types { kind name description fields(includeDeprecated: true) { name description args { name type { ...TypeRef } } type { ...TypeRef } } } } }

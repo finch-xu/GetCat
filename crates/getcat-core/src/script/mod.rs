@@ -611,7 +611,11 @@ fn draft_body_text(draft: &RequestDraft) -> String {
             }
             ser.finish()
         }
-        BodyKind::GraphQl { query, variables } => crate::http::graphql_payload(query, variables)
+        BodyKind::GraphQl {
+            query,
+            variables,
+            operation_name,
+        } => crate::http::graphql_payload_with_op(query, variables, operation_name)
             .ok()
             .and_then(|b| String::from_utf8(b).ok())
             .unwrap_or_else(|| query.clone()),

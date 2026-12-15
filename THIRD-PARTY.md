@@ -10,13 +10,13 @@ Linux、Windows 三个平台的依赖并集，已排除仅测试期使用的 dev
 > 依赖变化后请重新生成本文件：`python3 scripts/gen-third-party.py`
 
 
-共 **974** 个第三方依赖，分属 **34** 种许可证声明。
+共 **998** 个第三方依赖，分属 **35** 种许可证声明。
 
 ## 依赖清单
 
 ### Apache-2.0 OR MIT
 
-_567 个依赖_
+_577 个依赖_
 
 | 依赖 | 版本 | 来源 | 备注 |
 | --- | --- | --- | --- |
@@ -182,6 +182,7 @@ _567 个依赖_
 | `fixedbitset` | 0.5.9 | [github.com/petgraph/fixedbitset](https://github.com/petgraph/fixedbitset) |  |
 | `flate2` | 1.1.11 | [github.com/rust-lang/flate2-rs](https://github.com/rust-lang/flate2-rs) |  |
 | `float-ord` | 0.3.2 | [github.com/notriddle/rust-float-ord](https://github.com/notriddle/rust-float-ord) |  |
+| `flume` | 0.11.1 | [github.com/zesterer/flume](https://github.com/zesterer/flume) |  |
 | `flume` | 0.12.0 | [github.com/zesterer/flume](https://github.com/zesterer/flume) |  |
 | `fnv` | 1.0.7 | [github.com/servo/rust-fnv](https://github.com/servo/rust-fnv) |  |
 | `font-types` | 0.11.3 | [github.com/googlefonts/fontations](https://github.com/googlefonts/fontations) |  |
@@ -263,6 +264,9 @@ _567 个依赖_
 | `litrs` | 1.1.0 | [github.com/LukasKalbertodt/litrs](https://github.com/LukasKalbertodt/litrs) |  |
 | `lock_api` | 0.4.14 | [github.com/Amanieu/parking_lot](https://github.com/Amanieu/parking_lot) |  |
 | `log` | 0.4.35 | [github.com/rust-lang/log](https://github.com/rust-lang/log) |  |
+| `logos` | 0.16.2 | [github.com/maciejhirsz/logos](https://github.com/maciejhirsz/logos) |  |
+| `logos-codegen` | 0.16.2 | [github.com/maciejhirsz/logos](https://github.com/maciejhirsz/logos) |  |
+| `logos-derive` | 0.16.2 | [github.com/maciejhirsz/logos](https://github.com/maciejhirsz/logos) |  |
 | `lyon_geom` | 1.0.20 | [github.com/nical/lyon](https://github.com/nical/lyon) |  |
 | `lyon_path` | 1.0.19 | [github.com/nical/lyon](https://github.com/nical/lyon) |  |
 | `mac` | 0.1.1 | [github.com/reem/rust-mac.git](https://github.com/reem/rust-mac.git) |  |
@@ -343,6 +347,9 @@ _567 个依赖_
 | `profiling-procmacros` | 1.0.18 | [github.com/aclysma/profiling](https://github.com/aclysma/profiling) |  |
 | `proptest` | 1.12.0 | [github.com/proptest-rs/proptest](https://github.com/proptest-rs/proptest) |  |
 | `proptest-macro` | 0.6.0 | [github.com/proptest-rs/proptest](https://github.com/proptest-rs/proptest) |  |
+| `prost-reflect` | 0.16.5 | [github.com/andrewhickman/prost-reflect](https://github.com/andrewhickman/prost-reflect) |  |
+| `protox` | 0.10.0 | [github.com/andrewhickman/protox](https://github.com/andrewhickman/protox) |  |
+| `protox-parse` | 0.10.0 | [github.com/andrewhickman/protox](https://github.com/andrewhickman/protox) |  |
 | `psl-types` | 2.0.11 | [github.com/addr-rs/psl-types](https://github.com/addr-rs/psl-types) |  |
 | `publicsuffix` | 2.3.0 | [github.com/rushmorem/publicsuffix](https://github.com/rushmorem/publicsuffix) |  |
 | `qoi` | 0.4.1 | [github.com/aldanor/qoi-rust](https://github.com/aldanor/qoi-rust) |  |
@@ -412,6 +419,7 @@ _567 个依赖_
 | `serde_spanned` | 0.6.9 | [github.com/toml-rs/toml](https://github.com/toml-rs/toml) |  |
 | `serde_spanned` | 1.1.3 | [github.com/toml-rs/toml](https://github.com/toml-rs/toml) |  |
 | `serde_urlencoded` | 0.7.1 | [github.com/nox/serde_urlencoded](https://github.com/nox/serde_urlencoded) |  |
+| `sha1` | 0.10.7 | [github.com/RustCrypto/hashes](https://github.com/RustCrypto/hashes) |  |
 | `sha1` | 0.11.0 | [github.com/RustCrypto/hashes](https://github.com/RustCrypto/hashes) |  |
 | `sha2` | 0.10.9 | [github.com/RustCrypto/hashes](https://github.com/RustCrypto/hashes) |  |
 | `sha2` | 0.11.3 | [github.com/RustCrypto/hashes](https://github.com/RustCrypto/hashes) |  |
@@ -469,6 +477,7 @@ _567 个依赖_
 | `toml_writer` | 1.2.0+spec-1.1.0 | [github.com/toml-rs/toml](https://github.com/toml-rs/toml) |  |
 | `triomphe` | 0.1.17 | [github.com/Manishearth/triomphe](https://github.com/Manishearth/triomphe) |  |
 | `ttf-parser` | 0.25.1 | [github.com/harfbuzz/ttf-parser](https://github.com/harfbuzz/ttf-parser) |  |
+| `tungstenite` | 0.26.2 | [github.com/snapview/tungstenite-rs](https://github.com/snapview/tungstenite-rs) |  |
 | `tungstenite` | 0.30.0 | [github.com/snapview/tungstenite-rs](https://github.com/snapview/tungstenite-rs) |  |
 | `typed-path` | 0.13.0 | [github.com/chipsenkbeil/typed-path](https://github.com/chipsenkbeil/typed-path) |  |
 | `typenum` | 1.20.1 | [github.com/paholg/typenum](https://github.com/paholg/typenum) |  |
@@ -479,6 +488,7 @@ _567 个依赖_
 | `unicode-script` | 0.5.9 | [github.com/unicode-rs/unicode-script](https://github.com/unicode-rs/unicode-script) |  |
 | `unicode-segmentation` | 1.13.3 | [github.com/unicode-rs/unicode-segmentation](https://github.com/unicode-rs/unicode-segmentation) |  |
 | `unicode-vo` | 0.1.0 | [github.com/RazrFalcon/unicode-vo](https://github.com/RazrFalcon/unicode-vo) |  |
+| `unicode-width` | 0.1.14 | [github.com/unicode-rs/unicode-width](https://github.com/unicode-rs/unicode-width) |  |
 | `unicode-width` | 0.2.3 | [github.com/unicode-rs/unicode-width](https://github.com/unicode-rs/unicode-width) |  |
 | `universal-hash` | 0.6.1 | [github.com/RustCrypto/traits](https://github.com/RustCrypto/traits) |  |
 | `ureq` | 3.5.2 | [github.com/algesten/ureq](https://github.com/algesten/ureq) |  |
@@ -590,7 +600,7 @@ _567 个依赖_
 
 ### MIT
 
-_219 个依赖_
+_223 个依赖_
 
 | 依赖 | 版本 | 来源 | 备注 |
 | --- | --- | --- | --- |
@@ -598,6 +608,7 @@ _219 个依赖_
 | `alloca` | 0.4.0 | [github.com/playXE/alloca-rs](https://github.com/playXE/alloca-rs) |  |
 | `arg_enum_proc_macro` | 0.3.4 | [github.com/lu-zero/arg_enum_proc_macro](https://github.com/lu-zero/arg_enum_proc_macro) |  |
 | `ashpd` | 0.13.13 | [github.com/bilelmoussaoui/ashpd](https://github.com/bilelmoussaoui/ashpd) |  |
+| `async-tungstenite` | 0.29.1 | [github.com/sdroege/async-tungstenite](https://github.com/sdroege/async-tungstenite) |  |
 | `av-scenechange` | 0.14.1 | [github.com/rust-av/av-scenechange](https://github.com/rust-av/av-scenechange) |  |
 | `base62` | 2.2.6 | [github.com/fbernier/base62](https://github.com/fbernier/base62) |  |
 | `block` | 0.1.6 | [http://github.com/SSheldon/rust-block](http://github.com/SSheldon/rust-block) |  |
@@ -686,6 +697,7 @@ _219 个依赖_
 | `oo7` | 0.6.0 | [github.com/linux-credentials/oo7](https://github.com/linux-credentials/oo7) |  |
 | `oorandom` | 11.1.5 | [hg.sr.ht/~icefox/oorandom](https://hg.sr.ht/~icefox/oorandom) |  |
 | `open` | 5.4.5 | [github.com/Byron/open-rs](https://github.com/Byron/open-rs) |  |
+| `ordered-float` | 2.10.1 | [github.com/reem/rust-ordered-float](https://github.com/reem/rust-ordered-float) |  |
 | `ordered-float` | 5.5.1 | [github.com/reem/rust-ordered-float](https://github.com/reem/rust-ordered-float) |  |
 | `phf` | 0.11.3 | [github.com/rust-phf/rust-phf](https://github.com/rust-phf/rust-phf) |  |
 | `phf` | 0.13.1 | [github.com/rust-phf/rust-phf](https://github.com/rust-phf/rust-phf) |  |
@@ -723,6 +735,7 @@ _219 个依赖_
 | `schemars` | 1.2.3 | [github.com/GREsau/schemars](https://github.com/GREsau/schemars) |  |
 | `schemars_derive` | 1.2.3 | [github.com/GREsau/schemars](https://github.com/GREsau/schemars) |  |
 | `seahash` | 4.1.0 | [gitlab.redox-os.org/redox-os/seahash](https://gitlab.redox-os.org/redox-os/seahash) |  |
+| `serde-value` | 0.7.0 | [github.com/arcnmx/serde-value](https://github.com/arcnmx/serde-value) |  |
 | `serde_json_path` | 0.7.2 | [github.com/hiltontj/serde_json_path](https://github.com/hiltontj/serde_json_path) |  |
 | `serde_json_path_core` | 0.2.2 | [github.com/hiltontj/serde_json_path](https://github.com/hiltontj/serde_json_path) |  |
 | `serde_json_path_macros` | 0.1.6 | [github.com/hiltontj/serde_json_path](https://github.com/hiltontj/serde_json_path) |  |
@@ -746,6 +759,7 @@ _219 个依赖_
 | `tokio` | 1.54.1 | [github.com/tokio-rs/tokio](https://github.com/tokio-rs/tokio) |  |
 | `tokio-macros` | 2.7.2 | [github.com/tokio-rs/tokio](https://github.com/tokio-rs/tokio) |  |
 | `tokio-socks` | 0.5.3 | [github.com/sticnarf/tokio-socks](https://github.com/sticnarf/tokio-socks) |  |
+| `tokio-stream` | 0.1.19 | [github.com/tokio-rs/tokio](https://github.com/tokio-rs/tokio) |  |
 | `tokio-tungstenite` | 0.30.0 | [github.com/snapview/tokio-tungstenite](https://github.com/snapview/tokio-tungstenite) |  |
 | `tokio-util` | 0.7.20 | [github.com/tokio-rs/tokio](https://github.com/tokio-rs/tokio) |  |
 | `tower` | 0.5.3 | [github.com/tower-rs/tower](https://github.com/tower-rs/tower) |  |
@@ -816,7 +830,7 @@ _219 个依赖_
 
 ### Apache-2.0
 
-_52 个依赖_
+_58 个依赖_
 
 | 依赖 | 版本 | 来源 | 备注 |
 | --- | --- | --- | --- |
@@ -867,6 +881,12 @@ _52 个依赖_
 | `gpui-pre-ztracing-macro` | 0.3.15 | [github.com/zed-industries/zed](https://github.com/zed-industries/zed) |  |
 | `gpui-tokio` | 0.1.0 | — |  |
 | `khronos_api` | 3.1.0 | [github.com/brendanzab/gl-rs/](https://github.com/brendanzab/gl-rs/) |  |
+| `miette` | 7.6.0 | [github.com/zkat/miette](https://github.com/zkat/miette) |  |
+| `miette-derive` | 7.6.0 | [github.com/zkat/miette](https://github.com/zkat/miette) |  |
+| `prost` | 0.14.6 | [github.com/tokio-rs/prost](https://github.com/tokio-rs/prost) |  |
+| `prost-derive` | 0.14.6 | [github.com/tokio-rs/prost](https://github.com/tokio-rs/prost) |  |
+| `prost-types` | 0.14.6 | [github.com/tokio-rs/prost](https://github.com/tokio-rs/prost) |  |
+| `rumqttc` | 0.25.1 | [github.com/bytebeamio/rumqtt](https://github.com/bytebeamio/rumqtt) |  |
 | `similar` | 2.7.0 | [github.com/mitsuhiko/similar](https://github.com/mitsuhiko/similar) |  |
 | `similar` | 3.2.1 | [github.com/mitsuhiko/similar](https://github.com/mitsuhiko/similar) |  |
 | `spirv` | 0.4.0+sdk-1.4.341.0 | [github.com/gfx-rs/rspirv](https://github.com/gfx-rs/rspirv) |  |
@@ -984,13 +1004,14 @@ _13 个依赖_
 
 ### ISC
 
-_6 个依赖_
+_7 个依赖_
 
 | 依赖 | 版本 | 来源 | 备注 |
 | --- | --- | --- | --- |
 | `inotify` | 0.11.5 | [github.com/hannobraun/inotify-rs](https://github.com/hannobraun/inotify-rs) |  |
 | `inotify-sys` | 0.1.8 | [github.com/hannobraun/inotify-sys](https://github.com/hannobraun/inotify-sys) |  |
 | `libloading` | 0.8.9 | [github.com/nagisa/rust_libloading/](https://github.com/nagisa/rust_libloading/) |  |
+| `rustls-webpki` | 0.102.8 | [github.com/rustls/webpki](https://github.com/rustls/webpki) |  |
 | `rustls-webpki` | 0.103.17 | [github.com/rustls/webpki](https://github.com/rustls/webpki) |  |
 | `untrusted` | 0.7.1 | [github.com/briansmith/untrusted](https://github.com/briansmith/untrusted) |  |
 | `untrusted` | 0.9.0 | [github.com/briansmith/untrusted](https://github.com/briansmith/untrusted) |  |
@@ -1048,6 +1069,16 @@ _3 个依赖_
 | `cbindgen` | 0.28.0 | [github.com/mozilla/cbindgen](https://github.com/mozilla/cbindgen) | 弱 copyleft（文件级），仅构建期使用，不进入产物 |
 | `dwrote` | 0.11.5 | [github.com/servo/dwrote-rs](https://github.com/servo/dwrote-rs) | 弱 copyleft（文件级），仅 Windows |
 | `option-ext` | 0.2.0 | [github.com/soc/option-ext.git](https://github.com/soc/option-ext.git) | 弱 copyleft（文件级），未修改其源码 |
+
+### Unlicense
+
+_3 个依赖_
+
+| 依赖 | 版本 | 来源 | 备注 |
+| --- | --- | --- | --- |
+| `async_io_stream` | 0.3.3 | [github.com/najamelan/async_io_stream](https://github.com/najamelan/async_io_stream) |  |
+| `pharos` | 0.5.3 | [github.com/najamelan/pharos](https://github.com/najamelan/pharos) |  |
+| `ws_stream_tungstenite` | 0.15.0 | [github.com/najamelan/ws_stream_tungstenite](https://github.com/najamelan/ws_stream_tungstenite) |  |
 
 ### Zlib
 

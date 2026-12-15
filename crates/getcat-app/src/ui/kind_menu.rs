@@ -21,9 +21,13 @@ use crate::ui::{badge_chip_bg, badge_color};
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum KindPick {
     Method(Method),
+    GraphQl,
+    Grpc,
     WebSocket,
     /// A GET asking for `text/event-stream`; stays an HTTP request.
     Sse,
+    SocketIo,
+    Mqtt,
     Mcp,
     Diagnostics,
     /// Easter egg preset: `GET https://getcat.io/cat`.
@@ -31,13 +35,9 @@ pub enum KindPick {
 }
 
 /// Visual order of all selectable entries in the kind menu:
-/// row 1 (0..=3): GET, POST, PUT, PATCH
-/// row 2 (4..=6): DELETE, HEAD, OPTIONS
-/// realtime (7..=8): WebSocket, SSE
-/// AI protocols (9): MCP
-/// network diagnostics (10): Network diagnostics
-/// easter egg (11): Get a Cat
-const ALL_PICKS: [KindPick; 12] = [
+/// left col: row 1 (0..=3) GET..PATCH, row 2 (4..=6) DELETE..OPTIONS, API/RPC (7..=8) GraphQL, gRPC
+/// right col: realtime (9..=12) WebSocket, SSE, Socket.IO, MQTT; AI & diag (13..=15) MCP, Diag, Cat
+const ALL_PICKS: [KindPick; 16] = [
     KindPick::Method(Method::Get),
     KindPick::Method(Method::Post),
     KindPick::Method(Method::Put),
@@ -45,14 +45,18 @@ const ALL_PICKS: [KindPick; 12] = [
     KindPick::Method(Method::Delete),
     KindPick::Method(Method::Head),
     KindPick::Method(Method::Options),
+    KindPick::GraphQl,
+    KindPick::Grpc,
     KindPick::WebSocket,
     KindPick::Sse,
+    KindPick::SocketIo,
+    KindPick::Mqtt,
     KindPick::Mcp,
     KindPick::Diagnostics,
     KindPick::GetCat,
 ];
 
-const PANEL_WIDTH: f32 = 580.;
+const PANEL_WIDTH: f32 = 620.;
 
 /// Keyboard navigation state for an open kind menu popover.
 struct KindMenuNav {
@@ -76,8 +80,12 @@ impl RequestTab {
                 self.set_method(m, cx);
                 self.sync_url_placeholder(window, cx);
             }
+            KindPick::GraphQl => self.apply_graphql_preset(window, cx),
+            KindPick::Grpc => self.set_kind(RequestKind::Grpc, window, cx),
             KindPick::WebSocket => self.set_kind(RequestKind::WebSocket, window, cx),
             KindPick::Sse => self.apply_sse_preset(window, cx),
+            KindPick::SocketIo => self.set_kind(RequestKind::SocketIo, window, cx),
+            KindPick::Mqtt => self.set_kind(RequestKind::Mqtt, window, cx),
             KindPick::Mcp => self.set_kind(RequestKind::Mcp, window, cx),
             KindPick::Diagnostics => self.set_kind(RequestKind::Diagnostics, window, cx),
             KindPick::GetCat => self.apply_get_cat_preset(window, cx),
@@ -166,9 +174,12 @@ impl RenderOnce for KindMenuTrigger {
 fn current_index(kind: RequestKind, method: Method) -> usize {
     match kind {
         RequestKind::Http => Method::ALL.iter().position(|&m| m == method).unwrap_or(0),
-        RequestKind::WebSocket => 7,
-        RequestKind::Mcp => 9,
-        RequestKind::Diagnostics => 10,
+        RequestKind::Grpc => 8,
+        RequestKind::WebSocket => 9,
+        RequestKind::SocketIo => 11,
+        RequestKind::Mqtt => 12,
+        RequestKind::Mcp => 13,
+        RequestKind::Diagnostics => 14,
     }
 }
 
@@ -179,23 +190,17 @@ fn step_index(current: usize, key: &str) -> Option<usize> {
             1 => 5,
             2 | 3 => 6,
             4..=6 => 7,
-            7 => 8,
-            8 => 9,
-            9 => 10,
-            10 => 11,
-            11 => 0,
+            7..=14 => current + 1,
+            15 => 0,
             _ => return None,
         }),
         "up" => Some(match current {
-            0..=3 => 11,
+            0..=3 => 15,
             4 => 0,
             5 => 1,
             6 => 2,
             7 => 4,
-            8 => 7,
-            9 => 8,
-            10 => 9,
-            11 => 10,
+            8..=15 => current - 1,
             _ => return None,
         }),
         "right" => Some((current + 1) % ALL_PICKS.len()),
@@ -292,8 +297,12 @@ fn render_panel(
         // Keep the second row aligned with the 4-column grid above.
         .child(div().flex_1().min_w_0());
 
+    let gql_color = badge_color(RequestBadge::Method(Method::Post), cx);
+    let grpc_color = badge_color(RequestBadge::Grpc, cx);
     let ws_color = badge_color(RequestBadge::WebSocket, cx);
     let sse_color = badge_color(RequestBadge::Method(Method::Get), cx);
+    let sio_color = badge_color(RequestBadge::SocketIo, cx);
+    let mqtt_color = badge_color(RequestBadge::Mqtt, cx);
     let mcp_color = badge_color(RequestBadge::Mcp, cx);
     let diag_color = badge_color(RequestBadge::Diagnostics, cx);
     let cat_color = badge_color(RequestBadge::Method(Method::Post), cx);
@@ -316,21 +325,21 @@ fn render_panel(
         .child(
             v_flex()
                 .gap_1p5()
-                .child(section_header(tr!("kind_menu.group_realtime"), cx))
+                .child(section_header(tr!("kind_menu.group_api_rpc"), cx))
                 .child(
                     v_flex()
                         .gap_1()
                         .child(protocol_row(
                             ProtocolRow {
                                 idx: 7,
-                                id: "kind-ws",
-                                pick: KindPick::WebSocket,
-                                chip_label: "WS",
-                                title: tr!("kind_menu.ws"),
-                                desc: tr!("kind_menu.ws_desc"),
-                                tag: None,
-                                accent: ws_color,
-                                active: kind == RequestKind::WebSocket,
+                                id: "kind-graphql",
+                                pick: KindPick::GraphQl,
+                                chip_label: "GQL",
+                                title: tr!("kind_menu.graphql"),
+                                desc: tr!("kind_menu.graphql_desc"),
+                                tag: Some(PillTag::Neutral(tr!("kind_menu.graphql_badge"))),
+                                accent: gql_color,
+                                active: false,
                                 highlighted,
                                 popover: popover.clone(),
                                 tab: tab.clone(),
@@ -340,14 +349,14 @@ fn render_panel(
                         .child(protocol_row(
                             ProtocolRow {
                                 idx: 8,
-                                id: "kind-sse",
-                                pick: KindPick::Sse,
-                                chip_label: "SSE",
-                                title: tr!("kind_menu.sse"),
-                                desc: tr!("kind_menu.sse_desc"),
-                                tag: Some(PillTag::Neutral(tr!("kind_menu.sse_badge"))),
-                                accent: sse_color,
-                                active: false,
+                                id: "kind-grpc",
+                                pick: KindPick::Grpc,
+                                chip_label: "gRPC",
+                                title: tr!("kind_menu.grpc"),
+                                desc: tr!("kind_menu.grpc_desc"),
+                                tag: Some(PillTag::Tinted(tr!("kind_menu.new_badge"), grpc_color)),
+                                accent: grpc_color,
+                                active: kind == RequestKind::Grpc,
                                 highlighted,
                                 popover: popover.clone(),
                                 tab: tab.clone(),
@@ -364,16 +373,94 @@ fn render_panel(
         .child(
             v_flex()
                 .gap_1p5()
+                .child(section_header(tr!("kind_menu.group_realtime"), cx))
+                .child(
+                    v_flex()
+                        .gap_1()
+                        .child(protocol_row(
+                            ProtocolRow {
+                                idx: 9,
+                                id: "kind-ws",
+                                pick: KindPick::WebSocket,
+                                chip_label: "WS",
+                                title: tr!("kind_menu.ws"),
+                                desc: tr!("kind_menu.ws_desc"),
+                                tag: None,
+                                accent: ws_color,
+                                active: kind == RequestKind::WebSocket,
+                                highlighted,
+                                popover: popover.clone(),
+                                tab: tab.clone(),
+                            },
+                            cx,
+                        ))
+                        .child(protocol_row(
+                            ProtocolRow {
+                                idx: 10,
+                                id: "kind-sse",
+                                pick: KindPick::Sse,
+                                chip_label: "SSE",
+                                title: tr!("kind_menu.sse"),
+                                desc: tr!("kind_menu.sse_desc"),
+                                tag: Some(PillTag::Neutral(tr!("kind_menu.sse_badge"))),
+                                accent: sse_color,
+                                active: false,
+                                highlighted,
+                                popover: popover.clone(),
+                                tab: tab.clone(),
+                            },
+                            cx,
+                        ))
+                        .child(protocol_row(
+                            ProtocolRow {
+                                idx: 11,
+                                id: "kind-socketio",
+                                pick: KindPick::SocketIo,
+                                chip_label: "SIO",
+                                title: tr!("kind_menu.socketio"),
+                                desc: tr!("kind_menu.socketio_desc"),
+                                tag: Some(PillTag::Tinted(tr!("kind_menu.new_badge"), sio_color)),
+                                accent: sio_color,
+                                active: kind == RequestKind::SocketIo,
+                                highlighted,
+                                popover: popover.clone(),
+                                tab: tab.clone(),
+                            },
+                            cx,
+                        ))
+                        .child(protocol_row(
+                            ProtocolRow {
+                                idx: 12,
+                                id: "kind-mqtt",
+                                pick: KindPick::Mqtt,
+                                chip_label: "MQTT",
+                                title: tr!("kind_menu.mqtt"),
+                                desc: tr!("kind_menu.mqtt_desc"),
+                                tag: Some(PillTag::Tinted(tr!("kind_menu.new_badge"), mqtt_color)),
+                                accent: mqtt_color,
+                                active: kind == RequestKind::Mqtt,
+                                highlighted,
+                                popover: popover.clone(),
+                                tab: tab.clone(),
+                            },
+                            cx,
+                        )),
+                ),
+        )
+        .child(divider(cx))
+        .child(
+            v_flex()
+                .gap_1p5()
                 .child(section_header(tr!("kind_menu.group_ai"), cx))
                 .child(protocol_row(
                     ProtocolRow {
-                        idx: 9,
+                        idx: 13,
                         id: "kind-mcp",
                         pick: KindPick::Mcp,
                         chip_label: "MCP",
                         title: tr!("kind_menu.mcp"),
                         desc: tr!("kind_menu.mcp_desc"),
-                        tag: Some(PillTag::Tinted(tr!("kind_menu.new_badge"), mcp_color)),
+                        tag: None,
                         accent: mcp_color,
                         active: kind == RequestKind::Mcp,
                         highlighted,
@@ -381,22 +468,16 @@ fn render_panel(
                         tab: tab.clone(),
                     },
                     cx,
-                )),
-        )
-        .child(divider(cx))
-        .child(
-            v_flex()
-                .gap_1p5()
-                .child(section_header(tr!("kind_menu.group_network"), cx))
+                ))
                 .child(protocol_row(
                     ProtocolRow {
-                        idx: 10,
+                        idx: 14,
                         id: "kind-diag",
                         pick: KindPick::Diagnostics,
                         chip_label: "DIAG",
                         title: tr!("kind_menu.diag"),
                         desc: tr!("kind_menu.diag_desc"),
-                        tag: Some(PillTag::Tinted(tr!("kind_menu.new_badge"), diag_color)),
+                        tag: None,
                         accent: diag_color,
                         active: kind == RequestKind::Diagnostics,
                         highlighted,
@@ -409,7 +490,7 @@ fn render_panel(
         .child(divider(cx))
         .child(protocol_row(
             ProtocolRow {
-                idx: 11,
+                idx: 15,
                 id: "kind-get-cat",
                 pick: KindPick::GetCat,
                 chip_label: "CAT",
@@ -609,9 +690,12 @@ mod tests {
         for (i, &m) in Method::ALL.iter().enumerate() {
             assert_eq!(current_index(RequestKind::Http, m), i);
         }
-        assert_eq!(current_index(RequestKind::WebSocket, Method::Get), 7);
-        assert_eq!(current_index(RequestKind::Mcp, Method::Post), 9);
-        assert_eq!(current_index(RequestKind::Diagnostics, Method::Get), 10);
+        assert_eq!(current_index(RequestKind::Grpc, Method::Post), 8);
+        assert_eq!(current_index(RequestKind::WebSocket, Method::Get), 9);
+        assert_eq!(current_index(RequestKind::SocketIo, Method::Get), 11);
+        assert_eq!(current_index(RequestKind::Mqtt, Method::Get), 12);
+        assert_eq!(current_index(RequestKind::Mcp, Method::Post), 13);
+        assert_eq!(current_index(RequestKind::Diagnostics, Method::Get), 14);
     }
 
     #[test]
@@ -622,31 +706,27 @@ mod tests {
         assert_eq!(step_index(2, "down"), Some(6));
         assert_eq!(step_index(3, "down"), Some(6));
 
-        // Row 2 -> WebSocket -> SSE -> MCP -> Diagnostics -> Get a Cat -> wrap to GET
+        // Row 2 -> GraphQL -> gRPC -> WS -> SSE -> Socket.IO -> MQTT -> MCP -> Diag -> Cat -> wrap
         assert_eq!(step_index(4, "down"), Some(7));
         assert_eq!(step_index(5, "down"), Some(7));
         assert_eq!(step_index(6, "down"), Some(7));
         assert_eq!(step_index(7, "down"), Some(8));
-        assert_eq!(step_index(8, "down"), Some(9));
-        assert_eq!(step_index(9, "down"), Some(10));
-        assert_eq!(step_index(10, "down"), Some(11));
-        assert_eq!(step_index(11, "down"), Some(0));
+        assert_eq!(step_index(14, "down"), Some(15));
+        assert_eq!(step_index(15, "down"), Some(0));
 
         // Upward navigation including wrap-around and protocol -> row 2
-        assert_eq!(step_index(0, "up"), Some(11));
-        assert_eq!(step_index(3, "up"), Some(11));
+        assert_eq!(step_index(0, "up"), Some(15));
+        assert_eq!(step_index(3, "up"), Some(15));
         assert_eq!(step_index(4, "up"), Some(0));
         assert_eq!(step_index(5, "up"), Some(1));
         assert_eq!(step_index(6, "up"), Some(2));
         assert_eq!(step_index(7, "up"), Some(4));
         assert_eq!(step_index(8, "up"), Some(7));
-        assert_eq!(step_index(9, "up"), Some(8));
-        assert_eq!(step_index(10, "up"), Some(9));
-        assert_eq!(step_index(11, "up"), Some(10));
+        assert_eq!(step_index(15, "up"), Some(14));
 
-        // Left / right wrap across all 12 entries
-        assert_eq!(step_index(0, "left"), Some(11));
-        assert_eq!(step_index(11, "right"), Some(0));
+        // Left / right wrap across all 16 entries
+        assert_eq!(step_index(0, "left"), Some(15));
+        assert_eq!(step_index(15, "right"), Some(0));
         assert_eq!(step_index(4, "right"), Some(5));
         assert_eq!(step_index(5, "left"), Some(4));
 

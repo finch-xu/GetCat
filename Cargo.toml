@@ -101,6 +101,13 @@ flate2 = "1.1.11"
 zip = { version = "9.9.0", default-features = false, features = ["deflate-flate2"] }
 # Sandboxed JS pre/post script runtime (QuickJS-NG, MIT)
 rquickjs = "0.15.0"
+# gRPC dynamic schema (.proto + reflection) and HTTP/2 transport
+h2 = "0.4.21"
+protox = "0.10.0"
+prost = "0.14"
+prost-reflect = { version = "0.16.5", features = ["serde"] }
+# MQTT 3.1.1 & 5.0 client (reuses rustls + aws-lc-rs via use-rustls-no-provider)
+rumqttc = { version = "0.25.1", default-features = false, features = ["use-rustls-no-provider", "url", "websocket"] }
 
 [profile.dev]
 debug = "limited"

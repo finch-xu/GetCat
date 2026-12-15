@@ -1654,6 +1654,9 @@ fn load_draft_restores_every_body_kind_without_dirtying(cx: &mut TestAppContext)
             kind: Default::default(),
             mcp: Default::default(),
             diag: Default::default(),
+            grpc: Default::default(),
+            socketio: Default::default(),
+            mqtt: Default::default(),
             ws_messages: vec![getcat_core::model::WsTemplate {
                 name: "hi".into(),
                 text: "hello".into(),
@@ -1703,6 +1706,7 @@ fn load_draft_restores_every_body_kind_without_dirtying(cx: &mut TestAppContext)
             body: BodyKind::GraphQl {
                 query: "{ me { id } }".into(),
                 variables: "{\"a\": 1}".into(),
+                operation_name: String::new(),
             },
             ..Default::default()
         },
@@ -15891,4 +15895,105 @@ fn global_headers_sheet_persists_syncs_defaults_and_preserves_network_defaults(
             &[KeyValue::new("X-Global-Sheet", "v1")]
         );
     });
+}
+
+#[gpui_kit::test]
+fn graphql_preset_and_grpc_socketio_mqtt_draft_roundtrips(cx: &mut TestAppContext) {
+    use getcat_core::model::{
+        GrpcSettings, MqttQos, MqttSettings, MqttSubscription, MqttVersion, RequestBadge,
+        RequestKind, SocketIoSettings, SocketIoTransport, SocketIoVersion,
+    };
+
+    let cx = init(cx);
+    let tab = new_tab(cx);
+
+    // GraphQL preset sets POST + GraphQL body + Body section, and operation_name round-trips cleanly.
+    cx.update(|window, cx| {
+        tab.update(cx, |t, cx| {
+            t.apply_graphql_preset(window, cx);
+            assert_eq!(t.kind, RequestKind::Http);
+            assert_eq!(t.method, Method::Post);
+            assert_eq!(t.body_mode, BodyMode::GraphQl);
+            assert_eq!(t.request_section, RequestSection::Body);
+            assert!(t.dirty);
+            t.dirty = false;
+        });
+    });
+
+    let drafts = [
+        RequestDraft {
+            method: Method::Post,
+            url: "https://api.example.com/graphql".into(),
+            body: BodyKind::GraphQl {
+                query: "query Me { me { id } }".into(),
+                variables: "{\"id\":1}".into(),
+                operation_name: "Me".into(),
+            },
+            ..Default::default()
+        },
+        RequestDraft {
+            kind: RequestKind::Grpc,
+            url: "grpcs://grpc.example.com:443".into(),
+            grpc: GrpcSettings {
+                service: "echo.EchoService".into(),
+                method: "SayHello".into(),
+                message: "{\"name\":\"cat\"}".into(),
+                use_tls: true,
+                compression_gzip: true,
+                ..Default::default()
+            },
+            ..Default::default()
+        },
+        RequestDraft {
+            kind: RequestKind::SocketIo,
+            url: "http://127.0.0.1:3000".into(),
+            socketio: SocketIoSettings {
+                version: SocketIoVersion::V4,
+                transport: SocketIoTransport::WebSocketOnly,
+                path: "/ws-io".into(),
+                namespace: "/chat".into(),
+                auth_json: "{\"token\":\"secret\"}".into(),
+                listeners: vec!["message".into()],
+                ..Default::default()
+            },
+            ..Default::default()
+        },
+        RequestDraft {
+            kind: RequestKind::Mqtt,
+            url: "mqtt://127.0.0.1:1883".into(),
+            mqtt: MqttSettings {
+                version: MqttVersion::V5,
+                client_id: "getcat-1".into(),
+                subscriptions: vec![MqttSubscription {
+                    topic: "sensors/#".into(),
+                    qos: MqttQos::AtLeastOnce,
+                    enabled: true,
+                }],
+                ..Default::default()
+            },
+            ..Default::default()
+        },
+    ];
+
+    let expected_badges = [
+        RequestBadge::Method(Method::Post),
+        RequestBadge::Grpc,
+        RequestBadge::SocketIo,
+        RequestBadge::Mqtt,
+    ];
+
+    for (draft, expected_badge) in drafts.into_iter().zip(expected_badges) {
+        cx.update(|window, cx| {
+            tab.update(cx, |t, cx| {
+                t.load_draft(&draft, window, cx);
+                assert_eq!(t.draft(cx), draft);
+                assert_eq!(t.badge(cx), expected_badge);
+            });
+        });
+        cx.run_until_parked();
+        assert!(
+            !cx.read(|app| tab.read(app).dirty),
+            "programmatic load must not dirty the tab"
+        );
+    }
 }

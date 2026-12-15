@@ -424,17 +424,36 @@ impl Workspace {
         let mut ws_count = 0usize;
         let mut mcp_count = 0usize;
         let mut diag_count = 0usize;
+        let mut grpc_count = 0usize;
+        let mut sio_count = 0usize;
+        let mut mqtt_count = 0usize;
         for req in saved.iter() {
             match req.draft.kind {
                 RequestKind::Http => http_count += 1,
                 RequestKind::WebSocket => ws_count += 1,
                 RequestKind::Mcp => mcp_count += 1,
                 RequestKind::Diagnostics => diag_count += 1,
+                RequestKind::Grpc => grpc_count += 1,
+                RequestKind::SocketIo => sio_count += 1,
+                RequestKind::Mqtt => mqtt_count += 1,
             }
         }
-        let req_detail: SharedString =
-            format!("HTTP {http_count} · WS {ws_count} · MCP {mcp_count} · Diag {diag_count}")
-                .into();
+        let mut parts = vec![
+            format!("HTTP {http_count}"),
+            format!("WS {ws_count}"),
+            format!("MCP {mcp_count}"),
+            format!("Diag {diag_count}"),
+        ];
+        if grpc_count > 0 {
+            parts.push(format!("gRPC {grpc_count}"));
+        }
+        if sio_count > 0 {
+            parts.push(format!("SIO {sio_count}"));
+        }
+        if mqtt_count > 0 {
+            parts.push(format!("MQTT {mqtt_count}"));
+        }
+        let req_detail: SharedString = parts.join(" · ").into();
 
         let cols = collections::collections(cx);
         let top_folders = cols.children(None).len();

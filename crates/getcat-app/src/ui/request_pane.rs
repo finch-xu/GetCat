@@ -5,6 +5,7 @@ use std::time::Duration;
 use getcat_core::folders::effective::{
     EffectiveSources, HeaderSource, active_global_headers, global_header_disabled,
 };
+use getcat_core::graphql::{GraphQlOpKind, extract_operations};
 use getcat_core::http::{DEFAULT_HEADERS, default_header_enabled};
 use getcat_core::model::{AuthConfig, RawFormat};
 use gpui_kit::base::{actions::Cancel, animation};
@@ -14,6 +15,7 @@ use gpui_kit::component::{
     checkbox::Checkbox,
     h_flex,
     input::{Editor, EditorState, Escape, Input},
+    menu::{DropdownMenu as _, PopupMenuItem},
     scroll::Scrollbar,
     tab::{Tab, TabBar},
     tag::Tag,
@@ -874,6 +876,13 @@ impl RequestTab {
     fn render_graphql_body(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let gql_query = self.ensure_gql_query(window, cx);
         let gql_variables = self.ensure_gql_variables(window, cx);
+        let gql_op_name = self.ensure_gql_operation_name(window, cx);
+        let query_text = gql_query.read(cx).text().to_string();
+        let named_ops: Vec<(GraphQlOpKind, String)> = extract_operations(&query_text)
+            .into_iter()
+            .filter_map(|op| op.name.map(|n| (op.kind, n)))
+            .collect();
+        let op_input = gql_op_name.clone();
         let muted = cx.theme().muted_foreground;
         let (status, failed): (SharedString, bool) = match &self.gql_schema {
             SchemaStatus::Idle => (tr!("request.graphql_schema_hint"), false),
@@ -919,6 +928,43 @@ impl RequestTab {
                             .loading(matches!(self.gql_schema, SchemaStatus::Loading))
                             .on_click(cx.listener(|this, _, _, cx| this.fetch_graphql_schema(cx))),
                     )
+                    .child(
+                        div().w(px(170.)).child(
+                            Input::new(&gql_op_name)
+                                .small()
+                                .cleanable(true)
+                                .aria_label(tr!("request.graphql_operation_aria")),
+                        ),
+                    )
+                    .when(!named_ops.is_empty(), |h| {
+                        h.child(
+                            Button::new("graphql-op-pick")
+                                .outline()
+                                .small()
+                                .dropdown_caret(true)
+                                .label(tr!("request.graphql_operations"))
+                                .dropdown_menu(move |mut menu, _, _| {
+                                    for (kind, name) in &named_ops {
+                                        let prefix = match kind {
+                                            GraphQlOpKind::Query => "query",
+                                            GraphQlOpKind::Mutation => "mutation",
+                                            GraphQlOpKind::Subscription => "sub",
+                                        };
+                                        let label = format!("{prefix} {name}");
+                                        let name_val = name.clone();
+                                        let inp = op_input.clone();
+                                        menu = menu.item(PopupMenuItem::new(label).on_click(
+                                            move |_, window, cx| {
+                                                inp.update(cx, |s, cx| {
+                                                    s.set_value(name_val.clone(), window, cx)
+                                                });
+                                            },
+                                        ));
+                                    }
+                                    menu
+                                }),
+                        )
+                    })
                     .child(
                         div()
                             .flex_1()

@@ -9,6 +9,8 @@ common:
   choose: Choose
   choose_file: Choose file…
   copy: Copy
+  add: Add
+  none: None
 app:
   workspace_aria: GetCat workspace
 theme:
@@ -148,6 +150,9 @@ sidebar:
     proto_ws: WebSocket
     proto_mcp: MCP
     proto_diag: Diagnostics
+    proto_grpc: gRPC
+    proto_socketio: Socket.IO
+    proto_mqtt: MQTT
     source_saved: Saved
     source_temp: Temp
     menu_reveal_saved: Reveal saved request
@@ -256,6 +261,16 @@ kind_menu:
   get_cat: Get a Cat
   get_cat_desc: GET getcat.io/cat · JSON, ASCII art or SSE stream
   get_cat_badge: Easter egg
+  group_api_rpc: "API & RPC"
+  graphql: GraphQL
+  graphql_desc: "Query, mutate & subscribe · POST preset"
+  graphql_badge: POST preset
+  grpc: gRPC
+  grpc_desc: "Dynamic .proto & Server Reflection · HTTP/2"
+  socketio: Socket.IO
+  socketio_desc: "Engine.IO v3/v4 events & acks"
+  mqtt: MQTT
+  mqtt_desc: "Pub/Sub broker · MQTT 3.1.1 & 5.0"
 url_bar:
   hint_ws_url: This is a WebSocket URL; a %{method} request can't connect to it.
   hint_switch_ws: Switch to WebSocket
@@ -296,6 +311,12 @@ request:
   graphql_schema_ready: Schema loaded · %{types} types
   graphql_schema_failed: "Couldn't fetch the schema: %{error}"
   graphql_schema_too_large: the response is too large
+  graphql_operation_placeholder: Operation name (optional)
+  graphql_operation_aria: GraphQL operation name
+  graphql_operations: Operations
+  graphql_unsubscribe: Stop
+  graphql_sub_active: Subscription active
+  graphql_sub_completed: Subscription completed
   body_editor_aria: Request body editor
   no_file: No file selected. The file is streamed when sending and never loaded into memory
   hint_body_too_large: Text body exceeds %{size}; consider a binary body to stream the file instead
@@ -1748,3 +1769,76 @@ workspaces:
   archive_select_required: Please choose a valid GetCat workspace archive first.
   archive_unlock_required: Please unlock the encrypted archive before importing.
   wizard_submit_import_archive: Import & Open
+
+grpc:
+  url_placeholder: "Enter gRPC endpoint, e.g. grpc://127.0.0.1:50051 or grpcs://api.example.com"
+  invoke: Invoke
+  start_stream: Start
+  reflect: Reflect
+  add_proto: Add .proto
+  choose_proto_prompt: Choose .proto files
+  schema_idle: Load .proto files or fetch Server Reflection
+  schema_loading: Loading schema…
+  schema_ready: "Schema ready · %{count} services"
+  select_service: Select service
+  select_method: Select method
+  service_aria: gRPC service
+  method_aria: gRPC method
+  tab_message: Message
+  tab_metadata: Metadata
+  generate_sample: Sample JSON
+  send_message: Send message
+  half_close: Half-close
+  message_aria: gRPC request message JSON
+  error_no_schema: Load a .proto file or fetch Server Reflection before invoking.
+  call_failed: gRPC call failed
+  empty_title: Ready to invoke gRPC
+  empty_body: Enter an endpoint, load a schema via Reflection or .proto files, pick a method, and invoke.
+  response_aria: gRPC response body
+  resp_body: Message
+  stream_count: "%{count} stream events"
+
+socketio:
+  url_placeholder: "Enter Socket.IO server URL, e.g. http://127.0.0.1:3000"
+  status_connected: "Connected · sid=%{sid} · ns=%{ns} (%{transport})"
+  status_disconnected: "Disconnected: %{reason}"
+  events_count: "%{count} events"
+  settings_title: Connection
+  version_aria: Socket.IO protocol version
+  transport_aria: Socket.IO transport
+  path: Path
+  namespace: Namespace
+  handshake_auth: Handshake auth (JSON)
+  listeners_title: Event listeners
+  listener_placeholder: Event name (empty = all)…
+  listener_aria: Add Socket.IO event listener
+  filter_placeholder: Filter events…
+  filter_aria: Filter Socket.IO events
+  event_placeholder: Event name
+  event_aria: Socket.IO event name
+  expect_ack: Expect ack
+  emit: Emit
+  payload_aria: Socket.IO event payload JSON
+
+mqtt:
+  url_placeholder: "Enter MQTT broker URL, e.g. mqtt://127.0.0.1:1883 or mqtts://broker.example.com"
+  status_connected: "Connected · MQTT %{version} (%{session})"
+  stats_line: "↑ %{published}   ↓ %{received}"
+  broker_settings: Broker
+  version_aria: MQTT protocol version
+  clean_session: Clean session
+  username: Username
+  password: Password
+  last_will: Last Will
+  will_topic: Will topic
+  will_payload: Will payload
+  subscriptions_title: Subscriptions
+  sub_topic_aria: Topic to subscribe
+  subscribe: Subscribe
+  filter_placeholder: Filter topics or payload…
+  filter_aria: Filter MQTT messages
+  topic_placeholder: Topic, e.g. sensors/temp
+  topic_aria: Publish topic
+  retain: Retain
+  publish: Publish
+  payload_aria: MQTT publish payload

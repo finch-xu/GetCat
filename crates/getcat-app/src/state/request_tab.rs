@@ -16,9 +16,10 @@ use getcat_core::folders::effective::{EffectiveSources, ScriptUnit};
 use getcat_core::graphql;
 use getcat_core::http::{self, BodyStore, HttpResponse, RequestError, guess_content_type};
 use getcat_core::model::{
-    BodyKind, DiagSettings, HistoryEntry, HistoryResponse, KeyValue, McpSettings, Method, PostOp,
-    PreOp, RawFormat, RequestBadge, RequestDraft, RequestKind, RequestOptions, ScriptSlot,
-    SplitDirection, TabDraft, TabEnvironment, TabId, Ulid, WsTemplate, now_ms,
+    BodyKind, DiagSettings, GrpcSettings, HistoryEntry, HistoryResponse, KeyValue, McpSettings,
+    Method, MqttSettings, PostOp, PreOp, RawFormat, RequestBadge, RequestDraft, RequestKind,
+    RequestOptions, ScriptSlot, SocketIoSettings, SplitDirection, TabDraft, TabEnvironment, TabId,
+    Ulid, WsTemplate, now_ms,
 };
 use getcat_core::ops::{self, OpOutcome};
 use getcat_core::pipeline;
@@ -36,10 +37,10 @@ use gpui_kit::component::scroll::ScrollbarHandle as _;
 use gpui_kit::component::v_flex;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    App, AppContext, Axis, ClipboardItem, Context, Div, Entity, EventEmitter, FocusHandle,
-    Focusable, Global, IntoElement, ParentElement, PathPromptOptions, Render, ScrollHandle,
-    ScrollStrategy, SharedString, Styled, Subscription, Task, UniformListScrollHandle, Window,
-    canvas, div, point, px,
+    AnyElement, App, AppContext, Axis, ClipboardItem, Context, Div, Entity, EventEmitter,
+    FocusHandle, Focusable, Global, IntoElement, ParentElement, PathPromptOptions, Render,
+    ScrollHandle, ScrollStrategy, SharedString, Styled, Subscription, Task,
+    UniformListScrollHandle, Window, canvas, div, point, px,
 };
 
 use tokio::sync::mpsc;
@@ -49,14 +50,17 @@ use crate::header_presets::{HeaderCategory, HeaderPreset};
 use crate::i18n::{Locale, tr};
 use crate::state::collections;
 use crate::state::diagnostics::DiagSession;
-use crate::state::graphql::{GraphQlCompletions, SchemaSlot, SchemaStatus};
+use crate::state::graphql::{GqlSubState, GraphQlCompletions, SchemaSlot, SchemaStatus};
+use crate::state::grpc::GrpcState;
 use crate::state::mcp::{McpConnectRequested, McpSession};
+use crate::state::mqtt::MqttState;
 use crate::state::response::{
     CancelFlag, OpsReport, PRETTY_SYNC_REHYDRATE_MAX_BYTES, PostScriptContext, Prepared,
     ResponseState, ResponseView, SseLive, prepare_guarded_with_scripts,
 };
 use crate::state::response_filter::ResponseFilter;
 use crate::state::settings;
+use crate::state::socketio::SocketIoState;
 use crate::state::store::store;
 use crate::state::variables;
 use crate::state::websocket::WsConn;
@@ -504,9 +508,12 @@ pub struct RequestTab {
     gql_query_sub: Option<Subscription>,
     pub gql_variables: Option<Entity<EditorState>>,
     gql_variables_sub: Option<Subscription>,
+    pub gql_operation_name: Option<Entity<InputState>>,
+    pub(crate) gql_operation_name_sub: Option<Subscription>,
     pub gql_schema: SchemaStatus,
     gql_slot: SchemaSlot,
     gql_task: Option<Task<()>>,
+    pub gql_sub: GqlSubState,
     /// WebSocket 会话（URL 为 ws:// / wss:// 时使用；会话内，不落盘）
     pub ws: WsConn,
     /// MCP debugging session (MCP requests; session only, not saved).
@@ -516,6 +523,12 @@ pub struct RequestTab {
     pub mcp_settings_open: bool,
     /// Network diagnostics session (Diagnostics requests; session only, not saved).
     pub diag: DiagSession,
+    pub grpc_settings: GrpcSettings,
+    pub grpc_state: GrpcState,
+    pub socketio_settings: SocketIoSettings,
+    pub socketio_state: SocketIoState,
+    pub mqtt_settings: MqttSettings,
+    pub mqtt_state: MqttState,
     /// WebSocket message timeline scroll state (vertical + horizontal).
     pub ws_timeline_scroll: UniformListScrollHandle,
     /// WebSocket handshake sidebar scroll state.
@@ -546,7 +559,7 @@ pub struct RequestTab {
     /// 已套用到编辑器上的换行开关 `(请求体, 响应体)`。偏好是全局的，但 `set_soft_wrap`
     /// 只能在有 `Window` 时调用，所以由 `render` 比对这份缓存来补齐——任何一个 Tab
     /// 改了偏好，其余 Tab 下一帧自动跟上，不需要 Workspace 逐个广播。
-    applied_wrap: (bool, bool),
+    pub(crate) applied_wrap: (bool, bool),
     pub request_section: RequestSection,
     pub response_section: ResponseSection,
     pub pretty: bool,
@@ -691,6 +704,12 @@ impl RequestTab {
             kind: RequestKind::Http,
             mcp_settings: McpSettings::default(),
             diag_settings: DiagSettings::default(),
+            grpc_settings: GrpcSettings::default(),
+            grpc_state: GrpcState::default(),
+            socketio_settings: SocketIoSettings::default(),
+            socketio_state: SocketIoState::default(),
+            mqtt_settings: MqttSettings::default(),
+            mqtt_state: MqttState::default(),
             url_hint_dismissed: None,
             url,
             prepare_error: None,
@@ -735,9 +754,12 @@ impl RequestTab {
             gql_query_sub: None,
             gql_variables: None,
             gql_variables_sub: None,
+            gql_operation_name: None,
+            gql_operation_name_sub: None,
             gql_schema: SchemaStatus::Idle,
             gql_slot,
             gql_task: None,
+            gql_sub: GqlSubState::default(),
             ws: WsConn::default(),
             ws_timeline_scroll: UniformListScrollHandle::new(),
             ws_handshake_scroll: ScrollHandle::new(),
@@ -810,11 +832,19 @@ impl RequestTab {
                 if self.is_mcp() {
                     self.mcp_reset(cx);
                 }
+                if self.is_socketio() && self.socketio_state.phase.is_active() {
+                    self.socketio_disconnect(cx);
+                }
+                if self.is_mqtt() && self.mqtt_state.phase.is_active() {
+                    self.mqtt_disconnect(cx);
+                }
                 self.mark_dirty(cx);
             }
             // URL 栏回车只负责连接；消息由消息编辑器的 ⌘⏎ / 发送按钮发出
             InputEvent::PressEnter { .. } if self.is_websocket(cx) => self.ws_connect(cx),
             InputEvent::PressEnter { .. } if self.is_mcp() => self.mcp_primary(window, cx),
+            InputEvent::PressEnter { .. } if self.is_socketio() => self.socketio_connect(cx),
+            InputEvent::PressEnter { .. } if self.is_mqtt() => self.mqtt_connect(cx),
             InputEvent::PressEnter { .. } => self.send(window, cx),
             _ => {}
         }
@@ -962,6 +992,9 @@ impl RequestTab {
             RequestKind::WebSocket => RequestBadge::WebSocket,
             RequestKind::Mcp => RequestBadge::Mcp,
             RequestKind::Diagnostics => RequestBadge::Diagnostics,
+            RequestKind::Grpc => RequestBadge::Grpc,
+            RequestKind::SocketIo => RequestBadge::SocketIo,
+            RequestKind::Mqtt => RequestBadge::Mqtt,
         }
     }
 
@@ -1017,7 +1050,10 @@ impl RequestTab {
             }
             RequestKind::Mcp => self.mcp_reset(cx),
             RequestKind::Diagnostics => self.diag_reset(cx),
-            RequestKind::Http => {}
+            RequestKind::Grpc => self.grpc_reset(cx),
+            RequestKind::SocketIo => self.socketio_reset(cx),
+            RequestKind::Mqtt => self.mqtt_reset(cx),
+            RequestKind::Http => self.gql_sub.reset(),
         }
     }
 
@@ -1569,6 +1605,11 @@ impl RequestTab {
                     .as_ref()
                     .map(|e| e.read(cx).text().to_string())
                     .unwrap_or_default(),
+                operation_name: self
+                    .gql_operation_name
+                    .as_ref()
+                    .map(|e| e.read(cx).value().to_string())
+                    .unwrap_or_default(),
             },
             BodyMode::Binary => BodyKind::Binary {
                 path: self.file_path.clone().unwrap_or_default(),
@@ -1609,6 +1650,9 @@ impl RequestTab {
             kind: self.kind,
             mcp: self.mcp_settings,
             diag: self.diag_settings.clone(),
+            grpc: self.grpc_settings.clone(),
+            socketio: self.socketio_settings.clone(),
+            mqtt: self.mqtt_settings.clone(),
             ws_messages: self.ws_templates.clone(),
             options: self.options,
         }
@@ -2011,6 +2055,23 @@ impl RequestTab {
         self.mcp_settings = draft.mcp;
         self.diag_settings = draft.diag.clone();
         self.diag.reset();
+        self.grpc_settings = draft.grpc.clone();
+        self.grpc_state.reset();
+        if let Some(ed) = &self.grpc_state.message_editor {
+            ed.update(cx, |e, cx| {
+                e.set_value(draft.grpc.message.clone(), window, cx)
+            });
+        }
+        if draft.resolved_kind() == RequestKind::Grpc && !draft.grpc.proto_files.is_empty() {
+            self.grpc_reload_protos(cx);
+        }
+        self.socketio_settings = draft.socketio.clone();
+        self.socketio_state.reset();
+        self.sync_socketio_inputs_from_settings(window, cx);
+        self.mqtt_settings = draft.mqtt.clone();
+        self.mqtt_state.reset();
+        self.sync_mqtt_inputs_from_settings(window, cx);
+        self.gql_sub.reset();
         self.sync_url_placeholder(window, cx);
         self.url_hint_dismissed = None;
         self.url
@@ -2046,7 +2107,11 @@ impl RequestTab {
                 self.form
                     .update(cx, |t, cx| t.set_values(fields, window, cx));
             }
-            BodyKind::GraphQl { query, variables } => {
+            BodyKind::GraphQl {
+                query,
+                variables,
+                operation_name,
+            } => {
                 self.body_mode = BodyMode::GraphQl;
                 if !query.is_empty() || self.gql_query.is_some() {
                     let editor = self.ensure_gql_query(window, cx);
@@ -2055,6 +2120,10 @@ impl RequestTab {
                 if !variables.is_empty() || self.gql_variables.is_some() {
                     let editor = self.ensure_gql_variables(window, cx);
                     editor.update(cx, |e, cx| e.set_value(variables.clone(), window, cx));
+                }
+                if !operation_name.is_empty() || self.gql_operation_name.is_some() {
+                    let inp = self.ensure_gql_operation_name(window, cx);
+                    inp.update(cx, |i, cx| i.set_value(operation_name.clone(), window, cx));
                 }
             }
             BodyKind::Binary { path, .. } => {
@@ -2154,6 +2223,7 @@ impl RequestTab {
         raw.body = BodyKind::GraphQl {
             query: graphql::INTROSPECTION_QUERY.to_string(),
             variables: String::new(),
+            operation_name: String::new(),
         };
         let (resolved, env_id) = self.resolve_effective_draft_readonly(raw, cx);
         let req = match http::prepare(&resolved.draft) {
@@ -2232,6 +2302,31 @@ impl RequestTab {
             self.diag_start(cx);
             return;
         }
+        if self.is_grpc() {
+            self.grpc_primary(window, cx);
+            return;
+        }
+        if self.is_socketio() {
+            if self.socketio_state.can_emit() {
+                self.socketio_emit(window, cx);
+            } else {
+                self.socketio_connect(cx);
+            }
+            return;
+        }
+        if self.is_mqtt() {
+            if self.mqtt_state.can_publish() {
+                self.mqtt_publish(window, cx);
+            } else {
+                self.mqtt_connect(cx);
+            }
+            return;
+        }
+        if self.is_graphql_subscription(cx) {
+            self.gql_subscribe(cx);
+            return;
+        }
+        self.gql_sub.reset();
         // 时间轴的起点：前置操作与变量替换也算进「准备」阶段
         let origin = Instant::now();
         // 保留一份发送前的原文草稿（未展开 `{{var}}`，不落盘明文 secret）用于历史记录
@@ -2970,6 +3065,10 @@ impl RequestTab {
 
     /// 取消进行中的请求：递增 generation 让在途任务的回调失效，drop 掉任务本身，状态显示"已取消"。
     pub fn cancel(&mut self, cx: &mut Context<Self>) {
+        if self.gql_sub.phase.is_active() {
+            self.gql_sub_stop(cx);
+            return;
+        }
         if !self.response.is_in_flight() {
             return;
         }
@@ -3620,7 +3719,7 @@ impl Render for RequestTab {
         let horizontal = split == SplitDirection::Horizontal;
         let first_gap = |d: Div| if horizontal { d.pr_1p5() } else { d.pb_1p5() };
         let second_gap = |d: Div| if horizontal { d.pl_1p5() } else { d.pt_1p5() };
-        let main_content =
+        let main_content: AnyElement =
             if self.is_websocket(cx) {
                 let ws_session = self.render_ws_session(window, cx);
                 div()
@@ -3628,6 +3727,7 @@ impl Render for RequestTab {
                     .min_h_0()
                     .min_w_0()
                     .child(card(cx).child(ws_session))
+                    .into_any_element()
             } else if self.is_mcp() {
                 let mcp_console = self.render_mcp_console(window, cx);
                 div()
@@ -3635,6 +3735,25 @@ impl Render for RequestTab {
                     .min_h_0()
                     .min_w_0()
                     .child(card(cx).child(mcp_console))
+                    .into_any_element()
+            } else if self.is_grpc() {
+                self.render_grpc_session(split, window, cx)
+            } else if self.is_socketio() {
+                let sio_session = self.render_socketio_session(window, cx);
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .min_w_0()
+                    .child(card(cx).child(sio_session))
+                    .into_any_element()
+            } else if self.is_mqtt() {
+                let mqtt_session = self.render_mqtt_session(window, cx);
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .min_w_0()
+                    .child(card(cx).child(mqtt_session))
+                    .into_any_element()
             } else if self.is_diagnostics() {
                 // Reuse the workspace split direction so the bottom-right layout toggle switches
                 // Diagnostics between left/right and top/bottom just like HTTP tabs.
@@ -3660,44 +3779,52 @@ impl Render for RequestTab {
                 let detail_panel = resizable_panel()
                     .flex_basis(px(0.))
                     .size_range(px(220.)..px(4000.));
-                div().flex_1().min_h_0().min_w_0().child(
-                    diag_group
-                        .child(summary_panel.child(
-                            first_gap(div().size_full()).child(
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .min_w_0()
+                    .child(
+                        diag_group
+                            .child(summary_panel.child(first_gap(div().size_full()).child(
                                 card(cx).child(self.render_diag_summary_pane(horizontal, cx)),
+                            )))
+                            .child(
+                                detail_panel.child(
+                                    second_gap(div().size_full())
+                                        .child(card(cx).child(self.render_diag_detail_pane(cx))),
+                                ),
                             ),
-                        ))
-                        .child(
-                            detail_panel.child(
-                                second_gap(div().size_full())
-                                    .child(card(cx).child(self.render_diag_detail_pane(cx))),
-                            ),
-                        ),
-                )
+                    )
+                    .into_any_element()
             } else {
                 let request_pane = self.render_request_pane(window, cx);
                 let response_pane = self.render_response_pane(window, cx);
                 let header_presets = (self.header_presets_open
                     && self.request_section == RequestSection::Headers)
                     .then(|| self.render_header_presets_panel(horizontal, window, cx));
-                div().flex_1().min_h_0().min_w_0().child(
-                    group
-                        .child(half().child(
-                            first_gap(div().size_full()).child(card(cx).child(request_pane)),
-                        ))
-                        .child(
-                            half().child(
-                                second_gap(div().size_full()).child(
-                                    card(cx)
-                                        .relative()
-                                        .child(response_pane)
-                                        // 常用 Headers 浮层弹在相邻面板（左右分栏时在请求区右侧、
-                                        // 上下分栏时在请求区下方），完全不遮挡左侧/上方现有的 Headers 表。
-                                        .when_some(header_presets, |c, panel| c.child(panel)),
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .min_w_0()
+                    .child(
+                        group
+                            .child(half().child(
+                                first_gap(div().size_full()).child(card(cx).child(request_pane)),
+                            ))
+                            .child(
+                                half().child(
+                                    second_gap(div().size_full()).child(
+                                        card(cx)
+                                            .relative()
+                                            .child(response_pane)
+                                            // 常用 Headers 浮层弹在相邻面板（左右分栏时在请求区右侧、
+                                            // 上下分栏时在请求区下方），完全不遮挡左侧/上方现有的 Headers 表。
+                                            .when_some(header_presets, |c, panel| c.child(panel)),
+                                    ),
                                 ),
                             ),
-                        ),
-                )
+                    )
+                    .into_any_element()
             };
         v_flex()
             .size_full()
