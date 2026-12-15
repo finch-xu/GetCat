@@ -297,7 +297,7 @@ kind_menu:
   get_cat_badge: イースターエッグ
   group_api_rpc: API と RPC
   graphql: GraphQL
-  graphql_desc: Query・Mutation・Subscription · POST プリセット
+  graphql_desc: Query・Mutation・Subscription
   graphql_badge: POST プリセット
   grpc: gRPC
   grpc_desc: 動的 .proto と Server Reflection · HTTP/2

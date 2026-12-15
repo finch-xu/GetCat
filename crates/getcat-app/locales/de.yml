@@ -297,7 +297,7 @@ kind_menu:
   get_cat_badge: Easter Egg
   group_api_rpc: "API & RPC"
   graphql: GraphQL
-  graphql_desc: "Query, Mutation & Subscription · POST-Vorlage"
+  graphql_desc: "Query, Mutation & Subscription"
   graphql_badge: POST-Vorlage
   grpc: gRPC
   grpc_desc: "Dynamische .proto & Server Reflection · HTTP/2"

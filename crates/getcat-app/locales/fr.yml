@@ -297,7 +297,7 @@ kind_menu:
   get_cat_badge: Clin d’œil
   group_api_rpc: "API & RPC"
   graphql: GraphQL
-  graphql_desc: Query, mutation et subscription · Préréglage POST
+  graphql_desc: Query, mutation et subscription
   graphql_badge: Préréglage POST
   grpc: gRPC
   grpc_desc: ".proto dynamique & Server Reflection · HTTP/2"

@@ -1,5 +1,6 @@
-//! The request kind menu on the left of the URL bar: HTTP methods (4×2 grid), realtime
-//! connections (WebSocket, SSE preset) and AI protocols (MCP) in one grouped popover panel.
+//! The request kind menu on the left of the URL bar: HTTP methods (4×2 grid), API & RPC,
+//! AI protocols, realtime connections, network diagnostics, and the Get a Cat preset in one
+//! grouped two-column popover panel with a full-width footer.
 //! Picking an entry only switches what the current tab offers; it never creates a tab.
 
 use getcat_core::model::{Method, RequestBadge, RequestKind};
@@ -35,8 +36,10 @@ pub enum KindPick {
 }
 
 /// Visual order of all selectable entries in the kind menu:
-/// left col: row 1 (0..=3) GET..PATCH, row 2 (4..=6) DELETE..OPTIONS, API/RPC (7..=8) GraphQL, gRPC
-/// right col: realtime (9..=12) WebSocket, SSE, Socket.IO, MQTT; AI & diag (13..=15) MCP, Diag, Cat
+/// left col: row 1 (0..=3) GET..PATCH, row 2 (4..=6) DELETE..OPTIONS,
+///           API/RPC (7..=8) GraphQL, gRPC, AI (9) MCP
+/// right col: realtime (10..=13) WebSocket, SSE, Socket.IO, MQTT, network (14) Diagnostics
+/// footer: (15) Get a Cat
 const ALL_PICKS: [KindPick; 16] = [
     KindPick::Method(Method::Get),
     KindPick::Method(Method::Post),
@@ -47,16 +50,16 @@ const ALL_PICKS: [KindPick; 16] = [
     KindPick::Method(Method::Options),
     KindPick::GraphQl,
     KindPick::Grpc,
+    KindPick::Mcp,
     KindPick::WebSocket,
     KindPick::Sse,
     KindPick::SocketIo,
     KindPick::Mqtt,
-    KindPick::Mcp,
     KindPick::Diagnostics,
     KindPick::GetCat,
 ];
 
-const PANEL_WIDTH: f32 = 620.;
+const PANEL_WIDTH: f32 = 640.;
 
 /// Keyboard navigation state for an open kind menu popover.
 struct KindMenuNav {
@@ -175,10 +178,10 @@ fn current_index(kind: RequestKind, method: Method) -> usize {
     match kind {
         RequestKind::Http => Method::ALL.iter().position(|&m| m == method).unwrap_or(0),
         RequestKind::Grpc => 8,
-        RequestKind::WebSocket => 9,
-        RequestKind::SocketIo => 11,
-        RequestKind::Mqtt => 12,
-        RequestKind::Mcp => 13,
+        RequestKind::Mcp => 9,
+        RequestKind::WebSocket => 10,
+        RequestKind::SocketIo => 12,
+        RequestKind::Mqtt => 13,
         RequestKind::Diagnostics => 14,
     }
 }
@@ -364,6 +367,29 @@ fn render_panel(
                             cx,
                         )),
                 ),
+        )
+        .child(divider(cx))
+        .child(
+            v_flex()
+                .gap_1p5()
+                .child(section_header(tr!("kind_menu.group_ai"), cx))
+                .child(protocol_row(
+                    ProtocolRow {
+                        idx: 9,
+                        id: "kind-mcp",
+                        pick: KindPick::Mcp,
+                        chip_label: "MCP",
+                        title: tr!("kind_menu.mcp"),
+                        desc: tr!("kind_menu.mcp_desc"),
+                        tag: None,
+                        accent: mcp_color,
+                        active: kind == RequestKind::Mcp,
+                        highlighted,
+                        popover: popover.clone(),
+                        tab: tab.clone(),
+                    },
+                    cx,
+                )),
         );
 
     let right_col = v_flex()
@@ -379,7 +405,7 @@ fn render_panel(
                         .gap_1()
                         .child(protocol_row(
                             ProtocolRow {
-                                idx: 9,
+                                idx: 10,
                                 id: "kind-ws",
                                 pick: KindPick::WebSocket,
                                 chip_label: "WS",
@@ -396,7 +422,7 @@ fn render_panel(
                         ))
                         .child(protocol_row(
                             ProtocolRow {
-                                idx: 10,
+                                idx: 11,
                                 id: "kind-sse",
                                 pick: KindPick::Sse,
                                 chip_label: "SSE",
@@ -413,7 +439,7 @@ fn render_panel(
                         ))
                         .child(protocol_row(
                             ProtocolRow {
-                                idx: 11,
+                                idx: 12,
                                 id: "kind-socketio",
                                 pick: KindPick::SocketIo,
                                 chip_label: "SIO",
@@ -430,7 +456,7 @@ fn render_panel(
                         ))
                         .child(protocol_row(
                             ProtocolRow {
-                                idx: 12,
+                                idx: 13,
                                 id: "kind-mqtt",
                                 pick: KindPick::Mqtt,
                                 chip_label: "MQTT",
@@ -451,24 +477,7 @@ fn render_panel(
         .child(
             v_flex()
                 .gap_1p5()
-                .child(section_header(tr!("kind_menu.group_ai"), cx))
-                .child(protocol_row(
-                    ProtocolRow {
-                        idx: 13,
-                        id: "kind-mcp",
-                        pick: KindPick::Mcp,
-                        chip_label: "MCP",
-                        title: tr!("kind_menu.mcp"),
-                        desc: tr!("kind_menu.mcp_desc"),
-                        tag: None,
-                        accent: mcp_color,
-                        active: kind == RequestKind::Mcp,
-                        highlighted,
-                        popover: popover.clone(),
-                        tab: tab.clone(),
-                    },
-                    cx,
-                ))
+                .child(section_header(tr!("kind_menu.group_network"), cx))
                 .child(protocol_row(
                     ProtocolRow {
                         idx: 14,
@@ -486,31 +495,30 @@ fn render_panel(
                     },
                     cx,
                 )),
-        )
-        .child(divider(cx))
-        .child(protocol_row(
-            ProtocolRow {
-                idx: 15,
-                id: "kind-get-cat",
-                pick: KindPick::GetCat,
-                chip_label: "CAT",
-                title: tr!("kind_menu.get_cat"),
-                desc: tr!("kind_menu.get_cat_desc"),
-                tag: Some(PillTag::Tinted(tr!("kind_menu.get_cat_badge"), cat_color)),
-                accent: cat_color,
-                active: false,
-                highlighted,
-                popover,
-                tab,
-            },
-            cx,
-        ));
+        );
 
-    h_flex()
+    let footer = footer_row(
+        ProtocolRow {
+            idx: 15,
+            id: "kind-get-cat",
+            pick: KindPick::GetCat,
+            chip_label: "CAT",
+            title: tr!("kind_menu.get_cat"),
+            desc: tr!("kind_menu.get_cat_desc"),
+            tag: Some(PillTag::Tinted(tr!("kind_menu.get_cat_badge"), cat_color)),
+            accent: cat_color,
+            active: false,
+            highlighted,
+            popover,
+            tab,
+        },
+        cx,
+    );
+
+    v_flex()
         .id("kind-menu-panel")
         .w(px(PANEL_WIDTH))
-        .items_stretch()
-        .gap_3()
+        .gap_2p5()
         .track_focus(&focus_handle)
         .on_key_down(move |ev: &KeyDownEvent, window, cx| {
             let m = &ev.keystroke.modifiers;
@@ -533,9 +541,17 @@ fn render_panel(
                 cx.stop_propagation();
             }
         })
-        .child(left_col)
-        .child(div().w(px(1.)).bg(cx.theme().border))
-        .child(right_col)
+        .child(
+            h_flex()
+                .w_full()
+                .items_stretch()
+                .gap_3()
+                .child(left_col)
+                .child(div().w(px(1.)).bg(cx.theme().border))
+                .child(right_col),
+        )
+        .child(divider(cx))
+        .child(footer)
         .into_any_element()
 }
 
@@ -571,7 +587,58 @@ struct ProtocolRow {
     tab: WeakEntity<RequestTab>,
 }
 
-fn protocol_row(row: ProtocolRow, cx: &App) -> Stateful<Div> {
+fn render_chip(label: &'static str, accent: Hsla, is_dark: bool) -> Div {
+    let chip_bg = accent.opacity(if is_dark { 0.20 } else { 0.12 });
+    div()
+        .w(px(42.))
+        .h(px(22.))
+        .flex_none()
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(px(6.))
+        .bg(chip_bg)
+        .text_size(px(11.))
+        .font_weight(FontWeight::SEMIBOLD)
+        .text_color(accent)
+        .child(label)
+}
+
+fn render_pill_tag(tag: PillTag, cx: &App) -> Div {
+    let is_dark = cx.theme().is_dark();
+    let muted_bg = cx.theme().muted;
+    let muted_fg = cx.theme().muted_foreground;
+    let border_subtle = cx.theme().border;
+
+    match tag {
+        PillTag::Neutral(text) => div()
+            .flex_none()
+            .whitespace_nowrap()
+            .px(px(6.))
+            .py(px(1.))
+            .rounded_full()
+            .bg(muted_bg)
+            .border_1()
+            .border_color(border_subtle)
+            .text_size(px(10.5))
+            .font_weight(FontWeight::MEDIUM)
+            .text_color(muted_fg)
+            .child(text),
+        PillTag::Tinted(text, color) => div()
+            .flex_none()
+            .whitespace_nowrap()
+            .px(px(6.))
+            .py(px(1.))
+            .rounded_full()
+            .bg(color.opacity(if is_dark { 0.22 } else { 0.14 }))
+            .text_size(px(10.5))
+            .font_weight(FontWeight::SEMIBOLD)
+            .text_color(color)
+            .child(text),
+    }
+}
+
+fn row_container(row: &ProtocolRow, cx: &App) -> Stateful<Div> {
     let is_dark = cx.theme().is_dark();
     let kb_focused = row.highlighted == Some(row.idx);
     let hover_bg = cx.theme().list_hover;
@@ -587,34 +654,9 @@ fn protocol_row(row: ProtocolRow, cx: &App) -> Stateful<Div> {
         (false, false) => (transparent_black(), transparent_black()),
     };
 
-    let chip_bg = row.accent.opacity(if is_dark { 0.20 } else { 0.12 });
-    let muted_bg = cx.theme().muted;
-    let muted_fg = cx.theme().muted_foreground;
-    let border_subtle = cx.theme().border;
-    let fg = cx.theme().foreground;
-
-    let tag_el = row.tag.map(|tag| match tag {
-        PillTag::Neutral(text) => div()
-            .px(px(6.))
-            .py(px(2.))
-            .rounded_full()
-            .bg(muted_bg)
-            .border_1()
-            .border_color(border_subtle)
-            .text_size(px(10.5))
-            .font_weight(FontWeight::MEDIUM)
-            .text_color(muted_fg)
-            .child(text),
-        PillTag::Tinted(text, color) => div()
-            .px(px(6.))
-            .py(px(2.))
-            .rounded_full()
-            .bg(color.opacity(if is_dark { 0.22 } else { 0.14 }))
-            .text_size(px(10.5))
-            .font_weight(FontWeight::SEMIBOLD)
-            .text_color(color)
-            .child(text),
-    });
+    let popover = row.popover.clone();
+    let tab = row.tab.clone();
+    let pick = row.pick;
 
     h_flex()
         .id(row.id)
@@ -622,7 +664,7 @@ fn protocol_row(row: ProtocolRow, cx: &App) -> Stateful<Div> {
         .items_center()
         .gap_2p5()
         .px_2()
-        .py_2()
+        .py_1p5()
         .rounded(cx.theme().radius)
         .border_1()
         .border_color(border)
@@ -632,30 +674,80 @@ fn protocol_row(row: ProtocolRow, cx: &App) -> Stateful<Div> {
         .aria_label(row.title.clone())
         .when(!row.active && !kb_focused, |h| h.hover(|s| s.bg(hover_bg)))
         .on_click(move |_, window, cx| {
-            apply_and_dismiss(row.pick, &row.popover, &row.tab, window, cx);
+            apply_and_dismiss(pick, &popover, &tab, window, cx);
         })
-        .child(
-            div()
-                .w(px(42.))
-                .h(px(22.))
-                .flex_none()
-                .flex()
-                .items_center()
-                .justify_center()
-                .rounded(px(6.))
-                .bg(chip_bg)
-                .text_size(px(11.))
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(row.accent)
-                .child(row.chip_label),
-        )
+}
+
+fn protocol_row(row: ProtocolRow, cx: &App) -> Stateful<Div> {
+    let is_dark = cx.theme().is_dark();
+    let muted_fg = cx.theme().muted_foreground;
+    let fg = cx.theme().foreground;
+    let accent = row.accent;
+    let active = row.active;
+    let chip_label = row.chip_label;
+    let container = row_container(&row, cx);
+    let tag_el = row.tag.map(|tag| render_pill_tag(tag, cx));
+
+    container
+        .child(render_chip(chip_label, accent, is_dark))
         .child(
             v_flex()
                 .flex_1()
                 .min_w_0()
                 .gap(px(2.))
                 .child(
+                    h_flex()
+                        .w_full()
+                        .items_center()
+                        .gap_1p5()
+                        .flex_wrap()
+                        .child(
+                            div()
+                                .text_size(px(13.))
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(fg)
+                                .child(row.title),
+                        )
+                        .children(tag_el),
+                )
+                .child(
                     div()
+                        .text_xs()
+                        .text_color(muted_fg)
+                        .line_height(relative(1.35))
+                        .child(row.desc),
+                ),
+        )
+        .when(active, |h| {
+            h.child(
+                div()
+                    .flex_none()
+                    .child(Icon::new(IconName::Check).xsmall().text_color(accent)),
+            )
+        })
+}
+
+fn footer_row(row: ProtocolRow, cx: &App) -> Stateful<Div> {
+    let is_dark = cx.theme().is_dark();
+    let muted_fg = cx.theme().muted_foreground;
+    let fg = cx.theme().foreground;
+    let accent = row.accent;
+    let chip_label = row.chip_label;
+    let container = row_container(&row, cx);
+    let tag_el = row.tag.map(|tag| render_pill_tag(tag, cx));
+
+    container
+        .child(render_chip(chip_label, accent, is_dark))
+        .child(
+            h_flex()
+                .flex_1()
+                .min_w_0()
+                .items_baseline()
+                .gap_2()
+                .flex_wrap()
+                .child(
+                    div()
+                        .whitespace_nowrap()
                         .text_size(px(13.))
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(fg)
@@ -669,33 +761,33 @@ fn protocol_row(row: ProtocolRow, cx: &App) -> Stateful<Div> {
                         .child(row.desc),
                 ),
         )
-        .child(
-            h_flex()
-                .flex_none()
-                .items_center()
-                .gap_1p5()
-                .children(tag_el)
-                .when(row.active, |h| {
-                    h.child(Icon::new(IconName::Check).xsmall().text_color(row.accent))
-                }),
-        )
+        .children(tag_el)
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{Method, RequestKind, current_index, step_index};
+    use super::{ALL_PICKS, KindPick, Method, RequestKind, current_index, step_index};
 
     #[test]
     fn current_index_maps_kinds_and_methods() {
         for (i, &m) in Method::ALL.iter().enumerate() {
-            assert_eq!(current_index(RequestKind::Http, m), i);
+            let idx = current_index(RequestKind::Http, m);
+            assert_eq!(idx, i);
+            assert_eq!(ALL_PICKS[idx], KindPick::Method(m));
         }
-        assert_eq!(current_index(RequestKind::Grpc, Method::Post), 8);
-        assert_eq!(current_index(RequestKind::WebSocket, Method::Get), 9);
-        assert_eq!(current_index(RequestKind::SocketIo, Method::Get), 11);
-        assert_eq!(current_index(RequestKind::Mqtt, Method::Get), 12);
-        assert_eq!(current_index(RequestKind::Mcp, Method::Post), 13);
-        assert_eq!(current_index(RequestKind::Diagnostics, Method::Get), 14);
+        let expected = [
+            (RequestKind::Grpc, 8, KindPick::Grpc),
+            (RequestKind::Mcp, 9, KindPick::Mcp),
+            (RequestKind::WebSocket, 10, KindPick::WebSocket),
+            (RequestKind::SocketIo, 12, KindPick::SocketIo),
+            (RequestKind::Mqtt, 13, KindPick::Mqtt),
+            (RequestKind::Diagnostics, 14, KindPick::Diagnostics),
+        ];
+        for (kind, expected_idx, expected_pick) in expected {
+            let idx = current_index(kind, Method::Get);
+            assert_eq!(idx, expected_idx);
+            assert_eq!(ALL_PICKS[idx], expected_pick);
+        }
     }
 
     #[test]
@@ -706,7 +798,7 @@ mod tests {
         assert_eq!(step_index(2, "down"), Some(6));
         assert_eq!(step_index(3, "down"), Some(6));
 
-        // Row 2 -> GraphQL -> gRPC -> WS -> SSE -> Socket.IO -> MQTT -> MCP -> Diag -> Cat -> wrap
+        // Row 2 -> GraphQL -> gRPC -> MCP -> WS -> SSE -> Socket.IO -> MQTT -> Diag -> Cat -> wrap
         assert_eq!(step_index(4, "down"), Some(7));
         assert_eq!(step_index(5, "down"), Some(7));
         assert_eq!(step_index(6, "down"), Some(7));

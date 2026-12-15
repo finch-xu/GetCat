@@ -297,7 +297,7 @@ kind_menu:
   get_cat_badge: 彩蛋
   group_api_rpc: API 与 RPC
   graphql: GraphQL
-  graphql_desc: Query、Mutation 与 Subscription · POST 预设
+  graphql_desc: Query、Mutation 与 Subscription
   graphql_badge: POST 预设
   grpc: gRPC
   grpc_desc: 动态 .proto 与 Server Reflection · HTTP/2

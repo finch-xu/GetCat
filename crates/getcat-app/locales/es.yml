@@ -297,7 +297,7 @@ kind_menu:
   get_cat_badge: Huevo de Pascua
   group_api_rpc: API y RPC
   graphql: GraphQL
-  graphql_desc: Query, mutation y subscription · Preajuste POST
+  graphql_desc: Query, mutation y subscription
   graphql_badge: Preajuste POST
   grpc: gRPC
   grpc_desc: .proto dinámico y Server Reflection · HTTP/2
