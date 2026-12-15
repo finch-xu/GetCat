@@ -21,7 +21,7 @@ GPU-gerendert · Ressourcenschonend · Kein Konto · Ihre Daten bleiben lokal ·
 [![Linux](https://img.shields.io/badge/Linux-FCC624?style=flat-square&logo=linux&logoColor=black)](https://github.com/finch-xu/GetCat/releases)
 [![Windows](https://img.shields.io/badge/Windows-0078D6?style=flat-square&logo=windows&logoColor=white)](https://github.com/finch-xu/GetCat/releases)
 
-[Dokumentation](https://getcat.io/de/docs) · [Offizielle Website](https://getcat.io/de/) · [Benchmark](https://getcat.io/de/benchmark) · [![Ask DeepWiki](https://deepwiki.com/badge.svg)](https://deepwiki.com/finch-xu/GetCat)
+[Dokumentation](https://getcat.io/de/docs) · [Offizielle Website](https://getcat.io/de/) · [Benchmark](https://getcat.io/de/benchmark) · [![Ask DeepWiki](https://img.shields.io/badge/DeepWiki-Ask%20AI-0EA5E9?style=flat-square)](https://deepwiki.com/finch-xu/GetCat)
 
 <img src="assets/screenshot.webp" width="900" alt="GetCat-Hauptfenster: Anfrage-Editor links, Antwortansicht rechts">
 
