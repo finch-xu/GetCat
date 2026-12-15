@@ -163,7 +163,7 @@ fn main() {
             let (directory, workspaces_handle, opened, mut loaded, app_settings) = cx
                 .background_spawn(async move { state::data_directory::open_with_workspaces() })
                 .await;
-            let opened_window = cx.update(|cx| {
+            let loaded = cx.update(|cx| {
                 cx.set_global(directory);
                 if let Some(ws_handle) = workspaces_handle {
                     cx.set_global(ws_handle);
@@ -211,8 +211,9 @@ fn main() {
                 update::install(cx);
                 #[cfg(target_os = "linux")]
                 state::desktop_entry::init(cx);
-                open_main_window(loaded, cx)
+                loaded
             });
+            let opened_window = open_main_window(loaded, cx).await;
             cx.update(|cx| cx.global_mut::<MainWindow>().opening = false);
             // AsyncApp::update 在本版本直接返回闭包结果（不再包一层 Result）
             match opened_window {
@@ -379,34 +380,39 @@ fn window_options(cx: &App) -> WindowOptions {
 }
 
 /// 开主窗口：恢复工作区、登记到 [`MainWindow`]、关窗前落盘。启动与 Dock 重开共用。
-fn open_main_window(loaded: Loaded, cx: &mut App) -> anyhow::Result<AnyWindowHandle> {
-    let options = window_options(cx);
-    // gpui_kit::open_window 替我们把内容包进窗口根 Root（Dialog / Sheet / 通知层由它托管）
-    let (window, workspace) = gpui_kit::open_window(options, cx, |window, cx| {
-        // TitlebarOptions.title 为 None（标题由 TitleBar 自绘）；OS 层的窗口标题给 Dock / 任务栏 / 屏幕阅读器
-        window.set_window_title(crate::brand::APP_NAME);
-        let workspace = cx.new(|cx| Workspace::restore(loaded, window, cx));
-        state::workspaces::start_external_watcher(workspace.clone(), window, cx);
-        // 关窗先把每个 Tab 的草稿快照投递出去，再等待写入线程清空队列（≤ 2 s）；
-        // 之后注销登记，Dock 重开时从磁盘恢复出来的就是刚落盘的这份
-        window.on_window_should_close(cx, {
-            let workspace = workspace.clone();
-            move |window, cx| {
-                prepare_window_close_for(window.window_handle().window_id(), &workspace, cx);
-                true
-            }
-        });
-        workspace
-    })?;
-    let main = cx.default_global::<MainWindow>();
-    main.workspace = Some(workspace.downgrade());
-    main.window_id = Some(window.window_id());
-    #[cfg(target_os = "macos")]
-    if let Some(action) = main.pending_action.take() {
-        let _ = window.update(cx, |_, window, cx| {
-            run_pending_main_window_action(action, &workspace, window, cx);
-        });
-    }
+async fn open_main_window(loaded: Loaded, cx: &mut AsyncApp) -> anyhow::Result<AnyWindowHandle> {
+    let task = cx.update(|cx| {
+        let options = window_options(cx);
+        // gpui_kit::open_window 替我们把内容包进窗口根 Root（Dialog / Sheet / 通知层由它托管）
+        gpui_kit::open_window(options, cx, move |window, cx| {
+            // TitlebarOptions.title 为 None（标题由 TitleBar 自绘）；OS 层的窗口标题给 Dock / 任务栏 / 屏幕阅读器
+            window.set_window_title(crate::brand::APP_NAME);
+            let workspace = cx.new(|cx| Workspace::restore(loaded, window, cx));
+            state::workspaces::start_external_watcher(workspace.clone(), window, cx);
+            // 关窗先把每个 Tab 的草稿快照投递出去，再等待写入线程清空队列（≤ 2 s）；
+            // 之后注销登记，Dock 重开时从磁盘恢复出来的就是刚落盘的这份
+            window.on_window_should_close(cx, {
+                let workspace = workspace.clone();
+                move |window, cx| {
+                    prepare_window_close_for(window.window_handle().window_id(), &workspace, cx);
+                    true
+                }
+            });
+            workspace
+        })
+    });
+    let (window, workspace) = task.await?;
+    cx.update(|cx| {
+        let main = cx.default_global::<MainWindow>();
+        main.workspace = Some(workspace.downgrade());
+        main.window_id = Some(window.window_id());
+        #[cfg(target_os = "macos")]
+        if let Some(action) = main.pending_action.take() {
+            let _ = window.update(cx, |_, window, cx| {
+                run_pending_main_window_action(action, &workspace, window, cx);
+            });
+        }
+    });
     Ok(window)
 }
 
@@ -464,12 +470,16 @@ fn reopen_main_window(cx: &mut App) {
                 async move { layout.map(|layout| load_all(&layout)).unwrap_or_default() },
             )
             .await;
-        cx.update(|cx| {
-            cx.global_mut::<MainWindow>().opening = false;
+        let loaded = cx.update(|cx| {
             // 关窗前未落盘的迁移写入可能让重读到的请求仍带旧分类：再按已安装的树迁移一次（幂等）
             let mut loaded = loaded;
             state::collections::migrate_loaded(cx, &mut loaded);
-            match open_main_window(loaded, cx) {
+            loaded
+        });
+        let opened = open_main_window(loaded, cx).await;
+        cx.update(|cx| {
+            cx.global_mut::<MainWindow>().opening = false;
+            match opened {
                 Ok(_) => cx.activate(true),
                 Err(e) => tracing::error!("failed to reopen window: {e}"),
             }

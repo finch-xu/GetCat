@@ -32,7 +32,7 @@ lsp-types.workspace = true
 # Tab ids in the dock layout's per-panel state
 serde_json.workspace = true
 # Local timestamp in the default "save response" file name
-chrono.workspace = true
+jiff.workspace = true
 
 [dev-dependencies]
 # TestAppContext / #[gpui_kit::test] 需要 test-support；只在测试构建启用（官方 test 文档的写法）
@@ -51,8 +51,8 @@ serde_yaml_ng.workspace = true
 # 由 cargo 统一成一个版本。只开 png 解码，logo 就是 PNG。
 image = { version = "0.25", default-features = false, features = ["png"] }
 # Pre-filter monospace families from fontconfig / font directories without
-# resolving non-Latin faces through GPUI; matches cosmic-text's fontdb 0.23.
-fontdb = { version = "0.23", default-features = false, features = ["std", "fs", "memmap", "fontconfig"] }
+# resolving non-Latin faces through GPUI; matches usvg's fontdb 0.24.
+fontdb = { version = "0.24", default-features = false, features = ["std", "fs", "memmap", "fontconfig"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 # Query CoreText's monospace trait before resolving fonts through GPUI so

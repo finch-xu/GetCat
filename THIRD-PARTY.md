@@ -10,40 +10,43 @@ Linux、Windows 三个平台的依赖并集，已排除仅测试期使用的 dev
 > 依赖变化后请重新生成本文件：`python3 scripts/gen-third-party.py`
 
 
-共 **998** 个第三方依赖，分属 **35** 种许可证声明。
+共 **996** 个第三方依赖，分属 **35** 种许可证声明。
 
 ## 依赖清单
 
 ### Apache-2.0 OR MIT
 
-_577 个依赖_
+_570 个依赖_
 
 | 依赖 | 版本 | 来源 | 备注 |
 | --- | --- | --- | --- |
 | `accesskit` | 0.24.1 | [github.com/AccessKit/accesskit](https://github.com/AccessKit/accesskit) |  |
 | `accesskit` | 0.25.2 | [github.com/AccessKit/accesskit](https://github.com/AccessKit/accesskit) |  |
 | `accesskit_atspi_common` | 0.19.1 | [github.com/AccessKit/accesskit](https://github.com/AccessKit/accesskit) |  |
-| `accesskit_atspi_common` | 0.21.1 | [github.com/AccessKit/accesskit](https://github.com/AccessKit/accesskit) |  |
+| `accesskit_atspi_common` | 0.21.2 | [github.com/AccessKit/accesskit](https://github.com/AccessKit/accesskit) |  |
 | `accesskit_consumer` | 0.38.0 | [github.com/AccessKit/accesskit](https://github.com/AccessKit/accesskit) |  |
-| `accesskit_consumer` | 0.39.2 | [github.com/AccessKit/accesskit](https://github.com/AccessKit/accesskit) |  |
+| `accesskit_consumer` | 0.39.3 | [github.com/AccessKit/accesskit](https://github.com/AccessKit/accesskit) |  |
 | `accesskit_macos` | 0.26.3 | [github.com/AccessKit/accesskit](https://github.com/AccessKit/accesskit) |  |
-| `accesskit_macos` | 0.27.2 | [github.com/AccessKit/accesskit](https://github.com/AccessKit/accesskit) |  |
+| `accesskit_macos` | 0.27.3 | [github.com/AccessKit/accesskit](https://github.com/AccessKit/accesskit) |  |
 | `accesskit_unix` | 0.22.1 | [github.com/AccessKit/accesskit](https://github.com/AccessKit/accesskit) |  |
-| `accesskit_unix` | 0.24.1 | [github.com/AccessKit/accesskit](https://github.com/AccessKit/accesskit) |  |
+| `accesskit_unix` | 0.24.2 | [github.com/AccessKit/accesskit](https://github.com/AccessKit/accesskit) |  |
 | `accesskit_windows` | 0.34.0 | [github.com/AccessKit/accesskit](https://github.com/AccessKit/accesskit) |  |
-| `accesskit_windows` | 0.35.2 | [github.com/AccessKit/accesskit](https://github.com/AccessKit/accesskit) |  |
+| `accesskit_windows` | 0.35.3 | [github.com/AccessKit/accesskit](https://github.com/AccessKit/accesskit) |  |
 | `addr2line` | 0.27.1 | [github.com/gimli-rs/addr2line](https://github.com/gimli-rs/addr2line) |  |
 | `aead` | 0.6.1 | [github.com/RustCrypto/traits](https://github.com/RustCrypto/traits) |  |
-| `aes` | 0.8.4 | [github.com/RustCrypto/block-ciphers](https://github.com/RustCrypto/block-ciphers) |  |
 | `aes` | 0.9.4 | [github.com/RustCrypto/block-ciphers](https://github.com/RustCrypto/block-ciphers) |  |
 | `aes-gcm` | 0.11.1 | [github.com/RustCrypto/AEADs](https://github.com/RustCrypto/AEADs) |  |
-| `ahash` | 0.8.15 | [github.com/tkaitchuck/ahash](https://github.com/tkaitchuck/ahash) |  |
+| `ahash` | 0.8.17 | [github.com/tkaitchuck/ahash](https://github.com/tkaitchuck/ahash) |  |
 | `aligned` | 0.4.3 | [github.com/rust-embedded-community/aligned](https://github.com/rust-embedded-community/aligned) |  |
 | `allocator-api2` | 0.2.22 | [github.com/zakarumych/allocator-api2](https://github.com/zakarumych/allocator-api2) |  |
 | `android_system_properties` | 0.1.7 | [github.com/nical/android_system_properties](https://github.com/nical/android_system_properties) |  |
 | `anes` | 0.1.6 | [github.com/zrzka/anes-rs](https://github.com/zrzka/anes-rs) |  |
 | `annotate-snippets` | 0.12.18 | [github.com/rust-lang/annotate-snippets-rs](https://github.com/rust-lang/annotate-snippets-rs) |  |
+| `anstream` | 1.0.1 | [github.com/rust-cli/anstyle.git](https://github.com/rust-cli/anstyle.git) |  |
 | `anstyle` | 1.0.15 | [github.com/rust-cli/anstyle.git](https://github.com/rust-cli/anstyle.git) |  |
+| `anstyle-parse` | 1.0.1 | [github.com/rust-cli/anstyle.git](https://github.com/rust-cli/anstyle.git) |  |
+| `anstyle-query` | 1.1.6 | [github.com/rust-cli/anstyle.git](https://github.com/rust-cli/anstyle.git) |  |
+| `anstyle-wincon` | 3.0.12 | [github.com/rust-cli/anstyle.git](https://github.com/rust-cli/anstyle.git) |  |
 | `anyhow` | 1.0.105 | [github.com/dtolnay/anyhow](https://github.com/dtolnay/anyhow) |  |
 | `arbitrary` | 1.5.0 | [github.com/rust-fuzz/arbitrary/](https://github.com/rust-fuzz/arbitrary/) |  |
 | `arc-swap` | 1.9.5 | [github.com/vorner/arc-swap](https://github.com/vorner/arc-swap) |  |
@@ -59,50 +62,44 @@ _577 个依赖_
 | `async-channel` | 2.5.0 | [github.com/smol-rs/async-channel](https://github.com/smol-rs/async-channel) |  |
 | `async-compression` | 0.4.54 | [github.com/Nullus157/async-compression](https://github.com/Nullus157/async-compression) |  |
 | `async-executor` | 1.14.1 | [github.com/smol-rs/async-executor](https://github.com/smol-rs/async-executor) |  |
-| `async-fs` | 2.2.0 | [github.com/smol-rs/async-fs](https://github.com/smol-rs/async-fs) |  |
+| `async-fs` | 2.3.0 | [github.com/smol-rs/async-fs](https://github.com/smol-rs/async-fs) |  |
 | `async-io` | 2.6.0 | [github.com/smol-rs/async-io](https://github.com/smol-rs/async-io) |  |
 | `async-lock` | 3.5.0 | [github.com/smol-rs/async-lock](https://github.com/smol-rs/async-lock) |  |
 | `async-net` | 2.0.0 | [github.com/smol-rs/async-net](https://github.com/smol-rs/async-net) |  |
-| `async-process` | 2.5.0 | [github.com/smol-rs/async-process](https://github.com/smol-rs/async-process) |  |
+| `async-process` | 2.6.0 | [github.com/smol-rs/async-process](https://github.com/smol-rs/async-process) |  |
 | `async-recursion` | 1.2.0 | [github.com/dcchut/async-recursion](https://github.com/dcchut/async-recursion) |  |
-| `async-signal` | 0.2.14 | [github.com/smol-rs/async-signal](https://github.com/smol-rs/async-signal) |  |
-| `async-task` | 4.7.1 | [github.com/smol-rs/async-task](https://github.com/smol-rs/async-task) |  |
+| `async-signal` | 0.2.15 | [github.com/smol-rs/async-signal](https://github.com/smol-rs/async-signal) |  |
+| `async-task` | 4.8.0 | [github.com/smol-rs/async-task](https://github.com/smol-rs/async-task) |  |
 | `async-trait` | 0.1.92 | [github.com/dtolnay/async-trait](https://github.com/dtolnay/async-trait) |  |
 | `atomic` | 0.5.3 | [github.com/Amanieu/atomic-rs](https://github.com/Amanieu/atomic-rs) |  |
 | `atomic-waker` | 1.1.2 | [github.com/smol-rs/atomic-waker](https://github.com/smol-rs/atomic-waker) |  |
 | `atspi` | 0.29.0 | [github.com/odilia-app/atspi](https://github.com/odilia-app/atspi) |  |
 | `atspi-common` | 0.13.0 | [github.com/odilia-app/atspi](https://github.com/odilia-app/atspi) |  |
 | `atspi-proxies` | 0.13.0 | [github.com/odilia-app/atspi](https://github.com/odilia-app/atspi) |  |
-| `autocfg` | 1.5.1 | [github.com/cuviper/autocfg](https://github.com/cuviper/autocfg) |  |
+| `autocfg` | 1.5.2 | [github.com/cuviper/autocfg](https://github.com/cuviper/autocfg) |  |
 | `backtrace` | 0.3.77 | [github.com/rust-lang/backtrace-rs](https://github.com/rust-lang/backtrace-rs) |  |
 | `base64` | 0.22.1 | [github.com/marshallpierce/rust-base64](https://github.com/marshallpierce/rust-base64) |  |
 | `base64` | 0.23.1 | [github.com/marshallpierce/rust-base64](https://github.com/marshallpierce/rust-base64) |  |
 | `base64ct` | 1.8.3 | [github.com/RustCrypto/formats](https://github.com/RustCrypto/formats) |  |
-| `bit-set` | 0.10.0 | [github.com/contain-rs/bit-set](https://github.com/contain-rs/bit-set) |  |
 | `bit-set` | 0.11.1 | [github.com/contain-rs/bit-vec](https://github.com/contain-rs/bit-vec) |  |
-| `bit-vec` | 0.9.1 | [github.com/contain-rs/bit-vec](https://github.com/contain-rs/bit-vec) |  |
 | `bit-vec` | 0.10.2 | [github.com/contain-rs/bit-vec](https://github.com/contain-rs/bit-vec) |  |
 | `bit_field` | 0.10.4 | [github.com/phil-opp/rust-bit-field](https://github.com/phil-opp/rust-bit-field) |  |
 | `bitflags` | 1.3.2 | [github.com/bitflags/bitflags](https://github.com/bitflags/bitflags) |  |
 | `bitflags` | 2.13.2 | [github.com/bitflags/bitflags](https://github.com/bitflags/bitflags) |  |
 | `bitstream-io` | 4.10.0 | [github.com/tuffy/bitstream-io](https://github.com/tuffy/bitstream-io) |  |
 | `block-buffer` | 0.10.4 | [github.com/RustCrypto/utils](https://github.com/RustCrypto/utils) |  |
-| `block-buffer` | 0.12.1 | [github.com/RustCrypto/utils](https://github.com/RustCrypto/utils) |  |
-| `block-padding` | 0.3.3 | [github.com/RustCrypto/utils](https://github.com/RustCrypto/utils) |  |
+| `block-buffer` | 0.12.2 | [github.com/RustCrypto/utils](https://github.com/RustCrypto/utils) |  |
 | `block-padding` | 0.4.2 | [github.com/RustCrypto/utils](https://github.com/RustCrypto/utils) |  |
 | `blocking` | 1.7.0 | [github.com/smol-rs/blocking](https://github.com/smol-rs/blocking) |  |
-| `borsh` | 1.8.1 | [github.com/near/borsh-rs](https://github.com/near/borsh-rs) |  |
+| `borsh` | 1.9.0 | [github.com/near/borsh-rs](https://github.com/near/borsh-rs) |  |
 | `bstr` | 1.14.0 | [github.com/BurntSushi/bstr](https://github.com/BurntSushi/bstr) |  |
 | `bumpalo` | 3.20.4 | [github.com/fitzgen/bumpalo](https://github.com/fitzgen/bumpalo) |  |
 | `c-enum` | 0.2.3 | [github.com/Phantomical/c-enum.git](https://github.com/Phantomical/c-enum.git) |  |
 | `cast` | 0.3.0 | [github.com/japaric/cast.rs](https://github.com/japaric/cast.rs) |  |
-| `cbc` | 0.1.2 | [github.com/RustCrypto/block-modes](https://github.com/RustCrypto/block-modes) |  |
 | `cbc` | 0.2.1 | [github.com/RustCrypto/block-modes](https://github.com/RustCrypto/block-modes) |  |
-| `cc` | 1.12.0 | [github.com/rust-lang/cc-rs](https://github.com/rust-lang/cc-rs) |  |
+| `cc` | 1.14.0 | [github.com/rust-lang/cc-rs](https://github.com/rust-lang/cc-rs) |  |
 | `cfg-if` | 1.0.5 | [github.com/rust-lang/cfg-if](https://github.com/rust-lang/cfg-if) |  |
 | `chacha20` | 0.10.2 | [github.com/RustCrypto/stream-ciphers](https://github.com/RustCrypto/stream-ciphers) |  |
-| `chrono` | 0.4.45 | [github.com/chronotope/chrono](https://github.com/chronotope/chrono) |  |
-| `cipher` | 0.4.4 | [github.com/RustCrypto/traits](https://github.com/RustCrypto/traits) |  |
 | `cipher` | 0.5.2 | [github.com/RustCrypto/traits](https://github.com/RustCrypto/traits) |  |
 | `clap` | 4.6.10 | [github.com/clap-rs/clap](https://github.com/clap-rs/clap) |  |
 | `clap_builder` | 4.6.10 | [github.com/clap-rs/clap](https://github.com/clap-rs/clap) |  |
@@ -111,8 +108,7 @@ _577 个依赖_
 | `cmake` | 0.1.58 | [github.com/rust-lang/cmake-rs](https://github.com/rust-lang/cmake-rs) |  |
 | `cmov` | 0.5.4 | [github.com/RustCrypto/utils](https://github.com/RustCrypto/utils) |  |
 | `cms` | 0.3.0-rc.2 | [github.com/RustCrypto/formats](https://github.com/RustCrypto/formats) |  |
-| `cocoa` | 0.25.0 | [github.com/servo/core-foundation-rs](https://github.com/servo/core-foundation-rs) |  |
-| `cocoa-foundation` | 0.1.2 | [github.com/servo/core-foundation-rs](https://github.com/servo/core-foundation-rs) |  |
+| `colorchoice` | 1.0.6 | [github.com/rust-cli/anstyle.git](https://github.com/rust-cli/anstyle.git) |  |
 | `compression-codecs` | 0.4.49 | [github.com/Nullus157/async-compression](https://github.com/Nullus157/async-compression) |  |
 | `compression-core` | 0.4.34 | [github.com/Nullus157/async-compression](https://github.com/Nullus157/async-compression) |  |
 | `concurrent-queue` | 2.5.0 | [github.com/smol-rs/concurrent-queue](https://github.com/smol-rs/concurrent-queue) |  |
@@ -120,22 +116,18 @@ _577 个依赖_
 | `const-oid` | 0.10.3 | [github.com/RustCrypto/formats](https://github.com/RustCrypto/formats) |  |
 | `const-random` | 0.1.20 | [github.com/tkaitchuck/constrandom](https://github.com/tkaitchuck/constrandom) |  |
 | `const-random-macro` | 0.1.18 | [github.com/tkaitchuck/constrandom](https://github.com/tkaitchuck/constrandom) |  |
-| `cookie` | 0.18.3 | [github.com/SergioBenitez/cookie-rs](https://github.com/SergioBenitez/cookie-rs) |  |
+| `cookie` | 0.18.4 | [github.com/SergioBenitez/cookie-rs](https://github.com/SergioBenitez/cookie-rs) |  |
 | `cookie_store` | 0.22.1 | [github.com/pfernie/cookie_store](https://github.com/pfernie/cookie_store) |  |
-| `core-foundation` | 0.9.4 | [github.com/servo/core-foundation-rs](https://github.com/servo/core-foundation-rs) |  |
 | `core-foundation` | 0.10.1 | [github.com/servo/core-foundation-rs](https://github.com/servo/core-foundation-rs) |  |
 | `core-foundation-sys` | 0.8.7 | [github.com/servo/core-foundation-rs](https://github.com/servo/core-foundation-rs) |  |
-| `core-graphics` | 0.23.2 | [github.com/servo/core-foundation-rs](https://github.com/servo/core-foundation-rs) |  |
 | `core-graphics` | 0.24.0 | [github.com/servo/core-foundation-rs](https://github.com/servo/core-foundation-rs) |  |
-| `core-graphics-helmer-fork` | 0.24.0 | [github.com/servo/core-foundation-rs](https://github.com/servo/core-foundation-rs) |  |
-| `core-graphics-types` | 0.1.3 | [github.com/servo/core-foundation-rs](https://github.com/servo/core-foundation-rs) |  |
 | `core-graphics-types` | 0.2.0 | [github.com/servo/core-foundation-rs](https://github.com/servo/core-foundation-rs) |  |
 | `core-text` | 21.0.0 | [github.com/servo/core-foundation-rs](https://github.com/servo/core-foundation-rs) |  |
 | `core_detect` | 1.0.0 | [github.com/thomcc/core_detect](https://github.com/thomcc/core_detect) |  |
 | `cosmic-text` | 0.19.0 | [github.com/pop-os/cosmic-text](https://github.com/pop-os/cosmic-text) |  |
 | `cpubits` | 0.1.1 | [github.com/RustCrypto/utils](https://github.com/RustCrypto/utils) |  |
 | `cpufeatures` | 0.2.17 | [github.com/RustCrypto/utils](https://github.com/RustCrypto/utils) |  |
-| `cpufeatures` | 0.3.1 | [github.com/RustCrypto/utils](https://github.com/RustCrypto/utils) |  |
+| `cpufeatures` | 0.3.2 | [github.com/RustCrypto/utils](https://github.com/RustCrypto/utils) |  |
 | `crc32fast` | 1.5.6 | [github.com/srijs/rust-crc32fast](https://github.com/srijs/rust-crc32fast) |  |
 | `criterion` | 0.8.2 | [github.com/criterion-rs/criterion.rs](https://github.com/criterion-rs/criterion.rs) |  |
 | `criterion-plot` | 0.8.2 | [github.com/criterion-rs/criterion.rs](https://github.com/criterion-rs/criterion.rs) |  |
@@ -147,7 +139,7 @@ _577 个依赖_
 | `crypto-common` | 0.2.2 | [github.com/RustCrypto/traits](https://github.com/RustCrypto/traits) |  |
 | `ctor` | 1.0.14 | [github.com/mmastrac/linktime](https://github.com/mmastrac/linktime) |  |
 | `ctr` | 0.10.1 | [github.com/RustCrypto/block-modes](https://github.com/RustCrypto/block-modes) |  |
-| `ctutils` | 0.4.8 | [github.com/RustCrypto/utils](https://github.com/RustCrypto/utils) |  |
+| `ctutils` | 0.4.9 | [github.com/RustCrypto/utils](https://github.com/RustCrypto/utils) |  |
 | `data-url` | 0.3.2 | [github.com/servo/rust-url](https://github.com/servo/rust-url) |  |
 | `der` | 0.8.3 | [github.com/RustCrypto/formats](https://github.com/RustCrypto/formats) |  |
 | `der-parser` | 10.0.0 | [github.com/rusticata/der-parser.git](https://github.com/rusticata/der-parser.git) |  |
@@ -170,15 +162,18 @@ _577 个依赖_
 | `enumflags2` | 0.7.12 | [github.com/meithecatte/enumflags2](https://github.com/meithecatte/enumflags2) |  |
 | `enumflags2_derive` | 0.7.12 | [github.com/meithecatte/enumflags2](https://github.com/meithecatte/enumflags2) |  |
 | `enumn` | 0.1.14 | [github.com/dtolnay/enumn](https://github.com/dtolnay/enumn) |  |
+| `env_filter` | 2.1.0 | [github.com/rust-cli/env_logger](https://github.com/rust-cli/env_logger) |  |
+| `env_logger` | 0.11.13 | [github.com/rust-cli/env_logger](https://github.com/rust-cli/env_logger) |  |
 | `equivalent` | 1.0.3 | [github.com/indexmap-rs/equivalent](https://github.com/indexmap-rs/equivalent) |  |
 | `errno` | 0.3.15 | [github.com/lambda-fairy/rust-errno](https://github.com/lambda-fairy/rust-errno) |  |
 | `etagere` | 0.2.15 | [github.com/nical/etagere](https://github.com/nical/etagere) |  |
+| `etagere` | 0.3.1 | [github.com/nical/etagere](https://github.com/nical/etagere) |  |
 | `euclid` | 0.22.14 | [github.com/servo/euclid](https://github.com/servo/euclid) |  |
 | `event-listener` | 5.4.2 | [github.com/smol-rs/event-listener](https://github.com/smol-rs/event-listener) |  |
 | `event-listener-strategy` | 0.5.4 | [github.com/smol-rs/event-listener-strategy](https://github.com/smol-rs/event-listener-strategy) |  |
 | `fastrand` | 2.5.0 | [github.com/smol-rs/fastrand](https://github.com/smol-rs/fastrand) |  |
 | `fdeflate` | 0.3.7 | [github.com/image-rs/fdeflate](https://github.com/image-rs/fdeflate) |  |
-| `find-msvc-tools` | 0.1.16 | [github.com/rust-lang/cc-rs](https://github.com/rust-lang/cc-rs) |  |
+| `find-msvc-tools` | 0.1.18 | [github.com/rust-lang/cc-rs](https://github.com/rust-lang/cc-rs) |  |
 | `fixedbitset` | 0.5.9 | [github.com/petgraph/fixedbitset](https://github.com/petgraph/fixedbitset) |  |
 | `flate2` | 1.1.11 | [github.com/rust-lang/flate2-rs](https://github.com/rust-lang/flate2-rs) |  |
 | `float-ord` | 0.3.2 | [github.com/notriddle/rust-float-ord](https://github.com/notriddle/rust-float-ord) |  |
@@ -205,13 +200,12 @@ _577 个依赖_
 | `futures-util` | 0.3.34 | [github.com/rust-lang/futures-rs](https://github.com/rust-lang/futures-rs) |  |
 | `getrandom` | 0.2.17 | [github.com/rust-random/getrandom](https://github.com/rust-random/getrandom) |  |
 | `getrandom` | 0.3.4 | [github.com/rust-random/getrandom](https://github.com/rust-random/getrandom) |  |
-| `getrandom` | 0.4.3 | [github.com/rust-random/getrandom](https://github.com/rust-random/getrandom) |  |
+| `getrandom` | 0.4.4 | [github.com/rust-random/getrandom](https://github.com/rust-random/getrandom) |  |
 | `ghash` | 0.6.0 | [github.com/RustCrypto/universal-hashes](https://github.com/RustCrypto/universal-hashes) |  |
 | `gif` | 0.14.2 | [github.com/image-rs/image-gif](https://github.com/image-rs/image-gif) |  |
-| `gimli` | 0.34.0 | [github.com/gimli-rs/gimli](https://github.com/gimli-rs/gimli) |  |
+| `gimli` | 0.34.1 | [github.com/gimli-rs/gimli](https://github.com/gimli-rs/gimli) |  |
 | `glob` | 0.3.4 | [github.com/rust-lang/glob](https://github.com/rust-lang/glob) |  |
 | `gpu-allocator` | 0.28.0 | [github.com/Traverse-Research/gpu-allocator](https://github.com/Traverse-Research/gpu-allocator) |  |
-| `gpui-pre-reqwest` | 0.12.15 | [github.com/seanmonstar/reqwest](https://github.com/seanmonstar/reqwest) |  |
 | `gpui-updater-core` | 0.4.4 | [github.com/AprilNEA/gpui-updater](https://github.com/AprilNEA/gpui-updater) |  |
 | `granit-parser` | 1.3.0 | [github.com/bourumir-wyngs/granit-parser](https://github.com/bourumir-wyngs/granit-parser) |  |
 | `half` | 2.7.1 | [github.com/VoidStarKat/half-rs](https://github.com/VoidStarKat/half-rs) |  |
@@ -224,31 +218,29 @@ _577 个依赖_
 | `heck` | 0.5.0 | [github.com/withoutboats/heck](https://github.com/withoutboats/heck) |  |
 | `hermit-abi` | 0.5.3 | [github.com/hermit-os/hermit-rs](https://github.com/hermit-os/hermit-rs) |  |
 | `hex` | 0.4.3 | [github.com/KokaKiwi/rust-hex](https://github.com/KokaKiwi/rust-hex) |  |
-| `hkdf` | 0.12.4 | [github.com/RustCrypto/KDFs/](https://github.com/RustCrypto/KDFs/) |  |
-| `hmac` | 0.12.1 | [github.com/RustCrypto/MACs](https://github.com/RustCrypto/MACs) |  |
+| `hkdf` | 0.13.0 | [github.com/RustCrypto/KDFs/](https://github.com/RustCrypto/KDFs/) |  |
 | `hmac` | 0.13.0 | [github.com/RustCrypto/MACs](https://github.com/RustCrypto/MACs) |  |
 | `html5ever` | 0.27.0 | [github.com/servo/html5ever](https://github.com/servo/html5ever) |  |
 | `http` | 1.6.0 | [github.com/hyperium/http](https://github.com/hyperium/http) |  |
 | `httparse` | 1.10.1 | [github.com/seanmonstar/httparse](https://github.com/seanmonstar/httparse) |  |
-| `httpdate` | 1.0.3 | [github.com/pyfisch/httpdate](https://github.com/pyfisch/httpdate) |  |
-| `hybrid-array` | 0.4.15 | [github.com/RustCrypto/hybrid-array](https://github.com/RustCrypto/hybrid-array) |  |
-| `iana-time-zone` | 0.1.65 | [github.com/strawlab/iana-time-zone](https://github.com/strawlab/iana-time-zone) |  |
-| `iana-time-zone-haiku` | 0.1.2 | [github.com/strawlab/iana-time-zone](https://github.com/strawlab/iana-time-zone) |  |
+| `httpdate` | 1.0.4 | [github.com/pyfisch/httpdate](https://github.com/pyfisch/httpdate) |  |
+| `hybrid-array` | 0.4.16 | [github.com/RustCrypto/hybrid-array](https://github.com/RustCrypto/hybrid-array) |  |
 | `idna` | 1.1.0 | [github.com/servo/rust-url/](https://github.com/servo/rust-url/) |  |
 | `idna_adapter` | 1.2.2 | [github.com/hsivonen/idna_adapter](https://github.com/hsivonen/idna_adapter) |  |
 | `image` | 0.25.10 | [github.com/image-rs/image](https://github.com/image-rs/image) |  |
 | `image-webp` | 0.2.5 | [github.com/image-rs/image-webp](https://github.com/image-rs/image-webp) |  |
-| `indexmap` | 2.14.2 | [github.com/indexmap-rs/indexmap](https://github.com/indexmap-rs/indexmap) |  |
-| `inout` | 0.1.4 | [github.com/RustCrypto/utils](https://github.com/RustCrypto/utils) |  |
+| `indexmap` | 2.15.0 | [github.com/indexmap-rs/indexmap](https://github.com/indexmap-rs/indexmap) |  |
 | `inout` | 0.2.6 | [github.com/RustCrypto/utils](https://github.com/RustCrypto/utils) |  |
 | `inventory` | 0.3.25 | [github.com/dtolnay/inventory](https://github.com/dtolnay/inventory) |  |
 | `ipnet` | 2.12.3 | [github.com/krisprice/ipnet](https://github.com/krisprice/ipnet) |  |
+| `is_terminal_polyfill` | 1.70.2 | [github.com/polyfill-rs/is_terminal_polyfill](https://github.com/polyfill-rs/is_terminal_polyfill) |  |
 | `itertools` | 0.11.0 | [github.com/rust-itertools/itertools](https://github.com/rust-itertools/itertools) |  |
 | `itertools` | 0.13.0 | [github.com/rust-itertools/itertools](https://github.com/rust-itertools/itertools) |  |
 | `itertools` | 0.14.0 | [github.com/rust-itertools/itertools](https://github.com/rust-itertools/itertools) |  |
+| `itertools` | 0.15.0 | [github.com/rust-itertools/itertools](https://github.com/rust-itertools/itertools) |  |
 | `itoa` | 1.0.19 | [github.com/dtolnay/itoa](https://github.com/dtolnay/itoa) |  |
-| `jni` | 0.22.4 | [github.com/jni-rs/jni-rs](https://github.com/jni-rs/jni-rs) |  |
-| `jni-macros` | 0.22.4 | [github.com/jni-rs/jni-rs](https://github.com/jni-rs/jni-rs) |  |
+| `jni` | 0.22.5 | [github.com/jni-rs/jni-rs](https://github.com/jni-rs/jni-rs) |  |
+| `jni-macros` | 0.22.5 | [github.com/jni-rs/jni-rs](https://github.com/jni-rs/jni-rs) |  |
 | `jni-sys` | 0.3.1 | [github.com/jni-rs/jni-sys](https://github.com/jni-rs/jni-sys) |  |
 | `jni-sys` | 0.4.1 | [github.com/jni-rs/jni-sys](https://github.com/jni-rs/jni-sys) |  |
 | `jni-sys-macros` | 0.4.1 | [github.com/jni-rs/jni-sys](https://github.com/jni-rs/jni-sys) |  |
@@ -270,10 +262,9 @@ _577 个依赖_
 | `lyon_geom` | 1.0.20 | [github.com/nical/lyon](https://github.com/nical/lyon) |  |
 | `lyon_path` | 1.0.19 | [github.com/nical/lyon](https://github.com/nical/lyon) |  |
 | `mac` | 0.1.1 | [github.com/reem/rust-mac.git](https://github.com/reem/rust-mac.git) |  |
-| `mac-notification-sys` | 0.6.15 | [github.com/h4llow3En/mac-notification-sys](https://github.com/h4llow3En/mac-notification-sys) |  |
+| `mac-notification-sys` | 0.6.16 | [github.com/h4llow3En/mac-notification-sys](https://github.com/h4llow3En/mac-notification-sys) |  |
 | `markup5ever` | 0.12.1 | [github.com/servo/html5ever](https://github.com/servo/html5ever) |  |
 | `markup5ever_rcdom` | 0.3.0 | [github.com/servo/html5ever](https://github.com/servo/html5ever) |  |
-| `md-5` | 0.10.6 | [github.com/RustCrypto/hashes](https://github.com/RustCrypto/hashes) |  |
 | `md-5` | 0.11.0 | [github.com/RustCrypto/hashes](https://github.com/RustCrypto/hashes) |  |
 | `memmap2` | 0.9.12 | [github.com/RazrFalcon/memmap2-rs](https://github.com/RazrFalcon/memmap2-rs) |  |
 | `mime` | 0.3.18 | [github.com/hyperium/mime](https://github.com/hyperium/mime) |  |
@@ -281,8 +272,8 @@ _577 个依赖_
 | `multiversion` | 0.8.1 | [github.com/calebzulawski/multiversion](https://github.com/calebzulawski/multiversion) |  |
 | `multiversion-macros` | 0.8.1 | [github.com/calebzulawski/multiversion](https://github.com/calebzulawski/multiversion) |  |
 | `multiversion_no_op` | 1.0.0 | [github.com/hsivonen/multiversion_no_op](https://github.com/hsivonen/multiversion_no_op) |  |
-| `naga` | 30.0.2 | [github.com/gfx-rs/wgpu](https://github.com/gfx-rs/wgpu) |  |
-| `naga-types` | 30.0.2 | [github.com/gfx-rs/wgpu](https://github.com/gfx-rs/wgpu) |  |
+| `naga` | 31.0.1 | [github.com/gfx-rs/wgpu](https://github.com/gfx-rs/wgpu) |  |
+| `naga-types` | 31.0.1 | [github.com/gfx-rs/wgpu](https://github.com/gfx-rs/wgpu) |  |
 | `ndk-sys` | 0.6.0+11769913 | [github.com/rust-mobile/ndk](https://github.com/rust-mobile/ndk) |  |
 | `no_std_io2` | 0.9.4 | [github.com/wcampbell0x2a/no-std-io2](https://github.com/wcampbell0x2a/no-std-io2) |  |
 | `nohash-hasher` | 0.2.0 | [github.com/paritytech/nohash-hasher](https://github.com/paritytech/nohash-hasher) |  |
@@ -304,18 +295,19 @@ _577 个依赖_
 | `object` | 0.40.0 | [github.com/gimli-rs/object](https://github.com/gimli-rs/object) |  |
 | `oid-registry` | 0.8.1 | [github.com/rusticata/oid-registry.git](https://github.com/rusticata/oid-registry.git) |  |
 | `once_cell` | 1.21.4 | [github.com/matklad/once_cell](https://github.com/matklad/once_cell) |  |
+| `once_cell_polyfill` | 1.70.2 | [github.com/polyfill-rs/once_cell_polyfill](https://github.com/polyfill-rs/once_cell_polyfill) |  |
 | `openssl-probe` | 0.2.2 | [github.com/rustls/openssl-probe](https://github.com/rustls/openssl-probe) |  |
 | `ordered-stream` | 0.2.0 | [github.com/danieldg/ordered-stream](https://github.com/danieldg/ordered-stream) |  |
-| `p12-keystore` | 0.4.1 | [github.com/ancwrd1/p12-keystore](https://github.com/ancwrd1/p12-keystore) |  |
+| `p12-keystore` | 0.4.3 | [github.com/ancwrd1/p12-keystore](https://github.com/ancwrd1/p12-keystore) |  |
 | `page_size` | 0.6.0 | [github.com/Elzair/page_size_rs](https://github.com/Elzair/page_size_rs) |  |
 | `parking` | 2.2.1 | [github.com/smol-rs/parking](https://github.com/smol-rs/parking) |  |
 | `parking_lot` | 0.12.5 | [github.com/Amanieu/parking_lot](https://github.com/Amanieu/parking_lot) |  |
 | `parking_lot_core` | 0.9.12 | [github.com/Amanieu/parking_lot](https://github.com/Amanieu/parking_lot) |  |
 | `paste` | 1.0.15 | [github.com/dtolnay/paste](https://github.com/dtolnay/paste) |  |
 | `pastey` | 0.1.1 | [github.com/as1100k/pastey](https://github.com/as1100k/pastey) |  |
+| `pastey` | 0.2.3 | [github.com/as1100k/pastey](https://github.com/as1100k/pastey) |  |
 | `pathfinder_geometry` | 0.5.1 | [github.com/servo/pathfinder](https://github.com/servo/pathfinder) |  |
 | `pathfinder_simd` | 0.5.7 | [github.com/servo/pathfinder](https://github.com/servo/pathfinder) |  |
-| `pbkdf2` | 0.12.2 | [github.com/RustCrypto/password-hashes/tree/master/pbkdf2](https://github.com/RustCrypto/password-hashes/tree/master/pbkdf2) |  |
 | `pbkdf2` | 0.13.0 | [github.com/RustCrypto/password-hashes](https://github.com/RustCrypto/password-hashes) |  |
 | `pem-rfc7468` | 1.0.0 | [github.com/RustCrypto/formats](https://github.com/RustCrypto/formats) |  |
 | `percent-encoding` | 2.3.2 | [github.com/servo/rust-url/](https://github.com/servo/rust-url/) |  |
@@ -331,9 +323,10 @@ _577 个依赖_
 | `pkcs8` | 0.11.0 | [github.com/RustCrypto/formats](https://github.com/RustCrypto/formats) |  |
 | `pkg-config` | 0.3.34 | [github.com/rust-lang/pkg-config-rs](https://github.com/rust-lang/pkg-config-rs) |  |
 | `png` | 0.18.1 | [github.com/image-rs/image-png](https://github.com/image-rs/image-png) |  |
-| `polling` | 3.11.0 | [github.com/smol-rs/polling](https://github.com/smol-rs/polling) |  |
+| `polling` | 3.12.0 | [github.com/smol-rs/polling](https://github.com/smol-rs/polling) |  |
 | `pollster` | 0.2.5 | [github.com/zesterer/pollster](https://github.com/zesterer/pollster) |  |
 | `pollster` | 0.4.0 | [github.com/zesterer/pollster](https://github.com/zesterer/pollster) |  |
+| `pollster` | 1.0.3 | [github.com/zesterer/pollster](https://github.com/zesterer/pollster) |  |
 | `polycool` | 0.4.0 | [github.com/linebender/kurbo](https://github.com/linebender/kurbo) |  |
 | `polyval` | 0.7.3 | [github.com/RustCrypto/universal-hashes](https://github.com/RustCrypto/universal-hashes) |  |
 | `portable-atomic` | 1.15.0 | [github.com/taiki-e/portable-atomic](https://github.com/taiki-e/portable-atomic) |  |
@@ -361,7 +354,7 @@ _577 个依赖_
 | `quote` | 1.0.47 | [github.com/dtolnay/quote](https://github.com/dtolnay/quote) |  |
 | `rand` | 0.8.8 | [github.com/rust-random/rand](https://github.com/rust-random/rand) |  |
 | `rand` | 0.9.5 | [github.com/rust-random/rand](https://github.com/rust-random/rand) |  |
-| `rand` | 0.10.4 | [github.com/rust-random/rand](https://github.com/rust-random/rand) |  |
+| `rand` | 0.10.5 | [github.com/rust-random/rand](https://github.com/rust-random/rand) |  |
 | `rand_chacha` | 0.3.1 | [github.com/rust-random/rand](https://github.com/rust-random/rand) |  |
 | `rand_chacha` | 0.9.0 | [github.com/rust-random/rand](https://github.com/rust-random/rand) |  |
 | `rand_core` | 0.6.4 | [github.com/rust-random/rand](https://github.com/rust-random/rand) |  |
@@ -377,21 +370,23 @@ _577 个依赖_
 | `rc2` | 0.9.0 | [github.com/RustCrypto/block-ciphers](https://github.com/RustCrypto/block-ciphers) |  |
 | `read-fonts` | 0.37.0 | [github.com/googlefonts/fontations](https://github.com/googlefonts/fontations) |  |
 | `read-fonts` | 0.41.0 | [github.com/googlefonts/fontations](https://github.com/googlefonts/fontations) |  |
+| `read-fonts` | 0.47.0 | [github.com/googlefonts/fontations](https://github.com/googlefonts/fontations) |  |
 | `ref-cast` | 1.0.27 | [github.com/dtolnay/ref-cast](https://github.com/dtolnay/ref-cast) |  |
 | `ref-cast-impl` | 1.0.27 | [github.com/dtolnay/ref-cast](https://github.com/dtolnay/ref-cast) |  |
 | `regex` | 1.13.2 | [github.com/rust-lang/regex](https://github.com/rust-lang/regex) |  |
 | `regex-automata` | 0.4.19 | [github.com/rust-lang/regex](https://github.com/rust-lang/regex) |  |
 | `regex-syntax` | 0.8.12 | [github.com/rust-lang/regex](https://github.com/rust-lang/regex) |  |
-| `relative-path` | 2.0.4 | [github.com/udoprog/relative-path](https://github.com/udoprog/relative-path) |  |
+| `relative-path` | 2.1.0 | [github.com/udoprog/relative-path](https://github.com/udoprog/relative-path) |  |
 | `renderdoc-sys` | 1.1.0 | [github.com/ebkalderon/renderdoc-rs](https://github.com/ebkalderon/renderdoc-rs) |  |
+| `reqwest` | 0.12.28 | [github.com/seanmonstar/reqwest](https://github.com/seanmonstar/reqwest) |  |
 | `reqwest` | 0.13.5 | [github.com/seanmonstar/reqwest](https://github.com/seanmonstar/reqwest) |  |
 | `resvg` | 0.49.0 | [github.com/linebender/resvg](https://github.com/linebender/resvg) |  |
 | `ropey` | 2.0.0-beta.1 | [github.com/cessen/ropey](https://github.com/cessen/ropey) |  |
 | `roxmltree` | 0.20.0 | [github.com/RazrFalcon/roxmltree](https://github.com/RazrFalcon/roxmltree) |  |
-| `roxmltree` | 0.21.2 | [github.com/RazrFalcon/roxmltree](https://github.com/RazrFalcon/roxmltree) |  |
+| `roxmltree` | 0.21.3 | [github.com/RazrFalcon/roxmltree](https://github.com/RazrFalcon/roxmltree) |  |
 | `rustc-demangle` | 0.1.28 | [github.com/rust-lang/rustc-demangle](https://github.com/rust-lang/rustc-demangle) |  |
 | `rustc-hash` | 1.1.0 | [github.com/rust-lang-nursery/rustc-hash](https://github.com/rust-lang-nursery/rustc-hash) |  |
-| `rustc-hash` | 2.1.3 | [github.com/rust-lang/rustc-hash](https://github.com/rust-lang/rustc-hash) |  |
+| `rustc-hash` | 2.1.4 | [github.com/rust-lang/rustc-hash](https://github.com/rust-lang/rustc-hash) |  |
 | `rustc_version` | 0.4.1 | [github.com/djc/rustc-version-rs](https://github.com/djc/rustc-version-rs) |  |
 | `rusticata-macros` | 4.1.0 | [github.com/rusticata/rusticata-macros.git](https://github.com/rusticata/rusticata-macros.git) |  |
 | `rustls-pki-types` | 1.16.0 | [github.com/rustls/pki-types](https://github.com/rustls/pki-types) |  |
@@ -402,19 +397,17 @@ _577 个依赖_
 | `salsa20` | 0.11.0 | [github.com/RustCrypto/stream-ciphers](https://github.com/RustCrypto/stream-ciphers) |  |
 | `scoped-tls` | 1.0.1 | [github.com/alexcrichton/scoped-tls](https://github.com/alexcrichton/scoped-tls) |  |
 | `scopeguard` | 1.2.0 | [github.com/bluss/scopeguard](https://github.com/bluss/scopeguard) |  |
-| `screencapturekit` | 0.2.8 | [github.com/svtlabs/screencapturekit-rs/tree/main/screencapturekit](https://github.com/svtlabs/screencapturekit-rs/tree/main/screencapturekit) |  |
-| `screencapturekit-sys` | 0.2.8 | [github.com/svtlabs/screencapturekit-rs/tree/main/screencapturekit-sys](https://github.com/svtlabs/screencapturekit-rs/tree/main/screencapturekit-sys) |  |
 | `scrypt` | 0.12.0 | [github.com/RustCrypto/password-hashes](https://github.com/RustCrypto/password-hashes) |  |
 | `security-framework` | 3.7.0 | [github.com/kornelski/rust-security-framework](https://github.com/kornelski/rust-security-framework) |  |
 | `security-framework-sys` | 2.17.0 | [github.com/kornelski/rust-security-framework](https://github.com/kornelski/rust-security-framework) |  |
 | `semver` | 1.0.28 | [github.com/dtolnay/semver](https://github.com/dtolnay/semver) |  |
-| `serde` | 1.0.229 | [github.com/serde-rs/serde](https://github.com/serde-rs/serde) |  |
+| `serde` | 1.0.230 | [github.com/serde-rs/serde](https://github.com/serde-rs/serde) |  |
 | `serde-saphyr` | 1.3.0 | [github.com/bourumir-wyngs/serde-saphyr](https://github.com/bourumir-wyngs/serde-saphyr) |  |
 | `serde_bytes` | 0.11.19 | [github.com/serde-rs/bytes](https://github.com/serde-rs/bytes) |  |
-| `serde_core` | 1.0.229 | [github.com/serde-rs/serde](https://github.com/serde-rs/serde) |  |
-| `serde_derive` | 1.0.229 | [github.com/serde-rs/serde](https://github.com/serde-rs/serde) |  |
+| `serde_core` | 1.0.230 | [github.com/serde-rs/serde](https://github.com/serde-rs/serde) |  |
+| `serde_derive` | 1.0.230 | [github.com/serde-rs/serde](https://github.com/serde-rs/serde) |  |
 | `serde_derive_internals` | 0.30.0 | [github.com/serde-rs/serde](https://github.com/serde-rs/serde) |  |
-| `serde_json` | 1.0.154 | [github.com/serde-rs/json](https://github.com/serde-rs/json) |  |
+| `serde_json` | 1.0.157 | [github.com/serde-rs/json](https://github.com/serde-rs/json) |  |
 | `serde_repr` | 0.1.21 | [github.com/dtolnay/serde-repr](https://github.com/dtolnay/serde-repr) |  |
 | `serde_spanned` | 0.6.9 | [github.com/toml-rs/toml](https://github.com/toml-rs/toml) |  |
 | `serde_spanned` | 1.1.3 | [github.com/toml-rs/toml](https://github.com/toml-rs/toml) |  |
@@ -425,17 +418,18 @@ _577 个依赖_
 | `sha2` | 0.11.3 | [github.com/RustCrypto/hashes](https://github.com/RustCrypto/hashes) |  |
 | `shellexpand` | 3.1.2 | [gitlab.com/ijackson/rust-shellexpand](https://gitlab.com/ijackson/rust-shellexpand) |  |
 | `shlex` | 2.0.1 | [github.com/comex/rust-shlex](https://github.com/comex/rust-shlex) |  |
-| `signal-hook-registry` | 1.4.8 | [github.com/vorner/signal-hook](https://github.com/vorner/signal-hook) |  |
-| `simd_cesu8` | 1.2.0 | [github.com/seancroach/simd_cesu8](https://github.com/seancroach/simd_cesu8) |  |
+| `signal-hook-registry` | 1.4.9 | [github.com/vorner/signal-hook](https://github.com/vorner/signal-hook) |  |
+| `simd_cesu8` | 1.2.1 | [github.com/seancroach/simd_cesu8](https://github.com/seancroach/simd_cesu8) |  |
 | `simdutf8` | 0.1.5 | [github.com/rusticstuff/simdutf8](https://github.com/rusticstuff/simdutf8) |  |
 | `simplecss` | 0.2.2 | [github.com/linebender/simplecss](https://github.com/linebender/simplecss) |  |
-| `siphasher` | 1.0.4 | [github.com/jedisct1/rust-siphash](https://github.com/jedisct1/rust-siphash) |  |
+| `siphasher` | 1.0.5 | [github.com/jedisct1/rust-siphash](https://github.com/jedisct1/rust-siphash) |  |
 | `skrifa` | 0.40.0 | [github.com/googlefonts/fontations](https://github.com/googlefonts/fontations) |  |
 | `skrifa` | 0.44.0 | [github.com/googlefonts/fontations](https://github.com/googlefonts/fontations) |  |
+| `skrifa` | 0.50.0 | [github.com/googlefonts/fontations](https://github.com/googlefonts/fontations) |  |
 | `smallvec` | 1.16.6 | [github.com/smallvec/smallvec](https://github.com/smallvec/smallvec) |  |
 | `smol` | 2.0.2 | [github.com/smol-rs/smol](https://github.com/smol-rs/smol) |  |
 | `smol_str` | 0.3.7 | [github.com/rust-lang/rust-analyzer/tree/master/lib/smol_str](https://github.com/rust-lang/rust-analyzer/tree/master/lib/smol_str) |  |
-| `socket2` | 0.6.5 | [github.com/rust-lang/socket2](https://github.com/rust-lang/socket2) |  |
+| `socket2` | 0.6.7 | [github.com/rust-lang/socket2](https://github.com/rust-lang/socket2) |  |
 | `spki` | 0.8.1 | [github.com/RustCrypto/formats](https://github.com/RustCrypto/formats) |  |
 | `stable_deref_trait` | 1.2.1 | [github.com/storyyeller/stable_deref_trait](https://github.com/storyyeller/stable_deref_trait) |  |
 | `static_assertions` | 1.1.0 | [github.com/nvzqz/static-assertions-rs](https://github.com/nvzqz/static-assertions-rs) |  |
@@ -445,12 +439,11 @@ _577 个依赖_
 | `string_cache_codegen` | 0.5.4 | [github.com/servo/string-cache](https://github.com/servo/string-cache) |  |
 | `svg_fmt` | 0.4.5 | [github.com/nical/rust_debug](https://github.com/nical/rust_debug) |  |
 | `svgtypes` | 0.16.2 | [github.com/linebender/svgtypes](https://github.com/linebender/svgtypes) |  |
-| `swash` | 0.2.10 | [github.com/dfrg/swash](https://github.com/dfrg/swash) |  |
+| `swash` | 0.2.11 | [github.com/dfrg/swash](https://github.com/dfrg/swash) |  |
 | `syn` | 2.0.119 | [github.com/dtolnay/syn](https://github.com/dtolnay/syn) |  |
 | `syn` | 3.0.10 | [github.com/dtolnay/syn](https://github.com/dtolnay/syn) |  |
 | `sys-locale` | 0.3.2 | [github.com/1Password/sys-locale](https://github.com/1Password/sys-locale) |  |
-| `system-configuration` | 0.6.1 | [github.com/mullvad/system-configuration-rs](https://github.com/mullvad/system-configuration-rs) |  |
-| `system-configuration` | 0.7.0 | [github.com/mullvad/system-configuration-rs](https://github.com/mullvad/system-configuration-rs) |  |
+| `system-configuration` | 0.8.0 | [github.com/mullvad/system-configuration-rs](https://github.com/mullvad/system-configuration-rs) |  |
 | `system-configuration-sys` | 0.6.0 | [github.com/mullvad/system-configuration-rs](https://github.com/mullvad/system-configuration-rs) |  |
 | `target-features` | 0.1.6 | [github.com/calebzulawski/target-features](https://github.com/calebzulawski/target-features) |  |
 | `tauri-winrt-notification` | 0.8.1 | [github.com/tauri-apps/winrt-notification](https://github.com/tauri-apps/winrt-notification) |  |
@@ -467,8 +460,10 @@ _577 个依赖_
 | `tinytemplate` | 1.2.1 | [github.com/bheisler/TinyTemplate](https://github.com/bheisler/TinyTemplate) |  |
 | `tokio-rustls` | 0.26.6 | [github.com/rustls/tokio-rustls](https://github.com/rustls/tokio-rustls) |  |
 | `toml` | 0.8.23 | [github.com/toml-rs/toml](https://github.com/toml-rs/toml) |  |
+| `toml` | 0.9.12+spec-1.1.0 | [github.com/toml-rs/toml](https://github.com/toml-rs/toml) |  |
 | `toml` | 1.2.3+spec-1.1.0 | [github.com/toml-rs/toml](https://github.com/toml-rs/toml) |  |
 | `toml_datetime` | 0.6.11 | [github.com/toml-rs/toml](https://github.com/toml-rs/toml) |  |
+| `toml_datetime` | 0.7.5+spec-1.1.0 | [github.com/toml-rs/toml](https://github.com/toml-rs/toml) |  |
 | `toml_datetime` | 1.1.3+spec-1.1.0 | [github.com/toml-rs/toml](https://github.com/toml-rs/toml) |  |
 | `toml_edit` | 0.22.27 | [github.com/toml-rs/toml](https://github.com/toml-rs/toml) |  |
 | `toml_edit` | 0.25.21+spec-1.1.0 | [github.com/toml-rs/toml](https://github.com/toml-rs/toml) |  |
@@ -485,19 +480,21 @@ _577 个依赖_
 | `unicase` | 2.10.0 | [github.com/seanmonstar/unicase](https://github.com/seanmonstar/unicase) |  |
 | `unicode-bidi` | 0.3.18 | [github.com/servo/unicode-bidi](https://github.com/servo/unicode-bidi) |  |
 | `unicode-id` | 0.3.7 | [github.com/Boshen/unicode-id](https://github.com/Boshen/unicode-id) |  |
+| `unicode-properties` | 0.1.3 | [github.com/unicode-rs/unicode-properties](https://github.com/unicode-rs/unicode-properties) |  |
 | `unicode-script` | 0.5.9 | [github.com/unicode-rs/unicode-script](https://github.com/unicode-rs/unicode-script) |  |
-| `unicode-segmentation` | 1.13.3 | [github.com/unicode-rs/unicode-segmentation](https://github.com/unicode-rs/unicode-segmentation) |  |
+| `unicode-segmentation` | 1.14.0 | [github.com/unicode-rs/unicode-segmentation](https://github.com/unicode-rs/unicode-segmentation) |  |
 | `unicode-vo` | 0.1.0 | [github.com/RazrFalcon/unicode-vo](https://github.com/RazrFalcon/unicode-vo) |  |
 | `unicode-width` | 0.1.14 | [github.com/unicode-rs/unicode-width](https://github.com/unicode-rs/unicode-width) |  |
 | `unicode-width` | 0.2.3 | [github.com/unicode-rs/unicode-width](https://github.com/unicode-rs/unicode-width) |  |
 | `universal-hash` | 0.6.1 | [github.com/RustCrypto/traits](https://github.com/RustCrypto/traits) |  |
-| `ureq` | 3.5.2 | [github.com/algesten/ureq](https://github.com/algesten/ureq) |  |
-| `ureq-proto` | 0.7.1 | [github.com/algesten/ureq-proto](https://github.com/algesten/ureq-proto) |  |
+| `ureq` | 3.6.0 | [github.com/algesten/ureq](https://github.com/algesten/ureq) |  |
+| `ureq-proto` | 0.7.2 | [github.com/algesten/ureq-proto](https://github.com/algesten/ureq-proto) |  |
 | `url` | 2.5.9 | [github.com/servo/rust-url](https://github.com/servo/rust-url) |  |
 | `usvg` | 0.49.0 | [github.com/linebender/resvg](https://github.com/linebender/resvg) |  |
 | `utf-8` | 0.7.6 | [github.com/SimonSapin/rust-utf8](https://github.com/SimonSapin/rust-utf8) |  |
 | `utf8-zero` | 0.8.1 | [github.com/algesten/utf8-zero](https://github.com/algesten/utf8-zero) |  |
 | `utf8_iter` | 1.1.0 | [github.com/hsivonen/utf8_iter](https://github.com/hsivonen/utf8_iter) |  |
+| `utf8parse` | 0.2.2 | [github.com/alacritty/vte](https://github.com/alacritty/vte) |  |
 | `utf_types` | 1.0.0 | [github.com/hsivonen/utf_types](https://github.com/hsivonen/utf_types) |  |
 | `uuid` | 1.29.3 | [github.com/uuid-rs/uuid](https://github.com/uuid-rs/uuid) |  |
 | `version_check` | 0.9.5 | [github.com/SergioBenitez/version_check](https://github.com/SergioBenitez/version_check) |  |
@@ -514,15 +511,17 @@ _577 个依赖_
 | `web-sys` | 0.3.107 | [github.com/wasm-bindgen/wasm-bindgen/tree/master/crates/web-sys](https://github.com/wasm-bindgen/wasm-bindgen/tree/master/crates/web-sys) |  |
 | `web-time` | 1.1.0 | [github.com/daxpedda/web-time](https://github.com/daxpedda/web-time) |  |
 | `weezl` | 0.1.12 | [github.com/image-rs/weezl](https://github.com/image-rs/weezl) |  |
-| `wgpu` | 30.0.2 | [github.com/gfx-rs/wgpu](https://github.com/gfx-rs/wgpu) |  |
-| `wgpu-core` | 30.0.2 | [github.com/gfx-rs/wgpu](https://github.com/gfx-rs/wgpu) |  |
-| `wgpu-core-deps-apple` | 30.0.2 | [github.com/gfx-rs/wgpu](https://github.com/gfx-rs/wgpu) |  |
-| `wgpu-core-deps-emscripten` | 30.0.2 | [github.com/gfx-rs/wgpu](https://github.com/gfx-rs/wgpu) |  |
-| `wgpu-core-deps-wasm` | 30.0.2 | [github.com/gfx-rs/wgpu](https://github.com/gfx-rs/wgpu) |  |
-| `wgpu-core-deps-windows-linux-android` | 30.0.2 | [github.com/gfx-rs/wgpu](https://github.com/gfx-rs/wgpu) |  |
-| `wgpu-hal` | 30.0.2 | [github.com/gfx-rs/wgpu](https://github.com/gfx-rs/wgpu) |  |
-| `wgpu-naga-bridge` | 30.0.2 | [github.com/gfx-rs/wgpu](https://github.com/gfx-rs/wgpu) |  |
-| `wgpu-types` | 30.0.2 | [github.com/gfx-rs/wgpu](https://github.com/gfx-rs/wgpu) |  |
+| `wgpu` | 31.0.1 | [github.com/gfx-rs/wgpu](https://github.com/gfx-rs/wgpu) |  |
+| `wgpu-core` | 31.0.1 | [github.com/gfx-rs/wgpu](https://github.com/gfx-rs/wgpu) |  |
+| `wgpu-core-deps-apple` | 31.0.1 | [github.com/gfx-rs/wgpu](https://github.com/gfx-rs/wgpu) |  |
+| `wgpu-core-deps-emscripten` | 31.0.1 | [github.com/gfx-rs/wgpu](https://github.com/gfx-rs/wgpu) |  |
+| `wgpu-core-deps-linux-android-bsd` | 31.0.1 | [github.com/gfx-rs/wgpu](https://github.com/gfx-rs/wgpu) |  |
+| `wgpu-core-deps-wasm` | 31.0.1 | [github.com/gfx-rs/wgpu](https://github.com/gfx-rs/wgpu) |  |
+| `wgpu-core-deps-windows` | 31.0.1 | [github.com/gfx-rs/wgpu](https://github.com/gfx-rs/wgpu) |  |
+| `wgpu-hal` | 31.0.1 | [github.com/gfx-rs/wgpu](https://github.com/gfx-rs/wgpu) |  |
+| `wgpu-naga-bridge` | 31.0.1 | [github.com/gfx-rs/wgpu](https://github.com/gfx-rs/wgpu) |  |
+| `wgpu-sync` | 31.0.1 | [github.com/gfx-rs/wgpu](https://github.com/gfx-rs/wgpu) |  |
+| `wgpu-types` | 31.0.1 | [github.com/gfx-rs/wgpu](https://github.com/gfx-rs/wgpu) |  |
 | `winapi` | 0.3.9 | [github.com/retep998/winapi-rs](https://github.com/retep998/winapi-rs) |  |
 | `winapi-i686-pc-windows-gnu` | 0.4.0 | [github.com/retep998/winapi-rs](https://github.com/retep998/winapi-rs) |  |
 | `winapi-x86_64-pc-windows-gnu` | 0.4.0 | [github.com/retep998/winapi-rs](https://github.com/retep998/winapi-rs) |  |
@@ -542,50 +541,43 @@ _577 个依赖_
 | `windows-interface` | 0.59.3 | [github.com/microsoft/windows-rs](https://github.com/microsoft/windows-rs) |  |
 | `windows-link` | 0.1.3 | [github.com/microsoft/windows-rs](https://github.com/microsoft/windows-rs) |  |
 | `windows-link` | 0.2.1 | [github.com/microsoft/windows-rs](https://github.com/microsoft/windows-rs) |  |
+| `windows-link` | 0.100.0 | [github.com/microsoft/windows-rs](https://github.com/microsoft/windows-rs) |  |
 | `windows-link` | 0.101.0 | [github.com/microsoft/windows-rs](https://github.com/microsoft/windows-rs) |  |
 | `windows-numerics` | 0.2.0 | [github.com/microsoft/windows-rs](https://github.com/microsoft/windows-rs) |  |
 | `windows-numerics` | 0.3.1 | [github.com/microsoft/windows-rs](https://github.com/microsoft/windows-rs) |  |
-| `windows-registry` | 0.4.0 | [github.com/microsoft/windows-rs](https://github.com/microsoft/windows-rs) |  |
 | `windows-registry` | 0.6.1 | [github.com/microsoft/windows-rs](https://github.com/microsoft/windows-rs) |  |
+| `windows-registry` | 0.101.0 | [github.com/microsoft/windows-rs](https://github.com/microsoft/windows-rs) |  |
 | `windows-result` | 0.1.2 | [github.com/microsoft/windows-rs](https://github.com/microsoft/windows-rs) |  |
 | `windows-result` | 0.3.4 | [github.com/microsoft/windows-rs](https://github.com/microsoft/windows-rs) |  |
 | `windows-result` | 0.4.1 | [github.com/microsoft/windows-rs](https://github.com/microsoft/windows-rs) |  |
-| `windows-strings` | 0.3.1 | [github.com/microsoft/windows-rs](https://github.com/microsoft/windows-rs) |  |
+| `windows-result` | 0.101.0 | [github.com/microsoft/windows-rs](https://github.com/microsoft/windows-rs) |  |
 | `windows-strings` | 0.4.2 | [github.com/microsoft/windows-rs](https://github.com/microsoft/windows-rs) |  |
 | `windows-strings` | 0.5.1 | [github.com/microsoft/windows-rs](https://github.com/microsoft/windows-rs) |  |
+| `windows-strings` | 0.101.0 | [github.com/microsoft/windows-rs](https://github.com/microsoft/windows-rs) |  |
 | `windows-sys` | 0.48.0 | [github.com/microsoft/windows-rs](https://github.com/microsoft/windows-rs) |  |
 | `windows-sys` | 0.52.0 | [github.com/microsoft/windows-rs](https://github.com/microsoft/windows-rs) |  |
 | `windows-sys` | 0.61.2 | [github.com/microsoft/windows-rs](https://github.com/microsoft/windows-rs) |  |
 | `windows-sys` | 0.101.0 | [github.com/microsoft/windows-rs](https://github.com/microsoft/windows-rs) |  |
 | `windows-targets` | 0.48.5 | [github.com/microsoft/windows-rs](https://github.com/microsoft/windows-rs) |  |
 | `windows-targets` | 0.52.6 | [github.com/microsoft/windows-rs](https://github.com/microsoft/windows-rs) |  |
-| `windows-targets` | 0.53.5 | [github.com/microsoft/windows-rs](https://github.com/microsoft/windows-rs) |  |
 | `windows-threading` | 0.1.0 | [github.com/microsoft/windows-rs](https://github.com/microsoft/windows-rs) |  |
 | `windows-threading` | 0.2.1 | [github.com/microsoft/windows-rs](https://github.com/microsoft/windows-rs) |  |
 | `windows-version` | 0.1.7 | [github.com/microsoft/windows-rs](https://github.com/microsoft/windows-rs) |  |
 | `windows_aarch64_gnullvm` | 0.48.5 | [github.com/microsoft/windows-rs](https://github.com/microsoft/windows-rs) |  |
 | `windows_aarch64_gnullvm` | 0.52.6 | [github.com/microsoft/windows-rs](https://github.com/microsoft/windows-rs) |  |
-| `windows_aarch64_gnullvm` | 0.53.1 | [github.com/microsoft/windows-rs](https://github.com/microsoft/windows-rs) |  |
 | `windows_aarch64_msvc` | 0.48.5 | [github.com/microsoft/windows-rs](https://github.com/microsoft/windows-rs) |  |
 | `windows_aarch64_msvc` | 0.52.6 | [github.com/microsoft/windows-rs](https://github.com/microsoft/windows-rs) |  |
-| `windows_aarch64_msvc` | 0.53.1 | [github.com/microsoft/windows-rs](https://github.com/microsoft/windows-rs) |  |
 | `windows_i686_gnu` | 0.48.5 | [github.com/microsoft/windows-rs](https://github.com/microsoft/windows-rs) |  |
 | `windows_i686_gnu` | 0.52.6 | [github.com/microsoft/windows-rs](https://github.com/microsoft/windows-rs) |  |
-| `windows_i686_gnu` | 0.53.1 | [github.com/microsoft/windows-rs](https://github.com/microsoft/windows-rs) |  |
 | `windows_i686_gnullvm` | 0.52.6 | [github.com/microsoft/windows-rs](https://github.com/microsoft/windows-rs) |  |
-| `windows_i686_gnullvm` | 0.53.1 | [github.com/microsoft/windows-rs](https://github.com/microsoft/windows-rs) |  |
 | `windows_i686_msvc` | 0.48.5 | [github.com/microsoft/windows-rs](https://github.com/microsoft/windows-rs) |  |
 | `windows_i686_msvc` | 0.52.6 | [github.com/microsoft/windows-rs](https://github.com/microsoft/windows-rs) |  |
-| `windows_i686_msvc` | 0.53.1 | [github.com/microsoft/windows-rs](https://github.com/microsoft/windows-rs) |  |
 | `windows_x86_64_gnu` | 0.48.5 | [github.com/microsoft/windows-rs](https://github.com/microsoft/windows-rs) |  |
 | `windows_x86_64_gnu` | 0.52.6 | [github.com/microsoft/windows-rs](https://github.com/microsoft/windows-rs) |  |
-| `windows_x86_64_gnu` | 0.53.1 | [github.com/microsoft/windows-rs](https://github.com/microsoft/windows-rs) |  |
 | `windows_x86_64_gnullvm` | 0.48.5 | [github.com/microsoft/windows-rs](https://github.com/microsoft/windows-rs) |  |
 | `windows_x86_64_gnullvm` | 0.52.6 | [github.com/microsoft/windows-rs](https://github.com/microsoft/windows-rs) |  |
-| `windows_x86_64_gnullvm` | 0.53.1 | [github.com/microsoft/windows-rs](https://github.com/microsoft/windows-rs) |  |
 | `windows_x86_64_msvc` | 0.48.5 | [github.com/microsoft/windows-rs](https://github.com/microsoft/windows-rs) |  |
 | `windows_x86_64_msvc` | 0.52.6 | [github.com/microsoft/windows-rs](https://github.com/microsoft/windows-rs) |  |
-| `windows_x86_64_msvc` | 0.53.1 | [github.com/microsoft/windows-rs](https://github.com/microsoft/windows-rs) |  |
 | `wio` | 0.2.2 | [github.com/retep998/wio-rs](https://github.com/retep998/wio-rs) |  |
 | `x11rb` | 0.13.2 | [github.com/psychon/x11rb](https://github.com/psychon/x11rb) |  |
 | `x11rb-protocol` | 0.13.2 | [github.com/psychon/x11rb](https://github.com/psychon/x11rb) |  |
@@ -593,6 +585,7 @@ _577 个依赖_
 | `x509-parser` | 0.18.1 | [github.com/rusticata/x509-parser.git](https://github.com/rusticata/x509-parser.git) |  |
 | `xml5ever` | 0.18.1 | [github.com/servo/html5ever](https://github.com/servo/html5ever) |  |
 | `yazi` | 0.2.2 | [github.com/dfrg/yazi](https://github.com/dfrg/yazi) |  |
+| `zed-font-kit` | 0.3.0 | [github.com/servo/font-kit](https://github.com/servo/font-kit) |  |
 | `zed-font-kit` | 0.14.1-zed | [github.com/servo/font-kit](https://github.com/servo/font-kit) |  |
 | `zeno` | 0.3.3 | [github.com/dfrg/zeno](https://github.com/dfrg/zeno) |  |
 | `zeroize` | 1.9.2 | [github.com/RustCrypto/utils](https://github.com/RustCrypto/utils) |  |
@@ -600,7 +593,7 @@ _577 个依赖_
 
 ### MIT
 
-_223 个依赖_
+_220 个依赖_
 
 | 依赖 | 版本 | 来源 | 备注 |
 | --- | --- | --- | --- |
@@ -608,19 +601,18 @@ _223 个依赖_
 | `alloca` | 0.4.0 | [github.com/playXE/alloca-rs](https://github.com/playXE/alloca-rs) |  |
 | `arg_enum_proc_macro` | 0.3.4 | [github.com/lu-zero/arg_enum_proc_macro](https://github.com/lu-zero/arg_enum_proc_macro) |  |
 | `ashpd` | 0.13.13 | [github.com/bilelmoussaoui/ashpd](https://github.com/bilelmoussaoui/ashpd) |  |
+| `ashpd` | 0.14.3 | [github.com/bilelmoussaoui/ashpd](https://github.com/bilelmoussaoui/ashpd) |  |
 | `async-tungstenite` | 0.29.1 | [github.com/sdroege/async-tungstenite](https://github.com/sdroege/async-tungstenite) |  |
 | `av-scenechange` | 0.14.1 | [github.com/rust-av/av-scenechange](https://github.com/rust-av/av-scenechange) |  |
 | `base62` | 2.2.6 | [github.com/fbernier/base62](https://github.com/fbernier/base62) |  |
-| `block` | 0.1.6 | [http://github.com/SSheldon/rust-block](http://github.com/SSheldon/rust-block) |  |
 | `block2` | 0.5.1 | [github.com/madsmtm/objc2](https://github.com/madsmtm/objc2) |  |
 | `block2` | 0.6.2 | [github.com/madsmtm/objc2](https://github.com/madsmtm/objc2) |  |
 | `built` | 0.8.1 | [github.com/lukaslueg/built](https://github.com/lukaslueg/built) |  |
 | `bytes` | 1.12.2 | [github.com/tokio-rs/bytes](https://github.com/tokio-rs/bytes) |  |
 | `calloop` | 0.14.5 | [github.com/Smithay/calloop](https://github.com/Smithay/calloop) |  |
-| `calloop-wayland-source` | 0.4.1 | [github.com/smithay/calloop-wayland-source](https://github.com/smithay/calloop-wayland-source) |  |
+| `calloop-wayland-source` | 0.4.2 | [github.com/smithay/calloop-wayland-source](https://github.com/smithay/calloop-wayland-source) |  |
 | `cfg_aliases` | 0.2.2 | [github.com/katharostech/cfg_aliases](https://github.com/katharostech/cfg_aliases) |  |
 | `color_quant` | 1.1.0 | [github.com/image-rs/color_quant.git](https://github.com/image-rs/color_quant.git) |  |
-| `combine` | 4.6.9 | [github.com/Marwes/combine](https://github.com/Marwes/combine) |  |
 | `convert_case` | 0.10.0 | [github.com/rutrum/convert-case](https://github.com/rutrum/convert-case) |  |
 | `convert_case` | 0.11.0 | [github.com/rutrum/convert-case](https://github.com/rutrum/convert-case) |  |
 | `core_maths` | 0.1.1 | [github.com/robertbastian/core_maths](https://github.com/robertbastian/core_maths) |  |
@@ -628,7 +620,6 @@ _223 个依赖_
 | `data-encoding` | 2.11.1 | [github.com/ia0/data-encoding](https://github.com/ia0/data-encoding) |  |
 | `derive_more` | 2.1.1 | [github.com/JelteF/derive_more](https://github.com/JelteF/derive_more) |  |
 | `derive_more-impl` | 2.1.1 | [github.com/JelteF/derive_more](https://github.com/JelteF/derive_more) |  |
-| `dispatch` | 0.2.0 | [http://github.com/SSheldon/rust-dispatch](http://github.com/SSheldon/rust-dispatch) |  |
 | `dlib` | 0.5.3 | [github.com/elinorbgr/dlib](https://github.com/elinorbgr/dlib) |  |
 | `ed25519-compact` | 2.6.1 | [github.com/jedisct1/rust-ed25519-compact](https://github.com/jedisct1/rust-ed25519-compact) |  |
 | `embed-resource` | 3.0.12 | [github.com/nabijaczleweli/rust-embed-resource](https://github.com/nabijaczleweli/rust-embed-resource) |  |
@@ -639,22 +630,21 @@ _223 个依赖_
 | `filedescriptor` | 0.8.3 | [github.com/wezterm/wezterm](https://github.com/wezterm/wezterm) |  |
 | `float-cmp` | 0.9.0 | [github.com/mikedilger/float-cmp](https://github.com/mikedilger/float-cmp) |  |
 | `fluent-uri` | 0.1.4 | [github.com/yescallop/fluent-uri-rs](https://github.com/yescallop/fluent-uri-rs) |  |
-| `fontconfig-parser` | 0.5.8 | [github.com/Riey/fontconfig-parser](https://github.com/Riey/fontconfig-parser) |  |
+| `fontconfig-parser` | 0.5.9 | [github.com/Riey/fontconfig-parser](https://github.com/Riey/fontconfig-parser) |  |
 | `fontdb` | 0.23.0 | [github.com/RazrFalcon/fontdb](https://github.com/RazrFalcon/fontdb) |  |
 | `fontdb` | 0.24.0 | [github.com/RazrFalcon/fontdb](https://github.com/RazrFalcon/fontdb) |  |
 | `freetype-sys` | 0.20.1 | [github.com/PistonDevelopers/freetype-sys.git](https://github.com/PistonDevelopers/freetype-sys.git) |  |
-| `fs_extra` | 1.3.0 | [github.com/webdesus/fs_extra](https://github.com/webdesus/fs_extra) |  |
 | `generic-array` | 0.14.7 | [github.com/fizyk20/generic-array.git](https://github.com/fizyk20/generic-array.git) |  |
 | `globwalk` | 0.8.1 | [github.com/gilnaa/globwalk](https://github.com/gilnaa/globwalk) |  |
 | `h2` | 0.4.21 | [github.com/hyperium/h2](https://github.com/hyperium/h2) |  |
-| `h3` | 0.0.8 | [github.com/hyperium/h3](https://github.com/hyperium/h3) |  |
-| `h3-quinn` | 0.0.10 | [github.com/hyperium/h3](https://github.com/hyperium/h3) |  |
+| `h3` | 0.0.9 | [github.com/hyperium/h3](https://github.com/hyperium/h3) |  |
+| `h3-quinn` | 0.0.12 | [github.com/hyperium/h3](https://github.com/hyperium/h3) |  |
 | `harfrust` | 0.5.2 | [github.com/harfbuzz/harfrust](https://github.com/harfbuzz/harfrust) |  |
 | `harfrust` | 0.12.0 | [github.com/harfbuzz/harfrust](https://github.com/harfbuzz/harfrust) |  |
 | `http-body` | 1.1.0 | [github.com/hyperium/http-body](https://github.com/hyperium/http-body) |  |
 | `http-body-util` | 0.1.5 | [github.com/hyperium/http-body](https://github.com/hyperium/http-body) |  |
-| `hyper` | 1.13.0 | [github.com/hyperium/hyper](https://github.com/hyperium/hyper) |  |
-| `hyper-util` | 0.1.21 | [github.com/hyperium/hyper-util](https://github.com/hyperium/hyper-util) |  |
+| `hyper` | 1.13.1 | [github.com/hyperium/hyper](https://github.com/hyperium/hyper) |  |
+| `hyper-util` | 0.1.22 | [github.com/hyperium/hyper-util](https://github.com/hyperium/hyper-util) |  |
 | `imagesize` | 0.15.0 | [github.com/Roughsketch/imagesize](https://github.com/Roughsketch/imagesize) |  |
 | `interpolate_name` | 0.2.4 | [github.com/lu-zero/interpolate_name](https://github.com/lu-zero/interpolate_name) |  |
 | `is-docker` | 0.2.0 | [github.com/TheLarkInn/is-docker](https://github.com/TheLarkInn/is-docker) |  |
@@ -665,22 +655,19 @@ _223 个依赖_
 | `libredox` | 0.1.25 | [gitlab.redox-os.org/redox-os/libredox.git](https://gitlab.redox-os.org/redox-os/libredox.git) |  |
 | `loop9` | 0.1.5 | [gitlab.com/kornelski/loop9.git](https://gitlab.com/kornelski/loop9.git) |  |
 | `lsp-types` | 0.97.0 | [github.com/gluon-lang/lsp-types](https://github.com/gluon-lang/lsp-types) |  |
-| `malloc_buf` | 0.0.6 | [github.com/SSheldon/malloc_buf](https://github.com/SSheldon/malloc_buf) |  |
 | `markdown` | 1.0.0 | [github.com/wooorm/markdown-rs](https://github.com/wooorm/markdown-rs) |  |
 | `matchers` | 0.2.0 | [github.com/hawkw/matchers](https://github.com/hawkw/matchers) |  |
 | `maybe-rayon` | 0.1.1 | [github.com/shssoichiro/maybe-rayon](https://github.com/shssoichiro/maybe-rayon) |  |
 | `memoffset` | 0.9.1 | [github.com/Gilnaa/memoffset](https://github.com/Gilnaa/memoffset) |  |
 | `mime_guess` | 2.0.5 | [github.com/abonander/mime_guess](https://github.com/abonander/mime_guess) |  |
 | `minisign-verify` | 0.2.5 | [github.com/jedisct1/rust-minisign-verify](https://github.com/jedisct1/rust-minisign-verify) |  |
-| `mio` | 1.2.5 | [github.com/tokio-rs/mio](https://github.com/tokio-rs/mio) |  |
+| `mio` | 1.2.6 | [github.com/tokio-rs/mio](https://github.com/tokio-rs/mio) |  |
 | `new_debug_unreachable` | 1.0.6 | [github.com/mbrubeck/rust-debug-unreachable](https://github.com/mbrubeck/rust-debug-unreachable) |  |
 | `nix` | 0.32.0 | [github.com/nix-rust/nix](https://github.com/nix-rust/nix) |  |
 | `nom` | 7.1.3 | [github.com/Geal/nom](https://github.com/Geal/nom) |  |
 | `nom` | 8.0.0 | [github.com/rust-bakery/nom](https://github.com/rust-bakery/nom) |  |
 | `noop_proc_macro` | 0.3.0 | [github.com/lu-zero/noop_proc_macro](https://github.com/lu-zero/noop_proc_macro) |  |
 | `nu-ansi-term` | 0.50.3 | [github.com/nushell/nu-ansi-term](https://github.com/nushell/nu-ansi-term) |  |
-| `objc` | 0.2.7 | [http://github.com/SSheldon/rust-objc](http://github.com/SSheldon/rust-objc) |  |
-| `objc-foundation` | 0.1.1 | [http://github.com/SSheldon/rust-objc-foundation](http://github.com/SSheldon/rust-objc-foundation) |  |
 | `objc-sys` | 0.3.5 | [github.com/madsmtm/objc2](https://github.com/madsmtm/objc2) |  |
 | `objc2` | 0.5.3 | [github.com/madsmtm/objc2](https://github.com/madsmtm/objc2) |  |
 | `objc2` | 0.6.5 | [github.com/madsmtm/objc2](https://github.com/madsmtm/objc2) |  |
@@ -692,9 +679,7 @@ _223 个依赖_
 | `objc2-foundation` | 0.3.2 | [github.com/madsmtm/objc2](https://github.com/madsmtm/objc2) |  |
 | `objc2-metal` | 0.2.2 | [github.com/madsmtm/objc2](https://github.com/madsmtm/objc2) |  |
 | `objc2-quartz-core` | 0.2.2 | [github.com/madsmtm/objc2](https://github.com/madsmtm/objc2) |  |
-| `objc_exception` | 0.1.2 | [http://github.com/SSheldon/rust-objc-exception](http://github.com/SSheldon/rust-objc-exception) |  |
-| `objc_id` | 0.1.1 | [http://github.com/SSheldon/rust-objc-id](http://github.com/SSheldon/rust-objc-id) |  |
-| `oo7` | 0.6.0 | [github.com/linux-credentials/oo7](https://github.com/linux-credentials/oo7) |  |
+| `oo7` | 0.7.3 | [github.com/linux-credentials/oo7](https://github.com/linux-credentials/oo7) |  |
 | `oorandom` | 11.1.5 | [hg.sr.ht/~icefox/oorandom](https://hg.sr.ht/~icefox/oorandom) |  |
 | `open` | 5.4.5 | [github.com/Byron/open-rs](https://github.com/Byron/open-rs) |  |
 | `ordered-float` | 2.10.1 | [github.com/reem/rust-ordered-float](https://github.com/reem/rust-ordered-float) |  |
@@ -731,7 +716,7 @@ _223 个依赖_
 | `rust-i18n` | 4.2.4 | [github.com/longbridge/rust-i18n](https://github.com/longbridge/rust-i18n) |  |
 | `rust-i18n-macro` | 4.2.4 | [github.com/longbridge/rust-i18n](https://github.com/longbridge/rust-i18n) |  |
 | `rust-i18n-support` | 4.2.4 | [github.com/longbridge/rust-i18n](https://github.com/longbridge/rust-i18n) |  |
-| `schannel` | 0.1.30 | [github.com/steffengy/schannel-rs](https://github.com/steffengy/schannel-rs) |  |
+| `schannel` | 0.1.31 | [github.com/steffengy/schannel-rs](https://github.com/steffengy/schannel-rs) |  |
 | `schemars` | 1.2.3 | [github.com/GREsau/schemars](https://github.com/GREsau/schemars) |  |
 | `schemars_derive` | 1.2.3 | [github.com/GREsau/schemars](https://github.com/GREsau/schemars) |  |
 | `seahash` | 4.1.0 | [gitlab.redox-os.org/redox-os/seahash](https://gitlab.redox-os.org/redox-os/seahash) |  |
@@ -753,12 +738,10 @@ _223 个依赖_
 | `synstructure` | 0.13.2 | [github.com/mystor/synstructure](https://github.com/mystor/synstructure) |  |
 | `synstructure` | 0.14.0 | [github.com/mystor/synstructure](https://github.com/mystor/synstructure) |  |
 | `sysinfo` | 0.31.4 | [github.com/GuillaumeGomez/sysinfo](https://github.com/GuillaumeGomez/sysinfo) |  |
-| `taffy` | 0.15.1 | [github.com/DioxusLabs/taffy](https://github.com/DioxusLabs/taffy) |  |
-| `tao-core-video-sys` | 0.2.0 | — |  |
+| `taffy` | 0.16.1 | [github.com/DioxusLabs/taffy](https://github.com/DioxusLabs/taffy) |  |
 | `tiff` | 0.11.3 | [github.com/image-rs/image-tiff](https://github.com/image-rs/image-tiff) |  |
-| `tokio` | 1.54.1 | [github.com/tokio-rs/tokio](https://github.com/tokio-rs/tokio) |  |
+| `tokio` | 1.54.2 | [github.com/tokio-rs/tokio](https://github.com/tokio-rs/tokio) |  |
 | `tokio-macros` | 2.7.2 | [github.com/tokio-rs/tokio](https://github.com/tokio-rs/tokio) |  |
-| `tokio-socks` | 0.5.3 | [github.com/sticnarf/tokio-socks](https://github.com/sticnarf/tokio-socks) |  |
 | `tokio-stream` | 0.1.19 | [github.com/tokio-rs/tokio](https://github.com/tokio-rs/tokio) |  |
 | `tokio-tungstenite` | 0.30.0 | [github.com/snapview/tokio-tungstenite](https://github.com/snapview/tokio-tungstenite) |  |
 | `tokio-util` | 0.7.20 | [github.com/tokio-rs/tokio](https://github.com/tokio-rs/tokio) |  |
@@ -766,12 +749,12 @@ _223 个依赖_
 | `tower-http` | 0.6.11 | [github.com/tower-rs/tower-http](https://github.com/tower-rs/tower-http) |  |
 | `tower-layer` | 0.3.3 | [github.com/tower-rs/tower](https://github.com/tower-rs/tower) |  |
 | `tower-service` | 0.3.3 | [github.com/tower-rs/tower](https://github.com/tower-rs/tower) |  |
-| `tracing` | 0.1.44 | [github.com/tokio-rs/tracing](https://github.com/tokio-rs/tracing) |  |
-| `tracing-attributes` | 0.1.31 | [github.com/tokio-rs/tracing](https://github.com/tokio-rs/tracing) |  |
-| `tracing-core` | 0.1.36 | [github.com/tokio-rs/tracing](https://github.com/tokio-rs/tracing) |  |
+| `tracing` | 0.1.45 | [github.com/tokio-rs/tracing](https://github.com/tokio-rs/tracing) |  |
+| `tracing-attributes` | 0.1.32 | [github.com/tokio-rs/tracing](https://github.com/tokio-rs/tracing) |  |
+| `tracing-core` | 0.1.37 | [github.com/tokio-rs/tracing](https://github.com/tokio-rs/tracing) |  |
 | `tracing-log` | 0.2.0 | [github.com/tokio-rs/tracing](https://github.com/tokio-rs/tracing) |  |
-| `tracing-subscriber` | 0.3.23 | [github.com/tokio-rs/tracing](https://github.com/tokio-rs/tracing) |  |
-| `tree-sitter` | 0.26.13 | [github.com/tree-sitter/tree-sitter](https://github.com/tree-sitter/tree-sitter) |  |
+| `tracing-subscriber` | 0.3.24 | [github.com/tokio-rs/tracing](https://github.com/tokio-rs/tracing) |  |
+| `tree-sitter` | 0.27.3 | [github.com/tree-sitter/tree-sitter](https://github.com/tree-sitter/tree-sitter) |  |
 | `tree-sitter-bash` | 0.23.3 | [github.com/tree-sitter/tree-sitter-bash](https://github.com/tree-sitter/tree-sitter-bash) |  |
 | `tree-sitter-html` | 0.23.2 | [github.com/tree-sitter/tree-sitter-html](https://github.com/tree-sitter/tree-sitter-html) |  |
 | `tree-sitter-javascript` | 0.23.1 | [github.com/tree-sitter/tree-sitter-javascript](https://github.com/tree-sitter/tree-sitter-javascript) |  |
@@ -794,7 +777,7 @@ _223 个依赖_
 | `wayland-protocols-wlr` | 0.3.12 | [github.com/smithay/wayland-rs](https://github.com/smithay/wayland-rs) |  |
 | `wayland-scanner` | 0.31.11 | [github.com/smithay/wayland-rs](https://github.com/smithay/wayland-rs) |  |
 | `wayland-sys` | 0.31.11 | [github.com/smithay/wayland-rs](https://github.com/smithay/wayland-rs) |  |
-| `which` | 8.0.6 | [github.com/harryfei/which-rs.git](https://github.com/harryfei/which-rs.git) |  |
+| `which` | 8.0.7 | [github.com/harryfei/which-rs.git](https://github.com/harryfei/which-rs.git) |  |
 | `windows-capture` | 1.5.0 | [github.com/NiiightmareXD/windows-capture](https://github.com/NiiightmareXD/windows-capture) |  |
 | `winnow` | 0.7.15 | [github.com/winnow-rs/winnow](https://github.com/winnow-rs/winnow) |  |
 | `winnow` | 1.0.5 | [github.com/winnow-rs/winnow](https://github.com/winnow-rs/winnow) |  |
@@ -805,6 +788,7 @@ _223 个依赖_
 | `xim-ctext` | 0.3.0 | [github.com/Riey/xim-rs](https://github.com/Riey/xim-rs) |  |
 | `xim-parser` | 0.2.2 | [github.com/Riey/xim-rs](https://github.com/Riey/xim-rs) |  |
 | `xkbcommon` | 0.8.0 | [github.com/rust-x-bindings/xkbcommon-rs](https://github.com/rust-x-bindings/xkbcommon-rs) |  |
+| `xkbcommon` | 0.9.0 | [github.com/rust-x-bindings/xkbcommon-rs](https://github.com/rust-x-bindings/xkbcommon-rs) |  |
 | `xml-rs` | 0.8.29 | [github.com/kornelski/xml-rs](https://github.com/kornelski/xml-rs) |  |
 | `xmlwriter` | 0.1.0 | [github.com/RazrFalcon/xmlwriter](https://github.com/RazrFalcon/xmlwriter) |  |
 | `y4m` | 0.8.0 | [github.com/image-rs/y4m.git](https://github.com/image-rs/y4m.git) |  |
@@ -819,22 +803,28 @@ _223 个依赖_
 | `zbus_utils` | 6.2.0 | [github.com/z-galaxy/zbus/](https://github.com/z-galaxy/zbus/) |  |
 | `zbus_xml` | 5.2.1 | [github.com/z-galaxy/zbus/](https://github.com/z-galaxy/zbus/) |  |
 | `zcheapstr` | 1.4.0 | [github.com/z-galaxy/zcheapstr/](https://github.com/z-galaxy/zcheapstr/) |  |
-| `zed-scap` | 0.0.8-zed | [github.com/helmerapp/scap](https://github.com/helmerapp/scap) |  |
+| `zed-scap` | 0.3.0 | [github.com/helmerapp/scap](https://github.com/helmerapp/scap) |  |
+| `zed-xim` | 0.3.0 | [github.com/Riey/xim-rs](https://github.com/Riey/xim-rs) |  |
 | `zed-xim` | 0.4.0-zed | [github.com/Riey/xim-rs](https://github.com/Riey/xim-rs) |  |
+| `zed-xim-ctext` | 0.3.0 | [github.com/Riey/xim-rs](https://github.com/Riey/xim-rs) |  |
+| `zed-xim-parser` | 0.3.0 | [github.com/Riey/xim-rs](https://github.com/Riey/xim-rs) |  |
+| `zgvariant` | 2.0.0 | [github.com/z-galaxy/zgvariant/](https://github.com/z-galaxy/zgvariant/) |  |
+| `zgvariant_derive` | 2.0.0 | [github.com/z-galaxy/zgvariant/](https://github.com/z-galaxy/zgvariant/) |  |
 | `zip` | 9.9.0 | [github.com/zip-rs/zip2](https://github.com/zip-rs/zip2) |  |
 | `zmij` | 1.0.23 | [github.com/dtolnay/zmij](https://github.com/dtolnay/zmij) |  |
-| `zruntime` | 0.2.4 | [github.com/z-galaxy/zruntime](https://github.com/z-galaxy/zruntime) |  |
+| `zocket` | 0.2.1 | [github.com/z-galaxy/zocket](https://github.com/z-galaxy/zocket) |  |
+| `zruntime` | 0.2.5 | [github.com/z-galaxy/zruntime](https://github.com/z-galaxy/zruntime) |  |
 | `zvariant` | 5.15.1 | [github.com/z-galaxy/zbus/](https://github.com/z-galaxy/zbus/) |  |
 | `zvariant_derive` | 5.15.1 | [github.com/z-galaxy/zbus/](https://github.com/z-galaxy/zbus/) |  |
 | `zvariant_utils` | 4.2.0 | [github.com/z-galaxy/zbus/](https://github.com/z-galaxy/zbus/) |  |
 
 ### Apache-2.0
 
-_58 个依赖_
+_59 个依赖_
 
 | 依赖 | 版本 | 来源 | 备注 |
 | --- | --- | --- | --- |
-| `borsh-derive` | 1.8.1 | [github.com/near/borsh-rs](https://github.com/near/borsh-rs) |  |
+| `borsh-derive` | 1.9.0 | [github.com/near/borsh-rs](https://github.com/near/borsh-rs) |  |
 | `ciborium` | 0.2.2 | [github.com/enarx/ciborium](https://github.com/enarx/ciborium) |  |
 | `ciborium-io` | 0.2.2 | [github.com/enarx/ciborium](https://github.com/enarx/ciborium) |  |
 | `ciborium-ll` | 0.2.2 | [github.com/enarx/ciborium](https://github.com/enarx/ciborium) |  |
@@ -843,43 +833,44 @@ _58 个依赖_
 | `gethostname` | 1.1.0 | [codeberg.org/swsnr/gethostname.rs.git](https://codeberg.org/swsnr/gethostname.rs.git) |  |
 | `gl_generator` | 0.14.0 | [github.com/brendanzab/gl-rs/](https://github.com/brendanzab/gl-rs/) |  |
 | `glutin_wgl_sys` | 0.6.1 | [github.com/rust-windowing/glutin](https://github.com/rust-windowing/glutin) |  |
-| `gpui-base` | 0.12.0 | [github.com/longbridge/gpui-kit](https://github.com/longbridge/gpui-kit) |  |
-| `gpui-component` | 0.12.0 | [github.com/longbridge/gpui-kit](https://github.com/longbridge/gpui-kit) |  |
-| `gpui-component-macros` | 0.12.0 | — |  |
-| `gpui-fast` | 0.1.20 | [github.com/longbridge/gpui-fast](https://github.com/longbridge/gpui-fast) |  |
-| `gpui-fast-apple` | 0.1.20 | [github.com/longbridge/gpui-fast](https://github.com/longbridge/gpui-fast) |  |
-| `gpui-fast-linux` | 0.1.20 | [github.com/longbridge/gpui-fast](https://github.com/longbridge/gpui-fast) |  |
-| `gpui-fast-macos` | 0.1.20 | [github.com/longbridge/gpui-fast](https://github.com/longbridge/gpui-fast) |  |
-| `gpui-fast-macros` | 0.1.20 | [github.com/longbridge/gpui-fast](https://github.com/longbridge/gpui-fast) |  |
-| `gpui-fast-platform` | 0.1.20 | [github.com/longbridge/gpui-fast](https://github.com/longbridge/gpui-fast) |  |
-| `gpui-fast-scheduler` | 0.1.20 | [github.com/longbridge/gpui-fast](https://github.com/longbridge/gpui-fast) |  |
-| `gpui-fast-web` | 0.1.20 | [github.com/longbridge/gpui-fast](https://github.com/longbridge/gpui-fast) |  |
-| `gpui-fast-wgpu` | 0.1.20 | [github.com/longbridge/gpui-fast](https://github.com/longbridge/gpui-fast) |  |
-| `gpui-fast-windows` | 0.1.20 | [github.com/longbridge/gpui-fast](https://github.com/longbridge/gpui-fast) |  |
-| `gpui-kit` | 0.12.0 | [github.com/longbridge/gpui-kit](https://github.com/longbridge/gpui-kit) |  |
-| `gpui-kit-assets` | 0.12.0 | [github.com/longbridge/gpui-kit](https://github.com/longbridge/gpui-kit) |  |
-| `gpui-pre` | 0.3.15 | [github.com/zed-industries/zed](https://github.com/zed-industries/zed) |  |
-| `gpui-pre-apple` | 0.3.15 | [github.com/zed-industries/zed](https://github.com/zed-industries/zed) |  |
-| `gpui-pre-bench-metrics` | 0.3.15 | [github.com/zed-industries/zed](https://github.com/zed-industries/zed) |  |
-| `gpui-pre-collections` | 0.3.15 | [github.com/zed-industries/zed](https://github.com/zed-industries/zed) |  |
-| `gpui-pre-derive-refineable` | 0.3.15 | [github.com/zed-industries/zed](https://github.com/zed-industries/zed) |  |
-| `gpui-pre-http-client` | 0.3.15 | [github.com/zed-industries/zed](https://github.com/zed-industries/zed) |  |
-| `gpui-pre-ios` | 0.3.15 | [github.com/zed-industries/zed](https://github.com/zed-industries/zed) |  |
-| `gpui-pre-linux` | 0.3.15 | [github.com/zed-industries/zed](https://github.com/zed-industries/zed) |  |
-| `gpui-pre-macos` | 0.3.15 | [github.com/zed-industries/zed](https://github.com/zed-industries/zed) |  |
-| `gpui-pre-macros` | 0.3.15 | [github.com/zed-industries/zed](https://github.com/zed-industries/zed) |  |
-| `gpui-pre-platform` | 0.3.15 | [github.com/zed-industries/zed](https://github.com/zed-industries/zed) |  |
-| `gpui-pre-refineable` | 0.3.15 | [github.com/zed-industries/zed](https://github.com/zed-industries/zed) |  |
-| `gpui-pre-scheduler` | 0.3.15 | [github.com/zed-industries/zed](https://github.com/zed-industries/zed) |  |
-| `gpui-pre-shared-string` | 0.3.15 | [github.com/zed-industries/zed](https://github.com/zed-industries/zed) |  |
-| `gpui-pre-sum-tree` | 0.3.15 | [github.com/zed-industries/zed](https://github.com/zed-industries/zed) |  |
-| `gpui-pre-util` | 0.3.15 | [github.com/zed-industries/zed](https://github.com/zed-industries/zed) |  |
-| `gpui-pre-web` | 0.3.15 | [github.com/zed-industries/zed](https://github.com/zed-industries/zed) |  |
-| `gpui-pre-wgpu` | 0.3.15 | [github.com/zed-industries/zed](https://github.com/zed-industries/zed) |  |
-| `gpui-pre-windows` | 0.3.15 | [github.com/zed-industries/zed](https://github.com/zed-industries/zed) |  |
-| `gpui-pre-ztracing` | 0.3.15 | [github.com/zed-industries/zed](https://github.com/zed-industries/zed) |  |
-| `gpui-pre-ztracing-macro` | 0.3.15 | [github.com/zed-industries/zed](https://github.com/zed-industries/zed) |  |
+| `gpui` | 0.3.0 | [github.com/zed-industries/gpui](https://github.com/zed-industries/gpui) |  |
+| `gpui-base` | 1.0.0 | [github.com/longbridge/gpui-kit](https://github.com/longbridge/gpui-kit) |  |
+| `gpui-component` | 1.0.0 | [github.com/longbridge/gpui-kit](https://github.com/longbridge/gpui-kit) |  |
+| `gpui-component-macros` | 1.0.0 | — |  |
+| `gpui-fast` | 0.1.23 | [github.com/longbridge/gpui-fast](https://github.com/longbridge/gpui-fast) |  |
+| `gpui-fast-apple` | 0.1.23 | [github.com/longbridge/gpui-fast](https://github.com/longbridge/gpui-fast) |  |
+| `gpui-fast-d3d11` | 0.1.23 | [github.com/longbridge/gpui-fast](https://github.com/longbridge/gpui-fast) |  |
+| `gpui-fast-ios` | 0.1.23 | [github.com/longbridge/gpui-fast](https://github.com/longbridge/gpui-fast) |  |
+| `gpui-fast-linux` | 0.1.23 | [github.com/longbridge/gpui-fast](https://github.com/longbridge/gpui-fast) |  |
+| `gpui-fast-macos` | 0.1.23 | [github.com/longbridge/gpui-fast](https://github.com/longbridge/gpui-fast) |  |
+| `gpui-fast-macros` | 0.1.23 | [github.com/longbridge/gpui-fast](https://github.com/longbridge/gpui-fast) |  |
+| `gpui-fast-platform` | 0.1.23 | [github.com/longbridge/gpui-fast](https://github.com/longbridge/gpui-fast) |  |
+| `gpui-fast-scheduler` | 0.1.23 | [github.com/longbridge/gpui-fast](https://github.com/longbridge/gpui-fast) |  |
+| `gpui-fast-web` | 0.1.23 | [github.com/longbridge/gpui-fast](https://github.com/longbridge/gpui-fast) |  |
+| `gpui-fast-wgpu` | 0.1.23 | [github.com/longbridge/gpui-fast](https://github.com/longbridge/gpui-fast) |  |
+| `gpui-fast-windows` | 0.1.23 | [github.com/longbridge/gpui-fast](https://github.com/longbridge/gpui-fast) |  |
+| `gpui-kit` | 1.0.0 | [github.com/longbridge/gpui-kit](https://github.com/longbridge/gpui-kit) |  |
+| `gpui-kit-assets` | 1.0.0 | [github.com/longbridge/gpui-kit](https://github.com/longbridge/gpui-kit) |  |
+| `gpui-macros` | 0.3.0 | [github.com/zed-industries/gpui](https://github.com/zed-industries/gpui) |  |
+| `gpui-pre-macros` | 0.3.16 | [github.com/zed-industries/zed](https://github.com/zed-industries/zed) |  |
 | `gpui-tokio` | 0.1.0 | — |  |
+| `gpui_bench_metrics` | 0.3.0 | [github.com/zed-industries/gpui](https://github.com/zed-industries/gpui) |  |
+| `gpui_derive_refineable` | 0.3.0 | [github.com/zed-industries/gpui](https://github.com/zed-industries/gpui) |  |
+| `gpui_http_client` | 0.3.0 | [github.com/zed-industries/gpui](https://github.com/zed-industries/gpui) |  |
+| `gpui_platform` | 0.3.0 | [github.com/zed-industries/gpui](https://github.com/zed-industries/gpui) |  |
+| `gpui_platform_apple` | 0.3.0 | [github.com/zed-industries/gpui](https://github.com/zed-industries/gpui) |  |
+| `gpui_platform_ios` | 0.3.0 | [github.com/zed-industries/gpui](https://github.com/zed-industries/gpui) |  |
+| `gpui_platform_linux` | 0.3.0 | [github.com/zed-industries/gpui](https://github.com/zed-industries/gpui) |  |
+| `gpui_platform_macos` | 0.3.0 | [github.com/zed-industries/gpui](https://github.com/zed-industries/gpui) |  |
+| `gpui_platform_web` | 0.3.0 | [github.com/zed-industries/gpui](https://github.com/zed-industries/gpui) |  |
+| `gpui_platform_windows` | 0.3.0 | [github.com/zed-industries/gpui](https://github.com/zed-industries/gpui) |  |
+| `gpui_refineable` | 0.3.0 | [github.com/zed-industries/gpui](https://github.com/zed-industries/gpui) |  |
+| `gpui_renderer_d3d11` | 0.3.0 | [github.com/zed-industries/gpui](https://github.com/zed-industries/gpui) |  |
+| `gpui_renderer_wgpu` | 0.3.0 | [github.com/zed-industries/gpui](https://github.com/zed-industries/gpui) |  |
+| `gpui_scheduler` | 0.3.0 | [github.com/zed-industries/gpui](https://github.com/zed-industries/gpui) |  |
+| `gpui_shared_string` | 0.3.0 | [github.com/zed-industries/gpui](https://github.com/zed-industries/gpui) |  |
+| `gpui_sum_tree` | 0.3.0 | [github.com/zed-industries/gpui](https://github.com/zed-industries/gpui) |  |
+| `gpui_util` | 0.3.0 | [github.com/zed-industries/gpui](https://github.com/zed-industries/gpui) |  |
 | `khronos_api` | 3.1.0 | [github.com/brendanzab/gl-rs/](https://github.com/brendanzab/gl-rs/) |  |
 | `miette` | 7.6.0 | [github.com/zkat/miette](https://github.com/zkat/miette) |  |
 | `miette-derive` | 7.6.0 | [github.com/zkat/miette](https://github.com/zkat/miette) |  |
@@ -888,22 +879,24 @@ _58 个依赖_
 | `prost-types` | 0.14.6 | [github.com/tokio-rs/prost](https://github.com/tokio-rs/prost) |  |
 | `rumqttc` | 0.25.1 | [github.com/bytebeamio/rumqtt](https://github.com/bytebeamio/rumqtt) |  |
 | `similar` | 2.7.0 | [github.com/mitsuhiko/similar](https://github.com/mitsuhiko/similar) |  |
-| `similar` | 3.2.1 | [github.com/mitsuhiko/similar](https://github.com/mitsuhiko/similar) |  |
+| `similar` | 3.3.0 | [github.com/mitsuhiko/similar](https://github.com/mitsuhiko/similar) |  |
 | `spirv` | 0.4.0+sdk-1.4.341.0 | [github.com/gfx-rs/rspirv](https://github.com/gfx-rs/rspirv) |  |
-| `sync_wrapper` | 1.0.2 | [github.com/Actyx/sync_wrapper](https://github.com/Actyx/sync_wrapper) |  |
+| `sync_wrapper` | 1.0.3 | [github.com/Actyx/sync_wrapper](https://github.com/Actyx/sync_wrapper) |  |
 | `unicode-linebreak` | 0.1.5 | [github.com/axelf4/unicode-linebreak](https://github.com/axelf4/unicode-linebreak) |  |
 
 ### Apache-2.0 OR MIT OR Zlib
 
-_29 个依赖_
+_31 个依赖_
 
 | 依赖 | 版本 | 来源 | 备注 |
 | --- | --- | --- | --- |
 | `bytemuck` | 1.25.2 | [github.com/Lokathor/bytemuck](https://github.com/Lokathor/bytemuck) |  |
 | `bytemuck_derive` | 1.12.1 | [github.com/Lokathor/bytemuck](https://github.com/Lokathor/bytemuck) |  |
 | `dispatch2` | 0.3.1 | [github.com/madsmtm/objc2](https://github.com/madsmtm/objc2) |  |
-| `glow` | 0.17.0 | [github.com/grovesNL/glow](https://github.com/grovesNL/glow) |  |
+| `glow` | 0.18.0 | [github.com/grovesNL/glow](https://github.com/grovesNL/glow) |  |
 | `lru-slab` | 0.1.3 | [github.com/Ralith/lru-slab](https://github.com/Ralith/lru-slab) |  |
+| `macro_rules_attribute` | 0.2.3 | [github.com/danielhenrymantilla/macro_rules_attribute-rs](https://github.com/danielhenrymantilla/macro_rules_attribute-rs) |  |
+| `macro_rules_attribute-proc_macro` | 0.2.3 | [github.com/danielhenrymantilla/macro_rules_attribute-rs](https://github.com/danielhenrymantilla/macro_rules_attribute-rs) |  |
 | `miniz_oxide` | 0.8.9 | [github.com/Frommi/miniz_oxide/tree/master/miniz_oxide](https://github.com/Frommi/miniz_oxide/tree/master/miniz_oxide) |  |
 | `miniz_oxide` | 0.9.1 | [github.com/Frommi/miniz_oxide/tree/master/miniz_oxide](https://github.com/Frommi/miniz_oxide/tree/master/miniz_oxide) |  |
 | `objc2-app-kit` | 0.3.2 | [github.com/madsmtm/objc2](https://github.com/madsmtm/objc2) |  |
@@ -928,6 +921,35 @@ _29 个依赖_
 | `zune-core` | 0.5.4 | [github.com/etemesi254/zune-image](https://github.com/etemesi254/zune-image) |  |
 | `zune-inflate` | 0.2.54 | — |  |
 | `zune-jpeg` | 0.5.15 | [github.com/etemesi254/zune-image/tree/dev/crates/zune-jpeg](https://github.com/etemesi254/zune-image/tree/dev/crates/zune-jpeg) |  |
+
+### MIT OR Unlicense
+
+_22 个依赖_
+
+| 依赖 | 版本 | 来源 | 备注 |
+| --- | --- | --- | --- |
+| `aho-corasick` | 1.1.5 | [github.com/BurntSushi/aho-corasick](https://github.com/BurntSushi/aho-corasick) |  |
+| `byteorder` | 1.5.1 | [github.com/BurntSushi/byteorder](https://github.com/BurntSushi/byteorder) |  |
+| `byteorder-lite` | 0.1.0 | [github.com/image-rs/byteorder-lite](https://github.com/image-rs/byteorder-lite) |  |
+| `csv` | 1.4.0 | [github.com/BurntSushi/rust-csv](https://github.com/BurntSushi/rust-csv) |  |
+| `csv-core` | 0.1.13 | [github.com/BurntSushi/rust-csv](https://github.com/BurntSushi/rust-csv) |  |
+| `globset` | 0.4.22 | [github.com/BurntSushi/ripgrep/tree/master/crates/globset](https://github.com/BurntSushi/ripgrep/tree/master/crates/globset) |  |
+| `ignore` | 0.4.35 | [github.com/BurntSushi/ripgrep/tree/master/crates/ignore](https://github.com/BurntSushi/ripgrep/tree/master/crates/ignore) |  |
+| `jiff` | 0.2.46 | [github.com/BurntSushi/jiff](https://github.com/BurntSushi/jiff) |  |
+| `jiff` | 1.1.1 | [github.com/BurntSushi/jiff](https://github.com/BurntSushi/jiff) |  |
+| `jiff-core` | 0.1.8 | [github.com/BurntSushi/jiff](https://github.com/BurntSushi/jiff) |  |
+| `jiff-core` | 1.1.1 | [github.com/BurntSushi/jiff](https://github.com/BurntSushi/jiff) |  |
+| `jiff-static` | 0.2.46 | [github.com/BurntSushi/jiff](https://github.com/BurntSushi/jiff) |  |
+| `jiff-static` | 1.1.1 | [github.com/BurntSushi/jiff](https://github.com/BurntSushi/jiff) |  |
+| `jiff-tzdb` | 0.1.10 | [github.com/BurntSushi/jiff](https://github.com/BurntSushi/jiff) |  |
+| `jiff-tzdb` | 1.0.0 | [github.com/BurntSushi/jiff](https://github.com/BurntSushi/jiff) |  |
+| `jiff-tzdb-platform` | 0.1.3 | [github.com/BurntSushi/jiff](https://github.com/BurntSushi/jiff) |  |
+| `jiff-tzdb-platform` | 1.0.0 | [github.com/BurntSushi/jiff](https://github.com/BurntSushi/jiff) |  |
+| `memchr` | 2.8.4 | [github.com/BurntSushi/memchr](https://github.com/BurntSushi/memchr) |  |
+| `same-file` | 1.0.6 | [github.com/BurntSushi/same-file](https://github.com/BurntSushi/same-file) |  |
+| `termcolor` | 1.4.1 | [github.com/BurntSushi/termcolor](https://github.com/BurntSushi/termcolor) |  |
+| `walkdir` | 2.5.1 | [github.com/BurntSushi/walkdir](https://github.com/BurntSushi/walkdir) |  |
+| `winapi-util` | 0.1.11 | [github.com/BurntSushi/winapi-util](https://github.com/BurntSushi/winapi-util) |  |
 
 ### Unicode-3.0
 
@@ -958,33 +980,9 @@ _22 个依赖_
 | `zerovec` | 0.11.9 | [github.com/unicode-org/icu4x](https://github.com/unicode-org/icu4x) |  |
 | `zerovec-derive` | 0.11.7 | [github.com/unicode-org/icu4x](https://github.com/unicode-org/icu4x) |  |
 
-### MIT OR Unlicense
-
-_17 个依赖_
-
-| 依赖 | 版本 | 来源 | 备注 |
-| --- | --- | --- | --- |
-| `aho-corasick` | 1.1.5 | [github.com/BurntSushi/aho-corasick](https://github.com/BurntSushi/aho-corasick) |  |
-| `byteorder` | 1.5.1 | [github.com/BurntSushi/byteorder](https://github.com/BurntSushi/byteorder) |  |
-| `byteorder-lite` | 0.1.0 | [github.com/image-rs/byteorder-lite](https://github.com/image-rs/byteorder-lite) |  |
-| `csv` | 1.4.0 | [github.com/BurntSushi/rust-csv](https://github.com/BurntSushi/rust-csv) |  |
-| `csv-core` | 0.1.13 | [github.com/BurntSushi/rust-csv](https://github.com/BurntSushi/rust-csv) |  |
-| `globset` | 0.4.22 | [github.com/BurntSushi/ripgrep/tree/master/crates/globset](https://github.com/BurntSushi/ripgrep/tree/master/crates/globset) |  |
-| `ignore` | 0.4.35 | [github.com/BurntSushi/ripgrep/tree/master/crates/ignore](https://github.com/BurntSushi/ripgrep/tree/master/crates/ignore) |  |
-| `jiff` | 1.1.0 | [github.com/BurntSushi/jiff](https://github.com/BurntSushi/jiff) |  |
-| `jiff-core` | 1.1.0 | [github.com/BurntSushi/jiff](https://github.com/BurntSushi/jiff) |  |
-| `jiff-static` | 1.1.0 | [github.com/BurntSushi/jiff](https://github.com/BurntSushi/jiff) |  |
-| `jiff-tzdb` | 1.0.0 | [github.com/BurntSushi/jiff](https://github.com/BurntSushi/jiff) |  |
-| `jiff-tzdb-platform` | 1.0.0 | [github.com/BurntSushi/jiff](https://github.com/BurntSushi/jiff) |  |
-| `memchr` | 2.8.3 | [github.com/BurntSushi/memchr](https://github.com/BurntSushi/memchr) |  |
-| `same-file` | 1.0.6 | [github.com/BurntSushi/same-file](https://github.com/BurntSushi/same-file) |  |
-| `termcolor` | 1.4.1 | [github.com/BurntSushi/termcolor](https://github.com/BurntSushi/termcolor) |  |
-| `walkdir` | 2.5.1 | [github.com/BurntSushi/walkdir](https://github.com/BurntSushi/walkdir) |  |
-| `winapi-util` | 0.1.11 | [github.com/BurntSushi/winapi-util](https://github.com/BurntSushi/winapi-util) |  |
-
 ### BSD-3-Clause
 
-_13 个依赖_
+_12 个依赖_
 
 | 依赖 | 版本 | 来源 | 备注 |
 | --- | --- | --- | --- |
@@ -992,7 +990,6 @@ _13 个依赖_
 | `alloc-stdlib` | 0.3.0 | [github.com/dropbox/rust-alloc-no-stdlib](https://github.com/dropbox/rust-alloc-no-stdlib) |  |
 | `avif-serialize` | 0.8.9 | [github.com/kornelski/avif-serialize](https://github.com/kornelski/avif-serialize) |  |
 | `exr` | 1.74.3 | [github.com/johannesvollmer/exrs](https://github.com/johannesvollmer/exrs) |  |
-| `instant` | 0.1.13 | [github.com/sebcrozet/instant](https://github.com/sebcrozet/instant) |  |
 | `lebe` | 0.5.3 | [github.com/johannesvollmer/lebe](https://github.com/johannesvollmer/lebe) |  |
 | `ravif` | 0.13.0 | [github.com/kornelski/cavif-rs](https://github.com/kornelski/cavif-rs) |  |
 | `sha1_smol` | 1.0.1 | [github.com/mitsuhiko/sha1-smol](https://github.com/mitsuhiko/sha1-smol) |  |
@@ -1028,6 +1025,17 @@ _5 个依赖_
 | `wasip2` | 1.0.4+wasi-0.2.12 | [github.com/bytecodealliance/wasi-rs](https://github.com/bytecodealliance/wasi-rs) |  |
 | `wit-bindgen` | 0.57.1 | [github.com/bytecodealliance/wit-bindgen](https://github.com/bytecodealliance/wit-bindgen) |  |
 
+### Apache-2.0 OR BSD-2-Clause OR MIT
+
+_4 个依赖_
+
+| 依赖 | 版本 | 来源 | 备注 |
+| --- | --- | --- | --- |
+| `mach2` | 0.6.0 | [github.com/JohnTitor/mach2](https://github.com/JohnTitor/mach2) |  |
+| `mach2` | 0.8.1 | [github.com/JohnTitor/mach2](https://github.com/JohnTitor/mach2) |  |
+| `zerocopy` | 0.8.66 | [github.com/google/zerocopy](https://github.com/google/zerocopy) |  |
+| `zerocopy-derive` | 0.8.66 | [github.com/google/zerocopy](https://github.com/google/zerocopy) |  |
+
 ### Apache-2.0 OR ISC OR MIT
 
 _4 个依赖_
@@ -1035,7 +1043,7 @@ _4 个依赖_
 | 依赖 | 版本 | 来源 | 备注 |
 | --- | --- | --- | --- |
 | `hyper-rustls` | 0.27.10 | [github.com/rustls/hyper-rustls](https://github.com/rustls/hyper-rustls) |  |
-| `rustls` | 0.23.47 | [github.com/rustls/rustls](https://github.com/rustls/rustls) |  |
+| `rustls` | 0.23.49 | [github.com/rustls/rustls](https://github.com/rustls/rustls) |  |
 | `rustls-native-certs` | 0.8.5 | [github.com/rustls/rustls-native-certs](https://github.com/rustls/rustls-native-certs) |  |
 | `rustls-pemfile` | 2.2.0 | [github.com/rustls/pemfile](https://github.com/rustls/pemfile) |  |
 
@@ -1050,23 +1058,14 @@ _4 个依赖_
 | `rav1e` | 0.8.1 | [github.com/xiph/rav1e/](https://github.com/xiph/rav1e/) |  |
 | `v_frame` | 0.3.9 | [github.com/rust-av/v_frame](https://github.com/rust-av/v_frame) |  |
 
-### Apache-2.0 OR BSD-2-Clause OR MIT
-
-_3 个依赖_
-
-| 依赖 | 版本 | 来源 | 备注 |
-| --- | --- | --- | --- |
-| `mach2` | 0.6.0 | [github.com/JohnTitor/mach2](https://github.com/JohnTitor/mach2) |  |
-| `zerocopy` | 0.8.66 | [github.com/google/zerocopy](https://github.com/google/zerocopy) |  |
-| `zerocopy-derive` | 0.8.66 | [github.com/google/zerocopy](https://github.com/google/zerocopy) |  |
-
 ### MPL-2.0
 
-_3 个依赖_
+_4 个依赖_
 
 | 依赖 | 版本 | 来源 | 备注 |
 | --- | --- | --- | --- |
 | `cbindgen` | 0.28.0 | [github.com/mozilla/cbindgen](https://github.com/mozilla/cbindgen) | 弱 copyleft（文件级），仅构建期使用，不进入产物 |
+| `cbindgen` | 0.29.4 | [github.com/mozilla/cbindgen](https://github.com/mozilla/cbindgen) | 弱 copyleft（文件级），仅构建期使用，不进入产物 |
 | `dwrote` | 0.11.5 | [github.com/servo/dwrote-rs](https://github.com/servo/dwrote-rs) | 弱 copyleft（文件级），仅 Windows |
 | `option-ext` | 0.2.0 | [github.com/soc/option-ext.git](https://github.com/soc/option-ext.git) | 弱 copyleft（文件级），未修改其源码 |
 
@@ -1090,15 +1089,6 @@ _3 个依赖_
 | `slotmap` | 1.1.1 | [github.com/orlp/slotmap](https://github.com/orlp/slotmap) |  |
 | `zlib-rs` | 0.6.9 | [github.com/trifectatechfoundation/zlib-rs](https://github.com/trifectatechfoundation/zlib-rs) |  |
 
-### (Apache-2.0 OR MIT) AND Unicode-3.0
-
-_2 个依赖_
-
-| 依赖 | 版本 | 来源 | 备注 |
-| --- | --- | --- | --- |
-| `unicode-ident` | 1.0.27 | [github.com/dtolnay/unicode-ident](https://github.com/dtolnay/unicode-ident) |  |
-| `unicode-properties` | 0.1.5 | [github.com/unicode-rs/unicode-properties](https://github.com/unicode-rs/unicode-properties) |  |
-
 ### 0BSD
 
 _2 个依赖_
@@ -1114,8 +1104,8 @@ _2 个依赖_
 
 | 依赖 | 版本 | 来源 | 备注 |
 | --- | --- | --- | --- |
-| `moxcms` | 0.8.1 | [github.com/awxkee/moxcms.git](https://github.com/awxkee/moxcms.git) |  |
-| `pxfm` | 0.1.30 | [github.com/awxkee/pxfm](https://github.com/awxkee/pxfm) |  |
+| `moxcms` | 0.8.2 | [github.com/awxkee/moxcms.git](https://github.com/awxkee/moxcms.git) |  |
+| `pxfm` | 0.2.2 | [github.com/awxkee/pxfm](https://github.com/awxkee/pxfm) |  |
 
 ### Apache-2.0 OR CC0-1.0 OR MIT-0
 
@@ -1133,7 +1123,7 @@ _2 个依赖_
 | 依赖 | 版本 | 来源 | 备注 |
 | --- | --- | --- | --- |
 | `r-efi` | 5.3.0 | [github.com/r-efi/r-efi](https://github.com/r-efi/r-efi) |  |
-| `r-efi` | 6.0.0 | [github.com/r-efi/r-efi](https://github.com/r-efi/r-efi) |  |
+| `r-efi` | 7.2.0 | [github.com/r-efi/r-efi](https://github.com/r-efi/r-efi) |  |
 
 ### CC0-1.0
 
@@ -1159,7 +1149,7 @@ _1 个依赖_
 
 | 依赖 | 版本 | 来源 | 备注 |
 | --- | --- | --- | --- |
-| `aws-lc-sys` | 0.47.0 | [github.com/aws/aws-lc-rs](https://github.com/aws/aws-lc-rs) |  |
+| `aws-lc-sys` | 0.48.0 | [github.com/aws/aws-lc-rs](https://github.com/aws/aws-lc-rs) |  |
 
 ### (Apache-2.0 OR ISC) AND ISC
 
@@ -1167,7 +1157,7 @@ _1 个依赖_
 
 | 依赖 | 版本 | 来源 | 备注 |
 | --- | --- | --- | --- |
-| `aws-lc-rs` | 1.19.0 | [github.com/aws/aws-lc-rs](https://github.com/aws/aws-lc-rs) |  |
+| `aws-lc-rs` | 1.20.0 | [github.com/aws/aws-lc-rs](https://github.com/aws/aws-lc-rs) |  |
 
 ### (Apache-2.0 OR MIT) AND BSD-3-Clause
 
@@ -1184,6 +1174,14 @@ _1 个依赖_
 | 依赖 | 版本 | 来源 | 备注 |
 | --- | --- | --- | --- |
 | `libfuzzer-sys` | 0.4.13 | [github.com/rust-fuzz/libfuzzer](https://github.com/rust-fuzz/libfuzzer) |  |
+
+### (Apache-2.0 OR MIT) AND Unicode-3.0
+
+_1 个依赖_
+
+| 依赖 | 版本 | 来源 | 备注 |
+| --- | --- | --- | --- |
+| `unicode-ident` | 1.0.27 | [github.com/dtolnay/unicode-ident](https://github.com/dtolnay/unicode-ident) |  |
 
 ### 0BSD OR Apache-2.0 OR MIT
 
@@ -1239,7 +1237,7 @@ _1 个依赖_
 
 | 依赖 | 版本 | 来源 | 备注 |
 | --- | --- | --- | --- |
-| `brotli` | 9.1.3 | [github.com/dropbox/rust-brotli](https://github.com/dropbox/rust-brotli) |  |
+| `brotli` | 9.1.5 | [github.com/dropbox/rust-brotli](https://github.com/dropbox/rust-brotli) |  |
 
 ### BSD-3-Clause OR MIT
 
@@ -1247,7 +1245,7 @@ _1 个依赖_
 
 | 依赖 | 版本 | 来源 | 备注 |
 | --- | --- | --- | --- |
-| `brotli-decompressor` | 6.4.1 | [github.com/dropbox/rust-brotli-decompressor](https://github.com/dropbox/rust-brotli-decompressor) |  |
+| `brotli-decompressor` | 6.4.2 | [github.com/dropbox/rust-brotli-decompressor](https://github.com/dropbox/rust-brotli-decompressor) |  |
 
 ### BSL-1.0
 

@@ -227,7 +227,14 @@ async fn http3_options_disable_post_quantum_and_fresh_connections() {
             "每次新建连接"
         );
         let tls = resp.meta.connection.unwrap().tls.unwrap();
-        assert_eq!(tls.key_exchange, "X25519");
+        assert!(
+            matches!(
+                tls.key_exchange.as_str(),
+                "X25519" | "secp256r1" | "secp384r1"
+            ),
+            "expected classical key exchange group, got {}",
+            tls.key_exchange
+        );
         assert!(!tls.post_quantum);
     }
 }

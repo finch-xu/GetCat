@@ -3229,7 +3229,9 @@ impl RequestTab {
             return;
         };
         let body = body.clone();
-        let stamp = chrono::Local::now().format("%Y%m%d-%H%M%S").to_string();
+        let stamp = jiff::ZonedDateTime::now()
+            .strftime("%Y%m%d-%H%M%S")
+            .to_string();
         let suggested = save_name::suggested_name(&view.meta, body.head(SNIFF_LEN), &stamp);
         let generation = self.generation;
         let dir = save_dialog_dir(cx);

@@ -281,7 +281,9 @@ impl ExportWorkspaceDialogView {
             }
         };
 
-        let stamp = chrono::Local::now().format("%Y%m%d-%H%M").to_string();
+        let stamp = jiff::ZonedDateTime::now()
+            .strftime("%Y%m%d-%H%M")
+            .to_string();
         let suggested = suggested_export_archive_filename(
             self.preflight.as_ref().map(|p| p.workspace_name.as_str()),
             &stamp,

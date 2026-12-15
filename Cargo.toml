@@ -11,11 +11,11 @@ rust-version = "1.100"
 [workspace.dependencies]
 getcat-core = { path = "crates/getcat-core" }
 
-# GPUI 生态：应用只依赖 crates.io 的 gpui-kit 这一个包。
-# 它替我们锁定配套的 gpui（gpui-pre 系列）、gpui-base、gpui-component 与默认图标。
-# 代码里 `use gpui_kit::*` 就是 gpui，组件在 `gpui_kit::component`，平台层在 `gpui_kit::platform`，
-# 图标在 `gpui_kit::assets`。tree-sitter 语言与 inspector 等 feature 名与 gpui-component 一致。
-gpui-kit = { version = "0.12.0", features = ["tree-sitter", "tree-sitter-html", "tree-sitter-bash", "tree-sitter-python", "tree-sitter-javascript"] }
+# GPUI ecosystem: app depends only on `gpui-kit` from crates.io.
+# It pins matching official `gpui` (0.3.0), `gpui-base`, `gpui-component`, and default icons.
+# `use gpui_kit::*` exposes `gpui`, components live in `gpui_kit::component`, platform layer
+# in `gpui_kit::platform`, and icons in `gpui_kit::assets`.
+gpui-kit = { version = "1.0.0", features = ["tree-sitter", "tree-sitter-html", "tree-sitter-bash", "tree-sitter-python", "tree-sitter-javascript"] }
 # tokio ⇄ gpui 桥接：Kit 没有对应的包（全线 smol），移植自 zed 的 gpui_tokio，见 crates/gpui-tokio
 gpui-tokio = { path = "crates/gpui-tokio" }
 # 应用内更新核心引擎（GitHub Releases + 静态 manifest + SHA-256 + minisign，零 UI 依赖）。
@@ -23,30 +23,30 @@ gpui-tokio = { path = "crates/gpui-tokio" }
 gpui-updater-core = "0.4.4"
 
 reqwest = { version = "0.13.5", default-features = false, features = ["rustls", "http2", "system-proxy", "socks", "cookies", "stream", "gzip", "brotli", "zstd", "multipart"] }
-tokio = { version = "1.54.1", features = ["rt-multi-thread", "macros", "sync", "time", "fs", "io-util", "net"] }
-serde = { version = "1.0.229", features = ["derive"] }
-serde_json = "1.0.154"
+tokio = { version = "1.54.2", features = ["rt-multi-thread", "macros", "sync", "time", "fs", "io-util", "net"] }
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
 serde_yaml_ng = "0.10.0"
 serde_json_path = "0.7.2"
-similar = "3.2.1"
+similar = "3.3.0"
 csv = "1.4.0"
 url = "2.5.9"
 # Cookie 罐：与 reqwest `cookies` feature 用的是同一份 cookie_store；time 用来换算过期时间
 cookie_store = "0.22.1"
 time = "0.3.55"
-# Local wall-clock time for default file names; already in the tree via gpui, so only `clock`
-chrono = { version = "0.4.45", default-features = false, features = ["clock"] }
+# Local wall-clock time for default file names; already in the tree via gpui
+jiff = "1.1.1"
 percent-encoding = "2.3.2"
 bytes = "1.12.2"
 futures = "0.3.34"
-memchr = "2.8.3"
+memchr = "2.8.4"
 thiserror = "2.0.21"
 # i18n：与 gpui-component 共用同一个 rust-i18n（set_locale 是跨 crate 的全局），sys-locale 读系统首选语言
 rust-i18n = "4.2.4"
 sys-locale = "0.3.2"
 anyhow = "1.0.105"
-tracing = "0.1.44"
-tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
+tracing = "0.1.45"
+tracing-subscriber = { version = "0.3.24", features = ["env-filter"] }
 
 # 持久化：纯文件存储（spec §9）。ulid 3.0 的构造函数是 Ulid::generate()
 directories = "6.0.0"
@@ -59,8 +59,8 @@ uuid = { version = "1.29.3", features = ["v4"] }
 x509-parser = "0.18.1"
 sha2 = "0.11.3"
 # Post-quantum cryptography (FIPS 203 ML-KEM, FIPS 204 ML-DSA, X25519, ChaCha20-Poly1305, HKDF)
-aws-lc-rs = { version = "1.19.0", default-features = false, features = ["aws-lc-sys"] }
-base64 = "0.22.1"
+aws-lc-rs = { version = "1.20.0", default-features = false, features = ["aws-lc-sys"] }
+base64 = "0.23.1"
 zeroize = { version = "1.9.2", features = ["derive"] }
 # External workspace file watcher
 notify = "9.0.0"
@@ -69,27 +69,27 @@ md-5 = "0.11.0"
 # mTLS：读取 PKCS#12 客户端证书（reqwest 的 rustls 后端只认 PEM）
 p12-keystore = "0.4.1"
 # 测试：mTLS 用 rcgen 生成 CA 与证书，本地 rustls 服务器要求客户端证书
-rcgen = { version = "0.14.10", default-features = false, features = ["aws_lc_rs", "pem"] }
+rcgen = { version = "0.14.12", default-features = false, features = ["aws_lc_rs", "pem"] }
 # WebSocket：与 reqwest 同一套 rustls（aws-lc-rs），根证书用平台校验器（与 reqwest 一致）
 tokio-tungstenite = { version = "0.30.0", default-features = false, features = ["connect", "__rustls-tls"] }
 rustls-platform-verifier = "0.7.1"
-rustls = { version = "0.23.47", default-features = false, features = ["aws_lc_rs", "std", "tls12"] }
+rustls = { version = "0.23.49", default-features = false, features = ["aws_lc_rs", "std", "tls12"] }
 # reqwest 连接器层（connector_layer）的 trait；与 reqwest 依赖的版本一致
 tower-layer = "0.3.3"
 # 连接安全检测：与 reqwest 同源的代理匹配（判断请求是否直连），及 http::Uri
-hyper-util = { version = "0.1.21", default-features = false, features = ["client-proxy", "client-proxy-system"] }
+hyper-util = { version = "0.1.22", default-features = false, features = ["client-proxy", "client-proxy-system"] }
 http = "1.5.0"
 tower-service = "0.3.3"
 tokio-rustls = { version = "0.26.6", default-features = false }
 # HTTP/3：reqwest 的 h3 仍是 unstable，单独用 quinn + h3 发；rustls / aws-lc-rs 与 reqwest 同一套
 quinn = { version = "0.11.12", default-features = false, features = ["runtime-tokio", "rustls-aws-lc-rs"] }
-h3 = "0.0.8"
-h3-quinn = "0.0.10"
+h3 = "0.0.9"
+h3-quinn = "0.0.12"
 # HTTP/3 响应的透明解压（reqwest 内部用的同一个库）与请求体流式转发
 async-compression = { version = "0.4.52", features = ["tokio", "gzip", "brotli", "zstd"] }
 tokio-util = { version = "0.7.20", features = ["io"] }
 http-body-util = "0.1.5"
-socket2 = "0.6.5"
+socket2 = "0.6.7"
 
 # dev
 wiremock = "0.6.5"
@@ -114,10 +114,10 @@ debug = "limited"
 
 # 开发构建里只给渲染 / 文本 / 组件这一层开优化（官方 installation 文档的推荐清单 + 我们额外的 tree-sitter / ropey）
 [profile.dev.package]
-gpui-pre = { opt-level = 3 }
-gpui-pre-platform = { opt-level = 3 }
-gpui-pre-macros = { opt-level = 3 }
-gpui-pre-sum-tree = { opt-level = 3 }
+gpui = { opt-level = 3 }
+gpui_platform = { opt-level = 3 }
+gpui-macros = { opt-level = 3 }
+gpui_sum_tree = { opt-level = 3 }
 gpui-kit = { opt-level = 3 }
 gpui-kit-assets = { opt-level = 3 }
 gpui-component = { opt-level = 3 }

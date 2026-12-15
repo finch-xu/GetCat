@@ -1838,36 +1838,19 @@ impl Workspace {
     /// 把侧栏 panel 的尺寸交还给 [`Self::sidebar_width`]——它才是侧栏宽度的唯一权威，
     /// `ResizableState` 只负责拖拽交互本身。
     ///
-    /// 这条防的是**比例重分配**路径：gpui-component 的 `ResizablePanel` 在
-    /// `visible(false)` 时 render 第一件事就是 `return div()`，既不 prepaint 也不写
-    /// `ResizableState::sizes`。于是收起期间 sizes 停在陈旧的 `[侧栏宽, 容器全宽]`，
-    /// 其总和远大于容器宽度；而 `ResizablePanelGroup` 只要容器宽度一变就会按
-    /// `size / total` 的比例重分配（窗口 resize），侧栏于是被按 `300 / 1500`
-    /// 这样的错误比例压窄。
-    ///
-    /// 注意「展开几秒后自己缩一点」的**可见**症状不走这条路，而是样式层的 flex
-    /// 收缩——panel size 一旦变成 Some 就丢掉内部的 `flex_none`，修复是 render 里
-    /// 调用方自己 `.flex_none()`（见那处注释）；「启动即展开」时首帧占位覆写造成
-    /// 的保护失效则由 [`Self::panels_normalize_pending`] 兜底。三者互补。
-    ///
-    /// `reset_panel` 把 panel 的 size 置回 `None`，于是 render 重新采用 `initial_size`
-    /// （侧栏用的就是渲染时传下去的 `sidebar_width`；主工作区没有 initial_size，回到
-    /// 由 flex 填满剩余空间）。而 `adjust_to_container_size` 只要见到任一 panel 的 size
-    /// 是 `None` 就早退——上游正是靠这条保护「有尺寸偏好的 panel 不被没偏好的拖着走」。
-    ///
-    /// **两个 panel 都要 reset**：只 reset 侧栏是不够的。侧栏展开后的第一帧，
-    /// `update_panel_size` 会把它的 size 从 `None` 写回 `Some`（`sizes[0]` 此时还是
-    /// 占位的 `PANEL_MIN_SIZE`），而主工作区的 `sizes[1]` 早在收起那一帧就被量成了
-    /// 容器全宽、此后再不更新。两个 `Some` 一凑齐，早退失效，比例重分配照样发生。
-    /// 主工作区被 reset 后 `sizes[1]` 不再等于 `PANEL_MIN_SIZE`，它的 size 就会一直
-    /// 保持 `None`，这条保护才真正立住。
+    /// 这里直接 `clear()` 清空旧槽位，而不是逐个 `reset_panel`：
+    /// 自 `gpui-base` 1.0 起，`sync_panel_visibility` 在隐藏面板重新显示时会立即调用
+    /// `shrink_to_container`；若保留先前量出来的主工作区宽度（占满容器）和隐藏侧栏的占位
+    /// `PANEL_MIN_SIZE`，两项之和超过容器宽，`shrink_to_container` 会在 `initial_size` 和
+    /// `.fixed()` 生效前就把侧栏 `size` 覆写成缩窄后的 `PANEL_MIN_SIZE`（再被 `size_range`
+    /// 夹到 `SIDEBAR_MIN_WIDTH`）。清空后下一帧重新按 `initial_size`（`sidebar_width`）
+    /// 与 `.fixed()` 初始化即可保持精确宽度。
     fn reset_workspace_panels(&self, cx: &mut App) {
-        // 首帧之前 panels 还是空的，`reset_panel` 会直接索引 `sizes[ix]` 而 panic
-        let count = self.sidebar_state.read(cx).sizes().len();
-        self.sidebar_state.update(cx, |state, cx| {
-            for ix in 0..count {
-                state.reset_panel(ix, cx);
-            }
+        if self.sidebar_state.read(cx).sizes().is_empty() {
+            return;
+        }
+        self.sidebar_state.update(cx, |state, _| {
+            state.clear();
         });
     }
 
@@ -5719,19 +5702,13 @@ impl Render for Workspace {
                                         .child(
                                             resizable_panel()
                                                 .size(sidebar_width)
+                                                // Keep sidebar width fixed when the container resizes
+                                                .fixed()
                                                 // spec §4.3：拖拽范围随两栏分类列改宽（老 workspace.json 里
                                                 // < 280 的 sidebar_width 由 panel 的 min_w 自然夹住，不迁移）。
                                                 .size_range(
                                                     px(SIDEBAR_MIN_WIDTH)..px(SIDEBAR_MAX_WIDTH),
                                                 )
-                                                // 上游 `ResizablePanel` 内部无条件 `flex_grow_1`，且只在
-                                                // panel size 为 None 时自带 `flex_none`。首次展开的那一帧
-                                                // prepaint 会把占位的 `PANEL_MIN_SIZE` 覆写成 Some(实测宽)，
-                                                // 此后若不由调用方钉死 flex，侧栏就带着默认 flex_shrink:1
-                                                // 参与布局，下一次 render 被主区（basis=容器全宽）压掉约
-                                                // 60 px——即「展开几秒后自己变窄」。上游文档点名要求有尺寸
-                                                // 偏好的 panel 自行 `.flex_none()`；flex_basis 仍由内部的
-                                                // 尺寸管理驱动，拖拽不受影响。
                                                 .flex_none()
                                                 .visible(!self.sidebar_collapsed)
                                                 .child(self.render_sidebar(window, cx)),

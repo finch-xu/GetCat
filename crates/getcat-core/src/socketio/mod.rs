@@ -265,13 +265,9 @@ pub async fn connect(req: SocketIoRequest) -> Result<SocketIoSession, SocketIoEr
         }
         SocketIoTransport::PollingThenUpgrade => {
             let poll_url = build_eio_url(&req.url, &req.path, req.version, "polling", None, false)?;
-            let mut client_builder = reqwest::Client::builder()
+            let http_client = reqwest::Client::builder()
                 .timeout(req.timeout)
-                .use_preconfigured_tls((*tls).clone());
-            if !req.verify_tls {
-                client_builder = client_builder.danger_accept_invalid_certs(true);
-            }
-            let http_client = client_builder
+                .tls_backend_preconfigured((*tls).clone())
                 .build()
                 .map_err(|e| SocketIoError::Connect(e.to_string()))?;
             let mut http_req = http_client.get(poll_url);
