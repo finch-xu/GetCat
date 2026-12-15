@@ -50,7 +50,11 @@ actions!(
         OpenGlobalHeaders,
         OpenCommandPalette,
         OpenHistory,
-        OpenClearHistory
+        OpenClearHistory,
+        #[cfg(target_os = "macos")]
+        Quit,
+        #[cfg(target_os = "macos")]
+        CloseWindow
     ]
 );
 
@@ -118,8 +122,13 @@ fn main() {
         .detach();
 
         cx.bind_keys([
+            #[cfg(target_os = "macos")]
+            KeyBinding::new("cmd-q", Quit, None),
             KeyBinding::new(primary!("enter"), SendRequest, None),
             KeyBinding::new(primary!("t"), NewTab, None),
+            #[cfg(target_os = "macos")]
+            KeyBinding::new("cmd-w", CloseWindow, None),
+            #[cfg(not(target_os = "macos"))]
             KeyBinding::new(primary!("w"), CloseTab, None),
             KeyBinding::new(primary!("b"), ToggleSidebar, None),
             KeyBinding::new(primary!("s"), SaveRequest, None),
@@ -146,6 +155,34 @@ fn main() {
                 Some(ui::body_view::LINES_KEY_CONTEXT),
             ),
         ]);
+
+        #[cfg(target_os = "macos")]
+        {
+            cx.on_action(|_: &Quit, cx: &mut App| cx.quit());
+            cx.on_action(|_: &CloseWindow, cx: &mut App| {
+                // Defer until the current window has been returned to the app.
+                cx.defer(|cx| {
+                    if let Some(handle) = cx.active_window() {
+                        let _ = handle.update(cx, |_, window, cx| {
+                            if let Some(workspace) = current_workspace(cx) {
+                                prepare_window_close(&workspace, cx);
+                            }
+                            window.remove_window();
+                        });
+                    }
+                });
+            });
+            // Keep Quit available through the native menu even when all windows are closed.
+            cx.set_menus([Menu {
+                name: brand::APP_NAME.into(),
+                items: vec![
+                    MenuItem::action("Close Window", CloseWindow),
+                    MenuItem::Separator,
+                    MenuItem::action("Quit GetCat", Quit),
+                ],
+                disabled: false,
+            }]);
+        }
 
         // 退出前把当前主窗口的草稿落盘。只注册这一次、只认 MainWindow 里登记的那个工作区：
         // 若每次开窗各注册一个并强持有 Workspace，关掉再重开后，旧窗口的钩子会在退出时
@@ -302,8 +339,7 @@ fn open_main_window(loaded: Loaded, cx: &mut App) -> anyhow::Result<AnyWindowHan
         window.on_window_should_close(cx, {
             let workspace = workspace.clone();
             move |_, cx| {
-                flush_on_exit(&workspace, cx);
-                cx.default_global::<MainWindow>().workspace = None;
+                prepare_window_close(&workspace, cx);
                 true
             }
         });
@@ -311,6 +347,12 @@ fn open_main_window(loaded: Loaded, cx: &mut App) -> anyhow::Result<AnyWindowHan
     })?;
     cx.default_global::<MainWindow>().workspace = Some(workspace.downgrade());
     Ok(window)
+}
+
+// Programmatic removal bypasses the platform's should-close callback.
+fn prepare_window_close(workspace: &Entity<Workspace>, cx: &mut App) {
+    flush_on_exit(workspace, cx);
+    cx.default_global::<MainWindow>().workspace = None;
 }
 
 /// Dock 图标被点击且没有可见窗口时（macOS `applicationShouldHandleReopen`）。
