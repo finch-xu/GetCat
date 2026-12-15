@@ -131,6 +131,13 @@ struct ActiveSettingsDialog {
 
 impl Global for ActiveSettingsDialog {}
 
+#[cfg(test)]
+pub(crate) fn active_settings_page(cx: &App) -> Option<SettingsPage> {
+    let active = cx.try_global::<ActiveSettingsDialog>()?;
+    let view = active.view.as_ref()?.upgrade()?;
+    Some(view.read(cx).active_page)
+}
+
 /// 打开设置对话框（⌘, / 侧栏齿轮），停在「通用」页。
 pub fn open_settings(workspace: Entity<Workspace>, window: &mut Window, cx: &mut App) {
     open_settings_page(workspace, SettingsPage::General, window, cx);

@@ -135,37 +135,7 @@ fn main() {
 
         #[cfg(target_os = "macos")]
         {
-            cx.on_action(|_: &Quit, cx: &mut App| cx.quit());
-            cx.on_action(|_: &Hide, cx: &mut App| cx.hide());
-            cx.on_action(|_: &HideOthers, cx: &mut App| cx.hide_other_apps());
-            cx.on_action(|_: &ShowAll, cx: &mut App| cx.unhide_other_apps());
-            cx.on_action(|_: &OpenAbout, cx: &mut App| {
-                ensure_main_window_then(
-                    cx,
-                    PendingMainWindowAction::OpenSettings(ui::settings_dialog::SettingsPage::About),
-                );
-            });
-            cx.on_action(|_: &CheckForUpdates, cx: &mut App| {
-                ensure_main_window_then(cx, PendingMainWindowAction::CheckForUpdates);
-            });
-            cx.on_action(|_: &OpenSettings, cx: &mut App| {
-                ensure_main_window_then(
-                    cx,
-                    PendingMainWindowAction::OpenSettings(
-                        ui::settings_dialog::SettingsPage::General,
-                    ),
-                );
-            });
-            cx.on_action(|_: &NewTab, cx: &mut App| {
-                ensure_main_window_then(cx, PendingMainWindowAction::NewTab);
-            });
-            cx.on_action(|_: &OpenDocs, cx: &mut App| cx.open_url(&i18n::docs_url("", cx)));
-            cx.on_action(|_: &OpenReleaseNotes, cx: &mut App| {
-                cx.open_url(&update::release_page_url(cx));
-            });
-            cx.on_action(|_: &ReportIssue, cx: &mut App| {
-                cx.open_url(&format!("{}/issues", brand::REPO_URL));
-            });
+            register_macos_menu_actions(cx);
             macos_menu::install(cx);
         }
 
@@ -318,6 +288,39 @@ fn run_pending_main_window_action(
 }
 
 #[cfg(target_os = "macos")]
+fn register_macos_menu_actions(cx: &mut App) {
+    cx.on_action(|_: &Quit, cx: &mut App| cx.quit());
+    cx.on_action(|_: &Hide, cx: &mut App| cx.hide());
+    cx.on_action(|_: &HideOthers, cx: &mut App| cx.hide_other_apps());
+    cx.on_action(|_: &ShowAll, cx: &mut App| cx.unhide_other_apps());
+    cx.on_action(|_: &OpenAbout, cx: &mut App| {
+        ensure_main_window_then(
+            cx,
+            PendingMainWindowAction::OpenSettings(ui::settings_dialog::SettingsPage::About),
+        );
+    });
+    cx.on_action(|_: &CheckForUpdates, cx: &mut App| {
+        ensure_main_window_then(cx, PendingMainWindowAction::CheckForUpdates);
+    });
+    cx.on_action(|_: &OpenSettings, cx: &mut App| {
+        ensure_main_window_then(
+            cx,
+            PendingMainWindowAction::OpenSettings(ui::settings_dialog::SettingsPage::General),
+        );
+    });
+    cx.on_action(|_: &NewTab, cx: &mut App| {
+        ensure_main_window_then(cx, PendingMainWindowAction::NewTab);
+    });
+    cx.on_action(|_: &OpenDocs, cx: &mut App| cx.open_url(&i18n::docs_url("", cx)));
+    cx.on_action(|_: &OpenReleaseNotes, cx: &mut App| {
+        cx.open_url(&update::release_page_url(cx));
+    });
+    cx.on_action(|_: &ReportIssue, cx: &mut App| {
+        cx.open_url(&format!("{}/issues", brand::REPO_URL));
+    });
+}
+
+#[cfg(target_os = "macos")]
 fn ensure_main_window_then(cx: &mut App, action: PendingMainWindowAction) {
     let main_window_id = cx.try_global::<MainWindow>().and_then(|m| m.window_id);
     if let Some(window_id) = main_window_id
@@ -327,11 +330,17 @@ fn ensure_main_window_then(cx: &mut App, action: PendingMainWindowAction) {
             .into_iter()
             .find(|w| w.window_id() == window_id)
     {
-        let _ = handle.update(cx, |_, window, cx| {
-            window.activate_window();
-            run_pending_main_window_action(action, &workspace, window, cx);
+        // Defer until the current window update (e.g. menu dispatch_action_on_node) returns the
+        // window to `App::windows`; updating re-entrantly would otherwise fail with "window not found".
+        cx.defer(move |cx| {
+            if let Err(err) = handle.update(cx, |_, window, cx| {
+                window.activate_window();
+                run_pending_main_window_action(action, &workspace, window, cx);
+            }) {
+                tracing::warn!("failed to run menu action on main window: {err:#}");
+            }
+            cx.activate(true);
         });
-        cx.activate(true);
         return;
     }
     cx.default_global::<MainWindow>().pending_action = Some(action);
@@ -504,6 +513,66 @@ mod tests {
             prepare_window_close_for(main_id, &ws, cx);
             assert!(current_workspace(cx).is_none());
             assert_eq!(cx.global::<MainWindow>().window_id, None);
+        });
+    }
+
+    #[cfg(target_os = "macos")]
+    #[gpui_kit::test]
+    fn macos_menu_about_and_check_updates_open_settings_when_window_is_active(
+        cx: &mut TestAppContext,
+    ) {
+        use super::{CheckForUpdates, OpenAbout, register_macos_menu_actions, ui};
+        use gpui_kit::Entity;
+        use gpui_kit::component::{Root, WindowExt as _};
+        use std::cell::RefCell;
+        use std::rc::Rc;
+
+        let _locale = crate::i18n::locale_test_lock();
+        cx.update(|cx| {
+            i18n::init();
+            gpui_kit::init(cx);
+            theme::install(cx);
+            bridge::init(cx);
+            register_macos_menu_actions(cx);
+        });
+
+        let ws_slot: Rc<RefCell<Option<Entity<Workspace>>>> = Rc::new(RefCell::new(None));
+        let ws_slot_clone = ws_slot.clone();
+        let (_, vcx) = cx.add_window_view(|window, cx| {
+            let ws = cx.new(|cx| Workspace::new(window, cx));
+            *ws_slot_clone.borrow_mut() = Some(ws.clone());
+            Root::new(ws, window, cx)
+        });
+        let ws = ws_slot.borrow_mut().take().unwrap();
+        vcx.update(|window, cx| {
+            window.activate_window();
+            cx.set_global(MainWindow {
+                workspace: Some(ws.downgrade()),
+                window_id: Some(window.window_handle().window_id()),
+                ..Default::default()
+            });
+        });
+
+        // Dispatch through `App::dispatch_action` just like macOS `on_app_menu_action`
+        // (with no window currently leased on the stack).
+        TestAppContext::update(vcx, |cx| cx.dispatch_action(&OpenAbout));
+        vcx.run_until_parked();
+        vcx.update(|window, cx| {
+            assert!(window.has_active_dialog(cx), "About dialog must open");
+            assert_eq!(
+                ui::settings_dialog::active_settings_page(cx),
+                Some(ui::settings_dialog::SettingsPage::About)
+            );
+        });
+
+        TestAppContext::update(vcx, |cx| cx.dispatch_action(&CheckForUpdates));
+        vcx.run_until_parked();
+        vcx.update(|window, cx| {
+            assert!(window.has_active_dialog(cx));
+            assert_eq!(
+                ui::settings_dialog::active_settings_page(cx),
+                Some(ui::settings_dialog::SettingsPage::Updates)
+            );
         });
     }
 }
