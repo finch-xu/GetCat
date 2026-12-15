@@ -13,6 +13,40 @@ common:
   none: Keine
 app:
   workspace_aria: GetCat-Arbeitsbereich
+menu:
+  about: "Über %{app}"
+  check_updates: Nach Updates suchen…
+  settings: Einstellungen…
+  services: Dienste
+  hide: "%{app} ausblenden"
+  hide_others: Andere ausblenden
+  show_all: Alle einblenden
+  quit: "%{app} beenden"
+  file: Ablage
+  new_tab: Neuer Tab
+  save_request: Anfrage sichern
+  close_tab: Tab schließen
+  close_window: Fenster schließen
+  edit: Bearbeiten
+  undo: Widerrufen
+  redo: Wiederholen
+  cut: Ausschneiden
+  copy: Kopieren
+  paste: Einsetzen
+  select_all: Alle auswählen
+  find_in_response: In Antwort suchen
+  view: Darstellung
+  command_palette: Befehlspalette…
+  history: Verlauf
+  toggle_sidebar: Seitenleiste ein-/ausblenden
+  toggle_fullscreen: Vollbild ein/aus
+  window: Fenster
+  minimize: Im Dock ablegen
+  zoom: Zoomen
+  help: Hilfe
+  documentation: Dokumentation
+  release_notes: Versionshinweise
+  report_issue: Problem melden
 theme:
   system: System
   light: Hell

@@ -13,6 +13,40 @@ common:
   none: 无
 app:
   workspace_aria: GetCat 工作区
+menu:
+  about: "关于 %{app}"
+  check_updates: 检查更新…
+  settings: 设置…
+  services: 服务
+  hide: "隐藏 %{app}"
+  hide_others: 隐藏其他
+  show_all: 全部显示
+  quit: "退出 %{app}"
+  file: 文件
+  new_tab: 新建标签页
+  save_request: 保存请求
+  close_tab: 关闭标签页
+  close_window: 关闭窗口
+  edit: 编辑
+  undo: 撤销
+  redo: 重做
+  cut: 剪切
+  copy: 复制
+  paste: 粘贴
+  select_all: 全选
+  find_in_response: 在响应中查找
+  view: 视图
+  command_palette: 命令面板…
+  history: 历史记录
+  toggle_sidebar: 切换侧栏
+  toggle_fullscreen: 进入/退出全屏
+  window: 窗口
+  minimize: 最小化
+  zoom: 缩放
+  help: 帮助
+  documentation: 文档
+  release_notes: 更新日志
+  report_issue: 反馈问题
 theme:
   system: 跟随系统
   light: 浅色

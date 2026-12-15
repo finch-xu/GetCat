@@ -13,6 +13,40 @@ common:
   none: なし
 app:
   workspace_aria: GetCat ワークスペース
+menu:
+  about: "%{app} について"
+  check_updates: アップデートを確認…
+  settings: 設定…
+  services: サービス
+  hide: "%{app} を隠す"
+  hide_others: ほかを隠す
+  show_all: すべてを表示
+  quit: "%{app} を終了"
+  file: ファイル
+  new_tab: 新規タブ
+  save_request: リクエストを保存
+  close_tab: タブを閉じる
+  close_window: ウインドウを閉じる
+  edit: 編集
+  undo: 取り消す
+  redo: やり直す
+  cut: 切り取り
+  copy: コピー
+  paste: ペースト
+  select_all: すべてを選択
+  find_in_response: レスポンス内を検索
+  view: 表示
+  command_palette: コマンドパレット…
+  history: 履歴
+  toggle_sidebar: サイドバーを切り替え
+  toggle_fullscreen: フルスクリーン切り替え
+  window: ウインドウ
+  minimize: しまう
+  zoom: 拡大／縮小
+  help: ヘルプ
+  documentation: ドキュメント
+  release_notes: リリースノート
+  report_issue: 問題を報告
 theme:
   system: システムに従う
   light: ライト

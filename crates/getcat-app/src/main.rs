@@ -11,6 +11,8 @@ mod brand;
 mod bridge;
 mod header_presets;
 mod i18n;
+#[cfg(target_os = "macos")]
+mod macos_menu;
 mod mem;
 mod script_snippets;
 mod state;
@@ -54,7 +56,29 @@ actions!(
         #[cfg(target_os = "macos")]
         Quit,
         #[cfg(target_os = "macos")]
-        CloseWindow
+        CloseWindow,
+        #[cfg(target_os = "macos")]
+        OpenAbout,
+        #[cfg(target_os = "macos")]
+        CheckForUpdates,
+        #[cfg(target_os = "macos")]
+        Hide,
+        #[cfg(target_os = "macos")]
+        HideOthers,
+        #[cfg(target_os = "macos")]
+        ShowAll,
+        #[cfg(target_os = "macos")]
+        Minimize,
+        #[cfg(target_os = "macos")]
+        Zoom,
+        #[cfg(target_os = "macos")]
+        ToggleFullScreen,
+        #[cfg(target_os = "macos")]
+        OpenDocs,
+        #[cfg(target_os = "macos")]
+        OpenReleaseNotes,
+        #[cfg(target_os = "macos")]
+        ReportIssue
     ]
 );
 
@@ -124,12 +148,19 @@ fn main() {
         cx.bind_keys([
             #[cfg(target_os = "macos")]
             KeyBinding::new("cmd-q", Quit, None),
+            #[cfg(target_os = "macos")]
+            KeyBinding::new("cmd-h", Hide, None),
+            #[cfg(target_os = "macos")]
+            KeyBinding::new("cmd-alt-h", HideOthers, None),
             KeyBinding::new(primary!("enter"), SendRequest, None),
             KeyBinding::new(primary!("t"), NewTab, None),
-            #[cfg(target_os = "macos")]
-            KeyBinding::new("cmd-w", CloseWindow, None),
-            #[cfg(not(target_os = "macos"))]
             KeyBinding::new(primary!("w"), CloseTab, None),
+            #[cfg(target_os = "macos")]
+            KeyBinding::new("cmd-shift-w", CloseWindow, None),
+            #[cfg(target_os = "macos")]
+            KeyBinding::new("cmd-m", Minimize, None),
+            #[cfg(target_os = "macos")]
+            KeyBinding::new("ctrl-cmd-f", ToggleFullScreen, None),
             KeyBinding::new(primary!("b"), ToggleSidebar, None),
             KeyBinding::new(primary!("s"), SaveRequest, None),
             KeyBinding::new(primary!("f"), FindInResponse, None),
@@ -159,29 +190,37 @@ fn main() {
         #[cfg(target_os = "macos")]
         {
             cx.on_action(|_: &Quit, cx: &mut App| cx.quit());
-            cx.on_action(|_: &CloseWindow, cx: &mut App| {
-                // Defer until the current window has been returned to the app.
-                cx.defer(|cx| {
-                    if let Some(handle) = cx.active_window() {
-                        let _ = handle.update(cx, |_, window, cx| {
-                            if let Some(workspace) = current_workspace(cx) {
-                                prepare_window_close(&workspace, cx);
-                            }
-                            window.remove_window();
-                        });
-                    }
-                });
+            cx.on_action(|_: &Hide, cx: &mut App| cx.hide());
+            cx.on_action(|_: &HideOthers, cx: &mut App| cx.hide_other_apps());
+            cx.on_action(|_: &ShowAll, cx: &mut App| cx.unhide_other_apps());
+            cx.on_action(|_: &OpenAbout, cx: &mut App| {
+                ensure_main_window_then(
+                    cx,
+                    PendingMainWindowAction::OpenSettings(ui::settings_dialog::SettingsPage::About),
+                );
             });
-            // Keep Quit available through the native menu even when all windows are closed.
-            cx.set_menus([Menu {
-                name: brand::APP_NAME.into(),
-                items: vec![
-                    MenuItem::action("Close Window", CloseWindow),
-                    MenuItem::Separator,
-                    MenuItem::action("Quit GetCat", Quit),
-                ],
-                disabled: false,
-            }]);
+            cx.on_action(|_: &CheckForUpdates, cx: &mut App| {
+                ensure_main_window_then(cx, PendingMainWindowAction::CheckForUpdates);
+            });
+            cx.on_action(|_: &OpenSettings, cx: &mut App| {
+                ensure_main_window_then(
+                    cx,
+                    PendingMainWindowAction::OpenSettings(
+                        ui::settings_dialog::SettingsPage::General,
+                    ),
+                );
+            });
+            cx.on_action(|_: &NewTab, cx: &mut App| {
+                ensure_main_window_then(cx, PendingMainWindowAction::NewTab);
+            });
+            cx.on_action(|_: &OpenDocs, cx: &mut App| cx.open_url(&i18n::docs_url("", cx)));
+            cx.on_action(|_: &OpenReleaseNotes, cx: &mut App| {
+                cx.open_url(&update::release_page_url(cx));
+            });
+            cx.on_action(|_: &ReportIssue, cx: &mut App| {
+                cx.open_url(&format!("{}/issues", brand::REPO_URL));
+            });
+            macos_menu::install(cx);
         }
 
         // 退出前把当前主窗口的草稿落盘。只注册这一次、只认 MainWindow 里登记的那个工作区：
@@ -200,8 +239,8 @@ fn main() {
 
         // 首个窗口还在读盘时就点了 Dock：别让 reopen 再开一个
         cx.set_global(MainWindow {
-            workspace: None,
             opening: true,
+            ..Default::default()
         });
         cx.spawn(async move |cx| {
             // 启动读取在后台线程完成（spec §9.4）；数据目录不可写时仍以只读方式恢复已有数据，只显示横幅
@@ -278,20 +317,79 @@ fn main() {
     });
 }
 
+#[cfg(target_os = "macos")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum PendingMainWindowAction {
+    OpenSettings(ui::settings_dialog::SettingsPage),
+    CheckForUpdates,
+    NewTab,
+}
+
 /// 主窗口登记处（全局）。macOS 上窗口可以关掉再从 Dock 重开，所以退出钩子与重开逻辑
 /// 都要知道「现在开着的是哪个工作区」，而不是捕获某一次开窗时的实体。
 #[derive(Default)]
 struct MainWindow {
     /// 当前主窗口的工作区；关窗时清空（关窗那一刻已经落过盘，退出时不该再写旧窗口的草稿）
     workspace: Option<WeakEntity<Workspace>>,
+    /// Currently registered main window ID, used to distinguish main window close from auxiliary windows.
+    window_id: Option<WindowId>,
     /// 正在后台读盘、窗口还没开出来：这期间再点 Dock 不重复开窗
     opening: bool,
+    #[cfg(target_os = "macos")]
+    pending_action: Option<PendingMainWindowAction>,
 }
 
 impl Global for MainWindow {}
 
 fn current_workspace(cx: &App) -> Option<Entity<Workspace>> {
     cx.try_global::<MainWindow>()?.workspace.as_ref()?.upgrade()
+}
+
+#[cfg(target_os = "macos")]
+fn run_pending_main_window_action(
+    action: PendingMainWindowAction,
+    workspace: &Entity<Workspace>,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    match action {
+        PendingMainWindowAction::OpenSettings(page) => {
+            ui::settings_dialog::open_settings_page(workspace.clone(), page, window, cx);
+        }
+        PendingMainWindowAction::CheckForUpdates => {
+            update::check(cx);
+            ui::settings_dialog::open_settings_page(
+                workspace.clone(),
+                ui::settings_dialog::SettingsPage::Updates,
+                window,
+                cx,
+            );
+        }
+        PendingMainWindowAction::NewTab => {
+            workspace.update(cx, |ws, cx| ws.new_tab(window, cx));
+        }
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn ensure_main_window_then(cx: &mut App, action: PendingMainWindowAction) {
+    let main_window_id = cx.try_global::<MainWindow>().and_then(|m| m.window_id);
+    if let Some(window_id) = main_window_id
+        && let Some(workspace) = current_workspace(cx)
+        && let Some(handle) = cx
+            .windows()
+            .into_iter()
+            .find(|w| w.window_id() == window_id)
+    {
+        let _ = handle.update(cx, |_, window, cx| {
+            window.activate_window();
+            run_pending_main_window_action(action, &workspace, window, cx);
+        });
+        cx.activate(true);
+        return;
+    }
+    cx.default_global::<MainWindow>().pending_action = Some(action);
+    reopen_main_window(cx);
 }
 
 /// 客户端自绘标题栏（spec §7.2）：TitleBar::window_options() 提供透明 titlebar、红绿灯位置与
@@ -338,21 +436,49 @@ fn open_main_window(loaded: Loaded, cx: &mut App) -> anyhow::Result<AnyWindowHan
         // 之后注销登记，Dock 重开时从磁盘恢复出来的就是刚落盘的这份
         window.on_window_should_close(cx, {
             let workspace = workspace.clone();
-            move |_, cx| {
-                prepare_window_close(&workspace, cx);
+            move |window, cx| {
+                prepare_window_close_for(window.window_handle().window_id(), &workspace, cx);
                 true
             }
         });
         workspace
     })?;
-    cx.default_global::<MainWindow>().workspace = Some(workspace.downgrade());
+    let main = cx.default_global::<MainWindow>();
+    main.workspace = Some(workspace.downgrade());
+    main.window_id = Some(window.window_id());
+    #[cfg(target_os = "macos")]
+    if let Some(action) = main.pending_action.take() {
+        let _ = window.update(cx, |_, window, cx| {
+            run_pending_main_window_action(action, &workspace, window, cx);
+        });
+    }
     Ok(window)
 }
 
-// Programmatic removal bypasses the platform's should-close callback.
-fn prepare_window_close(workspace: &Entity<Workspace>, cx: &mut App) {
+/// Flushes drafts and clears the main-window registry only when `closing_id` is the registered
+/// main window, so auxiliary windows never wipe live workspace state.
+fn prepare_window_close_for(closing_id: WindowId, workspace: &Entity<Workspace>, cx: &mut App) {
+    let is_main = cx
+        .try_global::<MainWindow>()
+        .is_some_and(|main| main.window_id == Some(closing_id));
+    if !is_main {
+        return;
+    }
     flush_on_exit(workspace, cx);
-    cx.default_global::<MainWindow>().workspace = None;
+    let main = cx.default_global::<MainWindow>();
+    main.workspace = None;
+    main.window_id = None;
+}
+
+/// Closes `window` programmatically and flushes/unregisters if it is the registered main window.
+/// Programmatic `remove_window()` bypasses `on_window_should_close`.
+#[cfg(target_os = "macos")]
+pub(crate) fn close_window_if_main(window: &mut Window, cx: &mut App) {
+    let closing_id = window.window_handle().window_id();
+    if let Some(workspace) = current_workspace(cx) {
+        prepare_window_close_for(closing_id, &workspace, cx);
+    }
+    window.remove_window();
 }
 
 /// Dock 图标被点击且没有可见窗口时（macOS `applicationShouldHandleReopen`）。
@@ -395,4 +521,43 @@ fn reopen_main_window(cx: &mut App) {
         });
     })
     .detach();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{
+        MainWindow, Workspace, bridge, current_workspace, i18n, prepare_window_close_for, theme,
+    };
+    use gpui_kit::{AppContext as _, TestAppContext};
+
+    #[gpui_kit::test]
+    fn prepare_window_close_ignores_auxiliary_windows(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            i18n::init();
+            gpui_kit::init(cx);
+            theme::install(cx);
+            bridge::init(cx);
+        });
+        let win1 = cx.add_empty_window();
+        let ws = win1.update(|window, cx| cx.new(|cx| Workspace::new(window, cx)));
+        let main_id = win1.update(|window, _| window.window_handle().window_id());
+        let win2 = cx.add_empty_window();
+        let aux_id = win2.update(|window, _| window.window_handle().window_id());
+        assert_ne!(main_id, aux_id);
+
+        cx.update(|cx| {
+            cx.set_global(MainWindow {
+                workspace: Some(ws.downgrade()),
+                window_id: Some(main_id),
+                ..Default::default()
+            });
+            prepare_window_close_for(aux_id, &ws, cx);
+            assert!(current_workspace(cx).is_some());
+            assert_eq!(cx.global::<MainWindow>().window_id, Some(main_id));
+
+            prepare_window_close_for(main_id, &ws, cx);
+            assert!(current_workspace(cx).is_none());
+            assert_eq!(cx.global::<MainWindow>().window_id, None);
+        });
+    }
 }

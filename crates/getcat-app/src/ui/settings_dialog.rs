@@ -30,10 +30,10 @@ use gpui_kit::component::{
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    Anchor, AnyElement, App, AppContext as _, ClipboardItem, Context, Entity, FontWeight,
+    Anchor, AnyElement, App, AppContext as _, ClipboardItem, Context, Entity, FontWeight, Global,
     InteractiveElement, IntoElement, ParentElement, Render, Role, ScrollHandle, ScrollStrategy,
     SharedString, StatefulInteractiveElement as _, Styled, Subscription, UniformListScrollHandle,
-    WeakEntity, Window, div, img, point, px, rems,
+    WeakEntity, Window, WindowId, div, img, point, px, rems,
 };
 use gpui_updater_core::UpdateStatus;
 
@@ -116,12 +116,20 @@ enum AboutSubview {
     ThirdParty,
 }
 
+#[derive(Default)]
+struct ActiveSettingsDialog {
+    window_id: Option<WindowId>,
+    view: Option<WeakEntity<SettingsDialogView>>,
+}
+
+impl Global for ActiveSettingsDialog {}
+
 /// 打开设置对话框（⌘, / 侧栏齿轮），停在「通用」页。
 pub fn open_settings(workspace: Entity<Workspace>, window: &mut Window, cx: &mut App) {
     open_settings_page(workspace, SettingsPage::General, window, cx);
 }
 
-/// 打开设置对话框并停在指定页（状态栏的更新提示直接跳到「检查更新」）。已有对话框时不叠加第二个。
+/// 打开设置对话框并停在指定页（状态栏的更新提示直接跳到「检查更新」）。已有设置弹窗时切页，有其它对话框时不叠加第二个。
 pub fn open_settings_page(
     workspace: Entity<Workspace>,
     page: SettingsPage,
@@ -129,10 +137,21 @@ pub fn open_settings_page(
     cx: &mut App,
 ) {
     if window.has_active_dialog(cx) {
+        let current_window_id = window.window_handle().window_id();
+        if let Some(active) = cx.try_global::<ActiveSettingsDialog>()
+            && active.window_id == Some(current_window_id)
+            && let Some(view) = active.view.as_ref().and_then(WeakEntity::upgrade)
+        {
+            view.update(cx, |v, cx| v.set_page(page, cx));
+        }
         return;
     }
     let weak = workspace.downgrade();
     let view = cx.new(|cx| SettingsDialogView::new(weak, page, window, cx));
+    cx.set_global(ActiveSettingsDialog {
+        window_id: Some(window.window_handle().window_id()),
+        view: Some(view.downgrade()),
+    });
     window.open_dialog(cx, move |dialog, _, _| {
         let view = view.clone();
         dialog
@@ -2445,5 +2464,37 @@ mod tests {
 
         cx.update(|_, cx| settings::update(cx, |s| s.language = LanguagePref::English));
         cx.run_until_parked();
+    }
+
+    #[gpui_kit::test]
+    fn open_settings_page_switches_page_when_already_open(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            crate::theme::install(cx);
+            crate::bridge::init(cx);
+        });
+        let ws_slot: Rc<std::cell::RefCell<Option<Entity<Workspace>>>> =
+            Rc::new(std::cell::RefCell::new(None));
+        let ws_slot_clone = ws_slot.clone();
+        let (_, cx) = cx.add_window_view(|window, cx| {
+            let ws = cx.new(|cx| Workspace::new(window, cx));
+            *ws_slot_clone.borrow_mut() = Some(ws.clone());
+            Root::new(ws, window, cx)
+        });
+        let ws_entity = ws_slot.borrow_mut().take().unwrap();
+
+        cx.update(|window, cx| {
+            open_settings_page(ws_entity.clone(), SettingsPage::General, window, cx);
+            let active = cx
+                .global::<ActiveSettingsDialog>()
+                .view
+                .as_ref()
+                .and_then(WeakEntity::upgrade)
+                .unwrap();
+            assert_eq!(active.read(cx).active_page, SettingsPage::General);
+
+            open_settings_page(ws_entity, SettingsPage::About, window, cx);
+            assert_eq!(active.read(cx).active_page, SettingsPage::About);
+        });
     }
 }

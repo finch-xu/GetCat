@@ -13,6 +13,40 @@ common:
   none: None
 app:
   workspace_aria: GetCat workspace
+menu:
+  about: "About %{app}"
+  check_updates: Check for Updates…
+  settings: Settings…
+  services: Services
+  hide: "Hide %{app}"
+  hide_others: Hide Others
+  show_all: Show All
+  quit: "Quit %{app}"
+  file: File
+  new_tab: New Tab
+  save_request: Save Request
+  close_tab: Close Tab
+  close_window: Close Window
+  edit: Edit
+  undo: Undo
+  redo: Redo
+  cut: Cut
+  copy: Copy
+  paste: Paste
+  select_all: Select All
+  find_in_response: Find in Response
+  view: View
+  command_palette: Command Palette…
+  history: History
+  toggle_sidebar: Toggle Sidebar
+  toggle_fullscreen: Toggle Full Screen
+  window: Window
+  minimize: Minimize
+  zoom: Zoom
+  help: Help
+  documentation: Documentation
+  release_notes: Release Notes
+  report_issue: Report an Issue
 theme:
   system: System
   light: Light

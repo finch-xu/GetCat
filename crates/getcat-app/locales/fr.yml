@@ -13,6 +13,40 @@ common:
   none: Aucun
 app:
   workspace_aria: Espace de travail GetCat
+menu:
+  about: "À propos de %{app}"
+  check_updates: Rechercher des mises à jour…
+  settings: Réglages…
+  services: Services
+  hide: "Masquer %{app}"
+  hide_others: Masquer les autres
+  show_all: Tout afficher
+  quit: "Quitter %{app}"
+  file: Fichier
+  new_tab: Nouvel onglet
+  save_request: Enregistrer la requête
+  close_tab: Fermer l’onglet
+  close_window: Fermer la fenêtre
+  edit: Édition
+  undo: Annuler
+  redo: Rétablir
+  cut: Couper
+  copy: Copier
+  paste: Coller
+  select_all: Tout sélectionner
+  find_in_response: Rechercher dans la réponse
+  view: Présentation
+  command_palette: Palette de commandes…
+  history: Historique
+  toggle_sidebar: Afficher/masquer la barre latérale
+  toggle_fullscreen: Activer/quitter le mode plein écran
+  window: Fenêtre
+  minimize: Réduire
+  zoom: Réduire/agrandir
+  help: Aide
+  documentation: Documentation
+  release_notes: Notes de version
+  report_issue: Signaler un problème
 theme:
   system: Système
   light: Clair

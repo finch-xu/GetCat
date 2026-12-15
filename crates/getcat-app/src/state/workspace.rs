@@ -92,6 +92,8 @@ use crate::{
     OpenClearHistory, OpenCommandPalette, OpenGlobalHeaders, OpenHistory, OpenSettings,
     SaveRequest, SendRequest, ToggleResponsePretty, ToggleResponseWrap, ToggleSidebar,
 };
+#[cfg(target_os = "macos")]
+use crate::{CloseWindow, Minimize, ToggleFullScreen, Zoom};
 
 /// 侧栏默认宽度（spec §4.3：两栏主从式分类列上线后加宽，容纳分类列 + 请求列）。
 pub const SIDEBAR_DEFAULT_WIDTH: f32 = 360.;
@@ -5608,7 +5610,7 @@ impl Render for Workspace {
         let sidebar_width = px(self.sidebar_width.unwrap_or(SIDEBAR_DEFAULT_WIDTH));
         // Dialog / Sheet / Notification 层由窗口根 Root 自动托管（GPUI Kit 0.7 起），这里不必再手动渲染。
         // 根元素持有焦点（track_focus）：给它 id + role，否则 gpui 会在日志里提示聚焦元素缺少 role
-        div()
+        let root = div()
             .id("workspace")
             .role(Role::Group)
             .aria_label(tr!("app.workspace_aria"))
@@ -5666,8 +5668,24 @@ impl Render for Workspace {
             }))
             .on_action(cx.listener(|this, _: &OpenCommandPalette, window, cx| {
                 this.open_command_palette(window, cx)
+            }));
+
+        #[cfg(target_os = "macos")]
+        let root = root
+            .on_action(cx.listener(|_, _: &CloseWindow, window, cx| {
+                let handle = window.window_handle();
+                cx.defer(move |cx| {
+                    let _ =
+                        handle.update(cx, |_, window, cx| crate::close_window_if_main(window, cx));
+                });
             }))
-            .child(self.render_title_bar(window, cx))
+            .on_action(cx.listener(|_, _: &Minimize, window, _| window.minimize_window()))
+            .on_action(cx.listener(|_, _: &Zoom, window, _| window.zoom_window()))
+            .on_action(
+                cx.listener(|_, _: &ToggleFullScreen, window, _| window.toggle_fullscreen()),
+            );
+
+        root.child(self.render_title_bar(window, cx))
             .when_some(banner(cx), |d, text| d.child(render_banner(text)))
             .child(
                 h_flex()
