@@ -50,7 +50,9 @@ actions!(
         OpenGlobalHeaders,
         OpenCommandPalette,
         OpenHistory,
-        OpenClearHistory
+        OpenClearHistory,
+        #[cfg(target_os = "macos")]
+        Quit
     ]
 );
 
@@ -118,6 +120,8 @@ fn main() {
         .detach();
 
         cx.bind_keys([
+            #[cfg(target_os = "macos")]
+            KeyBinding::new("cmd-q", Quit, None),
             KeyBinding::new(primary!("enter"), SendRequest, None),
             KeyBinding::new(primary!("t"), NewTab, None),
             KeyBinding::new(primary!("w"), CloseTab, None),
@@ -146,6 +150,17 @@ fn main() {
                 Some(ui::body_view::LINES_KEY_CONTEXT),
             ),
         ]);
+
+        #[cfg(target_os = "macos")]
+        {
+            cx.on_action(|_: &Quit, cx: &mut App| cx.quit());
+            // Keep Quit available through the native menu even when all windows are closed.
+            cx.set_menus([Menu {
+                name: brand::APP_NAME.into(),
+                items: vec![MenuItem::action("Quit GetCat", Quit)],
+                disabled: false,
+            }]);
+        }
 
         // 退出前把当前主窗口的草稿落盘。只注册这一次、只认 MainWindow 里登记的那个工作区：
         // 若每次开窗各注册一个并强持有 Workspace，关掉再重开后，旧窗口的钩子会在退出时
