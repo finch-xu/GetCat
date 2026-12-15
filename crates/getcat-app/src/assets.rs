@@ -123,7 +123,8 @@ icon_assets!(
         House,
         GitBranch,
         ShieldCheck,
-        Layers
+        Layers,
+        Keyboard
     ]
 );
 
@@ -239,6 +240,7 @@ mod tests {
             gpui_kit::assets::IconName::GitBranch,
             gpui_kit::assets::IconName::ShieldCheck,
             gpui_kit::assets::IconName::Layers,
+            gpui_kit::assets::IconName::Keyboard,
         ] {
             let path = icon.path();
             let bytes = AppAssets

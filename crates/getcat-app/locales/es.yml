@@ -867,6 +867,39 @@ settings:
   data_subtitle: Ubicación de almacenamiento local y retención del historial de solicitudes
   updates_subtitle: Comprobación automática de actualizaciones y origen de descarga
   about_subtitle: Información de la aplicación, enlaces al código fuente y avisos de código abierto
+  shortcuts: Atajos
+  shortcuts_subtitle: Ver y personalizar los atajos de teclado
+  shortcuts_reset_all: Restablecer todos
+  shortcuts_group_request: Solicitud
+  shortcuts_group_tabs: Pestañas y ventana
+  shortcuts_group_navigation: Navegación y paneles
+  shortcuts_group_response: Respuesta
+  shortcuts_press_keys: Pulsa una combinación…
+  shortcuts_record_hint: Esc para cancelar · Retroceso para borrar
+  shortcuts_unbound: Sin asignar
+  shortcuts_reset_one: Restablecer
+  shortcuts_record_aria: "Cambiar atajo de %{action}"
+  shortcuts_reset_aria: "Restablecer atajo de %{action}"
+  shortcuts_err_modifier: Incluye una tecla modificadora (Cmd/Ctrl/Alt) o de función
+  shortcuts_err_reserved: Reservado por el sistema o la edición básica
+  shortcuts_conflict: "Ya lo usa «%{action}»"
+  shortcuts_replace: Reemplazar
+  shortcuts_cancel: Cancelar
+  shortcut_actions:
+    send_request: Enviar solicitud
+    save_request: Guardar solicitud
+    new_tab: Nueva pestaña
+    close_tab: Cerrar pestaña
+    close_window: Cerrar ventana
+    open_command_palette: Paleta de comandos
+    toggle_sidebar: Mostrar/ocultar barra lateral
+    open_history: Historial
+    open_clear_history: Limpiar historial
+    open_settings: Ajustes
+    find_in_response: Buscar en la respuesta
+    copy_response: Copiar respuesta
+    toggle_response_wrap: Ajustar líneas de respuesta
+    toggle_response_pretty: Alternar Pretty / Raw
   about_app_info: Aplicación
   about_support: Soporte
   open_source: Licencias de código abierto

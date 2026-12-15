@@ -867,6 +867,39 @@ settings:
   data_subtitle: ローカルデータの保存先と履歴の保持設定
   updates_subtitle: 自動アップデート確認と取得元
   about_subtitle: アプリ情報、リンク、オープンソースライセンス情報
+  shortcuts: ショートカット
+  shortcuts_subtitle: キーボードショートカットの確認とカスタマイズ
+  shortcuts_reset_all: すべてデフォルトに戻す
+  shortcuts_group_request: リクエスト
+  shortcuts_group_tabs: タブとウインドウ
+  shortcuts_group_navigation: ナビゲーションとパネル
+  shortcuts_group_response: レスポンス
+  shortcuts_press_keys: キーを入力…
+  shortcuts_record_hint: Esc でキャンセル · Backspace で解除
+  shortcuts_unbound: 未設定
+  shortcuts_reset_one: リセット
+  shortcuts_record_aria: "「%{action}」のショートカットを変更"
+  shortcuts_reset_aria: "「%{action}」のショートカットを戻す"
+  shortcuts_err_modifier: 修飾キー（⌘ / Ctrl / Alt）またはファンクションキーを含めてください
+  shortcuts_err_reserved: システムまたは基本編集機能で予約されています
+  shortcuts_conflict: "「%{action}」と競合しています"
+  shortcuts_replace: 置き換える
+  shortcuts_cancel: キャンセル
+  shortcut_actions:
+    send_request: リクエストを送信
+    save_request: リクエストを保存
+    new_tab: 新規タブ
+    close_tab: タブを閉じる
+    close_window: ウインドウを閉じる
+    open_command_palette: コマンドパレット
+    toggle_sidebar: サイドバーを切り替え
+    open_history: 履歴
+    open_clear_history: 履歴を消去
+    open_settings: 設定
+    find_in_response: レスポンス内を検索
+    copy_response: レスポンスをコピー
+    toggle_response_wrap: 折り返しを切り替え
+    toggle_response_pretty: Pretty / Raw を切り替え
   about_app_info: アプリ情報
   about_support: サポート
   open_source: オープンソースライセンス

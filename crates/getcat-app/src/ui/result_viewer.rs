@@ -50,12 +50,8 @@ pub struct PreparedResult {
 }
 
 /// Platform shortcut label for copying the currently displayed response.
-pub fn copy_shortcut_label() -> &'static str {
-    if cfg!(target_os = "macos") {
-        "⌘⇧C"
-    } else {
-        "Ctrl+Shift+C"
-    }
+pub fn copy_shortcut_label(cx: &App) -> Option<SharedString> {
+    crate::shortcuts::display_for_id("copy_response", cx)
 }
 
 /// Returns pretty-printed JSON if `raw` is a valid JSON object or array.
@@ -405,11 +401,10 @@ pub fn render_result_toolbar(
             .child(second_label)
     });
 
-    let copy_tooltip = format!(
-        "{} ({})",
-        tr!("response.copy_result"),
-        copy_shortcut_label()
-    );
+    let copy_tooltip = match copy_shortcut_label(cx) {
+        Some(key) => format!("{} ({key})", tr!("response.copy_result")),
+        None => tr!("response.copy_result").to_string(),
+    };
     let find_id = SharedString::from(format!("{id_prefix}-find"));
     let wrap_id = SharedString::from(format!("{id_prefix}-wrap"));
     let copy_id = SharedString::from(format!("{id_prefix}-copy"));

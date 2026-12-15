@@ -867,6 +867,39 @@ settings:
   data_subtitle: Local storage location and request history retention
   updates_subtitle: Automatic update checks and download source
   about_subtitle: Application info, source links, and open-source notices
+  shortcuts: Shortcuts
+  shortcuts_subtitle: View and customize keyboard shortcuts
+  shortcuts_reset_all: Reset all shortcuts
+  shortcuts_group_request: Request
+  shortcuts_group_tabs: Tabs & Window
+  shortcuts_group_navigation: Navigation & Panels
+  shortcuts_group_response: Response
+  shortcuts_press_keys: Press shortcut…
+  shortcuts_record_hint: Esc to cancel · Backspace to clear
+  shortcuts_unbound: Not set
+  shortcuts_reset_one: Reset
+  shortcuts_record_aria: "Change shortcut for %{action}"
+  shortcuts_reset_aria: "Reset shortcut for %{action}"
+  shortcuts_err_modifier: Include a modifier key (Cmd/Ctrl/Alt) or function key
+  shortcuts_err_reserved: Reserved by the system or core editor
+  shortcuts_conflict: "Already used by “%{action}”"
+  shortcuts_replace: Replace
+  shortcuts_cancel: Cancel
+  shortcut_actions:
+    send_request: Send request
+    save_request: Save request
+    new_tab: New tab
+    close_tab: Close tab
+    close_window: Close window
+    open_command_palette: Command palette
+    toggle_sidebar: Toggle sidebar
+    open_history: History
+    open_clear_history: Clear history
+    open_settings: Settings
+    find_in_response: Find in response
+    copy_response: Copy response
+    toggle_response_wrap: Toggle response line wrap
+    toggle_response_pretty: Toggle Pretty / Raw response
   about_app_info: Application
   about_support: Support
   open_source: Open-source licenses

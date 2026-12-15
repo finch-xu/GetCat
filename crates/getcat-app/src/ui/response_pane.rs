@@ -788,8 +788,10 @@ impl RequestTab {
                             // 渲染期只看有没有目标（响应体可能几十 MB）。
                             .when_some(copy_target, |h, target| {
                                 let tab = tab.clone();
-                                let tooltip =
-                                    format!("{} ({})", target.tooltip(), copy_shortcut_label());
+                                let tooltip = match copy_shortcut_label(cx) {
+                                    Some(key) => format!("{} ({key})", target.tooltip()),
+                                    None => target.tooltip().to_string(),
+                                };
                                 h.child(
                                     Clipboard::new("copy-response")
                                         .value_fn(move |_, cx| {

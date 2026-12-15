@@ -7,8 +7,8 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use getcat_core::model::{
-    EDITOR_FONT_SIZE_RANGE, HISTORY_BODY_KB_RANGE, HISTORY_ENTRIES_RANGE, LanguagePref, ProxyMode,
-    RenderMode, ThemePref, UpdateSourcePref,
+    AppSettings, EDITOR_FONT_SIZE_RANGE, HISTORY_BODY_KB_RANGE, HISTORY_ENTRIES_RANGE,
+    LanguagePref, ProxyMode, RenderMode, ThemePref, UpdateSourcePref,
 };
 use gpui_kit::base::SelectableText;
 use gpui_kit::component::{
@@ -17,6 +17,7 @@ use gpui_kit::component::{
     dialog::DialogFooter,
     h_flex,
     input::{Escape, Input, InputEvent, InputState, NumberInput},
+    kbd::Kbd,
     link::Link,
     menu::{DropdownMenu, PopupMenuItem},
     progress::Progress,
@@ -31,15 +32,16 @@ use gpui_kit::component::{
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     Anchor, AnyElement, App, AppContext as _, ClipboardItem, Context, Entity, FontWeight, Global,
-    InteractiveElement, IntoElement, ParentElement, Render, Role, ScrollHandle, ScrollStrategy,
-    SharedString, StatefulInteractiveElement as _, Styled, Subscription, UniformListScrollHandle,
-    WeakEntity, Window, WindowId, div, img, point, px, rems,
+    InteractiveElement, IntoElement, Keystroke, ParentElement, Render, Role, ScrollHandle,
+    ScrollStrategy, SharedString, StatefulInteractiveElement as _, Styled, Subscription,
+    UniformListScrollHandle, WeakEntity, Window, WindowId, div, img, point, px, rems,
 };
 use gpui_updater_core::UpdateStatus;
 
 use crate::assets::logo_path;
 use crate::brand;
 use crate::i18n::{Locale, tr};
+use crate::shortcuts::{self, ShortcutGroup, ShortcutValidationError};
 use crate::state::settings;
 use crate::state::update::{self, InstallKind};
 use crate::state::workspace::Workspace;
@@ -64,8 +66,9 @@ pub enum SettingsPage {
     General = 0,
     Request = 1,
     Data = 2,
-    Updates = 3,
-    About = 4,
+    Shortcuts = 3,
+    Updates = 4,
+    About = 5,
 }
 
 impl SettingsPage {
@@ -74,6 +77,7 @@ impl SettingsPage {
             SettingsPage::General => tr!("settings.general"),
             SettingsPage::Request => tr!("settings.request"),
             SettingsPage::Data => tr!("settings.data"),
+            SettingsPage::Shortcuts => tr!("settings.shortcuts"),
             SettingsPage::Updates => tr!("settings.updates_page"),
             SettingsPage::About => tr!("settings.about"),
         }
@@ -84,27 +88,30 @@ impl SettingsPage {
             SettingsPage::General => tr!("settings.general_subtitle"),
             SettingsPage::Request => tr!("settings.request_subtitle"),
             SettingsPage::Data => tr!("settings.data_subtitle"),
+            SettingsPage::Shortcuts => tr!("settings.shortcuts_subtitle"),
             SettingsPage::Updates => tr!("settings.updates_subtitle"),
             SettingsPage::About => tr!("settings.about_subtitle"),
         }
     }
 
-    fn icon(self) -> IconName {
+    fn icon(self) -> gpui_kit::assets::IconName {
         match self {
-            SettingsPage::General => IconName::Settings,
-            SettingsPage::Request => IconName::Globe,
-            SettingsPage::Data => IconName::HardDrive,
-            SettingsPage::Updates => IconName::ArrowDown,
-            SettingsPage::About => IconName::Info,
+            SettingsPage::General => IconName::Settings.into(),
+            SettingsPage::Request => IconName::Globe.into(),
+            SettingsPage::Data => IconName::HardDrive.into(),
+            SettingsPage::Shortcuts => gpui_kit::assets::IconName::Keyboard,
+            SettingsPage::Updates => IconName::ArrowDown.into(),
+            SettingsPage::About => IconName::Info.into(),
         }
     }
 }
 
 /// 侧栏一级菜单的排列顺序，也是设置页构建的唯一依据。
-const PAGE_ORDER: [SettingsPage; 5] = [
+const PAGE_ORDER: [SettingsPage; 6] = [
     SettingsPage::General,
     SettingsPage::Request,
     SettingsPage::Data,
+    SettingsPage::Shortcuts,
     SettingsPage::Updates,
     SettingsPage::About,
 ];
@@ -179,6 +186,13 @@ pub fn open_settings_page(
     });
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct ShortcutConflict {
+    target_id: &'static str,
+    conflict_id: &'static str,
+    keystroke: String,
+}
+
 /// 设置对话框内容主体：左侧一级菜单、右侧卡片分组设置项与「关于」子视图。
 pub(crate) struct SettingsDialogView {
     workspace: WeakEntity<Workspace>,
@@ -190,6 +204,10 @@ pub(crate) struct SettingsDialogView {
     content_scroll: ScrollHandle,
     license_scroll: ScrollHandle,
     third_party_scroll: UniformListScrollHandle,
+    recording_shortcut: Option<&'static str>,
+    shortcut_error: Option<(&'static str, ShortcutValidationError)>,
+    shortcut_conflict: Option<ShortcutConflict>,
+    recorder_sub: Option<Subscription>,
     _subs: Vec<Subscription>,
 }
 
@@ -208,6 +226,7 @@ impl SettingsDialogView {
             cx.subscribe(&search_input, |this, _, ev: &InputEvent, cx| {
                 if matches!(ev, InputEvent::Change) {
                     this.about_subview = AboutSubview::None;
+                    this.clear_shortcut_interaction();
                     this.content_scroll.set_offset(point(px(0.), px(0.)));
                     cx.notify();
                 }
@@ -238,6 +257,10 @@ impl SettingsDialogView {
             content_scroll: ScrollHandle::new(),
             license_scroll: ScrollHandle::new(),
             third_party_scroll: UniformListScrollHandle::new(),
+            recording_shortcut: None,
+            shortcut_error: None,
+            shortcut_conflict: None,
+            recorder_sub: None,
             _subs: subs,
         }
     }
@@ -245,7 +268,115 @@ impl SettingsDialogView {
     pub(crate) fn set_page(&mut self, page: SettingsPage, cx: &mut Context<Self>) {
         self.active_page = page;
         self.about_subview = AboutSubview::None;
+        self.clear_shortcut_interaction();
         self.content_scroll.set_offset(point(px(0.), px(0.)));
+        cx.notify();
+    }
+
+    fn clear_shortcut_interaction(&mut self) {
+        self.recording_shortcut = None;
+        self.shortcut_error = None;
+        self.shortcut_conflict = None;
+        self.recorder_sub = None;
+    }
+
+    fn start_shortcut_recording(
+        &mut self,
+        id: &'static str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.recording_shortcut == Some(id) {
+            self.clear_shortcut_interaction();
+            cx.notify();
+            return;
+        }
+        self.recording_shortcut = Some(id);
+        self.shortcut_error = None;
+        self.shortcut_conflict = None;
+        let weak = cx.entity().downgrade();
+        let target_window = window.window_handle().window_id();
+        self.recorder_sub = Some(cx.intercept_keystrokes(move |event, win, cx| {
+            if win.window_handle().window_id() != target_window {
+                return;
+            }
+            if event.keystroke.is_modifier_key() {
+                return;
+            }
+            cx.stop_propagation();
+            let Some(view) = weak.upgrade() else {
+                return;
+            };
+            view.update(cx, |this, cx| {
+                this.handle_recorded_keystroke(id, &event.keystroke, cx);
+            });
+        }));
+        cx.notify();
+    }
+
+    fn handle_recorded_keystroke(
+        &mut self,
+        id: &'static str,
+        ks: &Keystroke,
+        cx: &mut Context<Self>,
+    ) {
+        if self.recording_shortcut != Some(id) {
+            return;
+        }
+        if !ks.modifiers.modified() && ks.key.eq_ignore_ascii_case("escape") {
+            self.clear_shortcut_interaction();
+            cx.notify();
+            return;
+        }
+        if !ks.modifiers.modified()
+            && (ks.key.eq_ignore_ascii_case("backspace") || ks.key.eq_ignore_ascii_case("delete"))
+        {
+            settings::update(cx, |s| apply_shortcut_override(s, id, String::new()));
+            self.clear_shortcut_interaction();
+            cx.notify();
+            return;
+        }
+
+        match shortcuts::normalize_recorded_keystroke(ks) {
+            Err(err) => {
+                self.shortcut_error = Some((id, err));
+                cx.notify();
+            }
+            Ok(normalized) => {
+                if let Some(conflict) =
+                    shortcuts::find_conflict(id, &normalized, &settings::current(cx).shortcuts)
+                {
+                    self.recording_shortcut = None;
+                    self.shortcut_error = None;
+                    self.recorder_sub = None;
+                    self.shortcut_conflict = Some(ShortcutConflict {
+                        target_id: id,
+                        conflict_id: conflict.id,
+                        keystroke: normalized,
+                    });
+                    cx.notify();
+                } else {
+                    settings::update(cx, |s| apply_shortcut_override(s, id, normalized));
+                    self.clear_shortcut_interaction();
+                    cx.notify();
+                }
+            }
+        }
+    }
+
+    fn resolve_shortcut_conflict(&mut self, cx: &mut Context<Self>) {
+        let Some(conflict) = self.shortcut_conflict.take() else {
+            return;
+        };
+        settings::update(cx, |s| {
+            apply_shortcut_override(s, conflict.conflict_id, String::new());
+            apply_shortcut_override(s, conflict.target_id, conflict.keystroke);
+        });
+        cx.notify();
+    }
+
+    fn cancel_shortcut_conflict(&mut self, cx: &mut Context<Self>) {
+        self.shortcut_conflict = None;
         cx.notify();
     }
 
@@ -273,19 +404,25 @@ impl SettingsDialogView {
         indices
     }
 
-    fn page_groups(&self, page: SettingsPage) -> Vec<GroupSpec> {
+    fn page_groups(&self, page: SettingsPage, cx: &App) -> Vec<GroupSpec> {
         match page {
             SettingsPage::General => general_groups(self.workspace.clone()),
             SettingsPage::Request => request_groups(),
             SettingsPage::Data => data_groups(self.workspace.clone()),
+            SettingsPage::Shortcuts => shortcuts_groups(
+                self.recording_shortcut,
+                self.shortcut_error,
+                self.shortcut_conflict.as_ref(),
+                cx,
+            ),
             SettingsPage::Updates => updates_groups(),
             SettingsPage::About => about_groups(),
         }
     }
 
-    fn visible_groups(&self, page: SettingsPage, query: &str) -> Vec<GroupSpec> {
+    fn visible_groups(&self, page: SettingsPage, query: &str, cx: &App) -> Vec<GroupSpec> {
         let needle = query.trim().to_ascii_lowercase();
-        self.page_groups(page)
+        self.page_groups(page, cx)
             .into_iter()
             .filter_map(|mut group| {
                 if needle.is_empty() {
@@ -309,8 +446,8 @@ impl SettingsDialogView {
             .collect()
     }
 
-    fn match_count(&self, page: SettingsPage, query: &str) -> usize {
-        self.visible_groups(page, query)
+    fn match_count(&self, page: SettingsPage, query: &str, cx: &App) -> usize {
+        self.visible_groups(page, query, cx)
             .iter()
             .map(|g| g.items.len())
             .sum()
@@ -325,7 +462,7 @@ impl SettingsDialogView {
 
         let nav_items = PAGE_ORDER.iter().copied().map(|page| {
             let active = self.active_page == page;
-            let count = searching.then(|| self.match_count(page, query));
+            let count = searching.then(|| self.match_count(page, query, cx));
             let dimmed = count == Some(0) && !active;
             h_flex()
                 .id(("settings-nav", page as usize))
@@ -443,7 +580,7 @@ impl Render for SettingsDialogView {
                 AboutSubview::None => unreachable!(),
             }
         } else {
-            let groups = self.visible_groups(self.active_page, &query);
+            let groups = self.visible_groups(self.active_page, &query, cx);
 
             let body = if groups.is_empty() {
                 div()
@@ -487,24 +624,49 @@ impl Render for SettingsDialogView {
                 .min_w_0()
                 .min_h_0()
                 .child(
-                    v_flex()
+                    h_flex()
                         .flex_none()
                         .px_5()
                         .py_3()
-                        .gap_0p5()
+                        .gap_3()
+                        .items_center()
+                        .justify_between()
                         .border_b_1()
                         .border_color(border)
                         .child(
-                            div()
-                                .text_sm()
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .child(self.active_page.label()),
+                            v_flex()
+                                .min_w_0()
+                                .gap_0p5()
+                                .child(
+                                    div()
+                                        .text_sm()
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .child(self.active_page.label()),
+                                )
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .text_color(muted)
+                                        .child(self.active_page.subtitle()),
+                                ),
                         )
-                        .child(
-                            div()
-                                .text_xs()
-                                .text_color(muted)
-                                .child(self.active_page.subtitle()),
+                        .when(
+                            self.active_page == SettingsPage::Shortcuts
+                                && !settings::current(cx).shortcuts.is_empty(),
+                            |h| {
+                                h.child(
+                                    Button::new("reset-all-shortcuts")
+                                        .ghost()
+                                        .xsmall()
+                                        .label(tr!("settings.shortcuts_reset_all"))
+                                        .accessibility_label(tr!("settings.shortcuts_reset_all"))
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            this.clear_shortcut_interaction();
+                                            settings::update(cx, |s| s.shortcuts.clear());
+                                            cx.notify();
+                                        })),
+                                )
+                            },
                         ),
                 )
                 .child(body)
@@ -2035,6 +2197,185 @@ fn about_groups() -> Vec<GroupSpec> {
     ]
 }
 
+fn apply_shortcut_override(s: &mut AppSettings, id: &str, key: String) {
+    if shortcuts::find_spec(id).is_some_and(|spec| shortcuts::same_as_default(spec, &key)) {
+        s.shortcuts.remove(id);
+    } else {
+        s.shortcuts.insert(id.to_string(), key);
+    }
+}
+
+fn shortcuts_groups(
+    recording_shortcut: Option<&'static str>,
+    shortcut_error: Option<(&'static str, ShortcutValidationError)>,
+    shortcut_conflict: Option<&ShortcutConflict>,
+    cx: &App,
+) -> Vec<GroupSpec> {
+    let overrides = settings::current(cx).shortcuts.clone();
+
+    ShortcutGroup::ALL
+        .into_iter()
+        .map(|group| {
+            let mut spec_group = GroupSpec::new().title(group.label());
+            for spec in shortcuts::specs_in_group(group) {
+                let action_label = spec.label();
+                let current_ks = shortcuts::keystroke_for_spec(spec, &overrides);
+                let current_display = current_ks.as_ref().map(Kbd::format);
+                let customized = shortcuts::is_customized(spec, &overrides);
+                let mut search_text = format!("{} {}", action_label, spec.id);
+                if let Some(display) = &current_display {
+                    search_text.push(' ');
+                    search_text.push_str(display);
+                }
+
+                let id = spec.id;
+                let recording = recording_shortcut == Some(id);
+                let err_msg =
+                    shortcut_error.and_then(|(err_id, err)| (err_id == id).then(|| err.message()));
+                let conflict = shortcut_conflict.filter(|c| c.target_id == id).cloned();
+
+                spec_group = spec_group.item(ItemSpec::custom(search_text, move |_, cx| {
+                    let muted = cx.theme().muted_foreground;
+                    let danger = cx.theme().danger;
+
+                    let record_id = SharedString::from(format!("shortcut-record-{id}"));
+                    let record_aria = tr!(
+                        "settings.shortcuts_record_aria",
+                        action = action_label.clone()
+                    );
+                    let record_btn = if recording {
+                        Button::new(record_id)
+                            .primary()
+                            .xsmall()
+                            .label(tr!("settings.shortcuts_press_keys"))
+                            .accessibility_label(record_aria)
+                            .tooltip(tr!("settings.shortcuts_record_hint"))
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                this.start_shortcut_recording(id, window, cx);
+                            }))
+                    } else if let Some(display) = current_display.clone() {
+                        Button::new(record_id)
+                            .outline()
+                            .xsmall()
+                            .label(display)
+                            .accessibility_label(record_aria)
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                this.start_shortcut_recording(id, window, cx);
+                            }))
+                    } else {
+                        Button::new(record_id)
+                            .ghost()
+                            .xsmall()
+                            .label(tr!("settings.shortcuts_unbound"))
+                            .accessibility_label(record_aria)
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                this.start_shortcut_recording(id, window, cx);
+                            }))
+                    };
+
+                    let reset_btn = customized.then(|| {
+                        let reset_aria = tr!(
+                            "settings.shortcuts_reset_aria",
+                            action = action_label.clone()
+                        );
+                        Button::new(SharedString::from(format!("shortcut-reset-{id}")))
+                            .ghost()
+                            .xsmall()
+                            .label(tr!("settings.shortcuts_reset_one"))
+                            .accessibility_label(reset_aria)
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.clear_shortcut_interaction();
+                                settings::update(cx, |s| {
+                                    s.shortcuts.remove(id);
+                                });
+                                cx.notify();
+                            }))
+                    });
+
+                    h_flex()
+                        .w_full()
+                        .px_3p5()
+                        .py_2p5()
+                        .gap_4()
+                        .items_center()
+                        .justify_between()
+                        .child(
+                            v_flex()
+                                .flex_1()
+                                .min_w_0()
+                                .gap_1()
+                                .child(div().text_sm().child(action_label))
+                                .when(recording && err_msg.is_none(), |v| {
+                                    v.child(
+                                        div()
+                                            .text_xs()
+                                            .text_color(muted)
+                                            .child(tr!("settings.shortcuts_record_hint")),
+                                    )
+                                })
+                                .when_some(err_msg, |v, msg| {
+                                    v.child(div().text_xs().text_color(danger).child(msg))
+                                })
+                                .when_some(conflict, |v, conflict| {
+                                    let other_name = shortcuts::find_spec(conflict.conflict_id)
+                                        .map(|s| s.label())
+                                        .unwrap_or_else(|| conflict.conflict_id.into());
+                                    v.child(
+                                        h_flex()
+                                            .gap_2()
+                                            .items_center()
+                                            .flex_wrap()
+                                            .child(div().text_xs().text_color(danger).child(tr!(
+                                                "settings.shortcuts_conflict",
+                                                action = other_name
+                                            )))
+                                            .child(
+                                                Button::new(SharedString::from(format!(
+                                                    "shortcut-replace-{id}"
+                                                )))
+                                                .outline()
+                                                .xsmall()
+                                                .label(tr!("settings.shortcuts_replace"))
+                                                .accessibility_label(tr!(
+                                                    "settings.shortcuts_replace"
+                                                ))
+                                                .on_click(cx.listener(|this, _, _, cx| {
+                                                    this.resolve_shortcut_conflict(cx);
+                                                })),
+                                            )
+                                            .child(
+                                                Button::new(SharedString::from(format!(
+                                                    "shortcut-cancel-conflict-{id}"
+                                                )))
+                                                .ghost()
+                                                .xsmall()
+                                                .label(tr!("settings.shortcuts_cancel"))
+                                                .accessibility_label(tr!(
+                                                    "settings.shortcuts_cancel"
+                                                ))
+                                                .on_click(cx.listener(|this, _, _, cx| {
+                                                    this.cancel_shortcut_conflict(cx);
+                                                })),
+                                            ),
+                                    )
+                                }),
+                        )
+                        .child(
+                            h_flex()
+                                .flex_none()
+                                .gap_1p5()
+                                .items_center()
+                                .children(reset_btn)
+                                .child(record_btn),
+                        )
+                        .into_any_element()
+                }));
+            }
+            spec_group
+        })
+        .collect()
+}
+
 fn proxy_mode_key(mode: ProxyMode) -> SharedString {
     match mode {
         ProxyMode::System => "system".into(),
@@ -2496,5 +2837,101 @@ mod tests {
             open_settings_page(ws_entity, SettingsPage::About, window, cx);
             assert_eq!(active.read(cx).active_page, SettingsPage::About);
         });
+    }
+
+    #[gpui_kit::test]
+    fn shortcuts_recorder_updates_conflicts_unbinds_and_resets(cx: &mut TestAppContext) {
+        let _locale = crate::i18n::locale_test_lock();
+        let previous = rust_i18n::locale().to_string();
+
+        cx.update(|cx| {
+            crate::i18n::init();
+            gpui_kit::init(cx);
+            crate::shortcuts::init(cx);
+            crate::theme::install(cx);
+            crate::bridge::init(cx);
+            settings::install(cx, None);
+        });
+        let (view, cx) = cx.add_window_view(|window, cx| {
+            SettingsDialogView::new(
+                WeakEntity::new_invalid(),
+                SettingsPage::Shortcuts,
+                window,
+                cx,
+            )
+        });
+
+        // Start recording `close_tab` and simulate a non-conflicting key combination.
+        cx.update(|window, cx| {
+            view.update(cx, |v, cx| {
+                v.start_shortcut_recording("close_tab", window, cx);
+            });
+        });
+        let custom_combo = if cfg!(target_os = "macos") {
+            "alt-cmd-w"
+        } else {
+            "ctrl-alt-w"
+        };
+        cx.simulate_keystrokes(custom_combo);
+        cx.read(|app| {
+            assert_eq!(
+                settings::current(app)
+                    .shortcuts
+                    .get("close_tab")
+                    .map(String::as_str),
+                Some(custom_combo)
+            );
+            assert!(view.read(app).recording_shortcut.is_none());
+        });
+
+        // Simulate a conflict with `new_tab`, then accept replacement.
+        let new_tab_key = if cfg!(target_os = "macos") {
+            "cmd-t"
+        } else {
+            "ctrl-t"
+        };
+        cx.update(|window, cx| {
+            view.update(cx, |v, cx| {
+                v.start_shortcut_recording("close_tab", window, cx);
+            });
+        });
+        cx.simulate_keystrokes(new_tab_key);
+        cx.read(|app| {
+            let conflict = view.read(app).shortcut_conflict.as_ref().unwrap();
+            assert_eq!(conflict.target_id, "close_tab");
+            assert_eq!(conflict.conflict_id, "new_tab");
+        });
+        cx.update(|_, cx| {
+            view.update(cx, |v, cx| v.resolve_shortcut_conflict(cx));
+        });
+        cx.read(|app| {
+            let s = &settings::current(app).shortcuts;
+            assert_eq!(s.get("new_tab").map(String::as_str), Some(""));
+            assert_eq!(s.get("close_tab").map(String::as_str), Some(new_tab_key));
+            assert!(view.read(app).shortcut_conflict.is_none());
+        });
+
+        // Backspace unbinds the active shortcut; reset restores defaults.
+        cx.update(|window, cx| {
+            view.update(cx, |v, cx| {
+                v.start_shortcut_recording("close_tab", window, cx);
+            });
+        });
+        cx.simulate_keystrokes("backspace");
+        cx.read(|app| {
+            assert_eq!(
+                settings::current(app)
+                    .shortcuts
+                    .get("close_tab")
+                    .map(String::as_str),
+                Some("")
+            );
+        });
+
+        cx.update(|_, cx| settings::reset(cx));
+        cx.read(|app| {
+            assert!(settings::current(app).shortcuts.is_empty());
+        });
+        rust_i18n::set_locale(&previous);
     }
 }

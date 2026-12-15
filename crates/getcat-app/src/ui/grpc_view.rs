@@ -63,7 +63,9 @@ impl RequestTab {
                 .label(label.clone())
                 .accessibility_label(label)
                 .icon(IconName::Play)
-                .child(div().text_xs().opacity(0.75).child(send_shortcut_label()))
+                .when_some(send_shortcut_label(cx), |btn, label| {
+                    btn.child(div().text_xs().opacity(0.75).child(label))
+                })
                 .on_click(cx.listener(|this, _, window, cx| this.grpc_primary(window, cx)))
                 .into_any_element()
         }

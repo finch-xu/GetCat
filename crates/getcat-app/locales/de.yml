@@ -867,6 +867,39 @@ settings:
   data_subtitle: Lokaler Speicherort und Aufbewahrung des Anfrageverlaufs
   updates_subtitle: Automatische Update-Prüfungen und Download-Quelle
   about_subtitle: Programminformationen, Quell-Links und Open-Source-Hinweise
+  shortcuts: Tastenkürzel
+  shortcuts_subtitle: Tastenkürzel anzeigen und anpassen
+  shortcuts_reset_all: Alle zurücksetzen
+  shortcuts_group_request: Anfrage
+  shortcuts_group_tabs: Tabs & Fenster
+  shortcuts_group_navigation: Navigation & Bereiche
+  shortcuts_group_response: Antwort
+  shortcuts_press_keys: Tastenkürzel drücken…
+  shortcuts_record_hint: Esc zum Abbrechen · Rücktaste zum Löschen
+  shortcuts_unbound: Nicht belegt
+  shortcuts_reset_one: Zurücksetzen
+  shortcuts_record_aria: "Tastenkürzel für %{action} ändern"
+  shortcuts_reset_aria: "Tastenkürzel für %{action} zurücksetzen"
+  shortcuts_err_modifier: Modifikatortaste (Cmd/Ctrl/Alt) oder Funktionstaste erforderlich
+  shortcuts_err_reserved: Vom System oder Basiseditor reserviert
+  shortcuts_conflict: "Bereits belegt von „%{action}“"
+  shortcuts_replace: Ersetzen
+  shortcuts_cancel: Abbrechen
+  shortcut_actions:
+    send_request: Anfrage senden
+    save_request: Anfrage speichern
+    new_tab: Neuer Tab
+    close_tab: Tab schließen
+    close_window: Fenster schließen
+    open_command_palette: Befehlspalette
+    toggle_sidebar: Seitenleiste ein-/ausblenden
+    open_history: Verlauf
+    open_clear_history: Verlauf leeren
+    open_settings: Einstellungen
+    find_in_response: In Antwort suchen
+    copy_response: Antwort kopieren
+    toggle_response_wrap: Zeilenumbruch umschalten
+    toggle_response_pretty: Pretty / Raw umschalten
   about_app_info: Anwendung
   about_support: Support
   open_source: Open-Source-Lizenzen

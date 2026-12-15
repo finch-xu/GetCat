@@ -39,6 +39,7 @@ pub fn install_without_client(cx: &mut App, loaded: Option<AppSettings>) {
     let settings = loaded.unwrap_or_default();
     apply_ui(&settings, cx);
     cx.set_global(SettingsHandle { settings });
+    crate::shortcuts::apply(cx);
 }
 
 /// Builds the global HTTP client set from effective request settings and subscribes to variable
@@ -103,12 +104,16 @@ pub fn update(cx: &mut App, f: impl FnOnce(&mut AppSettings)) {
     // 必须在 set_global 之后调，sync_source 要读到新设置。
     let source_inputs_changed =
         next.update_source != before.update_source || next.language != before.language;
+    let shortcuts_changed = next.shortcuts != before.shortcuts;
     if workspaces::handle(cx).is_some() {
         workspaces::write_global_app_settings(cx, &next);
     } else if let Some(store) = store(cx) {
         store.write_settings(next.clone());
     }
     cx.set_global(SettingsHandle { settings: next });
+    if shortcuts_changed {
+        crate::shortcuts::apply(cx);
+    }
     if source_inputs_changed {
         update::sync_source(cx);
     }

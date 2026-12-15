@@ -96,7 +96,9 @@ impl RequestTab {
                 .label(tr!("diag.start"))
                 .accessibility_label(tr!("diag.start"))
                 .icon(IconName::Play)
-                .child(div().text_xs().opacity(0.75).child(send_shortcut_label()))
+                .when_some(send_shortcut_label(cx), |btn, label| {
+                    btn.child(div().text_xs().opacity(0.75).child(label))
+                })
                 .on_click(cx.listener(|this, _, _, cx| this.diag_start(cx)))
                 .into_any_element()
         }

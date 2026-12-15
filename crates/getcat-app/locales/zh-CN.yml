@@ -867,6 +867,39 @@ settings:
   data_subtitle: 本地数据存储路径与请求历史保留策略
   updates_subtitle: 自动更新检查策略与更新下载源
   about_subtitle: 应用基本信息、项目链接与开源许可说明
+  shortcuts: 快捷键
+  shortcuts_subtitle: 查看并自定义键盘快捷键
+  shortcuts_reset_all: 重置全部快捷键
+  shortcuts_group_request: 请求
+  shortcuts_group_tabs: 标签页与窗口
+  shortcuts_group_navigation: 导航与面板
+  shortcuts_group_response: 响应
+  shortcuts_press_keys: 请按下快捷键…
+  shortcuts_record_hint: Esc 取消 · Backspace 清除绑定
+  shortcuts_unbound: 未设置
+  shortcuts_reset_one: 恢复默认
+  shortcuts_record_aria: "修改「%{action}」快捷键"
+  shortcuts_reset_aria: "恢复「%{action}」默认快捷键"
+  shortcuts_err_modifier: 需要包含修饰键（⌘ / Ctrl / Alt）或功能键
+  shortcuts_err_reserved: 该快捷键已被系统或基础编辑功能保留
+  shortcuts_conflict: "已被「%{action}」占用"
+  shortcuts_replace: 替换
+  shortcuts_cancel: 取消
+  shortcut_actions:
+    send_request: 发送请求
+    save_request: 保存请求
+    new_tab: 新建标签页
+    close_tab: 关闭标签页
+    close_window: 关闭窗口
+    open_command_palette: 打开命令面板
+    toggle_sidebar: 切换侧栏
+    open_history: 打开历史记录
+    open_clear_history: 清空历史记录
+    open_settings: 打开设置
+    find_in_response: 在响应中查找
+    copy_response: 复制响应内容
+    toggle_response_wrap: 切换响应自动换行
+    toggle_response_pretty: 切换 Pretty / Raw 视图
   about_app_info: 应用信息
   about_support: 支持项目
   open_source: 开源许可

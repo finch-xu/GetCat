@@ -867,6 +867,39 @@ settings:
   data_subtitle: Emplacement de stockage local et conservation de l’historique
   updates_subtitle: Vérification automatique des mises à jour et source
   about_subtitle: Informations sur l’application, liens et licences open source
+  shortcuts: Raccourcis
+  shortcuts_subtitle: Consulter et personnaliser les raccourcis clavier
+  shortcuts_reset_all: Tout réinitialiser
+  shortcuts_group_request: Requête
+  shortcuts_group_tabs: Onglets et fenêtre
+  shortcuts_group_navigation: Navigation et panneaux
+  shortcuts_group_response: Réponse
+  shortcuts_press_keys: Appuyez sur une touche…
+  shortcuts_record_hint: Échap pour annuler · Retour arrière pour effacer
+  shortcuts_unbound: Non défini
+  shortcuts_reset_one: Réinitialiser
+  shortcuts_record_aria: "Modifier le raccourci pour %{action}"
+  shortcuts_reset_aria: "Réinitialiser le raccourci pour %{action}"
+  shortcuts_err_modifier: Incluez une touche de modification (Cmd/Ctrl/Alt) ou de fonction
+  shortcuts_err_reserved: Réservé par le système ou l’édition de base
+  shortcuts_conflict: "Déjà utilisé par « %{action} »"
+  shortcuts_replace: Remplacer
+  shortcuts_cancel: Annuler
+  shortcut_actions:
+    send_request: Envoyer la requête
+    save_request: Enregistrer la requête
+    new_tab: Nouvel onglet
+    close_tab: Fermer l’onglet
+    close_window: Fermer la fenêtre
+    open_command_palette: Palette de commandes
+    toggle_sidebar: Afficher/masquer la barre latérale
+    open_history: Historique
+    open_clear_history: Effacer l’historique
+    open_settings: Réglages
+    find_in_response: Rechercher dans la réponse
+    copy_response: Copier la réponse
+    toggle_response_wrap: Retour à la ligne dans la réponse
+    toggle_response_pretty: Basculer Pretty / Raw
   about_app_info: Application
   about_support: Soutenir
   open_source: Licences open source

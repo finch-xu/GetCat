@@ -15,6 +15,7 @@ mod i18n;
 mod macos_menu;
 mod mem;
 mod script_snippets;
+mod shortcuts;
 mod state;
 mod templates;
 mod theme;
@@ -94,20 +95,6 @@ fn linux_window_icon() -> Option<std::sync::Arc<image::RgbaImage>> {
     }
 }
 
-/// 平台主修饰键组合（返回 `&'static str`，满足 GPUI `KeyBinding::new` 的静态生命周期要求）。
-macro_rules! primary {
-    ($key:literal) => {{
-        #[cfg(target_os = "macos")]
-        {
-            concat!("cmd-", $key)
-        }
-        #[cfg(not(target_os = "macos"))]
-        {
-            concat!("ctrl-", $key)
-        }
-    }};
-}
-
 fn main() {
     tracing_subscriber::fmt()
         .with_env_filter(
@@ -123,6 +110,7 @@ fn main() {
     app.run(|cx| {
         i18n::init();
         gpui_kit::init(cx);
+        shortcuts::init(cx);
         theme::install(cx);
         bridge::init_runtime(cx);
 
@@ -144,48 +132,6 @@ fn main() {
             getcat_core::body::spill::cleanup_session_dir();
         })
         .detach();
-
-        cx.bind_keys([
-            #[cfg(target_os = "macos")]
-            KeyBinding::new("cmd-q", Quit, None),
-            #[cfg(target_os = "macos")]
-            KeyBinding::new("cmd-h", Hide, None),
-            #[cfg(target_os = "macos")]
-            KeyBinding::new("cmd-alt-h", HideOthers, None),
-            KeyBinding::new(primary!("enter"), SendRequest, None),
-            KeyBinding::new(primary!("t"), NewTab, None),
-            KeyBinding::new(primary!("w"), CloseTab, None),
-            #[cfg(target_os = "macos")]
-            KeyBinding::new("cmd-shift-w", CloseWindow, None),
-            #[cfg(target_os = "macos")]
-            KeyBinding::new("cmd-m", Minimize, None),
-            #[cfg(target_os = "macos")]
-            KeyBinding::new("ctrl-cmd-f", ToggleFullScreen, None),
-            KeyBinding::new(primary!("b"), ToggleSidebar, None),
-            KeyBinding::new(primary!("s"), SaveRequest, None),
-            KeyBinding::new(primary!("f"), FindInResponse, None),
-            KeyBinding::new(primary!("shift-c"), CopyResponse, None),
-            KeyBinding::new("alt-z", ToggleResponseWrap, None),
-            KeyBinding::new("alt-shift-f", ToggleResponsePretty, None),
-            KeyBinding::new(primary!(","), OpenSettings, None),
-            KeyBinding::new(primary!("k"), OpenCommandPalette, None),
-            // History panel / clear history: browser conventions (Cmd+Y on macOS, Ctrl+H elsewhere;
-            // Cmd+Shift+Backspace / Ctrl+Shift+Delete to clear). Cmd+H is the system "Hide".
-            #[cfg(target_os = "macos")]
-            KeyBinding::new("cmd-y", OpenHistory, None),
-            #[cfg(not(target_os = "macos"))]
-            KeyBinding::new("ctrl-h", OpenHistory, None),
-            #[cfg(target_os = "macos")]
-            KeyBinding::new("cmd-shift-backspace", OpenClearHistory, None),
-            #[cfg(not(target_os = "macos"))]
-            KeyBinding::new("ctrl-shift-delete", OpenClearHistory, None),
-            // B/C 档行视图：⌘A 全选响应体（⌘C 由 gpui-component 的 Root 统一处理窗口选区）
-            KeyBinding::new(
-                primary!("a"),
-                gpui_kit::component::input::SelectAll,
-                Some(ui::body_view::LINES_KEY_CONTEXT),
-            ),
-        ]);
 
         #[cfg(target_os = "macos")]
         {

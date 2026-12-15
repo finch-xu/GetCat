@@ -298,14 +298,10 @@ pub(crate) fn section_label(text: SharedString, cx: &App) -> Div {
         .child(text)
 }
 
-/// 发送快捷键的显示文字，与 `main.rs` 里 `primary("enter")` 的绑定一致。
-/// 是按键符号不是文案，不走 i18n。
-pub(crate) fn send_shortcut_label() -> &'static str {
-    if cfg!(target_os = "macos") {
-        "⌘↩"
-    } else {
-        "Ctrl+↩"
-    }
+/// 发送快捷键的显示文字，读取当前生效的快捷键绑定。
+/// 是按键符号不是文案，不走 i18n；用户显式解绑时返回 `None`。
+pub(crate) fn send_shortcut_label(cx: &gpui_kit::App) -> Option<gpui_kit::SharedString> {
+    crate::shortcuts::display_for_id("send_request", cx)
 }
 
 /// Renders the script snippets dropdown button shared by the request Scripts tab and folder settings.

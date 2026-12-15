@@ -867,6 +867,39 @@ settings:
   data_subtitle: 本機資料儲存路徑與請求歷史保留原則
   updates_subtitle: 自動更新檢查原則與更新下載來源
   about_subtitle: 應用程式基本資訊、專案連結與開放原始碼授權說明
+  shortcuts: 快捷鍵
+  shortcuts_subtitle: 檢視並自訂鍵盤快捷鍵
+  shortcuts_reset_all: 重設全部快捷鍵
+  shortcuts_group_request: 請求
+  shortcuts_group_tabs: 分頁與視窗
+  shortcuts_group_navigation: 導覽與面板
+  shortcuts_group_response: 回應
+  shortcuts_press_keys: 請按下快捷鍵…
+  shortcuts_record_hint: Esc 取消 · Backspace 清除綁定
+  shortcuts_unbound: 未設定
+  shortcuts_reset_one: 恢復預設
+  shortcuts_record_aria: "修改「%{action}」快捷鍵"
+  shortcuts_reset_aria: "恢復「%{action}」預設快捷鍵"
+  shortcuts_err_modifier: 需包含修飾鍵（⌘ / Ctrl / Alt）或功能鍵
+  shortcuts_err_reserved: 此快捷鍵已由系統或基礎編輯功能保留
+  shortcuts_conflict: "已被「%{action}」使用"
+  shortcuts_replace: 取代
+  shortcuts_cancel: 取消
+  shortcut_actions:
+    send_request: 傳送請求
+    save_request: 儲存請求
+    new_tab: 新增分頁
+    close_tab: 關閉分頁
+    close_window: 關閉視窗
+    open_command_palette: 開啟命令面板
+    toggle_sidebar: 切換側邊欄
+    open_history: 開啟歷史紀錄
+    open_clear_history: 清除歷史紀錄
+    open_settings: 開啟設定
+    find_in_response: 在回應中尋找
+    copy_response: 複製回應內容
+    toggle_response_wrap: 切換回應自動換行
+    toggle_response_pretty: 切換 Pretty / Raw 檢視
   about_app_info: 應用程式資訊
   about_support: 支持專案
   open_source: 開放原始碼授權

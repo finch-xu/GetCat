@@ -1931,6 +1931,10 @@ pub struct AppSettings {
     /// explicitly enabled; when disabled, keys stay in a strict `0600` local file.
     #[serde(default)]
     pub use_os_keychain: bool,
+    /// User-customized keyboard shortcuts keyed by stable action ID (e.g. `"close_tab"`).
+    /// Missing keys fall back to platform defaults; an empty string explicitly unbinds the action.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub shortcuts: BTreeMap<String, String>,
 }
 
 pub const EDITOR_FONT_SIZE_RANGE: std::ops::RangeInclusive<u32> = 10..=24;
@@ -1954,6 +1958,7 @@ impl Default for AppSettings {
             timeline_expanded: false,
             history: HistorySettings::default(),
             use_os_keychain: false,
+            shortcuts: BTreeMap::new(),
         }
     }
 }
@@ -3111,5 +3116,24 @@ mod tests {
         assert!(encoded.contains("disabled_global_headers"), "{encoded}");
         let back: RequestDraft = serde_json::from_str(&encoded).unwrap();
         assert_eq!(back.disabled_global_headers, vec!["x-tenant-id"]);
+    }
+
+    #[test]
+    fn app_settings_shortcuts_are_optional_and_roundtrip() {
+        let minimal = r#"{"editor_font_size":14}"#;
+        let parsed: AppSettings = serde_json::from_str(minimal).unwrap();
+        assert!(parsed.shortcuts.is_empty());
+        let encoded = serde_json::to_string(&parsed).unwrap();
+        assert!(!encoded.contains("shortcuts"), "{encoded}");
+
+        let mut custom = AppSettings::default();
+        custom
+            .shortcuts
+            .insert("close_tab".into(), "cmd-shift-w".into());
+        custom.shortcuts.insert("toggle_sidebar".into(), "".into());
+        let json = serde_json::to_string(&custom).unwrap();
+        assert!(json.contains("shortcuts"), "{json}");
+        let back: AppSettings = serde_json::from_str(&json).unwrap();
+        assert_eq!(back.shortcuts, custom.shortcuts);
     }
 }
