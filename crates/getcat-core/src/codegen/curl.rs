@@ -107,7 +107,7 @@ fn quote(value: &str, shell: Shell) -> String {
 }
 
 /// 单引号包裹；单引号本身只能先关引号、转义、再开引号（`'\''`）。
-fn quote_posix(value: &str) -> String {
+pub(crate) fn quote_posix(value: &str) -> String {
     format!("'{}'", value.replace('\'', r"'\''"))
 }
 
@@ -115,7 +115,7 @@ fn quote_posix(value: &str) -> String {
 /// `"` 前的连续反斜杠要加倍再写 `\"`，结尾的连续反斜杠也要加倍
 /// （否则它们会把收尾的引号转义掉）；孤立的反斜杠是字面量，不动。
 /// `%` 加倍以抵消 cmd 的 `%VAR%` 展开。
-fn quote_windows(value: &str) -> String {
+pub(crate) fn quote_windows(value: &str) -> String {
     let mut out = String::with_capacity(value.len() + 2);
     out.push('"');
     let mut backslashes = 0usize;

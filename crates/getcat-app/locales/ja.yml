@@ -1081,8 +1081,18 @@ mcp:
   search_placeholder: 検索…
   search_aria: ツール・リソース・プロンプトを検索
   connect: 接続
+  disconnect: 切断
+  transport_streamable: Streamable HTTP
+  transport_legacy_sse: SSE (レガシー)
+  transport_stdio: Stdio
+  transport_aria: "MCP トランスポート：%{transport}"
+  version_auto: 自動
   version_stateless: "%{version}（ステートレス）"
   version_session: "%{version}（セッション）"
+  url_placeholder_http: MCP エンドポイント URL を入力（例：https://api.example.com/mcp）
+  url_placeholder_sse: レガシー SSE エンドポイント URL を入力（例：https://api.example.com/sse）
+  command_placeholder: コマンドと引数を入力（例：npx -y @modelcontextprotocol/server-filesystem /tmp）
+  command_aria: MCP Stdio コマンドライン
   status_idle: 未接続
   status_connecting: 接続中…
   status_connected: 接続済み
@@ -1106,11 +1116,24 @@ mcp:
   error_invalid: 想定外の応答：%{detail}
   error_not_initialized: 未接続です。先に「接続」を押してください
   error_invalid_url: 無効な URL：%{url}
+  error_invalid_command: 無効なコマンド：%{detail}
+  error_process_exited: プロセスが終了しました：%{detail}
   reconnect: 再接続
   counts: ツール %{tools} · リソース %{resources} · プロンプト %{prompts}
   headers_link: ヘッダーと認証（%{count}）
+  process_link: プロセスと環境（%{count}）
   settings_headers: ヘッダー
   settings_params: パラメーター
+  settings_process: プロセス
+  settings_env: 環境変数
+  settings_import: JSON インポート
+  cwd_label: 作業ディレクトリ
+  cwd_placeholder: 任意の作業ディレクトリパス
+  inherit_env: システム環境変数を継承
+  import_hint: Claude Desktop / Cursor / VS Code の mcp.json スニペットを貼り付け
+  import_apply: JSON を適用
+  stderr_tab: Stderr
+  stderr_empty: stderr 出力はありません
   empty_title: MCP サーバーをデバッグ
   empty_body: 上にサーバーの URL を入力して接続すると、ツール・リソース・プロンプトを一覧し、フォームから呼び出せます。
   select_hint: 左の一覧から項目を選択

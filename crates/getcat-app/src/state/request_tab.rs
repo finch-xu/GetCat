@@ -52,7 +52,7 @@ use crate::state::collections;
 use crate::state::diagnostics::DiagSession;
 use crate::state::graphql::{GqlSubState, GraphQlCompletions, SchemaSlot, SchemaStatus};
 use crate::state::grpc::GrpcState;
-use crate::state::mcp::{McpConnectRequested, McpSession};
+use crate::state::mcp::{McpConnectRequested, McpInputs, McpLocalTab, McpSession};
 use crate::state::mqtt::MqttState;
 use crate::state::response::{
     CancelFlag, OpsReport, PRETTY_SYNC_REHYDRATE_MAX_BYTES, PostScriptContext, Prepared,
@@ -519,8 +519,14 @@ pub struct RequestTab {
     /// MCP debugging session (MCP requests; session only, not saved).
     pub mcp: Option<Entity<McpSession>>,
     mcp_subs: Vec<Subscription>,
-    /// Whether the MCP console shows the headers / params / auth band.
+    /// Whether the MCP console shows the settings band.
     pub mcp_settings_open: bool,
+    /// Lazy Stdio & `mcp.json` import inputs for MCP tabs.
+    pub mcp_inputs: Option<McpInputs>,
+    /// Active sub-tab in the MCP settings band when `transport == Stdio`.
+    pub mcp_local_tab: McpLocalTab,
+    /// Whether the remote MCP settings band is showing the `Import JSON` sub-tab.
+    pub mcp_remote_import: bool,
     /// Network diagnostics session (Diagnostics requests; session only, not saved).
     pub diag: DiagSession,
     pub grpc_settings: GrpcSettings,
@@ -688,6 +694,14 @@ impl RequestTab {
                         state.set_placeholder(tr!("ws.filter_placeholder"), window, cx)
                     });
                 }
+                if let Some(mcp_inputs) = &this.mcp_inputs {
+                    mcp_inputs.command_line.update(cx, |state, cx| {
+                        state.set_placeholder(tr!("mcp.command_placeholder"), window, cx)
+                    });
+                    mcp_inputs.cwd.update(cx, |state, cx| {
+                        state.set_placeholder(tr!("mcp.cwd_placeholder"), window, cx)
+                    });
+                }
             }),
         ];
         // body 编辑器内的 ⌘⏎ 由全局 SendRequest 动作处理（见 main.rs 的 bind_keys），不在此订阅
@@ -771,6 +785,9 @@ impl RequestTab {
             mcp: None,
             mcp_subs: Vec::new(),
             mcp_settings_open: false,
+            mcp_inputs: None,
+            mcp_local_tab: McpLocalTab::default(),
+            mcp_remote_import: false,
             diag: DiagSession::default(),
             ws_templates: Vec::new(),
             ws_detail_viewer,
@@ -900,6 +917,7 @@ impl RequestTab {
     pub fn toggle_header_presets(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.header_presets_open = !self.header_presets_open;
         if self.header_presets_open {
+            self.mcp_remote_import = false;
             self.request_section = RequestSection::Headers;
             self.header_presets_seq += 1;
             self.header_preset_scroll.set_offset(point(px(0.), px(0.)));
@@ -1032,6 +1050,11 @@ impl RequestTab {
             )
         {
             self.request_section = RequestSection::Headers;
+        }
+        if kind == RequestKind::Mcp
+            && self.mcp_settings.transport == getcat_core::mcp::McpTransport::Stdio
+        {
+            self.ensure_mcp_inputs(window, cx);
         }
         self.sync_url_placeholder(window, cx);
         self.prepare_error = None;
@@ -1648,7 +1671,13 @@ impl RequestTab {
                     .unwrap_or_default(),
             },
             kind: self.kind,
-            mcp: self.mcp_settings,
+            mcp: {
+                let mut mcp = self.mcp_settings.clone();
+                if let Some(inputs) = &self.mcp_inputs {
+                    mcp.stdio.env = inputs.env.read(cx).values(cx);
+                }
+                mcp
+            },
             diag: self.diag_settings.clone(),
             grpc: self.grpc_settings.clone(),
             socketio: self.socketio_settings.clone(),
@@ -2052,7 +2081,8 @@ impl RequestTab {
     ) {
         self.method = draft.method;
         self.kind = draft.resolved_kind();
-        self.mcp_settings = draft.mcp;
+        self.mcp_settings = draft.mcp.clone();
+        self.sync_mcp_inputs_from_settings(window, cx);
         self.diag_settings = draft.diag.clone();
         self.diag.reset();
         self.grpc_settings = draft.grpc.clone();

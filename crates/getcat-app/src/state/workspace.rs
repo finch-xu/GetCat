@@ -5512,9 +5512,13 @@ impl Workspace {
     /// 下一次打开抽屉就该看到它消失。
     pub(crate) fn refresh_code_sheet(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let tab = self.active_tab();
-        let (draft, folder) = {
+        let (draft, folder, request_name) = {
             let tab = tab.read(cx);
-            (tab.draft(cx), tab.saved_folder)
+            (
+                tab.draft(cx),
+                tab.saved_folder,
+                tab.saved_name.as_ref().map(|s| s.to_string()),
+            )
         };
         // 生成的代码要等于真正发出去的请求：变量展开，但前置操作不在这里跑（它有副作用）
         let chain = collections::chain(cx, folder);
@@ -5528,7 +5532,7 @@ impl Workspace {
             .clone();
         let sheet = self.ensure_code_sheet(window, cx);
         sheet.update(cx, |sheet, cx| {
-            sheet.load(draft, disabled, has_pre_script, window, cx);
+            sheet.load(draft, request_name, disabled, has_pre_script, window, cx);
         });
     }
 

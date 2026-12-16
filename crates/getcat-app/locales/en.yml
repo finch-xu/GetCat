@@ -1081,8 +1081,18 @@ mcp:
   search_placeholder: Search…
   search_aria: Search tools, resources and prompts
   connect: Connect
+  disconnect: Disconnect
+  transport_streamable: Streamable HTTP
+  transport_legacy_sse: SSE (Legacy)
+  transport_stdio: Stdio
+  transport_aria: "MCP transport: %{transport}"
+  version_auto: Auto
   version_stateless: "%{version} (stateless)"
   version_session: "%{version} (session)"
+  url_placeholder_http: Enter MCP endpoint URL, e.g. https://api.example.com/mcp
+  url_placeholder_sse: Enter Legacy SSE endpoint URL, e.g. https://api.example.com/sse
+  command_placeholder: Enter command & args, e.g. npx -y @modelcontextprotocol/server-filesystem /tmp
+  command_aria: MCP stdio command line
   status_idle: Not connected
   status_connecting: Connecting…
   status_connected: Connected
@@ -1106,11 +1116,24 @@ mcp:
   error_invalid: "Unexpected response: %{detail}"
   error_not_initialized: Not connected; click Connect first
   error_invalid_url: "Invalid URL: %{url}"
+  error_invalid_command: "Invalid command: %{detail}"
+  error_process_exited: "Process exited: %{detail}"
   reconnect: Reconnect
   counts: "%{tools} tools · %{resources} resources · %{prompts} prompts"
   headers_link: Headers & auth (%{count})
+  process_link: Process & env (%{count})
   settings_headers: Headers
   settings_params: Params
+  settings_process: Process
+  settings_env: Environment
+  settings_import: Import JSON
+  cwd_label: Working directory
+  cwd_placeholder: Optional working directory path
+  inherit_env: Inherit system environment variables
+  import_hint: Paste Claude Desktop / Cursor / VS Code mcp.json snippet
+  import_apply: Apply JSON
+  stderr_tab: Stderr
+  stderr_empty: No stderr output recorded
   empty_title: Debug an MCP server
   empty_body: Enter the server URL above and connect to browse its tools, resources and prompts and call them with a form.
   select_hint: Pick an item on the left

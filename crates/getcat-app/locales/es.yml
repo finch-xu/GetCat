@@ -1081,8 +1081,18 @@ mcp:
   search_placeholder: Buscar…
   search_aria: Buscar herramientas, recursos y prompts
   connect: Conectar
+  disconnect: Desconectar
+  transport_streamable: Streamable HTTP
+  transport_legacy_sse: SSE (Heredado)
+  transport_stdio: Stdio
+  transport_aria: "Transporte MCP: %{transport}"
+  version_auto: Auto
   version_stateless: "%{version} (sin estado)"
   version_session: "%{version} (sesión)"
+  url_placeholder_http: Introduce la URL del endpoint MCP, p. ej. https://api.example.com/mcp
+  url_placeholder_sse: Introduce la URL del endpoint SSE heredado, p. ej. https://api.example.com/sse
+  command_placeholder: Introduce comando y argumentos, p. ej. npx -y @modelcontextprotocol/server-filesystem /tmp
+  command_aria: Línea de comandos MCP Stdio
   status_idle: No conectado
   status_connecting: Conectando…
   status_connected: Conectado
@@ -1106,11 +1116,24 @@ mcp:
   error_invalid: "Respuesta inesperada: %{detail}"
   error_not_initialized: No conectado; haz clic en Conectar primero
   error_invalid_url: "URL no válida: %{url}"
+  error_invalid_command: "Comando no válido: %{detail}"
+  error_process_exited: "El proceso finalizó: %{detail}"
   reconnect: Reconectar
   counts: "%{tools} herramientas · %{resources} recursos · %{prompts} prompts"
   headers_link: Cabeceras y autenticación (%{count})
+  process_link: Proceso y entorno (%{count})
   settings_headers: Cabeceras
   settings_params: Parámetros
+  settings_process: Proceso
+  settings_env: Entorno
+  settings_import: Importar JSON
+  cwd_label: Directorio de trabajo
+  cwd_placeholder: Ruta opcional del directorio de trabajo
+  inherit_env: Heredar variables de entorno del sistema
+  import_hint: Pega un fragmento mcp.json de Claude Desktop / Cursor / VS Code
+  import_apply: Aplicar JSON
+  stderr_tab: Stderr
+  stderr_empty: No se registró salida stderr
   empty_title: Depurar un servidor MCP
   empty_body: Introduce la URL del servidor arriba y conéctate para explorar sus herramientas, recursos y prompts y llamarlos mediante un formulario.
   select_hint: Elige un elemento a la izquierda

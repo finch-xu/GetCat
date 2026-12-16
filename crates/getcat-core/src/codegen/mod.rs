@@ -10,11 +10,11 @@
 //! 刻意**不**生成 TLS 校验、重定向、超时相关的参数：那些是 GetCat 的运行时设置，
 //! 不属于「这条请求是什么」，带进代码只会让命令行变长而不变准。
 
-mod curl;
+pub(crate) mod curl;
 mod python;
 
 use crate::http::{RequestError, merge_effective_headers, prepare};
-use crate::model::RequestDraft;
+use crate::model::{RequestDraft, RequestKind};
 
 /// URL 还没填时代入的占位。用 RFC 2606 保留给文档示例的域名，
 /// 一眼能看出是占位、又不会指向任何真实主机。
@@ -27,6 +27,8 @@ pub enum CodeTarget {
     Curl,
     CurlWindows,
     PythonRequests,
+    McpConfigJson,
+    ClaudeCli,
 }
 
 impl CodeTarget {
@@ -35,6 +37,21 @@ impl CodeTarget {
         CodeTarget::CurlWindows,
         CodeTarget::PythonRequests,
     ];
+
+    pub const MCP_TARGETS: [CodeTarget; 4] = [
+        CodeTarget::McpConfigJson,
+        CodeTarget::ClaudeCli,
+        CodeTarget::Curl,
+        CodeTarget::CurlWindows,
+    ];
+
+    pub fn targets_for(kind: RequestKind) -> &'static [CodeTarget] {
+        if kind == RequestKind::Mcp {
+            &Self::MCP_TARGETS
+        } else {
+            &Self::ALL
+        }
+    }
 
     /// `ALL` 里的下标，就是分段控件上的位置（与 [`crate::model::RawFormat::index`] 对称）。
     pub fn index(self) -> usize {
@@ -51,14 +68,17 @@ impl CodeTarget {
             CodeTarget::Curl => "cURL",
             CodeTarget::CurlWindows => "cURL (Windows)",
             CodeTarget::PythonRequests => "Python (requests)",
+            CodeTarget::McpConfigJson => "MCP JSON",
+            CodeTarget::ClaudeCli => "Claude Code CLI",
         }
     }
 
     /// 只读编辑器使用的语法高亮 id（与 [`crate::model::RawFormat::editor_language`] 对称）。
     pub fn editor_language(self) -> &'static str {
         match self {
-            CodeTarget::Curl | CodeTarget::CurlWindows => "bash",
+            CodeTarget::Curl | CodeTarget::CurlWindows | CodeTarget::ClaudeCli => "bash",
             CodeTarget::PythonRequests => "python",
+            CodeTarget::McpConfigJson => "json",
         }
     }
 }
@@ -74,7 +94,19 @@ pub fn generate(
     disabled_default_headers: &[String],
     target: CodeTarget,
 ) -> Result<String, RequestError> {
-    if draft.resolved_kind() == crate::model::RequestKind::Diagnostics {
+    generate_named(draft, None, disabled_default_headers, target)
+}
+
+/// Like [`generate`], accepting an optional saved request name used as the server key when
+/// exporting MCP configurations (`MCP JSON` / `Claude Code CLI`).
+pub fn generate_named(
+    draft: &RequestDraft,
+    request_name: Option<&str>,
+    disabled_default_headers: &[String],
+    target: CodeTarget,
+) -> Result<String, RequestError> {
+    let kind = draft.resolved_kind();
+    if kind == RequestKind::Diagnostics {
         let windows = matches!(target, CodeTarget::CurlWindows);
         return Ok(crate::diag::format_cli_commands(
             &draft.url,
@@ -82,8 +114,18 @@ pub fn generate(
             windows,
         ));
     }
-    if draft.resolved_kind() == crate::model::RequestKind::Grpc {
+    if kind == RequestKind::Grpc {
         return Ok(crate::grpc::format_grpcurl(draft));
+    }
+    if kind == RequestKind::Mcp {
+        return Ok(match target {
+            CodeTarget::McpConfigJson => crate::mcp::config::format_mcp_json(draft, request_name),
+            CodeTarget::ClaudeCli => crate::mcp::config::format_claude_cli(draft, request_name),
+            CodeTarget::CurlWindows => crate::mcp::config::format_mcp_curl(draft, true),
+            CodeTarget::Curl | CodeTarget::PythonRequests => {
+                crate::mcp::config::format_mcp_curl(draft, false)
+            }
+        });
     }
 
     // URL 还没填是新建 Tab 的正常状态，不该当错误报——代入占位先给出骨架，
@@ -113,7 +155,9 @@ pub fn generate(
     //    （reqwest 以 vacant-entry 语义合并 client 级默认头）。
     let headers = merge_effective_headers(&req, disabled_default_headers, false);
     Ok(match target {
-        CodeTarget::Curl => curl::render(&req, &headers, &draft.options, curl::Shell::Posix),
+        CodeTarget::Curl | CodeTarget::McpConfigJson | CodeTarget::ClaudeCli => {
+            curl::render(&req, &headers, &draft.options, curl::Shell::Posix)
+        }
         CodeTarget::CurlWindows => {
             curl::render(&req, &headers, &draft.options, curl::Shell::WindowsCmd)
         }
@@ -441,6 +485,62 @@ mod tests {
         assert_eq!(CodeTarget::Curl.editor_language(), "bash");
         assert_eq!(CodeTarget::CurlWindows.editor_language(), "bash");
         assert_eq!(CodeTarget::PythonRequests.editor_language(), "python");
+        assert_eq!(CodeTarget::McpConfigJson.editor_language(), "json");
+        assert_eq!(CodeTarget::ClaudeCli.editor_language(), "bash");
+    }
+
+    #[test]
+    fn mcp_targets_and_generate_named_produce_claude_json_and_cli() {
+        use crate::mcp::{McpTransport, McpVersion};
+        use crate::model::{AuthConfig, McpSettings, McpStdioConfig};
+
+        assert_eq!(
+            CodeTarget::targets_for(RequestKind::Mcp),
+            &CodeTarget::MCP_TARGETS
+        );
+        assert_eq!(CodeTarget::targets_for(RequestKind::Http), &CodeTarget::ALL);
+
+        let draft = RequestDraft {
+            kind: RequestKind::Mcp,
+            url: "https://mcp.example.com/mcp".into(),
+            auth: AuthConfig::Bearer {
+                token: "tok".into(),
+            },
+            mcp: McpSettings {
+                transport: McpTransport::StreamableHttp,
+                version: McpVersion::Auto,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let json_out =
+            generate_named(&draft, Some("My MCP"), &[], CodeTarget::McpConfigJson).unwrap();
+        let val: serde_json::Value = serde_json::from_str(&json_out).unwrap();
+        assert_eq!(val["mcpServers"]["my-mcp"]["type"], "http");
+        assert_eq!(
+            val["mcpServers"]["my-mcp"]["url"],
+            "https://mcp.example.com/mcp"
+        );
+
+        let cli_out = generate_named(&draft, Some("My MCP"), &[], CodeTarget::ClaudeCli).unwrap();
+        assert!(cli_out.contains("claude mcp add --transport http my-mcp"));
+
+        let stdio_draft = RequestDraft {
+            kind: RequestKind::Mcp,
+            mcp: McpSettings {
+                transport: McpTransport::Stdio,
+                stdio: McpStdioConfig {
+                    command: "uvx".into(),
+                    args: vec!["mcp-server-git".into()],
+                    ..Default::default()
+                },
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let stdio_json =
+            generate_named(&stdio_draft, Some("Git"), &[], CodeTarget::McpConfigJson).unwrap();
+        assert!(stdio_json.contains("\"command\": \"uvx\""));
     }
 
     /// URL 还没填是新建 Tab 的正常状态，不是错误：给一段能看懂结构的骨架，

@@ -11,9 +11,9 @@ use std::time::Instant;
 use getcat_core::mcp::schema::{self, FieldKind, FormFieldSpec};
 use getcat_core::mcp::{
     self, JsonValue, McpClient, McpError, McpOutcome, McpPrompt, McpResource, McpTarget, McpTool,
-    McpVersion,
+    McpTransport, McpVersion, config,
 };
-use gpui_kit::component::input::InputState;
+use gpui_kit::component::input::{EditorState, InputEvent, InputState};
 use gpui_kit::{
     App, AppContext, Context, Entity, EventEmitter, SharedString, Subscription, Task, Window,
 };
@@ -22,8 +22,9 @@ use tokio::sync::Mutex;
 
 use crate::bridge::HttpClient;
 use crate::i18n::{Locale, tr};
-use crate::state::request_tab::{RequestTab, bump_activity_pulse};
+use crate::state::request_tab::{RequestSection, RequestTab, bump_activity_pulse};
 use crate::state::settings;
+use crate::ui::kv_table::{KvPlaceholder, KvTable, KvTableEvent};
 use crate::ui::result_viewer::{
     PreparedResult, ResultFormat, ResultViewerState, ViewMode, looks_like_markdown, prepare_result,
     try_pretty_json,
@@ -36,7 +37,10 @@ pub(crate) const RESULT_JSON_LIMIT: usize = 64 * 1024;
 pub enum McpPhase {
     Idle,
     Connecting,
-    Connected { server: Option<String> },
+    Connected {
+        server: Option<String>,
+        protocol: Option<String>,
+    },
     Failed(SharedString),
 }
 
@@ -100,14 +104,49 @@ pub enum McpResultView {
     Result,
     Raw,
     Notifications,
+    Stderr,
 }
 
 impl McpResultView {
-    pub const ALL: [McpResultView; 3] = [
+    pub const ALL: [McpResultView; 4] = [
+        McpResultView::Result,
+        McpResultView::Raw,
+        McpResultView::Notifications,
+        McpResultView::Stderr,
+    ];
+
+    pub const REMOTE_VIEWS: [McpResultView; 3] = [
         McpResultView::Result,
         McpResultView::Raw,
         McpResultView::Notifications,
     ];
+
+    pub fn views_for(transport: McpTransport, has_stderr: bool) -> &'static [McpResultView] {
+        if transport == McpTransport::Stdio || has_stderr {
+            &Self::ALL
+        } else {
+            &Self::REMOTE_VIEWS
+        }
+    }
+}
+
+/// Active sub-tab inside the MCP settings band when using `McpTransport::Stdio`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum McpLocalTab {
+    #[default]
+    Process,
+    Environment,
+    ImportJson,
+}
+
+/// Lazy UI inputs for configuring Stdio MCP servers and importing `mcp.json` snippets.
+pub struct McpInputs {
+    pub command_line: Entity<InputState>,
+    pub cwd: Entity<InputState>,
+    pub env: Entity<KvTable>,
+    pub import_json: Entity<EditorState>,
+    pub import_error: Option<SharedString>,
+    _subs: Vec<Subscription>,
 }
 
 pub struct FormRow {
@@ -137,6 +176,8 @@ pub struct McpSession {
     pub list_filter: Entity<InputState>,
     /// When the current connection attempt began; `Some` while connecting or connected.
     pub connected_at: Option<Instant>,
+    pub transport: McpTransport,
+    pub stderr: SharedString,
     client: Option<Arc<Mutex<McpClient>>>,
     /// 每次连接自增；旧连接的结果回来时丢弃
     generation: u64,
@@ -165,6 +206,8 @@ pub fn mcp_error_text(e: &McpError) -> SharedString {
         McpError::InvalidResponse(m) => tr!("mcp.error_invalid", detail = m),
         McpError::NotInitialized => tr!("mcp.error_not_initialized"),
         McpError::InvalidUrl(u) => tr!("mcp.error_invalid_url", url = u),
+        McpError::InvalidCommand(m) => tr!("mcp.error_invalid_command", detail = m),
+        McpError::ProcessExited(m) => tr!("mcp.error_process_exited", detail = m),
     }
 }
 
@@ -200,6 +243,8 @@ impl McpSession {
             viewer,
             prepared_cache: RefCell::new(None),
             list_filter,
+            transport: McpTransport::StreamableHttp,
+            stderr: SharedString::default(),
             client: None,
             generation: 0,
             connect_task: None,
@@ -217,6 +262,7 @@ impl McpSession {
         self.result_view = view;
         self.view_mode = match view {
             McpResultView::Raw | McpResultView::Notifications => ViewMode::Formatted,
+            McpResultView::Stderr => ViewMode::Raw,
             McpResultView::Result => match &self.call {
                 CallState::Done { outcome } => default_result_view_mode(outcome),
                 _ => ViewMode::Formatted,
@@ -318,6 +364,8 @@ impl McpSession {
                 }
                 _ => None,
             },
+            McpResultView::Stderr => (!self.stderr.is_empty())
+                .then(|| prepare_result(&cap_text(self.stderr.to_string()), ViewMode::Raw, true)),
         }
     }
 
@@ -369,11 +417,17 @@ impl McpSession {
     /// Drops the client and any in-flight work; late results are ignored via `generation`.
     pub fn reset(&mut self, cx: &mut Context<Self>) {
         self.generation += 1;
-        self.client = None;
+        if let Some(old_client) = self.client.take() {
+            Tokio::spawn(cx, async move {
+                old_client.lock().await.close().await;
+            })
+            .detach();
+        }
         self.connect_task = None;
         self.call_task = None;
         self.phase = McpPhase::Idle;
         self.connected_at = None;
+        self.stderr = SharedString::default();
         self.reset_lists();
         bump_activity_pulse(cx);
         cx.notify();
@@ -418,16 +472,24 @@ impl McpSession {
         }
     }
 
-    /// 建客户端并依次：握手（会话版）→ 列出三类。握手失败即连接失败；某一类列表失败只记在那一页。
-    /// `target` comes from the request (URL, headers and auth already resolved).
+    /// Connects using `target`, runs handshake / capability discovery, and updates session state.
     pub fn connect(&mut self, target: McpTarget, cx: &mut Context<Self>) {
-        let client = match cx.try_global::<HttpClient>() {
-            Some(set) => McpClient::from_set(&set.0, &target.url, target.headers, target.version),
-            None => Err(McpError::Transport("HTTP client not initialized".into())),
-        };
+        if let Some(old_client) = self.client.take() {
+            Tokio::spawn(cx, async move {
+                old_client.lock().await.close().await;
+            })
+            .detach();
+        }
+        self.transport = target.transport();
+        let http_set = cx.try_global::<HttpClient>().map(|set| &set.0);
+        let client = McpClient::from_target(http_set, target);
         self.generation += 1;
         let generation = self.generation;
         self.reset_lists();
+        self.stderr = SharedString::default();
+        if self.transport != McpTransport::Stdio && self.result_view == McpResultView::Stderr {
+            self.result_view = McpResultView::Result;
+        }
         self.call_task = None;
         let client = match client {
             Ok(c) => Arc::new(Mutex::new(c)),
@@ -446,17 +508,22 @@ impl McpSession {
         bump_activity_pulse(cx);
         let work = Tokio::spawn(cx, async move {
             let mut c = client.lock().await;
-            let info = c.initialize().await?;
+            let info = match c.initialize().await {
+                Ok(info) => info,
+                Err(e) => return Err((e, c.stderr_snapshot())),
+            };
+            let protocol = c.negotiated_protocol().map(str::to_string);
             let tools = c.list_tools().await;
-            // 无状态版没有握手：第一个请求就是连通性探测。传输 / HTTP / 非 JSON 错误算连接失败，
-            // JSON-RPC 错误（如服务器不提供 tools）只记在那一页
             let tools = match tools {
-                Err(e) if !matches!(e, McpError::Rpc { .. }) => return Err(e),
+                Err(e) if !matches!(e, McpError::Rpc { .. }) => {
+                    return Err((e, c.stderr_snapshot()));
+                }
                 other => other,
             };
             let resources = c.list_resources().await;
             let prompts = c.list_prompts().await;
-            Ok::<_, McpError>((info, tools, resources, prompts))
+            let stderr = c.stderr_snapshot();
+            Ok::<_, (McpError, String)>((info, protocol, stderr, tools, resources, prompts))
         });
         self.connect_task = Some(cx.spawn(async move |this, cx| {
             let result = work.await;
@@ -466,19 +533,21 @@ impl McpSession {
                 }
                 this.connect_task = None;
                 match result {
-                    Ok(Ok((info, tools, resources, prompts))) => {
+                    Ok(Ok((info, protocol, stderr, tools, resources, prompts))) => {
                         let server = info.and_then(|i| {
                             let name = i["name"].as_str()?;
                             let version = i["version"].as_str().unwrap_or("");
                             Some(format!("{name} {version}").trim().to_string())
                         });
-                        this.phase = McpPhase::Connected { server };
+                        this.stderr = stderr.into();
+                        this.phase = McpPhase::Connected { server, protocol };
                         this.tools = slot(tools);
                         this.resources = slot(resources);
                         this.prompts = slot(prompts);
                     }
-                    Ok(Err(e)) => {
+                    Ok(Err((e, stderr))) => {
                         this.client = None;
+                        this.stderr = stderr.into();
                         this.phase = McpPhase::Failed(mcp_error_text(&e));
                     }
                     Err(e) => {
@@ -489,6 +558,7 @@ impl McpSession {
                 if !matches!(this.phase, McpPhase::Connected { .. }) {
                     this.connected_at = None;
                 }
+                this.invalidate_prepared();
                 bump_activity_pulse(cx);
                 cx.notify();
             });
@@ -618,11 +688,12 @@ impl McpSession {
         let generation = self.generation;
         let work = Tokio::spawn(cx, async move {
             let mut c = client.lock().await;
-            match op {
+            let res = match op {
                 Op::Tool(name, args) => c.call_tool_traced(&name, args).await,
                 Op::Resource(uri) => c.read_resource_traced(&uri).await,
                 Op::Prompt(name, args) => c.get_prompt_traced(&name, args).await,
-            }
+            };
+            (res, c.stderr_snapshot())
         });
         self.call_task = Some(cx.spawn(async move |this, cx| {
             let result = work.await;
@@ -631,7 +702,8 @@ impl McpSession {
                     return;
                 }
                 this.call = match result {
-                    Ok(Ok(outcome)) => {
+                    Ok((Ok(outcome), stderr)) => {
+                        this.stderr = stderr.into();
                         if this.result_view == McpResultView::Result {
                             this.view_mode = default_result_view_mode(&outcome);
                         } else {
@@ -639,11 +711,14 @@ impl McpSession {
                         }
                         CallState::Done { outcome }
                     }
-                    Ok(Err(err)) => CallState::Failed {
-                        message: mcp_error_text(&err.error),
-                        request: err.request,
-                        response: err.response,
-                    },
+                    Ok((Err(err), stderr)) => {
+                        this.stderr = stderr.into();
+                        CallState::Failed {
+                            message: mcp_error_text(&err.error),
+                            request: err.request,
+                            response: err.response,
+                        }
+                    }
                     Err(e) => CallState::Failed {
                         message: e.to_string().into(),
                         request: None,
@@ -790,6 +865,26 @@ impl RequestTab {
         }
     }
 
+    pub fn set_mcp_transport(
+        &mut self,
+        transport: McpTransport,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.mcp_settings.transport == transport {
+            return;
+        }
+        self.mcp_settings.transport = transport;
+        self.mcp_remote_import = false;
+        self.header_presets_open = false;
+        if transport == McpTransport::Stdio {
+            self.ensure_mcp_inputs(window, cx);
+        }
+        self.sync_url_placeholder(window, cx);
+        self.mcp_reset(cx);
+        self.mark_dirty(cx);
+    }
+
     pub fn set_mcp_version(&mut self, version: McpVersion, cx: &mut Context<Self>) {
         if self.mcp_settings.version == version {
             return;
@@ -797,6 +892,172 @@ impl RequestTab {
         self.mcp_settings.version = version;
         self.mcp_reset(cx);
         self.mark_dirty(cx);
+    }
+
+    pub fn mcp_disconnect(&mut self, cx: &mut Context<Self>) {
+        self.mcp_reset(cx);
+        cx.notify();
+    }
+
+    pub fn mcp_toggle(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let active = self.mcp.as_ref().is_some_and(|m| m.read(cx).is_active());
+        if active {
+            self.mcp_disconnect(cx);
+        } else {
+            self.mcp_connect(window, cx);
+        }
+    }
+
+    pub fn ensure_mcp_inputs(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.mcp_inputs.is_some() {
+            return;
+        }
+        let cmd_text = config::join_command_line(
+            &self.mcp_settings.stdio.command,
+            &self.mcp_settings.stdio.args,
+        );
+        let command_line = cx.new(|cx| {
+            let mut s = InputState::new(window, cx).placeholder(tr!("mcp.command_placeholder"));
+            s.set_value(cmd_text, window, cx);
+            s
+        });
+        let cwd_initial = self.mcp_settings.stdio.cwd.clone();
+        let cwd = cx.new(|cx| {
+            let mut s = InputState::new(window, cx).placeholder(tr!("mcp.cwd_placeholder"));
+            s.set_value(cwd_initial, window, cx);
+            s
+        });
+        let env_initial = self.mcp_settings.stdio.env.clone();
+        let env = cx.new(|cx| {
+            let mut t = KvTable::new_empty(KvPlaceholder::Variable, window, cx);
+            t.set_values(&env_initial, window, cx);
+            t
+        });
+        let import_json = cx.new(|cx| {
+            EditorState::new(window, cx)
+                .language("json")
+                .soft_wrap(self.applied_wrap.0)
+        });
+
+        let subs = vec![
+            cx.subscribe_in(
+                &command_line,
+                window,
+                |this, inp, ev: &InputEvent, window, cx| match ev {
+                    InputEvent::Change => {
+                        let raw = inp.read(cx).value().to_string();
+                        let mut tokens = config::split_command_line(&raw);
+                        if tokens.is_empty() {
+                            this.mcp_settings.stdio.command.clear();
+                            this.mcp_settings.stdio.args.clear();
+                        } else {
+                            this.mcp_settings.stdio.command = tokens.remove(0);
+                            this.mcp_settings.stdio.args = tokens;
+                        }
+                        this.prepare_error = None;
+                        if this.is_mcp() {
+                            this.mcp_reset(cx);
+                        }
+                        this.mark_dirty(cx);
+                    }
+                    InputEvent::PressEnter { .. } if this.is_mcp() => {
+                        this.mcp_primary(window, cx);
+                    }
+                    _ => {}
+                },
+            ),
+            cx.subscribe_in(&cwd, window, |this, inp, ev: &InputEvent, _, cx| {
+                if matches!(ev, InputEvent::Change) {
+                    this.mcp_settings.stdio.cwd = inp.read(cx).value().to_string();
+                    if this.is_mcp() {
+                        this.mcp_reset(cx);
+                    }
+                    this.mark_dirty(cx);
+                }
+            }),
+            cx.subscribe_in(&env, window, |this, tbl, _: &KvTableEvent, _, cx| {
+                this.mcp_settings.stdio.env = tbl.read(cx).values(cx);
+                if this.is_mcp() {
+                    this.mcp_reset(cx);
+                }
+                this.mark_dirty(cx);
+            }),
+        ];
+
+        self.mcp_inputs = Some(McpInputs {
+            command_line,
+            cwd,
+            env,
+            import_json,
+            import_error: None,
+            _subs: subs,
+        });
+    }
+
+    pub fn sync_mcp_inputs_from_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.is_mcp() && self.mcp_settings.transport == McpTransport::Stdio {
+            self.ensure_mcp_inputs(window, cx);
+        }
+        let Some(inputs) = &mut self.mcp_inputs else {
+            return;
+        };
+        let cmd_text = config::join_command_line(
+            &self.mcp_settings.stdio.command,
+            &self.mcp_settings.stdio.args,
+        );
+        inputs
+            .command_line
+            .update(cx, |s, cx| s.set_value(cmd_text, window, cx));
+        inputs.cwd.update(cx, |s, cx| {
+            s.set_value(self.mcp_settings.stdio.cwd.clone(), window, cx)
+        });
+        inputs.env.update(cx, |t, cx| {
+            t.set_values(&self.mcp_settings.stdio.env, window, cx)
+        });
+        inputs.import_error = None;
+    }
+
+    pub fn apply_mcp_json_import(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.ensure_mcp_inputs(window, cx);
+        let raw = self
+            .mcp_inputs
+            .as_ref()
+            .map(|i| i.import_json.read(cx).text().to_string())
+            .unwrap_or_default();
+        match config::parse_mcp_json(&raw) {
+            Ok(parsed) => {
+                self.mcp_settings.transport = parsed.transport;
+                match parsed.transport {
+                    McpTransport::Stdio => {
+                        self.mcp_settings.stdio.command = parsed.command;
+                        self.mcp_settings.stdio.args = parsed.args;
+                        self.mcp_settings.stdio.cwd = parsed.cwd;
+                        self.mcp_settings.stdio.env = parsed.env;
+                        self.mcp_local_tab = McpLocalTab::Process;
+                    }
+                    McpTransport::StreamableHttp | McpTransport::LegacySse => {
+                        self.url
+                            .update(cx, |u, cx| u.set_value(parsed.url, window, cx));
+                        self.headers
+                            .update(cx, |h, cx| h.set_values(&parsed.headers, window, cx));
+                        self.mcp_remote_import = false;
+                        self.request_section = RequestSection::Headers;
+                    }
+                }
+                self.sync_mcp_inputs_from_settings(window, cx);
+                self.sync_url_placeholder(window, cx);
+                self.prepare_error = None;
+                self.mcp_reset(cx);
+                self.mark_dirty(cx);
+                cx.notify();
+            }
+            Err(err) => {
+                if let Some(inputs) = &mut self.mcp_inputs {
+                    inputs.import_error = Some(err.into());
+                }
+                cx.notify();
+            }
+        }
     }
 }
 

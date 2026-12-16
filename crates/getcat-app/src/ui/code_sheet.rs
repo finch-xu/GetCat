@@ -40,7 +40,7 @@ use crate::i18n::tr;
 use crate::ui::text::prepare_error_line;
 
 /// 生成代码用到的语法高亮语言，每种一个常驻编辑器。
-const CODE_LANGUAGES: [&str; 2] = ["bash", "python"];
+const CODE_LANGUAGES: [&str; 3] = ["bash", "python", "json"];
 
 /// 抽屉的起始宽度：`Sheet` 默认的 350 px 装不下一行 curl 命令，用户仍可拖窄 / 拖宽。
 pub const CODE_SHEET_WIDTH: f32 = 560.;
@@ -49,6 +49,7 @@ pub const CODE_SHEET_WIDTH: f32 = 560.;
 /// 所以切换目标时拿它重新生成就够，不必反过来持有 `Workspace`。
 struct Source {
     draft: RequestDraft,
+    request_name: Option<String>,
     /// 被用户关掉的默认请求头（全局设置，取自 `settings.json`）。
     disabled_default_headers: Vec<String>,
 }
@@ -93,14 +94,27 @@ impl CodeSheet {
     pub fn load(
         &mut self,
         draft: RequestDraft,
+        request_name: Option<String>,
         disabled_default_headers: Vec<String>,
         has_pre_script: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         self.has_pre_script = has_pre_script;
+        let is_mcp = draft.resolved_kind() == getcat_core::model::RequestKind::Mcp;
+        let was_mcp = self
+            .source
+            .as_ref()
+            .is_some_and(|s| s.draft.resolved_kind() == getcat_core::model::RequestKind::Mcp);
+        let targets = CodeTarget::targets_for(draft.resolved_kind());
+        if (self.source.is_none() || !was_mcp) && is_mcp {
+            self.target = CodeTarget::McpConfigJson;
+        } else if !targets.contains(&self.target) {
+            self.target = targets[0];
+        }
         self.source = Some(Source {
             draft,
+            request_name,
             disabled_default_headers,
         });
         self.regenerate(window, cx);
@@ -144,7 +158,12 @@ impl CodeSheet {
         let Some(source) = self.source.as_ref() else {
             return;
         };
-        match codegen::generate(&source.draft, &source.disabled_default_headers, self.target) {
+        match codegen::generate_named(
+            &source.draft,
+            source.request_name.as_deref(),
+            &source.disabled_default_headers,
+            self.target,
+        ) {
             Ok(code) => {
                 self.error = None;
                 self.text = code.clone().into();
@@ -174,6 +193,12 @@ impl CodeSheet {
 impl Render for CodeSheet {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let target = self.target;
+        let targets = self
+            .source
+            .as_ref()
+            .map(|s| CodeTarget::targets_for(s.draft.resolved_kind()))
+            .unwrap_or(&CodeTarget::ALL);
+        let selected_ix = targets.iter().position(|t| *t == target).unwrap_or(0);
         v_flex()
             .size_full()
             .min_h_0()
@@ -189,12 +214,14 @@ impl Render for CodeSheet {
                             .small()
                             .flex_1()
                             .min_w_0()
-                            .selected_index(target.index())
-                            .on_click(cx.listener(|this, ix: &usize, window, cx| {
-                                this.set_target(CodeTarget::from_index(*ix), window, cx)
+                            .selected_index(selected_ix)
+                            .on_click(cx.listener(move |this, ix: &usize, window, cx| {
+                                if let Some(&t) = targets.get(*ix) {
+                                    this.set_target(t, window, cx);
+                                }
                             }))
                             .children(
-                                CodeTarget::ALL
+                                targets
                                     .iter()
                                     .map(|target| Tab::new().label(target.label())),
                             ),

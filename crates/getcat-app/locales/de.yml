@@ -1081,8 +1081,18 @@ mcp:
   search_placeholder: Suchen…
   search_aria: Tools, Ressourcen und Prompts durchsuchen
   connect: Verbinden
+  disconnect: Trennen
+  transport_streamable: Streamable HTTP
+  transport_legacy_sse: SSE (Legacy)
+  transport_stdio: Stdio
+  transport_aria: "MCP-Transport: %{transport}"
+  version_auto: Auto
   version_stateless: "%{version} (zustandslos)"
   version_session: "%{version} (Session)"
+  url_placeholder_http: MCP-Endpunkt-URL eingeben, z. B. https://api.example.com/mcp
+  url_placeholder_sse: Legacy-SSE-Endpunkt-URL eingeben, z. B. https://api.example.com/sse
+  command_placeholder: Befehl & Argumente eingeben, z. B. npx -y @modelcontextprotocol/server-filesystem /tmp
+  command_aria: MCP-Stdio-Befehlszeile
   status_idle: Nicht verbunden
   status_connecting: Verbinde…
   status_connected: Verbunden
@@ -1106,11 +1116,24 @@ mcp:
   error_invalid: "Unerwartete Antwort: %{detail}"
   error_not_initialized: Nicht verbunden; zuerst auf Verbinden klicken
   error_invalid_url: "Ungültige URL: %{url}"
+  error_invalid_command: "Ungültiger Befehl: %{detail}"
+  error_process_exited: "Prozess beendet: %{detail}"
   reconnect: Neu verbinden
   counts: "%{tools} Tools · %{resources} Ressourcen · %{prompts} Prompts"
   headers_link: Header & Auth (%{count})
+  process_link: Prozess & Env (%{count})
   settings_headers: Header
   settings_params: Parameter
+  settings_process: Prozess
+  settings_env: Umgebung
+  settings_import: JSON importieren
+  cwd_label: Arbeitsverzeichnis
+  cwd_placeholder: Optionaler Pfad zum Arbeitsverzeichnis
+  inherit_env: Systemumgebungsvariablen erben
+  import_hint: mcp.json-Ausschnitt aus Claude Desktop / Cursor / VS Code einfügen
+  import_apply: JSON anwenden
+  stderr_tab: Stderr
+  stderr_empty: Keine Stderr-Ausgabe aufgezeichnet
   empty_title: MCP-Server debuggen
   empty_body: Gib oben die Server-URL ein und verbinde dich, um Tools, Ressourcen und Prompts zu durchsuchen und per Formular aufzurufen.
   select_hint: Wähle links einen Eintrag aus

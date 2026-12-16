@@ -1081,8 +1081,18 @@ mcp:
   search_placeholder: 搜尋…
   search_aria: 搜尋工具、資源和提示
   connect: 連線
+  disconnect: 中斷連線
+  transport_streamable: Streamable HTTP
+  transport_legacy_sse: SSE (舊版)
+  transport_stdio: Stdio
+  transport_aria: MCP 傳輸方式：%{transport}
+  version_auto: 自動
   version_stateless: "%{version}（無狀態）"
   version_session: "%{version}（工作階段）"
+  url_placeholder_http: 輸入 MCP 端點位址，例如 https://api.example.com/mcp
+  url_placeholder_sse: 輸入舊版 SSE 端點位址，例如 https://api.example.com/sse
+  command_placeholder: 輸入啟動指令與參數，例如 npx -y @modelcontextprotocol/server-filesystem /tmp
+  command_aria: MCP Stdio 啟動指令
   status_idle: 未連線
   status_connecting: 連線中…
   status_connected: 已連線
@@ -1106,11 +1116,24 @@ mcp:
   error_invalid: 無法識別的回應：%{detail}
   error_not_initialized: 尚未連線，請先按「連線」
   error_invalid_url: 位址無效：%{url}
+  error_invalid_command: 指令無效：%{detail}
+  error_process_exited: 處理程序已結束：%{detail}
   reconnect: 重新連線
   counts: "%{tools} 個工具 · %{resources} 個資源 · %{prompts} 個提示詞"
   headers_link: 標頭與認證（%{count}）
+  process_link: 處理程序與環境（%{count}）
   settings_headers: 標頭
   settings_params: 參數
+  settings_process: 處理程序
+  settings_env: 環境變數
+  settings_import: 匯入 JSON
+  cwd_label: 工作目錄
+  cwd_placeholder: 選填的工作目錄路徑
+  inherit_env: 繼承系統環境變數
+  import_hint: 貼上 Claude Desktop / Cursor / VS Code 的 mcp.json 設定片段
+  import_apply: 套用 JSON
+  stderr_tab: Stderr
+  stderr_empty: 尚無 stderr 記錄輸出
   empty_title: 除錯 MCP 伺服器
   empty_body: 在上方輸入伺服器位址並連線，即可瀏覽它的工具、資源與提示詞，並透過表單呼叫。
   select_hint: 在左側選擇一項

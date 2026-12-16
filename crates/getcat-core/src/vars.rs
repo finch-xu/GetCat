@@ -393,10 +393,18 @@ pub fn resolve_draft(draft: RequestDraft, ctx: &VarContext) -> Resolved {
             r.resolve_in(&mut out.mqtt.will_topic);
             r.resolve_in(&mut out.mqtt.will_payload);
         }
-        RequestKind::Http
-        | RequestKind::WebSocket
-        | RequestKind::Mcp
-        | RequestKind::Diagnostics => {}
+        RequestKind::Mcp => {
+            r.resolve_in(&mut out.mcp.stdio.command);
+            for arg in &mut out.mcp.stdio.args {
+                r.resolve_in(arg);
+            }
+            r.resolve_in(&mut out.mcp.stdio.cwd);
+            for kv in out.mcp.stdio.env.iter_mut().filter(|kv| kv.enabled) {
+                r.resolve_in(&mut kv.key);
+                r.resolve_in(&mut kv.value);
+            }
+        }
+        RequestKind::Http | RequestKind::WebSocket | RequestKind::Diagnostics => {}
     }
     for post in out.post_ops.iter_mut().filter(|o| o.enabled) {
         // Exists 不看期望值：不替换，也就不会因残留的 `{{x}}` 报未解析
@@ -1163,5 +1171,49 @@ mod tests {
         };
         let plain_resolved = resolve_draft(plain, &ctx);
         assert!(plain_resolved.unresolved.contains("missing_in_text"));
+    }
+
+    #[test]
+    fn mcp_stdio_fields_resolve_variables() {
+        let globals = vars(&[
+            ("bin", "python3"),
+            ("script", "/srv/mcp.py"),
+            ("workdir", "/srv"),
+            ("tok", "s3cr3t"),
+        ]);
+        let ctx = VarContext::new(&globals, &[], &[]);
+        let draft = RequestDraft {
+            kind: RequestKind::Mcp,
+            mcp: crate::model::McpSettings {
+                transport: crate::mcp::McpTransport::Stdio,
+                stdio: crate::model::McpStdioConfig {
+                    command: "{{bin}}".into(),
+                    args: vec!["{{script}}".into(), "--flag".into()],
+                    cwd: "{{workdir}}".into(),
+                    env: vec![
+                        KeyValue::new("TOKEN", "{{tok}}"),
+                        KeyValue {
+                            key: "DISABLED".into(),
+                            value: "{{missing_disabled}}".into(),
+                            enabled: false,
+                            description: String::new(),
+                        },
+                    ],
+                    inherit_env: true,
+                },
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let resolved = resolve_draft(draft, &ctx);
+        assert!(resolved.unresolved.is_empty(), "{:?}", resolved.unresolved);
+        assert_eq!(resolved.draft.mcp.stdio.command, "python3");
+        assert_eq!(resolved.draft.mcp.stdio.args, vec!["/srv/mcp.py", "--flag"]);
+        assert_eq!(resolved.draft.mcp.stdio.cwd, "/srv");
+        assert_eq!(resolved.draft.mcp.stdio.env[0].value, "s3cr3t");
+        assert_eq!(
+            resolved.draft.mcp.stdio.env[1].value,
+            "{{missing_disabled}}"
+        );
     }
 }

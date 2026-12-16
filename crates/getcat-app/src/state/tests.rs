@@ -11061,7 +11061,7 @@ fn mcp_fake_server_logged() -> (String, std::sync::Arc<std::sync::Mutex<Vec<Stri
 }
 
 fn mcp_target(url: &str) -> getcat_core::mcp::McpTarget {
-    getcat_core::mcp::McpTarget {
+    getcat_core::mcp::McpTarget::StreamableHttp {
         url: url.to_string(),
         headers: vec![],
         version: getcat_core::mcp::McpVersion::Stateless2026,
@@ -11461,6 +11461,143 @@ fn mcp_kind_round_trips_version_in_draft(cx: &mut TestAppContext) {
         let t = other.read(app);
         assert!(t.is_mcp());
         assert_eq!(t.mcp_settings.version, McpVersion::Session2025);
+    });
+}
+
+#[gpui_kit::test]
+fn mcp_transport_switching_stdio_draft_and_json_import(cx: &mut TestAppContext) {
+    use getcat_core::mcp::{McpTransport, McpVersion};
+
+    let cx = init(cx);
+    let tab = new_tab(cx);
+    set_kind(&tab, RequestKind::Mcp, cx);
+
+    // Default StreamableHttp uses Auto protocol negotiation.
+    cx.read(|app| {
+        let t = tab.read(app);
+        assert_eq!(t.mcp_settings.transport, McpTransport::StreamableHttp);
+        assert_eq!(t.mcp_settings.version, McpVersion::Auto);
+    });
+
+    // Switch to Stdio, set command/cwd/env via mcp_inputs, round-trip draft, and draw UI.
+    cx.update(|window, cx| {
+        tab.update(cx, |t, cx| {
+            t.set_mcp_transport(McpTransport::Stdio, window, cx);
+            t.mcp_settings_open = true;
+            t.ensure_mcp_inputs(window, cx);
+        });
+    });
+    draw_tab(&tab, cx);
+
+    // Import Claude mcp.json snippet into the tab.
+    let claude_json = r#"{
+        "mcpServers": {
+            "fs": {
+                "command": "npx",
+                "args": ["-y", "@modelcontextprotocol/server-filesystem", "/tmp"],
+                "cwd": "/tmp",
+                "env": {"DEBUG": "1"}
+            }
+        }
+    }"#;
+    cx.update(|window, cx| {
+        tab.update(cx, |t, cx| {
+            let ed = t.mcp_inputs.as_ref().unwrap().import_json.clone();
+            ed.update(cx, |e, cx| e.set_value(claude_json, window, cx));
+            t.apply_mcp_json_import(window, cx);
+        });
+    });
+    cx.read(|app| {
+        let t = tab.read(app);
+        assert_eq!(t.mcp_settings.transport, McpTransport::Stdio);
+        assert_eq!(t.mcp_settings.stdio.command, "npx");
+        assert_eq!(
+            t.mcp_settings.stdio.args,
+            vec!["-y", "@modelcontextprotocol/server-filesystem", "/tmp"]
+        );
+        assert_eq!(t.mcp_settings.stdio.cwd, "/tmp");
+        assert_eq!(t.mcp_settings.stdio.env.len(), 1);
+    });
+
+    let draft = cx.read(|app| tab.read(app).draft(app));
+    let other = new_tab(cx);
+    cx.update(|window, cx| other.update(cx, |t, cx| t.load_draft(&draft, window, cx)));
+    cx.read(|app| {
+        let t = other.read(app);
+        assert_eq!(t.mcp_settings.transport, McpTransport::Stdio);
+        assert_eq!(t.mcp_settings.stdio.command, "npx");
+        assert!(
+            t.mcp_inputs
+                .as_ref()
+                .unwrap()
+                .command_line
+                .read(app)
+                .value()
+                .contains("server-filesystem")
+        );
+    });
+}
+
+#[gpui_kit::test]
+fn mcp_code_sheet_defaults_to_mcp_json_and_switches_back_for_http(cx: &mut TestAppContext) {
+    let cx = init(cx);
+    let ws = cx.update(|window, cx| cx.new(|cx| Workspace::new(window, cx)));
+    let tab = cx.read(|app| ws.read(app).active_tab());
+
+    // Switch tab to MCP with a remote URL -> CodeSheet opens on MCP JSON.
+    set_kind(&tab, RequestKind::Mcp, cx);
+    change_url(&tab, "https://mcp.example.com/mcp", cx);
+    cx.update(|window, cx| ws.update(cx, |ws, cx| ws.refresh_code_sheet(window, cx)));
+    cx.read(|app| {
+        let sheet = ws.read(app).code_sheet.as_ref().unwrap().read(app);
+        assert_eq!(sheet.target(), CodeTarget::McpConfigJson);
+        assert!(sheet.text().contains("\"mcpServers\""));
+        assert!(sheet.text().contains("https://mcp.example.com/mcp"));
+    });
+
+    // Switch target to Claude Code CLI.
+    cx.update(|window, cx| {
+        let sheet = ws.read(cx).code_sheet.as_ref().unwrap().clone();
+        sheet.update(cx, |s, cx| {
+            s.set_target_for_test(CodeTarget::ClaudeCli, window, cx)
+        });
+    });
+    cx.read(|app| {
+        let sheet = ws.read(app).code_sheet.as_ref().unwrap().read(app);
+        assert!(sheet.text().contains("claude mcp add --transport http"));
+    });
+
+    // Switch tab back to HTTP -> CodeSheet switches back to cURL automatically.
+    set_kind(&tab, RequestKind::Http, cx);
+    change_url(&tab, "https://api.example.com/v1/ping", cx);
+    cx.update(|window, cx| ws.update(cx, |ws, cx| ws.refresh_code_sheet(window, cx)));
+    cx.read(|app| {
+        let sheet = ws.read(app).code_sheet.as_ref().unwrap().read(app);
+        assert_eq!(sheet.target(), CodeTarget::Curl);
+        assert!(sheet.text().starts_with("curl -X GET"));
+    });
+}
+
+#[gpui_kit::test]
+fn mcp_disconnect_resets_connected_session(cx: &mut TestAppContext) {
+    use crate::state::mcp::McpPhase;
+    cx.executor().allow_parking();
+    let cx = init(cx);
+    let url = mcp_fake_server();
+    let tab = new_tab(cx);
+    set_kind(&tab, RequestKind::Mcp, cx);
+    change_url(&tab, &url, cx);
+    cx.update(|window, cx| tab.update(cx, |t, cx| t.send(window, cx)));
+    wait_mcp_settled(&tab, cx);
+    cx.read(|app| {
+        assert!(tab.read(app).mcp.as_ref().unwrap().read(app).is_connected());
+    });
+    cx.update(|window, cx| tab.update(cx, |t, cx| t.mcp_toggle(window, cx)));
+    cx.read(|app| {
+        assert_eq!(
+            tab.read(app).mcp.as_ref().unwrap().read(app).phase,
+            McpPhase::Idle
+        );
     });
 }
 

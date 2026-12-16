@@ -44,9 +44,13 @@ curl -s -o /dev/null -w '%{size_download} bytes in %{time_total}s\n' "http://127
 
 ---
 
-## MCP Server (`/mcp`, `/mcp/sse`)
+## MCP Server (`/mcp`, `/mcp/sse`, `/mcp/legacy-sse`, and `mcp_stdio.py`)
 
-Streamable HTTP MCP endpoint (`POST` only; other methods return `405` with `Allow: POST`). Works out of the box with both GetCat's **MCP** request mode and the built-in MCP HTTP templates in the sidebar.
+Supports all three MCP transports out of the box:
+
+- **Streamable HTTP** (`/mcp`, `/mcp/sse`): `POST` JSON-RPC requests (`DELETE` closes sessions with `Mcp-Session-Id`). Supports both **Stateless `2026-07-28`** and **Session `2025-06-18`**.
+- **Legacy HTTP+SSE `2024-11-05`** (`/mcp/legacy-sse` + `/mcp/legacy-message`): `GET /mcp/legacy-sse` opens the SSE stream and emits `event: endpoint`; `POST` requests return `202 Accepted` while responses and notifications stream over SSE.
+- **Local Stdio** (`python3 tools/testserver/mcp_stdio.py`): newline-delimited JSON-RPC over `stdin`/`stdout` with `stderr` diagnostics (`echo`, `inspect_env`, `stderr_demo`, resources, and prompts).
 
 ### Protocol Versions
 

@@ -23,6 +23,7 @@ import base64
 import hashlib
 import html
 import json
+import queue
 import re
 import socket
 import struct
@@ -30,7 +31,7 @@ import threading
 import time
 import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from urllib.parse import parse_qs, urlparse
+from urllib.parse import parse_qs, urlencode, urlparse
 
 # Maximum chunk size per socket write and streaming generation granularity.
 # 64 KB amortizes syscall overhead while keeping mid-transfer cancellation snappy.
@@ -355,6 +356,23 @@ ROUTES_DOC = [
         ],
     },
     {
+        "path": "/mcp/legacy-sse",
+        "name": "MCP Server (Legacy HTTP+SSE 2024-11-05)",
+        "desc": "Dual-channel Legacy HTTP+SSE MCP server. GET /mcp/legacy-sse opens the SSE stream "
+                "and emits event: endpoint pointing to /mcp/legacy-message?session=<id>; POST requests "
+                "return 202 Accepted and push JSON-RPC responses & notifications over the GET SSE stream.",
+        "params": [
+            ("page_size", "0", "Items per page for */list cursor pagination (0 = return all, 1 - 50)"),
+            ("delay", "0", "Artificial delay in seconds before answering each RPC call (0 - 60)"),
+            ("auth", "-", "Optional Bearer token; when set, requires Authorization: Bearer <token>"),
+        ],
+        "examples": [
+            "/mcp/legacy-sse",
+            "/mcp/legacy-sse?page_size=2",
+            "/mcp/legacy-sse?auth=secret",
+        ],
+    },
+    {
         "path": "/ws",
         "name": "WebSocket Server (RFC 6455)",
         "desc": "Pure-stdlib RFC 6455 WebSocket server with echo, server-push, binary, and server-close modes. "
@@ -516,6 +534,8 @@ def render_index():
 # ── MCP fixtures ─────────────────────────────────────────────────────────────
 
 _MCP_SERVER_INFO = {"name": "GetCat TestServer", "version": "1.0"}
+_LEGACY_SSE_SESSIONS = {}
+_LEGACY_SSE_LOCK = threading.Lock()
 
 _MCP_TOOLS = [
     {
@@ -794,6 +814,10 @@ class TestHandler(BaseHTTPRequestHandler):
             return self.ep_status
         if path in ("/mcp", "/mcp/sse"):
             return self.ep_mcp
+        if path == "/mcp/legacy-sse":
+            return self.ep_mcp_legacy_sse
+        if path == "/mcp/legacy-message":
+            return self.ep_mcp_legacy_message
         if path in ("/ws", "/ws/echo", "/ws/push", "/ws/binary", "/ws/close"):
             return self.ep_ws
         return {
@@ -1111,10 +1135,19 @@ class TestHandler(BaseHTTPRequestHandler):
         error = {"code": rpc_code, "message": message}
         if data is not None:
             error["data"] = data
-        self.send_json(http_code, {"jsonrpc": "2.0", "id": msg_id, "error": error}, extra=extra)
+        envelope = {"jsonrpc": "2.0", "id": msg_id, "error": error}
+        lq = getattr(self, "_legacy_queue", None)
+        if lq is not None:
+            lq.put(self._mcp_sse_frame(envelope))
+            return
+        self.send_json(http_code, envelope, extra=extra)
 
     def _mcp_result(self, msg_id, result, extra=None, use_sse=False, method=""):
         envelope = {"jsonrpc": "2.0", "id": msg_id, "result": result}
+        lq = getattr(self, "_legacy_queue", None)
+        if lq is not None:
+            lq.put(self._mcp_sse_frame(envelope))
+            return
         if not use_sse:
             self.send_json(200, envelope, extra=extra)
             return
@@ -1140,9 +1173,18 @@ class TestHandler(BaseHTTPRequestHandler):
         - Session 2025-06-18 (and 2025-03-26 / 2025-11-25): initialize issues Mcp-Session-Id;
           subsequent requests must include that header.
         """
+        if self.command == "DELETE":
+            if self.headers.get("Mcp-Session-Id") is None:
+                self._mcp_error(400, -32600, "missing Mcp-Session-Id header")
+                return
+            self.start(204, "application/json; charset=utf-8", 0)
+            return
+
         if self.command != "POST":
-            # Streamable HTTP endpoints only accept POST for JSON-RPC messages.
-            self._mcp_error(405, -32600, "MCP endpoint only accepts POST", extra=[("Allow", "POST")])
+            # Streamable HTTP endpoints only accept POST (and DELETE for session teardown).
+            self._mcp_error(
+                405, -32600, "MCP endpoint only accepts POST", extra=[("Allow", "POST, DELETE")],
+            )
             return
 
         delay = parse_float(self.query.get("delay"), 0.0, 0.0, 60.0, "delay")
@@ -1396,8 +1438,6 @@ class TestHandler(BaseHTTPRequestHandler):
             steps = parse_int(args.get("steps"), 4, 1, 20, "steps")
             interval_ms = parse_int(args.get("interval_ms"), 200, 0, 5000, "interval_ms")
             label = str(args.get("label") or "demo-job")
-            self.start(200, "text/event-stream; charset=utf-8", chunked=True,
-                       extra=[("Cache-Control", "no-store")])
 
             def stream_events():
                 yield self._mcp_sse_frame({
@@ -1436,6 +1476,17 @@ class TestHandler(BaseHTTPRequestHandler):
                     "result": decorate_call(result),
                 })
 
+            lq = getattr(self, "_legacy_queue", None)
+            if lq is not None:
+                def pump():
+                    for frame in stream_events():
+                        lq.put(frame)
+
+                threading.Thread(target=pump, daemon=True).start()
+                return
+
+            self.start(200, "text/event-stream; charset=utf-8", chunked=True,
+                       extra=[("Cache-Control", "no-store")])
             self.write_chunked(stream_events())
             return
 
@@ -1469,6 +1520,121 @@ class TestHandler(BaseHTTPRequestHandler):
             return
 
         self._mcp_error(400, -32602, "unknown tool: %r" % name, msg_id)
+
+    def ep_mcp_legacy_sse(self):
+        """Legacy HTTP+SSE (2024-11-05) SSE stream endpoint (GET only)."""
+        if self.command != "GET":
+            self._mcp_error(
+                405, -32600, "Legacy SSE endpoint only accepts GET", extra=[("Allow", "GET")],
+            )
+            return
+
+        auth_err = self._check_bearer_auth()
+        if auth_err is not None:
+            self._mcp_error(
+                401, -32001, auth_err, extra=[("WWW-Authenticate", 'Bearer realm="GetCatTestServer"')],
+            )
+            return
+
+        sid = uuid.uuid4().hex
+        q = queue.Queue()
+        with _LEGACY_SSE_LOCK:
+            _LEGACY_SSE_SESSIONS[sid] = q
+
+        fwd = {"session": sid}
+        for key in ("auth", "page_size", "delay"):
+            if key in self.query:
+                fwd[key] = self.query[key]
+        endpoint_uri = "/mcp/legacy-message?" + urlencode(fwd)
+
+        self.start(200, "text/event-stream; charset=utf-8", chunked=True,
+                   extra=[("Cache-Control", "no-store")])
+
+        def stream():
+            try:
+                yield ("event: endpoint\ndata: %s\n\n" % endpoint_uri).encode("utf-8")
+                while True:
+                    try:
+                        frame = q.get(timeout=15.0)
+                    except queue.Empty:
+                        yield b": keepalive\n\n"
+                        continue
+                    if frame is None:
+                        break
+                    yield frame
+            finally:
+                with _LEGACY_SSE_LOCK:
+                    _LEGACY_SSE_SESSIONS.pop(sid, None)
+
+        self.write_chunked(stream())
+
+    def ep_mcp_legacy_message(self):
+        """Legacy HTTP+SSE (2024-11-05) message POST endpoint."""
+        if self.command != "POST":
+            self._mcp_error(
+                405, -32600, "Legacy message endpoint only accepts POST", extra=[("Allow", "POST")],
+            )
+            return
+
+        auth_err = self._check_bearer_auth()
+        if auth_err is not None:
+            self._mcp_error(
+                401, -32001, auth_err, extra=[("WWW-Authenticate", 'Bearer realm="GetCatTestServer"')],
+            )
+            return
+
+        sid = self.query.get("session") or ""
+        with _LEGACY_SSE_LOCK:
+            q = _LEGACY_SSE_SESSIONS.get(sid)
+        if q is None:
+            self._mcp_error(404, -32001, "unknown or closed SSE session: %r" % sid)
+            return
+
+        delay = parse_float(self.query.get("delay"), 0.0, 0.0, 60.0, "delay")
+        page_size = parse_int(self.query.get("page_size"), 0, 0, 50, "page_size")
+
+        try:
+            msg = json.loads(self.request_body.decode("utf-8"))
+        except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+            self._mcp_error(400, -32700, "request body is not valid JSON: %s" % exc)
+            return
+        if not isinstance(msg, dict):
+            self._mcp_error(400, -32600, "request body must be a single JSON-RPC object")
+            return
+
+        msg_id = msg.get("id")
+        method = msg.get("method")
+        params = msg.get("params") if isinstance(msg.get("params"), dict) else {}
+        if not isinstance(method, str):
+            self._mcp_error(400, -32600, "missing 'method' field", msg_id)
+            return
+
+        if msg_id is None:
+            self.start(202, "application/json; charset=utf-8", 0)
+            return
+
+        if delay:
+            time.sleep(delay)
+
+        self._legacy_queue = q
+        try:
+            if method == "initialize":
+                self._mcp_result(
+                    msg_id,
+                    {
+                        "protocolVersion": "2024-11-05",
+                        "capabilities": {"tools": {}, "resources": {}, "prompts": {}},
+                        "serverInfo": _MCP_SERVER_INFO,
+                    },
+                )
+            else:
+                self._mcp_dispatch(
+                    msg_id, method, params, stateless=False, page_size=page_size, use_sse=False,
+                )
+        finally:
+            self._legacy_queue = None
+
+        self.start(202, "application/json; charset=utf-8", 0)
 
     def _mcp_read_resource(self, msg_id, params, stateless, decorate_call, use_sse):
         uri = params.get("uri")

@@ -820,11 +820,52 @@ impl RequestKind {
     }
 }
 
+fn default_mcp_inherit_env() -> bool {
+    true
+}
+
+/// Local subprocess configuration for `McpTransport::Stdio`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct McpStdioConfig {
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub command: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub args: Vec<String>,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub cwd: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub env: Vec<KeyValue>,
+    #[serde(default = "default_mcp_inherit_env")]
+    pub inherit_env: bool,
+}
+
+impl Default for McpStdioConfig {
+    fn default() -> Self {
+        Self {
+            command: String::new(),
+            args: Vec::new(),
+            cwd: String::new(),
+            env: Vec::new(),
+            inherit_env: true,
+        }
+    }
+}
+
+impl McpStdioConfig {
+    pub fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
 /// Per-request MCP settings.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct McpSettings {
     #[serde(default)]
+    pub transport: crate::mcp::McpTransport,
+    #[serde(default)]
     pub version: crate::mcp::McpVersion,
+    #[serde(default, skip_serializing_if = "McpStdioConfig::is_default")]
+    pub stdio: McpStdioConfig,
 }
 
 impl McpSettings {
@@ -2875,6 +2916,7 @@ mod tests {
             kind: RequestKind::Mcp,
             mcp: McpSettings {
                 version: McpVersion::Session2025,
+                ..Default::default()
             },
             ..Default::default()
         };
@@ -2882,6 +2924,41 @@ mod tests {
         assert_eq!(json["kind"], "mcp");
         assert_eq!(json["mcp"]["version"], "session2025");
         assert_eq!(serde_json::from_value::<RequestDraft>(json).unwrap(), d);
+
+        // Legacy saved drafts without `transport` or `stdio` still deserialize cleanly.
+        let legacy: RequestDraft = serde_json::from_str(
+            r#"{"method":"GET","kind":"mcp","url":"https://h/mcp","mcp":{"version":"stateless2026"}}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            legacy.mcp.transport,
+            crate::mcp::McpTransport::StreamableHttp
+        );
+        assert_eq!(legacy.mcp.version, McpVersion::Stateless2026);
+        assert!(legacy.mcp.stdio.is_default());
+
+        // Stdio config round-trips cleanly.
+        let stdio_draft = RequestDraft {
+            kind: RequestKind::Mcp,
+            mcp: McpSettings {
+                transport: crate::mcp::McpTransport::Stdio,
+                version: McpVersion::Auto,
+                stdio: McpStdioConfig {
+                    command: "npx".into(),
+                    args: vec!["-y".into(), "server".into()],
+                    cwd: "/tmp".into(),
+                    env: vec![KeyValue::new("API_KEY", "secret")],
+                    inherit_env: false,
+                },
+            },
+            ..Default::default()
+        };
+        let stdio_json = serde_json::to_value(&stdio_draft).unwrap();
+        assert_eq!(stdio_json["mcp"]["transport"], "stdio");
+        assert_eq!(
+            serde_json::from_value::<RequestDraft>(stdio_json).unwrap(),
+            stdio_draft
+        );
     }
 
     #[test]

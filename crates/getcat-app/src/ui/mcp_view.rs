@@ -1,12 +1,13 @@
 //! MCP debugging console: the three-pane session view (capabilities, form, result), the
 //! status line with the connection settings band, and the URL bar pieces of an MCP tab.
 
-use getcat_core::mcp::{McpVersion, SESSION_VERSION, STATELESS_VERSION};
+use getcat_core::mcp::{McpTransport, McpVersion, SESSION_VERSION, STATELESS_VERSION, config};
 use gpui_kit::component::{
     ActiveTheme, Disableable, Selectable, Sizable,
     button::{Button, ButtonVariants},
+    checkbox::Checkbox,
     h_flex,
-    input::Input,
+    input::{Editor, Input},
     menu::{DropdownMenu as _, PopupMenuItem},
     resizable::{h_resizable, resizable_panel},
     tab::{Tab, TabBar},
@@ -17,8 +18,8 @@ use gpui_kit::*;
 
 use crate::i18n::tr;
 use crate::state::mcp::{
-    CallState, ListSlot, McpConnectRequested, McpPhase, McpResultView, McpSession, McpTab,
-    McpWireSide,
+    CallState, ListSlot, McpConnectRequested, McpLocalTab, McpPhase, McpResultView, McpSession,
+    McpTab, McpWireSide,
 };
 use crate::state::request_tab::{RequestSection, RequestTab};
 use crate::state::settings;
@@ -27,8 +28,17 @@ use crate::ui::result_viewer::render_result_toolbar;
 /// Default width of the capability list column.
 const LIST_WIDTH: f32 = 250.;
 
+fn transport_label(t: McpTransport) -> SharedString {
+    match t {
+        McpTransport::StreamableHttp => tr!("mcp.transport_streamable"),
+        McpTransport::LegacySse => tr!("mcp.transport_legacy_sse"),
+        McpTransport::Stdio => tr!("mcp.transport_stdio"),
+    }
+}
+
 fn version_label(v: McpVersion) -> SharedString {
     match v {
+        McpVersion::Auto => tr!("mcp.version_auto"),
         McpVersion::Stateless2026 => tr!("mcp.version_stateless", version = STATELESS_VERSION),
         McpVersion::Session2025 => tr!("mcp.version_session", version = SESSION_VERSION),
     }
@@ -95,6 +105,8 @@ impl McpSession {
             McpPhase::Failed(e) => Some(e.clone()),
             _ => None,
         };
+        let stderr_box =
+            (failure.is_some() && !self.stderr.is_empty()).then(|| self.stderr.clone());
         v_flex()
             .id("mcp-session")
             .size_full()
@@ -119,11 +131,30 @@ impl McpSession {
             .when_some(failure, |v, e| {
                 v.child(
                     div()
-                        .max_w(px(480.))
+                        .max_w(px(520.))
                         .text_center()
                         .text_xs()
                         .text_color(theme.danger)
                         .child(e),
+                )
+            })
+            .when_some(stderr_box, |v, err_log| {
+                v.child(
+                    div()
+                        .id("mcp-empty-stderr")
+                        .w_full()
+                        .max_w(px(560.))
+                        .max_h(px(140.))
+                        .overflow_y_scroll()
+                        .p_2()
+                        .rounded(theme.radius)
+                        .border_1()
+                        .border_color(theme.border)
+                        .bg(theme.secondary)
+                        .font_family(theme.mono_font_family.clone())
+                        .text_xs()
+                        .text_color(theme.muted_foreground)
+                        .child(err_log),
                 )
             })
             .child(
@@ -406,7 +437,12 @@ impl McpSession {
             CallState::Done { outcome } => outcome.notifications.len(),
             _ => 0,
         };
-        let view = self.result_view;
+        let views = McpResultView::views_for(self.transport, !self.stderr.is_empty());
+        let view = if views.contains(&self.result_view) {
+            self.result_view
+        } else {
+            McpResultView::Result
+        };
         let header = h_flex()
             .pr_3()
             .items_center()
@@ -418,21 +454,21 @@ impl McpSession {
                     .small()
                     .px_2()
                     .flex_1()
-                    .selected_index(
-                        McpResultView::ALL
-                            .iter()
-                            .position(|v| *v == view)
-                            .unwrap_or(0),
-                    )
-                    .on_click(cx.listener(|this, ix: &usize, _, cx| {
-                        this.set_result_view(McpResultView::ALL[*ix], cx)
+                    .selected_index(views.iter().position(|v| *v == view).unwrap_or(0))
+                    .on_click(cx.listener(move |this, ix: &usize, _, cx| {
+                        if let Some(&v) = views.get(*ix) {
+                            this.set_result_view(v, cx);
+                        }
                     }))
-                    .child(Tab::new().label(tr!("mcp.result_tab")))
-                    .child(Tab::new().label(tr!("mcp.jsonrpc_tab")))
-                    .child(
-                        Tab::new()
-                            .label(tr!("mcp.notifications", count = notifications.to_string())),
-                    ),
+                    .children(views.iter().map(|&v| {
+                        match v {
+                            McpResultView::Result => Tab::new().label(tr!("mcp.result_tab")),
+                            McpResultView::Raw => Tab::new().label(tr!("mcp.jsonrpc_tab")),
+                            McpResultView::Notifications => Tab::new()
+                                .label(tr!("mcp.notifications", count = notifications.to_string())),
+                            McpResultView::Stderr => Tab::new().label(tr!("mcp.stderr_tab")),
+                        }
+                    })),
             )
             .when_some(status, |h, s| {
                 h.child(
@@ -445,7 +481,8 @@ impl McpSession {
                 )
             });
 
-        let has_call = matches!(self.call, CallState::Done { .. } | CallState::Failed { .. });
+        let has_call = matches!(self.call, CallState::Done { .. } | CallState::Failed { .. })
+            || (view == McpResultView::Stderr && !self.stderr.is_empty());
         let prepared = self.prepared_result();
         let wrap = settings::current(cx).wrap_response_body;
         let session = cx.entity().downgrade();
@@ -506,6 +543,7 @@ impl McpSession {
                 .render_body("mcp-result", prepared, tr!("mcp.result_aria"), cx)
         } else {
             let empty_msg = match (&self.call, view) {
+                (_, McpResultView::Stderr) => tr!("mcp.stderr_empty"),
                 (CallState::Done { .. } | CallState::Failed { .. }, McpResultView::Raw) => {
                     tr!("mcp.wire_empty")
                 }
@@ -536,10 +574,15 @@ impl RequestTab {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        if self.mcp_settings.transport == McpTransport::Stdio || self.mcp_settings_open {
+            self.ensure_mcp_inputs(window, cx);
+        }
         let mcp = self.ensure_mcp(window, cx);
         let status = self.render_mcp_status(&mcp, cx);
         let settings = self.mcp_settings_open.then(|| self.render_mcp_settings(cx));
         let header_presets = (self.mcp_settings_open
+            && self.mcp_settings.transport != McpTransport::Stdio
+            && !self.mcp_remote_import
             && self.header_presets_open
             && self.request_section == RequestSection::Headers)
             .then(|| self.render_header_presets_panel(false, window, cx));
@@ -568,16 +611,21 @@ impl RequestTab {
         let (status, color): (SharedString, Hsla) = match &session.phase {
             McpPhase::Idle => (tr!("mcp.status_idle"), muted),
             McpPhase::Connecting => (tr!("mcp.status_connecting"), muted),
-            McpPhase::Connected { server } => (
-                match server {
+            McpPhase::Connected { server, protocol } => {
+                let base: SharedString = match server {
                     Some(s) => tr!("mcp.status_connected_to", server = s),
                     None => tr!("mcp.status_connected"),
-                },
-                theme.success,
-            ),
+                };
+                let full = match protocol {
+                    Some(p) if !p.is_empty() => SharedString::from(format!("{base} · {p}")),
+                    _ => base,
+                };
+                (full, theme.success)
+            }
             McpPhase::Failed(_) => (tr!("mcp.status_failed"), theme.danger),
         };
-        let counts = session.is_connected().then(|| {
+        let connected = session.is_connected();
+        let counts = connected.then(|| {
             tr!(
                 "mcp.counts",
                 tools = session.tools.items().len().to_string(),
@@ -585,12 +633,23 @@ impl RequestTab {
                 prompts = session.prompts.items().len().to_string()
             )
         });
-        let headers = self.headers.read(cx).count(cx);
-        let link = tr!("mcp.headers_link", count = headers.to_string());
+        let link = if self.mcp_settings.transport == McpTransport::Stdio {
+            let env_count = self
+                .mcp_settings
+                .stdio
+                .env
+                .iter()
+                .filter(|kv| kv.enabled && !kv.key.trim().is_empty())
+                .count();
+            tr!("mcp.process_link", count = env_count.to_string())
+        } else {
+            let headers = self.headers.read(cx).count(cx);
+            tr!("mcp.headers_link", count = headers.to_string())
+        };
         h_flex()
             .px_3()
             .py_2()
-            .gap_4()
+            .gap_3()
             .items_center()
             .border_b_1()
             .border_color(theme.border)
@@ -605,6 +664,16 @@ impl RequestTab {
             )
             .children(counts.map(|c| div().text_xs().text_color(muted).child(c)))
             .child(div().flex_1())
+            .when(connected, |h| {
+                h.child(
+                    Button::new("mcp-reconnect")
+                        .ghost()
+                        .xsmall()
+                        .label(tr!("mcp.reconnect"))
+                        .accessibility_label(tr!("mcp.reconnect"))
+                        .on_click(cx.listener(|this, _, window, cx| this.mcp_connect(window, cx))),
+                )
+            })
             .child(
                 Button::new("mcp-settings-toggle")
                     .ghost()
@@ -612,9 +681,11 @@ impl RequestTab {
                     .selected(self.mcp_settings_open)
                     .label(link.clone())
                     .accessibility_label(link)
-                    .on_click(cx.listener(|this, _, _, cx| {
+                    .on_click(cx.listener(|this, _, window, cx| {
                         this.mcp_settings_open = !this.mcp_settings_open;
-                        if !this.mcp_settings_open {
+                        if this.mcp_settings_open {
+                            this.ensure_mcp_inputs(window, cx);
+                        } else {
                             this.header_presets_open = false;
                         }
                         if !matches!(
@@ -629,20 +700,96 @@ impl RequestTab {
             .into_any_element()
     }
 
-    /// Headers / params / auth sent with every MCP call (folder settings still apply).
+    /// Connection settings band: Headers / Params / Auth / Import JSON for remote MCP,
+    /// or Process / Environment / Import JSON for local Stdio MCP.
     fn render_mcp_settings(&self, cx: &mut Context<Self>) -> AnyElement {
+        if self.mcp_settings.transport == McpTransport::Stdio {
+            return self.render_mcp_stdio_settings(cx);
+        }
         const SECTIONS: [RequestSection; 3] = [
             RequestSection::Headers,
             RequestSection::Params,
             RequestSection::Auth,
         ];
-        let section = if SECTIONS.contains(&self.request_section) {
-            self.request_section
+        let selected = if self.mcp_remote_import {
+            3
         } else {
-            RequestSection::Headers
+            SECTIONS
+                .iter()
+                .position(|s| *s == self.request_section)
+                .unwrap_or(0)
         };
-        let selected = SECTIONS.iter().position(|s| *s == section).unwrap_or(0);
-        let basic = self.render_basic_section(section, cx);
+        let body = if self.mcp_remote_import {
+            self.render_mcp_import_panel(cx)
+        } else {
+            let section = if SECTIONS.contains(&self.request_section) {
+                self.request_section
+            } else {
+                RequestSection::Headers
+            };
+            self.render_basic_section(section, cx)
+        };
+        v_flex()
+            .debug_selector(|| "mcp-settings-band".into())
+            .max_h(px(280.))
+            .border_b_1()
+            .border_color(cx.theme().border)
+            .child(
+                TabBar::new("mcp-settings-sections")
+                    .underline()
+                    .small()
+                    .px_3()
+                    .selected_index(selected)
+                    .on_click(cx.listener(|this, ix: &usize, window, cx| {
+                        if *ix == 3 {
+                            this.ensure_mcp_inputs(window, cx);
+                            this.mcp_remote_import = true;
+                            this.header_presets_open = false;
+                        } else if let Some(&sec) = SECTIONS.get(*ix) {
+                            this.mcp_remote_import = false;
+                            this.request_section = sec;
+                            if this.request_section != RequestSection::Headers {
+                                this.header_presets_open = false;
+                            }
+                        }
+                        cx.notify();
+                    }))
+                    .child(Tab::new().label(tr!("mcp.settings_headers")))
+                    .child(Tab::new().label(tr!("mcp.settings_params")))
+                    .child(Tab::new().label(tr!("request.section_auth")))
+                    .child(Tab::new().label(tr!("mcp.settings_import"))),
+            )
+            .child(
+                div()
+                    .id("mcp-settings")
+                    .flex_1()
+                    .min_h_0()
+                    .p_3()
+                    .overflow_y_scroll()
+                    .child(body),
+            )
+            .into_any_element()
+    }
+
+    fn render_mcp_stdio_settings(&self, cx: &mut Context<Self>) -> AnyElement {
+        const TABS: [McpLocalTab; 3] = [
+            McpLocalTab::Process,
+            McpLocalTab::Environment,
+            McpLocalTab::ImportJson,
+        ];
+        let selected = TABS
+            .iter()
+            .position(|t| *t == self.mcp_local_tab)
+            .unwrap_or(0);
+        let body = match self.mcp_local_tab {
+            McpLocalTab::Process => self.render_mcp_process_panel(cx),
+            McpLocalTab::Environment => self
+                .mcp_inputs
+                .as_ref()
+                .map(|i| i.env.clone().into_any_element())
+                .unwrap_or_else(|| div().into_any_element()),
+            McpLocalTab::ImportJson => self.render_mcp_import_panel(cx),
+        };
         v_flex()
             .debug_selector(|| "mcp-settings-band".into())
             .max_h(px(280.))
@@ -655,15 +802,14 @@ impl RequestTab {
                     .px_3()
                     .selected_index(selected)
                     .on_click(cx.listener(|this, ix: &usize, _, cx| {
-                        this.request_section = SECTIONS[*ix];
-                        if this.request_section != RequestSection::Headers {
-                            this.header_presets_open = false;
+                        if let Some(&tab) = TABS.get(*ix) {
+                            this.mcp_local_tab = tab;
+                            cx.notify();
                         }
-                        cx.notify();
                     }))
-                    .child(Tab::new().label(tr!("mcp.settings_headers")))
-                    .child(Tab::new().label(tr!("mcp.settings_params")))
-                    .child(Tab::new().label(tr!("request.section_auth"))),
+                    .child(Tab::new().label(tr!("mcp.settings_process")))
+                    .child(Tab::new().label(tr!("mcp.settings_env")))
+                    .child(Tab::new().label(tr!("mcp.settings_import"))),
             )
             .child(
                 div()
@@ -672,25 +818,129 @@ impl RequestTab {
                     .min_h_0()
                     .p_3()
                     .overflow_y_scroll()
-                    .child(basic),
+                    .child(body),
             )
             .into_any_element()
     }
 
-    /// URL bar primary button of an MCP tab: connect, or reconnect once connected.
+    fn render_mcp_process_panel(&self, cx: &mut Context<Self>) -> AnyElement {
+        let theme = cx.theme();
+        let muted = theme.muted_foreground;
+        let (cmd, args) = config::resolve_stdio_command(
+            &self.mcp_settings.stdio.command,
+            &self.mcp_settings.stdio.args,
+        );
+        let parsed_preview = if cmd.is_empty() {
+            "—".to_string()
+        } else if args.is_empty() {
+            cmd
+        } else {
+            format!("{cmd}  [{}]", args.join(" | "))
+        };
+        v_flex()
+            .gap_3()
+            .when_some(self.mcp_inputs.as_ref(), |v, inputs| {
+                v.child(
+                    v_flex()
+                        .gap_1()
+                        .child(
+                            div()
+                                .text_xs()
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .child(tr!("mcp.cwd_label")),
+                        )
+                        .child(
+                            Input::new(&inputs.cwd)
+                                .small()
+                                .cleanable(true)
+                                .aria_label(tr!("mcp.cwd_label")),
+                        ),
+                )
+            })
+            .child(
+                Checkbox::new("mcp-stdio-inherit-env")
+                    .checked(self.mcp_settings.stdio.inherit_env)
+                    .label(tr!("mcp.inherit_env"))
+                    .on_click(cx.listener(|this, checked: &bool, _, cx| {
+                        this.mcp_settings.stdio.inherit_env = *checked;
+                        this.mcp_reset(cx);
+                        this.mark_dirty(cx);
+                    })),
+            )
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(muted)
+                    .font_family(theme.mono_font_family.clone())
+                    .child(parsed_preview),
+            )
+            .into_any_element()
+    }
+
+    fn render_mcp_import_panel(&self, cx: &mut Context<Self>) -> AnyElement {
+        let theme = cx.theme();
+        let muted = theme.muted_foreground;
+        let Some(inputs) = &self.mcp_inputs else {
+            return div().into_any_element();
+        };
+        v_flex()
+            .gap_2()
+            .child(
+                h_flex()
+                    .items_center()
+                    .gap_2()
+                    .child(
+                        div()
+                            .flex_1()
+                            .text_xs()
+                            .text_color(muted)
+                            .child(tr!("mcp.import_hint")),
+                    )
+                    .child(
+                        Button::new("mcp-import-apply")
+                            .primary()
+                            .xsmall()
+                            .label(tr!("mcp.import_apply"))
+                            .accessibility_label(tr!("mcp.import_apply"))
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.apply_mcp_json_import(window, cx);
+                            })),
+                    ),
+            )
+            .when_some(inputs.import_error.clone(), |v, err| {
+                v.child(div().text_xs().text_color(theme.danger).child(err))
+            })
+            .child(
+                div()
+                    .h(px(130.))
+                    .border_1()
+                    .border_color(theme.border)
+                    .rounded(theme.radius)
+                    .child(
+                        Editor::new(&inputs.import_json)
+                            .aria_label(tr!("mcp.settings_import"))
+                            .font_family(theme.mono_font_family.clone())
+                            .text_size(theme.mono_font_size)
+                            .size_full(),
+                    ),
+            )
+            .into_any_element()
+    }
+
+    /// URL bar primary button of an MCP tab: connect, or disconnect while active/connecting.
     pub fn render_mcp_action(&self, cx: &mut Context<Self>) -> AnyElement {
-        let (connecting, connected) = match &self.mcp {
+        let (connecting, active) = match &self.mcp {
             Some(mcp) => {
                 let session = mcp.read(cx);
                 (
                     matches!(session.phase, McpPhase::Connecting),
-                    session.is_connected(),
+                    session.is_active(),
                 )
             }
             None => (false, false),
         };
-        let label = if connected {
-            tr!("mcp.reconnect")
+        let label = if active {
+            tr!("mcp.disconnect")
         } else {
             tr!("mcp.connect")
         };
@@ -699,15 +949,47 @@ impl RequestTab {
             .label(label.clone())
             .accessibility_label(label)
             .loading(connecting)
-            .on_click(cx.listener(|this, _, window, cx| this.mcp_connect(window, cx)));
-        if connected {
+            .on_click(cx.listener(|this, _, window, cx| this.mcp_toggle(window, cx)));
+        if active {
             button.outline().into_any_element()
         } else {
             button.primary().into_any_element()
         }
     }
 
-    /// Protocol version picker inside the URL capsule of an MCP tab.
+    /// Transport picker inside the URL capsule of an MCP tab (Streamable HTTP / Legacy SSE / Stdio).
+    pub fn render_mcp_transport_button(&self, cx: &mut Context<Self>) -> AnyElement {
+        let current = self.mcp_settings.transport;
+        let tab = cx.entity().downgrade();
+        Button::new("mcp-transport")
+            .ghost()
+            .small()
+            .dropdown_caret(true)
+            .label(transport_label(current))
+            .accessibility_label(tr!(
+                "mcp.transport_aria",
+                transport = transport_label(current)
+            ))
+            .dropdown_menu(move |menu, _, _| {
+                McpTransport::ALL.into_iter().fold(menu, |menu, tr_kind| {
+                    let tab = tab.clone();
+                    menu.item(
+                        PopupMenuItem::new(transport_label(tr_kind))
+                            .checked(tr_kind == current)
+                            .on_click(move |_, window, cx| {
+                                if let Some(tab) = tab.upgrade() {
+                                    tab.update(cx, |t, cx| {
+                                        t.set_mcp_transport(tr_kind, window, cx)
+                                    });
+                                }
+                            }),
+                    )
+                })
+            })
+            .into_any_element()
+    }
+
+    /// Protocol version picker inside the URL capsule of a Streamable HTTP MCP tab.
     pub fn render_mcp_version_button(&self, cx: &mut Context<Self>) -> AnyElement {
         let current = self.mcp_settings.version;
         let tab = cx.entity().downgrade();
@@ -718,20 +1000,18 @@ impl RequestTab {
             .label(version_label(current))
             .accessibility_label(tr!("mcp.version_aria", version = version_label(current)))
             .dropdown_menu(move |menu, _, _| {
-                [McpVersion::Stateless2026, McpVersion::Session2025]
-                    .into_iter()
-                    .fold(menu, |menu, v| {
-                        let tab = tab.clone();
-                        menu.item(
-                            PopupMenuItem::new(version_label(v))
-                                .checked(v == current)
-                                .on_click(move |_, _, cx| {
-                                    if let Some(tab) = tab.upgrade() {
-                                        tab.update(cx, |t, cx| t.set_mcp_version(v, cx));
-                                    }
-                                }),
-                        )
-                    })
+                McpVersion::ALL.into_iter().fold(menu, |menu, v| {
+                    let tab = tab.clone();
+                    menu.item(
+                        PopupMenuItem::new(version_label(v))
+                            .checked(v == current)
+                            .on_click(move |_, _, cx| {
+                                if let Some(tab) = tab.upgrade() {
+                                    tab.update(cx, |t, cx| t.set_mcp_version(v, cx));
+                                }
+                            }),
+                    )
+                })
             })
             .into_any_element()
     }

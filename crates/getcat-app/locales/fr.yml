@@ -1081,8 +1081,18 @@ mcp:
   search_placeholder: Rechercher…
   search_aria: Rechercher des outils, ressources et prompts
   connect: Connecter
+  disconnect: Déconnecter
+  transport_streamable: Streamable HTTP
+  transport_legacy_sse: SSE (Hérité)
+  transport_stdio: Stdio
+  transport_aria: "Transport MCP : %{transport}"
+  version_auto: Auto
   version_stateless: "%{version} (sans état)"
   version_session: "%{version} (session)"
+  url_placeholder_http: Saisissez l’URL du point de terminaison MCP, ex. https://api.example.com/mcp
+  url_placeholder_sse: Saisissez l’URL du point de terminaison SSE hérité, ex. https://api.example.com/sse
+  command_placeholder: Saisissez la commande et les arguments, ex. npx -y @modelcontextprotocol/server-filesystem /tmp
+  command_aria: Ligne de commande MCP Stdio
   status_idle: Non connecté
   status_connecting: Connexion…
   status_connected: Connecté
@@ -1106,11 +1116,24 @@ mcp:
   error_invalid: "Réponse inattendue : %{detail}"
   error_not_initialized: Non connecté ; cliquez d'abord sur Connecter
   error_invalid_url: "URL invalide : %{url}"
+  error_invalid_command: "Commande invalide : %{detail}"
+  error_process_exited: "Le processus s'est terminé : %{detail}"
   reconnect: Reconnecter
   counts: "%{tools} outils · %{resources} ressources · %{prompts} prompts"
   headers_link: En-têtes et auth (%{count})
+  process_link: Processus et env (%{count})
   settings_headers: En-têtes
   settings_params: Paramètres
+  settings_process: Processus
+  settings_env: Environnement
+  settings_import: Importer JSON
+  cwd_label: Répertoire de travail
+  cwd_placeholder: Chemin du répertoire de travail (facultatif)
+  inherit_env: Hériter des variables d'environnement système
+  import_hint: Collez un extrait mcp.json de Claude Desktop / Cursor / VS Code
+  import_apply: Appliquer JSON
+  stderr_tab: Stderr
+  stderr_empty: Aucune sortie stderr enregistrée
   empty_title: Déboguer un serveur MCP
   empty_body: Saisissez l’URL du serveur ci-dessus et connectez-vous pour parcourir ses outils, ressources et prompts et les appeler via un formulaire.
   select_hint: Choisissez un élément à gauche

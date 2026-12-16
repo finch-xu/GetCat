@@ -277,6 +277,12 @@ impl RequestTab {
             tr!("socketio.url_placeholder")
         } else if self.is_mqtt() {
             tr!("mqtt.url_placeholder")
+        } else if self.is_mcp() {
+            match self.mcp_settings.transport {
+                getcat_core::mcp::McpTransport::StreamableHttp => tr!("mcp.url_placeholder_http"),
+                getcat_core::mcp::McpTransport::LegacySse => tr!("mcp.url_placeholder_sse"),
+                getcat_core::mcp::McpTransport::Stdio => tr!("mcp.command_placeholder"),
+            }
         } else {
             tr!("url_bar.placeholder")
         };

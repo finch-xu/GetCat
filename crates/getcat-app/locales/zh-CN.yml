@@ -1081,8 +1081,18 @@ mcp:
   search_placeholder: 搜索…
   search_aria: 搜索工具、资源和提示
   connect: 连接
+  disconnect: 断开
+  transport_streamable: Streamable HTTP
+  transport_legacy_sse: SSE (旧版)
+  transport_stdio: Stdio
+  transport_aria: MCP 传输方式：%{transport}
+  version_auto: 自动
   version_stateless: "%{version}（无状态）"
   version_session: "%{version}（会话）"
+  url_placeholder_http: 输入 MCP 端点地址，例如 https://api.example.com/mcp
+  url_placeholder_sse: 输入旧版 SSE 端点地址，例如 https://api.example.com/sse
+  command_placeholder: 输入启动命令与参数，例如 npx -y @modelcontextprotocol/server-filesystem /tmp
+  command_aria: MCP Stdio 启动命令
   status_idle: 未连接
   status_connecting: 连接中…
   status_connected: 已连接
@@ -1106,11 +1116,24 @@ mcp:
   error_invalid: 无法识别的响应：%{detail}
   error_not_initialized: 尚未连接，请先点「连接」
   error_invalid_url: 地址无效：%{url}
+  error_invalid_command: 命令无效：%{detail}
+  error_process_exited: 进程已退出：%{detail}
   reconnect: 重新连接
   counts: "%{tools} 个工具 · %{resources} 个资源 · %{prompts} 个提示词"
   headers_link: 请求头与认证（%{count}）
+  process_link: 进程与环境（%{count}）
   settings_headers: 请求头
   settings_params: 参数
+  settings_process: 进程设置
+  settings_env: 环境变量
+  settings_import: 导入 JSON
+  cwd_label: 工作目录
+  cwd_placeholder: 可选的工作目录路径
+  inherit_env: 继承系统环境变量
+  import_hint: 粘贴 Claude Desktop / Cursor / VS Code 的 mcp.json 配置片段
+  import_apply: 应用 JSON
+  stderr_tab: Stderr
+  stderr_empty: 暂无 stderr 日志输出
   empty_title: 调试 MCP 服务器
   empty_body: 在上方输入服务器地址并连接，即可浏览它的工具、资源和提示词，并通过表单调用。
   select_hint: 在左侧选择一项

@@ -375,23 +375,31 @@ fn target_from_draft_applies_params_headers_and_bearer_auth() {
         },
         mcp: McpSettings {
             version: McpVersion::Session2025,
+            ..Default::default()
         },
         ..Default::default()
     };
-    let t = target_from_draft(&d).unwrap();
-    assert_eq!(t.url, "https://h/mcp?tenant=a");
-    assert!(t.headers.contains(&("X-Trace".into(), "1".into())));
+    let McpTarget::StreamableHttp {
+        url,
+        headers,
+        version,
+    } = target_from_draft(&d).unwrap()
+    else {
+        panic!("expected StreamableHttp target");
+    };
+    assert_eq!(url, "https://h/mcp?tenant=a");
+    assert!(headers.contains(&("X-Trace".into(), "1".into())));
     assert!(
-        t.headers
+        headers
             .iter()
             .any(|(k, v)| k.eq_ignore_ascii_case("authorization") && v == "Bearer t0k")
     );
     assert!(
-        !t.headers
+        !headers
             .iter()
             .any(|(k, _)| k.eq_ignore_ascii_case("content-type"))
     );
-    assert_eq!(t.version, McpVersion::Session2025);
+    assert_eq!(version, McpVersion::Session2025);
 }
 
 #[test]
@@ -480,4 +488,583 @@ async fn call_tool_traced_captures_non_2xx_rpc_error_envelope() {
     assert!(matches!(err.error, McpError::Rpc { code: -32600, .. }));
     assert!(err.request.is_some());
     assert_eq!(err.response.unwrap()["error"]["code"], -32600);
+}
+
+#[tokio::test]
+async fn auto_connects_session_when_supported_and_sends_delete_on_close() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(body_partial_json(json!({"method": "initialize"})))
+        .respond_with(|req: &Request| {
+            let body: serde_json::Value = serde_json::from_slice(&req.body).unwrap();
+            ResponseTemplate::new(200)
+                .insert_header("Mcp-Session-Id", "sess-auto")
+                .set_body_json(json!({"jsonrpc": "2.0", "id": body["id"], "result": {
+                    "protocolVersion": "2025-06-18",
+                    "capabilities": {"tools": {}},
+                    "serverInfo": {"name": "AutoSrv", "version": "2"}
+                }}))
+        })
+        .expect(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(body_partial_json(
+            json!({"method": "notifications/initialized"}),
+        ))
+        .and(header("Mcp-Session-Id", "sess-auto"))
+        .respond_with(ResponseTemplate::new(202))
+        .expect(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(body_partial_json(json!({"method": "tools/list"})))
+        .and(header("Mcp-Session-Id", "sess-auto"))
+        .respond_with(rpc_result(json!({"tools": [{"name": "ping"}]})))
+        .expect(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("DELETE"))
+        .and(path("/mcp"))
+        .and(header("Mcp-Session-Id", "sess-auto"))
+        .and(header("MCP-Protocol-Version", "2025-06-18"))
+        .respond_with(ResponseTemplate::new(204))
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    let mut c = client(&server, McpVersion::Auto);
+    let info = c.initialize().await.unwrap();
+    assert_eq!(info.unwrap()["name"], "AutoSrv");
+    assert_eq!(c.effective_version(), Some(McpVersion::Session2025));
+    assert_eq!(c.negotiated_protocol(), Some("2025-06-18"));
+    assert_eq!(c.list_tools().await.unwrap()[0].name, "ping");
+    c.close().await;
+}
+
+#[tokio::test]
+async fn auto_falls_back_to_stateless_on_protocol_rejection() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(body_partial_json(json!({"method": "initialize"})))
+        .respond_with(|req: &Request| {
+            let body: serde_json::Value = serde_json::from_slice(&req.body).unwrap();
+            ResponseTemplate::new(400).set_body_json(json!({
+                "jsonrpc": "2.0",
+                "id": body["id"],
+                "error": {"code": -32020, "message": "stateless only"}
+            }))
+        })
+        .expect(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(header("MCP-Protocol-Version", STATELESS_VERSION))
+        .and(header("Mcp-Method", "tools/list"))
+        .respond_with(rpc_result(json!({"tools": [{"name": "stateless_echo"}]})))
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    let mut c = client(&server, McpVersion::Auto);
+    let info = c.initialize().await.unwrap();
+    assert!(info.is_none());
+    assert_eq!(c.effective_version(), Some(McpVersion::Stateless2026));
+    assert_eq!(c.negotiated_protocol(), Some(STATELESS_VERSION));
+    assert_eq!(c.list_tools().await.unwrap()[0].name, "stateless_echo");
+}
+
+#[tokio::test]
+async fn auto_does_not_fallback_on_auth_or_server_error() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(body_partial_json(json!({"method": "initialize"})))
+        .respond_with(ResponseTemplate::new(401).set_body_string("unauthorized"))
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    let mut c = client(&server, McpVersion::Auto);
+    let err = c.initialize().await.unwrap_err();
+    assert!(matches!(err, McpError::Http { status: 401, .. }));
+}
+
+#[tokio::test]
+async fn incremental_sse_returns_as_soon_as_matching_response_arrives() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::TcpListener;
+
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+
+    tokio::spawn(async move {
+        let (mut stream, _) = listener.accept().await.unwrap();
+        let mut buf = [0u8; 4096];
+        let n = stream.read(&mut buf).await.unwrap();
+        let req_text = String::from_utf8_lossy(&buf[..n]);
+        let body_start = req_text.find("\r\n\r\n").unwrap() + 4;
+        let req_json: Value = serde_json::from_str(&req_text[body_start..]).unwrap();
+        let id = req_json["id"].clone();
+
+        let head = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nTransfer-Encoding: chunked\r\n\r\n";
+        stream.write_all(head.as_bytes()).await.unwrap();
+
+        let note = format!(
+            "event: message\ndata: {}\n\n",
+            json!({"jsonrpc": "2.0", "method": "notifications/progress", "params": {"step": 1}})
+        );
+        let resp = format!(
+            "event: message\ndata: {}\n\n",
+            json!({"jsonrpc": "2.0", "id": id, "result": {"content": [{"type": "text", "text": "fast"}]}})
+        );
+        let payload = format!("{note}{resp}");
+        let chunk = format!("{:x}\r\n{payload}\r\n", payload.len());
+        stream.write_all(chunk.as_bytes()).await.unwrap();
+        stream.flush().await.unwrap();
+
+        // Keep the socket open intentionally; client must return immediately without waiting for EOF.
+        tokio::time::sleep(std::time::Duration::from_secs(5)).await;
+    });
+
+    let mut c = McpClient::new(
+        reqwest::Client::new(),
+        format!("http://{addr}/mcp"),
+        vec![],
+        McpVersion::Stateless2026,
+    );
+    let out = tokio::time::timeout(
+        std::time::Duration::from_secs(1),
+        c.call_tool("fast_tool", json!({})),
+    )
+    .await
+    .expect("must not wait for SSE EOF")
+    .unwrap();
+    assert_eq!(out.texts(), vec!["fast".to_string()]);
+    assert_eq!(out.notifications.len(), 1);
+}
+
+#[tokio::test]
+async fn legacy_sse_handshake_lists_and_calls_with_notifications() {
+    use std::sync::Arc;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::TcpListener;
+    use tokio::sync::Mutex as TokioMutex;
+
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let sse_tx: Arc<TokioMutex<Option<tokio::sync::mpsc::UnboundedSender<String>>>> =
+        Arc::new(TokioMutex::new(None));
+
+    let sse_tx_srv = sse_tx.clone();
+    tokio::spawn(async move {
+        loop {
+            let Ok((mut stream, _)) = listener.accept().await else {
+                break;
+            };
+            let sse_tx_conn = sse_tx_srv.clone();
+            tokio::spawn(async move {
+                let mut buf = Vec::new();
+                let mut tmp = [0u8; 4096];
+                loop {
+                    let Some(head_end) = buf.windows(4).position(|w| w == b"\r\n\r\n") else {
+                        let Ok(n) = stream.read(&mut tmp).await else {
+                            return;
+                        };
+                        if n == 0 {
+                            return;
+                        }
+                        buf.extend_from_slice(&tmp[..n]);
+                        continue;
+                    };
+                    let head = String::from_utf8_lossy(&buf[..head_end]).to_string();
+                    let first_line = head.lines().next().unwrap_or("");
+                    if first_line.starts_with("GET /sse ") {
+                        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<String>();
+                        *sse_tx_conn.lock().await = Some(tx);
+                        let resp_head = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-cache\r\n\r\nevent: endpoint\ndata: /message?session=s1\n\n";
+                        if stream.write_all(resp_head.as_bytes()).await.is_err() {
+                            return;
+                        }
+                        while let Some(ev) = rx.recv().await {
+                            if stream.write_all(ev.as_bytes()).await.is_err() {
+                                return;
+                            }
+                        }
+                        return;
+                    }
+
+                    let len: usize = head
+                        .lines()
+                        .find_map(|l| {
+                            let (k, v) = l.split_once(':')?;
+                            k.eq_ignore_ascii_case("content-length")
+                                .then(|| v.trim().parse().ok())
+                                .flatten()
+                        })
+                        .unwrap_or(0);
+                    while buf.len() < head_end + 4 + len {
+                        let Ok(n) = stream.read(&mut tmp).await else {
+                            return;
+                        };
+                        if n == 0 {
+                            return;
+                        }
+                        buf.extend_from_slice(&tmp[..n]);
+                    }
+                    let body: Value =
+                        serde_json::from_slice(&buf[head_end + 4..head_end + 4 + len])
+                            .unwrap_or_default();
+                    buf.drain(..head_end + 4 + len);
+
+                    if stream
+                        .write_all(b"HTTP/1.1 202 Accepted\r\nContent-Length: 0\r\n\r\n")
+                        .await
+                        .is_err()
+                    {
+                        return;
+                    }
+
+                    if let Some(tx) = sse_tx_conn.lock().await.as_ref() {
+                        let id = body.get("id").cloned();
+                        match body["method"].as_str().unwrap_or("") {
+                            "initialize" => {
+                                let msg = json!({"jsonrpc": "2.0", "id": id, "result": {
+                                    "protocolVersion": "2024-11-05",
+                                    "capabilities": {"tools": {}},
+                                    "serverInfo": {"name": "LegacySrv", "version": "0.9"}
+                                }});
+                                let _ = tx.send(format!("event: message\ndata: {msg}\n\n"));
+                            }
+                            "tools/list" => {
+                                let msg = json!({"jsonrpc": "2.0", "id": id, "result": {
+                                    "tools": [{"name": "echo", "inputSchema": {"type": "object"}}]
+                                }});
+                                let _ = tx.send(format!("event: message\ndata: {msg}\n\n"));
+                            }
+                            "tools/call" => {
+                                let note = json!({"jsonrpc": "2.0", "method": "notifications/message", "params": {"data": "working"}});
+                                let msg = json!({"jsonrpc": "2.0", "id": id, "result": {
+                                    "content": [{"type": "text", "text": "legacy ok"}]
+                                }});
+                                let _ = tx.send(format!("event: message\ndata: {note}\n\n"));
+                                let _ = tx.send(format!("event: message\ndata: {msg}\n\n"));
+                            }
+                            _ => {}
+                        }
+                    }
+                }
+            });
+        }
+    });
+
+    let mut c = McpClient::from_target(
+        None,
+        McpTarget::LegacySse {
+            url: format!("http://{addr}/sse"),
+            headers: vec![("X-Custom".into(), "1".into())],
+        },
+    )
+    .unwrap();
+    let info = c.initialize().await.unwrap();
+    assert_eq!(info.unwrap()["name"], "LegacySrv");
+    assert_eq!(c.negotiated_protocol(), Some("2024-11-05"));
+    let tools = c.list_tools().await.unwrap();
+    assert_eq!(tools.len(), 1);
+    assert_eq!(tools[0].name, "echo");
+    let out = c.call_tool("echo", json!({})).await.unwrap();
+    assert_eq!(out.texts(), vec!["legacy ok".to_string()]);
+    assert_eq!(out.notifications.len(), 1);
+    c.close().await;
+}
+
+#[tokio::test]
+async fn stdio_transport_duplex_round_trip_and_resilience() {
+    use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+
+    let (client_in, server_out) = tokio::io::duplex(8192);
+    let (server_in, client_out) = tokio::io::duplex(8192);
+
+    tokio::spawn(async move {
+        let mut reader = BufReader::new(server_out).lines();
+        let mut writer = server_in;
+        // Inject a stray non-JSON banner on stdout before responding; client must tolerate it.
+        writer.write_all(b"server booting...\n").await.unwrap();
+        while let Ok(Some(line)) = reader.next_line().await {
+            let msg: Value = serde_json::from_str(&line).unwrap();
+            let id = msg.get("id").cloned();
+            match msg["method"].as_str().unwrap_or("") {
+                "initialize" => {
+                    let r = json!({"jsonrpc": "2.0", "id": id, "result": {
+                        "protocolVersion": "2025-06-18",
+                        "capabilities": {"tools": {}},
+                        "serverInfo": {"name": "StdioSrv", "version": "1.0"}
+                    }});
+                    writer.write_all(format!("{r}\n").as_bytes()).await.unwrap();
+                }
+                "tools/list" => {
+                    let r = json!({"jsonrpc": "2.0", "id": id, "result": {
+                        "tools": [{"name": "sum", "inputSchema": {"type": "object"}}]
+                    }});
+                    writer.write_all(format!("{r}\n").as_bytes()).await.unwrap();
+                }
+                "tools/call" => {
+                    let n = json!({"jsonrpc": "2.0", "method": "notifications/progress", "params": {"progress": 50}});
+                    let r = json!({"jsonrpc": "2.0", "id": id, "result": {
+                        "content": [{"type": "text", "text": "42"}]
+                    }});
+                    writer
+                        .write_all(format!("{n}\n{r}\n").as_bytes())
+                        .await
+                        .unwrap();
+                }
+                _ => {}
+            }
+            writer.flush().await.unwrap();
+        }
+    });
+
+    let mut c = McpClient::from_stdio_io(client_in, BufReader::new(client_out));
+    let info = c.initialize().await.unwrap();
+    assert_eq!(info.unwrap()["name"], "StdioSrv");
+    assert_eq!(c.transport(), McpTransport::Stdio);
+    let tools = c.list_tools().await.unwrap();
+    assert_eq!(tools[0].name, "sum");
+    let out = c.call_tool("sum", json!({})).await.unwrap();
+    assert_eq!(out.texts(), vec!["42".to_string()]);
+    assert_eq!(out.notifications.len(), 1);
+    assert!(c.stderr_snapshot().contains("[stdout] server booting..."));
+}
+
+#[tokio::test]
+async fn stdio_target_rejects_empty_command_and_missing_binary() {
+    let err = McpClient::from_target(
+        None,
+        McpTarget::Stdio {
+            command: "   ".into(),
+            args: vec![],
+            cwd: None,
+            env: vec![],
+            inherit_env: true,
+        },
+    )
+    .err()
+    .unwrap();
+    assert!(matches!(err, McpError::InvalidCommand(_)));
+
+    let mut c = McpClient::from_target(
+        None,
+        McpTarget::Stdio {
+            command: "definitely-nonexistent-getcat-mcp-bin-xyz".into(),
+            args: vec![],
+            cwd: None,
+            env: vec![],
+            inherit_env: true,
+        },
+    )
+    .unwrap();
+    let err = c.initialize().await.unwrap_err();
+    assert!(matches!(err, McpError::InvalidCommand(_)), "{err:?}");
+}
+
+#[test]
+fn target_from_draft_handles_legacy_sse_and_stdio() {
+    use crate::model::{KeyValue, McpSettings, McpStdioConfig, RequestDraft, RequestKind};
+
+    let sse_draft = RequestDraft {
+        kind: RequestKind::Mcp,
+        url: "https://h/sse".into(),
+        headers: vec![KeyValue::new("Authorization", "Bearer s")],
+        mcp: McpSettings {
+            transport: McpTransport::LegacySse,
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    let McpTarget::LegacySse { url, headers } = target_from_draft(&sse_draft).unwrap() else {
+        panic!("expected LegacySse");
+    };
+    assert_eq!(url, "https://h/sse");
+    assert!(headers.iter().any(|(k, _)| k == "Authorization"));
+
+    // Stdio does not fail when `url` is empty, and splits inline command tokens when `args` is empty.
+    let stdio_draft = RequestDraft {
+        kind: RequestKind::Mcp,
+        url: String::new(),
+        mcp: McpSettings {
+            transport: McpTransport::Stdio,
+            stdio: McpStdioConfig {
+                command: r#"python3 "/path with space/srv.py" --port 8000"#.into(),
+                args: vec![],
+                cwd: "/tmp".into(),
+                env: vec![
+                    KeyValue::new("API_KEY", "k1"),
+                    KeyValue {
+                        key: "OFF".into(),
+                        value: "k2".into(),
+                        enabled: false,
+                        description: String::new(),
+                    },
+                ],
+                inherit_env: false,
+            },
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    let McpTarget::Stdio {
+        command,
+        args,
+        cwd,
+        env,
+        inherit_env,
+    } = target_from_draft(&stdio_draft).unwrap()
+    else {
+        panic!("expected Stdio");
+    };
+    assert_eq!(command, "python3");
+    assert_eq!(args, vec!["/path with space/srv.py", "--port", "8000"]);
+    assert_eq!(cwd.as_deref(), Some("/tmp"));
+    assert_eq!(env, vec![("API_KEY".into(), "k1".into())]);
+    assert!(!inherit_env);
+}
+
+#[test]
+fn mcp_config_json_cli_curl_and_parse_round_trip() {
+    use crate::model::{
+        AuthConfig, KeyValue, McpSettings, McpStdioConfig, RequestDraft, RequestKind,
+    };
+
+    // Stdio export + re-import
+    let stdio_draft = RequestDraft {
+        kind: RequestKind::Mcp,
+        mcp: McpSettings {
+            transport: McpTransport::Stdio,
+            stdio: McpStdioConfig {
+                command: "npx".into(),
+                args: vec![
+                    "-y".into(),
+                    "@modelcontextprotocol/server-filesystem".into(),
+                    "/tmp".into(),
+                ],
+                cwd: "/tmp".into(),
+                env: vec![KeyValue::new("LOG_LEVEL", "debug")],
+                inherit_env: true,
+            },
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    let json_text = config::format_mcp_json(&stdio_draft, Some("Local Files"));
+    let parsed_json: Value = serde_json::from_str(&json_text).unwrap();
+    assert_eq!(parsed_json["mcpServers"]["local-files"]["command"], "npx");
+    assert_eq!(
+        parsed_json["mcpServers"]["local-files"]["env"]["LOG_LEVEL"],
+        "debug"
+    );
+
+    let cli = config::format_claude_cli(&stdio_draft, Some("Local Files"));
+    assert!(cli.starts_with("claude mcp add --transport stdio local-files"));
+    assert!(cli.contains("-e 'LOG_LEVEL=debug'"));
+    assert!(cli.contains("-- npx -y @modelcontextprotocol/server-filesystem /tmp"));
+
+    let parsed = config::parse_mcp_json(&json_text).unwrap();
+    assert_eq!(parsed.name.as_deref(), Some("local-files"));
+    assert_eq!(parsed.transport, McpTransport::Stdio);
+    assert_eq!(parsed.command, "npx");
+    assert_eq!(parsed.args.len(), 3);
+    assert_eq!(parsed.cwd, "/tmp");
+
+    // Streamable HTTP export + re-import
+    let http_draft = RequestDraft {
+        kind: RequestKind::Mcp,
+        url: "https://mcp.example.com/mcp".into(),
+        auth: AuthConfig::Bearer {
+            token: "tok".into(),
+        },
+        mcp: McpSettings {
+            transport: McpTransport::StreamableHttp,
+            version: McpVersion::Auto,
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    let http_json = config::format_mcp_json(&http_draft, Some("Remote API"));
+    let http_val: Value = serde_json::from_str(&http_json).unwrap();
+    assert_eq!(http_val["mcpServers"]["remote-api"]["type"], "http");
+    assert_eq!(
+        http_val["mcpServers"]["remote-api"]["headers"]["Authorization"],
+        "Bearer tok"
+    );
+    let parsed_http = config::parse_mcp_json(&http_json).unwrap();
+    assert_eq!(parsed_http.transport, McpTransport::StreamableHttp);
+    assert_eq!(parsed_http.url, "https://mcp.example.com/mcp");
+
+    let http_cli = config::format_claude_cli(&http_draft, Some("Remote API"));
+    assert!(http_cli.contains("--transport http remote-api https://mcp.example.com/mcp"));
+    assert!(http_cli.contains("-H 'Authorization: Bearer tok'"));
+
+    let http_curl = config::format_mcp_curl(&http_draft, false);
+    assert!(http_curl.contains("curl -X POST 'https://mcp.example.com/mcp'"));
+    assert!(http_curl.contains("initialize"));
+
+    // Legacy SSE + VS Code `servers` key parsing
+    let vscode_sse = r#"{"servers": {"legacy": {"type": "sse", "url": "https://h/sse", "headers": {"X-Key": "1"}}}}"#;
+    let parsed_sse = config::parse_mcp_json(vscode_sse).unwrap();
+    assert_eq!(parsed_sse.transport, McpTransport::LegacySse);
+    assert_eq!(parsed_sse.url, "https://h/sse");
+    assert_eq!(parsed_sse.headers, vec![KeyValue::new("X-Key", "1")]);
+
+    // Command line split/join round-trip
+    let joined = config::join_command_line("python3", &["my script.py".into(), "--x=1".into()]);
+    let split = config::split_command_line(&joined);
+    assert_eq!(split, vec!["python3", "my script.py", "--x=1"]);
+}
+
+#[tokio::test]
+async fn stdio_spawns_real_python_testserver_when_available() {
+    let manifest_dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    let script = manifest_dir
+        .join("../../tools/testserver/mcp_stdio.py")
+        .canonicalize()
+        .unwrap();
+
+    if std::process::Command::new("python3")
+        .arg("--version")
+        .output()
+        .is_err()
+    {
+        return;
+    }
+
+    let mut c = McpClient::from_target(
+        None,
+        McpTarget::Stdio {
+            command: "python3".into(),
+            args: vec![script.to_string_lossy().into_owned()],
+            cwd: None,
+            env: vec![("GETCAT_TEST_VAR".into(), "ok".into())],
+            inherit_env: true,
+        },
+    )
+    .unwrap();
+
+    let info = c.initialize().await.unwrap();
+    assert_eq!(info.unwrap()["name"], "GetCat Stdio TestServer");
+    let tools = c.list_tools().await.unwrap();
+    assert!(tools.iter().any(|t| t.name == "stderr_demo"));
+
+    let out = c
+        .call_tool("stderr_demo", json!({"note": "hello-stderr"}))
+        .await
+        .unwrap();
+    assert_eq!(out.texts(), vec!["logged: hello-stderr".to_string()]);
+    assert_eq!(out.notifications.len(), 1);
+    assert!(c.stderr_snapshot().contains("hello-stderr"));
+
+    let env_out = c
+        .call_tool("inspect_env", json!({"key": "GETCAT_TEST_VAR"}))
+        .await
+        .unwrap();
+    assert!(env_out.texts()[0].contains("\"value\": \"ok\""));
+    c.close().await;
 }
