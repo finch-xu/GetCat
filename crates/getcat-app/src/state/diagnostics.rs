@@ -277,6 +277,10 @@ impl RequestTab {
             tr!("socketio.url_placeholder")
         } else if self.is_mqtt() {
             tr!("mqtt.url_placeholder")
+        } else if self.is_stun_turn() {
+            tr!("stun_turn.url_placeholder")
+        } else if self.is_webrtc() {
+            tr!("webrtc.url_placeholder")
         } else if self.is_mcp() {
             match self.mcp_settings.transport {
                 getcat_core::mcp::McpTransport::StreamableHttp => tr!("mcp.url_placeholder_http"),

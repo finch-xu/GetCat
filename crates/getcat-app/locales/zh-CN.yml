@@ -187,6 +187,8 @@ sidebar:
     proto_grpc: gRPC
     proto_socketio: Socket.IO
     proto_mqtt: MQTT
+    proto_stun_turn: STUN / TURN
+    proto_webrtc: WebRTC
     source_saved: 已保存
     source_temp: 临时
     menu_reveal_saved: 在已保存中定位
@@ -305,6 +307,10 @@ kind_menu:
   socketio_desc: Engine.IO v3/v4 事件与 Ack
   mqtt: MQTT
   mqtt_desc: 发布/订阅 Broker · MQTT 3.1.1 与 5.0
+  webrtc: WebRTC
+  webrtc_desc: WHIP/WHEP 与手动 SDP · DataChannel 与 RTP
+  stun_turn: STUN / TURN
+  stun_turn_desc: NAT 映射检测、TURN 中继回环与 ICE 候选收集
 url_bar:
   hint_ws_url: 这是 WebSocket 地址，%{method} 请求无法连接。
   hint_switch_ws: 切换到 WebSocket
@@ -1932,3 +1938,85 @@ mqtt:
   retain: Retain
   publish: 发布
   payload_aria: MQTT 发布内容
+
+stun_turn:
+  url_placeholder: "输入 STUN/TURN 地址，例如 stun:stun.l.google.com:19302 或 turn:host:3478"
+  start: 探测
+  stop: 停止
+  options_aria: "STUN/TURN 选项：%{summary}"
+  opt_transport: 传输协议
+  opt_auth: 认证方式
+  opt_timeout: 超时时间
+  opt_nat_check: NAT 映射行为检测（RFC 5780）
+  opt_loopback: TURN 中继自环测试
+  running: "探测中… %{elapsed}"
+  done: "探测完成（%{elapsed}）"
+  failed_title: 探测失败
+  error_empty: 请输入 STUN 或 TURN 地址
+  credentials_section: TURN 凭证
+  username_placeholder: 用户名（REST HMAC 模式填基础用户名）
+  username_aria: TURN 用户名
+  credential_placeholder: 密码或共享密钥（Shared Secret）
+  credential_aria: TURN 密码或密钥
+  rest_ttl: REST 有效期
+  checks_section: 探测项
+  extra_servers: 附加 ICE 服务器
+  extra_server_placeholder: "输入 stun: 或 turn: 地址…"
+  extra_server_aria: 附加 ICE 服务器地址
+  add_server: 添加服务器
+  kpis_section: 结果摘要
+  kpi_mapped: 公网映射地址 (srflx)
+  kpi_relayed: TURN 中继地址
+  kpi_nat: NAT 映射类型
+  kpi_rtt: Binding 往返时延
+  kpi_loopback: 中继自环验证
+  tab_steps: 探测步骤
+  tab_candidates: ICE 候选地址
+  tab_tls: TLS 证书
+  tab_report: 诊断报告
+  tls_leaf: 对端叶子证书
+  no_tls_cert: "未捕获 TLS 证书（使用 stuns: 或 turns: 可查看证书详情）。"
+  empty_title: 准备探测 STUN / TURN
+  empty_hint: "在上方输入 stun:、stuns:、turn: 或 turns: 地址，点击「探测」。"
+
+webrtc:
+  url_placeholder: 输入 WHIP/WHEP 地址（手动 SDP 模式可留空）
+  create_offer: 生成 Offer
+  start_answerer: 启动 Answerer
+  status_gathering: 正在收集 ICE 候选…
+  status_signaling: 正在通过 HTTP 交换 SDP…
+  status_waiting_sdp: 等待对端 SDP…
+  status_connected: 已连接 · ICE + DTLS
+  mode_section: 信令模式
+  bearer_placeholder: Bearer Token（可选）
+  bearer_aria: WHIP/WHEP Bearer 令牌
+  tracks_section: DataChannel 与测试流
+  enable_datachannel: 启用 DataChannel (SCTP)
+  channel_label_aria: DataChannel 标签
+  synthetic_audio: 合成音频 RTP（Opus 静音帧）
+  synthetic_video: 合成视频 RTP（VP8 测试帧）
+  ice_servers_section: ICE 服务器
+  ice_server_placeholder: "输入 stun: 或 turn: 地址…"
+  ice_server_aria: ICE 服务器地址
+  tab_datachannel: DataChannel
+  tab_sdp_ice: SDP 与 ICE
+  tab_stats: RTP 统计
+  tab_events: 会话日志
+  open_channels: 已打开通道
+  no_messages: 暂无 DataChannel 消息。
+  send_binary: 二进制
+  message_placeholder: 输入要通过 DataChannel 发送的消息…
+  message_aria: DataChannel 消息内容
+  local_sdp: 本地 SDP
+  no_local_sdp: 启动会话后将生成本地 SDP。
+  remote_sdp: 对端 SDP
+  remote_sdp_placeholder: 粘贴对端 SDP Offer 或 Answer…
+  remote_sdp_aria: 对端 SDP 输入框
+  apply_remote_sdp: 应用对端 SDP
+  trickle_ice: Trickle ICE 候选
+  remote_cand_placeholder: 输入 candidate:... 行…
+  remote_cand_aria: 对端 ICE 候选
+  add_candidate: 添加候选
+  tracks_stats: 媒体轨道 (RTP / RTCP)
+  no_track_stats: 暂无 RTP 媒体轨道统计。
+  no_events: 暂无会话事件。

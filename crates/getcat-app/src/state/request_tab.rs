@@ -18,8 +18,8 @@ use getcat_core::http::{self, BodyStore, HttpResponse, RequestError, guess_conte
 use getcat_core::model::{
     BodyKind, DiagSettings, GrpcSettings, HistoryEntry, HistoryResponse, KeyValue, McpSettings,
     Method, MqttSettings, PostOp, PreOp, RawFormat, RequestBadge, RequestDraft, RequestKind,
-    RequestOptions, ScriptSlot, SocketIoSettings, SplitDirection, TabDraft, TabEnvironment, TabId,
-    Ulid, WsTemplate, now_ms,
+    RequestOptions, ScriptSlot, SocketIoSettings, SplitDirection, StunTurnSettings, TabDraft,
+    TabEnvironment, TabId, Ulid, WebRtcSettings, WsTemplate, now_ms,
 };
 use getcat_core::ops::{self, OpOutcome};
 use getcat_core::pipeline;
@@ -62,7 +62,9 @@ use crate::state::response_filter::ResponseFilter;
 use crate::state::settings;
 use crate::state::socketio::SocketIoState;
 use crate::state::store::store;
+use crate::state::stun_turn::StunTurnSession;
 use crate::state::variables;
+use crate::state::webrtc::WebRtcSession;
 use crate::state::websocket::WsConn;
 use crate::state::workspaces;
 use crate::ui::auth_editor::{AuthEditor, AuthEditorEvent};
@@ -535,6 +537,10 @@ pub struct RequestTab {
     pub socketio_state: SocketIoState,
     pub mqtt_settings: MqttSettings,
     pub mqtt_state: MqttState,
+    pub stun_turn_settings: StunTurnSettings,
+    pub stun_turn_state: StunTurnSession,
+    pub webrtc_settings: WebRtcSettings,
+    pub webrtc_state: WebRtcSession,
     /// WebSocket message timeline scroll state (vertical + horizontal).
     pub ws_timeline_scroll: UniformListScrollHandle,
     /// WebSocket handshake sidebar scroll state.
@@ -702,6 +708,8 @@ impl RequestTab {
                         state.set_placeholder(tr!("mcp.cwd_placeholder"), window, cx)
                     });
                 }
+                this.sync_stun_turn_placeholders(window, cx);
+                this.sync_webrtc_placeholders(window, cx);
             }),
         ];
         // body 编辑器内的 ⌘⏎ 由全局 SendRequest 动作处理（见 main.rs 的 bind_keys），不在此订阅
@@ -724,6 +732,10 @@ impl RequestTab {
             socketio_state: SocketIoState::default(),
             mqtt_settings: MqttSettings::default(),
             mqtt_state: MqttState::default(),
+            stun_turn_settings: StunTurnSettings::default(),
+            stun_turn_state: StunTurnSession::default(),
+            webrtc_settings: WebRtcSettings::default(),
+            webrtc_state: WebRtcSession::default(),
             url_hint_dismissed: None,
             url,
             prepare_error: None,
@@ -855,6 +867,9 @@ impl RequestTab {
                 if self.is_mqtt() && self.mqtt_state.phase.is_active() {
                     self.mqtt_disconnect(cx);
                 }
+                if self.is_webrtc() && self.webrtc_state.phase.is_active() {
+                    self.webrtc_disconnect(cx);
+                }
                 self.mark_dirty(cx);
             }
             // URL 栏回车只负责连接；消息由消息编辑器的 ⌘⏎ / 发送按钮发出
@@ -862,6 +877,8 @@ impl RequestTab {
             InputEvent::PressEnter { .. } if self.is_mcp() => self.mcp_primary(window, cx),
             InputEvent::PressEnter { .. } if self.is_socketio() => self.socketio_connect(cx),
             InputEvent::PressEnter { .. } if self.is_mqtt() => self.mqtt_connect(cx),
+            InputEvent::PressEnter { .. } if self.is_stun_turn() => self.stun_turn_start(cx),
+            InputEvent::PressEnter { .. } if self.is_webrtc() => self.webrtc_connect(cx),
             InputEvent::PressEnter { .. } => self.send(window, cx),
             _ => {}
         }
@@ -1013,6 +1030,8 @@ impl RequestTab {
             RequestKind::Grpc => RequestBadge::Grpc,
             RequestKind::SocketIo => RequestBadge::SocketIo,
             RequestKind::Mqtt => RequestBadge::Mqtt,
+            RequestKind::StunTurn => RequestBadge::StunTurn,
+            RequestKind::WebRtc => RequestBadge::WebRtc,
         }
     }
 
@@ -1076,6 +1095,8 @@ impl RequestTab {
             RequestKind::Grpc => self.grpc_reset(cx),
             RequestKind::SocketIo => self.socketio_reset(cx),
             RequestKind::Mqtt => self.mqtt_reset(cx),
+            RequestKind::StunTurn => self.stun_turn_reset(cx),
+            RequestKind::WebRtc => self.webrtc_reset(cx),
             RequestKind::Http => self.gql_sub.reset(),
         }
     }
@@ -1682,6 +1703,8 @@ impl RequestTab {
             grpc: self.grpc_settings.clone(),
             socketio: self.socketio_settings.clone(),
             mqtt: self.mqtt_settings.clone(),
+            stun_turn: self.stun_turn_settings.clone(),
+            webrtc: self.webrtc_settings.clone(),
             ws_messages: self.ws_templates.clone(),
             options: self.options,
         }
@@ -2101,6 +2124,12 @@ impl RequestTab {
         self.mqtt_settings = draft.mqtt.clone();
         self.mqtt_state.reset();
         self.sync_mqtt_inputs_from_settings(window, cx);
+        self.stun_turn_settings = draft.stun_turn.clone();
+        self.stun_turn_state.reset();
+        self.sync_stun_turn_inputs_from_settings(window, cx);
+        self.webrtc_settings = draft.webrtc.clone();
+        self.webrtc_state.reset();
+        self.sync_webrtc_inputs_from_settings(window, cx);
         self.gql_sub.reset();
         self.sync_url_placeholder(window, cx);
         self.url_hint_dismissed = None;
@@ -2349,6 +2378,18 @@ impl RequestTab {
                 self.mqtt_publish(window, cx);
             } else {
                 self.mqtt_connect(cx);
+            }
+            return;
+        }
+        if self.is_stun_turn() {
+            self.stun_turn_start(cx);
+            return;
+        }
+        if self.is_webrtc() {
+            if self.webrtc_state.can_send() {
+                self.webrtc_send_data(window, cx);
+            } else {
+                self.webrtc_connect(cx);
             }
             return;
         }
@@ -3785,6 +3826,55 @@ impl Render for RequestTab {
                     .min_h_0()
                     .min_w_0()
                     .child(card(cx).child(mqtt_session))
+                    .into_any_element()
+            } else if self.is_webrtc() {
+                let rtc_session = self.render_webrtc_session(window, cx);
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .min_w_0()
+                    .child(card(cx).child(rtc_session))
+                    .into_any_element()
+            } else if self.is_stun_turn() {
+                let stun_group = match split {
+                    SplitDirection::Vertical => card_gap_resizable(
+                        SharedString::from(format!("stun-split-v-{}", self.id)),
+                        Axis::Vertical,
+                    ),
+                    SplitDirection::Horizontal => card_gap_resizable(
+                        SharedString::from(format!("stun-split-h-{}", self.id)),
+                        Axis::Horizontal,
+                    ),
+                };
+                let summary_panel = if horizontal {
+                    resizable_panel()
+                        .size(px(340.))
+                        .size_range(px(240.)..px(680.))
+                } else {
+                    resizable_panel()
+                        .size(px(220.))
+                        .size_range(px(140.)..px(520.))
+                };
+                let detail_panel = resizable_panel()
+                    .flex_basis(px(0.))
+                    .size_range(px(220.)..px(4000.));
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .min_w_0()
+                    .child(
+                        stun_group
+                            .child(summary_panel.child(first_gap(div().size_full()).child(
+                                card(cx).child(self.render_stun_turn_summary_pane(window, cx)),
+                            )))
+                            .child(
+                                detail_panel.child(
+                                    second_gap(div().size_full()).child(
+                                        card(cx).child(self.render_stun_turn_detail_pane(cx)),
+                                    ),
+                                ),
+                            ),
+                    )
                     .into_any_element()
             } else if self.is_diagnostics() {
                 // Reuse the workspace split direction so the bottom-right layout toggle switches

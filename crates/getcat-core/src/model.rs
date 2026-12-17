@@ -791,6 +791,12 @@ pub struct RequestDraft {
     /// MQTT settings (only meaningful when `kind` is `Mqtt`).
     #[serde(default, skip_serializing_if = "MqttSettings::is_default")]
     pub mqtt: MqttSettings,
+    /// STUN/TURN diagnostic settings (only meaningful when `kind` is `StunTurn`).
+    #[serde(default, skip_serializing_if = "StunTurnSettings::is_default")]
+    pub stun_turn: StunTurnSettings,
+    /// WebRTC session settings (only meaningful when `kind` is `WebRtc`).
+    #[serde(default, skip_serializing_if = "WebRtcSettings::is_default")]
+    pub webrtc: WebRtcSettings,
     /// WebSocket 消息模板（URL 为 ws:// / wss:// 时使用）；空时不写进 JSON。
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub ws_messages: Vec<WsTemplate>,
@@ -812,6 +818,8 @@ pub enum RequestKind {
     Grpc,
     SocketIo,
     Mqtt,
+    StunTurn,
+    WebRtc,
 }
 
 impl RequestKind {
@@ -1222,6 +1230,221 @@ impl MqttSettings {
     }
 }
 
+/// Shared ICE server entry used by both STUN/TURN diagnostics and WebRTC sessions.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct IceServerEntry {
+    #[serde(default)]
+    pub urls: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub username: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub credential: String,
+    #[serde(default = "default_true")]
+    pub enabled: bool,
+}
+
+/// Transport preference for STUN/TURN probes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum StunTurnTransport {
+    #[default]
+    Auto,
+    Udp,
+    Tcp,
+    Tls,
+}
+
+impl StunTurnTransport {
+    pub const ALL: [StunTurnTransport; 4] = [
+        StunTurnTransport::Auto,
+        StunTurnTransport::Udp,
+        StunTurnTransport::Tcp,
+        StunTurnTransport::Tls,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            StunTurnTransport::Auto => "Auto",
+            StunTurnTransport::Udp => "UDP",
+            StunTurnTransport::Tcp => "TCP",
+            StunTurnTransport::Tls => "TLS",
+        }
+    }
+}
+
+/// Authentication mechanism for TURN probes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum StunTurnAuthMode {
+    #[default]
+    None,
+    Static,
+    RestSecret,
+}
+
+impl StunTurnAuthMode {
+    pub const ALL: [StunTurnAuthMode; 3] = [
+        StunTurnAuthMode::None,
+        StunTurnAuthMode::Static,
+        StunTurnAuthMode::RestSecret,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            StunTurnAuthMode::None => "None",
+            StunTurnAuthMode::Static => "Static",
+            StunTurnAuthMode::RestSecret => "REST HMAC",
+        }
+    }
+}
+
+fn default_stun_rest_ttl_secs() -> u64 {
+    3600
+}
+
+fn default_stun_timeout_ms() -> u64 {
+    5000
+}
+
+/// Per-request STUN/TURN diagnostic configuration.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StunTurnSettings {
+    #[serde(default)]
+    pub transport: StunTurnTransport,
+    #[serde(default)]
+    pub auth_mode: StunTurnAuthMode,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub username: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub credential: String,
+    #[serde(default = "default_stun_rest_ttl_secs")]
+    pub rest_ttl_secs: u64,
+    #[serde(default = "default_stun_timeout_ms")]
+    pub timeout_ms: u64,
+    #[serde(default = "default_true")]
+    pub run_nat_mapping_check: bool,
+    #[serde(default = "default_true")]
+    pub run_relay_loopback: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub extra_servers: Vec<IceServerEntry>,
+}
+
+impl Default for StunTurnSettings {
+    fn default() -> Self {
+        Self {
+            transport: StunTurnTransport::default(),
+            auth_mode: StunTurnAuthMode::default(),
+            username: String::new(),
+            credential: String::new(),
+            rest_ttl_secs: default_stun_rest_ttl_secs(),
+            timeout_ms: default_stun_timeout_ms(),
+            run_nat_mapping_check: true,
+            run_relay_loopback: true,
+            extra_servers: Vec::new(),
+        }
+    }
+}
+
+impl StunTurnSettings {
+    pub fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
+/// Signaling mode for WebRTC sessions.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WebRtcMode {
+    #[default]
+    Whip,
+    Whep,
+    ManualSdp,
+}
+
+impl WebRtcMode {
+    pub const ALL: [WebRtcMode; 3] = [WebRtcMode::Whip, WebRtcMode::Whep, WebRtcMode::ManualSdp];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            WebRtcMode::Whip => "WHIP",
+            WebRtcMode::Whep => "WHEP",
+            WebRtcMode::ManualSdp => "Manual SDP",
+        }
+    }
+}
+
+/// Role in Manual SDP signaling mode.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WebRtcManualRole {
+    #[default]
+    Offerer,
+    Answerer,
+}
+
+impl WebRtcManualRole {
+    pub const ALL: [WebRtcManualRole; 2] = [WebRtcManualRole::Offerer, WebRtcManualRole::Answerer];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            WebRtcManualRole::Offerer => "Offerer",
+            WebRtcManualRole::Answerer => "Answerer",
+        }
+    }
+}
+
+fn default_webrtc_channel_label() -> String {
+    "getcat".to_string()
+}
+
+/// Per-request WebRTC configuration.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WebRtcSettings {
+    #[serde(default)]
+    pub mode: WebRtcMode,
+    #[serde(default)]
+    pub manual_role: WebRtcManualRole,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub ice_servers: Vec<IceServerEntry>,
+    #[serde(default = "default_true")]
+    pub enable_data_channel: bool,
+    #[serde(default = "default_webrtc_channel_label")]
+    pub data_channel_label: String,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub synthetic_audio: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub synthetic_video: bool,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub bearer_token: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub remote_sdp: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub templates: Vec<WsTemplate>,
+}
+
+impl Default for WebRtcSettings {
+    fn default() -> Self {
+        Self {
+            mode: WebRtcMode::default(),
+            manual_role: WebRtcManualRole::default(),
+            ice_servers: Vec::new(),
+            enable_data_channel: true,
+            data_channel_label: default_webrtc_channel_label(),
+            synthetic_audio: false,
+            synthetic_video: false,
+            bearer_token: String::new(),
+            remote_sdp: String::new(),
+            templates: Vec::new(),
+        }
+    }
+}
+
+impl WebRtcSettings {
+    pub fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
 /// The short label shown for a request in tabs, the sidebar, the palette and the runner.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum RequestBadge {
@@ -1232,6 +1455,8 @@ pub enum RequestBadge {
     Grpc,
     SocketIo,
     Mqtt,
+    StunTurn,
+    WebRtc,
 }
 
 impl RequestBadge {
@@ -1244,6 +1469,8 @@ impl RequestBadge {
             RequestBadge::Grpc => "gRPC",
             RequestBadge::SocketIo => "SIO",
             RequestBadge::Mqtt => "MQTT",
+            RequestBadge::StunTurn => "STUN",
+            RequestBadge::WebRtc => "RTC",
         }
     }
 
@@ -1275,6 +1502,8 @@ impl RequestDraft {
             RequestKind::Grpc => RequestBadge::Grpc,
             RequestKind::SocketIo => RequestBadge::SocketIo,
             RequestKind::Mqtt => RequestBadge::Mqtt,
+            RequestKind::StunTurn => RequestBadge::StunTurn,
+            RequestKind::WebRtc => RequestBadge::WebRtc,
         }
     }
 }
@@ -2232,6 +2461,8 @@ mod tests {
             grpc: GrpcSettings::default(),
             socketio: SocketIoSettings::default(),
             mqtt: MqttSettings::default(),
+            stun_turn: StunTurnSettings::default(),
+            webrtc: WebRtcSettings::default(),
             ws_messages: vec![WsTemplate {
                 name: "ping".into(),
                 text: r#"{"op":"ping"}"#.into(),
@@ -3107,6 +3338,79 @@ mod tests {
         assert_eq!(
             serde_json::from_value::<RequestDraft>(gql_named_json).unwrap(),
             gql_named
+        );
+    }
+
+    #[test]
+    fn stun_turn_and_webrtc_kinds_round_trip() {
+        let default_json = serde_json::to_value(RequestDraft::default()).unwrap();
+        assert!(default_json.get("stun_turn").is_none());
+        assert!(default_json.get("webrtc").is_none());
+
+        let stun_draft = RequestDraft {
+            kind: RequestKind::StunTurn,
+            url: "turn:turn.example.com:3478?transport=tcp".into(),
+            stun_turn: StunTurnSettings {
+                transport: StunTurnTransport::Tcp,
+                auth_mode: StunTurnAuthMode::RestSecret,
+                username: "alice".into(),
+                credential: "shared-secret".into(),
+                rest_ttl_secs: 600,
+                timeout_ms: 3000,
+                run_nat_mapping_check: false,
+                run_relay_loopback: true,
+                extra_servers: vec![IceServerEntry {
+                    urls: "stun:stun.example.com:3478".into(),
+                    username: String::new(),
+                    credential: String::new(),
+                    enabled: true,
+                }],
+            },
+            ..Default::default()
+        };
+        assert!(!stun_draft.resolved_kind().is_http());
+        assert_eq!(stun_draft.badge(), RequestBadge::StunTurn);
+        assert_eq!(stun_draft.badge().label(), "STUN");
+        let json = serde_json::to_value(&stun_draft).unwrap();
+        assert_eq!(json["kind"], "stun_turn");
+        assert_eq!(
+            serde_json::from_value::<RequestDraft>(json).unwrap(),
+            stun_draft
+        );
+
+        let rtc_draft = RequestDraft {
+            kind: RequestKind::WebRtc,
+            url: "https://rtc.example.com/whip".into(),
+            webrtc: WebRtcSettings {
+                mode: WebRtcMode::ManualSdp,
+                manual_role: WebRtcManualRole::Answerer,
+                ice_servers: vec![IceServerEntry {
+                    urls: "stun:stun.example.com:3478".into(),
+                    username: String::new(),
+                    credential: String::new(),
+                    enabled: true,
+                }],
+                enable_data_channel: true,
+                data_channel_label: "chat".into(),
+                synthetic_audio: true,
+                synthetic_video: false,
+                bearer_token: "tok".into(),
+                remote_sdp: "v=0\r\n".into(),
+                templates: vec![WsTemplate {
+                    name: "ping".into(),
+                    text: "ping".into(),
+                }],
+            },
+            ..Default::default()
+        };
+        assert!(!rtc_draft.resolved_kind().is_http());
+        assert_eq!(rtc_draft.badge(), RequestBadge::WebRtc);
+        assert_eq!(rtc_draft.badge().label(), "RTC");
+        let json = serde_json::to_value(&rtc_draft).unwrap();
+        assert_eq!(json["kind"], "web_rtc");
+        assert_eq!(
+            serde_json::from_value::<RequestDraft>(json).unwrap(),
+            rtc_draft
         );
     }
 

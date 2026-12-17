@@ -117,6 +117,12 @@ pub fn generate_named(
     if kind == RequestKind::Grpc {
         return Ok(crate::grpc::format_grpcurl(draft));
     }
+    if kind == RequestKind::StunTurn {
+        return Ok(crate::stun::format_cli_command(draft));
+    }
+    if kind == RequestKind::WebRtc {
+        return Ok(crate::webrtc::format_cli_command(draft));
+    }
     if kind == RequestKind::Mcp {
         return Ok(match target {
             CodeTarget::McpConfigJson => crate::mcp::config::format_mcp_json(draft, request_name),
@@ -196,6 +202,8 @@ mod tests {
             grpc: crate::model::GrpcSettings::default(),
             socketio: crate::model::SocketIoSettings::default(),
             mqtt: crate::model::MqttSettings::default(),
+            stun_turn: crate::model::StunTurnSettings::default(),
+            webrtc: crate::model::WebRtcSettings::default(),
             ws_messages: Vec::new(),
             options: Default::default(),
         }

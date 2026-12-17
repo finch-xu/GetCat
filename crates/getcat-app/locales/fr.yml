@@ -187,6 +187,8 @@ sidebar:
     proto_grpc: gRPC
     proto_socketio: Socket.IO
     proto_mqtt: MQTT
+    proto_stun_turn: STUN / TURN
+    proto_webrtc: WebRTC
     source_saved: Enregistrée
     source_temp: Temp.
     menu_reveal_saved: Afficher dans les enregistrées
@@ -305,6 +307,10 @@ kind_menu:
   socketio_desc: Événements et acks Engine.IO v3/v4
   mqtt: MQTT
   mqtt_desc: "Broker Pub/Sub · MQTT 3.1.1 & 5.0"
+  webrtc: WebRTC
+  webrtc_desc: "WHIP/WHEP & SDP manuel · DataChannel & RTP"
+  stun_turn: STUN / TURN
+  stun_turn_desc: "Mappage NAT, relais TURN & candidats ICE"
 url_bar:
   hint_ws_url: Ceci est une URL WebSocket ; une requête %{method} ne peut pas s’y connecter.
   hint_switch_ws: Passer en WebSocket
@@ -1932,3 +1938,85 @@ mqtt:
   retain: Retain
   publish: Publier
   payload_aria: Contenu MQTT à publier
+
+stun_turn:
+  url_placeholder: "Saisir une URI STUN/TURN, ex. stun:stun.l.google.com:19302 ou turn:hote:3478"
+  start: Sonder
+  stop: Arrêter
+  options_aria: "Options STUN/TURN : %{summary}"
+  opt_transport: Transport
+  opt_auth: Authentification
+  opt_timeout: Délai d'expiration
+  opt_nat_check: Test de mappage NAT (RFC 5780)
+  opt_loopback: Test de boucle relais TURN
+  running: "Sondage… %{elapsed}"
+  done: "Terminé en %{elapsed}"
+  failed_title: Échec du sondage
+  error_empty: Saisissez une URI STUN ou TURN à sonder
+  credentials_section: Identifiants TURN
+  username_placeholder: Nom d'utilisateur (ou base pour REST HMAC)
+  username_aria: Nom d'utilisateur TURN
+  credential_placeholder: Mot de passe ou secret partagé
+  credential_aria: Mot de passe ou secret TURN
+  rest_ttl: TTL REST
+  checks_section: Vérifications
+  extra_servers: Serveurs ICE supplémentaires
+  extra_server_placeholder: "URI stun: ou turn:…"
+  extra_server_aria: URI de serveur ICE supplémentaire
+  add_server: Ajouter un serveur
+  kpis_section: Résumé
+  kpi_mapped: Adresse mappée (srflx)
+  kpi_relayed: Adresse relayée (TURN)
+  kpi_nat: Mappage NAT
+  kpi_rtt: RTT Binding
+  kpi_loopback: Boucle relais
+  tab_steps: Étapes
+  tab_candidates: Candidats ICE
+  tab_tls: Certificat TLS
+  tab_report: Rapport
+  tls_leaf: Certificat feuille du pair
+  no_tls_cert: "Aucun certificat TLS capturé (utilisez stuns: ou turns: pour l'inspecter)."
+  empty_title: Prêt à sonder STUN / TURN
+  empty_hint: "Saisissez une URI stun:, stuns:, turn: ou turns: ci-dessus puis cliquez sur Sonder."
+
+webrtc:
+  url_placeholder: "Saisir une URL WHIP/WHEP (ou laisser vide pour SDP manuel)"
+  create_offer: Créer Offer
+  start_answerer: Démarrer Answerer
+  status_gathering: Collecte des candidats ICE…
+  status_signaling: Échange SDP via HTTP…
+  status_waiting_sdp: En attente du SDP distant…
+  status_connected: Connecté · ICE + DTLS
+  mode_section: Mode de signalisation
+  bearer_placeholder: Jeton Bearer (optionnel)
+  bearer_aria: Jeton Bearer WHIP/WHEP
+  tracks_section: DataChannel & flux de test
+  enable_datachannel: Activer DataChannel (SCTP)
+  channel_label_aria: Libellé DataChannel
+  synthetic_audio: Audio RTP synthétique (silence Opus)
+  synthetic_video: Vidéo RTP synthétique (trame VP8)
+  ice_servers_section: Serveurs ICE
+  ice_server_placeholder: "URI stun: ou turn:…"
+  ice_server_aria: URI du serveur ICE
+  tab_datachannel: DataChannel
+  tab_sdp_ice: SDP & ICE
+  tab_stats: Statistiques RTP
+  tab_events: Événements
+  open_channels: Canaux
+  no_messages: Aucun message DataChannel pour le moment.
+  send_binary: Binaire
+  message_placeholder: Message à envoyer via DataChannel…
+  message_aria: Contenu du message DataChannel
+  local_sdp: SDP local
+  no_local_sdp: Démarrez la session pour générer un SDP local.
+  remote_sdp: SDP distant
+  remote_sdp_placeholder: Collez le SDP Offer ou Answer distant…
+  remote_sdp_aria: Champ SDP distant
+  apply_remote_sdp: Appliquer le SDP distant
+  trickle_ice: Candidat Trickle ICE
+  remote_cand_placeholder: "Ligne candidate:…"
+  remote_cand_aria: Candidat ICE distant
+  add_candidate: Ajouter un candidat
+  tracks_stats: Pistes média (RTP / RTCP)
+  no_track_stats: Aucune statistique de piste RTP pour le moment.
+  no_events: Aucun événement de session pour le moment.

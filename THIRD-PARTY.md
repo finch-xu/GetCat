@@ -10,13 +10,13 @@ Linux、Windows 三个平台的依赖并集，已排除仅测试期使用的 dev
 > 依赖变化后请重新生成本文件：`python3 scripts/gen-third-party.py`
 
 
-共 **996** 个第三方依赖，分属 **35** 种许可证声明。
+共 **1013** 个第三方依赖，分属 **35** 种许可证声明。
 
 ## 依赖清单
 
 ### Apache-2.0 OR MIT
 
-_570 个依赖_
+_585 个依赖_
 
 | 依赖 | 版本 | 来源 | 备注 |
 | --- | --- | --- | --- |
@@ -78,10 +78,12 @@ _570 个依赖_
 | `atspi-proxies` | 0.13.0 | [github.com/odilia-app/atspi](https://github.com/odilia-app/atspi) |  |
 | `autocfg` | 1.5.2 | [github.com/cuviper/autocfg](https://github.com/cuviper/autocfg) |  |
 | `backtrace` | 0.3.77 | [github.com/rust-lang/backtrace-rs](https://github.com/rust-lang/backtrace-rs) |  |
+| `base16ct` | 1.0.0 | [github.com/RustCrypto/formats](https://github.com/RustCrypto/formats) |  |
 | `base64` | 0.22.1 | [github.com/marshallpierce/rust-base64](https://github.com/marshallpierce/rust-base64) |  |
 | `base64` | 0.23.1 | [github.com/marshallpierce/rust-base64](https://github.com/marshallpierce/rust-base64) |  |
 | `base64ct` | 1.8.3 | [github.com/RustCrypto/formats](https://github.com/RustCrypto/formats) |  |
 | `bit-set` | 0.11.1 | [github.com/contain-rs/bit-vec](https://github.com/contain-rs/bit-vec) |  |
+| `bit-vec` | 0.9.1 | [github.com/contain-rs/bit-vec](https://github.com/contain-rs/bit-vec) |  |
 | `bit-vec` | 0.10.2 | [github.com/contain-rs/bit-vec](https://github.com/contain-rs/bit-vec) |  |
 | `bit_field` | 0.10.4 | [github.com/phil-opp/rust-bit-field](https://github.com/phil-opp/rust-bit-field) |  |
 | `bitflags` | 1.3.2 | [github.com/bitflags/bitflags](https://github.com/bitflags/bitflags) |  |
@@ -98,6 +100,7 @@ _570 个依赖_
 | `cast` | 0.3.0 | [github.com/japaric/cast.rs](https://github.com/japaric/cast.rs) |  |
 | `cbc` | 0.2.1 | [github.com/RustCrypto/block-modes](https://github.com/RustCrypto/block-modes) |  |
 | `cc` | 1.14.0 | [github.com/rust-lang/cc-rs](https://github.com/rust-lang/cc-rs) |  |
+| `ccm` | 0.6.1 | [github.com/RustCrypto/AEADs](https://github.com/RustCrypto/AEADs) |  |
 | `cfg-if` | 1.0.5 | [github.com/rust-lang/cfg-if](https://github.com/rust-lang/cfg-if) |  |
 | `chacha20` | 0.10.2 | [github.com/RustCrypto/stream-ciphers](https://github.com/RustCrypto/stream-ciphers) |  |
 | `cipher` | 0.5.2 | [github.com/RustCrypto/traits](https://github.com/RustCrypto/traits) |  |
@@ -128,6 +131,8 @@ _570 个依赖_
 | `cpubits` | 0.1.1 | [github.com/RustCrypto/utils](https://github.com/RustCrypto/utils) |  |
 | `cpufeatures` | 0.2.17 | [github.com/RustCrypto/utils](https://github.com/RustCrypto/utils) |  |
 | `cpufeatures` | 0.3.2 | [github.com/RustCrypto/utils](https://github.com/RustCrypto/utils) |  |
+| `crc` | 3.4.0 | [github.com/mrhooray/crc-rs.git](https://github.com/mrhooray/crc-rs.git) |  |
+| `crc-catalog` | 2.5.0 | [github.com/akhilles/crc-catalog.git](https://github.com/akhilles/crc-catalog.git) |  |
 | `crc32fast` | 1.5.6 | [github.com/srijs/rust-crc32fast](https://github.com/srijs/rust-crc32fast) |  |
 | `criterion` | 0.8.2 | [github.com/criterion-rs/criterion.rs](https://github.com/criterion-rs/criterion.rs) |  |
 | `criterion-plot` | 0.8.2 | [github.com/criterion-rs/criterion.rs](https://github.com/criterion-rs/criterion.rs) |  |
@@ -148,6 +153,7 @@ _570 个依赖_
 | `des` | 0.9.0 | [github.com/RustCrypto/block-ciphers](https://github.com/RustCrypto/block-ciphers) |  |
 | `digest` | 0.10.7 | [github.com/RustCrypto/traits](https://github.com/RustCrypto/traits) |  |
 | `digest` | 0.11.3 | [github.com/RustCrypto/traits](https://github.com/RustCrypto/traits) |  |
+| `dimpl` | 0.9.0 | [github.com/algesten/dimpl](https://github.com/algesten/dimpl) |  |
 | `directories` | 6.0.0 | [github.com/soc/directories-rs](https://github.com/soc/directories-rs) |  |
 | `dirs` | 5.0.1 | [github.com/soc/dirs-rs](https://github.com/soc/dirs-rs) |  |
 | `dirs` | 6.0.0 | [github.com/soc/dirs-rs](https://github.com/soc/dirs-rs) |  |
@@ -233,6 +239,7 @@ _570 个依赖_
 | `inout` | 0.2.6 | [github.com/RustCrypto/utils](https://github.com/RustCrypto/utils) |  |
 | `inventory` | 0.3.25 | [github.com/dtolnay/inventory](https://github.com/dtolnay/inventory) |  |
 | `ipnet` | 2.12.3 | [github.com/krisprice/ipnet](https://github.com/krisprice/ipnet) |  |
+| `is` | 0.12.1 | [github.com/algesten/str0m](https://github.com/algesten/str0m) |  |
 | `is_terminal_polyfill` | 1.70.2 | [github.com/polyfill-rs/is_terminal_polyfill](https://github.com/polyfill-rs/is_terminal_polyfill) |  |
 | `itertools` | 0.11.0 | [github.com/rust-itertools/itertools](https://github.com/rust-itertools/itertools) |  |
 | `itertools` | 0.13.0 | [github.com/rust-itertools/itertools](https://github.com/rust-itertools/itertools) |  |
@@ -368,6 +375,7 @@ _570 个依赖_
 | `rayon` | 1.12.0 | [github.com/rayon-rs/rayon](https://github.com/rayon-rs/rayon) |  |
 | `rayon-core` | 1.13.0 | [github.com/rayon-rs/rayon](https://github.com/rayon-rs/rayon) |  |
 | `rc2` | 0.9.0 | [github.com/RustCrypto/block-ciphers](https://github.com/RustCrypto/block-ciphers) |  |
+| `rcgen` | 0.14.12 | [github.com/rustls/rcgen](https://github.com/rustls/rcgen) |  |
 | `read-fonts` | 0.37.0 | [github.com/googlefonts/fontations](https://github.com/googlefonts/fontations) |  |
 | `read-fonts` | 0.41.0 | [github.com/googlefonts/fontations](https://github.com/googlefonts/fontations) |  |
 | `read-fonts` | 0.47.0 | [github.com/googlefonts/fontations](https://github.com/googlefonts/fontations) |  |
@@ -398,6 +406,8 @@ _570 个依赖_
 | `scoped-tls` | 1.0.1 | [github.com/alexcrichton/scoped-tls](https://github.com/alexcrichton/scoped-tls) |  |
 | `scopeguard` | 1.2.0 | [github.com/bluss/scopeguard](https://github.com/bluss/scopeguard) |  |
 | `scrypt` | 0.12.0 | [github.com/RustCrypto/password-hashes](https://github.com/RustCrypto/password-hashes) |  |
+| `sctp-proto` | 0.10.9 | [github.com/algesten/sctp-proto](https://github.com/algesten/sctp-proto) |  |
+| `sec1` | 0.8.1 | [github.com/RustCrypto/formats](https://github.com/RustCrypto/formats) |  |
 | `security-framework` | 3.7.0 | [github.com/kornelski/rust-security-framework](https://github.com/kornelski/rust-security-framework) |  |
 | `security-framework-sys` | 2.17.0 | [github.com/kornelski/rust-security-framework](https://github.com/kornelski/rust-security-framework) |  |
 | `semver` | 1.0.28 | [github.com/dtolnay/semver](https://github.com/dtolnay/semver) |  |
@@ -419,6 +429,7 @@ _570 个依赖_
 | `shellexpand` | 3.1.2 | [gitlab.com/ijackson/rust-shellexpand](https://gitlab.com/ijackson/rust-shellexpand) |  |
 | `shlex` | 2.0.1 | [github.com/comex/rust-shlex](https://github.com/comex/rust-shlex) |  |
 | `signal-hook-registry` | 1.4.9 | [github.com/vorner/signal-hook](https://github.com/vorner/signal-hook) |  |
+| `signature` | 3.0.0 | [github.com/RustCrypto/traits](https://github.com/RustCrypto/traits) |  |
 | `simd_cesu8` | 1.2.1 | [github.com/seancroach/simd_cesu8](https://github.com/seancroach/simd_cesu8) |  |
 | `simdutf8` | 0.1.5 | [github.com/rusticstuff/simdutf8](https://github.com/rusticstuff/simdutf8) |  |
 | `simplecss` | 0.2.2 | [github.com/linebender/simplecss](https://github.com/linebender/simplecss) |  |
@@ -433,6 +444,9 @@ _570 个依赖_
 | `spki` | 0.8.1 | [github.com/RustCrypto/formats](https://github.com/RustCrypto/formats) |  |
 | `stable_deref_trait` | 1.2.1 | [github.com/storyyeller/stable_deref_trait](https://github.com/storyyeller/stable_deref_trait) |  |
 | `static_assertions` | 1.1.0 | [github.com/nvzqz/static-assertions-rs](https://github.com/nvzqz/static-assertions-rs) |  |
+| `str0m` | 0.26.0 | [github.com/algesten/str0m](https://github.com/algesten/str0m) |  |
+| `str0m-aws-lc-rs` | 0.7.0 | [github.com/algesten/str0m](https://github.com/algesten/str0m) |  |
+| `str0m-proto` | 0.8.0 | [github.com/algesten/str0m](https://github.com/algesten/str0m) |  |
 | `str_indices` | 0.4.4 | [github.com/cessen/str_indices](https://github.com/cessen/str_indices) |  |
 | `streaming-iterator` | 0.1.9 | [github.com/sfackler/streaming-iterator](https://github.com/sfackler/streaming-iterator) |  |
 | `string_cache` | 0.8.9 | [github.com/servo/string-cache](https://github.com/servo/string-cache) |  |
@@ -584,6 +598,7 @@ _570 个依赖_
 | `x509-cert` | 0.3.1 | [github.com/RustCrypto/formats](https://github.com/RustCrypto/formats) |  |
 | `x509-parser` | 0.18.1 | [github.com/rusticata/x509-parser.git](https://github.com/rusticata/x509-parser.git) |  |
 | `xml5ever` | 0.18.1 | [github.com/servo/html5ever](https://github.com/servo/html5ever) |  |
+| `yasna` | 0.6.0 | [github.com/qnighy/yasna.rs](https://github.com/qnighy/yasna.rs) |  |
 | `yazi` | 0.2.2 | [github.com/dfrg/yazi](https://github.com/dfrg/yazi) |  |
 | `zed-font-kit` | 0.3.0 | [github.com/servo/font-kit](https://github.com/servo/font-kit) |  |
 | `zed-font-kit` | 0.14.1-zed | [github.com/servo/font-kit](https://github.com/servo/font-kit) |  |
@@ -593,7 +608,7 @@ _570 个依赖_
 
 ### MIT
 
-_220 个依赖_
+_222 个依赖_
 
 | 依赖 | 版本 | 来源 | 备注 |
 | --- | --- | --- | --- |
@@ -613,6 +628,7 @@ _220 个依赖_
 | `calloop-wayland-source` | 0.4.2 | [github.com/smithay/calloop-wayland-source](https://github.com/smithay/calloop-wayland-source) |  |
 | `cfg_aliases` | 0.2.2 | [github.com/katharostech/cfg_aliases](https://github.com/katharostech/cfg_aliases) |  |
 | `color_quant` | 1.1.0 | [github.com/image-rs/color_quant.git](https://github.com/image-rs/color_quant.git) |  |
+| `combine` | 4.6.10 | [github.com/Marwes/combine](https://github.com/Marwes/combine) |  |
 | `convert_case` | 0.10.0 | [github.com/rutrum/convert-case](https://github.com/rutrum/convert-case) |  |
 | `convert_case` | 0.11.0 | [github.com/rutrum/convert-case](https://github.com/rutrum/convert-case) |  |
 | `core_maths` | 0.1.1 | [github.com/robertbastian/core_maths](https://github.com/robertbastian/core_maths) |  |
@@ -684,6 +700,7 @@ _220 个依赖_
 | `open` | 5.4.5 | [github.com/Byron/open-rs](https://github.com/Byron/open-rs) |  |
 | `ordered-float` | 2.10.1 | [github.com/reem/rust-ordered-float](https://github.com/reem/rust-ordered-float) |  |
 | `ordered-float` | 5.5.1 | [github.com/reem/rust-ordered-float](https://github.com/reem/rust-ordered-float) |  |
+| `pem` | 4.0.1 | [github.com/jcreekmore/pem-rs.git](https://github.com/jcreekmore/pem-rs.git) |  |
 | `phf` | 0.11.3 | [github.com/rust-phf/rust-phf](https://github.com/rust-phf/rust-phf) |  |
 | `phf` | 0.13.1 | [github.com/rust-phf/rust-phf](https://github.com/rust-phf/rust-phf) |  |
 | `phf` | 0.14.0 | [github.com/rust-phf/rust-phf](https://github.com/rust-phf/rust-phf) |  |

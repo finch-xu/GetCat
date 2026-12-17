@@ -58,6 +58,7 @@ protox.workspace = true
 prost.workspace = true
 prost-reflect.workspace = true
 rumqttc.workspace = true
+str0m.workspace = true
 
 [target.'cfg(target_os = "macos")'.dependencies]
 security-framework = "3.7.0"

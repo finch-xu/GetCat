@@ -404,6 +404,24 @@ pub fn resolve_draft(draft: RequestDraft, ctx: &VarContext) -> Resolved {
                 r.resolve_in(&mut kv.value);
             }
         }
+        RequestKind::StunTurn => {
+            r.resolve_in(&mut out.stun_turn.username);
+            r.resolve_in(&mut out.stun_turn.credential);
+            for server in out.stun_turn.extra_servers.iter_mut().filter(|s| s.enabled) {
+                r.resolve_in(&mut server.urls);
+                r.resolve_in(&mut server.username);
+                r.resolve_in(&mut server.credential);
+            }
+        }
+        RequestKind::WebRtc => {
+            r.resolve_in(&mut out.webrtc.bearer_token);
+            r.resolve_in(&mut out.webrtc.data_channel_label);
+            for server in out.webrtc.ice_servers.iter_mut().filter(|s| s.enabled) {
+                r.resolve_in(&mut server.urls);
+                r.resolve_in(&mut server.username);
+                r.resolve_in(&mut server.credential);
+            }
+        }
         RequestKind::Http | RequestKind::WebSocket | RequestKind::Diagnostics => {}
     }
     for post in out.post_ops.iter_mut().filter(|o| o.enabled) {

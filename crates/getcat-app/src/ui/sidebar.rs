@@ -1258,6 +1258,8 @@ fn protocol_label(p: HistoryProtocol) -> SharedString {
         HistoryProtocol::Grpc => tr!("sidebar.history.proto_grpc"),
         HistoryProtocol::SocketIo => tr!("sidebar.history.proto_socketio"),
         HistoryProtocol::Mqtt => tr!("sidebar.history.proto_mqtt"),
+        HistoryProtocol::StunTurn => tr!("sidebar.history.proto_stun_turn"),
+        HistoryProtocol::WebRtc => tr!("sidebar.history.proto_webrtc"),
     }
 }
 

@@ -29,8 +29,10 @@ pub enum KindPick {
     Sse,
     SocketIo,
     Mqtt,
+    WebRtc,
     Mcp,
     Diagnostics,
+    StunTurn,
     /// Easter egg preset: `GET https://getcat.io/cat`.
     GetCat,
 }
@@ -38,9 +40,10 @@ pub enum KindPick {
 /// Visual order of all selectable entries in the kind menu:
 /// left col: row 1 (0..=3) GET..PATCH, row 2 (4..=6) DELETE..OPTIONS,
 ///           API/RPC (7..=8) GraphQL, gRPC, AI (9) MCP
-/// right col: realtime (10..=13) WebSocket, SSE, Socket.IO, MQTT, network (14) Diagnostics
-/// footer: (15) Get a Cat
-const ALL_PICKS: [KindPick; 16] = [
+/// right col: realtime (10..=14) WebSocket, SSE, Socket.IO, MQTT, WebRTC,
+///            network (15..=16) Diagnostics, STUN/TURN
+/// footer: (17) Get a Cat
+const ALL_PICKS: [KindPick; 18] = [
     KindPick::Method(Method::Get),
     KindPick::Method(Method::Post),
     KindPick::Method(Method::Put),
@@ -55,7 +58,9 @@ const ALL_PICKS: [KindPick; 16] = [
     KindPick::Sse,
     KindPick::SocketIo,
     KindPick::Mqtt,
+    KindPick::WebRtc,
     KindPick::Diagnostics,
+    KindPick::StunTurn,
     KindPick::GetCat,
 ];
 
@@ -89,8 +94,10 @@ impl RequestTab {
             KindPick::Sse => self.apply_sse_preset(window, cx),
             KindPick::SocketIo => self.set_kind(RequestKind::SocketIo, window, cx),
             KindPick::Mqtt => self.set_kind(RequestKind::Mqtt, window, cx),
+            KindPick::WebRtc => self.set_kind(RequestKind::WebRtc, window, cx),
             KindPick::Mcp => self.set_kind(RequestKind::Mcp, window, cx),
             KindPick::Diagnostics => self.set_kind(RequestKind::Diagnostics, window, cx),
+            KindPick::StunTurn => self.set_kind(RequestKind::StunTurn, window, cx),
             KindPick::GetCat => self.apply_get_cat_preset(window, cx),
         }
     }
@@ -182,7 +189,9 @@ fn current_index(kind: RequestKind, method: Method) -> usize {
         RequestKind::WebSocket => 10,
         RequestKind::SocketIo => 12,
         RequestKind::Mqtt => 13,
-        RequestKind::Diagnostics => 14,
+        RequestKind::WebRtc => 14,
+        RequestKind::Diagnostics => 15,
+        RequestKind::StunTurn => 16,
     }
 }
 
@@ -193,17 +202,17 @@ fn step_index(current: usize, key: &str) -> Option<usize> {
             1 => 5,
             2 | 3 => 6,
             4..=6 => 7,
-            7..=14 => current + 1,
-            15 => 0,
+            7..=16 => current + 1,
+            17 => 0,
             _ => return None,
         }),
         "up" => Some(match current {
-            0..=3 => 15,
+            0..=3 => 17,
             4 => 0,
             5 => 1,
             6 => 2,
             7 => 4,
-            8..=15 => current - 1,
+            8..=17 => current - 1,
             _ => return None,
         }),
         "right" => Some((current + 1) % ALL_PICKS.len()),
@@ -306,8 +315,10 @@ fn render_panel(
     let sse_color = badge_color(RequestBadge::Method(Method::Get), cx);
     let sio_color = badge_color(RequestBadge::SocketIo, cx);
     let mqtt_color = badge_color(RequestBadge::Mqtt, cx);
+    let rtc_color = badge_color(RequestBadge::WebRtc, cx);
     let mcp_color = badge_color(RequestBadge::Mcp, cx);
     let diag_color = badge_color(RequestBadge::Diagnostics, cx);
+    let stun_color = badge_color(RequestBadge::StunTurn, cx);
     let cat_color = badge_color(RequestBadge::Method(Method::Post), cx);
 
     let key_nav = nav.clone();
@@ -470,6 +481,23 @@ fn render_panel(
                                 tab: tab.clone(),
                             },
                             cx,
+                        ))
+                        .child(protocol_row(
+                            ProtocolRow {
+                                idx: 14,
+                                id: "kind-webrtc",
+                                pick: KindPick::WebRtc,
+                                chip_label: "RTC",
+                                title: tr!("kind_menu.webrtc"),
+                                desc: tr!("kind_menu.webrtc_desc"),
+                                tag: Some(PillTag::Tinted(tr!("kind_menu.new_badge"), rtc_color)),
+                                accent: rtc_color,
+                                active: kind == RequestKind::WebRtc,
+                                highlighted,
+                                popover: popover.clone(),
+                                tab: tab.clone(),
+                            },
+                            cx,
                         )),
                 ),
         )
@@ -478,28 +506,49 @@ fn render_panel(
             v_flex()
                 .gap_1p5()
                 .child(section_header(tr!("kind_menu.group_network"), cx))
-                .child(protocol_row(
-                    ProtocolRow {
-                        idx: 14,
-                        id: "kind-diag",
-                        pick: KindPick::Diagnostics,
-                        chip_label: "DIAG",
-                        title: tr!("kind_menu.diag"),
-                        desc: tr!("kind_menu.diag_desc"),
-                        tag: None,
-                        accent: diag_color,
-                        active: kind == RequestKind::Diagnostics,
-                        highlighted,
-                        popover: popover.clone(),
-                        tab: tab.clone(),
-                    },
-                    cx,
-                )),
+                .child(
+                    v_flex()
+                        .gap_1()
+                        .child(protocol_row(
+                            ProtocolRow {
+                                idx: 15,
+                                id: "kind-diag",
+                                pick: KindPick::Diagnostics,
+                                chip_label: "DIAG",
+                                title: tr!("kind_menu.diag"),
+                                desc: tr!("kind_menu.diag_desc"),
+                                tag: None,
+                                accent: diag_color,
+                                active: kind == RequestKind::Diagnostics,
+                                highlighted,
+                                popover: popover.clone(),
+                                tab: tab.clone(),
+                            },
+                            cx,
+                        ))
+                        .child(protocol_row(
+                            ProtocolRow {
+                                idx: 16,
+                                id: "kind-stun-turn",
+                                pick: KindPick::StunTurn,
+                                chip_label: "STUN",
+                                title: tr!("kind_menu.stun_turn"),
+                                desc: tr!("kind_menu.stun_turn_desc"),
+                                tag: Some(PillTag::Tinted(tr!("kind_menu.new_badge"), stun_color)),
+                                accent: stun_color,
+                                active: kind == RequestKind::StunTurn,
+                                highlighted,
+                                popover: popover.clone(),
+                                tab: tab.clone(),
+                            },
+                            cx,
+                        )),
+                ),
         );
 
     let footer = footer_row(
         ProtocolRow {
-            idx: 15,
+            idx: 17,
             id: "kind-get-cat",
             pick: KindPick::GetCat,
             chip_label: "CAT",
@@ -781,7 +830,9 @@ mod tests {
             (RequestKind::WebSocket, 10, KindPick::WebSocket),
             (RequestKind::SocketIo, 12, KindPick::SocketIo),
             (RequestKind::Mqtt, 13, KindPick::Mqtt),
-            (RequestKind::Diagnostics, 14, KindPick::Diagnostics),
+            (RequestKind::WebRtc, 14, KindPick::WebRtc),
+            (RequestKind::Diagnostics, 15, KindPick::Diagnostics),
+            (RequestKind::StunTurn, 16, KindPick::StunTurn),
         ];
         for (kind, expected_idx, expected_pick) in expected {
             let idx = current_index(kind, Method::Get);
@@ -798,27 +849,27 @@ mod tests {
         assert_eq!(step_index(2, "down"), Some(6));
         assert_eq!(step_index(3, "down"), Some(6));
 
-        // Row 2 -> GraphQL -> gRPC -> MCP -> WS -> SSE -> Socket.IO -> MQTT -> Diag -> Cat -> wrap
+        // Row 2 -> GraphQL -> gRPC -> MCP -> WS -> SSE -> Socket.IO -> MQTT -> WebRTC -> Diag -> STUN -> Cat -> wrap
         assert_eq!(step_index(4, "down"), Some(7));
         assert_eq!(step_index(5, "down"), Some(7));
         assert_eq!(step_index(6, "down"), Some(7));
         assert_eq!(step_index(7, "down"), Some(8));
-        assert_eq!(step_index(14, "down"), Some(15));
-        assert_eq!(step_index(15, "down"), Some(0));
+        assert_eq!(step_index(16, "down"), Some(17));
+        assert_eq!(step_index(17, "down"), Some(0));
 
         // Upward navigation including wrap-around and protocol -> row 2
-        assert_eq!(step_index(0, "up"), Some(15));
-        assert_eq!(step_index(3, "up"), Some(15));
+        assert_eq!(step_index(0, "up"), Some(17));
+        assert_eq!(step_index(3, "up"), Some(17));
         assert_eq!(step_index(4, "up"), Some(0));
         assert_eq!(step_index(5, "up"), Some(1));
         assert_eq!(step_index(6, "up"), Some(2));
         assert_eq!(step_index(7, "up"), Some(4));
         assert_eq!(step_index(8, "up"), Some(7));
-        assert_eq!(step_index(15, "up"), Some(14));
+        assert_eq!(step_index(17, "up"), Some(16));
 
-        // Left / right wrap across all 16 entries
-        assert_eq!(step_index(0, "left"), Some(15));
-        assert_eq!(step_index(15, "right"), Some(0));
+        // Left / right wrap across all 18 entries
+        assert_eq!(step_index(0, "left"), Some(17));
+        assert_eq!(step_index(17, "right"), Some(0));
         assert_eq!(step_index(4, "right"), Some(5));
         assert_eq!(step_index(5, "left"), Some(4));
 

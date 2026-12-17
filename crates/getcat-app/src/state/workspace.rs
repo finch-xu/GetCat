@@ -2580,6 +2580,29 @@ impl Workspace {
                     )),
                     _ => None,
                 },
+                getcat_core::model::RequestKind::StunTurn => match t.stun_turn_state.phase {
+                    crate::state::stun_turn::StunTurnPhase::Running { started } => Some((
+                        Some(started),
+                        tr!("sidebar.history.status_diagnosing"),
+                        false,
+                    )),
+                    _ => None,
+                },
+                getcat_core::model::RequestKind::WebRtc => {
+                    if t.webrtc_state.phase.is_active() {
+                        let detail = if matches!(
+                            t.webrtc_state.phase,
+                            crate::state::webrtc::WebRtcPhase::Connected
+                        ) {
+                            tr!("sidebar.history.status_connected")
+                        } else {
+                            tr!("sidebar.history.status_connecting")
+                        };
+                        Some((t.webrtc_state.started_at, detail, false))
+                    } else {
+                        None
+                    }
+                }
                 _ => None,
             };
             if let Some((started, detail, is_sse)) = running {
@@ -2620,6 +2643,8 @@ impl Workspace {
                 getcat_core::model::RequestKind::Grpc => t.grpc_state.phase.is_active(),
                 getcat_core::model::RequestKind::SocketIo => t.socketio_state.phase.is_active(),
                 getcat_core::model::RequestKind::Mqtt => t.mqtt_state.phase.is_active(),
+                getcat_core::model::RequestKind::StunTurn => t.stun_turn_state.phase.is_running(),
+                getcat_core::model::RequestKind::WebRtc => t.webrtc_state.phase.is_active(),
             };
             if active {
                 count += 1;

@@ -187,6 +187,8 @@ sidebar:
     proto_grpc: gRPC
     proto_socketio: Socket.IO
     proto_mqtt: MQTT
+    proto_stun_turn: STUN / TURN
+    proto_webrtc: WebRTC
     source_saved: 保存済み
     source_temp: 一時
     menu_reveal_saved: 保存済みで表示
@@ -305,6 +307,10 @@ kind_menu:
   socketio_desc: Engine.IO v3/v4 イベントと Ack
   mqtt: MQTT
   mqtt_desc: "Pub/Sub ブローカー · MQTT 3.1.1 & 5.0"
+  webrtc: WebRTC
+  webrtc_desc: "WHIP/WHEP & 手動 SDP · DataChannel & RTP"
+  stun_turn: STUN / TURN
+  stun_turn_desc: "NAT マッピング、TURN リレー & ICE 候補"
 url_bar:
   hint_ws_url: これは WebSocket の URL です。%{method} リクエストでは接続できません。
   hint_switch_ws: WebSocket に切り替え
@@ -1932,3 +1938,85 @@ mqtt:
   retain: Retain
   publish: 配信
   payload_aria: MQTT 配信ペイロード
+
+stun_turn:
+  url_placeholder: "STUN/TURN URI を入力 (例: stun:stun.l.google.com:19302, turn:host:3478)"
+  start: 診断
+  stop: 停止
+  options_aria: "STUN/TURN オプション: %{summary}"
+  opt_transport: トランスポート
+  opt_auth: 認証方式
+  opt_timeout: タイムアウト
+  opt_nat_check: NAT マッピング検査 (RFC 5780)
+  opt_loopback: TURN リレー折り返しテスト
+  running: "診断中… %{elapsed}"
+  done: "完了 (%{elapsed})"
+  failed_title: 診断失敗
+  error_empty: 診断する STUN または TURN URI を入力してください
+  credentials_section: TURN 認証情報
+  username_placeholder: ユーザー名 (REST HMAC の場合はベース名)
+  username_aria: TURN ユーザー名
+  credential_placeholder: パスワードまたは共有シークレット
+  credential_aria: TURN 認証情報
+  rest_ttl: REST TTL
+  checks_section: 検査項目
+  extra_servers: 追加 ICE サーバー
+  extra_server_placeholder: "stun: または turn: URI…"
+  extra_server_aria: 追加 ICE サーバー URI
+  add_server: サーバー追加
+  kpis_section: サマリー
+  kpi_mapped: マップアドレス (srflx)
+  kpi_relayed: リレーアドレス (TURN)
+  kpi_nat: NAT マッピング
+  kpi_rtt: Binding RTT
+  kpi_loopback: リレー折り返し
+  tab_steps: 診断ステップ
+  tab_candidates: ICE 候補
+  tab_tls: TLS 証明書
+  tab_report: レポート
+  tls_leaf: 対向リーフ証明書
+  no_tls_cert: "TLS 証明書は取得されませんでした (stuns: / turns: で検査可能)。"
+  empty_title: STUN / TURN 診断の準備完了
+  empty_hint: "上部に stun: / stuns: / turn: / turns: URI を入力して「診断」をクリックしてください。"
+
+webrtc:
+  url_placeholder: "WHIP/WHEP URL を入力 (手動 SDP の場合は空欄可)"
+  create_offer: Offer 生成
+  start_answerer: Answerer 開始
+  status_gathering: ICE 候補を収集中…
+  status_signaling: HTTP で SDP を交換中…
+  status_waiting_sdp: リモート SDP 待機中…
+  status_connected: 接続済み · ICE + DTLS
+  mode_section: シグナリングモード
+  bearer_placeholder: Bearer トークン (任意)
+  bearer_aria: WHIP/WHEP Bearer トークン
+  tracks_section: DataChannel とテストストリーム
+  enable_datachannel: DataChannel を有効化 (SCTP)
+  channel_label_aria: DataChannel ラベル
+  synthetic_audio: 合成音声 RTP (Opus 無音)
+  synthetic_video: 合成映像 RTP (VP8 スタブ)
+  ice_servers_section: ICE サーバー
+  ice_server_placeholder: "stun: または turn: URI…"
+  ice_server_aria: ICE サーバー URI
+  tab_datachannel: DataChannel
+  tab_sdp_ice: SDP & ICE
+  tab_stats: RTP 統計
+  tab_events: イベント
+  open_channels: チャネル
+  no_messages: DataChannel メッセージはまだありません。
+  send_binary: バイナリ
+  message_placeholder: DataChannel で送信するメッセージ…
+  message_aria: DataChannel メッセージ内容
+  local_sdp: ローカル SDP
+  no_local_sdp: セッションを開始するとローカル SDP が生成されます。
+  remote_sdp: リモート SDP
+  remote_sdp_placeholder: リモート SDP Offer または Answer を貼り付け…
+  remote_sdp_aria: リモート SDP 入力欄
+  apply_remote_sdp: リモート SDP を適用
+  trickle_ice: Trickle ICE 候補
+  remote_cand_placeholder: "candidate:... 行…"
+  remote_cand_aria: リモート ICE 候補
+  add_candidate: 候補を追加
+  tracks_stats: メディアトラック (RTP / RTCP)
+  no_track_stats: RTP トラック統計はまだありません。
+  no_events: セッションイベントはまだありません。

@@ -286,6 +286,8 @@ impl Collected {
                 grpc: crate::model::GrpcSettings::default(),
                 socketio: crate::model::SocketIoSettings::default(),
                 mqtt: crate::model::MqttSettings::default(),
+                stun_turn: crate::model::StunTurnSettings::default(),
+                webrtc: crate::model::WebRtcSettings::default(),
                 ws_messages: Vec::new(),
                 options: self.options,
             },

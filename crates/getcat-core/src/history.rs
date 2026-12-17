@@ -23,10 +23,12 @@ pub enum HistoryProtocol {
     Grpc,
     SocketIo,
     Mqtt,
+    StunTurn,
+    WebRtc,
 }
 
 impl HistoryProtocol {
-    pub const ALL: [HistoryProtocol; 9] = [
+    pub const ALL: [HistoryProtocol; 11] = [
         HistoryProtocol::Http,
         HistoryProtocol::Sse,
         HistoryProtocol::GraphQl,
@@ -36,6 +38,8 @@ impl HistoryProtocol {
         HistoryProtocol::Grpc,
         HistoryProtocol::SocketIo,
         HistoryProtocol::Mqtt,
+        HistoryProtocol::StunTurn,
+        HistoryProtocol::WebRtc,
     ];
 
     pub fn classify(entry: &HistoryEntry) -> HistoryProtocol {
@@ -46,6 +50,8 @@ impl HistoryProtocol {
             RequestKind::Grpc => HistoryProtocol::Grpc,
             RequestKind::SocketIo => HistoryProtocol::SocketIo,
             RequestKind::Mqtt => HistoryProtocol::Mqtt,
+            RequestKind::StunTurn => HistoryProtocol::StunTurn,
+            RequestKind::WebRtc => HistoryProtocol::WebRtc,
             RequestKind::Http => {
                 if entry.is_sse {
                     HistoryProtocol::Sse
@@ -69,6 +75,8 @@ impl HistoryProtocol {
             "grpc" => Some(HistoryProtocol::Grpc),
             "socketio" | "sio" | "socket.io" => Some(HistoryProtocol::SocketIo),
             "mqtt" => Some(HistoryProtocol::Mqtt),
+            "stun" | "turn" | "stun-turn" | "stun_turn" => Some(HistoryProtocol::StunTurn),
+            "webrtc" | "rtc" => Some(HistoryProtocol::WebRtc),
             _ => None,
         }
     }
@@ -595,6 +603,27 @@ mod tests {
         assert_eq!(
             HistoryProtocol::classify(&tagged(|e| e.draft.kind = RequestKind::Mqtt)),
             HistoryProtocol::Mqtt
+        );
+        assert_eq!(
+            HistoryProtocol::classify(&tagged(|e| e.draft.kind = RequestKind::StunTurn)),
+            HistoryProtocol::StunTurn
+        );
+        assert_eq!(
+            HistoryProtocol::classify(&tagged(|e| e.draft.kind = RequestKind::WebRtc)),
+            HistoryProtocol::WebRtc
+        );
+        assert_eq!(
+            HistoryProtocol::parse("stun"),
+            Some(HistoryProtocol::StunTurn)
+        );
+        assert_eq!(
+            HistoryProtocol::parse("turn"),
+            Some(HistoryProtocol::StunTurn)
+        );
+        assert_eq!(HistoryProtocol::parse("rtc"), Some(HistoryProtocol::WebRtc));
+        assert_eq!(
+            HistoryProtocol::parse("webrtc"),
+            Some(HistoryProtocol::WebRtc)
         );
     }
 

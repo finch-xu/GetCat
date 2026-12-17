@@ -187,6 +187,8 @@ sidebar:
     proto_grpc: gRPC
     proto_socketio: Socket.IO
     proto_mqtt: MQTT
+    proto_stun_turn: STUN / TURN
+    proto_webrtc: WebRTC
     source_saved: Gespeichert
     source_temp: Temp
     menu_reveal_saved: Gespeicherte Anfrage anzeigen
@@ -305,6 +307,10 @@ kind_menu:
   socketio_desc: "Engine.IO v3/v4 Events & Acks"
   mqtt: MQTT
   mqtt_desc: "Pub/Sub-Broker · MQTT 3.1.1 & 5.0"
+  webrtc: WebRTC
+  webrtc_desc: "WHIP/WHEP & Manuelles SDP · DataChannel & RTP"
+  stun_turn: STUN / TURN
+  stun_turn_desc: "NAT-Mapping, TURN-Relay & ICE-Kandidaten"
 url_bar:
   hint_ws_url: Dies ist eine WebSocket-URL; eine %{method}-Anfrage kann keine Verbindung dazu herstellen.
   hint_switch_ws: Zu WebSocket wechseln
@@ -1932,3 +1938,85 @@ mqtt:
   retain: Retain
   publish: Veröffentlichen
   payload_aria: MQTT-Publish-Payload
+
+stun_turn:
+  url_placeholder: "STUN/TURN-URI eingeben, z. B. stun:stun.l.google.com:19302 oder turn:host:3478"
+  start: Prüfen
+  stop: Stopp
+  options_aria: "STUN/TURN-Optionen: %{summary}"
+  opt_transport: Transport
+  opt_auth: Authentifizierung
+  opt_timeout: Zeitlimit
+  opt_nat_check: NAT-Mapping-Prüfung (RFC 5780)
+  opt_loopback: TURN-Relay-Loopback-Test
+  running: "Prüfe… %{elapsed}"
+  done: "Abgeschlossen in %{elapsed}"
+  failed_title: Prüfung fehlgeschlagen
+  error_empty: Geben Sie eine STUN- oder TURN-URI zum Prüfen ein
+  credentials_section: TURN-Zugangsdaten
+  username_placeholder: Benutzername (oder Basisname für REST-HMAC)
+  username_aria: TURN-Benutzername
+  credential_placeholder: Passwort oder Shared Secret
+  credential_aria: TURN-Passwort oder Secret
+  rest_ttl: REST-TTL
+  checks_section: Diagnoseprüfungen
+  extra_servers: Weitere ICE-Server
+  extra_server_placeholder: "stun:- oder turn:-URI…"
+  extra_server_aria: Weitere ICE-Server-URI
+  add_server: Server hinzufügen
+  kpis_section: Zusammenfassung
+  kpi_mapped: Zugewiesene Adresse (srflx)
+  kpi_relayed: Relay-Adresse (TURN)
+  kpi_nat: NAT-Mapping
+  kpi_rtt: Binding-RTT
+  kpi_loopback: Relay-Loopback
+  tab_steps: Prüfschritte
+  tab_candidates: ICE-Kandidaten
+  tab_tls: TLS-Zertifikat
+  tab_report: Bericht
+  tls_leaf: Leaf-Zertifikat der Gegenstelle
+  no_tls_cert: "Kein TLS-Zertifikat erfasst (verwenden Sie stuns: oder turns:)."
+  empty_title: Bereit für STUN / TURN-Prüfung
+  empty_hint: "Geben Sie oben eine stun:-, stuns:-, turn:- oder turns:-URI ein und klicken Sie auf Prüfen."
+
+webrtc:
+  url_placeholder: "WHIP/WHEP-URL eingeben (oder für manuelles SDP leer lassen)"
+  create_offer: Offer erstellen
+  start_answerer: Answerer starten
+  status_gathering: Sammle ICE-Kandidaten…
+  status_signaling: Tausche SDP über HTTP aus…
+  status_waiting_sdp: Warte auf entferntes SDP…
+  status_connected: Verbunden · ICE + DTLS
+  mode_section: Signalisierungsmodus
+  bearer_placeholder: Bearer-Token (optional)
+  bearer_aria: WHIP/WHEP Bearer-Token
+  tracks_section: DataChannel & Test-Streams
+  enable_datachannel: DataChannel aktivieren (SCTP)
+  channel_label_aria: DataChannel-Label
+  synthetic_audio: Synthetisches Audio-RTP (Opus-Stille)
+  synthetic_video: Synthetisches Video-RTP (VP8-Stub)
+  ice_servers_section: ICE-Server
+  ice_server_placeholder: "stun:- oder turn:-URI…"
+  ice_server_aria: ICE-Server-URI
+  tab_datachannel: DataChannel
+  tab_sdp_ice: SDP & ICE
+  tab_stats: RTP-Statistiken
+  tab_events: Ereignisse
+  open_channels: Kanäle
+  no_messages: Noch keine DataChannel-Nachrichten.
+  send_binary: Binär
+  message_placeholder: Nachricht für DataChannel…
+  message_aria: DataChannel-Nachrichteninhalt
+  local_sdp: Lokales SDP
+  no_local_sdp: Starten Sie die Sitzung, um ein lokales SDP zu erzeugen.
+  remote_sdp: Entferntes SDP
+  remote_sdp_placeholder: Entferntes SDP-Offer oder -Answer einfügen…
+  remote_sdp_aria: Entferntes SDP-Eingabefeld
+  apply_remote_sdp: Entferntes SDP anwenden
+  trickle_ice: Trickle-ICE-Kandidat
+  remote_cand_placeholder: "candidate:...-Zeile…"
+  remote_cand_aria: Entfernter ICE-Kandidat
+  add_candidate: Kandidat hinzufügen
+  tracks_stats: Medientracks (RTP / RTCP)
+  no_track_stats: Noch keine RTP-Track-Statistiken.
+  no_events: Noch keine Sitzungsereignisse.

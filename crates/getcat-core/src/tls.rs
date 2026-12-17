@@ -5,11 +5,13 @@
 //! 反过来说，一旦打开校验，握手在出问题时直接失败、连接都没建立，
 //! 这里也就无从下手 —— 那条路上只剩 [`crate::http::RequestError::Tls`] 的文本。
 
+use serde::Serialize;
 use sha2::{Digest, Sha256};
 use x509_parser::prelude::*;
 
 /// 证书上值得提醒用户的问题。按严重程度排序，UI 直接取第一条当横幅主文案。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
 pub enum CertWarning {
     /// 已过有效期
     Expired,
@@ -22,7 +24,7 @@ pub enum CertWarning {
 }
 
 /// 叶子证书的可展示信息。字段都预先格式化成字符串——UI 只负责摆出来。
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct CertificateInfo {
     pub subject: String,
     pub issuer: String,

@@ -187,6 +187,8 @@ sidebar:
     proto_grpc: gRPC
     proto_socketio: Socket.IO
     proto_mqtt: MQTT
+    proto_stun_turn: STUN / TURN
+    proto_webrtc: WebRTC
     source_saved: Guardada
     source_temp: Temp
     menu_reveal_saved: Mostrar solicitud guardada
@@ -305,6 +307,10 @@ kind_menu:
   socketio_desc: Eventos y acks Engine.IO v3/v4
   mqtt: MQTT
   mqtt_desc: Broker Pub/Sub · MQTT 3.1.1 y 5.0
+  webrtc: WebRTC
+  webrtc_desc: "WHIP/WHEP y SDP manual · DataChannel y RTP"
+  stun_turn: STUN / TURN
+  stun_turn_desc: "Mapeo NAT, relé TURN y candidatos ICE"
 url_bar:
   hint_ws_url: Esta es una URL de WebSocket; una solicitud %{method} no puede conectarse a ella.
   hint_switch_ws: Cambiar a WebSocket
@@ -1932,3 +1938,85 @@ mqtt:
   retain: Retain
   publish: Publicar
   payload_aria: Contenido MQTT a publicar
+
+stun_turn:
+  url_placeholder: "Introduce URI STUN/TURN, ej. stun:stun.l.google.com:19302 o turn:host:3478"
+  start: Sondear
+  stop: Detener
+  options_aria: "Opciones de STUN/TURN: %{summary}"
+  opt_transport: Transporte
+  opt_auth: Autenticación
+  opt_timeout: Tiempo límite
+  opt_nat_check: Comprobación de mapeo NAT (RFC 5780)
+  opt_loopback: Prueba de bucle de relé TURN
+  running: "Sondeando… %{elapsed}"
+  done: "Completado en %{elapsed}"
+  failed_title: Error en el sondeo
+  error_empty: Introduce una URI STUN o TURN para sondear
+  credentials_section: Credenciales TURN
+  username_placeholder: Usuario (o usuario base para REST HMAC)
+  username_aria: Usuario TURN
+  credential_placeholder: Contraseña o secreto compartido
+  credential_aria: Credencial o secreto TURN
+  rest_ttl: TTL REST
+  checks_section: Comprobaciones
+  extra_servers: Servidores ICE adicionales
+  extra_server_placeholder: "URI stun: o turn:…"
+  extra_server_aria: URI de servidor ICE adicional
+  add_server: Añadir servidor
+  kpis_section: Resumen
+  kpi_mapped: Dirección mapeada (srflx)
+  kpi_relayed: Dirección de relé (TURN)
+  kpi_nat: Mapeo NAT
+  kpi_rtt: RTT de Binding
+  kpi_loopback: Bucle de relé
+  tab_steps: Pasos del sondeo
+  tab_candidates: Candidatos ICE
+  tab_tls: Certificado TLS
+  tab_report: Informe
+  tls_leaf: Certificado hoja del par
+  no_tls_cert: "No se capturó certificado TLS (usa stuns: o turns: para inspeccionar TLS)."
+  empty_title: Listo para sondear STUN / TURN
+  empty_hint: "Introduce una URI stun:, stuns:, turn: o turns: arriba y haz clic en Sondear."
+
+webrtc:
+  url_placeholder: "Introduce URL WHIP/WHEP (o déjala vacía para SDP manual)"
+  create_offer: Crear Offer
+  start_answerer: Iniciar Answerer
+  status_gathering: Recopilando candidatos ICE…
+  status_signaling: Intercambiando SDP por HTTP…
+  status_waiting_sdp: Esperando SDP remoto…
+  status_connected: Conectado · ICE + DTLS
+  mode_section: Modo de señalización
+  bearer_placeholder: Token Bearer (opcional)
+  bearer_aria: Token Bearer WHIP/WHEP
+  tracks_section: DataChannel y flujos de prueba
+  enable_datachannel: Activar DataChannel (SCTP)
+  channel_label_aria: Etiqueta de DataChannel
+  synthetic_audio: Audio RTP sintético (silencio Opus)
+  synthetic_video: Vídeo RTP sintético (trama VP8)
+  ice_servers_section: Servidores ICE
+  ice_server_placeholder: "URI stun: o turn:…"
+  ice_server_aria: URI de servidor ICE
+  tab_datachannel: DataChannel
+  tab_sdp_ice: SDP e ICE
+  tab_stats: Estadísticas RTP
+  tab_events: Eventos
+  open_channels: Canales
+  no_messages: Aún no hay mensajes en DataChannel.
+  send_binary: Binario
+  message_placeholder: Mensaje para enviar por DataChannel…
+  message_aria: Contenido del mensaje DataChannel
+  local_sdp: SDP local
+  no_local_sdp: Inicia la sesión para generar un SDP local.
+  remote_sdp: SDP remoto
+  remote_sdp_placeholder: Pega el SDP Offer o Answer remoto…
+  remote_sdp_aria: Entrada de SDP remoto
+  apply_remote_sdp: Aplicar SDP remoto
+  trickle_ice: Candidato Trickle ICE
+  remote_cand_placeholder: "Línea candidate:…"
+  remote_cand_aria: Candidato ICE remoto
+  add_candidate: Añadir candidato
+  tracks_stats: Pistas multimedia (RTP / RTCP)
+  no_track_stats: Aún no hay estadísticas de pistas RTP.
+  no_events: Aún no hay eventos de sesión.

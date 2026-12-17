@@ -32,6 +32,7 @@ pub mod selectable_lines;
 pub mod settings_dialog;
 pub mod sidebar;
 pub mod socketio_view;
+pub mod stun_turn_view;
 pub mod tab_strip;
 pub mod text;
 pub mod third_party;
@@ -39,6 +40,7 @@ pub mod timeline_view;
 pub mod tool_rail;
 pub mod url_bar;
 pub mod variables_sheet;
+pub mod webrtc_view;
 pub mod workspace_dialog;
 pub mod workspace_overview;
 pub mod ws_view;
@@ -684,6 +686,8 @@ mod tests {
             assert_eq!(hex(badge_color(RequestBadge::Grpc, cx)), 0x0a6c64);
             assert_eq!(hex(badge_color(RequestBadge::SocketIo, cx)), 0x9c4800);
             assert_eq!(hex(badge_color(RequestBadge::Mqtt, cx)), 0x286e22);
+            assert_eq!(hex(badge_color(RequestBadge::StunTurn, cx)), 0x5a6308);
+            assert_eq!(hex(badge_color(RequestBadge::WebRtc, cx)), 0x364fc7);
             assert_eq!(
                 badge_color(RequestBadge::Method(Method::Post), cx),
                 method_color(Method::Post, cx)
@@ -694,6 +698,8 @@ mod tests {
             assert!(badge_chip_bg(RequestBadge::Grpc, cx).is_some());
             assert!(badge_chip_bg(RequestBadge::SocketIo, cx).is_some());
             assert!(badge_chip_bg(RequestBadge::Mqtt, cx).is_some());
+            assert!(badge_chip_bg(RequestBadge::StunTurn, cx).is_some());
+            assert!(badge_chip_bg(RequestBadge::WebRtc, cx).is_some());
 
             Theme::change(ThemeMode::Dark, None, cx);
             assert_eq!(hex(badge_color(RequestBadge::WebSocket, cx)), 0x5fb0d6);
@@ -702,6 +708,8 @@ mod tests {
             assert_eq!(hex(badge_color(RequestBadge::Grpc, cx)), 0x54d2c7);
             assert_eq!(hex(badge_color(RequestBadge::SocketIo, cx)), 0xf0a04b);
             assert_eq!(hex(badge_color(RequestBadge::Mqtt, cx)), 0x7ed06a);
+            assert_eq!(hex(badge_color(RequestBadge::StunTurn, cx)), 0xc5cf5a);
+            assert_eq!(hex(badge_color(RequestBadge::WebRtc, cx)), 0x8ea6ff);
         });
     }
 
@@ -725,6 +733,8 @@ mod tests {
                     RequestBadge::Grpc,
                     RequestBadge::SocketIo,
                     RequestBadge::Mqtt,
+                    RequestBadge::StunTurn,
+                    RequestBadge::WebRtc,
                 ] {
                     for bg in surfaces {
                         let ratio = contrast_ratio(badge_color(badge, cx), bg);

@@ -187,6 +187,8 @@ sidebar:
     proto_grpc: gRPC
     proto_socketio: Socket.IO
     proto_mqtt: MQTT
+    proto_stun_turn: STUN / TURN
+    proto_webrtc: WebRTC
     source_saved: Saved
     source_temp: Temp
     menu_reveal_saved: Reveal saved request
@@ -305,6 +307,10 @@ kind_menu:
   socketio_desc: "Engine.IO v3/v4 events & acks"
   mqtt: MQTT
   mqtt_desc: "Pub/Sub broker · MQTT 3.1.1 & 5.0"
+  webrtc: WebRTC
+  webrtc_desc: "WHIP/WHEP & Manual SDP · DataChannel & RTP"
+  stun_turn: STUN / TURN
+  stun_turn_desc: "NAT mapping, TURN relay & ICE candidates"
 url_bar:
   hint_ws_url: This is a WebSocket URL; a %{method} request can't connect to it.
   hint_switch_ws: Switch to WebSocket
@@ -1932,3 +1938,85 @@ mqtt:
   retain: Retain
   publish: Publish
   payload_aria: MQTT publish payload
+
+stun_turn:
+  url_placeholder: "Enter STUN/TURN URI, e.g. stun:stun.l.google.com:19302 or turn:host:3478"
+  start: Probe
+  stop: Stop
+  options_aria: "STUN/TURN options: %{summary}"
+  opt_transport: Transport
+  opt_auth: Authentication
+  opt_timeout: Timeout
+  opt_nat_check: NAT Mapping Check (RFC 5780)
+  opt_loopback: TURN Relay Loopback Test
+  running: "Probing… %{elapsed}"
+  done: "Completed in %{elapsed}"
+  failed_title: Probe failed
+  error_empty: Enter a STUN or TURN URI to probe
+  credentials_section: TURN Credentials
+  username_placeholder: Username (or base user for REST HMAC)
+  username_aria: TURN username
+  credential_placeholder: Password or shared secret
+  credential_aria: TURN credential or shared secret
+  rest_ttl: REST TTL
+  checks_section: Diagnostic Checks
+  extra_servers: Extra ICE Servers
+  extra_server_placeholder: "stun: or turn: URI…"
+  extra_server_aria: Extra ICE server URI
+  add_server: Add server
+  kpis_section: Summary
+  kpi_mapped: Mapped Address (srflx)
+  kpi_relayed: Relayed Address (TURN)
+  kpi_nat: NAT Mapping
+  kpi_rtt: Binding RTT
+  kpi_loopback: Relay Loopback
+  tab_steps: Probe Steps
+  tab_candidates: ICE Candidates
+  tab_tls: TLS Certificate
+  tab_report: Report
+  tls_leaf: Peer Leaf Certificate
+  no_tls_cert: "No TLS certificate captured (use stuns: or turns: to inspect TLS)."
+  empty_title: Ready to probe STUN / TURN
+  empty_hint: "Enter a stun:, stuns:, turn:, or turns: URI above and click Probe."
+
+webrtc:
+  url_placeholder: "Enter WHIP/WHEP URL (or leave empty for Manual SDP)"
+  create_offer: Create Offer
+  start_answerer: Start Answerer
+  status_gathering: Gathering ICE candidates…
+  status_signaling: Exchanging SDP via HTTP…
+  status_waiting_sdp: Waiting for remote SDP…
+  status_connected: Connected · ICE + DTLS
+  mode_section: Signaling Mode
+  bearer_placeholder: Bearer token (optional)
+  bearer_aria: WHIP/WHEP Bearer token
+  tracks_section: DataChannel & Test Streams
+  enable_datachannel: Enable DataChannel (SCTP)
+  channel_label_aria: DataChannel label
+  synthetic_audio: Synthetic Audio RTP (Opus silence)
+  synthetic_video: Synthetic Video RTP (VP8 stub)
+  ice_servers_section: ICE Servers
+  ice_server_placeholder: "stun: or turn: URI…"
+  ice_server_aria: ICE server URI
+  tab_datachannel: DataChannel
+  tab_sdp_ice: SDP & ICE
+  tab_stats: RTP Stats
+  tab_events: Events
+  open_channels: Channels
+  no_messages: No DataChannel messages yet.
+  send_binary: Binary
+  message_placeholder: Message to send over DataChannel…
+  message_aria: DataChannel message payload
+  local_sdp: Local SDP
+  no_local_sdp: Start the session to generate a local SDP.
+  remote_sdp: Remote SDP
+  remote_sdp_placeholder: Paste remote SDP Offer or Answer…
+  remote_sdp_aria: Remote SDP input
+  apply_remote_sdp: Apply Remote SDP
+  trickle_ice: Trickle ICE Candidate
+  remote_cand_placeholder: "candidate:... line…"
+  remote_cand_aria: Remote ICE candidate
+  add_candidate: Add Candidate
+  tracks_stats: Media Tracks (RTP / RTCP)
+  no_track_stats: No RTP media track statistics yet.
+  no_events: No session events yet.

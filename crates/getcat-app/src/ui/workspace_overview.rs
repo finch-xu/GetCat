@@ -427,6 +427,8 @@ impl Workspace {
         let mut grpc_count = 0usize;
         let mut sio_count = 0usize;
         let mut mqtt_count = 0usize;
+        let mut stun_count = 0usize;
+        let mut rtc_count = 0usize;
         for req in saved.iter() {
             match req.draft.kind {
                 RequestKind::Http => http_count += 1,
@@ -436,6 +438,8 @@ impl Workspace {
                 RequestKind::Grpc => grpc_count += 1,
                 RequestKind::SocketIo => sio_count += 1,
                 RequestKind::Mqtt => mqtt_count += 1,
+                RequestKind::StunTurn => stun_count += 1,
+                RequestKind::WebRtc => rtc_count += 1,
             }
         }
         let mut parts = vec![
@@ -452,6 +456,12 @@ impl Workspace {
         }
         if mqtt_count > 0 {
             parts.push(format!("MQTT {mqtt_count}"));
+        }
+        if stun_count > 0 {
+            parts.push(format!("STUN {stun_count}"));
+        }
+        if rtc_count > 0 {
+            parts.push(format!("RTC {rtc_count}"));
         }
         let req_detail: SharedString = parts.join(" · ").into();
 

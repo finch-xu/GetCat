@@ -59,6 +59,8 @@ pub struct Palette {
     grpc: u32,
     socketio: u32,
     mqtt: u32,
+    stun_turn: u32,
+    webrtc: u32,
     status_2xx: u32,
     status_3xx: u32,
     status_4xx: u32,
@@ -78,6 +80,8 @@ const LIGHT_PALETTE: Palette = Palette {
     grpc: 0x0a6c64,
     socketio: 0x9c4800,
     mqtt: 0x286e22,
+    stun_turn: 0x5a6308,
+    webrtc: 0x364fc7,
     status_2xx: 0x007460,
     status_3xx: 0x67599f,
     status_4xx: 0x8a5600,
@@ -97,6 +101,8 @@ const DARK_PALETTE: Palette = Palette {
     grpc: 0x54d2c7,
     socketio: 0xf0a04b,
     mqtt: 0x7ed06a,
+    stun_turn: 0xc5cf5a,
+    webrtc: 0x8ea6ff,
     status_2xx: 0x6ccbb2,
     status_3xx: 0xb5a8e0,
     status_4xx: 0xe0ad50,
@@ -125,6 +131,8 @@ impl Palette {
             RequestBadge::Grpc => rgb(self.grpc).into(),
             RequestBadge::SocketIo => rgb(self.socketio).into(),
             RequestBadge::Mqtt => rgb(self.mqtt).into(),
+            RequestBadge::StunTurn => rgb(self.stun_turn).into(),
+            RequestBadge::WebRtc => rgb(self.webrtc).into(),
         }
     }
 

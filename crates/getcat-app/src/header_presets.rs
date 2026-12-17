@@ -50,7 +50,9 @@ impl HeaderCategory {
             | RequestKind::Diagnostics
             | RequestKind::Grpc
             | RequestKind::SocketIo
-            | RequestKind::Mqtt => Self::ALL,
+            | RequestKind::Mqtt
+            | RequestKind::StunTurn
+            | RequestKind::WebRtc => Self::ALL,
             RequestKind::WebSocket => [
                 HeaderCategory::WebSocket,
                 HeaderCategory::Auth,
@@ -124,7 +126,11 @@ impl HeaderPreset {
 /// for `kind` and should therefore be omitted from recommendations in that tab.
 pub fn is_managed_header(kind: RequestKind, name: &str) -> bool {
     match kind {
-        RequestKind::Http | RequestKind::Diagnostics | RequestKind::Mqtt => false,
+        RequestKind::Http
+        | RequestKind::Diagnostics
+        | RequestKind::Mqtt
+        | RequestKind::StunTurn
+        | RequestKind::WebRtc => false,
         RequestKind::Grpc => [
             "content-type",
             "te",

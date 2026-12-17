@@ -14,13 +14,18 @@ use getcat_core::cookies::{GLOBAL_SCOPE, SharedJar};
 use getcat_core::crypto::{HybridKemKeyPair, decode_b64, vault::TeamSecrets};
 use getcat_core::folders::migrate::migrate_groups;
 use getcat_core::http;
-use getcat_core::model::Variable;
+use getcat_core::model::{
+    IceServerEntry, KeyValue, StunTurnAuthMode, StunTurnSettings, StunTurnTransport, Variable,
+    WebRtcMode, WebRtcSettings,
+};
 use getcat_core::runner::{self, RunEnv, RunEvent, RunOptions, RunSummary, report};
 use getcat_core::store::Layout;
 use getcat_core::store::Store;
 use getcat_core::store::disk::load_all_readonly;
 use getcat_core::store::location::DataLocation;
+use getcat_core::stun;
 use getcat_core::vars::{Resolver, compose_effective_variables};
+use getcat_core::webrtc::{self, WebRtcSessionConfig};
 use getcat_core::workspace::WorkspaceManager;
 
 #[derive(Parser)]
@@ -38,6 +43,12 @@ struct Cli {
 enum Command {
     /// Run every request in a folder (subfolders included, in sidebar order).
     Run(RunArgs),
+    /// Probe a STUN or TURN server (Binding, NAT mapping, Allocate, Relay Loopback).
+    #[command(visible_alias = "turn")]
+    Stun(StunArgs),
+    /// Run a headless WebRTC WHIP/WHEP connectivity check (ICE, DTLS, DataChannel).
+    #[command(visible_alias = "rtc")]
+    Webrtc(WebRtcArgs),
 }
 
 #[derive(clap::Args)]
@@ -90,6 +101,132 @@ enum Reporter {
     Junit,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, ValueEnum)]
+enum ProbeReporter {
+    Cli,
+    Json,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, ValueEnum)]
+enum CliStunTransport {
+    Auto,
+    Udp,
+    Tcp,
+    Tls,
+}
+
+impl From<CliStunTransport> for StunTurnTransport {
+    fn from(v: CliStunTransport) -> Self {
+        match v {
+            CliStunTransport::Auto => StunTurnTransport::Auto,
+            CliStunTransport::Udp => StunTurnTransport::Udp,
+            CliStunTransport::Tcp => StunTurnTransport::Tcp,
+            CliStunTransport::Tls => StunTurnTransport::Tls,
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, ValueEnum)]
+enum CliStunAuth {
+    None,
+    Static,
+    Rest,
+}
+
+impl From<CliStunAuth> for StunTurnAuthMode {
+    fn from(v: CliStunAuth) -> Self {
+        match v {
+            CliStunAuth::None => StunTurnAuthMode::None,
+            CliStunAuth::Static => StunTurnAuthMode::Static,
+            CliStunAuth::Rest => StunTurnAuthMode::RestSecret,
+        }
+    }
+}
+
+#[derive(clap::Args)]
+struct StunArgs {
+    /// STUN/TURN URI (e.g. stun:stun.l.google.com:19302 or turn:host:3478?transport=tcp).
+    url: String,
+    /// Transport override.
+    #[arg(long, value_enum, default_value_t = CliStunTransport::Auto)]
+    transport: CliStunTransport,
+    /// TURN authentication mechanism.
+    #[arg(long, value_enum, default_value_t = CliStunAuth::None)]
+    auth: CliStunAuth,
+    /// Username (or base user for --auth rest).
+    #[arg(long, default_value = "")]
+    username: String,
+    /// Password (for --auth static) or shared secret (for --auth rest).
+    #[arg(long, default_value = "")]
+    credential: String,
+    /// Ephemeral REST credential TTL in seconds.
+    #[arg(long, default_value_t = 3600)]
+    rest_ttl: u64,
+    /// Probe timeout in milliseconds.
+    #[arg(long, value_name = "MS", default_value_t = 5000)]
+    timeout: u64,
+    /// Skip RFC 5780 NAT mapping behavior check.
+    #[arg(long)]
+    no_nat_check: bool,
+    /// Skip TURN CreatePermission / ChannelBind / relay loopback test.
+    #[arg(long)]
+    no_loopback: bool,
+    /// Skip TLS certificate verification on stuns:/turns:.
+    #[arg(long)]
+    insecure: bool,
+    /// Output format.
+    #[arg(long, value_enum, default_value_t = ProbeReporter::Cli)]
+    reporter: ProbeReporter,
+    /// Write the report to a file instead of standard output.
+    #[arg(long, value_name = "FILE")]
+    out: Option<PathBuf>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, ValueEnum)]
+enum CliWebRtcMode {
+    Whip,
+    Whep,
+}
+
+#[derive(clap::Args)]
+struct WebRtcArgs {
+    /// WHIP or WHEP signaling endpoint URL.
+    url: String,
+    /// Signaling mode.
+    #[arg(long, value_enum, default_value_t = CliWebRtcMode::Whip)]
+    mode: CliWebRtcMode,
+    /// Bearer token for Authorization header.
+    #[arg(long, default_value = "")]
+    token: String,
+    /// Extra HTTP header (`Key: Value`, repeatable).
+    #[arg(long = "header", value_name = "KEY:VALUE")]
+    headers: Vec<String>,
+    /// ICE server URI (stun:/turn:, repeatable).
+    #[arg(long = "ice-server", value_name = "URI")]
+    ice_servers: Vec<String>,
+    /// Disable SCTP DataChannel negotiation.
+    #[arg(long)]
+    no_data_channel: bool,
+    /// Send a synthetic Opus silence RTP stream (WHIP mode).
+    #[arg(long)]
+    synthetic_audio: bool,
+    /// Send a synthetic VP8 stub RTP stream (WHIP mode).
+    #[arg(long)]
+    synthetic_video: bool,
+    /// Connection timeout in milliseconds.
+    #[arg(long, value_name = "MS", default_value_t = 10_000)]
+    timeout: u64,
+    /// Skip TLS certificate verification.
+    #[arg(long)]
+    insecure: bool,
+    /// Output format.
+    #[arg(long, value_enum, default_value_t = ProbeReporter::Cli)]
+    reporter: ProbeReporter,
+    /// Write the report to a file instead of standard output.
+    #[arg(long, value_name = "FILE")]
+    out: Option<PathBuf>,
+}
+
 /// 参数或数据问题：退出码 2。
 struct UsageError(String);
 
@@ -101,8 +238,12 @@ impl<E: std::fmt::Display> From<E> for UsageError {
 
 fn main() -> ExitCode {
     let cli = Cli::parse();
-    let Command::Run(args) = cli.command;
-    match run(args) {
+    let res = match cli.command {
+        Command::Run(args) => run(args),
+        Command::Stun(args) => run_stun(args),
+        Command::Webrtc(args) => run_webrtc(args),
+    };
+    match res {
         Ok(code) => code,
         Err(UsageError(msg)) => {
             eprintln!("error: {msg}");
@@ -405,4 +546,162 @@ fn summary_line(s: &RunSummary) -> String {
         line.push_str(", stopped at the first failure");
     }
     line
+}
+
+fn run_stun(args: StunArgs) -> Result<ExitCode, UsageError> {
+    if args.url.trim().is_empty() {
+        return Err(UsageError("STUN/TURN URL cannot be empty".into()));
+    }
+    let settings = StunTurnSettings {
+        transport: args.transport.into(),
+        auth_mode: args.auth.into(),
+        username: args.username,
+        credential: args.credential,
+        rest_ttl_secs: args.rest_ttl,
+        timeout_ms: args.timeout,
+        run_nat_mapping_check: !args.no_nat_check,
+        run_relay_loopback: !args.no_loopback,
+        extra_servers: Vec::new(),
+    };
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()?;
+    let res = runtime.block_on(stun::run_probe(&args.url, &settings, !args.insecure, None));
+    match res {
+        Ok(report) => {
+            let text = match args.reporter {
+                ProbeReporter::Cli => stun::format_report(&report),
+                ProbeReporter::Json => serde_json::to_string_pretty(&report)
+                    .map_err(|e| UsageError(format!("JSON serialization failed: {e}")))?,
+            };
+            if let Some(path) = &args.out {
+                write_report(path, &text)?;
+            } else {
+                println!("{text}");
+            }
+            Ok(ExitCode::SUCCESS)
+        }
+        Err(err) => {
+            match args.reporter {
+                ProbeReporter::Cli => eprintln!("✗ STUN/TURN probe failed: {err}"),
+                ProbeReporter::Json => {
+                    let payload = serde_json::json!({
+                        "target": args.url,
+                        "ok": false,
+                        "error": err.to_string(),
+                    });
+                    let text = serde_json::to_string_pretty(&payload)
+                        .unwrap_or_else(|_| format!("{{\"ok\":false,\"error\":\"{err}\"}}"));
+                    if let Some(path) = &args.out {
+                        write_report(path, &text)?;
+                    } else {
+                        println!("{text}");
+                    }
+                }
+            }
+            Ok(ExitCode::from(1))
+        }
+    }
+}
+
+fn run_webrtc(args: WebRtcArgs) -> Result<ExitCode, UsageError> {
+    if args.url.trim().is_empty() {
+        return Err(UsageError("WebRTC signaling URL cannot be empty".into()));
+    }
+    let mut parsed_headers = Vec::new();
+    for raw in &args.headers {
+        let Some((k, v)) = raw.split_once(':') else {
+            return Err(UsageError(format!(
+                "invalid --header \"{raw}\": expected KEY:VALUE"
+            )));
+        };
+        let key = k.trim();
+        if key.is_empty() {
+            return Err(UsageError(format!(
+                "invalid --header \"{raw}\": header name cannot be empty"
+            )));
+        }
+        parsed_headers.push(KeyValue::new(key, v.trim()));
+    }
+
+    let ice_servers = args
+        .ice_servers
+        .into_iter()
+        .filter(|u| !u.trim().is_empty())
+        .map(|urls| IceServerEntry {
+            urls,
+            username: String::new(),
+            credential: String::new(),
+            enabled: true,
+        })
+        .collect();
+
+    let mode = match args.mode {
+        CliWebRtcMode::Whip => WebRtcMode::Whip,
+        CliWebRtcMode::Whep => WebRtcMode::Whep,
+    };
+
+    let cfg = WebRtcSessionConfig {
+        url: args.url,
+        settings: WebRtcSettings {
+            mode,
+            ice_servers,
+            enable_data_channel: !args.no_data_channel,
+            synthetic_audio: args.synthetic_audio,
+            synthetic_video: args.synthetic_video,
+            bearer_token: args.token,
+            ..Default::default()
+        },
+        headers: parsed_headers,
+        verify_tls: !args.insecure,
+        timeout: Duration::from_millis(args.timeout.clamp(1000, 60_000)),
+    };
+
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()?;
+    let report = runtime.block_on(webrtc::whip_health_check(cfg));
+
+    let text = match args.reporter {
+        ProbeReporter::Cli => {
+            let mark = if report.ok { "✓" } else { "✗" };
+            let mut out = format!(
+                "{mark} {} ({})  {} ms\n",
+                report.url,
+                report.mode.label(),
+                report.handshake_ms
+            );
+            if let Some(res_url) = &report.resource_url {
+                out.push_str(&format!("  Resource: {res_url}\n"));
+            }
+            if let Some(fp) = &report.local_dtls_fingerprint {
+                out.push_str(&format!("  DTLS Fingerprint: {fp}\n"));
+            }
+            out.push_str(&format!(
+                "  DataChannel: {}\n",
+                if report.data_channel_open {
+                    "open"
+                } else {
+                    "closed/disabled"
+                }
+            ));
+            if let Some(err) = &report.error {
+                out.push_str(&format!("  Error: {err}\n"));
+            }
+            out
+        }
+        ProbeReporter::Json => serde_json::to_string_pretty(&report)
+            .map_err(|e| UsageError(format!("JSON serialization failed: {e}")))?,
+    };
+    if let Some(path) = &args.out {
+        write_report(path, &text)?;
+    } else {
+        print!("{text}");
+    }
+
+    Ok(if report.ok {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::from(1)
+    })
 }

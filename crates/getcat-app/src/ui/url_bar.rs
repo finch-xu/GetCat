@@ -120,6 +120,10 @@ impl RequestTab {
             self.render_socketio_action(cx)
         } else if self.is_mqtt() {
             self.render_mqtt_action(cx)
+        } else if self.is_stun_turn() {
+            self.render_stun_turn_action(cx)
+        } else if self.is_webrtc() {
+            self.render_webrtc_action(cx)
         } else if self.gql_sub.phase.is_active() {
             let indicator = if cx.reduce_motion() {
                 Icon::new(IconName::Close).xsmall().into_any_element()
@@ -189,7 +193,10 @@ impl RequestTab {
         let diag_options = self
             .is_diagnostics()
             .then(|| self.render_diag_options_button(cx));
-        let is_diag = self.is_diagnostics();
+        let stun_options = self
+            .is_stun_turn()
+            .then(|| self.render_stun_turn_options_button(cx));
+        let hide_http_options = self.is_diagnostics() || self.is_stun_turn() || self.is_webrtc();
 
         v_flex()
             .gap_1()
@@ -228,7 +235,7 @@ impl RequestTab {
                                         .appearance(false)
                                         .cleanable(true)
                                         .aria_label(tr!("url_bar.url_aria"));
-                                    if is_diag {
+                                    if hide_http_options {
                                         input
                                     } else {
                                         // 请求选项贴在输入框内的最右侧。Input 会把 cleanable
@@ -250,6 +257,10 @@ impl RequestTab {
                                     .child(picker)
                             })
                             .when_some(diag_options, |h, picker| {
+                                h.child(div().flex_none().w(px(1.)).h_5().bg(cx.theme().border))
+                                    .child(picker)
+                            })
+                            .when_some(stun_options, |h, picker| {
                                 h.child(div().flex_none().w(px(1.)).h_5().bg(cx.theme().border))
                                     .child(picker)
                             }),

@@ -103,6 +103,8 @@ impl RequestTemplate {
             grpc: Default::default(),
             socketio: Default::default(),
             mqtt: Default::default(),
+            stun_turn: Default::default(),
+            webrtc: Default::default(),
             ws_messages: Vec::new(),
             options: Default::default(),
         }

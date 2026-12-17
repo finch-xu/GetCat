@@ -1657,6 +1657,8 @@ fn load_draft_restores_every_body_kind_without_dirtying(cx: &mut TestAppContext)
             grpc: Default::default(),
             socketio: Default::default(),
             mqtt: Default::default(),
+            stun_turn: Default::default(),
+            webrtc: Default::default(),
             ws_messages: vec![getcat_core::model::WsTemplate {
                 name: "hi".into(),
                 text: "hello".into(),
@@ -16133,4 +16135,145 @@ fn graphql_preset_and_grpc_socketio_mqtt_draft_roundtrips(cx: &mut TestAppContex
             "programmatic load must not dirty the tab"
         );
     }
+}
+
+#[gpui_kit::test]
+fn stun_turn_and_webrtc_tabs_keep_badges_round_trip_and_reset_on_leave(cx: &mut TestAppContext) {
+    use getcat_core::model::{RequestBadge, RequestKind};
+    let cx = init(cx);
+    let tab = new_tab(cx);
+    let stun_draft = RequestDraft {
+        kind: RequestKind::StunTurn,
+        url: "turn:turn.example.com:3478?transport=tcp".into(),
+        stun_turn: getcat_core::model::StunTurnSettings {
+            transport: getcat_core::model::StunTurnTransport::Tcp,
+            auth_mode: getcat_core::model::StunTurnAuthMode::RestSecret,
+            username: "cat".into(),
+            credential: "secret".into(),
+            rest_ttl_secs: 600,
+            timeout_ms: 3000,
+            run_nat_mapping_check: false,
+            run_relay_loopback: true,
+            extra_servers: vec![getcat_core::model::IceServerEntry {
+                urls: "stun:stun.example.com:3478".into(),
+                username: String::new(),
+                credential: String::new(),
+                enabled: true,
+            }],
+        },
+        ..Default::default()
+    };
+
+    let rtc_draft = RequestDraft {
+        kind: RequestKind::WebRtc,
+        url: "https://rtc.example.com/whip".into(),
+        webrtc: getcat_core::model::WebRtcSettings {
+            mode: getcat_core::model::WebRtcMode::ManualSdp,
+            manual_role: getcat_core::model::WebRtcManualRole::Offerer,
+            ice_servers: vec![getcat_core::model::IceServerEntry {
+                urls: "stun:stun.example.com:3478".into(),
+                username: String::new(),
+                credential: String::new(),
+                enabled: true,
+            }],
+            enable_data_channel: true,
+            data_channel_label: "events".into(),
+            synthetic_audio: true,
+            synthetic_video: false,
+            bearer_token: "tok".into(),
+            remote_sdp: String::new(),
+            templates: Vec::new(),
+        },
+        ..Default::default()
+    };
+
+    for (draft, expected_badge) in [
+        (stun_draft, RequestBadge::StunTurn),
+        (rtc_draft, RequestBadge::WebRtc),
+    ] {
+        cx.update(|window, cx| {
+            tab.update(cx, |t, cx| {
+                t.load_draft(&draft, window, cx);
+                assert_eq!(t.draft(cx), draft);
+                assert_eq!(t.badge(cx), expected_badge);
+            });
+        });
+        cx.run_until_parked();
+        assert!(!cx.read(|app| tab.read(app).dirty));
+        for mode in [
+            gpui_kit::component::ThemeMode::Light,
+            gpui_kit::component::ThemeMode::Dark,
+        ] {
+            cx.update(|_, cx| gpui_kit::component::Theme::change(mode, None, cx));
+            draw_tab(&tab, cx);
+        }
+    }
+
+    // Switching back to HTTP GET clears WebRTC state and updates badge.
+    cx.update(|window, cx| {
+        tab.update(cx, |t, cx| {
+            t.set_kind(RequestKind::StunTurn, window, cx);
+            assert!(t.is_stun_turn());
+            t.set_method(Method::Get, cx);
+            assert_eq!(t.kind, RequestKind::Http);
+            assert_eq!(t.badge(cx), RequestBadge::Method(Method::Get));
+        });
+    });
+}
+
+#[gpui_kit::test]
+fn stun_turn_tab_runs_loopback_udp_probe_end_to_end(cx: &mut TestAppContext) {
+    use getcat_core::model::RequestKind;
+    cx.executor().allow_parking();
+    let cx = init(cx);
+    let sock = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+    let addr = sock.local_addr().unwrap();
+    sock.set_read_timeout(Some(std::time::Duration::from_secs(3)))
+        .unwrap();
+
+    let server = std::thread::spawn(move || {
+        use getcat_core::stun::protocol::{
+            ATTR_SOFTWARE, ATTR_XOR_MAPPED_ADDRESS, MSG_BINDING_REQUEST, MSG_BINDING_RESPONSE,
+            StunMessage,
+        };
+        let mut buf = [0u8; 2048];
+        if let Ok((n, src)) = sock.recv_from(&mut buf)
+            && let Ok(req) = StunMessage::decode(&buf[..n])
+            && req.msg_type == MSG_BINDING_REQUEST
+        {
+            let mut resp = StunMessage::new(MSG_BINDING_RESPONSE, req.transaction_id);
+            resp.push_xor_addr(ATTR_XOR_MAPPED_ADDRESS, src);
+            resp.push_str(ATTR_SOFTWARE, "GPUI-MockSTUN");
+            let _ = sock.send_to(&resp.encode(None, true), src);
+        }
+    });
+
+    let tab = new_tab(cx);
+    cx.update(|window, cx| {
+        tab.update(cx, |t, cx| {
+            t.set_kind(RequestKind::StunTurn, window, cx);
+            t.set_stun_turn_transport(getcat_core::model::StunTurnTransport::Udp, cx);
+            t.toggle_stun_turn_nat_check(cx);
+            t.url.update(cx, |u, cx| {
+                u.set_value(format!("stun:{addr}"), window, cx);
+            });
+            t.stun_turn_start(cx);
+        });
+    });
+
+    wait_until(cx, |cx| {
+        cx.read(|app| {
+            matches!(
+                tab.read(app).stun_turn_state.phase,
+                crate::state::stun_turn::StunTurnPhase::Done { .. }
+            )
+        })
+    });
+
+    server.join().unwrap();
+    cx.read(|app| {
+        let rep = tab.read(app).stun_turn_state.report.as_ref().unwrap();
+        assert_eq!(rep.software.as_deref(), Some("GPUI-MockSTUN"));
+        assert!(rep.mapped_address.is_some());
+    });
 }
