@@ -13,11 +13,11 @@ use tokio::sync::Mutex;
 use crate::model::{IceServerEntry, StunTurnAuthMode, StunTurnSettings, StunTurnTransport};
 
 use super::protocol::{
-    ATTR_CHANNEL_NUMBER, ATTR_DATA, ATTR_ERROR_CODE, ATTR_FINGERPRINT, ATTR_LIFETIME,
-    ATTR_MESSAGE_INTEGRITY, ATTR_NONCE, ATTR_OTHER_ADDRESS, ATTR_REALM, ATTR_SOFTWARE,
-    ATTR_USERNAME, ATTR_XOR_MAPPED_ADDRESS, ATTR_XOR_PEER_ADDRESS, ATTR_XOR_RELAYED_ADDRESS,
-    MSG_ALLOCATE_ERROR, MSG_ALLOCATE_REQUEST, MSG_ALLOCATE_RESPONSE, MSG_BINDING_REQUEST,
-    MSG_BINDING_RESPONSE, MSG_CHANNEL_BIND_REQUEST, MSG_CHANNEL_BIND_RESPONSE,
+    ATTR_CHANGED_ADDRESS, ATTR_CHANNEL_NUMBER, ATTR_DATA, ATTR_ERROR_CODE, ATTR_FINGERPRINT,
+    ATTR_LIFETIME, ATTR_MESSAGE_INTEGRITY, ATTR_NONCE, ATTR_OTHER_ADDRESS, ATTR_REALM,
+    ATTR_SOFTWARE, ATTR_USERNAME, ATTR_XOR_MAPPED_ADDRESS, ATTR_XOR_PEER_ADDRESS,
+    ATTR_XOR_RELAYED_ADDRESS, MSG_ALLOCATE_ERROR, MSG_ALLOCATE_REQUEST, MSG_ALLOCATE_RESPONSE,
+    MSG_BINDING_REQUEST, MSG_BINDING_RESPONSE, MSG_CHANNEL_BIND_REQUEST, MSG_CHANNEL_BIND_RESPONSE,
     MSG_CREATE_PERMISSION_REQUEST, MSG_CREATE_PERMISSION_RESPONSE, MSG_DATA_INDICATION,
     MSG_REFRESH_REQUEST, MSG_REFRESH_RESPONSE, MSG_SEND_INDICATION, STUN_HEADER_LEN, StunMessage,
     decode_channel_data, encode_channel_data, generate_rest_credentials, long_term_key,
@@ -94,6 +94,33 @@ fn turn_rest_credentials_match_hmac_sha1_rfc_convention() {
     let (anon_user, anon_cred) = generate_rest_credentials("", "supersecret", 600, 1_700_000_000);
     assert_eq!(anon_user, "1700000600");
     assert!(!anon_cred.is_empty());
+}
+
+#[test]
+fn other_address_uses_rfc5780_non_xor_encoding_with_changed_address_fallback() {
+    let mut msg = StunMessage::with_random_tid(MSG_BINDING_RESPONSE);
+    msg.push_attr(
+        ATTR_OTHER_ADDRESS,
+        vec![0x00, 0x01, 0x0d, 0x97, 111, 206, 174, 2],
+    );
+    let wire = msg.encode(None, true);
+    let decoded = StunMessage::decode(&wire).unwrap();
+    assert_eq!(
+        decoded.other_addr(),
+        Some("111.206.174.2:3479".parse().unwrap())
+    );
+
+    let v6_other: SocketAddr = "[2001:db8::2]:3479".parse().unwrap();
+    let mut msg_v6 = StunMessage::with_random_tid(MSG_BINDING_RESPONSE);
+    msg_v6.push_plain_addr(ATTR_OTHER_ADDRESS, v6_other);
+    let decoded_v6 = StunMessage::decode(&msg_v6.encode(None, true)).unwrap();
+    assert_eq!(decoded_v6.other_addr(), Some(v6_other));
+
+    let changed_addr: SocketAddr = "198.51.100.10:3479".parse().unwrap();
+    let mut legacy = StunMessage::with_random_tid(MSG_BINDING_RESPONSE);
+    legacy.push_plain_addr(ATTR_CHANGED_ADDRESS, changed_addr);
+    let decoded_legacy = StunMessage::decode(&legacy.encode(None, true)).unwrap();
+    assert_eq!(decoded_legacy.other_addr(), Some(changed_addr));
 }
 
 fn make_error_attr(code: u16, reason: &str) -> Vec<u8> {
@@ -208,7 +235,7 @@ async fn spawn_mock_udp_turn(
                 MSG_BINDING_REQUEST => {
                     let mut resp = StunMessage::new(MSG_BINDING_RESPONSE, req.transaction_id);
                     resp.push_xor_addr(ATTR_XOR_MAPPED_ADDRESS, src);
-                    resp.push_xor_addr(ATTR_OTHER_ADDRESS, secondary_addr);
+                    resp.push_plain_addr(ATTR_OTHER_ADDRESS, secondary_addr);
                     resp.push_str(ATTR_SOFTWARE, "GetCat-MockSTUN/1.0");
                     let _ = primary.send_to(&resp.encode(None, true), src).await;
                 }

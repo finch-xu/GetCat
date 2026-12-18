@@ -56,6 +56,7 @@ pub const ATTR_SOFTWARE: u16 = 0x8022;
 pub const ATTR_FINGERPRINT: u16 = 0x8028;
 pub const ATTR_RESPONSE_ORIGIN: u16 = 0x802B;
 pub const ATTR_OTHER_ADDRESS: u16 = 0x802C;
+pub const ATTR_CHANGED_ADDRESS: u16 = 0x0005;
 
 /// Requested-Transport value for UDP (`17 << 24`).
 pub const TRANSPORT_UDP_VALUE: u32 = 17 << 24;
@@ -115,6 +116,10 @@ impl StunMessage {
         self.push_attr(kind, encode_xor_addr(addr, &self.transaction_id));
     }
 
+    pub fn push_plain_addr(&mut self, kind: u16, addr: SocketAddr) {
+        self.push_attr(kind, encode_mapped_addr(addr));
+    }
+
     pub fn find_attr(&self, kind: u16) -> Option<&[u8]> {
         self.attrs
             .iter()
@@ -146,6 +151,16 @@ impl StunMessage {
     pub fn xor_addr(&self, kind: u16) -> Option<SocketAddr> {
         self.find_attr(kind)
             .and_then(|v| decode_xor_addr(v, &self.transaction_id))
+    }
+
+    pub fn plain_addr(&self, kind: u16) -> Option<SocketAddr> {
+        self.find_attr(kind).and_then(decode_mapped_addr)
+    }
+
+    /// Decode alternate-server address from RFC 5780 `OTHER-ADDRESS` or legacy RFC 3489 `CHANGED-ADDRESS`.
+    pub fn other_addr(&self) -> Option<SocketAddr> {
+        self.plain_addr(ATTR_OTHER_ADDRESS)
+            .or_else(|| self.plain_addr(ATTR_CHANGED_ADDRESS))
     }
 
     pub fn error_code(&self) -> Option<(u16, String)> {
@@ -458,7 +473,25 @@ fn write_attr(out: &mut Vec<u8>, kind: u16, value: &[u8]) {
     }
 }
 
-fn decode_mapped_addr(bytes: &[u8]) -> Option<SocketAddr> {
+pub fn encode_mapped_addr(addr: SocketAddr) -> Vec<u8> {
+    let mut out = Vec::with_capacity(20);
+    out.push(0);
+    match addr.ip() {
+        IpAddr::V4(v4) => {
+            out.push(0x01);
+            out.extend_from_slice(&addr.port().to_be_bytes());
+            out.extend_from_slice(&v4.octets());
+        }
+        IpAddr::V6(v6) => {
+            out.push(0x02);
+            out.extend_from_slice(&addr.port().to_be_bytes());
+            out.extend_from_slice(&v6.octets());
+        }
+    }
+    out
+}
+
+pub fn decode_mapped_addr(bytes: &[u8]) -> Option<SocketAddr> {
     if bytes.len() < 4 {
         return None;
     }

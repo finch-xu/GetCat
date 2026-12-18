@@ -19,7 +19,7 @@ use crate::model::{StunTurnAuthMode, StunTurnSettings, StunTurnTransport};
 use crate::tls::{self, CertificateInfo};
 
 use super::protocol::{
-    ATTR_CHANNEL_NUMBER, ATTR_DATA, ATTR_LIFETIME, ATTR_NONCE, ATTR_OTHER_ADDRESS, ATTR_REALM,
+    ATTR_CHANNEL_NUMBER, ATTR_DATA, ATTR_LIFETIME, ATTR_NONCE, ATTR_REALM,
     ATTR_REQUESTED_TRANSPORT, ATTR_SOFTWARE, ATTR_USERNAME, ATTR_XOR_PEER_ADDRESS,
     ATTR_XOR_RELAYED_ADDRESS, MSG_ALLOCATE_ERROR, MSG_ALLOCATE_REQUEST, MSG_ALLOCATE_RESPONSE,
     MSG_BINDING_ERROR, MSG_BINDING_REQUEST, MSG_BINDING_RESPONSE, MSG_CHANNEL_BIND_REQUEST,
@@ -600,7 +600,7 @@ async fn run_nat_check(
         return;
     }
 
-    let Some(other_addr) = binding_resp.xor_addr(ATTR_OTHER_ADDRESS) else {
+    let Some(other_addr) = binding_resp.other_addr() else {
         report.nat_mapping = NatMappingBehavior::Inconclusive;
         report.nat_note = Some("Server did not return OTHER-ADDRESS (RFC 5780)".to_string());
         push_step(
