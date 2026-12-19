@@ -23,27 +23,18 @@ GPU 繪製 · 低資源占用 · 免帳號 · 資料全在本機 · No Electron,
 
 [使用文件](https://getcat.io/zh-TW/docs) · [官方網站](https://getcat.io/zh-TW/) · [效能實測](https://getcat.io/zh-TW/benchmark) · [![Ask DeepWiki](https://img.shields.io/badge/DeepWiki-Ask%20AI-0EA5E9?style=flat-square)](https://deepwiki.com/finch-xu/GetCat)
 
-<img src="assets/screenshot-zh-CN.webp" width="900" alt="GetCat 主畫面：左側建構請求，右側檢視回應">
+<img src="assets/screenshot.webp" width="900" alt="GetCat 主畫面：左側建構請求，右側檢視回應">
 
 </div>
 
 ## 特色
 
-- **原生且輕快**：GPU 繪製的原生視窗，不是 Electron / Tauri / WebView；macOS、Linux、Windows 三平台同一套介面。
-- **大型回應不卡頓**：串流接收、即時進度、隨時取消；≤ 5 MB 用語法高亮編輯器，≤ 64 MB 按行虛擬化（照樣能拖曳選取、⌘C 複製），更大的寫入磁碟後預覽並可一鍵儲存，上百 MB 的回應也不會拖慢介面。回應主體與回應標頭都能一鍵複製。
-- **完整的請求建構**：GET / POST / PUT / PATCH / DELETE / HEAD / OPTIONS；Path 參數（URL 中的 `{name}`）、Query、Headers；Body 支援 form-data（文字 / 檔案欄位，檔案以固定長度串流上傳）、x-www-form-urlencoded、raw JSON / Text / XML、binary 整個檔案上傳。
-- **大型語言模型串流除錯**：SSE（text/event-stream）回應邊收邊顯示，不必等串流結束；自動辨識 OpenAI Chat Completions / Responses 與 Anthropic Messages 的串流格式，提供事件串流 / 組合文字 / 原始三種檢視，並附 TTFT、事件數、token 用量與生成速率統計。側欄內建三家 API 的請求範本（純文字 / 含圖片 / 串流），以及 MCP 兩個協定世代的範本。
-- **指令進出自如**：右側欄可把目前的請求轉成 cURL / Python 範例，也能反過來貼上一條 curl 指令匯入——瀏覽器「複製為 cURL」的輸出可直接使用，沒能匯入的選項會如實列出。
-- **多層集合**：已儲存的請求可放進任意層級的資料夾，拖放移動；每個資料夾可設定 base URL、驗證、請求標頭、變數與前後置操作，裡面的請求自動繼承。
-- **驗證與網路**：Bearer、Basic、API Key、Digest、AWS Signature V4、OAuth 2.0（用戶端憑證、授權碼 + PKCE，權杖快取與自動更新）；用戶端憑證（mTLS）；系統 / 手動 / 不使用代理；每個環境一個 Cookie 罐。
-- **匯入匯出**：Postman Collection v2.0 / v2.1、OpenAPI 3.0 / 3.1 與 Swagger 2.0（JSON 或 YAML），匯入前可預覽；可從 OpenAPI 規格重新同步資料夾；資料夾可匯出為 Postman 集合。
-- **好用的歷史**：可搜尋的請求歷史（URL、方法、狀態、時間範圍），可選擇儲存回應並逐行比對，JSON 回應支援 JSONPath 篩選，⌘K 命令面板。
-- **集合執行器與命令列**：依序執行資料夾，支援反覆次數、間隔、失敗即停與 CSV / JSON 資料檔，可匯出 JSON 或 JUnit 報告；`getcat-cli` 在終端機或 CI 裡執行同一份集合。
-- **不只 REST**：GraphQL 請求本文（introspection 取得 schema、欄位補全）；WebSocket 連線（收發時間軸、訊息範本）；MCP 用戶端（列出 tools / resources / prompts，以表單呼叫工具）；多模型並排比較（TTFT、token 用量、吞吐量與成本估算）。
-- **變數、前後置操作與指令碼**：全域 / 資料夾 / 環境三層變數，支援 `{{var}}` 與 `{{$timestamp}}` 替換；傳送前設定變數、回應後擷取欄位到變數並做斷言可零程式碼完成，亦支援沙箱化 JavaScript 前置/後置指令碼（`request`、`response`、`test` / `expect`、`crypto`）；JSON 請求主體支援 `//`、`#`、`/* */` 註解（JSONC）並在傳送前自動移除；可匯入匯出 Postman environment；敏感變數在介面上以遮罩顯示。
-- **資料屬於你**：不需帳號，不上傳任何東西。已儲存的請求、資料夾、變數、歷史與設定都是排版過的 JSON 檔案，可手動編輯、可用 Git 管理；在歷史中儲存回應本文需要手動開啟。
-- **主題與語言跟隨系統**，也可固定為淺色 / 深色、English / 简体中文 / 繁體中文 / 日本語 / Français / Deutsch / Español；自繪標題列，三平台外觀一致。
-- **無障礙**：所有控制項都有無障礙名稱，可搭配螢幕閱讀器使用。
+- **原生高效能，極低記憶體與 CPU 占用**：純 Rust + GPUI GPU 原生繪製（無 Electron / Tauri / WebView），冷啟動僅約 `0.75 s`，閒置 `0%` CPU、穩態記憶體約 `100 MB`；串流零拷貝與三段按需渲染讓 50 MB 大 JSON 峰值記憶體比主流 Electron 用戶端低 **18×**，上百 MB 回應與長串流輸出依然順暢不卡頓。
+- **全棧多協定一處搞定**：不只 HTTP REST —— 原生內建 **HTTP/1.1 · HTTP/2 · HTTP/3 (QUIC)**、**gRPC**（`.proto` 與 Server Reflection，Unary 及雙向串流）、**GraphQL**（Schema 內省補全與即時訂閱）、**SSE**、**WebSocket**、**Socket.IO**、**MQTT**（3.1.1 / 5.0）、**MCP**（Streamable HTTP / SSE / 本機 Stdio 三欄主控台），以及 **STUN / TURN**、無頭 **WebRTC** 與一站式**網路診斷（`DIAG`）**（DNS / 免提權路由追蹤 / TLS 與憑證鏈健檢）。
+- **指定 HTTP/3 等底層協定與安全測試**：支援按請求顯式鎖定 **HTTP/3 (QUIC)**、`HTTP/2` 或 `HTTP/1.1`，指定 **TLS 1.2 / 1.3**、切換連線重用與**後量子混合金鑰交換（`X25519MLKEM768`）**，即時呈現 DNS / TCP / TLS / 等待 / 下載階段耗時瀑布圖、協商加密套件與憑證健康狀態。
+- **AI 串流除錯與多模型並排比較**：SSE 回應邊收邊渲染 Markdown，自動辨識 OpenAI 與 Anthropic 事件串流並統計 **TTFT、Token 用量與生成速率（`tok/s`）**；支援 2–4 個模型同題並行比較吞吐量與成本，MCP 設定可與 Claude Desktop / Cursor / Claude Code 一鍵互轉。
+- **純本機 JSON、Git 友善與零雲端同步**：免帳號、零遙測、絕不強制上雲；所有資料皆為可讀且易於 Git 管理的本機 JSON 檔案，支援 **S3 / OSS / WebDAV** 自架同步、四段工作區金鑰保護（含後量子團隊加密 `ML-KEM-768`）及唯讀 CI 命令列執行器 `getcat-cli`。
+- **三平台一致體驗與 7 種介面語言**：**macOS、Linux、Windows**（含單檔免安裝版）原生跨平台體驗一致，內建 7 種完整介面語言：**English** · **简体中文** · **繁體中文** · **日本語** · **Français** · **Deutsch** · **Español**。
 
 ## 效能實測
 

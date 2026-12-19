@@ -29,21 +29,12 @@ GPU 渲染 · 低资源占用 · 无需账号 · 数据全在本地 · No Electr
 
 ## 亮点
 
-- **原生且轻快**：GPU 渲染的原生窗口，不是 Electron / Tauri / WebView；macOS、Linux、Windows 三平台同一套界面。
-- **大响应不卡**：流式接收、实时进度、随时取消；≤ 5 MB 用高亮编辑器，≤ 64 MB 按行虚拟化（照样能拖选、⌘C 复制），更大的落盘预览 + 一键保存，百 MB 响应也不会拖住界面。响应体与响应头都有一键复制。
-- **完整的请求构造**：GET / POST / PUT / PATCH / DELETE / HEAD / OPTIONS；Path 参数（URL 中 `{name}`）、Query、Headers；Body 支持 form-data（文本 / 文件字段，文件定长流式上传）、x-www-form-urlencoded、raw JSON / Text / XML、binary 整文件上传。
-- **大模型流式调试**：SSE（text/event-stream）响应边收边显示，不必等流结束；自动识别 OpenAI Chat Completions / Responses 与 Anthropic Messages 的流格式，提供事件流 / 拼装文本 / 原始三种视图，附 TTFT、事件数、token 用量与生成速率统计。侧栏自带三家接口的请求模板（纯文本 / 含图片 / 流式），以及 MCP 两个协议时代的模板。
-- **命令进出自如**：右侧栏可把当前请求转成 cURL / Python 示例，也能反过来粘一条 curl 命令导进来——浏览器「以 cURL 格式复制」的输出直接可用，没搬过来的选项会如实列出。
-- **多级集合**：已保存请求可放进任意层级的文件夹，拖放移动；每个文件夹可设 base URL、鉴权、请求头、变量与前后置操作，里面的请求自动继承。
-- **鉴权与网络**：Bearer、Basic、API Key、Digest、AWS Signature V4、OAuth 2.0（客户端凭证、授权码 + PKCE，令牌缓存与自动刷新）；客户端证书（mTLS）；系统 / 手动 / 不使用代理；每个环境一个 Cookie 罐。
-- **导入导出**：Postman Collection v2.0 / v2.1、OpenAPI 3.0 / 3.1 与 Swagger 2.0（JSON 或 YAML），导入前可预览；可从 OpenAPI 规范重新同步文件夹；文件夹可导出为 Postman 集合。
-- **好用的历史**：可搜索的请求历史（URL、方法、状态、时间窗），可选保存响应并逐行对比，JSON 响应支持 JSONPath 过滤，⌘K 命令面板。
-- **集合运行器与命令行**：按顺序运行文件夹，支持迭代、间隔、失败即停与 CSV / JSON 数据文件，可导出 JSON 或 JUnit 报告；`getcat-cli` 在终端或 CI 里运行同一份集合。
-- **不止 REST**：GraphQL 请求体（introspection 拉 schema、字段补全）；WebSocket 连接（收发时间线、消息模板）；MCP 客户端（列出 tools / resources / prompts，按表单调用工具）；多模型并排对比（TTFT、token 用量、吞吐与成本估算）。
-- **变量、前后置操作与脚本**：全局 / 文件夹 / 环境三层变量，`{{var}}` 与 `{{$timestamp}}` 替换；发送前设变量、响应后提取字段到变量与断言可零代码完成，也支持沙箱化 JavaScript 前置/后置脚本（`request`、`response`、`test` / `expect`、`crypto`）；JSON 请求体支持 `//`、`#`、`/* */` 注释（JSONC）并在发送前自动剥离；Postman environment 导入导出；敏感变量在界面上掩码显示。
-- **数据属于你**：无需账号，不上传任何东西。已保存请求、文件夹、变量、历史与设置都是美化过的 JSON 文件，可手工编辑、可用 Git 管理；历史里保存响应正文需要手动开启。
-- **主题与语言跟随系统**，也可固定浅色 / 深色、English / 简体中文 / 繁體中文 / 日本語 / Français / Deutsch / Español；自绘标题栏，三平台外观一致。
-- **无障碍**：所有控件都有可访问名称，屏幕阅读器可用。
+- **原生高性能，极低内存与 CPU 占用**：纯 Rust + GPUI GPU 原生渲染（无 Electron / Tauri / WebView），冷启动仅约 `0.75 s`，空闲 `0%` CPU、稳态内存约 `100 MB`；流式零拷贝与三档按需渲染让 50 MB 大 JSON 峰值内存比主流 Electron 客户端低 **18×**，百 MB 响应与长流输出丝滑不卡顿。
+- **全栈多协议一处搞定**：不止 HTTP REST —— 原生内置 **HTTP/1.1 · HTTP/2 · HTTP/3 (QUIC)**、**gRPC**（`.proto` 与 Server Reflection，Unary 及双向流）、**GraphQL**（Schema 内省补全与实时订阅）、**SSE**、**WebSocket**、**Socket.IO**、**MQTT**（3.1.1 / 5.0）、**MCP**（Streamable HTTP / SSE / 本地 Stdio 三栏控制台），以及 **STUN / TURN**、无头 **WebRTC** 与一站式**网络诊断（`DIAG`）**（DNS / 免提权路由追踪 / TLS 与证书链体检）。
+- **指定 HTTP/3 等底层协议与安全测试**：支持按请求显式锁定 **HTTP/3 (QUIC)**、`HTTP/2` 或 `HTTP/1.1`，指定 **TLS 1.2 / 1.3**、开关连接复用与**后量子混合密钥交换（`X25519MLKEM768`）**，实时呈现 DNS / TCP / TLS / 等待 / 下载阶段耗时瀑布图、协商密码套件与证书健康状态。
+- **AI 流式调试与多模型并排对比**：SSE 响应边收边渲染 Markdown，自动识别 OpenAI 与 Anthropic 事件流并统计 **TTFT、Token 用量与生成速率（`tok/s`）**；支持 2–4 个模型同题并行对比吞吐与成本，MCP 配置可与 Claude Desktop / Cursor / Claude Code 一键互导。
+- **纯本地 JSON、Git 友好与零云端同步**：免账号、零遥测、绝不强制上云；所有数据均为可读可 Git 管理的本地 JSON 文件，支持 **S3 / OSS / WebDAV** 自托管同步、四档工作区密钥保护（含后量子团队加密 `ML-KEM-768`）及只读 CI 命令行运行器 `getcat-cli`。
+- **三端一致体验与 7 种界面语言**：**macOS、Linux、Windows**（含单文件免安装版）原生跨平台体验一致，内置 7 种完整界面语言：**English** · **简体中文** · **繁體中文** · **日本語** · **Français** · **Deutsch** · **Español**。
 
 ## 性能实测
 
