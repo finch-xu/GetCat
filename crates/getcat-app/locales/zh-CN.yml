@@ -841,6 +841,14 @@ settings:
   keychain_migrated: 密钥存储方式已更新（已迁移 %{count} 项密钥）
   keychain_switched: 密钥存储方式已更新
   keychain_migration_failed: 切换密钥存储方式失败：%{error}
+  mcp_server: MCP 服务（AI Agent 接入）
+  mcp_server_desc: 通过 stdio 将工作区、请求集合、环境变量和执行能力提供给 Claude Code、Cursor、Windsurf 等 AI 编程工具。
+  mcp_server_cli_found: "已检测到 CLI：%{command}"
+  mcp_server_cli_missing: 未在 PATH 或应用同级目录中找到 getcat-cli
+  mcp_server_copy_json: 复制 MCP JSON
+  mcp_server_copy_claude: 复制 Claude CLI
+  mcp_server_copied: 已复制到剪贴板
+  mcp_server_readonly_hint: 磁盘只读 · 密钥与敏感请求头自动脱敏 · 受保护环境默认拦截写操作
   data_dir: 数据目录
   choose_data_dir: 选择目录
   reset_data_dir: 恢复默认目录

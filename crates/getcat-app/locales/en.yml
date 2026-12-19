@@ -841,6 +841,14 @@ settings:
   keychain_migrated: Key storage updated (%{count} key(s) migrated)
   keychain_switched: Key storage updated
   keychain_migration_failed: "Could not switch key storage: %{error}"
+  mcp_server: MCP Server (AI Agents)
+  mcp_server_desc: Expose workspaces, collections, environments, and request execution to Claude Code, Cursor, or Windsurf over stdio.
+  mcp_server_cli_found: "CLI detected: %{command}"
+  mcp_server_cli_missing: getcat-cli not found in PATH or beside the app binary
+  mcp_server_copy_json: Copy MCP JSON
+  mcp_server_copy_claude: Copy Claude CLI
+  mcp_server_copied: Copied to clipboard
+  mcp_server_readonly_hint: Read-only on disk · Secrets & sensitive headers redacted · Protected environments guarded
   data_dir: Data directory
   choose_data_dir: Choose directory
   reset_data_dir: Restore default directory

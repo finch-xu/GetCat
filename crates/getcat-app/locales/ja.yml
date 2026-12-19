@@ -841,6 +841,14 @@ settings:
   keychain_migrated: キーストレージを更新しました（%{count} 件を移行）
   keychain_switched: キーストレージを更新しました
   keychain_migration_failed: キーストレージを切り替えられませんでした：%{error}
+  mcp_server: MCP サーバー（AI エージェント）
+  mcp_server_desc: stdio 経由でワークスペース、コレクション、環境、リクエスト実行を Claude Code、Cursor、Windsurf に公開します。
+  mcp_server_cli_found: "CLI 検出済み：%{command}"
+  mcp_server_cli_missing: PATH またはアプリと同じディレクトリに getcat-cli が見つかりません
+  mcp_server_copy_json: MCP JSON をコピー
+  mcp_server_copy_claude: Claude CLI をコピー
+  mcp_server_copied: クリップボードにコピーしました
+  mcp_server_readonly_hint: ディスク読み取り専用 · シークレットと機密ヘッダーを自動マスク · 保護環境をガード
   data_dir: データディレクトリ
   choose_data_dir: ディレクトリを選択
   reset_data_dir: 既定のディレクトリに戻す

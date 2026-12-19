@@ -14,6 +14,7 @@ use getcat_core::cookies::{GLOBAL_SCOPE, SharedJar};
 use getcat_core::crypto::{HybridKemKeyPair, decode_b64, vault::TeamSecrets};
 use getcat_core::folders::migrate::migrate_groups;
 use getcat_core::http;
+use getcat_core::mcp_server::{DEFAULT_MAX_BODY_BYTES, McpServer, McpServerConfig};
 use getcat_core::model::{
     IceServerEntry, KeyValue, StunTurnAuthMode, StunTurnSettings, StunTurnTransport, Variable,
     WebRtcMode, WebRtcSettings,
@@ -49,6 +50,8 @@ enum Command {
     /// Run a headless WebRTC WHIP/WHEP connectivity check (ICE, DTLS, DataChannel).
     #[command(visible_alias = "rtc")]
     Webrtc(WebRtcArgs),
+    /// Run a local read-only MCP server over stdio for AI coding agents.
+    Mcp(McpArgs),
 }
 
 #[derive(clap::Args)]
@@ -227,6 +230,32 @@ struct WebRtcArgs {
     out: Option<PathBuf>,
 }
 
+#[derive(clap::Args)]
+struct McpArgs {
+    /// GetCat data directory. Defaults to the one the app uses.
+    #[arg(long, value_name = "DIR")]
+    data_dir: Option<PathBuf>,
+    /// Workspace name (from workspaces.json) or direct path to an external workspace directory.
+    #[arg(long, value_name = "NAME|PATH")]
+    workspace: Option<String>,
+    /// Inject a secret variable at runtime (`KEY=VALUE`, repeatable; never written to disk).
+    #[arg(long = "secret", value_name = "KEY=VALUE")]
+    secrets: Vec<String>,
+    /// Path to a GetCat post-quantum identity key file for decrypting `secrets.shared.enc`.
+    /// Can also be provided via the `GETCAT_IDENTITY_KEY` environment variable (base64).
+    #[arg(long, value_name = "FILE")]
+    identity_file: Option<PathBuf>,
+    /// Allow mutating HTTP methods (POST/PUT/PATCH/DELETE) against protected environments.
+    #[arg(long)]
+    allow_protected: bool,
+    /// Skip TLS certificate verification.
+    #[arg(long)]
+    insecure: bool,
+    /// Maximum response body bytes returned by run_request before truncation.
+    #[arg(long, value_name = "BYTES", default_value_t = DEFAULT_MAX_BODY_BYTES)]
+    max_body_bytes: usize,
+}
+
 /// 参数或数据问题：退出码 2。
 struct UsageError(String);
 
@@ -242,6 +271,7 @@ fn main() -> ExitCode {
         Command::Run(args) => run(args),
         Command::Stun(args) => run_stun(args),
         Command::Webrtc(args) => run_webrtc(args),
+        Command::Mcp(args) => run_mcp(args),
     };
     match res {
         Ok(code) => code,
@@ -704,4 +734,43 @@ fn run_webrtc(args: WebRtcArgs) -> Result<ExitCode, UsageError> {
     } else {
         ExitCode::from(1)
     })
+}
+
+fn run_mcp(args: McpArgs) -> Result<ExitCode, UsageError> {
+    let extra_secrets = parse_cli_secrets(&args.secrets)?;
+    let config = McpServerConfig {
+        data_dir: args.data_dir,
+        workspace: args.workspace,
+        identity_file: args.identity_file,
+        extra_secrets,
+        allow_protected: args.allow_protected,
+        insecure: args.insecure,
+        max_body_bytes: args.max_body_bytes,
+    };
+    let mut server = McpServer::new(config);
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()?;
+    let stdin = std::io::stdin();
+    let stdout = std::io::stdout();
+    let mut reader = std::io::BufReader::new(stdin.lock());
+    let mut writer = stdout.lock();
+    let mut line = String::new();
+    loop {
+        line.clear();
+        let n = std::io::BufRead::read_line(&mut reader, &mut line)
+            .map_err(|e| UsageError(format!("MCP stdin read error: {e}")))?;
+        if n == 0 {
+            break;
+        }
+        if let Some(response) = runtime.block_on(server.handle_line(&line)) {
+            let mut encoded = serde_json::to_string(&response)
+                .map_err(|e| UsageError(format!("MCP JSON encode error: {e}")))?;
+            encoded.push('\n');
+            std::io::Write::write_all(&mut writer, encoded.as_bytes())
+                .and_then(|()| std::io::Write::flush(&mut writer))
+                .map_err(|e| UsageError(format!("MCP stdout write error: {e}")))?;
+        }
+    }
+    Ok(ExitCode::SUCCESS)
 }

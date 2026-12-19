@@ -21,6 +21,7 @@ pub mod import;
 pub mod jsonpath;
 pub mod llm;
 pub mod mcp;
+pub mod mcp_server;
 pub mod model;
 pub mod mqtt;
 pub mod ops;

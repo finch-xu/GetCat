@@ -841,6 +841,14 @@ settings:
   keychain_migrated: Almacenamiento de claves actualizado (%{count} clave(s) migrada(s))
   keychain_switched: Almacenamiento de claves actualizado
   keychain_migration_failed: "No se pudo cambiar el almacenamiento de claves: %{error}"
+  mcp_server: Servidor MCP (Agentes de IA)
+  mcp_server_desc: Expón espacios de trabajo, colecciones, entornos y ejecución de solicitudes a Claude Code, Cursor o Windsurf mediante stdio.
+  mcp_server_cli_found: "CLI detectada: %{command}"
+  mcp_server_cli_missing: No se encontró getcat-cli en PATH ni junto a la aplicación
+  mcp_server_copy_json: Copiar JSON MCP
+  mcp_server_copy_claude: Copiar CLI de Claude
+  mcp_server_copied: Copiado al portapapeles
+  mcp_server_readonly_hint: Solo lectura en disco · Secretos y encabezados sensibles ocultos · Entornos protegidos resguardados
   data_dir: Directorio de datos
   choose_data_dir: Elegir directorio
   reset_data_dir: Restaurar directorio predeterminado
