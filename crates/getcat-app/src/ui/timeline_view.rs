@@ -6,14 +6,15 @@
 use std::time::Duration;
 
 use getcat_core::http::{Phase, PhaseKind, Timeline};
+use gpui_kit::base::MotionReveal;
 use gpui_kit::component::{
     ActiveTheme, IconName, Sizable, button::Button, button::ButtonVariants, h_flex,
     tooltip::Tooltip, v_flex,
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AnyElement, App, ClickEvent, Hsla, InteractiveElement, IntoElement, ParentElement, Role,
-    SharedString, StatefulInteractiveElement, Styled, Window, div, px, relative, rems,
+    AnyElement, App, ClickEvent, ElementId, Hsla, InteractiveElement, IntoElement, ParentElement,
+    Role, SharedString, StatefulInteractiveElement, Styled, Window, div, px, relative, rems,
 };
 
 use crate::i18n::tr;
@@ -119,14 +120,23 @@ fn segment(p: &Phase, total: Duration, color: Hsla) -> AnyElement {
 }
 
 /// 时间轴区块。`now` 是进行中请求的实时耗时（完成后传 None）。
+#[allow(clippy::too_many_arguments)]
 pub fn render_timeline(
+    tab_id: u64,
     timeline: &Timeline,
     now: Option<Duration>,
     expanded: bool,
     remote_addr: Option<SharedString>,
     on_toggle: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-    cx: &App,
+    window: &mut Window,
+    cx: &mut App,
 ) -> AnyElement {
+    let progress = crate::ui::reveal_progress(
+        ElementId::from(("timeline-reveal", tab_id)),
+        expanded,
+        window,
+        cx,
+    );
     let d = drawn(timeline, now);
     let muted = cx.theme().muted_foreground;
     let danger = cx.theme().danger;
@@ -187,6 +197,7 @@ pub fn render_timeline(
             // 折叠态的总览条：所有阶段画在同一条轨道上
             div()
                 .id("timeline-bar")
+                .debug_selector(|| "timeline-bar".into())
                 .role(Role::Image)
                 .aria_label(tr!("timeline.aria", summary = summary.join(", ")))
                 .relative()
@@ -221,57 +232,65 @@ pub fn render_timeline(
         .border_color(cx.theme().border)
         .child(header);
 
-    if expanded {
+    if expanded || progress != 0.0 {
         let multi_hop = timeline.hops.len() > 1;
-        root = root.child(
-            v_flex()
-                .gap_1()
-                .children(d.phases.iter().enumerate().map(|(ix, p)| {
-                    let label = if multi_hop && p.kind != PhaseKind::Prepare {
-                        format!("#{} {}", p.hop + 1, phase_label(p.kind))
-                    } else {
-                        phase_label(p.kind).to_string()
-                    };
-                    let hint = phase_hint(p.kind);
-                    h_flex()
-                        .id(("timeline-row", ix))
-                        .gap_2()
-                        .items_center()
-                        .text_xs()
-                        .tooltip(move |window, cx| Tooltip::new(hint.clone()).build(window, cx))
-                        .child(
-                            div()
-                                .w(rems(7.))
-                                .flex_none()
-                                .truncate()
-                                .text_color(muted)
-                                .child(label),
-                        )
-                        .child(div().relative().flex_1().h(px(8.)).child(segment(
-                            p,
-                            d.total,
-                            color_of(ix, p),
-                        )))
-                        .child(
-                            div()
-                                .w(rems(4.5))
-                                .flex_none()
-                                .text_right()
-                                .font_family(cx.theme().mono_font_family.clone())
-                                .child(fmt_dur(p.duration)),
-                        )
-                })),
-        );
-        root = root.child(
-            h_flex()
-                .gap_2()
-                .text_xs()
-                .text_color(muted)
-                .when_some(status, |h, (text, color)| {
-                    h.child(div().text_color(color).child(text))
-                })
-                .when_some(remote_addr, |h, addr| h.child(addr)),
-        );
+        let body = v_flex()
+            .debug_selector(|| "timeline-waterfall".into())
+            .gap_1p5()
+            .child(
+                v_flex()
+                    .gap_1()
+                    .children(d.phases.iter().enumerate().map(|(ix, p)| {
+                        let label = if multi_hop && p.kind != PhaseKind::Prepare {
+                            format!("#{} {}", p.hop + 1, phase_label(p.kind))
+                        } else {
+                            phase_label(p.kind).to_string()
+                        };
+                        let hint = phase_hint(p.kind);
+                        h_flex()
+                            .id(("timeline-row", ix))
+                            .gap_2()
+                            .items_center()
+                            .text_xs()
+                            .tooltip(move |window, cx| Tooltip::new(hint.clone()).build(window, cx))
+                            .child(
+                                div()
+                                    .w(rems(7.))
+                                    .flex_none()
+                                    .truncate()
+                                    .text_color(muted)
+                                    .child(label),
+                            )
+                            .child(div().relative().flex_1().h(px(8.)).child(segment(
+                                p,
+                                d.total,
+                                color_of(ix, p),
+                            )))
+                            .child(
+                                div()
+                                    .w(rems(4.5))
+                                    .flex_none()
+                                    .text_right()
+                                    .font_family(cx.theme().mono_font_family.clone())
+                                    .child(fmt_dur(p.duration)),
+                            )
+                    })),
+            )
+            .child(
+                h_flex()
+                    .gap_2()
+                    .text_xs()
+                    .text_color(muted)
+                    .when_some(status, |h, (text, color)| {
+                        h.child(div().text_color(color).child(text))
+                    })
+                    .when_some(remote_addr, |h, addr| h.child(addr)),
+            );
+        root = root.child(MotionReveal::new(
+            ("timeline-body", tab_id),
+            progress,
+            body.into_any_element(),
+        ));
     } else {
         let legend = h_flex()
             .flex_wrap()

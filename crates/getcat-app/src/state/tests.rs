@@ -3341,10 +3341,12 @@ fn tool_drawer_opens_left_of_tool_rail_and_keeps_rail_clickable(cx: &mut TestApp
     draw_window(cx);
     cx.read(|app| assert_eq!(ws.read(app).open_tool(), Some(ToolSection::ImportCurl)));
 
-    // 再点同一个图标：收起抽屉并取消选中
+    // 再点同一个图标：收起抽屉并取消选中；退场期间不再拦截点击，动画完成后卸载
     cx.simulate_click(second_tool_pt, Modifiers::none());
     draw_window(cx);
     cx.read(|app| assert_eq!(ws.read(app).open_tool(), None));
+    cx.executor().advance_clock(Duration::from_millis(200));
+    draw_window(cx);
     assert!(cx.debug_bounds("tool-drawer").is_none());
 
     // 重新打开后点击抽屉左侧的遮罩区域：关闭抽屉并同步清空 open_tool
@@ -12242,11 +12244,13 @@ fn header_presets_panel_opens_right_of_headers_and_upserts(cx: &mut TestAppConte
         v_headers.bottom(),
     );
 
-    // 关闭后浮层卸载
+    // 关闭后先进入退场动画，时钟推进完成后浮层卸载
     cx.update(|window, cx| {
         tab.update(cx, |t, cx| t.close_header_presets(cx));
         window.blur(cx);
     });
+    draw_window(cx);
+    cx.executor().advance_clock(Duration::from_millis(200));
     draw_window(cx);
     assert!(cx.debug_bounds("header-presets-panel").is_none());
 }
@@ -16395,4 +16399,140 @@ fn stun_turn_tab_runs_loopback_udp_probe_end_to_end(cx: &mut TestAppContext) {
         assert_eq!(rep.software.as_deref(), Some("GPUI-MockSTUN"));
         assert!(rep.mapped_address.is_some());
     });
+}
+
+/// Closing the tool drawer keeps it mounted while exiting, releases overlay hit-testing
+/// immediately so clicks reach the workspace, and unmounts once the exit transition finishes.
+#[gpui_kit::test]
+fn tool_drawer_exit_transition_stays_mounted_then_unmounts(cx: &mut TestAppContext) {
+    let (ws, cx, _store, _dir) = workspace_in_root_window(cx);
+    draw_window(cx);
+
+    cx.update(|window, cx| {
+        ws.update(cx, |ws, cx| {
+            ws.open_tool_section(ToolSection::CodeGen, window, cx)
+        })
+    });
+    draw_window(cx);
+    cx.executor().advance_clock(Duration::from_millis(220));
+    draw_window(cx);
+    let drawer_open = cx
+        .debug_bounds("tool-drawer")
+        .expect("drawer should be mounted when open");
+
+    // Start closing: state clears immediately, element remains mounted during exit.
+    cx.update(|window, cx| {
+        ws.update(cx, |ws, cx| ws.close_tool_sheet(window, cx));
+    });
+    draw_window(cx);
+    cx.executor().advance_clock(Duration::from_millis(40));
+    draw_window(cx);
+    cx.read(|app| assert_eq!(ws.read(app).open_tool(), None));
+    assert!(
+        cx.debug_bounds("tool-drawer").is_some(),
+        "drawer should stay mounted while exiting"
+    );
+    let drawer_exiting = cx.debug_bounds("tool-drawer").unwrap();
+    assert!(
+        drawer_exiting.left() > drawer_open.left(),
+        "exiting drawer should slide right toward the rail"
+    );
+
+    // Clicking the overlay area while exiting should not re-trigger close or crash.
+    let overlay_pt = point(drawer_exiting.left() - px(40.), drawer_exiting.center().y);
+    cx.simulate_click(overlay_pt, Modifiers::none());
+    draw_window(cx);
+    cx.read(|app| assert_eq!(ws.read(app).open_tool(), None));
+
+    // After exit completes, drawer unmounts cleanly.
+    cx.executor().advance_clock(Duration::from_millis(200));
+    draw_window(cx);
+    assert!(cx.debug_bounds("tool-drawer").is_none());
+}
+
+/// Collapsible timeline breakdown uses `MotionReveal`: toggling open mounts rows,
+/// toggling closed keeps them animating until settled, then unmounts cleanly;
+/// under `reduce_motion`, toggling snaps immediately.
+#[gpui_kit::test]
+fn timeline_reveal_animates_and_respects_reduce_motion(cx: &mut TestAppContext) {
+    let (tab, cx) = tab_in_root_window(cx);
+    let body = BodyStore::in_memory(b"ok".to_vec());
+    let mut m = meta("text/plain", body.len());
+    let timeline = getcat_core::http::Timeline {
+        phases: vec![
+            getcat_core::http::Phase {
+                kind: getcat_core::http::PhaseKind::Connect,
+                start: Duration::ZERO,
+                duration: Duration::from_millis(12),
+                hop: 0,
+            },
+            getcat_core::http::Phase {
+                kind: getcat_core::http::PhaseKind::Wait,
+                start: Duration::from_millis(12),
+                duration: Duration::from_millis(25),
+                hop: 0,
+            },
+        ],
+        hops: vec![getcat_core::http::Hop {
+            url: String::new(),
+            status: Some(200),
+            reused: false,
+        }],
+        total: Duration::from_millis(37),
+        finished: true,
+        failed_at: None,
+    };
+    m.timeline = Some(Box::new(timeline));
+    let view = ResponseView::prepare(m, &body);
+    cx.update(|window, cx| {
+        crate::state::settings::update(cx, |s| s.timeline_expanded = false);
+        tab.update(cx, |t, cx| {
+            let generation = t.generation;
+            t.apply_outcome(generation, Ok((body, view, None)), window, cx);
+        });
+    });
+    draw_window(cx);
+    assert!(cx.debug_bounds("timeline-bar").is_some());
+    assert!(cx.debug_bounds("timeline-waterfall").is_none());
+
+    // Expand and advance past reveal duration.
+    cx.update(|_, cx| {
+        tab.update(cx, |t, cx| t.toggle_timeline(cx));
+    });
+    draw_window(cx);
+    cx.executor().advance_clock(Duration::from_millis(200));
+    draw_window(cx);
+    assert!(cx.read(|app| crate::state::settings::current(app).timeline_expanded));
+    assert!(cx.debug_bounds("timeline-waterfall").is_some());
+
+    // Collapse: stays mounted while animating closed, then unmounts once settled.
+    cx.update(|_, cx| {
+        tab.update(cx, |t, cx| t.toggle_timeline(cx));
+    });
+    draw_window(cx);
+    cx.executor().advance_clock(Duration::from_millis(40));
+    draw_window(cx);
+    assert!(cx.debug_bounds("timeline-waterfall").is_some());
+    cx.executor().advance_clock(Duration::from_millis(200));
+    draw_window(cx);
+    assert!(!cx.read(|app| crate::state::settings::current(app).timeline_expanded));
+    assert!(cx.debug_bounds("timeline-waterfall").is_none());
+
+    // Drain callbacks queued by earlier reveal frames before checking reduced motion.
+    let _ = cx.update(|window, cx| window.simulate_next_frame(cx));
+
+    // Reduced motion snaps open immediately; `MotionReveal` requests at most one
+    // layout-measurement frame on mount (`height: None -> Some`), then zero frames.
+    cx.update(|window, cx| {
+        cx.set_reduce_motion(true);
+        window.refresh();
+    });
+    cx.update(|_, cx| {
+        tab.update(cx, |t, cx| t.toggle_timeline(cx));
+    });
+    draw_window(cx);
+    assert!(cx.debug_bounds("timeline-waterfall").is_some());
+    assert!(cx.update(|window, cx| window.simulate_next_frame(cx)) <= 1);
+    draw_window(cx);
+    assert_eq!(cx.update(|window, cx| window.simulate_next_frame(cx)), 0);
 }

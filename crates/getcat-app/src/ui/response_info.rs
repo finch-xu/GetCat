@@ -6,15 +6,16 @@
 
 use getcat_core::http::{HstsInfo, HstsStatus, ProbeOutcome, ProbeReport, TlsDetails};
 use getcat_core::tls::CertificateInfo;
-use gpui_kit::base::{Accordion, AccordionTrigger, SelectableText};
+use gpui_kit::base::{Accordion, AccordionTrigger, MotionReveal, SelectableText};
 use gpui_kit::component::{
     ActiveTheme, Icon, IconName, Sizable, alert::Alert, button::Button, clipboard::Clipboard,
     h_flex, scroll::Scrollbar, tag::Tag, tooltip::Tooltip, v_flex,
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AnyElement, App, Context, DefiniteLength, FontWeight, InteractiveElement, IntoElement,
-    ParentElement, Role, SharedString, StatefulInteractiveElement, Styled, div, px, rems,
+    AnyElement, App, Context, DefiniteLength, ElementId, FontWeight, InteractiveElement,
+    IntoElement, ParentElement, Role, SharedString, StatefulInteractiveElement, Styled, Window,
+    div, percentage, px, rems,
 };
 
 use crate::i18n::tr;
@@ -484,7 +485,11 @@ fn render_hsts(
 
 impl RequestTab {
     /// 时间轴条：有时间轴（进行中 / 完成 / 失败）才出现。
-    pub(crate) fn render_timeline_strip(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+    pub(crate) fn render_timeline_strip(
+        &self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
         let timeline = self.response.timeline()?;
         let now = match &self.response {
             ResponseState::InFlight { started, .. } => Some(started.elapsed()),
@@ -500,12 +505,15 @@ impl RequestTab {
             _ => None,
         };
         let expanded = settings::current(cx).timeline_expanded;
+        let tab_id = cx.entity_id().as_u64();
         Some(render_timeline(
+            tab_id,
             timeline,
             now,
             expanded,
             remote,
             cx.listener(|this, _, _, cx| this.toggle_timeline(cx)),
+            window,
             cx,
         ))
     }
@@ -592,6 +600,7 @@ impl RequestTab {
     pub(crate) fn render_advanced_info(
         &self,
         view: &ResponseView,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let meta = &view.meta;
@@ -727,7 +736,7 @@ impl RequestTab {
 
         let diagnostics_section = diagnostics
             .filter(|d| !d.headers.is_empty())
-            .map(|d| self.render_diagnostics(&d.headers, label_w, &mut order, cx));
+            .map(|d| self.render_diagnostics(&d.headers, label_w, &mut order, window, cx));
 
         // —— 证书 ——
         let cert_section = meta.certificate.as_deref().map(|info| {
@@ -765,9 +774,17 @@ impl RequestTab {
         headers: &[(&'static str, String)],
         label_w: DefiniteLength,
         order: &mut SelectableOrder,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let expanded = self.diagnostics_expanded;
+        let tab_id = cx.entity_id().as_u64();
+        let progress = crate::ui::reveal_progress(
+            ElementId::from(("response-diagnostics-reveal", tab_id)),
+            expanded,
+            window,
+            cx,
+        );
         let title = tr!("adv.diagnostics_title");
         let hover = cx.theme().muted;
         let on_change = cx.listener(|this, open: &bool, _, cx| {
@@ -790,24 +807,20 @@ impl RequestTab {
             .hover(move |d| d.bg(hover))
             .focus_visible(move |d| d.bg(hover))
             .child(
-                Icon::new(if expanded {
-                    IconName::ChevronDown
-                } else {
-                    IconName::ChevronRight
-                })
-                .xsmall(),
+                Icon::new(IconName::ChevronRight)
+                    .xsmall()
+                    .rotate(percentage(0.25 * progress.clamp(0.0, 1.0))),
             )
             .child(title)
             .on_change(move |open, _, window, cx| on_change(&open, window, cx));
 
-        Accordion::new("response-diagnostics")
-            .flex()
-            .flex_col()
-            .gap_1()
-            .child(trigger)
-            .when(expanded, |v| {
-                v.children(headers.iter().enumerate().map(|(index, (name, value))| {
-                    div().id(("response-diagnostic-row", index)).child(kv_row(
+        let rows: Vec<AnyElement> = headers
+            .iter()
+            .enumerate()
+            .map(|(index, (name, value))| {
+                div()
+                    .id(("response-diagnostic-row", index))
+                    .child(kv_row(
                         "diagnostic-header",
                         label_w,
                         *name,
@@ -816,7 +829,21 @@ impl RequestTab {
                         order,
                         cx,
                     ))
-                }))
+                    .into_any_element()
+            })
+            .collect();
+
+        Accordion::new("response-diagnostics")
+            .flex()
+            .flex_col()
+            .gap_1()
+            .child(trigger)
+            .when(expanded || progress != 0.0, |v| {
+                v.child(MotionReveal::new(
+                    ("response-diagnostics-body", tab_id),
+                    progress,
+                    v_flex().gap_1().children(rows).into_any_element(),
+                ))
             })
             .into_any_element()
     }

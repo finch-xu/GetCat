@@ -13,6 +13,7 @@ use getcat_core::workspace::{
     PolicyVerification, WORKSPACE_COLORS, WorkspaceEncryptionMode, WorkspaceStorage,
     WorkspaceSyncConfig,
 };
+use gpui_kit::base::{Presence, Transition};
 use gpui_kit::component::{
     ActiveTheme, Disableable, Icon, IconName, Sizable,
     alert::Alert,
@@ -24,9 +25,9 @@ use gpui_kit::component::{
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AnimationExt as _, AnyElement, App, ClipboardItem, Context, Div, FontWeight,
-    InteractiveElement, IntoElement, ParentElement, Role, SharedString,
-    StatefulInteractiveElement as _, Styled, Window, div, px,
+    AnyElement, App, ClipboardItem, Context, Div, ElementId, FontWeight, InteractiveElement,
+    IntoElement, ParentElement, Role, SharedString, StatefulInteractiveElement as _, Styled,
+    Window, div, px,
 };
 
 use crate::i18n::tr;
@@ -42,8 +43,7 @@ use crate::ui::workspace_dialog::{
     open_migrate_workspace_dialog, parse_hex_color, provider_preset_label,
 };
 use crate::ui::{
-    badge_chip_bg, badge_color, card, format_history_time, section_label, spring_slide_animation,
-    status_color,
+    badge_chip_bg, badge_color, card, format_history_time, section_label, status_color,
 };
 
 const MAX_RECENT_ITEMS: usize = 6;
@@ -154,7 +154,7 @@ impl Workspace {
     /// Renders the Workspace Overview dashboard inside the right-hand main area.
     pub fn render_workspace_overview(
         &self,
-        _window: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let header = self.render_overview_header(cx);
@@ -195,22 +195,23 @@ impl Workspace {
                     .child(right_col),
             );
 
-        let body: AnyElement =
-            if !cx.reduce_motion() && settings::current(cx).render_mode == RenderMode::Quality {
-                content
-                    .relative()
-                    .with_animation(
-                        ("workspace-overview-enter", self.overview_open_seq as usize),
-                        spring_slide_animation(),
-                        |el, delta| {
-                            el.top(px(12.) * (1.0 - delta))
-                                .opacity(delta.clamp(0.0, 1.0))
-                        },
-                    )
-                    .into_any_element()
-            } else {
-                content.into_any_element()
-            };
+        let motion = cx.theme().motion_tokens().clone();
+        let travel = motion.distance_medium.to_pixels(window.rem_size());
+        let duration = match settings::current(cx).render_mode {
+            RenderMode::Default => motion.duration_fast,
+            RenderMode::Quality => motion.duration_normal,
+        };
+        let enter = Presence::new(
+            ElementId::from(("workspace-overview-enter", self.overview_open_seq as usize)),
+            true,
+        )
+        .transition(Transition::new(duration).easing(motion.easing_enter.clone()))
+        .sample(window, cx);
+        let body: AnyElement = content
+            .relative()
+            .top(travel * (1.0 - enter.progress))
+            .opacity(enter.progress.clamp(0.0, 1.0))
+            .into_any_element();
 
         card(cx)
             .id("workspace-overview-page")

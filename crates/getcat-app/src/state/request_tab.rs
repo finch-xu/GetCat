@@ -491,7 +491,6 @@ pub struct RequestTab {
     pub header_preset_search: Option<Entity<InputState>>,
     header_preset_search_sub: Option<Subscription>,
     pub header_preset_scroll: ScrollHandle,
-    pub(crate) header_presets_seq: u64,
     pub form: Entity<KvTable>,
     pub form_data: Entity<KvTable>,
     pub body_mode: BodyMode,
@@ -766,7 +765,6 @@ impl RequestTab {
             header_preset_search: None,
             header_preset_search_sub: None,
             header_preset_scroll: ScrollHandle::new(),
-            header_presets_seq: 0,
             form,
             form_data,
             body_mode: BodyMode::None,
@@ -936,7 +934,6 @@ impl RequestTab {
         if self.header_presets_open {
             self.mcp_remote_import = false;
             self.request_section = RequestSection::Headers;
-            self.header_presets_seq += 1;
             self.header_preset_scroll.set_offset(point(px(0.), px(0.)));
             let search = self.ensure_header_preset_search(window, cx);
             window.on_next_frame(move |window, cx| {
@@ -3921,9 +3918,15 @@ impl Render for RequestTab {
             } else {
                 let request_pane = self.render_request_pane(window, cx);
                 let response_pane = self.render_response_pane(window, cx);
-                let header_presets = (self.header_presets_open
-                    && self.request_section == RequestSection::Headers)
-                    .then(|| self.render_header_presets_panel(horizontal, window, cx));
+                let header_presets_motion = crate::ui::drawer_presence(
+                    gpui_kit::ElementId::from(("header-presets", cx.entity_id().as_u64())),
+                    self.header_presets_open && self.request_section == RequestSection::Headers,
+                    window,
+                    cx,
+                );
+                let header_presets = header_presets_motion.should_render.then(|| {
+                    self.render_header_presets_panel(horizontal, header_presets_motion, window, cx)
+                });
                 div()
                     .flex_1()
                     .min_h_0()

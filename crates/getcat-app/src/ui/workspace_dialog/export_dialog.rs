@@ -9,6 +9,7 @@ use std::path::PathBuf;
 use getcat_core::export::archive::{ArchivePreset, ExportArchiveReport, WorkspaceArchiveOptions};
 use getcat_core::model::Ulid;
 use getcat_core::workspace::{WorkspaceEncryptionMode, sanitize_archive_stem};
+use gpui_kit::base::MotionReveal;
 use gpui_kit::component::{
     ActiveTheme, Disableable, Icon, IconName, Sizable, WindowExt,
     alert::Alert,
@@ -430,7 +431,7 @@ impl ExportWorkspaceDialogView {
             .into_any_element()
     }
 
-    fn render_body(&self, cx: &mut Context<Self>) -> AnyElement {
+    fn render_body(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let muted = cx.theme().muted_foreground;
         if let Some(ref rep) = self.report {
             let reveal_path = rep.output_path.clone();
@@ -734,6 +735,28 @@ impl ExportWorkspaceDialogView {
                 self.preset == ArchivePreset::TeamShare && !leaks.is_empty(),
                 |col| {
                     let count = leaks.len();
+                    let leaks_progress = crate::ui::reveal_progress(
+                        "ws-export-leaks-reveal",
+                        self.leaks_expanded,
+                        window,
+                        cx,
+                    );
+                    let items: Vec<AnyElement> = leaks
+                        .iter()
+                        .take(12)
+                        .map(|item| {
+                            div()
+                                .w_full()
+                                .min_w_0()
+                                .text_xs()
+                                .text_color(muted)
+                                .child(format!(
+                                    "• {} — {} ({})",
+                                    item.entity_label, item.finding.location, item.finding.preview
+                                ))
+                                .into_any_element()
+                        })
+                        .collect();
                     col.child(
                         section_card(tr!("workspaces.leak_guard_title"), cx)
                             .child(
@@ -769,17 +792,12 @@ impl ExportWorkspaceDialogView {
                                             })),
                                     ),
                             )
-                            .when(self.leaks_expanded, |c| {
-                                c.children(leaks.iter().take(12).map(|item| {
-                                    div().w_full().min_w_0().text_xs().text_color(muted).child(
-                                        format!(
-                                            "• {} — {} ({})",
-                                            item.entity_label,
-                                            item.finding.location,
-                                            item.finding.preview
-                                        ),
-                                    )
-                                }))
+                            .when(self.leaks_expanded || leaks_progress != 0.0, |c| {
+                                c.child(MotionReveal::new(
+                                    "ws-export-leaks-body",
+                                    leaks_progress,
+                                    v_flex().gap_1().children(items).into_any_element(),
+                                ))
                             }),
                     )
                 },
@@ -789,8 +807,8 @@ impl ExportWorkspaceDialogView {
 }
 
 impl Render for ExportWorkspaceDialogView {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let body = self.render_body(cx);
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let body = self.render_body(window, cx);
         let done = self.report.is_some();
 
         v_flex()

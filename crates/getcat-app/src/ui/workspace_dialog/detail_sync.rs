@@ -13,6 +13,7 @@ use getcat_core::sync::{
     SyncTriggerMode, WebDavSyncConfig,
 };
 use getcat_core::workspace::WorkspaceSyncConfig;
+use gpui_kit::base::MotionReveal;
 use gpui_kit::component::{
     ActiveTheme, Disableable, Sizable,
     alert::Alert,
@@ -256,6 +257,7 @@ impl WorkspacesDialogView {
     pub(super) fn render_detail_sync(
         &self,
         info: &WorkspaceDetailInfo,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let entry = &info.snapshot.entry;
@@ -586,12 +588,18 @@ impl WorkspacesDialogView {
             cx,
         );
 
+        let config_open = self.sync_config_expanded || remote_cfg.is_none();
+        let config_progress =
+            crate::ui::reveal_progress("ws-sync-config-reveal", config_open, window, cx);
+
         v_flex()
             .gap_3()
             .children(status_line)
             .child(ops_card)
-            .when(self.sync_config_expanded || remote_cfg.is_none(), |col| {
-                col.child(
+            .when(config_open || config_progress != 0.0, |col| {
+                col.child(MotionReveal::new(
+                    "ws-sync-config-body",
+                    config_progress,
                     section_card(tr!("workspaces.sync_config_card_title"), cx)
                         .child(
                             h_flex()
@@ -710,8 +718,9 @@ impl WorkspacesDialogView {
                                             )
                                         })),
                                 ),
-                        ),
-                )
+                        )
+                        .into_any_element(),
+                ))
             })
             // Sync conflicts resolution card
             .when(!info.sync_conflicts.is_empty(), |col| {

@@ -49,7 +49,10 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use getcat_core::model::{Method, RenderMode, RequestBadge, utc_second_label, utc_ymd};
-use gpui_kit::base::{ResizablePanelGroup, ResizeHandleState};
+use gpui_kit::base::{
+    MotionStatus, ResizablePanelGroup, ResizeHandleState, Transition, TransitionId, spring,
+    transition, transition_with_status,
+};
 use gpui_kit::component::{
     ActiveTheme, IconName, IconNamed as _, Sizable,
     button::Button,
@@ -58,9 +61,9 @@ use gpui_kit::component::{
     resolve_icon_path,
 };
 use gpui_kit::{
-    Anchor, Animation, App, Axis, Context, Div, Easing, ElementId, FontWeight, Hsla, IntoElement,
-    ParentElement as _, SharedString, SpringConfig, Styled as _, Svg, TimedTransformation,
-    Transformation, Window, div, sampled_easing, svg,
+    Anchor, App, Axis, Context, Div, Easing, ElementId, FontWeight, Hsla, IntoElement,
+    ParentElement as _, SharedString, Styled as _, Svg, TimedTransformation, Transformation,
+    Window, div, svg,
 };
 
 use crate::i18n::tr;
@@ -192,10 +195,98 @@ pub(crate) fn animated_spinner(cx: &App) -> Svg {
         .with_timed_transformation(spin)
 }
 
-/// Physical spring slide animation used when [`RenderMode::Quality`] is active.
-pub(crate) fn spring_slide_animation() -> Animation {
-    let (duration, easing) = sampled_easing(SpringConfig::new(340.0, 28.0, 1.0), 0.002);
-    Animation::new(duration).with_easing(easing)
+/// Normalized motion state for edge-anchored drawers supporting enter, exit,
+/// and mid-flight reversal.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct DrawerMotion {
+    pub should_render: bool,
+    pub progress: f32,
+    pub exiting: bool,
+}
+
+/// Samples enter/exit motion for a drawer using the active theme's
+/// [`MotionTokens`](gpui_kit::component::theme::MotionTokens) and [`RenderMode`].
+///
+/// - In `RenderMode::Default`, uses `transition_with_status` with `duration_normal` /
+///   `easing_enter` for opening and `duration_fast` / `easing_exit` for closing. Using
+///   `transition_with_status` instead of `Presence` preserves the active easing policy across
+///   mid-flight reversals so asymmetric enter/exit curves stay continuous.
+/// - In `RenderMode::Quality`, uses a critically damped normalized `spring` derived
+///   from `motion.spring_move` so repeated toggles preserve velocity and reverse smoothly.
+///
+/// Both primitives automatically honor `cx.reduce_motion()`.
+pub(crate) fn drawer_presence(
+    id: impl Into<TransitionId>,
+    open: bool,
+    window: &mut Window,
+    cx: &mut App,
+) -> DrawerMotion {
+    let motion = cx.theme().motion_tokens().clone();
+    match crate::state::settings::current(cx).render_mode {
+        RenderMode::Default => {
+            let policy = if open {
+                Transition::new(motion.duration_normal).easing(motion.easing_enter.clone())
+            } else {
+                Transition::new(motion.duration_fast).easing(motion.easing_exit.clone())
+            };
+            let sample = transition_with_status(
+                id,
+                if open { 1.0_f32 } else { 0.0_f32 },
+                policy,
+                window,
+                cx,
+            );
+            let progress = sample.value.clamp(0.0, 1.0);
+            let running = matches!(sample.status, MotionStatus::Delayed | MotionStatus::Running);
+            DrawerMotion {
+                should_render: open || progress != 0.0 || running,
+                progress,
+                exiting: !open && (progress != 0.0 || running),
+            }
+        }
+        RenderMode::Quality => {
+            // `spring_move` defaults to pixel-scale epsilon (0.1) and slight bounce (0.85);
+            // override to critically damped normalized units for edge-anchored drawers.
+            let policy = motion.spring_move.with_damping(1.0).with_epsilon(0.002);
+            let target = if open { 1.0_f32 } else { 0.0_f32 };
+            let progress = spring(id, target, policy, window, cx);
+            let should_render = open || progress != 0.0;
+            let exiting = !open && progress != 0.0;
+            DrawerMotion {
+                should_render,
+                progress: progress.clamp(0.0, 1.0),
+                exiting,
+            }
+        }
+    }
+}
+
+/// Samples normalized `0.0..=1.0` progress for collapsible sections using
+/// [`MotionTokens`](gpui_kit::component::theme::MotionTokens) and [`RenderMode`].
+///
+/// - In `RenderMode::Default`, uses `transition` with `duration_fast` and `easing_move`.
+/// - In `RenderMode::Quality`, uses `spring` with `spring_control`.
+pub(crate) fn reveal_progress(
+    id: impl Into<TransitionId>,
+    open: bool,
+    window: &mut Window,
+    cx: &mut App,
+) -> f32 {
+    let motion = cx.theme().motion_tokens().clone();
+    let target = if open { 1.0_f32 } else { 0.0_f32 };
+    match crate::state::settings::current(cx).render_mode {
+        RenderMode::Default => transition(
+            id,
+            target,
+            Transition::new(motion.duration_fast).easing(motion.easing_move.clone()),
+            window,
+            cx,
+        )
+        .clamp(0.0, 1.0),
+        RenderMode::Quality => {
+            spring(id, target, motion.spring_control, window, cx).clamp(0.0, 1.0)
+        }
+    }
 }
 
 /// Last-run time of a history row: a compact label (`just now`, `5m`, `3h`, `2d`, `12-03`,
@@ -527,6 +618,211 @@ mod tests {
         visual_cx.run_until_parked();
         let reduced_frames = visual_cx.update(|window, cx| window.simulate_next_frame(cx));
         assert_eq!(reduced_frames, 0);
+    }
+
+    #[gpui_kit::test]
+    fn drawer_presence_default_lifecycle_and_reversal(cx: &mut TestAppContext) {
+        use std::cell::Cell;
+        use std::rc::Rc;
+
+        struct Host {
+            open: bool,
+            last: Rc<Cell<DrawerMotion>>,
+        }
+
+        impl gpui_kit::Render for Host {
+            fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+                let m = drawer_presence("test-drawer", self.open, window, cx);
+                self.last.set(m);
+                div()
+            }
+        }
+
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+        });
+        let last = Rc::new(Cell::new(DrawerMotion {
+            should_render: false,
+            progress: 0.0,
+            exiting: false,
+        }));
+        let (view, cx) = cx.add_window_view({
+            let last = last.clone();
+            move |_, _| Host { open: false, last }
+        });
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        assert!(!last.get().should_render);
+        assert!(!last.get().exiting);
+
+        // Open: starts entering.
+        view.update(cx, |h, cx| {
+            h.open = true;
+            cx.notify();
+        });
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        let start_enter = last.get();
+        assert!(start_enter.should_render);
+        assert!(!start_enter.exiting);
+
+        // Advance partway through enter (duration_normal = 180 ms).
+        cx.executor().advance_clock(Duration::from_millis(60));
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        let mid_enter = last.get();
+        assert!(mid_enter.progress > 0.0 && mid_enter.progress < 1.0);
+
+        // Settle open.
+        cx.executor().advance_clock(Duration::from_millis(200));
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        let open_settled = last.get();
+        assert!(open_settled.should_render);
+        assert!((open_settled.progress - 1.0).abs() < 0.001);
+        assert!(!open_settled.exiting);
+
+        // Close: enters exiting phase while remaining mounted.
+        view.update(cx, |h, cx| {
+            h.open = false;
+            cx.notify();
+        });
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        cx.executor().advance_clock(Duration::from_millis(40));
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        let mid_exit = last.get();
+        assert!(mid_exit.should_render);
+        assert!(mid_exit.exiting);
+        assert!(mid_exit.progress > 0.0 && mid_exit.progress < 1.0);
+
+        // Reverse mid-exit: progress stays continuous and resumes entering.
+        view.update(cx, |h, cx| {
+            h.open = true;
+            cx.notify();
+        });
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        let reversed = last.get();
+        assert!(reversed.should_render);
+        assert!(!reversed.exiting);
+        assert!((reversed.progress - mid_exit.progress).abs() < 0.05);
+
+        // Close and let exit finish (duration_fast = 120 ms).
+        view.update(cx, |h, cx| {
+            h.open = false;
+            cx.notify();
+        });
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        cx.executor().advance_clock(Duration::from_millis(200));
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        let closed = last.get();
+        assert!(!closed.should_render);
+        assert!(!closed.exiting);
+        assert_eq!(closed.progress, 0.0);
+    }
+
+    #[gpui_kit::test]
+    fn drawer_presence_quality_spring_and_reduce_motion(cx: &mut TestAppContext) {
+        use std::cell::Cell;
+        use std::rc::Rc;
+
+        struct Host {
+            open: bool,
+            last: Rc<Cell<DrawerMotion>>,
+            reveal: Rc<Cell<f32>>,
+        }
+
+        impl gpui_kit::Render for Host {
+            fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+                let m = drawer_presence("test-spring-drawer", self.open, window, cx);
+                let r = reveal_progress("test-spring-reveal", self.open, window, cx);
+                self.last.set(m);
+                self.reveal.set(r);
+                div()
+            }
+        }
+
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            crate::state::settings::install(
+                cx,
+                Some(getcat_core::model::AppSettings {
+                    render_mode: RenderMode::Quality,
+                    ..Default::default()
+                }),
+            );
+        });
+        let last = Rc::new(Cell::new(DrawerMotion {
+            should_render: false,
+            progress: 0.0,
+            exiting: false,
+        }));
+        let reveal = Rc::new(Cell::new(0.0));
+        let (view, cx) = cx.add_window_view({
+            let last = last.clone();
+            let reveal = reveal.clone();
+            move |_, _| Host {
+                open: false,
+                last,
+                reveal,
+            }
+        });
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        assert!(!last.get().should_render);
+        assert_eq!(reveal.get(), 0.0);
+
+        // Open and step the spring forward in frame-sized increments.
+        view.update(cx, |h, cx| {
+            h.open = true;
+            cx.notify();
+        });
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        cx.executor().advance_clock(Duration::from_millis(48));
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        let mid = last.get();
+        assert!(mid.should_render);
+        assert!(mid.progress > 0.0 && mid.progress < 1.0);
+        assert!(reveal.get() > 0.0 && reveal.get() < 1.0);
+
+        for _ in 0..10 {
+            cx.executor().advance_clock(Duration::from_millis(100));
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+        }
+        assert!((last.get().progress - 1.0).abs() < 0.005);
+        assert!((reveal.get() - 1.0).abs() < 0.005);
+
+        // Close and confirm exit stays mounted until settled, then unmounts.
+        view.update(cx, |h, cx| {
+            h.open = false;
+            cx.notify();
+        });
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        cx.executor().advance_clock(Duration::from_millis(48));
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        assert!(last.get().should_render);
+        assert!(last.get().exiting);
+
+        for _ in 0..12 {
+            cx.executor().advance_clock(Duration::from_millis(100));
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+        }
+        assert!(!last.get().should_render);
+        assert!(!last.get().exiting);
+        assert_eq!(last.get().progress, 0.0);
+        assert_eq!(reveal.get(), 0.0);
+
+        // Drain callbacks queued by earlier spring frames before checking reduced motion.
+        let _ = cx.update(|window, cx| window.simulate_next_frame(cx));
+
+        // Reduced motion snaps immediately and schedules no extra animation frames.
+        cx.update(|window, cx| {
+            cx.set_reduce_motion(true);
+            window.refresh();
+        });
+        view.update(cx, |h, cx| {
+            h.open = true;
+            cx.notify();
+        });
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        assert!(last.get().should_render);
+        assert_eq!(last.get().progress, 1.0);
+        assert_eq!(reveal.get(), 1.0);
+        assert_eq!(cx.update(|window, cx| window.simulate_next_frame(cx)), 0);
     }
 
     #[test]

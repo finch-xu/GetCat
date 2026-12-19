@@ -1256,7 +1256,12 @@ impl WorkspacesDialogView {
             .into_any_element()
     }
 
-    fn render_detail_view(&self, target_id: Ulid, cx: &mut Context<Self>) -> AnyElement {
+    fn render_detail_view(
+        &self,
+        target_id: Ulid,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let Some(info) = workspaces::inspect_entry_detail(cx, target_id) else {
             return v_flex()
                 .gap_3()
@@ -1391,7 +1396,7 @@ impl WorkspacesDialogView {
         let right_body: AnyElement = match self.detail_page {
             DetailSubpage::Overview => self.render_detail_overview(&info, cx),
             DetailSubpage::Security => self.render_detail_security(&info, cx),
-            DetailSubpage::Sync => self.render_detail_sync(&info, cx),
+            DetailSubpage::Sync => self.render_detail_sync(&info, window, cx),
             DetailSubpage::Network => self.render_detail_network(&info, cx),
         };
 
@@ -1422,9 +1427,9 @@ impl WorkspacesDialogView {
 }
 
 impl Render for WorkspacesDialogView {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let content = match self.selected_detail_id {
-            Some(id) => self.render_detail_view(id, cx),
+            Some(id) => self.render_detail_view(id, window, cx),
             None => self.render_list_view(cx),
         };
 

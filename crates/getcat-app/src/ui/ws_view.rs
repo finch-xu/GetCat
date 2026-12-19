@@ -124,9 +124,15 @@ impl RequestTab {
         let toolbar = self.render_ws_toolbar(&filter_input, visible.is_empty(), cx);
         let timeline = self.render_ws_timeline(visible, cx);
         let composer_el = self.render_ws_composer(&composer, cx);
-        let header_presets = (self.header_presets_open
-            && self.request_section == RequestSection::Headers)
-            .then(|| self.render_header_presets_panel(true, window, cx));
+        let header_presets_motion = crate::ui::drawer_presence(
+            ElementId::from(("header-presets", cx.entity_id().as_u64())),
+            self.header_presets_open && self.request_section == RequestSection::Headers,
+            window,
+            cx,
+        );
+        let header_presets = header_presets_motion
+            .should_render
+            .then(|| self.render_header_presets_panel(true, header_presets_motion, window, cx));
         v_flex()
             .size_full()
             .min_h_0()

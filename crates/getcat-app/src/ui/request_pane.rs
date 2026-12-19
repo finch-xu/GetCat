@@ -1,14 +1,12 @@
 //! 请求面板：Params / Auth / Headers / Body / Ops 五段。
 
-use std::time::Duration;
-
 use getcat_core::folders::effective::{
     EffectiveSources, HeaderSource, active_global_headers, global_header_disabled,
 };
 use getcat_core::graphql::{GraphQlOpKind, extract_operations};
 use getcat_core::http::{DEFAULT_HEADERS, default_header_enabled};
 use getcat_core::model::{AuthConfig, RawFormat};
-use gpui_kit::base::{actions::Cancel, animation};
+use gpui_kit::base::actions::Cancel;
 use gpui_kit::component::{
     ActiveTheme, Icon, IconName, Selectable, Sizable,
     button::{Button, ButtonVariants},
@@ -33,8 +31,6 @@ use crate::state::request_tab::{BodyMode, RequestSection, RequestTab, ScriptPhas
 use crate::state::{collections, settings, workspaces};
 use crate::ui::kv_table::{DEFAULT_COLUMN_FRACTIONS, TABLE_SIZE};
 use crate::ui::{format_bytes, section_label, snippets_dropdown_button};
-
-const HEADER_PRESETS_SLIDE_DURATION: Duration = Duration::from_millis(140);
 
 /// 增删全局的默认头禁用清单。存禁用项而非启用项，往 `DEFAULT_HEADERS` 里加条目时
 /// 老的 settings.json 不必迁移。
@@ -1056,6 +1052,7 @@ impl RequestTab {
     pub fn render_header_presets_panel(
         &mut self,
         horizontal: bool,
+        motion: crate::ui::DrawerMotion,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
@@ -1275,7 +1272,7 @@ impl RequestTab {
             .when(!horizontal, |d| {
                 d.right_0().w(px(520.)).max_w_full().border_l_1()
             })
-            .occlude()
+            .when(!motion.exiting, |d| d.occlude())
             .bg(cx.theme().background)
             .border_color(border)
             .shadow_xl()
@@ -1350,30 +1347,10 @@ impl RequestTab {
                     .child(Scrollbar::vertical(&self.header_preset_scroll)),
             );
 
-        let surface: AnyElement = if cx.reduce_motion() {
-            surface.into_any_element()
-        } else {
-            let anim = match crate::state::settings::current(cx).render_mode {
-                getcat_core::model::RenderMode::Default => {
-                    Animation::new(HEADER_PRESETS_SLIDE_DURATION)
-                        .with_easing(animation::ease_out_cubic)
-                }
-                getcat_core::model::RenderMode::Quality => crate::ui::spring_slide_animation(),
-            };
-            surface
-                .with_animation(
-                    ("header-presets-slide", self.header_presets_seq as usize),
-                    anim,
-                    move |this, delta| {
-                        if horizontal {
-                            this.left(px(-64.) + delta * px(64.))
-                        } else {
-                            this.top(px(-40.) + delta * px(40.))
-                        }
-                    },
-                )
-                .into_any_element()
-        };
+        let surface = surface
+            .when(horizontal, |d| d.left(px(-64.) * (1.0 - motion.progress)))
+            .when(!horizontal, |d| d.top(px(-40.) * (1.0 - motion.progress)))
+            .opacity(motion.progress);
 
         div()
             .id("header-presets-layer")
@@ -1384,12 +1361,13 @@ impl RequestTab {
                     .id("header-presets-overlay")
                     .absolute()
                     .inset_0()
-                    .occlude()
-                    .bg(cx.theme().overlay)
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(|this, _, _, cx| this.close_header_presets(cx)),
-                    ),
+                    .bg(cx.theme().overlay.opacity(motion.progress))
+                    .when(!motion.exiting, |d| {
+                        d.occlude().on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(|this, _, _, cx| this.close_header_presets(cx)),
+                        )
+                    }),
             )
             .child(surface)
     }

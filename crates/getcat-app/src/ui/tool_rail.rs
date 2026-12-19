@@ -13,9 +13,7 @@
 //! 当前打开的功能图标按 [`Selectable::selected`] 保持选中高亮，再点同一图标收起、
 //! 点其他图标直接切换。
 
-use std::time::Duration;
-
-use gpui_kit::base::{actions::Cancel, animation};
+use gpui_kit::base::actions::Cancel;
 use gpui_kit::component::{
     ActiveTheme, Icon, IconName, Selectable, Sizable, ThemeStyled as _,
     button::{Button, ButtonVariants},
@@ -27,7 +25,7 @@ use gpui_kit::component::{
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
-use getcat_core::model::{RenderMode, SplitDirection};
+use getcat_core::model::SplitDirection;
 
 use crate::assets::{ICON_BRACES, ICON_COLUMNS, ICON_COOKIE, ICON_FILE_INPUT, ICON_FOLDER_INPUT};
 use crate::i18n::tr;
@@ -44,9 +42,6 @@ use crate::ui::model_compare_sheet::MODEL_COMPARE_SHEET_WIDTH;
 use crate::ui::runner_sheet::RUNNER_SHEET_WIDTH;
 use crate::ui::settings_dialog::SettingsPage;
 use crate::ui::variables_sheet::VARIABLES_SHEET_WIDTH;
-
-/// 抽屉滑出的动效时长（与 gpui-component `Sheet` 一致）。
-const DRAWER_SLIDE_DURATION: Duration = Duration::from_millis(150);
 
 impl ToolSection {
     pub fn title(self) -> SharedString {
@@ -148,6 +143,7 @@ impl Workspace {
     pub fn render_tool_drawer(
         &self,
         section: ToolSection,
+        motion: crate::ui::DrawerMotion,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let body: AnyElement = match section {
@@ -233,14 +229,14 @@ impl Workspace {
             .right_0()
             .w(px(section.width()))
             .max_w_full()
-            .occlude()
+            .when(!motion.exiting, |d| d.occlude())
             .bg(cx.theme().background)
             .border_l_1()
             .border_r_1()
             .border_color(cx.theme().border)
             .shadow_xl()
             .key_context("Sheet")
-            .track_focus(&self.tool_drawer_focus)
+            .when(!motion.exiting, |d| d.track_focus(&self.tool_drawer_focus))
             .on_action(cx.listener(|this, _: &Cancel, window, cx| {
                 this.close_tool_sheet(window, cx);
             }))
@@ -291,23 +287,9 @@ impl Workspace {
                 )
             });
 
-        let surface: AnyElement = if cx.reduce_motion() {
-            surface.into_any_element()
-        } else {
-            let anim = match crate::state::settings::current(cx).render_mode {
-                RenderMode::Default => {
-                    Animation::new(DRAWER_SLIDE_DURATION).with_easing(animation::ease_out_cubic)
-                }
-                RenderMode::Quality => crate::ui::spring_slide_animation(),
-            };
-            surface
-                .with_animation(
-                    ("tool-drawer-slide", self.drawer_open_seq as usize),
-                    anim,
-                    |this, delta| this.right(px(-100.) + delta * px(100.)),
-                )
-                .into_any_element()
-        };
+        let surface = surface
+            .right(px(-100.) * (1.0 - motion.progress))
+            .opacity(motion.progress);
 
         div()
             .id("tool-drawer-layer")
@@ -318,12 +300,13 @@ impl Workspace {
                     .id("tool-drawer-overlay")
                     .absolute()
                     .inset_0()
-                    .occlude()
-                    .bg(cx.theme().overlay)
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(|this, _, window, cx| this.close_tool_sheet(window, cx)),
-                    ),
+                    .bg(cx.theme().overlay.opacity(motion.progress))
+                    .when(!motion.exiting, |d| {
+                        d.occlude().on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(|this, _, window, cx| this.close_tool_sheet(window, cx)),
+                        )
+                    }),
             )
             .child(surface)
     }

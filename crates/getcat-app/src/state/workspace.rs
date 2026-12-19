@@ -334,8 +334,9 @@ pub struct Workspace {
     /// 工具抽屉的焦点句柄（承接 Esc 关闭，打开时记下之前的焦点，关闭后还原）。
     pub(crate) tool_drawer_focus: FocusHandle,
     tool_drawer_prev_focus: Option<WeakFocusHandle>,
-    /// 每次从收起态打开抽屉时递增，用于驱动滑入动效（已打开时切换功能不重播滑入）。
-    pub(crate) drawer_open_seq: u64,
+    /// Last tool section shown in the drawer, kept while exiting so the close
+    /// animation can finish rendering the drawer contents before unmount.
+    last_open_tool: Option<ToolSection>,
     /// 标题行原地改名用的输入框（窗口里同时只会编辑一个标题，全局一份）。
     pub(crate) title_editor: Entity<InputState>,
     /// 正在改名的是哪个 Tab；None = 标题行在展示状态。提交 / 取消都先清掉它，
@@ -533,7 +534,7 @@ impl Workspace {
             open_tool: None,
             tool_drawer_focus: cx.focus_handle(),
             tool_drawer_prev_focus: None,
-            drawer_open_seq: 0,
+            last_open_tool: None,
             title_editor: cx.new(|cx| InputState::new(window, cx)),
             editing_title: None,
             _subs: Vec::new(),
@@ -5044,9 +5045,9 @@ impl Workspace {
         }
         if self.open_tool.is_none() {
             self.tool_drawer_prev_focus = window.focused(cx).map(|h| h.downgrade());
-            self.drawer_open_seq += 1;
         }
         self.open_tool = Some(section);
+        self.last_open_tool = Some(section);
         self.tool_drawer_focus.focus(window, cx);
         cx.notify();
     }
@@ -5771,8 +5772,19 @@ impl Render for Workspace {
                                         ),
                                 ),
                             )
-                            .when_some(self.open_tool, |container, section| {
-                                container.child(self.render_tool_drawer(section, cx))
+                            .map(|container| {
+                                let drawer_motion = crate::ui::drawer_presence(
+                                    "tool-drawer",
+                                    self.open_tool.is_some(),
+                                    window,
+                                    cx,
+                                );
+                                let drawer_section = self.open_tool.or(self.last_open_tool);
+                                container.when(drawer_motion.should_render, |container| {
+                                    container.when_some(drawer_section, |c, section| {
+                                        c.child(self.render_tool_drawer(section, drawer_motion, cx))
+                                    })
+                                })
                             }),
                     )
                     // 与最左的图标栏对称，固定在最右、从不移动

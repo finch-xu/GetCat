@@ -580,12 +580,19 @@ impl RequestTab {
         let mcp = self.ensure_mcp(window, cx);
         let status = self.render_mcp_status(&mcp, cx);
         let settings = self.mcp_settings_open.then(|| self.render_mcp_settings(cx));
-        let header_presets = (self.mcp_settings_open
-            && self.mcp_settings.transport != McpTransport::Stdio
-            && !self.mcp_remote_import
-            && self.header_presets_open
-            && self.request_section == RequestSection::Headers)
-            .then(|| self.render_header_presets_panel(false, window, cx));
+        let header_presets_motion = crate::ui::drawer_presence(
+            ElementId::from(("header-presets", cx.entity_id().as_u64())),
+            self.mcp_settings_open
+                && self.mcp_settings.transport != McpTransport::Stdio
+                && !self.mcp_remote_import
+                && self.header_presets_open
+                && self.request_section == RequestSection::Headers,
+            window,
+            cx,
+        );
+        let header_presets = header_presets_motion
+            .should_render
+            .then(|| self.render_header_presets_panel(false, header_presets_motion, window, cx));
         v_flex()
             .size_full()
             .min_h_0()

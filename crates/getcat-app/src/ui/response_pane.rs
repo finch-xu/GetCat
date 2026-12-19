@@ -21,12 +21,12 @@ use gpui_kit::component::{
 use gpui_kit::prelude::FluentBuilder as _;
 // 显式导入而非 `use gpui_kit::*`：本文件含 `#[cfg(test)] mod tests`，通配符会引入 gpui 重导出的
 // `#[test]` 属性宏并与标准库同名冲突。编译器报"找不到 X"时把 X 加进这里，不要改回通配符。
-use gpui_kit::base::{Presence, Transition, animation};
+use gpui_kit::base::{Presence, Transition};
 use gpui_kit::{
     Animation, AnimationExt as _, AnyElement, App, AppContext as _, Context, DefiniteLength, Div,
     ElementId, Entity, FontWeight, InteractiveElement, IntoElement, ParentElement, Render, Role,
     ScrollHandle, SharedString, StatefulInteractiveElement, Styled, WeakEntity, Window, bounce,
-    div, ease_in_out, px, relative, rems,
+    div, ease_in_out, relative, rems,
 };
 
 use crate::assets::ICON_WRAP_TEXT;
@@ -49,9 +49,6 @@ use crate::ui::text::{
 };
 use crate::ui::{format_bytes, format_duration, format_live_elapsed_for, status_color};
 use crate::{DiagnoseActiveTab, FindInResponse, SendRequest, ToggleResponseWrap};
-
-/// 响应到达时状态行的入场时长（画布「动效规范」：160 ms，ease_out_cubic）。
-const STATUS_ARRIVAL_DURATION: std::time::Duration = std::time::Duration::from_millis(160);
 use getcat_core::model::{PreOpKind, RenderMode, Ulid, VarScope, VariableSets};
 use getcat_core::ops::OpOutcome;
 use getcat_core::script::ConsoleLevel;
@@ -867,7 +864,9 @@ impl RequestTab {
                     ),
             )
             // 时间轴：状态行之下、页签之上，DNS → 下载一眼看全；进行中实时增长，失败时标出停在哪
-            .when_some(self.render_timeline_strip(cx), |v, strip| v.child(strip))
+            .when_some(self.render_timeline_strip(window, cx), |v, strip| {
+                v.child(strip)
+            })
             .child(
                 h_flex()
                     .h_9()
@@ -1162,7 +1161,7 @@ impl RequestTab {
             ResponseState::Done { body, view, ops } => match section {
                 ResponseSection::Body => self.render_body_view(body, view, filter_output, cx),
                 ResponseSection::Headers => self.render_headers(view, cx),
-                ResponseSection::Advanced => self.render_advanced_info(view, cx),
+                ResponseSection::Advanced => self.render_advanced_info(view, window, cx),
                 ResponseSection::Ops => match ops {
                     Some(report) => render_ops_report(
                         report,
@@ -1441,14 +1440,16 @@ impl RequestTab {
             }
             ResponseState::Done { view, .. } => {
                 let color = status_color(view.meta.status, cx);
-                // 响应到达：状态码与指标淡入并上移 4 px（160 ms）。id 带 generation，
-                // 每次新响应都从头播；Presence 自己读 reduce_motion，减弱动态效果时直接到位。
+                // Response arrival: fade in and slide up by theme `distance_short` using `motion.duration_normal`.
+                // Keying on `generation` replays for each new response; `Presence` handles `reduce_motion`.
+                let motion = cx.theme().motion_tokens().clone();
+                let travel = motion.distance_short.to_pixels(window.rem_size());
                 let arrival = Presence::new(
                     ElementId::from(("response-status", self.generation as usize)),
                     true,
                 )
                 .transition(
-                    Transition::new(STATUS_ARRIVAL_DURATION).ease(animation::ease_out_cubic),
+                    Transition::new(motion.duration_normal).easing(motion.easing_enter.clone()),
                 )
                 .sample(window, cx);
                 // 耗时只写总数：分阶段的拆解在下方的时间轴里
@@ -1458,7 +1459,7 @@ impl RequestTab {
                 let tls = view.meta.connection.as_ref().and_then(|c| c.tls.clone());
                 h_flex()
                     .relative()
-                    .top(px(4. * (1. - arrival.progress)))
+                    .top(travel * (1. - arrival.progress))
                     .opacity(arrival.progress)
                     .gap_3()
                     .items_center()
