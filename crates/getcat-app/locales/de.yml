@@ -57,6 +57,12 @@ color_scheme:
   teal: Tiefes Seepetrol
   slate: Bergschiefer
   indigo: Klassisches Indigo
+  tea: Rösttee
+  terracotta: Terrakotta
+  plum: Rauchpflaume
+  amber: Antikbronze
+  high_contrast: Hoher Kontrast
+  high_contrast_desc: Erhöht den Kontrast von Text, Rahmen und Badges auf WCAG-AAA-Niveau
 language:
   system: Systemsprache
   english: English

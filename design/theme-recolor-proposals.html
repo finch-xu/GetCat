@@ -245,6 +245,17 @@
     flex-wrap: wrap;
     align-items: center;
   }
+  .tabs-sep {
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--page-mute);
+    padding: 2px 7px;
+    border-radius: 6px;
+    background: var(--page-surface-2);
+    border: 1px solid var(--page-line);
+    margin: 0 2px;
+    white-space: nowrap;
+  }
   .scheme-btn {
     appearance: none;
     border: 1px solid var(--page-line);
@@ -957,6 +968,60 @@
     font-size: 11px;
     color: var(--mf);
   }
+  .gc-timeline {
+    padding: 5px 10px 6px;
+    border-bottom: 1px solid var(--bd);
+    background: var(--card);
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+  .gc-tl-bar {
+    height: 5px;
+    border-radius: 3px;
+    background: var(--muted);
+    display: flex;
+    gap: 2px;
+    overflow: hidden;
+  }
+  .gc-tl-bar span {
+    display: block;
+    height: 100%;
+    border-radius: 2px;
+  }
+  .gc-tl-legend {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 4px;
+    font-family: var(--font-mono);
+    font-size: 9px;
+    color: var(--mf);
+    white-space: nowrap;
+  }
+  .gc-tl-legend i {
+    display: inline-block;
+    width: 6px;
+    height: 6px;
+    border-radius: 2px;
+    margin-right: 3px;
+    vertical-align: 0px;
+  }
+  .mini-win .gc-tl-legend { display: none; }
+  .mini-win .gc-timeline { padding: 4px 8px; }
+  .chart-dots {
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+    vertical-align: middle;
+  }
+  .chart-dots i {
+    display: inline-block;
+    width: 14px;
+    height: 12px;
+    border-radius: 3px;
+    border: 1px solid rgba(0, 0, 0, 0.12);
+  }
   .gc-find-input {
     flex: 1;
     background: var(--card);
@@ -1216,9 +1281,9 @@
     <div class="hero-top">
       <div>
         <p class="kicker">GetCat UI Theme Recolor · Chinese Traditional Palette Study</p>
-        <h1>从「靛青」收敛到安静耐看的中国传统色</h1>
+        <h1>从「靛青」收敛到安静耐看的中国传统色（冷暖 10 套方案）</h1>
         <p class="lede">
-          现状主色 <strong>靛青 #1661AB</strong>（深色 <strong>景泰蓝 #2775B6</strong>）OKLCH 彩度高达 <code>0.137</code>，在白瓷与深蓝底面上视觉侵略性较强，容易分散对代码、JSON 与 HTTP 方法徽标的注意力。本设计稿完整实测了你推荐的 <strong>湖水蓝 #B0D5DF</strong>，并同步联动调整卡片底、窗口底、边框、文字、30% 选区与当前行，同时提供 <strong>5 套不同气质的传统色收敛方案</strong> 供实时切换对比。
+          现状主色 <strong>靛青 #1661AB</strong>（深色 <strong>景泰蓝 #2775B6</strong>）OKLCH 彩度高达 <code>0.137</code>，容易分散对代码、JSON 与 HTTP 方法徽标的注意力。本设计稿包含已落地的 <strong>5 套冷色/水墨配色</strong>（默认 <strong>松烟墨韵</strong>，以及湖水蓝、苍蓝玉青、远山蓝灰、靛青）、1 套宋瓷青韵，以及 <strong>新增 4 套低眩光暖色系传统色方案（焙茶檀韵、赭陶砖红、烟红梅韵、秋香古铜）</strong>，并同步展示了按主题联动的 <strong>响应耗时时间轴 5 段色（<code>chart.1..5</code>）</strong>。
         </p>
       </div>
       <div class="hero-meta">
@@ -1293,11 +1358,16 @@
     <div class="scheme-tabs" id="schemeTabs"></div>
     <div class="view-controls">
       <div class="seg" id="viewSeg">
-        <button type="button" data-view="dual" class="active">浅深双屏</button>
+        <button type="button" data-view="dual">浅深双屏</button>
         <button type="button" data-view="compare">与现状 2×2 对比</button>
-        <button type="button" data-view="gallery">全方案全景</button>
+        <button type="button" data-view="gallery" class="active">全方案全景</button>
       </div>
-      <div class="seg" id="galleryModeSeg" style="display:none">
+      <div class="seg" id="galleryFilterSeg">
+        <button type="button" data-gfilter="warm" class="active">暖色系 (4)</button>
+        <button type="button" data-gfilter="shipped">已落地 (5)</button>
+        <button type="button" data-gfilter="all">全部 (10)</button>
+      </div>
+      <div class="seg" id="galleryModeSeg">
         <button type="button" data-gmode="both" class="active">浅+深</button>
         <button type="button" data-gmode="light">仅浅色</button>
         <button type="button" data-gmode="dark">仅深色</button>
@@ -1311,7 +1381,7 @@
   <section id="previewContainer"></section>
   <section class="spec-section" id="specSection"></section>
   <section class="matrix-section">
-    <h3>6 套方案横向决策表</h3>
+    <h3>10 套方案横向决策表（含 4 套暖色系）</h3>
     <p class="sub">点击任意一行可直接切换上方真实界面预览。所有色值均保证主按钮、正文、次要文字、链接、选区及侧栏 HTTP 方法徽标达到 WCAG AA 及以上对比度。</p>
     <div class="table-wrap">
       <table class="matrix">
@@ -1372,6 +1442,7 @@
   const SCHEMES = [
     {
       id: 'current',
+      group: 'shipped',
       short: '现状 · 靛青',
       name: '现状 · 靛青 / 景泰蓝',
       badge: '基准对照',
@@ -1414,6 +1485,7 @@
         sxKey: '#0b5cad', sxStr: '#0a7a55', sxNum: '#a3530b',
         mGet: '#007762', mPost: '#925d0c', mPut: '#226ea2', mPatch: '#6d5ea6', mDel: '#b74131', mWs: '#0b6b8f', mMcp: '#7a4fc4',
         ok: '#4bb39a', st2xx: '#007460',
+        chart: ['#93b5cf', '#6c9bca', '#4b9cd3', '#2775b6', '#1661ab'],
       },
       dark: {
         base: '#131824', baseName: '燕颔蓝',
@@ -1439,10 +1511,12 @@
         sxKey: '#7cb4f0', sxStr: '#7fd1a8', sxNum: '#e8a66a',
         mGet: '#4bb39a', mPost: '#d7a042', mPut: '#6fa8d4', mPatch: '#a596d8', mDel: '#e77968', mWs: '#5fb0d6', mMcp: '#c0a2f2',
         ok: '#4bb39a', st2xx: '#6ccbb2',
+        chart: ['#1e4a73', '#2775b6', '#4b9cd3', '#7ec0ee', '#b2d6f0'],
       }
     },
     {
       id: 'hushuilan-direct',
+      group: 'shipped',
       short: 'A · 湖水蓝直用',
       name: '方案 A · 湖水蓝「冰湖素瓷」（直用 #B0D5DF）',
       badge: '你推荐的色',
@@ -1486,6 +1560,7 @@
         sxKey: '#126e82', sxStr: '#0b7557', sxNum: '#9c5a14',
         mGet: '#007762', mPost: '#925d0c', mPut: '#226ea2', mPatch: '#6d5ea6', mDel: '#b74131', mWs: '#0b6b8f', mMcp: '#7a4fc4',
         ok: '#4bb39a', st2xx: '#007460',
+        chart: ['#b0d5df', '#8abcd1', '#648e93', '#3b818c', '#134857'],
       },
       dark: {
         base: '#111d21', baseName: '墨湖青(调)',
@@ -1511,10 +1586,12 @@
         sxKey: '#8abcd1', sxStr: '#7fd1a8', sxNum: '#e4a76d',
         mGet: '#4bb39a', mPost: '#d7a042', mPut: '#6fa8d4', mPatch: '#a596d8', mDel: '#e77968', mWs: '#5fb0d6', mMcp: '#c0a2f2',
         ok: '#4bb39a', st2xx: '#6ccbb2',
+        chart: ['#2d5863', '#477b86', '#649aa3', '#8abcd1', '#b0d5df'],
       }
     },
     {
       id: 'canglan-lake',
+      group: 'shipped',
       short: 'B · 湖水同源深釉',
       name: '方案 B · 苍蓝玉青（湖水蓝同轴 · 深底白字）',
       badge: '稳健过渡',
@@ -1557,6 +1634,7 @@
         sxKey: '#126e82', sxStr: '#0b7557', sxNum: '#9c5a14',
         mGet: '#007762', mPost: '#925d0c', mPut: '#226ea2', mPatch: '#6d5ea6', mDel: '#b74131', mWs: '#0b6b8f', mMcp: '#7a4fc4',
         ok: '#4bb39a', st2xx: '#007460',
+        chart: ['#b0d5df', '#8abcd1', '#648e93', '#3b818c', '#134857'],
       },
       dark: {
         base: '#111d21', baseName: '墨湖青(调)',
@@ -1582,10 +1660,12 @@
         sxKey: '#8abcd1', sxStr: '#7fd1a8', sxNum: '#e4a76d',
         mGet: '#4bb39a', mPost: '#d7a042', mPut: '#6fa8d4', mPatch: '#a596d8', mDel: '#e77968', mWs: '#5fb0d6', mMcp: '#c0a2f2',
         ok: '#4bb39a', st2xx: '#6ccbb2',
+        chart: ['#2d5863', '#477b86', '#649aa3', '#8abcd1', '#b0d5df'],
       }
     },
     {
       id: 'yuanshan-slate',
+      group: 'shipped',
       short: 'C · 远山蓝灰',
       name: '方案 C · 远山烟雨「战舰灰 / 淡蓝灰 / 晴山蓝」',
       badge: '推荐 · 最耐看',
@@ -1628,6 +1708,7 @@
         sxKey: '#2e5d7d', sxStr: '#0f7356', sxNum: '#9c5a14',
         mGet: '#007762', mPost: '#925d0c', mPut: '#226ea2', mPatch: '#6d5ea6', mDel: '#b74131', mWs: '#0b6b8f', mMcp: '#7a4fc4',
         ok: '#4bb39a', st2xx: '#007460',
+        chart: ['#baccd9', '#8fb2c9', '#6e8fa3', '#556d7c', '#3a4b57'],
       },
       dark: {
         base: '#14191e', baseName: '夜钢蓝(调)',
@@ -1653,10 +1734,12 @@
         sxKey: '#8fb2c9', sxStr: '#82cca6', sxNum: '#e3a86e',
         mGet: '#4bb39a', mPost: '#d7a042', mPut: '#6fa8d4', mPatch: '#a596d8', mDel: '#e77968', mWs: '#5fb0d6', mMcp: '#c0a2f2',
         ok: '#4bb39a', st2xx: '#6ccbb2',
+        chart: ['#384c5c', '#4f697c', '#6d8ba0', '#8fb2c9', '#baccd9'],
       }
     },
     {
       id: 'songci-celadon',
+      group: 'cool',
       short: 'D · 宋瓷青韵',
       name: '方案 D · 宋瓷天青「飞泉绿 / 月白 / 莽丛绿」',
       badge: '护眼辨识度',
@@ -1699,6 +1782,7 @@
         sxKey: '#2b6a64', sxStr: '#2d7548', sxNum: '#9c5a14',
         mGet: '#007762', mPost: '#925d0c', mPut: '#226ea2', mPatch: '#6d5ea6', mDel: '#b74131', mWs: '#0b6b8f', mMcp: '#7a4fc4',
         ok: '#4bb39a', st2xx: '#007460',
+        chart: ['#b9dec9', '#92b3a5', '#69a794', '#497568', '#314a43'],
       },
       dark: {
         base: '#141e1b', baseName: '莽丛绿',
@@ -1724,13 +1808,15 @@
         sxKey: '#8ec4b0', sxStr: '#8fd49c', sxNum: '#e4a76d',
         mGet: '#4bb39a', mPost: '#d7a042', mPut: '#6fa8d4', mPatch: '#a596d8', mDel: '#e77968', mWs: '#5fb0d6', mMcp: '#c0a2f2',
         ok: '#4bb39a', st2xx: '#6ccbb2',
+        chart: ['#2b4a40', '#3d695b', '#568778', '#7ea899', '#a4cab6'],
       }
     },
     {
       id: 'songyan-ink',
+      group: 'shipped',
       short: 'E · 松烟墨韵',
       name: '方案 E · 宣纸松烟「黄昏灰 / 长石灰 / 银白」',
-      badge: '极致去干扰',
+      badge: '当前默认',
       chroma: '0.004',
       chromaDrop: '−97%',
       btnStyle: '纯墨黑 / 素宣纸（零彩色）',
@@ -1770,6 +1856,7 @@
         sxKey: '#2b5b84', sxStr: '#0a7a55', sxNum: '#a3530b',
         mGet: '#007762', mPost: '#925d0c', mPut: '#226ea2', mPatch: '#6d5ea6', mDel: '#b74131', mWs: '#0b6b8f', mMcp: '#7a4fc4',
         ok: '#4bb39a', st2xx: '#007460',
+        chart: ['#b5b2aa', '#94918a', '#72706b', '#52514e', '#333332'],
       },
       dark: {
         base: '#151514', baseName: '乌墨(调)',
@@ -1795,6 +1882,303 @@
         sxKey: '#8db4d9', sxStr: '#7fd1a8', sxNum: '#e8a66a',
         mGet: '#4bb39a', mPost: '#d7a042', mPut: '#6fa8d4', mPatch: '#a596d8', mDel: '#e77968', mWs: '#5fb0d6', mMcp: '#c0a2f2',
         ok: '#4bb39a', st2xx: '#6ccbb2',
+        chart: ['#525350', '#6e6f6b', '#8d8d87', '#b0afa8', '#d6d4cd'],
+      }
+    },
+    {
+      id: 'warm-tea',
+      group: 'warm',
+      short: 'F · 焙茶檀韵',
+      name: '方案 F · 焙茶檀韵「驼色 / 茶褐 / 汉白玉」（暖色推荐）',
+      badge: '暖色 · 最耐看',
+      chroma: '0.061',
+      chromaDrop: '−55%',
+      btnStyle: '沉静焙茶褐 + 白字',
+      surfaceMood: '温润宣纸米（汉白玉 / 焙茶炭墨）',
+      fitFor: '喜欢纸质书与咖啡馆的温润氛围，零蓝光、8 小时极护眼',
+      desc: '最克制耐看的东方暖茶体系：主色取 zhongguose.com 的「驼色 #66462A」（悬停落回「茶褐 #5D3D21」，OKLCH C=0.061），浅色窗口底带极淡的「汉白玉 #F4F1EC」米韵，深色底板是温暖无蓝光的焙茶炭墨（#171411 / #211C18），链接与光标用柔和的「杏仁暖茶 #C9A882」。长时间看代码温和舒适，不抢语义色。',
+      notes: '响应耗时时间轴同步为五阶茶褐渐变，完全告别刺眼亮蓝；HTTP 方法色在暖米底上仍全部 ≥ 4.88:1。',
+      swatches: [
+        { name: '驼色', py: 'tuose', hex: '#66462a', role: '浅色主色 / 链接 / 光标', fg: '#fff' },
+        { name: '茶褐', py: 'chahe', hex: '#5d3d21', role: '浅色悬停 / 深沉茶韵', fg: '#fff' },
+        { name: '暖焙茶(调)', py: 'beicha', hex: '#8a6442', role: '深色主色（白字 5.3:1）', fg: '#fff' },
+        { name: '杏仁茶(调)', py: 'xingren', hex: '#c9a882', role: '深色链接 / 焦点 / 光标', fg: '#171411' },
+        { name: '汉白玉(调)', py: 'hanbaiyu', hex: '#f4f1ec', role: '浅色窗口底 / 暖米侧栏', fg: '#241c15' },
+        { name: '焙茶墨(调)', py: 'chamo', hex: '#211c18', role: '深色卡片 / 编辑器底', fg: '#eae3da' },
+      ],
+      light: {
+        base: '#f4f1ec', baseName: '淡汉白玉(调)',
+        card: '#ffffff', cardName: '素白',
+        muted: '#ece6de', mutedName: '调和茶雾',
+        headBg: '#f8f5f1',
+        sideAcc: '#e7dfd5',
+        bd: '#e6dfd5', bdName: '珍珠暖灰(调)',
+        fg: '#241c15', fgName: '深茶墨(调)',
+        mf: '#63564b', mfName: '淡松烟(浅)',
+        pri: '#66462a', priName: '驼色',
+        priFg: '#ffffff', priFgName: '素白',
+        priHov: '#5d3d21', priHovName: '茶褐',
+        priAct: '#4a3019', priActName: '古铜深褐(调)',
+        link: '#66462a', linkName: '驼色',
+        ring: '#826346',
+        caret: '#66462a', caretName: '驼色',
+        selSrc: '#826346', selSrcName: '浅茶褐(调)',
+        rowSrc: '#a88a6d', rowSrcName: '浅驼 12%', rowA: 0.12,
+        rowBd: '#826346',
+        btnBg: '#ffffff',
+        hit: '#ded6cc',
+        sxKey: '#754c29', sxStr: '#1d7352', sxNum: '#9c5a14',
+        mGet: '#007762', mPost: '#925d0c', mPut: '#226ea2', mPatch: '#6d5ea6', mDel: '#b74131', mWs: '#0b6b8f', mMcp: '#7a4fc4',
+        ok: '#4bb39a', st2xx: '#007460',
+        chart: ['#d4c4b7', '#b89f87', '#997c5e', '#7a5a3d', '#5d3d21'],
+      },
+      dark: {
+        base: '#171411', baseName: '炭焙墨(调)',
+        card: '#211c18', cardName: '焙茶墨(调)',
+        muted: '#2b2520', mutedName: '焦茶灰(调)',
+        headBg: '#25201b',
+        sideAcc: '#26201b',
+        bd: '#332c25', bdName: '暗松烟(调)',
+        fg: '#eae3da', fgName: '暖宣白(调)',
+        mf: '#ada092', mfName: '淡银灰(调)',
+        pri: '#8a6442', priName: '暖焙茶(调)',
+        priFg: '#ffffff', priFgName: '素白',
+        priHov: '#9c734e', priHovName: '浅焙茶(调)',
+        priAct: '#775537', priActName: '深焙茶(调)',
+        link: '#c9a882', linkName: '杏仁茶(调)',
+        ring: '#c9a882',
+        caret: '#dec3a2', caretName: '晓茶(调)',
+        selSrc: '#9c7a58', selSrcName: '茶金(调)',
+        rowSrc: '#9c7a58', rowSrcName: '茶金 15%', rowA: 0.15,
+        rowBd: '#c9a882',
+        btnBg: '#29231d',
+        hit: '#3e352d',
+        sxKey: '#d1b08a', sxStr: '#87cfa2', sxNum: '#e6a96b',
+        mGet: '#4bb39a', mPost: '#d7a042', mPut: '#6fa8d4', mPatch: '#a596d8', mDel: '#e77968', mWs: '#5fb0d6', mMcp: '#c0a2f2',
+        ok: '#4bb39a', st2xx: '#6ccbb2',
+        chart: ['#4f3d2d', '#6e533c', '#8f6e50', '#b08e6d', '#d1b392'],
+      }
+    },
+    {
+      id: 'warm-terracotta',
+      group: 'warm',
+      short: 'G · 赭陶砖红',
+      name: '方案 G · 赭陶砖红「淡土黄 / 橡树棕 / 草珠红」',
+      badge: '暖色 · 人文温度',
+      chroma: '0.090',
+      chromaDrop: '−34%',
+      btnStyle: '紫砂陶红 + 白字',
+      surfaceMood: '暖陶纸韵（淡草珠红 / 暖炭褐）',
+      fitFor: '喜欢 Claude 式陶土暖红的人文温度与高级器物感',
+      desc: '取意紫砂陶壶与古建红砖的收敛暖红：主色源自 zhongguose.com「淡土黄 #8C4B31」与「橡树棕 #773D31」调和成的「赭陶红 #854832」（白字对比 7.07:1），浅色窗口底渗入一丝「草珠红 #F5F0ED」的暖陶底韵，深色用暖陶炭底（#181312 / #221B19）配「暖陶橘褐 #A35D44」与「落日陶 #D6957C」高亮。既有辨识度，又比亮橙/亮红沉稳得多。',
+      notes: '与高饱和正红（DELETE 危险色）拉开色相与彩度差：陶红偏暖赭褐，删除色偏冷朱红，不会误判为报错。',
+      swatches: [
+        { name: '赭陶红(调)', py: 'dantuhuang', hex: '#854832', role: '浅色主色（白字 7.1:1）', fg: '#fff' },
+        { name: '橡树棕', py: 'xiangshuzong', hex: '#773d31', role: '浅色悬停 / 链接', fg: '#fff' },
+        { name: '暖陶褐(调)', py: 'nuantao', hex: '#a35d44', role: '深色主色（白字 5.0:1）', fg: '#fff' },
+        { name: '落日陶(调)', py: 'luoritao', hex: '#d6957c', role: '深色链接 / 焦点 / 光标', fg: '#181312' },
+        { name: '草珠红(调)', py: 'caozhuhong', hex: '#f5f0ed', role: '浅色窗口底 / 暖陶侧栏', fg: '#261916' },
+        { name: '暗陶墨(调)', py: 'antaomo', hex: '#221b19', role: '深色卡片 / 编辑器底', fg: '#ece2de' },
+      ],
+      light: {
+        base: '#f5f0ed', baseName: '淡草珠红(调)',
+        card: '#ffffff', cardName: '素白',
+        muted: '#ede5e0', mutedName: '调和陶雾',
+        headBg: '#f9f5f3',
+        sideAcc: '#e8ddd7',
+        bd: '#e8ddd8', bdName: '浅陶灰(调)',
+        fg: '#261916', fgName: '深陶墨(调)',
+        mf: '#66534e', mfName: '石板灰(调)',
+        pri: '#854832', priName: '赭陶红(调)',
+        priFg: '#ffffff', priFgName: '素白',
+        priHov: '#773d31', priHovName: '橡树棕',
+        priAct: '#652b1c', priActName: '可可棕',
+        link: '#773d31', linkName: '橡树棕',
+        ring: '#9e5e46',
+        caret: '#854832', caretName: '赭陶红',
+        selSrc: '#9e5e46', selSrcName: '浅赭陶(调)',
+        rowSrc: '#b87f69', rowSrcName: '陶粉 12%', rowA: 0.12,
+        rowBd: '#9e5e46',
+        btnBg: '#ffffff',
+        hit: '#e0d5d0',
+        sxKey: '#854832', sxStr: '#167355', sxNum: '#9c5a14',
+        mGet: '#007762', mPost: '#925d0c', mPut: '#226ea2', mPatch: '#6d5ea6', mDel: '#b74131', mWs: '#0b6b8f', mMcp: '#7a4fc4',
+        ok: '#4bb39a', st2xx: '#007460',
+        chart: ['#dec0b4', '#c79886', '#ad725b', '#91543d', '#713825'],
+      },
+      dark: {
+        base: '#181312', baseName: '暗陶夜(调)',
+        card: '#221b19', cardName: '暗陶墨(调)',
+        muted: '#2d2421', mutedName: '焦陶灰(调)',
+        headBg: '#261f1d',
+        sideAcc: '#271f1d',
+        bd: '#362b28', bdName: '暗铁灰(调)',
+        fg: '#ece2de', fgName: '浅草珠(调)',
+        mf: '#b29f98', mfName: '暖灰(调)',
+        pri: '#a35d44', priName: '暖陶褐(调)',
+        priFg: '#ffffff', priFgName: '素白',
+        priHov: '#b56c52', priHovName: '浅陶褐(调)',
+        priAct: '#8f4f38', priActName: '深陶褐(调)',
+        link: '#d6957c', linkName: '落日陶(调)',
+        ring: '#d6957c',
+        caret: '#e6b19c', caretName: '浅陶粉(调)',
+        selSrc: '#a8674f', selSrcName: '砖陶(调)',
+        rowSrc: '#a8674f', rowSrcName: '砖陶 15%', rowA: 0.15,
+        rowBd: '#d6957c',
+        btnBg: '#2b2220',
+        hit: '#423430',
+        sxKey: '#db9c84', sxStr: '#87cfa2', sxNum: '#e6b06b',
+        mGet: '#4bb39a', mPost: '#d7a042', mPut: '#6fa8d4', mPatch: '#a596d8', mDel: '#e77968', mWs: '#5fb0d6', mMcp: '#c0a2f2',
+        ok: '#4bb39a', st2xx: '#6ccbb2',
+        chart: ['#573529', '#784838', '#9c604b', '#bd7e67', '#dba38d'],
+      }
+    },
+    {
+      id: 'warm-plum',
+      group: 'warm',
+      short: 'H · 烟红梅韵',
+      name: '方案 H · 烟红梅韵「烟红 / 鼠背灰 / 暮云灰」',
+      badge: '暖色 · 雅致书卷',
+      chroma: '0.070',
+      chromaDrop: '−49%',
+      btnStyle: '暗梅烟红 + 白字',
+      surfaceMood: '藕荷烟雾（淡藤萝灰 / 古鼎暗梅）',
+      fitFor: '偏爱柔和低饱和的莫兰迪玫瑰/梅染气质，雅致而不甜腻',
+      desc: '取自中国传统植物染里的「烟红 #894E54」「鼠背灰 #73575C」与「暮云灰 #4F383E」：把红色压入灰调烟雾之中，既保留淡淡的暖意与优雅书卷感，又克制得像旧宣纸上的朱印余韵。深色用「古鼎灰」系暗梅炭底（#181315 / #221B1E）搭「藕荷烟粉 #CFA0A6」高亮，在开发者工具里极其独特。',
+      notes: '彩度仅 0.070（比现状低近一半），在浅/深两种模式下都呈现柔和的低对比呼吸感。',
+      swatches: [
+        { name: '烟红(调)', py: 'yanhong', hex: '#7e4b52', role: '浅色主色（白字 7.0:1）', fg: '#fff' },
+        { name: '鼠背灰', py: 'shubeihui', hex: '#73575c', role: '浅色次调 / 柔和梅灰', fg: '#fff' },
+        { name: '暮云灰', py: 'muyunhui', hex: '#4f383e', role: '浅色按下 / 深暗梅墨', fg: '#fff' },
+        { name: '暖烟梅(调)', py: 'yanmei', hex: '#945a63', role: '深色主色（白字 5.4:1）', fg: '#fff' },
+        { name: '藕荷粉(调)', py: 'ouhefen', hex: '#cfa0a6', role: '深色链接 / 焦点 / 光标', fg: '#181315' },
+        { name: '古鼎暗(调)', py: 'gudinghui', hex: '#221b1e', role: '深色卡片 / 编辑器底', fg: '#ebe1e4' },
+      ],
+      light: {
+        base: '#f4eff0', baseName: '淡藤萝灰(调)',
+        card: '#ffffff', cardName: '素白',
+        muted: '#ebe3e5', mutedName: '调和梅雾',
+        headBg: '#f8f5f6',
+        sideAcc: '#e6dce0',
+        bd: '#e6dcdf', bdName: '淡藕灰(调)',
+        fg: '#24191c', fgName: '深暮云(调)',
+        mf: '#635256', mfName: '鼠背灰(深)',
+        pri: '#7e4b52', priName: '烟红(调)',
+        priFg: '#ffffff', priFgName: '素白',
+        priHov: '#6b3e45', priHovName: '深烟红(调)',
+        priAct: '#4f383e', priActName: '暮云灰',
+        link: '#73454c', linkName: '暗烟红(调)',
+        ring: '#8e5e65',
+        caret: '#7e4b52', caretName: '烟红',
+        selSrc: '#8e5e65', selSrcName: '浅烟红(调)',
+        rowSrc: '#ad8087', rowSrcName: '藕荷 12%', rowA: 0.12,
+        rowBd: '#8e5e65',
+        btnBg: '#ffffff',
+        hit: '#dfd6d8',
+        sxKey: '#7e4b52', sxStr: '#167355', sxNum: '#9c5a14',
+        mGet: '#007762', mPost: '#925d0c', mPut: '#226ea2', mPatch: '#6d5ea6', mDel: '#b74131', mWs: '#0b6b8f', mMcp: '#7a4fc4',
+        ok: '#4bb39a', st2xx: '#007460',
+        chart: ['#dbbfc3', '#c299a0', '#a6747d', '#87545d', '#633840'],
+      },
+      dark: {
+        base: '#181315', baseName: '夜古鼎(调)',
+        card: '#221b1e', cardName: '古鼎暗(调)',
+        muted: '#2c2327', mutedName: '暗梅灰(调)',
+        headBg: '#261f22',
+        sideAcc: '#271f23',
+        bd: '#352b2f', bdName: '暮灰(调)',
+        fg: '#ebe1e4', fgName: '浅藤萝(调)',
+        mf: '#b09ea4', mfName: '芦灰(浅)',
+        pri: '#945a63', priName: '暖烟梅(调)',
+        priFg: '#ffffff', priFgName: '素白',
+        priHov: '#a66872', priHovName: '浅烟梅(调)',
+        priAct: '#804c54', priActName: '深烟梅(调)',
+        link: '#cfa0a6', linkName: '藕荷粉(调)',
+        ring: '#cfa0a6',
+        caret: '#e0b9be', caretName: '浅藕荷(调)',
+        selSrc: '#9c6972', selSrcName: '暗藕荷(调)',
+        rowSrc: '#9c6972', rowSrcName: '暗藕荷 15%', rowA: 0.15,
+        rowBd: '#cfa0a6',
+        btnBg: '#2a2226',
+        hit: '#403338',
+        sxKey: '#d4a3aa', sxStr: '#87cfa2', sxNum: '#e6b06b',
+        mGet: '#4bb39a', mPost: '#d7a042', mPut: '#6fa8d4', mPatch: '#a596d8', mDel: '#e77968', mWs: '#5fb0d6', mMcp: '#c0a2f2',
+        ok: '#4bb39a', st2xx: '#6ccbb2',
+        chart: ['#523238', '#70444c', '#915d66', '#b37e87', '#d4a5ad'],
+      }
+    },
+    {
+      id: 'warm-amber',
+      group: 'warm',
+      short: 'I · 秋香古铜',
+      name: '方案 I · 秋香古铜「龟背黄 / 苍黄 / 荔肉白」',
+      badge: '暖色 · 宣纸古韵',
+      chroma: '0.060',
+      chromaDrop: '−56%',
+      btnStyle: '沉稳古铜金 + 白字',
+      surfaceMood: '古籍宣纸（淡荔肉白 / 暗青铜墨）',
+      fitFor: '偏爱暖金琥珀与古籍宣纸质感，比红褐更中性、偏柔和暖光',
+      desc: '灵感来自古籍宣纸与青铜器包浆：主色取 zhongguose.com「龟背黄 #826B48」压沉半档的「古铜秋香 #735C38」（白字对比 6.33:1），彩度仅 0.060，毫无刺眼亮黄感；浅色窗口底带极淡的「荔肉白 #F4F2EB」古纸气息，深色用沉静古铜炭底（#171511 / #201D17）配「暖金沙 #C9B282」点亮链接与光标，像在台灯暖光下工作。',
+      notes: '兼顾了「松烟墨韵」的低干扰与暖色调的温厚感，在冷光办公显示器上尤其舒服。',
+      swatches: [
+        { name: '秋香铜(调)', py: 'guibeihuang', hex: '#735c38', role: '浅色主色（白字 6.3:1）', fg: '#fff' },
+        { name: '古铜绿', py: 'gutonglv', hex: '#533c1b', role: '浅色按下 / 沉古铜', fg: '#fff' },
+        { name: '暖古铜(调)', py: 'canghuang', hex: '#856b40', role: '深色主色（白字 5.0:1）', fg: '#fff' },
+        { name: '暖金沙(调)', py: 'bailingniao', hex: '#c9b282', role: '深色链接 / 焦点 / 光标', fg: '#171511' },
+        { name: '荔肉白(调)', py: 'liroubai', hex: '#f4f2eb', role: '浅色窗口底 / 古纸侧栏', fg: '#221e15' },
+        { name: '青铜墨(调)', py: 'qingtongmo', hex: '#201d17', role: '深色卡片 / 编辑器底', fg: '#eae5d9' },
+      ],
+      light: {
+        base: '#f4f2eb', baseName: '淡荔肉白(调)',
+        card: '#ffffff', cardName: '素白',
+        muted: '#ece8dc', mutedName: '调和纸灰',
+        headBg: '#f8f6f1',
+        sideAcc: '#e6e0d2',
+        bd: '#e5e0d3', bdName: '淡浅灰(调)',
+        fg: '#221e15', fgName: '古墨褐(调)',
+        mf: '#615a4a', mfName: '蟹壳灰(调)',
+        pri: '#735c38', priName: '秋香铜(调)',
+        priFg: '#ffffff', priFgName: '素白',
+        priHov: '#614c2c', priHovName: '深秋香(调)',
+        priAct: '#533c1b', priActName: '古铜绿',
+        link: '#6e5732', linkName: '沉古铜(调)',
+        ring: '#8b734c',
+        caret: '#735c38', caretName: '秋香铜',
+        selSrc: '#8b734c', selSrcName: '浅龟背(调)',
+        rowSrc: '#ad9670', rowSrcName: '秋香 12%', rowA: 0.12,
+        rowBd: '#8b734c',
+        btnBg: '#ffffff',
+        hit: '#ded9cc',
+        sxKey: '#735c38', sxStr: '#167355', sxNum: '#9c5a14',
+        mGet: '#007762', mPost: '#925d0c', mPut: '#226ea2', mPatch: '#6d5ea6', mDel: '#b74131', mWs: '#0b6b8f', mMcp: '#7a4fc4',
+        ok: '#4bb39a', st2xx: '#007460',
+        chart: ['#d8ccb4', '#bfb08f', '#a18e67', '#826b48', '#5e4b2d'],
+      },
+      dark: {
+        base: '#171511', baseName: '暗铜夜(调)',
+        card: '#201d17', cardName: '青铜墨(调)',
+        muted: '#2a261e', mutedName: '焦铜灰(调)',
+        headBg: '#24211a',
+        sideAcc: '#25211a',
+        bd: '#322e24', bdName: '暗蟹壳(调)',
+        fg: '#eae5d9', fgName: '淡荔白(调)',
+        mf: '#aca391', mfName: '百灵灰(调)',
+        pri: '#856b40', priName: '暖古铜(调)',
+        priFg: '#ffffff', priFgName: '素白',
+        priHov: '#967a4b', priHovName: '浅古铜(调)',
+        priAct: '#735c38', priActName: '秋香铜',
+        link: '#c9b282', linkName: '暖金沙(调)',
+        ring: '#c9b282',
+        caret: '#decba2', caretName: '淡宣金(调)',
+        selSrc: '#967f52', selSrcName: '古金(调)',
+        rowSrc: '#967f52', rowSrcName: '古金 15%', rowA: 0.15,
+        rowBd: '#c9b282',
+        btnBg: '#29251d',
+        hit: '#3d372c',
+        sxKey: '#cfba8b', sxStr: '#87cfa2', sxNum: '#e6b06b',
+        mGet: '#4bb39a', mPost: '#d7a042', mPut: '#6fa8d4', mPatch: '#a596d8', mDel: '#e77968', mWs: '#5fb0d6', mMcp: '#c0a2f2',
+        ok: '#4bb39a', st2xx: '#6ccbb2',
+        chart: ['#4d422c', '#6b5b3c', '#8c774f', '#ad966b', '#cfba8f'],
       }
     }
   ];
@@ -1802,8 +2186,9 @@
   /* =========================================================
      STATE
      ========================================================= */
-  let activeId = 'hushuilan-direct';
-  let viewMode = 'dual'; // 'dual' | 'compare' | 'gallery'
+  let activeId = 'warm-tea';
+  let viewMode = 'gallery'; // 'dual' | 'compare' | 'gallery'
+  let galleryFilter = 'warm'; // 'warm' | 'shipped' | 'all'
   let galleryMode = 'both'; // 'both' | 'light' | 'dark'
   let activeReqIdx = 0;
 
@@ -1866,6 +2251,11 @@
         `--st-2xx:${t.st2xx}`,
         `--ok-tint:${okTint}`,
         `--ok-border:${okBorder}`,
+        `--ch1:${t.chart[0]}`,
+        `--ch2:${t.chart[1]}`,
+        `--ch3:${t.chart[2]}`,
+        `--ch4:${t.chart[3]}`,
+        `--ch5:${t.chart[4]}`,
       ].join(';')
     };
   }
@@ -1999,6 +2389,22 @@
                     <span>142 ms</span>
                   </div>
                 </div>
+                <div class="gc-timeline" title="响应耗时时间轴（DNS / Connect / TLS / Wait / Download，对应 theme.json 的 chart.1..5）">
+                  <div class="gc-tl-bar">
+                    <span style="width:10%;background:var(--ch1)"></span>
+                    <span style="width:14%;background:var(--ch2)"></span>
+                    <span style="width:20%;background:var(--ch3)"></span>
+                    <span style="width:42%;background:var(--ch4)"></span>
+                    <span style="width:14%;background:var(--ch5)"></span>
+                  </div>
+                  <div class="gc-tl-legend">
+                    <span><i style="background:var(--ch1)"></i>DNS 12</span>
+                    <span><i style="background:var(--ch2)"></i>TCP 18</span>
+                    <span><i style="background:var(--ch3)"></i>TLS 29</span>
+                    <span><i style="background:var(--ch4)"></i>TTFB 64</span>
+                    <span><i style="background:var(--ch5)"></i>DL 19ms</span>
+                  </div>
+                </div>
                 <div class="gc-find">
                   <div class="gc-find-input">
                     <span>order_id<span class="gc-caret"></span></span>
@@ -2038,13 +2444,16 @@
 
   function renderTabs() {
     const el = document.getElementById('schemeTabs');
-    el.innerHTML = SCHEMES.map(s => `
+    const coolAndInk = SCHEMES.filter(s => s.group !== 'warm');
+    const warm = SCHEMES.filter(s => s.group === 'warm');
+    const btn = (s) => `
       <button type="button" class="scheme-btn${s.id === activeId ? ' active' : ''}" data-scheme="${s.id}">
         <span class="dual-dot"><i style="background:${s.light.pri}"></i><i style="background:${s.dark.pri}"></i></span>
         <span>${s.short}</span>
-        ${s.id === 'yuanshan-slate' || s.id === 'hushuilan-direct' ? `<span class="rec">${s.id === 'hushuilan-direct' ? '你选的' : '推荐'}</span>` : ''}
+        ${s.id === 'songyan-ink' ? '<span class="rec">默认</span>' : (s.id === 'warm-tea' ? '<span class="rec">暖推</span>' : '')}
       </button>
-    `).join('');
+    `;
+    el.innerHTML = coolAndInk.map(btn).join('') + '<span class="tabs-sep">新增暖色系</span>' + warm.map(btn).join('');
   }
 
   function renderBanner() {
@@ -2072,6 +2481,7 @@
     const sel = getScheme(activeId);
 
     document.getElementById('galleryModeSeg').style.display = viewMode === 'gallery' ? 'inline-flex' : 'none';
+    document.getElementById('galleryFilterSeg').style.display = viewMode === 'gallery' ? 'inline-flex' : 'none';
 
     if (viewMode === 'dual') {
       const lv = winStyleVars(sel.light, 'light');
@@ -2127,9 +2537,14 @@
         </div>
       `;
     } else {
+      const list = galleryFilter === 'warm'
+        ? SCHEMES.filter(s => s.group === 'warm')
+        : galleryFilter === 'shipped'
+          ? SCHEMES.filter(s => s.group === 'shipped')
+          : SCHEMES;
       container.innerHTML = `
         <div class="preview-grid gallery">
-          ${SCHEMES.map(s => `
+          ${list.map(s => `
             <div class="gallery-card${s.id === activeId ? ' selected' : ''}" data-pick-scheme="${s.id}">
               <div class="gallery-head">
                 <h3>
@@ -2189,6 +2604,7 @@
       ['边框 border / input.border', `${cur.light.bd.toUpperCase()} / ${cur.dark.bd.toUpperCase()}`, cell(L.bdName, L.bd), cell(D.bdName, D.bd), '—'],
       ['正文 foreground', `${cur.light.fg.toUpperCase()} / ${cur.dark.fg.toUpperCase()}`, cell(L.fgName, L.fg), cell(D.fgName, D.fg), `${cr(L.fg, L.card)} / ${cr(D.fg, D.card)} AAA`],
       ['次要文字 muted.foreground', `${cur.light.mf.toUpperCase()} / ${cur.dark.mf.toUpperCase()}`, cell(L.mfName, L.mf), cell(D.mfName, D.mf), `${cr(L.mf, L.card)} / ${cr(D.mf, D.card)} AA+`],
+      ['耗时时间轴 chart.1..5', '旧版默认电光蓝', `<span class="chart-dots">${L.chart.map(c => `<i style="background:${c}" title="${c}"></i>`).join('')}</span>`, `<span class="chart-dots">${D.chart.map(c => `<i style="background:${c}" title="${c}"></i>`).join('')}</span>`, '随方案联动'],
     ];
 
     document.getElementById('specSection').innerHTML = `
@@ -2285,6 +2701,13 @@
     if (gBtn) {
       galleryMode = gBtn.dataset.gmode;
       document.querySelectorAll('#galleryModeSeg button').forEach(b => b.classList.toggle('active', b === gBtn));
+      renderPreviews();
+      return;
+    }
+    const fBtn = e.target.closest('[data-gfilter]');
+    if (fBtn) {
+      galleryFilter = fBtn.dataset.gfilter;
+      document.querySelectorAll('#galleryFilterSeg button').forEach(b => b.classList.toggle('active', b === fBtn));
       renderPreviews();
       return;
     }

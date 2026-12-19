@@ -148,6 +148,11 @@ pub fn color_scheme_label(scheme: ColorScheme) -> SharedString {
         ColorScheme::Teal => tr!("color_scheme.teal"),
         ColorScheme::Slate => tr!("color_scheme.slate"),
         ColorScheme::Indigo => tr!("color_scheme.indigo"),
+        ColorScheme::Tea => tr!("color_scheme.tea"),
+        ColorScheme::Terracotta => tr!("color_scheme.terracotta"),
+        ColorScheme::Plum => tr!("color_scheme.plum"),
+        ColorScheme::Amber => tr!("color_scheme.amber"),
+        ColorScheme::HighContrast => tr!("color_scheme.high_contrast"),
     }
 }
 

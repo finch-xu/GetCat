@@ -85,8 +85,52 @@ const fn scheme_spec(scheme: ColorScheme) -> SchemeSpec {
             light_swatch: 0x1661ab,
             dark_swatch: 0x2775b6,
         },
+        ColorScheme::Tea => SchemeSpec {
+            light_name: "GetCat Tea Light",
+            dark_name: "GetCat Tea Dark",
+            light_editor_bg: 0xffffff,
+            dark_editor_bg: 0x211c18,
+            light_swatch: 0x66462a,
+            dark_swatch: 0x8a6442,
+        },
+        ColorScheme::Terracotta => SchemeSpec {
+            light_name: "GetCat Terracotta Light",
+            dark_name: "GetCat Terracotta Dark",
+            light_editor_bg: 0xffffff,
+            dark_editor_bg: 0x221b19,
+            light_swatch: 0x854832,
+            dark_swatch: 0xa35d44,
+        },
+        ColorScheme::Plum => SchemeSpec {
+            light_name: "GetCat Plum Light",
+            dark_name: "GetCat Plum Dark",
+            light_editor_bg: 0xffffff,
+            dark_editor_bg: 0x221b1e,
+            light_swatch: 0x7e4b52,
+            dark_swatch: 0x945a63,
+        },
+        ColorScheme::Amber => SchemeSpec {
+            light_name: "GetCat Amber Light",
+            dark_name: "GetCat Amber Dark",
+            light_editor_bg: 0xffffff,
+            dark_editor_bg: 0x201d17,
+            light_swatch: 0x735c38,
+            dark_swatch: 0x856b40,
+        },
+        ColorScheme::HighContrast => SchemeSpec {
+            light_name: "GetCat High Contrast Light",
+            dark_name: "GetCat High Contrast Dark",
+            light_editor_bg: 0xffffff,
+            dark_editor_bg: 0x141414,
+            light_swatch: 0x000000,
+            dark_swatch: 0xffffff,
+        },
     }
 }
+
+struct ActiveColorScheme(ColorScheme);
+
+impl Global for ActiveColorScheme {}
 
 /// Representative `(light, dark)` swatch colors for rendering color-scheme previews in Settings.
 pub fn scheme_swatches(scheme: ColorScheme) -> (Hsla, Hsla) {
@@ -174,6 +218,50 @@ const DARK_PALETTE: Palette = Palette {
     status_5xx: 0xe58474,
 };
 
+/// Dedicated WCAG AAA (`>= 7.0:1`) method and protocol badge palette used when
+/// [`ColorScheme::HighContrast`] is active.
+const HIGH_CONTRAST_LIGHT_PALETTE: Palette = Palette {
+    method_get: 0x005742,
+    method_post: 0x6e3e00,
+    method_put: 0x004488,
+    method_patch: 0x4c2d8f,
+    method_delete: 0x8f1005,
+    method_other: 0x2e353d,
+    ws: 0x004a6b,
+    mcp: 0x53259e,
+    diag: 0x7d1444,
+    grpc: 0x00524c,
+    socketio: 0x752d00,
+    mqtt: 0x145410,
+    stun_turn: 0x424700,
+    webrtc: 0x1b309e,
+    status_2xx: 0x00523e,
+    status_3xx: 0x462887,
+    status_4xx: 0x693b00,
+    status_5xx: 0x8a0d04,
+};
+
+const HIGH_CONTRAST_DARK_PALETTE: Palette = Palette {
+    method_get: 0x63e6be,
+    method_post: 0xffd43b,
+    method_put: 0x74c0fc,
+    method_patch: 0xd0bfff,
+    method_delete: 0xff8787,
+    method_other: 0xced4da,
+    ws: 0x66d9e8,
+    mcp: 0xdaafff,
+    diag: 0xfaa2c1,
+    grpc: 0x63e6d6,
+    socketio: 0xffc078,
+    mqtt: 0x8ce99a,
+    stun_turn: 0xe9f56c,
+    webrtc: 0x91a7ff,
+    status_2xx: 0x63e6be,
+    status_3xx: 0xd0bfff,
+    status_4xx: 0xffd43b,
+    status_5xx: 0xff8787,
+};
+
 impl Palette {
     pub fn method(&self, method: Method) -> Hsla {
         rgb(match method {
@@ -236,10 +324,14 @@ fn with_highlight(
 
 /// 当前主题模式对应的产品调色板。
 pub fn palette(cx: &App) -> &'static Palette {
-    if cx.theme().is_dark() {
-        &DARK_PALETTE
-    } else {
-        &LIGHT_PALETTE
+    let high_contrast = cx
+        .try_global::<ActiveColorScheme>()
+        .is_some_and(|s| s.0 == ColorScheme::HighContrast);
+    match (high_contrast, cx.theme().is_dark()) {
+        (true, true) => &HIGH_CONTRAST_DARK_PALETTE,
+        (true, false) => &HIGH_CONTRAST_LIGHT_PALETTE,
+        (false, true) => &DARK_PALETTE,
+        (false, false) => &LIGHT_PALETTE,
     }
 }
 
@@ -430,6 +522,7 @@ pub fn apply_color_scheme(scheme: ColorScheme, cx: &mut App) {
         return;
     };
 
+    cx.set_global(ActiveColorScheme(scheme));
     let theme = Theme::global_mut(cx);
     theme.light_theme = with_highlight(
         &light,
@@ -718,6 +811,11 @@ mod tests {
                 (ColorScheme::Teal, 0x1f6170, 0x3b7884, 0x18272c),
                 (ColorScheme::Slate, 0x495c69, 0x556d7c, 0x1b2229),
                 (ColorScheme::Indigo, 0x1661ab, 0x2775b6, 0x1c2938),
+                (ColorScheme::Tea, 0x66462a, 0x8a6442, 0x211c18),
+                (ColorScheme::Terracotta, 0x854832, 0xa35d44, 0x221b19),
+                (ColorScheme::Plum, 0x7e4b52, 0x945a63, 0x221b1e),
+                (ColorScheme::Amber, 0x735c38, 0x856b40, 0x201d17),
+                (ColorScheme::HighContrast, 0x003d99, 0x7cc4ff, 0x141414),
             ];
             for (scheme, light_pri, dark_pri, dark_bg) in expected {
                 apply_color_scheme(scheme, cx);
@@ -767,6 +865,23 @@ mod tests {
                 (ColorScheme::Teal, 0x126e82, 0xb8d4da, 0x648e93, 0x2f464b),
                 (ColorScheme::Slate, 0x5e7987, 0xcfd7db, 0x5e7987, 0x2f3c45),
                 (ColorScheme::Indigo, 0x1661ab, 0xb9d0e6, 0x4b9cd3, 0x2a4c66),
+                (ColorScheme::Tea, 0x826346, 0xdad0c8, 0x9c7a58, 0x46382b),
+                (
+                    ColorScheme::Terracotta,
+                    0x9e5e46,
+                    0xe2cfc8,
+                    0xa8674f,
+                    0x4a3229,
+                ),
+                (ColorScheme::Plum, 0x8e5e65, 0xddcfd1, 0x9c6972, 0x473237),
+                (ColorScheme::Amber, 0x8b734c, 0xdcd5c9, 0x967f52, 0x433a29),
+                (
+                    ColorScheme::HighContrast,
+                    0x003d99,
+                    0xb2c5e0,
+                    0x7cc4ff,
+                    0x33495a,
+                ),
             ];
             for (scheme, light_src, light_blend, dark_src, dark_blend) in cases {
                 apply_color_scheme(scheme, cx);
@@ -783,6 +898,113 @@ mod tests {
                 assert_eq!(hex(cx.theme().selection), dark_src, "{scheme:?} dark src");
                 assert_close(over(cx.theme().selection, spec.dark_editor_bg), dark_blend);
             }
+        });
+    }
+
+    /// Timeline phase bars read `chart_1..5`; each color scheme must supply its own
+    /// coordinated chart scale so switching schemes updates the timing bar instead of
+    /// falling back to gpui-component's default blue scale.
+    #[gpui_kit::test]
+    fn timeline_chart_colors_follow_active_color_scheme(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            install(cx);
+
+            let expected = [
+                (
+                    ColorScheme::Ink,
+                    [0xb5b2aa, 0x94918a, 0x72706b, 0x52514e, 0x333332],
+                    [0x525350, 0x6e6f6b, 0x8d8d87, 0xb0afa8, 0xd6d4cd],
+                ),
+                (
+                    ColorScheme::Lake,
+                    [0xb0d5df, 0x8abcd1, 0x648e93, 0x3b818c, 0x134857],
+                    [0x2d5863, 0x477b86, 0x649aa3, 0x8abcd1, 0xb0d5df],
+                ),
+                (
+                    ColorScheme::Teal,
+                    [0xb0d5df, 0x8abcd1, 0x648e93, 0x3b818c, 0x134857],
+                    [0x2d5863, 0x477b86, 0x649aa3, 0x8abcd1, 0xb0d5df],
+                ),
+                (
+                    ColorScheme::Slate,
+                    [0xbaccd9, 0x8fb2c9, 0x6e8fa3, 0x556d7c, 0x3a4b57],
+                    [0x384c5c, 0x4f697c, 0x6d8ba0, 0x8fb2c9, 0xbaccd9],
+                ),
+                (
+                    ColorScheme::Indigo,
+                    [0x93b5cf, 0x6c9bca, 0x4b9cd3, 0x2775b6, 0x1661ab],
+                    [0x1e4a73, 0x2775b6, 0x4b9cd3, 0x7ec0ee, 0xb2d6f0],
+                ),
+                (
+                    ColorScheme::Tea,
+                    [0xd4c4b7, 0xb89f87, 0x997c5e, 0x7a5a3d, 0x5d3d21],
+                    [0x4f3d2d, 0x6e533c, 0x8f6e50, 0xb08e6d, 0xd1b392],
+                ),
+                (
+                    ColorScheme::Terracotta,
+                    [0xdec0b4, 0xc79886, 0xad725b, 0x91543d, 0x713825],
+                    [0x573529, 0x784838, 0x9c604b, 0xbd7e67, 0xdba38d],
+                ),
+                (
+                    ColorScheme::Plum,
+                    [0xdbbfc3, 0xc299a0, 0xa6747d, 0x87545d, 0x633840],
+                    [0x523238, 0x70444c, 0x915d66, 0xb37e87, 0xd4a5ad],
+                ),
+                (
+                    ColorScheme::Amber,
+                    [0xd8ccb4, 0xbfb08f, 0xa18e67, 0x826b48, 0x5e4b2d],
+                    [0x4d422c, 0x6b5b3c, 0x8c774f, 0xad966b, 0xcfba8f],
+                ),
+                (
+                    ColorScheme::HighContrast,
+                    [0x003d99, 0x006644, 0x7a4100, 0x6b21a8, 0xa80000],
+                    [0x7cc4ff, 0x56d364, 0xffd33d, 0xd2a8ff, 0xff7b72],
+                ),
+            ];
+
+            for (scheme, light_charts, dark_charts) in expected {
+                apply_color_scheme(scheme, cx);
+                for (mode, want) in [
+                    (ThemeMode::Light, light_charts),
+                    (ThemeMode::Dark, dark_charts),
+                ] {
+                    Theme::change(mode, None, cx);
+                    let t = cx.theme();
+                    let actual = [
+                        hex(t.chart_1),
+                        hex(t.chart_2),
+                        hex(t.chart_3),
+                        hex(t.chart_4),
+                        hex(t.chart_5),
+                    ];
+                    for (got, exp) in actual.into_iter().zip(want) {
+                        assert_close(got, exp);
+                    }
+                }
+            }
+        });
+    }
+
+    #[gpui_kit::test]
+    fn high_contrast_uses_dedicated_aaa_badge_palette(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            install(cx);
+
+            apply_color_scheme(ColorScheme::HighContrast, cx);
+            Theme::change(ThemeMode::Light, None, cx);
+            assert_eq!(hex(palette(cx).method(Method::Get)), 0x005742);
+            assert_eq!(hex(palette(cx).method(Method::Delete)), 0x8f1005);
+
+            Theme::change(ThemeMode::Dark, None, cx);
+            assert_eq!(hex(palette(cx).method(Method::Get)), 0x63e6be);
+            assert_eq!(hex(palette(cx).method(Method::Delete)), 0xff8787);
+
+            // Switching back to a standard scheme restores the standard badge palette.
+            apply_color_scheme(ColorScheme::Ink, cx);
+            Theme::change(ThemeMode::Light, None, cx);
+            assert_eq!(hex(palette(cx).method(Method::Get)), 0x007762);
         });
     }
 }

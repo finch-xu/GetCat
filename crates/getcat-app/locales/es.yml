@@ -57,6 +57,12 @@ color_scheme:
   teal: Azul verdoso profundo
   slate: Pizarra de montaña
   indigo: Índigo clásico
+  tea: Té tostado
+  terracotta: Terracota
+  plum: Ciruela ahumada
+  amber: Bronce antiguo
+  high_contrast: Alto contraste
+  high_contrast_desc: Aumenta el contraste de texto, bordes e insignias al nivel WCAG AAA
 language:
   system: Seguir al sistema
   english: English

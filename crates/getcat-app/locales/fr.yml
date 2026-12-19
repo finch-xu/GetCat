@@ -57,6 +57,12 @@ color_scheme:
   teal: Sarcelle profonde
   slate: Ardoise brumeuse
   indigo: Indigo classique
+  tea: Thé torréfié
+  terracotta: Terre cuite
+  plum: Prune fumée
+  amber: Bronze antique
+  high_contrast: Contraste élevé
+  high_contrast_desc: Renforce le contraste du texte, des bordures et des badges au niveau WCAG AAA
 language:
   system: Suivre le système
   english: English

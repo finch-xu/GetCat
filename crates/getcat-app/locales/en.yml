@@ -57,6 +57,12 @@ color_scheme:
   teal: Deep Lake Teal
   slate: Mountain Slate
   indigo: Classic Indigo
+  tea: Roasted Tea
+  terracotta: Terracotta Clay
+  plum: Smoky Plum
+  amber: Antique Amber
+  high_contrast: High Contrast
+  high_contrast_desc: Boosts text, border, and badge contrast to WCAG AAA levels
 language:
   system: Follow system
   english: English

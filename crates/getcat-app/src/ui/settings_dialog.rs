@@ -1081,6 +1081,7 @@ fn render_color_scheme_row(cx: &mut Context<SettingsDialogView>) -> AnyElement {
     let current = settings::current(cx).color_scheme;
     let title = tr!("settings.color_scheme");
     let desc = tr!("settings.color_scheme_desc");
+    let hc_desc = tr!("color_scheme.high_contrast_desc");
     let fg = cx.theme().foreground;
     let muted = cx.theme().muted_foreground;
     let border = cx.theme().border;
@@ -1089,55 +1090,58 @@ fn render_color_scheme_row(cx: &mut Context<SettingsDialogView>) -> AnyElement {
     let hover_bg = cx.theme().secondary;
     let radius = cx.theme().radius;
 
-    let chips = ColorScheme::ALL
+    let make_chip = |ix: usize, scheme: ColorScheme| {
+        let selected = scheme == current;
+        let label = color_scheme_label(scheme);
+        let aria = format!("{title}: {label}");
+        let (light_swatch, dark_swatch) = theme::scheme_swatches(scheme);
+        h_flex()
+            .id(("settings-color-scheme", ix))
+            .role(Role::Button)
+            .aria_label(aria)
+            .px_2p5()
+            .py_1()
+            .gap_1p5()
+            .items_center()
+            .rounded(radius)
+            .border_1()
+            .cursor_pointer()
+            .when(selected, |h| {
+                h.border_color(ring)
+                    .bg(card_bg)
+                    .text_color(fg)
+                    .font_weight(FontWeight::SEMIBOLD)
+            })
+            .when(!selected, |h| {
+                h.border_color(border)
+                    .bg(card_bg.opacity(0.6))
+                    .text_color(muted)
+                    .hover(move |s| s.bg(hover_bg).text_color(fg))
+            })
+            .on_click(move |_, _, cx| {
+                settings::update(cx, |s| s.color_scheme = scheme);
+            })
+            .child(
+                h_flex()
+                    .w(px(14.))
+                    .h(px(14.))
+                    .rounded_full()
+                    .overflow_hidden()
+                    .border_1()
+                    .border_color(fg.opacity(0.24))
+                    .flex_none()
+                    .child(div().flex_1().h_full().bg(light_swatch))
+                    .child(div().flex_1().h_full().bg(dark_swatch)),
+            )
+            .child(div().text_xs().child(label))
+    };
+
+    let standard_chips: Vec<_> = ColorScheme::STANDARD
         .into_iter()
         .enumerate()
-        .map(|(ix, scheme)| {
-            let selected = scheme == current;
-            let label = color_scheme_label(scheme);
-            let aria = format!("{title}: {label}");
-            let (light_swatch, dark_swatch) = theme::scheme_swatches(scheme);
-            h_flex()
-                .id(("settings-color-scheme", ix))
-                .role(Role::Button)
-                .aria_label(aria)
-                .px_2p5()
-                .py_1()
-                .gap_1p5()
-                .items_center()
-                .rounded(radius)
-                .border_1()
-                .cursor_pointer()
-                .when(selected, |h| {
-                    h.border_color(ring)
-                        .bg(card_bg)
-                        .text_color(fg)
-                        .font_weight(FontWeight::SEMIBOLD)
-                })
-                .when(!selected, |h| {
-                    h.border_color(border)
-                        .bg(card_bg.opacity(0.6))
-                        .text_color(muted)
-                        .hover(move |s| s.bg(hover_bg).text_color(fg))
-                })
-                .on_click(move |_, _, cx| {
-                    settings::update(cx, |s| s.color_scheme = scheme);
-                })
-                .child(
-                    h_flex()
-                        .w(px(14.))
-                        .h(px(14.))
-                        .rounded_full()
-                        .overflow_hidden()
-                        .border_1()
-                        .border_color(fg.opacity(0.18))
-                        .flex_none()
-                        .child(div().flex_1().h_full().bg(light_swatch))
-                        .child(div().flex_1().h_full().bg(dark_swatch)),
-                )
-                .child(div().text_xs().child(label))
-        })
-        .collect::<Vec<_>>();
+        .map(|(ix, scheme)| make_chip(ix, scheme))
+        .collect();
+    let hc_chip = make_chip(ColorScheme::STANDARD.len(), ColorScheme::HighContrast);
 
     v_flex()
         .w_full()
@@ -1150,7 +1154,19 @@ fn render_color_scheme_row(cx: &mut Context<SettingsDialogView>) -> AnyElement {
                 .child(div().text_sm().child(title))
                 .child(div().text_xs().text_color(muted).child(desc)),
         )
-        .child(h_flex().flex_wrap().gap_1p5().children(chips))
+        .child(h_flex().flex_wrap().gap_1p5().children(standard_chips))
+        .child(
+            h_flex()
+                .w_full()
+                .pt_2()
+                .border_t_1()
+                .border_color(border.opacity(0.6))
+                .gap_2p5()
+                .items_center()
+                .flex_wrap()
+                .child(hc_chip)
+                .child(div().text_xs().text_color(muted).child(hc_desc)),
+        )
         .into_any_element()
 }
 
@@ -1196,9 +1212,10 @@ fn general_groups(workspace: WeakEntity<Workspace>) -> Vec<GroupSpec> {
         .item(ItemSpec::custom(
             {
                 let mut text = format!(
-                    "{} {}",
+                    "{} {} {}",
                     tr!("settings.color_scheme"),
-                    tr!("settings.color_scheme_desc")
+                    tr!("settings.color_scheme_desc"),
+                    tr!("color_scheme.high_contrast_desc")
                 );
                 for scheme in ColorScheme::ALL {
                     text.push(' ');

@@ -57,6 +57,12 @@ color_scheme:
   teal: 蒼藍玉青
   slate: 遠山藍灰
   indigo: 靛青
+  tea: 焙茶檀韻
+  terracotta: 赭陶レンガ
+  plum: 煙紅梅
+  amber: 秋香古銅
+  high_contrast: ハイコントラスト
+  high_contrast_desc: 文字・境界線・バッジのコントラストを WCAG AAA 水準まで高めます
 language:
   system: システムに従う
   english: English

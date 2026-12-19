@@ -1771,10 +1771,11 @@ impl ThemePref {
     }
 }
 
-/// Application color scheme sourced from traditional Chinese colors.
+/// Application color scheme.
 ///
-/// Each variant pairs a coordinated light and dark palette (surfaces, borders,
-/// typography, selection, and accents) loaded by `getcat-app::theme`.
+/// Includes coordinated traditional Chinese color palettes plus a dedicated WCAG AAA
+/// [`ColorScheme::HighContrast`] accessibility theme; each variant pairs a light and dark
+/// palette loaded by `getcat-app::theme`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ColorScheme {
@@ -1789,15 +1790,43 @@ pub enum ColorScheme {
     Slate,
     /// Classic Indigo: original vivid indigo / cloisonne blue palette.
     Indigo,
+    /// Roasted Tea: warm camel-brown and rice-paper neutral palette.
+    Tea,
+    /// Terracotta Clay: muted warm earthen red-brown palette.
+    Terracotta,
+    /// Smoky Plum: restrained desaturated plum-rose palette.
+    Plum,
+    /// Antique Amber: soft bronze-gold and parchment neutral palette.
+    Amber,
+    /// Dedicated WCAG AAA high-contrast accessibility palette (light & dark).
+    HighContrast,
 }
 
 impl ColorScheme {
-    pub const ALL: [ColorScheme; 5] = [
+    pub const ALL: [ColorScheme; 10] = [
         ColorScheme::Ink,
         ColorScheme::Lake,
         ColorScheme::Teal,
         ColorScheme::Slate,
         ColorScheme::Indigo,
+        ColorScheme::Tea,
+        ColorScheme::Terracotta,
+        ColorScheme::Plum,
+        ColorScheme::Amber,
+        ColorScheme::HighContrast,
+    ];
+
+    /// Standard aesthetic palettes (everything except dedicated accessibility themes).
+    pub const STANDARD: [ColorScheme; 9] = [
+        ColorScheme::Ink,
+        ColorScheme::Lake,
+        ColorScheme::Teal,
+        ColorScheme::Slate,
+        ColorScheme::Indigo,
+        ColorScheme::Tea,
+        ColorScheme::Terracotta,
+        ColorScheme::Plum,
+        ColorScheme::Amber,
     ];
 
     /// Stable lowercase identifier used in serialized settings and UI keys.
@@ -1808,6 +1837,11 @@ impl ColorScheme {
             Self::Teal => "teal",
             Self::Slate => "slate",
             Self::Indigo => "indigo",
+            Self::Tea => "tea",
+            Self::Terracotta => "terracotta",
+            Self::Plum => "plum",
+            Self::Amber => "amber",
+            Self::HighContrast => "high_contrast",
         }
     }
 }

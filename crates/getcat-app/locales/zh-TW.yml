@@ -57,6 +57,12 @@ color_scheme:
   teal: 蒼藍玉青
   slate: 遠山藍灰
   indigo: 靛青
+  tea: 焙茶檀韻
+  terracotta: 赭陶磚紅
+  plum: 煙紅梅韻
+  amber: 秋香古銅
+  high_contrast: 高對比度
+  high_contrast_desc: 增強文字、邊框與方法徽章對比度，符合 WCAG AAA 無障礙可讀性要求
 language:
   system: 跟隨系統
   english: English
