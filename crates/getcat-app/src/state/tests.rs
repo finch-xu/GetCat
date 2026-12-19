@@ -2075,9 +2075,9 @@ fn cycling_theme_keeps_the_getcat_palette(cx: &mut TestAppContext) {
             for _ in 0..4 {
                 ws.cycle_theme(window, cx);
                 let expected = if cx.theme().mode.is_dark() {
-                    0x2775b6
+                    0xdcdad4
                 } else {
-                    0x1661ab
+                    0x3b3c3c
                 };
                 assert_eq!(
                     hex(cx.theme().primary),

@@ -51,6 +51,12 @@ theme:
   system: System
   light: Light
   dark: Dark
+color_scheme:
+  ink: Songyan Ink
+  lake: Lake Blue
+  teal: Deep Lake Teal
+  slate: Mountain Slate
+  indigo: Classic Indigo
 language:
   system: Follow system
   english: English
@@ -748,6 +754,8 @@ settings:
   appearance: Appearance
   theme: Theme
   theme_desc: System follows the macOS appearance automatically
+  color_scheme: Color scheme
+  color_scheme_desc: Coordinated palette for accents, surfaces, and selection across light and dark modes
   language: Language
   system: System
   app_menu_entry: Add to application menu

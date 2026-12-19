@@ -135,7 +135,7 @@ pub fn render_sse_events(
 ) -> impl IntoElement {
     let count = rows.len();
     let muted = cx.theme().muted_foreground;
-    let accent = cx.theme().primary;
+    let accent = crate::theme::accent_foreground(cx);
     let warning = cx.theme().warning;
     let gutter = code_gutter_width(count, cx);
     let row_height = code_row_height(cx);

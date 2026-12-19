@@ -16,7 +16,7 @@
 //! `Theme::sync_system_appearance` 自动用这两套，跟随系统外观也不会退回
 //! gpui-component 的默认灰。
 
-use getcat_core::model::{Method, RequestBadge};
+use getcat_core::model::{ColorScheme, Method, RequestBadge};
 use std::cell::OnceCell;
 use std::collections::HashSet;
 use std::rc::Rc;
@@ -31,10 +31,75 @@ use gpui_kit::component::{
 use gpui_kit::{App, Global, Hsla, SharedString, TextSystem, font, px, rgb};
 
 const THEME_JSON: &str = include_str!("theme.json");
-const LIGHT: &str = "GetCat Light";
-const DARK: &str = "GetCat Dark";
 const CURSOR_BLINK_INTERVAL: Duration = Duration::from_millis(500);
 const CURSOR_BLINK_IDLE_TIMEOUT: Duration = Duration::from_secs(10);
+
+struct SchemeSpec {
+    light_name: &'static str,
+    dark_name: &'static str,
+    light_editor_bg: u32,
+    dark_editor_bg: u32,
+    light_swatch: u32,
+    dark_swatch: u32,
+}
+
+const fn scheme_spec(scheme: ColorScheme) -> SchemeSpec {
+    match scheme {
+        ColorScheme::Ink => SchemeSpec {
+            light_name: "GetCat Ink Light",
+            dark_name: "GetCat Ink Dark",
+            light_editor_bg: 0xffffff,
+            dark_editor_bg: 0x1d1e1d,
+            light_swatch: 0x3b3c3c,
+            dark_swatch: 0xdcdad4,
+        },
+        ColorScheme::Lake => SchemeSpec {
+            light_name: "GetCat Lake Light",
+            dark_name: "GetCat Lake Dark",
+            light_editor_bg: 0xffffff,
+            dark_editor_bg: 0x18272c,
+            light_swatch: 0xb0d5df,
+            dark_swatch: 0xb0d5df,
+        },
+        ColorScheme::Teal => SchemeSpec {
+            light_name: "GetCat Teal Light",
+            dark_name: "GetCat Teal Dark",
+            light_editor_bg: 0xffffff,
+            dark_editor_bg: 0x18272c,
+            light_swatch: 0x1f6170,
+            dark_swatch: 0x3b7884,
+        },
+        ColorScheme::Slate => SchemeSpec {
+            light_name: "GetCat Slate Light",
+            dark_name: "GetCat Slate Dark",
+            light_editor_bg: 0xffffff,
+            dark_editor_bg: 0x1b2229,
+            light_swatch: 0x495c69,
+            dark_swatch: 0x8fb2c9,
+        },
+        ColorScheme::Indigo => SchemeSpec {
+            light_name: "GetCat Indigo Light",
+            dark_name: "GetCat Indigo Dark",
+            light_editor_bg: 0xffffff,
+            dark_editor_bg: 0x1c2938,
+            light_swatch: 0x1661ab,
+            dark_swatch: 0x2775b6,
+        },
+    }
+}
+
+/// Representative `(light, dark)` swatch colors for rendering color-scheme previews in Settings.
+pub fn scheme_swatches(scheme: ColorScheme) -> (Hsla, Hsla) {
+    let spec = scheme_spec(scheme);
+    (rgb(spec.light_swatch).into(), rgb(spec.dark_swatch).into())
+}
+
+/// High-contrast foreground accent for text, icons, and thin indicators placed on card/sidebar
+/// backgrounds. Always meets WCAG AA even when the active scheme uses a pale primary button fill
+/// (such as Lake Light `#b0d5df`) or a mid-dark primary fill in dark mode.
+pub fn accent_foreground(cx: &App) -> Hsla {
+    cx.theme().link
+}
 
 /// 产品级调色板：gpui-component 的 Theme 没有「HTTP 方法」「状态码」这两个语义角色，
 /// 按设计指南它们属于产品自己的 token 层——原始色值只允许出现在这里，
@@ -148,11 +213,6 @@ impl Palette {
         Some(rgb(hex).into())
     }
 }
-
-/// 代码编辑器（请求 Body、响应正文、生成代码）的底色：与卡片面同色，编辑器嵌在卡片里
-/// 不再多出一块色差。
-const LIGHT_EDITOR_BG: u32 = 0xffffff;
-const DARK_EDITOR_BG: u32 = 0x1c2938;
 
 /// 给主题配置补上与明暗一致的语法高亮。
 ///
@@ -332,34 +392,51 @@ pub(crate) fn apply_editor_font(family: Option<&str>, size: u32, cx: &mut App) {
     });
 }
 
-/// 把 GetCat 的浅色 / 深色配色装成当前主题。
+/// Loads all GetCat color schemes into `ThemeRegistry` and activates the default scheme.
 ///
-/// 必须在 `gpui_kit::component::init` 之后调用。任何一步失败都只记日志：
-/// 配色装不上时界面退回 gpui-component 的默认主题，功能不受影响。
+/// Must be called after `gpui_kit::init`. Failures only log and fall back to the default
+/// gpui-component theme so the app remains usable.
 pub fn install(cx: &mut App) {
     if let Err(err) = ThemeRegistry::global_mut(cx).load_themes_from_str(THEME_JSON) {
-        tracing::error!("加载 GetCat 主题失败，沿用默认配色：{err}");
+        tracing::error!("Failed to load GetCat themes; keeping default palette: {err}");
         return;
     }
 
-    let registry = ThemeRegistry::global(cx);
-    let (Some(light), Some(dark)) = (
-        registry.themes().get(LIGHT).cloned(),
-        registry.themes().get(DARK).cloned(),
-    ) else {
-        tracing::error!("GetCat 主题未出现在注册表里，沿用默认配色");
-        return;
-    };
-
     let theme = Theme::global_mut(cx);
-    theme.light_theme = with_highlight(&light, HighlightTheme::default_light(), LIGHT_EDITOR_BG);
-    theme.dark_theme = with_highlight(&dark, HighlightTheme::default_dark(), DARK_EDITOR_BG);
     // Keep scrollbars visible so wide response lines have a clear horizontal scroll affordance,
     // and stop the caret blink timer after 10 s of inactivity so an idle window stops waking up.
     // Both fields are preserved by `Theme::change` and projected onto `gpui_base::Theme` in one pass.
     theme.scrollbar_mode = ScrollbarMode::Always;
     theme.cursor_blink =
         CursorBlink::blinking(CURSOR_BLINK_INTERVAL).with_idle_timeout(CURSOR_BLINK_IDLE_TIMEOUT);
+    apply_color_scheme(ColorScheme::default(), cx);
+}
+
+/// Switches GetCat's active light/dark theme pair to `scheme` and immediately refreshes the UI.
+///
+/// Replaces both `light_theme` and `dark_theme` on the global `Theme` so subsequent light/dark
+/// toggles and OS appearance sync stay within the chosen color scheme.
+pub fn apply_color_scheme(scheme: ColorScheme, cx: &mut App) {
+    let spec = scheme_spec(scheme);
+    let registry = ThemeRegistry::global(cx);
+    let (Some(light), Some(dark)) = (
+        registry.themes().get(spec.light_name).cloned(),
+        registry.themes().get(spec.dark_name).cloned(),
+    ) else {
+        tracing::warn!(
+            scheme = scheme.as_str(),
+            "GetCat color scheme missing from ThemeRegistry"
+        );
+        return;
+    };
+
+    let theme = Theme::global_mut(cx);
+    theme.light_theme = with_highlight(
+        &light,
+        HighlightTheme::default_light(),
+        spec.light_editor_bg,
+    );
+    theme.dark_theme = with_highlight(&dark, HighlightTheme::default_dark(), spec.dark_editor_bg);
     let mode = theme.mode;
     Theme::change(mode, None, cx);
 }
@@ -571,31 +648,38 @@ mod tests {
         });
     }
 
-    /// 深色模式下编辑器必须换上深色高亮：theme.json 不带高亮时上游会沿用默认浅色那套，
-    /// 结果是深色界面里一块白底的编辑器。
+    /// Editor highlight background must match each scheme's light/dark card surface.
     #[gpui_kit::test]
     fn editor_highlight_follows_the_theme_mode(cx: &mut TestAppContext) {
         cx.update(|cx| {
             gpui_kit::init(cx);
             install(cx);
-            for (mode, bg) in [
-                (ThemeMode::Dark, DARK_EDITOR_BG),
-                (ThemeMode::Light, LIGHT_EDITOR_BG),
-                (ThemeMode::Dark, DARK_EDITOR_BG),
-            ] {
-                Theme::change(mode, None, cx);
-                let highlight = &cx.theme().highlight_theme;
-                assert_eq!(
-                    highlight.style.editor_background.map(hex),
-                    Some(bg),
-                    "{mode:?}"
-                );
-                assert_eq!(hex(cx.theme().background), bg, "编辑器底色应与卡片面一致");
+            for scheme in ColorScheme::ALL {
+                apply_color_scheme(scheme, cx);
+                let spec = scheme_spec(scheme);
+                for (mode, bg) in [
+                    (ThemeMode::Dark, spec.dark_editor_bg),
+                    (ThemeMode::Light, spec.light_editor_bg),
+                    (ThemeMode::Dark, spec.dark_editor_bg),
+                ] {
+                    Theme::change(mode, None, cx);
+                    let highlight = &cx.theme().highlight_theme;
+                    assert_eq!(
+                        highlight.style.editor_background.map(hex),
+                        Some(bg),
+                        "{scheme:?} {mode:?}"
+                    );
+                    assert_eq!(
+                        hex(cx.theme().background),
+                        bg,
+                        "{scheme:?} editor background must match card surface"
+                    );
+                }
             }
         });
     }
 
-    /// 新配色的几个锚点：卡片面、窗口底、主色、正文与次要文字。
+    /// Default scheme anchors (Songyan Ink) plus live switching across all 5 color schemes.
     #[gpui_kit::test]
     fn install_replaces_the_default_palette(cx: &mut TestAppContext) {
         cx.update(|cx| {
@@ -604,21 +688,48 @@ mod tests {
 
             Theme::change(ThemeMode::Light, None, cx);
             assert_eq!(hex(cx.theme().background), 0xffffff);
-            assert_eq!(hex(cx.theme().foreground), 0x131824);
-            assert_eq!(hex(cx.theme().primary), 0x1661ab);
-            assert_eq!(hex(cx.theme().sidebar), 0xf2f3f4);
-            assert_eq!(hex(cx.theme().title_bar), 0xf2f3f4);
-            assert_eq!(hex(cx.theme().border), 0xe0e7ef);
-            assert_eq!(hex(cx.theme().muted_foreground), 0x475164);
+            assert_eq!(hex(cx.theme().foreground), 0x1c1c1b);
+            assert_eq!(hex(cx.theme().primary), 0x3b3c3c);
+            assert_eq!(hex(cx.theme().sidebar), 0xf2f1ee);
+            assert_eq!(hex(cx.theme().title_bar), 0xf2f1ee);
+            assert_eq!(hex(cx.theme().border), 0xe4e1db);
+            assert_eq!(hex(cx.theme().muted_foreground), 0x5c5a57);
 
             Theme::change(ThemeMode::Dark, None, cx);
-            assert_eq!(hex(cx.theme().background), 0x1c2938);
-            assert_eq!(hex(cx.theme().foreground), 0xe0e7ef);
-            assert_eq!(hex(cx.theme().primary), 0x2775b6);
-            assert_eq!(hex(cx.theme().sidebar), 0x131824);
-            assert_eq!(hex(cx.theme().title_bar), 0x131824);
-            assert_eq!(hex(cx.theme().border), 0x2b333e);
-            assert_eq!(hex(cx.theme().muted_foreground), 0xc1c8d6);
+            assert_eq!(hex(cx.theme().background), 0x1d1e1d);
+            assert_eq!(hex(cx.theme().foreground), 0xe6e4df);
+            assert_eq!(hex(cx.theme().primary), 0xdcdad4);
+            assert_eq!(hex(cx.theme().sidebar), 0x151514);
+            assert_eq!(hex(cx.theme().title_bar), 0x151514);
+            assert_eq!(hex(cx.theme().border), 0x2e2f2d);
+            assert_eq!(hex(cx.theme().muted_foreground), 0xa3a09a);
+        });
+    }
+
+    #[gpui_kit::test]
+    fn apply_color_scheme_switches_all_palettes_and_preserves_preferences(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            install(cx);
+
+            let expected = [
+                (ColorScheme::Ink, 0x3b3c3c, 0xdcdad4, 0x1d1e1d),
+                (ColorScheme::Lake, 0xb0d5df, 0xb0d5df, 0x18272c),
+                (ColorScheme::Teal, 0x1f6170, 0x3b7884, 0x18272c),
+                (ColorScheme::Slate, 0x495c69, 0x556d7c, 0x1b2229),
+                (ColorScheme::Indigo, 0x1661ab, 0x2775b6, 0x1c2938),
+            ];
+            for (scheme, light_pri, dark_pri, dark_bg) in expected {
+                apply_color_scheme(scheme, cx);
+                Theme::change(ThemeMode::Light, None, cx);
+                assert_eq!(hex(cx.theme().primary), light_pri, "{scheme:?} light");
+                assert_eq!(Theme::global(cx).scrollbar_mode, ScrollbarMode::Always);
+
+                Theme::change(ThemeMode::Dark, None, cx);
+                assert_eq!(hex(cx.theme().primary), dark_pri, "{scheme:?} dark");
+                assert_eq!(hex(cx.theme().background), dark_bg, "{scheme:?} dark bg");
+                assert_eq!(Theme::global(cx).scrollbar_mode, ScrollbarMode::Always);
+            }
         });
     }
 
@@ -643,22 +754,35 @@ mod tests {
         assert!(close, "实际 #{actual:06x}，期望约 #{expected:06x}");
     }
 
-    /// 选区必须看得见：theme.json 为选区显式设置了 30% 不透明度（`4d`），原色太浅时
-    /// 叠到卡片面上只剩极低的亮度差（旧配色的 #d6e4fa 在白底上就是 #f3f7fe）。这里钉住
-    /// 合成后的颜色，防止有人再填回浅色原色或漏掉透明通道。
+    /// Selection must remain clearly visible after the 30% alpha cap across all 5 color schemes.
     #[gpui_kit::test]
     fn selection_stays_visible_after_the_alpha_cap(cx: &mut TestAppContext) {
         cx.update(|cx| {
             gpui_kit::init(cx);
             install(cx);
 
-            Theme::change(ThemeMode::Light, None, cx);
-            assert_eq!(hex(cx.theme().selection), 0x1661ab, "选区原色应为靛青");
-            assert_close(over(cx.theme().selection, LIGHT_EDITOR_BG), 0xb9d0e6);
+            let cases = [
+                (ColorScheme::Ink, 0x6a6e70, 0xd2d4d4, 0x8c8f91, 0x3e4040),
+                (ColorScheme::Lake, 0x126e82, 0xb8d4da, 0x7cabb1, 0x364f54),
+                (ColorScheme::Teal, 0x126e82, 0xb8d4da, 0x648e93, 0x2f464b),
+                (ColorScheme::Slate, 0x5e7987, 0xcfd7db, 0x5e7987, 0x2f3c45),
+                (ColorScheme::Indigo, 0x1661ab, 0xb9d0e6, 0x4b9cd3, 0x2a4c66),
+            ];
+            for (scheme, light_src, light_blend, dark_src, dark_blend) in cases {
+                apply_color_scheme(scheme, cx);
+                let spec = scheme_spec(scheme);
 
-            Theme::change(ThemeMode::Dark, None, cx);
-            assert_eq!(hex(cx.theme().selection), 0x4b9cd3, "深色选区原色应为瑶碧");
-            assert_close(over(cx.theme().selection, DARK_EDITOR_BG), 0x2a4c66);
+                Theme::change(ThemeMode::Light, None, cx);
+                assert_eq!(hex(cx.theme().selection), light_src, "{scheme:?} light src");
+                assert_close(
+                    over(cx.theme().selection, spec.light_editor_bg),
+                    light_blend,
+                );
+
+                Theme::change(ThemeMode::Dark, None, cx);
+                assert_eq!(hex(cx.theme().selection), dark_src, "{scheme:?} dark src");
+                assert_close(over(cx.theme().selection, spec.dark_editor_bg), dark_blend);
+            }
         });
     }
 }

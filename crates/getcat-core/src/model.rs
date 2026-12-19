@@ -1771,6 +1771,47 @@ impl ThemePref {
     }
 }
 
+/// Application color scheme sourced from traditional Chinese colors.
+///
+/// Each variant pairs a coordinated light and dark palette (surfaces, borders,
+/// typography, selection, and accents) loaded by `getcat-app::theme`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ColorScheme {
+    /// Songyan Ink: calm monochrome ink and rice-paper neutral palette (default).
+    #[default]
+    Ink,
+    /// Lake Water Blue (`#B0D5DF`): soft pale cyan-slate accent.
+    Lake,
+    /// Deep Lake Teal: deeper lake-water teal with white primary button text.
+    Teal,
+    /// Mountain Slate: low-chroma desaturated slate blue.
+    Slate,
+    /// Classic Indigo: original vivid indigo / cloisonne blue palette.
+    Indigo,
+}
+
+impl ColorScheme {
+    pub const ALL: [ColorScheme; 5] = [
+        ColorScheme::Ink,
+        ColorScheme::Lake,
+        ColorScheme::Teal,
+        ColorScheme::Slate,
+        ColorScheme::Indigo,
+    ];
+
+    /// Stable lowercase identifier used in serialized settings and UI keys.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Ink => "ink",
+            Self::Lake => "lake",
+            Self::Teal => "teal",
+            Self::Slate => "slate",
+            Self::Indigo => "indigo",
+        }
+    }
+}
+
 /// 界面语言偏好：跟随系统，或固定英文 / 简体中文 / 繁体中文 / 日文 / 法文 / 德文 / 西班牙文。
 ///
 /// 序列化值就是 BCP 47 语言标签（`"en"` / `"zh-CN"` / `"zh-TW"` / `"ja"` / `"fr"` / `"de"` / `"es"`），
@@ -2178,6 +2219,9 @@ pub struct AppSettings {
     /// 界面语言；旧版 settings.json 没有这个字段时按跟随系统处理。
     #[serde(default)]
     pub language: LanguagePref,
+    /// Application color scheme; older `settings.json` files default to [`ColorScheme::Ink`].
+    #[serde(default)]
+    pub color_scheme: ColorScheme,
     /// UI rendering & animation cadence mode.
     #[serde(default)]
     pub render_mode: RenderMode,
@@ -2221,6 +2265,7 @@ impl Default for AppSettings {
             editor_font_family: None,
             check_updates_on_launch: true,
             language: LanguagePref::System,
+            color_scheme: ColorScheme::Ink,
             render_mode: RenderMode::Default,
             update_source: UpdateSourcePref::Auto,
             wrap_request_body: true,
@@ -3516,5 +3561,26 @@ mod tests {
         assert!(json.contains("shortcuts"), "{json}");
         let back: AppSettings = serde_json::from_str(&json).unwrap();
         assert_eq!(back.shortcuts, custom.shortcuts);
+    }
+
+    #[test]
+    fn app_settings_color_scheme_defaults_to_ink_and_roundtrips() {
+        let minimal = r#"{"editor_font_size":14}"#;
+        let parsed: AppSettings = serde_json::from_str(minimal).unwrap();
+        assert_eq!(parsed.color_scheme, ColorScheme::Ink);
+
+        for scheme in ColorScheme::ALL {
+            let custom = AppSettings {
+                color_scheme: scheme,
+                ..Default::default()
+            };
+            let json = serde_json::to_string(&custom).unwrap();
+            assert!(
+                json.contains(&format!("\"color_scheme\":\"{}\"", scheme.as_str())),
+                "{json}"
+            );
+            let back: AppSettings = serde_json::from_str(&json).unwrap();
+            assert_eq!(back.color_scheme, scheme);
+        }
     }
 }

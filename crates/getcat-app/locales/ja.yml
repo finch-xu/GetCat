@@ -51,6 +51,12 @@ theme:
   system: システムに従う
   light: ライト
   dark: ダーク
+color_scheme:
+  ink: 松煙墨
+  lake: 湖水藍
+  teal: 蒼藍玉青
+  slate: 遠山藍灰
+  indigo: 靛青
 language:
   system: システムに従う
   english: English
@@ -748,6 +754,8 @@ settings:
   appearance: 外観
   theme: テーマ
   theme_desc: 「システムに従う」を選ぶと macOS の外観に合わせて自動で切り替わります
+  color_scheme: カラーテーマ
+  color_scheme_desc: アクセント・背景・選択範囲をライト／ダーク両モードで統一調整します
   language: 言語
   system: システム
   app_menu_entry: アプリケーションメニューに追加

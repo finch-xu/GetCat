@@ -436,7 +436,7 @@ impl RequestTab {
                             .children(self.webrtc_state.messages.iter().enumerate().map(
                                 |(ix, m)| {
                                     let (badge, color) = match m.dir {
-                                        DataDir::Sent => ("SENT", theme.primary),
+                                        DataDir::Sent => ("SENT", theme.link),
                                         DataDir::Received => ("RECV", theme.success),
                                     };
                                     let text = if m.binary {

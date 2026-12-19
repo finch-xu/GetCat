@@ -51,6 +51,12 @@ theme:
   system: Sistema
   light: Claro
   dark: Oscuro
+color_scheme:
+  ink: Tinta de pino
+  lake: Azul lago
+  teal: Azul verdoso profundo
+  slate: Pizarra de montaña
+  indigo: Índigo clásico
 language:
   system: Seguir al sistema
   english: English
@@ -748,6 +754,8 @@ settings:
   appearance: Apariencia
   theme: Tema
   theme_desc: “Sistema” sigue automáticamente la apariencia de macOS
+  color_scheme: Combinación de colores
+  color_scheme_desc: Paleta coordinada para acentos, superficies y selección en modo claro y oscuro
   language: Idioma
   system: Sistema
   app_menu_entry: Añadir al menú de aplicaciones

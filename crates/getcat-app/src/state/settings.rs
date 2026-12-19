@@ -100,6 +100,9 @@ pub fn update(cx: &mut App, f: impl FnOnce(&mut AppSettings)) {
     if next.language != before.language {
         i18n::apply(next.language, cx);
     }
+    if next.color_scheme != before.color_scheme {
+        theme::apply_color_scheme(next.color_scheme, cx);
+    }
     // 语言影响「自动」更新源的解析结果，所以语言变了也要重算；
     // 必须在 set_global 之后调，sync_source 要读到新设置。
     let source_inputs_changed =
@@ -132,6 +135,7 @@ pub fn reset(cx: &mut App) {
 
 /// Apply the stored UI preferences before the first window renders.
 fn apply_ui(settings: &AppSettings, cx: &mut App) {
+    theme::apply_color_scheme(settings.color_scheme, cx);
     apply_editor_font(settings, cx);
     i18n::apply(settings.language, cx);
 }

@@ -430,7 +430,7 @@ impl RequestTab {
             .filter_map(|&ix| {
                 let item = self.socketio_state.items.get(ix)?;
                 let (arrow, color) = match item.dir {
-                    SocketIoDir::Sent => ("↑", theme.primary),
+                    SocketIoDir::Sent => ("↑", theme.link),
                     SocketIoDir::Received => ("↓", theme.success),
                     SocketIoDir::Ack => ("✓", theme.info),
                     SocketIoDir::System => ("•", muted),

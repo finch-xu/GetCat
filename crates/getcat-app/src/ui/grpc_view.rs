@@ -649,7 +649,7 @@ impl RequestTab {
             .enumerate()
             .map(|(ix, item)| {
                 let (arrow, color) = match item.dir {
-                    GrpcStreamDir::Sent => ("↑", theme.primary),
+                    GrpcStreamDir::Sent => ("↑", theme.link),
                     GrpcStreamDir::Received => ("↓", theme.success),
                     GrpcStreamDir::System => ("•", muted),
                 };

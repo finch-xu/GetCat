@@ -51,6 +51,12 @@ theme:
   system: 跟随系统
   light: 浅色
   dark: 深色
+color_scheme:
+  ink: 松烟墨韵
+  lake: 湖水蓝
+  teal: 苍蓝玉青
+  slate: 远山蓝灰
+  indigo: 靛青
 language:
   system: 跟随系统
   english: English
@@ -748,6 +754,8 @@ settings:
   appearance: 外观
   theme: 主题
   theme_desc: 跟随系统会随 macOS 的外观自动切换
+  color_scheme: 主题配色
+  color_scheme_desc: 联动调整主色、窗口底色、选区与深浅模式整体色调
   language: 语言
   system: 系统
   app_menu_entry: 加入应用菜单

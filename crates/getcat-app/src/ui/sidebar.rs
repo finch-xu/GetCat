@@ -425,7 +425,7 @@ impl Workspace {
                     .py_1()
                     .rounded(cx.theme().radius)
                     .text_xs()
-                    .text_color(cx.theme().primary)
+                    .text_color(crate::theme::accent_foreground(cx))
                     .cursor_pointer()
                     .hover(|s| s.bg(cx.theme().list_hover))
                     .on_click(cx.listener(|this, _, _, cx| {

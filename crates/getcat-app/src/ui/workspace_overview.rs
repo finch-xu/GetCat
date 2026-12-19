@@ -800,7 +800,7 @@ impl Workspace {
                                 .child(
                                     Icon::new(IconName::Folder)
                                         .size_4()
-                                        .text_color(cx.theme().primary),
+                                        .text_color(crate::theme::accent_foreground(cx)),
                                 )
                                 .child(
                                     v_flex()

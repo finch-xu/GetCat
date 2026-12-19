@@ -51,6 +51,12 @@ theme:
   system: System
   light: Hell
   dark: Dunkel
+color_scheme:
+  ink: Kienruß-Tinte
+  lake: Seeblau
+  teal: Tiefes Seepetrol
+  slate: Bergschiefer
+  indigo: Klassisches Indigo
 language:
   system: Systemsprache
   english: English
@@ -748,6 +754,8 @@ settings:
   appearance: Erscheinungsbild
   theme: Design
   theme_desc: „System“ übernimmt automatisch das Erscheinungsbild von macOS
+  color_scheme: Farbschema
+  color_scheme_desc: Abgestimmte Palette für Akzente, Flächen und Auswahl im Hell- und Dunkelmodus
   language: Sprache
   system: System
   app_menu_entry: Zum Anwendungsmenü hinzufügen

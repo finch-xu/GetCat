@@ -10,7 +10,7 @@ use getcat_core::body::spill::HEAD_BYTES;
 use getcat_core::body::tier::{EDITOR_MAX_BYTES, EDITOR_MAX_LINES, ViewTier, mib_label};
 use getcat_core::detect::ContentKind;
 use getcat_core::http::{MAX_BODY_BYTES, RequestError};
-use getcat_core::model::{LanguagePref, RenderMode, ThemePref, UpdateSourcePref};
+use getcat_core::model::{ColorScheme, LanguagePref, RenderMode, ThemePref, UpdateSourcePref};
 use getcat_core::ops::{OPS_JSON_MAX_BYTES, OpFailure, OpOutcome, OpSkip};
 use getcat_core::postman_env::PostmanEnvError;
 use getcat_core::tls::CertWarning;
@@ -138,6 +138,16 @@ pub fn theme_label(pref: ThemePref) -> SharedString {
         ThemePref::System => tr!("theme.system"),
         ThemePref::Light => tr!("theme.light"),
         ThemePref::Dark => tr!("theme.dark"),
+    }
+}
+
+pub fn color_scheme_label(scheme: ColorScheme) -> SharedString {
+    match scheme {
+        ColorScheme::Ink => tr!("color_scheme.ink"),
+        ColorScheme::Lake => tr!("color_scheme.lake"),
+        ColorScheme::Teal => tr!("color_scheme.teal"),
+        ColorScheme::Slate => tr!("color_scheme.slate"),
+        ColorScheme::Indigo => tr!("color_scheme.indigo"),
     }
 }
 

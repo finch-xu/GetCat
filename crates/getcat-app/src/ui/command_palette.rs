@@ -171,7 +171,7 @@ impl Render for CommandPalette {
         let count = results.len();
         let list_height = (count as f32 * ROW_HEIGHT).min(LIST_MAX_HEIGHT);
         let list = uniform_list("palette-results", count, move |range, _, cx| {
-            let accent = cx.theme().primary;
+            let accent = crate::theme::accent_foreground(cx);
             let active_bg = cx.theme().list_active;
             let hover_bg = cx.theme().list_hover;
             let muted = cx.theme().muted_foreground;

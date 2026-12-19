@@ -417,7 +417,7 @@ impl RequestTab {
             .filter_map(|&ix| {
                 let msg = self.mqtt_state.messages.get(ix)?;
                 let (arrow, color) = match msg.dir {
-                    MqttDir::Published => ("↑", theme.primary),
+                    MqttDir::Published => ("↑", theme.link),
                     MqttDir::Received => ("↓", theme.success),
                 };
                 let ent = entity.clone();

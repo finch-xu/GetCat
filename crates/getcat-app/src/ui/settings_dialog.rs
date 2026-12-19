@@ -7,7 +7,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use getcat_core::model::{
-    AppSettings, EDITOR_FONT_SIZE_RANGE, HISTORY_BODY_KB_RANGE, HISTORY_ENTRIES_RANGE,
+    AppSettings, ColorScheme, EDITOR_FONT_SIZE_RANGE, HISTORY_BODY_KB_RANGE, HISTORY_ENTRIES_RANGE,
     LanguagePref, ProxyMode, RenderMode, ThemePref, UpdateSourcePref,
 };
 use gpui_kit::base::SelectableText;
@@ -49,7 +49,9 @@ use crate::state::workspaces::{self, KeychainMigrationStatus};
 use crate::theme;
 use crate::ui::client_certs_editor::ClientCertsEditor;
 use crate::ui::data_directory;
-use crate::ui::text::{language_label, render_mode_label, theme_label, update_source_label};
+use crate::ui::text::{
+    color_scheme_label, language_label, render_mode_label, theme_label, update_source_label,
+};
 use crate::ui::third_party;
 
 // 对话框尺寸按像素定：Dialog 的 `w()` 只收 Pixels，内容高度要和它配套，
@@ -498,7 +500,7 @@ impl SettingsDialogView {
                         .gap_2()
                         .items_center()
                         .child(Icon::new(page.icon()).size_3p5().text_color(if active {
-                            cx.theme().primary
+                            theme::accent_foreground(cx)
                         } else {
                             muted
                         }))
@@ -1075,6 +1077,83 @@ fn setting_text_input_inner(
         .into_any_element()
 }
 
+fn render_color_scheme_row(cx: &mut Context<SettingsDialogView>) -> AnyElement {
+    let current = settings::current(cx).color_scheme;
+    let title = tr!("settings.color_scheme");
+    let desc = tr!("settings.color_scheme_desc");
+    let fg = cx.theme().foreground;
+    let muted = cx.theme().muted_foreground;
+    let border = cx.theme().border;
+    let ring = cx.theme().ring;
+    let card_bg = cx.theme().background;
+    let hover_bg = cx.theme().secondary;
+    let radius = cx.theme().radius;
+
+    let chips = ColorScheme::ALL
+        .into_iter()
+        .enumerate()
+        .map(|(ix, scheme)| {
+            let selected = scheme == current;
+            let label = color_scheme_label(scheme);
+            let aria = format!("{title}: {label}");
+            let (light_swatch, dark_swatch) = theme::scheme_swatches(scheme);
+            h_flex()
+                .id(("settings-color-scheme", ix))
+                .role(Role::Button)
+                .aria_label(aria)
+                .px_2p5()
+                .py_1()
+                .gap_1p5()
+                .items_center()
+                .rounded(radius)
+                .border_1()
+                .cursor_pointer()
+                .when(selected, |h| {
+                    h.border_color(ring)
+                        .bg(card_bg)
+                        .text_color(fg)
+                        .font_weight(FontWeight::SEMIBOLD)
+                })
+                .when(!selected, |h| {
+                    h.border_color(border)
+                        .bg(card_bg.opacity(0.6))
+                        .text_color(muted)
+                        .hover(move |s| s.bg(hover_bg).text_color(fg))
+                })
+                .on_click(move |_, _, cx| {
+                    settings::update(cx, |s| s.color_scheme = scheme);
+                })
+                .child(
+                    h_flex()
+                        .w(px(14.))
+                        .h(px(14.))
+                        .rounded_full()
+                        .overflow_hidden()
+                        .border_1()
+                        .border_color(fg.opacity(0.18))
+                        .flex_none()
+                        .child(div().flex_1().h_full().bg(light_swatch))
+                        .child(div().flex_1().h_full().bg(dark_swatch)),
+                )
+                .child(div().text_xs().child(label))
+        })
+        .collect::<Vec<_>>();
+
+    v_flex()
+        .w_full()
+        .px_3p5()
+        .py_2p5()
+        .gap_2()
+        .child(
+            v_flex()
+                .gap_0p5()
+                .child(div().text_sm().child(title))
+                .child(div().text_xs().text_color(muted).child(desc)),
+        )
+        .child(h_flex().flex_wrap().gap_1p5().children(chips))
+        .into_any_element()
+}
+
 // ---------------------------------------------------------------------------
 // 各一级页面的分组定义
 // ---------------------------------------------------------------------------
@@ -1113,6 +1192,21 @@ fn general_groups(workspace: WeakEntity<Workspace>) -> Vec<GroupSpec> {
                     },
                 )
             },
+        ))
+        .item(ItemSpec::custom(
+            {
+                let mut text = format!(
+                    "{} {}",
+                    tr!("settings.color_scheme"),
+                    tr!("settings.color_scheme_desc")
+                );
+                for scheme in ColorScheme::ALL {
+                    text.push(' ');
+                    text.push_str(color_scheme_label(scheme).as_ref());
+                }
+                text
+            },
+            |_, cx| render_color_scheme_row(cx),
         ))
         .item(ItemSpec::labeled(
             tr!("settings.language"),
@@ -2940,5 +3034,46 @@ mod tests {
             assert!(settings::current(app).shortcuts.is_empty());
         });
         rust_i18n::set_locale(&previous);
+    }
+
+    #[gpui_kit::test]
+    fn settings_color_scheme_applies_live_resets_to_ink_and_draws_cleanly(cx: &mut TestAppContext) {
+        fn hex(color: gpui_kit::Hsla) -> u32 {
+            let rgba = gpui_kit::Rgba::from(color);
+            let to8 = |v: f32| (v * 255.0).round() as u32;
+            (to8(rgba.r) << 16) | (to8(rgba.g) << 8) | to8(rgba.b)
+        }
+
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            crate::theme::install(cx);
+            crate::bridge::init(cx);
+            settings::install(cx, None);
+        });
+        let (view, cx) = cx.add_window_view(|window, cx| {
+            SettingsDialogView::new(WeakEntity::new_invalid(), SettingsPage::General, window, cx)
+        });
+
+        for scheme in ColorScheme::ALL {
+            cx.update(|_, cx| {
+                settings::update(cx, |s| s.color_scheme = scheme);
+            });
+            for mode in [ThemeMode::Light, ThemeMode::Dark] {
+                cx.update(|_, cx| Theme::change(mode, None, cx));
+                cx.draw(point(px(0.), px(0.)), size(px(840.), px(600.)), |_, _| {
+                    view.clone().into_any_element()
+                });
+            }
+        }
+
+        cx.update(|_, cx| {
+            settings::update(cx, |s| s.color_scheme = ColorScheme::Lake);
+            Theme::change(ThemeMode::Light, None, cx);
+            assert_eq!(hex(cx.theme().primary), 0xb0d5df);
+
+            settings::reset(cx);
+            assert_eq!(settings::current(cx).color_scheme, ColorScheme::Ink);
+            assert_eq!(hex(cx.theme().primary), 0x3b3c3c);
+        });
     }
 }

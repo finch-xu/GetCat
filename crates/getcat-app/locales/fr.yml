@@ -51,6 +51,12 @@ theme:
   system: Système
   light: Clair
   dark: Sombre
+color_scheme:
+  ink: Encre de pin
+  lake: Bleu lac
+  teal: Sarcelle profonde
+  slate: Ardoise brumeuse
+  indigo: Indigo classique
 language:
   system: Suivre le système
   english: English
@@ -748,6 +754,8 @@ settings:
   appearance: Apparence
   theme: Thème
   theme_desc: « Système » suit automatiquement l’apparence de macOS
+  color_scheme: Palette de couleurs
+  color_scheme_desc: Palette harmonisée pour les accents, surfaces et sélections en modes clair et sombre
   language: Langue
   system: Système
   app_menu_entry: Ajouter au menu des applications

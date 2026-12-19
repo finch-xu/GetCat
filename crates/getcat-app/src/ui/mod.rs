@@ -654,23 +654,26 @@ mod tests {
             gpui_kit::init(cx);
             crate::theme::install(cx);
 
-            for (label, mode) in [("浅色", ThemeMode::Light), ("深色", ThemeMode::Dark)] {
-                Theme::change(mode, None, cx);
-                let active: Hsla = *cx.theme().tokens.tab_active;
-                for method in Method::ALL {
-                    let ratio = contrast_ratio(method_color(method, cx), active);
+            for scheme in getcat_core::model::ColorScheme::ALL {
+                crate::theme::apply_color_scheme(scheme, cx);
+                for (label, mode) in [("浅色", ThemeMode::Light), ("深色", ThemeMode::Dark)] {
+                    Theme::change(mode, None, cx);
+                    let active: Hsla = *cx.theme().tokens.tab_active;
+                    for method in Method::ALL {
+                        let ratio = contrast_ratio(method_color(method, cx), active);
+                        assert!(
+                            ratio >= 4.8,
+                            "{scheme:?} {label}下 {} 在选中标签底色上只有 {ratio:.2}:1",
+                            method.as_str()
+                        );
+                    }
+                    // 选中与未选中要一眼分得出，否则这次调色就白改了
+                    let ratio = contrast_ratio(active, *cx.theme().tokens.tab_bar);
                     assert!(
-                        ratio >= 4.8,
-                        "{label}下 {} 在选中标签底色上只有 {ratio:.2}:1",
-                        method.as_str()
+                        ratio >= 1.08,
+                        "{scheme:?} {label}下选中标签与标签栏底色只差 {ratio:.3}:1，看不出哪个是当前标签"
                     );
                 }
-                // 选中与未选中要一眼分得出，否则这次调色就白改了
-                let ratio = contrast_ratio(active, *cx.theme().tokens.tab_bar);
-                assert!(
-                    ratio >= 1.08,
-                    "{label}下选中标签与标签栏底色只差 {ratio:.3}:1，看不出哪个是当前标签"
-                );
             }
         });
     }
@@ -719,26 +722,33 @@ mod tests {
         cx.update(|cx| {
             gpui_kit::init(cx);
             crate::theme::install(cx);
-            for mode in [ThemeMode::Light, ThemeMode::Dark] {
-                Theme::change(mode, None, cx);
-                let surfaces: [Hsla; 3] = [
-                    *cx.theme().tokens.tab_active,
-                    cx.theme().background,
-                    cx.theme().sidebar,
-                ];
-                for badge in [
-                    RequestBadge::WebSocket,
-                    RequestBadge::Mcp,
-                    RequestBadge::Diagnostics,
-                    RequestBadge::Grpc,
-                    RequestBadge::SocketIo,
-                    RequestBadge::Mqtt,
-                    RequestBadge::StunTurn,
-                    RequestBadge::WebRtc,
-                ] {
-                    for bg in surfaces {
-                        let ratio = contrast_ratio(badge_color(badge, cx), bg);
-                        assert!(ratio >= 4.8, "{mode:?} {} only {ratio:.2}:1", badge.label());
+            for scheme in getcat_core::model::ColorScheme::ALL {
+                crate::theme::apply_color_scheme(scheme, cx);
+                for mode in [ThemeMode::Light, ThemeMode::Dark] {
+                    Theme::change(mode, None, cx);
+                    let surfaces: [Hsla; 3] = [
+                        *cx.theme().tokens.tab_active,
+                        cx.theme().background,
+                        cx.theme().sidebar,
+                    ];
+                    for badge in [
+                        RequestBadge::WebSocket,
+                        RequestBadge::Mcp,
+                        RequestBadge::Diagnostics,
+                        RequestBadge::Grpc,
+                        RequestBadge::SocketIo,
+                        RequestBadge::Mqtt,
+                        RequestBadge::StunTurn,
+                        RequestBadge::WebRtc,
+                    ] {
+                        for bg in surfaces {
+                            let ratio = contrast_ratio(badge_color(badge, cx), bg);
+                            assert!(
+                                ratio >= 4.8,
+                                "{scheme:?} {mode:?} {} only {ratio:.2}:1",
+                                badge.label()
+                            );
+                        }
                     }
                 }
             }

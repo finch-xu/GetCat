@@ -1,0 +1,2302 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>GetCat 主题色收敛设计稿 · 湖水蓝实测与中国传统色对比方案</title>
+<style>
+  :root {
+    --page-bg: #f6f6f4;
+    --page-surface: #ffffff;
+    --page-surface-2: #efeee9;
+    --page-ink: #1b1d1f;
+    --page-mute: #5a6066;
+    --page-line: #e2e2dd;
+    --page-chip: #f2f2ee;
+    --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Hiragino Sans GB", "Noto Sans SC", "Microsoft YaHei", sans-serif;
+    --font-mono: "JetBrains Mono", "SF Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    --shadow-win: 0 10px 30px rgba(15, 23, 30, 0.07), 0 1px 3px rgba(15, 23, 30, 0.06);
+    --shadow-win-dark: 0 12px 32px rgba(0, 0, 0, 0.28), 0 1px 3px rgba(0, 0, 0, 0.22);
+  }
+  *, *::before, *::after { box-sizing: border-box; min-width: 0; }
+  html { scroll-behavior: smooth; }
+  body {
+    margin: 0;
+    background: var(--page-bg);
+    color: var(--page-ink);
+    font: 14px/1.7 var(--font-sans);
+    -webkit-font-smoothing: antialiased;
+    overflow-x: clip;
+  }
+  code, .mono { font-family: var(--font-mono); }
+
+  /* Layout bands */
+  .wrap {
+    max-width: 1400px;
+    margin: 0 auto;
+    padding: 0 clamp(20px, 2.8vw, 36px);
+  }
+  header.hero {
+    padding: 36px 0 24px;
+    border-bottom: 1px solid var(--page-line);
+    background: var(--page-surface);
+  }
+  .hero-top {
+    display: flex;
+    align-items: flex-end;
+    justify-content: space-between;
+    gap: 20px;
+    flex-wrap: wrap;
+  }
+  .kicker {
+    font-size: 12px;
+    font-weight: 600;
+    letter-spacing: 0.06em;
+    color: var(--page-mute);
+    margin: 0 0 8px;
+    text-transform: uppercase;
+  }
+  h1 {
+    margin: 0 0 10px;
+    font-size: clamp(24px, 3.2vw, 34px);
+    line-height: 1.2;
+    font-weight: 700;
+    letter-spacing: -0.02em;
+  }
+  .lede {
+    margin: 0;
+    max-width: 78ch;
+    color: var(--page-mute);
+    font-size: 15px;
+    line-height: 1.75;
+  }
+  .lede strong { color: var(--page-ink); font-weight: 600; }
+  .hero-meta {
+    display: flex;
+    gap: 8px;
+    flex-wrap: wrap;
+    font-size: 12px;
+    color: var(--page-mute);
+  }
+  .pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 4px 10px;
+    border-radius: 999px;
+    border: 1px solid var(--page-line);
+    background: var(--page-chip);
+    white-space: nowrap;
+  }
+  .pill-dot {
+    width: 9px;
+    height: 9px;
+    border-radius: 50%;
+    border: 1px solid rgba(0, 0, 0, 0.14);
+  }
+
+  /* Verdict section for Hushuilan */
+  .verdict-band {
+    padding: 24px 0;
+    border-bottom: 1px solid var(--page-line);
+    background: var(--page-bg);
+  }
+  .verdict-grid {
+    display: grid;
+    grid-template-columns: 280px minmax(0, 1fr);
+    gap: 20px;
+    align-items: stretch;
+  }
+  .specimen-card {
+    border-radius: 12px;
+    overflow: hidden;
+    border: 1px solid var(--page-line);
+    background: var(--page-surface);
+    display: flex;
+    flex-direction: column;
+  }
+  .specimen-swatch {
+    background: #b0d5df;
+    color: #132c33;
+    padding: 20px 18px 16px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    min-height: 128px;
+  }
+  .specimen-swatch .cn {
+    font-size: 24px;
+    font-weight: 700;
+    line-height: 1.15;
+    letter-spacing: 0.04em;
+  }
+  .specimen-swatch .py {
+    font-size: 12px;
+    opacity: 0.72;
+    margin-top: 2px;
+  }
+  .specimen-swatch .hex {
+    font-family: var(--font-mono);
+    font-size: 13px;
+    font-weight: 600;
+    margin-top: 16px;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+  }
+  .specimen-meta {
+    padding: 12px 16px;
+    font-size: 12.5px;
+    color: var(--page-mute);
+    display: grid;
+    gap: 4px;
+    line-height: 1.55;
+  }
+  .specimen-meta b { color: var(--page-ink); font-weight: 600; }
+
+  .verdict-card {
+    background: var(--page-surface);
+    border: 1px solid var(--page-line);
+    border-radius: 12px;
+    padding: 18px 22px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    gap: 14px;
+  }
+  .verdict-head {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 12px;
+    flex-wrap: wrap;
+  }
+  .verdict-head h2 {
+    margin: 0;
+    font-size: 17px;
+    font-weight: 700;
+  }
+  .verdict-badge {
+    font-size: 12px;
+    font-weight: 600;
+    padding: 2px 10px;
+    border-radius: 999px;
+    background: #e6f1f4;
+    color: #134857;
+  }
+  .verdict-points {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 12px;
+  }
+  .vpoint {
+    background: var(--page-bg);
+    border: 1px solid var(--page-line);
+    border-radius: 9px;
+    padding: 12px 14px;
+    font-size: 13px;
+    line-height: 1.6;
+  }
+  .vpoint-title {
+    font-weight: 600;
+    margin: 0 0 6px;
+    font-size: 13px;
+    color: var(--page-ink);
+  }
+  .mini-proof {
+    display: flex;
+    gap: 6px;
+    flex-wrap: wrap;
+    margin-top: 8px;
+    font-size: 11.5px;
+    font-family: var(--font-mono);
+  }
+  .proof-chip {
+    padding: 3px 8px;
+    border-radius: 6px;
+    font-weight: 600;
+    border: 1px solid rgba(0, 0, 0, 0.08);
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+  }
+
+  /* Sticky Switcher Bar */
+  .controls-bar {
+    position: sticky;
+    top: 0;
+    z-index: 40;
+    background: rgba(246, 246, 244, 0.92);
+    backdrop-filter: blur(12px);
+    -webkit-backdrop-filter: blur(12px);
+    border-bottom: 1px solid var(--page-line);
+    padding: 12px 0;
+  }
+  .controls-inner {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 14px;
+    flex-wrap: wrap;
+  }
+  .scheme-tabs {
+    display: flex;
+    gap: 6px;
+    flex-wrap: wrap;
+    align-items: center;
+  }
+  .scheme-btn {
+    appearance: none;
+    border: 1px solid var(--page-line);
+    background: var(--page-surface);
+    color: var(--page-ink);
+    border-radius: 9px;
+    padding: 6px 11px;
+    font: 500 13px/1.3 var(--font-sans);
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    transition: border-color 0.15s, background 0.15s, box-shadow 0.15s;
+  }
+  .scheme-btn:hover {
+    border-color: #b7bcc2;
+    background: #fcfcfa;
+  }
+  .scheme-btn.active {
+    border-color: #1b1d1f;
+    background: #1b1d1f;
+    color: #ffffff;
+    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.12);
+  }
+  .scheme-btn .rec {
+    font-size: 10.5px;
+    padding: 1px 5px;
+    border-radius: 4px;
+    background: rgba(127, 127, 127, 0.16);
+    color: inherit;
+    font-weight: 600;
+  }
+  .scheme-btn.active .rec {
+    background: rgba(255, 255, 255, 0.22);
+  }
+  .dual-dot {
+    display: inline-flex;
+    width: 16px;
+    height: 16px;
+    border-radius: 50%;
+    overflow: hidden;
+    border: 1px solid rgba(0, 0, 0, 0.16);
+    flex: none;
+  }
+  .dual-dot i {
+    flex: 1;
+    display: block;
+  }
+  .scheme-btn.active .dual-dot {
+    border-color: rgba(255, 255, 255, 0.45);
+  }
+
+  .view-controls {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+  .seg {
+    display: inline-flex;
+    padding: 3px;
+    background: var(--page-surface-2);
+    border: 1px solid var(--page-line);
+    border-radius: 9px;
+    gap: 2px;
+  }
+  .seg button {
+    appearance: none;
+    border: 0;
+    background: transparent;
+    color: var(--page-mute);
+    font: 500 12.5px/1.3 var(--font-sans);
+    padding: 5px 10px;
+    border-radius: 6px;
+    cursor: pointer;
+    white-space: nowrap;
+  }
+  .seg button.active {
+    background: var(--page-surface);
+    color: var(--page-ink);
+    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08);
+  }
+
+  /* Stage */
+  main.stage {
+    padding: 24px 0 48px;
+    display: grid;
+    gap: 28px;
+  }
+  .scheme-banner {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+    flex-wrap: wrap;
+    background: var(--page-surface);
+    border: 1px solid var(--page-line);
+    border-radius: 12px;
+    padding: 16px 20px;
+  }
+  .scheme-banner h2 {
+    margin: 0 0 4px;
+    font-size: 19px;
+    font-weight: 700;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    flex-wrap: wrap;
+  }
+  .scheme-banner p {
+    margin: 0;
+    color: var(--page-mute);
+    font-size: 13.5px;
+    max-width: 78ch;
+  }
+  .metrics-row {
+    display: flex;
+    gap: 10px;
+    flex-wrap: wrap;
+  }
+  .metric-box {
+    background: var(--page-bg);
+    border: 1px solid var(--page-line);
+    border-radius: 8px;
+    padding: 7px 12px;
+    min-width: 108px;
+  }
+  .metric-box .ml {
+    font-size: 11px;
+    color: var(--page-mute);
+    display: block;
+  }
+  .metric-box .mv {
+    font-family: var(--font-mono);
+    font-size: 14px;
+    font-weight: 700;
+    color: var(--page-ink);
+  }
+
+  /* Preview Grids */
+  .preview-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 20px;
+  }
+  .preview-grid.single {
+    grid-template-columns: minmax(0, 1080px);
+    justify-content: center;
+  }
+  .preview-grid.gallery {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 20px;
+  }
+  .win-col {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .win-cap {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    font-size: 13px;
+    color: var(--page-mute);
+    padding: 0 2px;
+  }
+  .win-cap b { color: var(--page-ink); font-weight: 600; }
+  .win-cap .cap-tags {
+    display: flex;
+    gap: 6px;
+    align-items: center;
+    font-family: var(--font-mono);
+    font-size: 11.5px;
+  }
+  .cap-tag {
+    background: var(--page-surface);
+    border: 1px solid var(--page-line);
+    border-radius: 5px;
+    padding: 1px 6px;
+  }
+
+  /* =========================================================
+     REAL GETCAT DESKTOP APP MOCKUP (CSS-variable driven)
+     ========================================================= */
+  .gc-win {
+    border-radius: 12px;
+    overflow: hidden;
+    border: 1px solid var(--bd);
+    background: var(--base);
+    color: var(--fg);
+    font: 12.5px/1.45 var(--font-sans);
+    box-shadow: var(--shadow-win);
+    display: flex;
+    flex-direction: column;
+    user-select: none;
+  }
+  .gc-win[data-mode="dark"] {
+    box-shadow: var(--shadow-win-dark);
+  }
+
+  /* Title bar + Tab strip */
+  .gc-titlebar {
+    height: 36px;
+    background: var(--base);
+    display: flex;
+    align-items: flex-end;
+    padding: 0 10px 0 12px;
+    gap: 10px;
+  }
+  .gc-lights {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    height: 36px;
+    flex: none;
+  }
+  .gc-lights i {
+    width: 10px;
+    height: 10px;
+    border-radius: 50%;
+    display: block;
+    background: var(--bd);
+  }
+  .gc-lights i:nth-child(1) { background: #ec6a5e; opacity: 0.85; }
+  .gc-lights i:nth-child(2) { background: #f4bf4f; opacity: 0.85; }
+  .gc-lights i:nth-child(3) { background: #61c554; opacity: 0.85; }
+
+  .gc-tabs {
+    display: flex;
+    align-items: flex-end;
+    gap: 4px;
+    flex: 1;
+    overflow: hidden;
+    height: 30px;
+  }
+  .gc-tab {
+    height: 28px;
+    padding: 0 10px;
+    border-radius: 7px 7px 0 0;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 11.5px;
+    color: var(--mf);
+    background: transparent;
+    cursor: pointer;
+    white-space: nowrap;
+    max-width: 165px;
+    transition: background 0.12s;
+  }
+  .gc-tab:hover {
+    background: var(--muted);
+  }
+  .gc-tab.active {
+    background: var(--card);
+    color: var(--fg);
+    border: 1px solid var(--bd);
+    border-bottom-color: var(--card);
+    font-weight: 500;
+  }
+  .gc-tab .m {
+    font-family: var(--font-mono);
+    font-size: 9.5px;
+    font-weight: 700;
+    letter-spacing: 0.02em;
+  }
+  .gc-tab-add {
+    width: 24px;
+    height: 24px;
+    margin-bottom: 2px;
+    border-radius: 6px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    color: var(--mf);
+    font-size: 15px;
+  }
+
+  /* Main body layout */
+  .gc-body {
+    display: flex;
+    flex: 1;
+    min-height: 0;
+    background: var(--base);
+    padding: 0 0 8px 0;
+  }
+
+  /* Left icon rail */
+  .gc-rail {
+    width: 34px;
+    flex: none;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    padding: 6px 0 4px;
+    gap: 4px;
+    color: var(--mf);
+  }
+  .gc-rail-btn {
+    width: 26px;
+    height: 26px;
+    border-radius: 6px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    color: var(--mf);
+  }
+  .gc-rail-btn.active {
+    background: var(--side-acc);
+    color: var(--fg);
+  }
+  .gc-rail-spacer { flex: 1; }
+
+  /* Sidebar */
+  .gc-side {
+    width: 150px;
+    flex: none;
+    padding: 4px 8px 4px 2px;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+  .gc-side-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 2px 6px;
+    font-size: 11.5px;
+    font-weight: 600;
+    color: var(--fg);
+  }
+  .gc-side-search {
+    background: var(--card);
+    border: 1px solid var(--bd);
+    border-radius: 6px;
+    padding: 4px 7px;
+    font-size: 11px;
+    color: var(--mf);
+    display: flex;
+    align-items: center;
+    gap: 5px;
+  }
+  .gc-tree {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+  .gc-folder {
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--mf);
+    padding: 4px 6px 2px;
+    display: flex;
+    align-items: center;
+    gap: 5px;
+  }
+  .gc-item {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 5px 7px;
+    border-radius: 6px;
+    cursor: pointer;
+    color: var(--mf);
+    font-size: 11.5px;
+    transition: background 0.12s;
+  }
+  .gc-item:hover {
+    background: var(--muted);
+    color: var(--fg);
+  }
+  .gc-item.active {
+    background: var(--row-side);
+    color: var(--fg);
+    font-weight: 500;
+    box-shadow: inset 2.5px 0 0 var(--row-bd);
+  }
+  .gc-item .bm {
+    width: 34px;
+    flex: none;
+    font-family: var(--font-mono);
+    font-size: 9.5px;
+    font-weight: 700;
+    letter-spacing: 0.01em;
+  }
+  .gc-item .bn {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  /* Center workspace */
+  .gc-main {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 7px;
+    padding: 0 2px;
+  }
+
+  /* Breadcrumb + Env row */
+  .gc-titlerow {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 2px 4px 0;
+    font-size: 11.5px;
+  }
+  .gc-crumb {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    color: var(--mf);
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    white-space: nowrap;
+  }
+  .gc-crumb strong {
+    color: var(--fg);
+    font-weight: 600;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .gc-env {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 2px 8px;
+    border-radius: 6px;
+    background: var(--card);
+    border: 1px solid var(--bd);
+    color: var(--fg);
+    font-size: 11px;
+    font-weight: 500;
+    flex: none;
+  }
+  .gc-env-dot {
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: var(--ok);
+  }
+
+  /* URL bar row */
+  .gc-urlrow {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .gc-capsule {
+    flex: 1;
+    min-width: 0;
+    height: 32px;
+    background: var(--card);
+    border: 1px solid var(--bd);
+    border-radius: 8px;
+    display: flex;
+    align-items: center;
+    overflow: hidden;
+  }
+  .gc-capsule:focus-within {
+    border-color: var(--ring);
+    box-shadow: 0 0 0 2px var(--ring-soft);
+  }
+  .gc-method-btn {
+    padding: 0 10px;
+    height: 100%;
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    font-family: var(--font-mono);
+    font-size: 11px;
+    font-weight: 700;
+    border-right: 1px solid var(--bd);
+    flex: none;
+  }
+  .gc-url-text {
+    flex: 1;
+    min-width: 0;
+    padding: 0 9px;
+    font-family: var(--font-mono);
+    font-size: 11.5px;
+    color: var(--fg);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .gc-var {
+    color: var(--link);
+    background: var(--var-bg);
+    border-radius: 3px;
+    padding: 0 3px;
+    font-weight: 500;
+  }
+  .gc-send {
+    height: 32px;
+    padding: 0 14px;
+    border-radius: 8px;
+    border: 0;
+    background: var(--pri);
+    color: var(--pri-fg);
+    font: 600 12px/1 var(--font-sans);
+    cursor: pointer;
+    white-space: nowrap;
+    transition: background 0.12s, transform 0.08s;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+  }
+  .gc-send:hover { background: var(--pri-hov); }
+  .gc-send:active { background: var(--pri-act); transform: translateY(0.5px); }
+  .gc-save {
+    height: 32px;
+    padding: 0 10px;
+    border-radius: 8px;
+    border: 1px solid var(--bd);
+    background: var(--btn-bg);
+    color: var(--fg);
+    font: 500 11.5px/1 var(--font-sans);
+    cursor: pointer;
+    white-space: nowrap;
+  }
+  .gc-save:hover { background: var(--muted); }
+
+  /* Split cards: Request + Response */
+  .gc-panes {
+    display: grid;
+    grid-template-columns: minmax(0, 0.84fr) minmax(0, 1.26fr);
+    gap: 8px;
+    flex: 1;
+    min-height: 0;
+  }
+  .gc-card {
+    background: var(--card);
+    border: 1px solid var(--bd);
+    border-radius: 10px;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+  .gc-subbar {
+    height: 32px;
+    padding: 0 9px;
+    border-bottom: 1px solid var(--bd);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    font-size: 11px;
+  }
+  .gc-subtabs {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    height: 100%;
+    min-width: 0;
+    overflow: hidden;
+  }
+  .gc-subtab {
+    height: 100%;
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    color: var(--mf);
+    position: relative;
+    white-space: nowrap;
+    flex: none;
+  }
+  .gc-subtab.active {
+    color: var(--fg);
+    font-weight: 600;
+  }
+  .gc-subtab.active::after {
+    content: "";
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    height: 2px;
+    border-radius: 2px 2px 0 0;
+    background: var(--ring);
+  }
+  .gc-count {
+    font-family: var(--font-mono);
+    font-size: 10px;
+    padding: 0 4px;
+    border-radius: 4px;
+    background: var(--muted);
+    color: var(--mf);
+  }
+
+  /* Request KV table */
+  .gc-kv {
+    display: flex;
+    flex-direction: column;
+    font-size: 11.5px;
+  }
+  .gc-kv-head, .gc-kv-row {
+    display: grid;
+    grid-template-columns: 22px 1fr 1.2fr;
+    align-items: center;
+    gap: 6px;
+    padding: 5px 10px;
+    border-bottom: 1px solid var(--row-bd-subtle);
+  }
+  .gc-kv-head {
+    background: var(--head-bg);
+    color: var(--mf);
+    font-size: 10.5px;
+    font-weight: 600;
+  }
+  .gc-kv-row {
+    font-family: var(--font-mono);
+    font-size: 11px;
+  }
+  .gc-kv-row.selected {
+    background: var(--row-card);
+  }
+  .gc-chk {
+    width: 13px;
+    height: 13px;
+    border-radius: 3.5px;
+    background: var(--pri);
+    color: var(--pri-fg);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 9px;
+    font-weight: 800;
+  }
+  .gc-chk.off {
+    background: transparent;
+    border: 1px solid var(--bd);
+    color: transparent;
+  }
+  .gc-kv-focus {
+    padding: 1px 5px;
+    border-radius: 4px;
+    border: 1px solid var(--ring);
+    background: var(--card);
+    color: var(--fg);
+  }
+  .gc-req-footer {
+    margin-top: auto;
+    padding: 7px 10px;
+    border-top: 1px solid var(--bd);
+    background: var(--head-bg);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    font-size: 11px;
+    color: var(--mf);
+    white-space: nowrap;
+  }
+  .gc-link {
+    color: var(--link);
+    text-decoration: none;
+    font-weight: 500;
+  }
+  .gc-switch {
+    width: 26px;
+    height: 14px;
+    border-radius: 999px;
+    background: var(--pri);
+    position: relative;
+    display: inline-block;
+  }
+  .gc-switch::after {
+    content: "";
+    position: absolute;
+    right: 2px;
+    top: 2px;
+    width: 10px;
+    height: 10px;
+    border-radius: 50%;
+    background: var(--pri-fg);
+  }
+
+  /* Response status & find bar & JSON */
+  .gc-status-group {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font-family: var(--font-mono);
+    font-size: 10.5px;
+    color: var(--mf);
+    white-space: nowrap;
+    flex: none;
+  }
+  .gc-status-ok {
+    color: var(--st-2xx);
+    background: var(--ok-tint);
+    border: 1px solid var(--ok-border);
+    padding: 1px 6px;
+    border-radius: 5px;
+    font-weight: 600;
+  }
+  .gc-find {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 5px 10px;
+    border-bottom: 1px solid var(--bd);
+    background: var(--head-bg);
+    font-size: 11px;
+    color: var(--mf);
+  }
+  .gc-find-input {
+    flex: 1;
+    background: var(--card);
+    border: 1px solid var(--ring);
+    border-radius: 5px;
+    padding: 2px 7px;
+    font-family: var(--font-mono);
+    color: var(--fg);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+  .gc-caret {
+    display: inline-block;
+    width: 1.5px;
+    height: 12px;
+    background: var(--caret);
+    vertical-align: -2px;
+    margin-left: 1px;
+  }
+  pre.gc-code {
+    margin: 0;
+    padding: 9px 11px;
+    font: 11.5px/1.68 var(--font-mono);
+    overflow-x: auto;
+    color: var(--fg);
+    flex: 1;
+  }
+  .gc-code .ln {
+    display: inline-block;
+    width: 18px;
+    color: var(--mf);
+    opacity: 0.55;
+    margin-right: 8px;
+    text-align: right;
+  }
+  .gc-code .k { color: var(--sx-key); }
+  .gc-code .s { color: var(--sx-str); }
+  .gc-code .n { color: var(--sx-num); }
+  .gc-code .sl { background: var(--sel); border-radius: 2px; }
+  .gc-code mark { background: var(--hit); color: inherit; border-radius: 2px; padding: 0 1px; }
+  .gc-code mark.hot { background: var(--hot); }
+
+  /* Right tool rail */
+  .gc-rrail {
+    width: 28px;
+    flex: none;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    padding: 6px 2px 4px 0;
+    gap: 5px;
+    color: var(--mf);
+  }
+  .gc-rrail-btn {
+    width: 22px;
+    height: 22px;
+    border-radius: 5px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    opacity: 0.78;
+  }
+
+  /* Compact Gallery Mode */
+  .gallery-card {
+    background: var(--page-surface);
+    border: 1px solid var(--page-line);
+    border-radius: 12px;
+    padding: 14px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    cursor: pointer;
+    transition: border-color 0.15s, box-shadow 0.15s;
+  }
+  .gallery-card:hover {
+    border-color: #aeb4ba;
+  }
+  .gallery-card.selected {
+    border-color: #1b1d1f;
+    box-shadow: 0 0 0 1px #1b1d1f;
+  }
+  .gallery-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  .gallery-head h3 {
+    margin: 0;
+    font-size: 14.5px;
+    font-weight: 700;
+    display: flex;
+    align-items: center;
+    gap: 7px;
+  }
+  .gallery-head span {
+    font-family: var(--font-mono);
+    font-size: 11.5px;
+    color: var(--page-mute);
+  }
+  .gallery-pair {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+  }
+  .mini-win .gc-side { width: 100px; }
+  .mini-win .gc-rail, .mini-win .gc-rrail { display: none; }
+  .mini-win .gc-panes { grid-template-columns: minmax(0, 1fr); }
+  .mini-win .gc-req-card { display: none; }
+  .mini-win .gc-tab:nth-child(n+3) { display: none; }
+  .mini-win .gc-subtab:nth-child(n+3), .mini-win .gc-count { display: none; }
+  .mini-win .gc-env { padding: 1px 6px; font-size: 10px; }
+  .mini-win pre.gc-code { font-size: 10.5px; line-height: 1.62; padding: 7px 8px; }
+  .mini-win .gc-code .ln { width: 14px; margin-right: 5px; }
+
+  /* Token Details Section */
+  .spec-section {
+    background: var(--page-surface);
+    border: 1px solid var(--page-line);
+    border-radius: 12px;
+    padding: 20px 22px;
+    display: grid;
+    gap: 18px;
+  }
+  .spec-head {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 12px;
+    flex-wrap: wrap;
+  }
+  .spec-head h3 { margin: 0; font-size: 17px; font-weight: 700; }
+  .spec-head p { margin: 0; color: var(--page-mute); font-size: 13px; }
+
+  .swatch-strip {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+    gap: 10px;
+  }
+  .swatch-tile {
+    border: 1px solid var(--page-line);
+    border-radius: 9px;
+    overflow: hidden;
+    background: var(--page-surface);
+  }
+  .swatch-color {
+    height: 52px;
+    padding: 6px 9px;
+    display: flex;
+    align-items: flex-end;
+    justify-content: space-between;
+    font-family: var(--font-mono);
+    font-size: 11.5px;
+    font-weight: 600;
+  }
+  .swatch-info {
+    padding: 8px 10px;
+    font-size: 12px;
+    line-height: 1.45;
+  }
+  .swatch-info strong { display: block; font-size: 13px; color: var(--page-ink); }
+  .swatch-info span { color: var(--page-mute); font-size: 11.5px; }
+
+  .table-wrap { overflow-x: auto; }
+  table.tok {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 13px;
+  }
+  table.tok th, table.tok td {
+    text-align: left;
+    padding: 8px 10px;
+    border-bottom: 1px solid var(--page-line);
+    vertical-align: middle;
+  }
+  table.tok th {
+    font-weight: 600;
+    color: var(--page-mute);
+    font-size: 12px;
+    background: var(--page-bg);
+  }
+  .cdot {
+    display: inline-block;
+    width: 14px;
+    height: 14px;
+    border-radius: 4px;
+    border: 1px solid rgba(0, 0, 0, 0.16);
+    vertical-align: -2.5px;
+    margin-right: 6px;
+  }
+  .cr-pill {
+    display: inline-block;
+    font-family: var(--font-mono);
+    font-size: 11.5px;
+    padding: 1px 6px;
+    border-radius: 5px;
+    background: #eaf4ef;
+    color: #16593f;
+    font-weight: 600;
+  }
+  .cr-pill.muted {
+    background: var(--page-chip);
+    color: var(--page-mute);
+    font-weight: 500;
+  }
+
+  /* Matrix table */
+  .matrix-section {
+    background: var(--page-surface);
+    border: 1px solid var(--page-line);
+    border-radius: 12px;
+    padding: 20px 22px;
+  }
+  .matrix-section h3 { margin: 0 0 6px; font-size: 17px; }
+  .matrix-section .sub { margin: 0 0 14px; color: var(--page-mute); font-size: 13px; }
+  table.matrix {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 13px;
+  }
+  table.matrix th, table.matrix td {
+    text-align: left;
+    padding: 9px 10px;
+    border-bottom: 1px solid var(--page-line);
+  }
+  table.matrix th {
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--page-mute);
+    background: var(--page-bg);
+  }
+  table.matrix tr.is-active td {
+    background: #f4f6f7;
+    font-weight: 500;
+  }
+  table.matrix tr { cursor: pointer; }
+  table.matrix tr:hover td { background: #f8f8f6; }
+
+  @media (max-width: 1120px) {
+    .preview-grid, .preview-grid.gallery { grid-template-columns: minmax(0, 1fr); }
+    .verdict-grid { grid-template-columns: minmax(0, 1fr); }
+  }
+  @media (max-width: 820px) {
+    .verdict-points { grid-template-columns: minmax(0, 1fr); }
+    .gc-panes { grid-template-columns: minmax(0, 1fr); }
+    .gc-side { width: 132px; }
+    .gallery-pair { grid-template-columns: minmax(0, 1fr); }
+  }
+</style>
+</head>
+<body>
+
+<header class="hero">
+  <div class="wrap">
+    <div class="hero-top">
+      <div>
+        <p class="kicker">GetCat UI Theme Recolor · Chinese Traditional Palette Study</p>
+        <h1>从「靛青」收敛到安静耐看的中国传统色</h1>
+        <p class="lede">
+          现状主色 <strong>靛青 #1661AB</strong>（深色 <strong>景泰蓝 #2775B6</strong>）OKLCH 彩度高达 <code>0.137</code>，在白瓷与深蓝底面上视觉侵略性较强，容易分散对代码、JSON 与 HTTP 方法徽标的注意力。本设计稿完整实测了你推荐的 <strong>湖水蓝 #B0D5DF</strong>，并同步联动调整卡片底、窗口底、边框、文字、30% 选区与当前行，同时提供 <strong>5 套不同气质的传统色收敛方案</strong> 供实时切换对比。
+        </p>
+      </div>
+      <div class="hero-meta">
+        <span class="pill"><span class="pill-dot" style="background:#1661ab"></span>现状 靛青 C=0.137</span>
+        <span class="pill"><span class="pill-dot" style="background:#b0d5df"></span>湖水蓝 C=0.041 (−70%)</span>
+        <span class="pill">数据源：zhongguose.com 526 色</span>
+        <span class="pill">全方案通过 WCAG AA + 引擎混色实算</span>
+      </div>
+    </div>
+  </div>
+</header>
+
+<section class="verdict-band">
+  <div class="wrap">
+    <div class="verdict-grid">
+      <div class="specimen-card">
+        <div class="specimen-swatch">
+          <div>
+            <div class="cn">湖水蓝</div>
+            <div class="py">hushuilan · zhongguose.com</div>
+          </div>
+          <div class="hex">
+            <span>#B0D5DF</span>
+            <span>RGB 176,213,223</span>
+          </div>
+        </div>
+        <div class="specimen-meta">
+          <div><b>OKLCH：</b><code>L=0.850 · C=0.041 · H=215.9°</code></div>
+          <div><b>彩度变化：</b>较现状靛青 <code>0.137</code> 直降 <b>−70%</b></div>
+          <div><b>同色相传统姐妹：</b>深灰蓝 <code>#132C33</code> · 苍蓝 <code>#134857</code> · 玉鈫蓝 <code>#126E82</code> · 闪蓝 <code>#7CABB1</code></div>
+        </div>
+      </div>
+
+      <div class="verdict-card">
+        <div class="verdict-head">
+          <h2>湖水蓝 #B0D5DF 可行性实测结论：气质极佳，但不能直接「浅色底 + 白字」硬替换</h2>
+          <span class="verdict-badge">完全可行 · 需按明度分工</span>
+        </div>
+        <div class="verdict-points">
+          <div class="vpoint">
+            <div class="vpoint-title">1. 主按钮：配白字不可读，改配深墨字极高级</div>
+            <code>#B0D5DF</code> 明度高达 <code>0.850</code>，白字对比度仅 <code>1.56:1</code>；改用同轴 <b>深灰蓝 #132C33</b> 文字后对比度达 <b>9.35:1 (AAA)</b>，呈「浅瓷轻按钮」质感，彻底不抢眼。
+            <div class="mini-proof">
+              <span class="proof-chip" style="background:#b0d5df;color:#ffffff">✕ 发送 1.56:1</span>
+              <span class="proof-chip" style="background:#b0d5df;color:#132c33">✓ 发送 9.35:1</span>
+            </div>
+          </div>
+          <div class="vpoint">
+            <div class="vpoint-title">2. 浅色选区与细线：用同源深色「混」出湖水蓝</div>
+            <code>gpui-component</code> 会把选区压到 <b>30% alpha</b>：直接填湖水蓝会淡成隐形的 <code>#E7F2F5</code>；而用同色相 <b>玉鈫蓝 #126E82 × 30%</b> 叠白底恰好是 <b>#B8D4DA</b>，视觉上就是湖水蓝！
+            <div class="mini-proof">
+              <span class="proof-chip" style="background:#e7f2f5;color:#132c33">✕ 湖水30% #E7F2F5</span>
+              <span class="proof-chip" style="background:#b8d4da;color:#132c33">✓ 玉鈫30% #B8D4DA</span>
+            </div>
+          </div>
+          <div class="vpoint">
+            <div class="vpoint-title">3. 深色模式：湖水蓝天然是绝佳主角</div>
+            把深色窗口与卡片从偏紫的燕颔蓝/鸽蓝整体转向同色相 <b>深灰蓝 #111D21 / #18272C</b>，<code>#B0D5DF</code> 落在上面对比度 <b>10.1:1</b>，清冷柔和如月映冰湖，零眩光。
+            <div class="mini-proof">
+              <span class="proof-chip" style="background:#18272c;color:#b0d5df;border-color:#273a40">✓ 链接/光标 10.1:1</span>
+              <span class="proof-chip" style="background:#b0d5df;color:#111d21">✓ 深色主按钮 11.0:1</span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<nav class="controls-bar" aria-label="配色方案与视图切换">
+  <div class="wrap controls-inner">
+    <div class="scheme-tabs" id="schemeTabs"></div>
+    <div class="view-controls">
+      <div class="seg" id="viewSeg">
+        <button type="button" data-view="dual" class="active">浅深双屏</button>
+        <button type="button" data-view="compare">与现状 2×2 对比</button>
+        <button type="button" data-view="gallery">全方案全景</button>
+      </div>
+      <div class="seg" id="galleryModeSeg" style="display:none">
+        <button type="button" data-gmode="both" class="active">浅+深</button>
+        <button type="button" data-gmode="light">仅浅色</button>
+        <button type="button" data-gmode="dark">仅深色</button>
+      </div>
+    </div>
+  </div>
+</nav>
+
+<main class="stage wrap">
+  <section class="scheme-banner" id="schemeBanner"></section>
+  <section id="previewContainer"></section>
+  <section class="spec-section" id="specSection"></section>
+  <section class="matrix-section">
+    <h3>6 套方案横向决策表</h3>
+    <p class="sub">点击任意一行可直接切换上方真实界面预览。所有色值均保证主按钮、正文、次要文字、链接、选区及侧栏 HTTP 方法徽标达到 WCAG AA 及以上对比度。</p>
+    <div class="table-wrap">
+      <table class="matrix">
+        <thead>
+          <tr>
+            <th>方案</th>
+            <th>传统色主轴（浅 / 深）</th>
+            <th>彩度 C（降幅）</th>
+            <th>主按钮风格</th>
+            <th>整体底色联动</th>
+            <th>最适合的偏好</th>
+          </tr>
+        </thead>
+        <tbody id="matrixBody"></tbody>
+      </table>
+    </div>
+  </section>
+</main>
+
+<script>
+(function () {
+  /* =========================================================
+     COLOR MATH HELPERS (exact WCAG + gpui-component blend)
+     ========================================================= */
+  function hexToRgb(h) {
+    const c = h.replace('#', '').slice(0, 6);
+    return [parseInt(c.slice(0, 2), 16), parseInt(c.slice(2, 4), 16), parseInt(c.slice(4, 6), 16)];
+  }
+  function rgbToHex(rgb) {
+    return '#' + rgb.map(v => Math.max(0, Math.min(255, Math.round(v))).toString(16).padStart(2, '0')).join('');
+  }
+  function blend(fg, bg, a) {
+    const f = hexToRgb(fg), b = hexToRgb(bg);
+    return rgbToHex([f[0]*a + b[0]*(1-a), f[1]*a + b[1]*(1-a), f[2]*a + b[2]*(1-a)]);
+  }
+  function srgbLin(c) {
+    const x = c / 255;
+    return x <= 0.04045 ? x / 12.92 : Math.pow((x + 0.055) / 1.055, 2.4);
+  }
+  function relLum(h) {
+    const [r, g, b] = hexToRgb(h).map(srgbLin);
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  }
+  function cr(a, b) {
+    const l1 = relLum(a), l2 = relLum(b);
+    return ((Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05)).toFixed(2);
+  }
+  function hexAlpha(h, a) {
+    const [r, g, b] = hexToRgb(h);
+    return `rgba(${r},${g},${b},${a})`;
+  }
+
+  /* =========================================================
+     ALL 6 SCHEMES (Current baseline + 5 Traditional Chinese)
+     Every neutral surface, border, ink, selection & active row
+     shifts cohesively with the primary hue temperature.
+     ========================================================= */
+  const SCHEMES = [
+    {
+      id: 'current',
+      short: '现状 · 靛青',
+      name: '现状 · 靛青 / 景泰蓝',
+      badge: '基准对照',
+      chroma: '0.137',
+      chromaDrop: '基准',
+      btnStyle: '高饱和深蓝 + 白字',
+      surfaceMood: '冷紫蓝底（霜白 / 燕颔蓝 + 鸽蓝）',
+      fitFor: '作为参照：感受强蓝对视觉注意力的拉扯',
+      desc: '当前线上版本配色。主色靛青 #1661AB（深色景泰蓝 #2775B6）饱和度偏高，发送按钮、选中边框、复选框与焦点环在界面中视觉权重过重，长时间调试接口时容易抢走 JSON 与方法徽标的焦点。',
+      notes: 'HTTP 方法色与语义色保持 GetCat 现有 OKLCH 校准值（GET #007762 / POST #925D0C / PUT #226EA2 / PATCH #6D5EA6 / DELETE #B74131）。',
+      swatches: [
+        { name: '靛青', py: 'dianqing', hex: '#1661ab', role: '浅色主色 / 焦点 / 选区源', fg: '#fff' },
+        { name: '景泰蓝', py: 'jingtailan', hex: '#2775b6', role: '深色主色', fg: '#fff' },
+        { name: '瑶碧', py: 'yaobi', hex: '#4b9cd3', role: '深色链接 / 选区源', fg: '#131824' },
+        { name: '霜白', py: 'shuangbai', hex: '#f2f3f4', role: '浅色窗口底 / 侧栏', fg: '#131824' },
+        { name: '鸽蓝', py: 'gelan', hex: '#1c2938', role: '深色卡片 / 编辑器底', fg: '#e0e7ef' },
+        { name: '燕颔蓝', py: 'yanhanlan', hex: '#131824', role: '深色窗口底 / 浅色正文', fg: '#e0e7ef' },
+      ],
+      light: {
+        base: '#f2f3f4', baseName: '霜白',
+        card: '#ffffff', cardName: '素白',
+        muted: '#eceff3', mutedName: '调和冷灰',
+        headBg: '#f6f8fa',
+        sideAcc: '#e5e9ef',
+        bd: '#e0e7ef', bdName: '月魄',
+        fg: '#131824', fgName: '燕颔蓝',
+        mf: '#475164', mfName: '鲸鱼灰',
+        pri: '#1661ab', priName: '靛青',
+        priFg: '#ffffff', priFgName: '素白',
+        priHov: '#0f59a4', priHovName: '飞燕草蓝',
+        priAct: '#15559a', priActName: '海涛蓝',
+        link: '#1661ab', linkName: '靛青',
+        ring: '#1661ab',
+        caret: '#1661ab', caretName: '靛青',
+        selSrc: '#1661ab', selSrcName: '靛青',
+        rowSrc: '#6c9bca', rowSrcName: '天青 10%', rowA: 0.10,
+        rowBd: '#1661ab',
+        btnBg: '#ffffff',
+        hit: '#cdd0d2',
+        sxKey: '#0b5cad', sxStr: '#0a7a55', sxNum: '#a3530b',
+        mGet: '#007762', mPost: '#925d0c', mPut: '#226ea2', mPatch: '#6d5ea6', mDel: '#b74131', mWs: '#0b6b8f', mMcp: '#7a4fc4',
+        ok: '#4bb39a', st2xx: '#007460',
+      },
+      dark: {
+        base: '#131824', baseName: '燕颔蓝',
+        card: '#1c2938', cardName: '鸽蓝',
+        muted: '#233243', mutedName: '调和深蓝',
+        headBg: '#1f2d3d',
+        sideAcc: '#1e2635',
+        bd: '#2b333e', bdName: '青灰',
+        fg: '#e0e7ef', fgName: '月魄',
+        mf: '#c1c8d6', mfName: '云峰灰',
+        pri: '#2775b6', priName: '景泰蓝',
+        priFg: '#ffffff', priFgName: '素白',
+        priHov: '#2b73af', priHovName: '品蓝',
+        priAct: '#126bae', priActName: '柏林蓝',
+        link: '#4b9cd3', linkName: '瑶碧',
+        ring: '#4b9cd3',
+        caret: '#7ec0ee', caretName: '长春花蓝',
+        selSrc: '#4b9cd3', selSrcName: '瑶碧',
+        rowSrc: '#2775b6', rowSrcName: '景泰蓝 13%', rowA: 0.13,
+        rowBd: '#4b9cd3',
+        btnBg: '#22303f',
+        hit: '#3b4855',
+        sxKey: '#7cb4f0', sxStr: '#7fd1a8', sxNum: '#e8a66a',
+        mGet: '#4bb39a', mPost: '#d7a042', mPut: '#6fa8d4', mPatch: '#a596d8', mDel: '#e77968', mWs: '#5fb0d6', mMcp: '#c0a2f2',
+        ok: '#4bb39a', st2xx: '#6ccbb2',
+      }
+    },
+    {
+      id: 'hushuilan-direct',
+      short: 'A · 湖水蓝直用',
+      name: '方案 A · 湖水蓝「冰湖素瓷」（直用 #B0D5DF）',
+      badge: '你推荐的色',
+      chroma: '0.041',
+      chromaDrop: '−70%',
+      btnStyle: '浅瓷湖水蓝 + 深灰蓝墨字',
+      surfaceMood: '青碧冰湖底（淡云峰白 / 深灰蓝）',
+      fitFor: '钟爱湖水蓝清透轻盈感，希望发送按钮彻底不刺眼',
+      desc: '直接把你选中的「湖水蓝 #B0D5DF」作为浅色与深色双端的主按钮与品牌标志色，配同色相「深灰蓝 #132C33」墨字确保 9.4–11.0:1 的超高可读性。白底上的细线元素（链接、焦点环、30% 选区源）交由同色相轴（H=217°）的「玉鈫蓝 #126E82」承接——混色后白底选区恰好呈现 #B8D4DA 的湖水蓝韵味；全套背景、边框、深色底板同步从偏紫的燕颔蓝转向冷润冰湖青灰。',
+      notes: '界面彻底没有一块高饱和亮蓝，视觉极其轻盈；因为主按钮是浅色底，操作重心偏温柔，若希望「发送」按钮更具存在感可对比方案 B。',
+      swatches: [
+        { name: '湖水蓝', py: 'hushuilan', hex: '#b0d5df', role: '浅/深主按钮 · 深色高光', fg: '#132c33' },
+        { name: '秋波蓝', py: 'qiubolan', hex: '#8abcd1', role: '深色链接 / 按钮按下', fg: '#111d21' },
+        { name: '玉鈫蓝', py: 'yuqinlan', hex: '#126e82', role: '浅色链接 / 焦点 / 30%选区源', fg: '#fff' },
+        { name: '闪蓝', py: 'shanlan', hex: '#7cabb1', role: '深色选区源 / 浅色当前行', fg: '#111d21' },
+        { name: '云峰白(调)', py: 'yunfengbai', hex: '#dce5e8', role: '浅色边框 / 淡青底韵', fg: '#132c33' },
+        { name: '深灰蓝', py: 'shenhuilan', hex: '#132c33', role: '浅色正文 / 按钮深墨字', fg: '#dce7ea' },
+        { name: '灰蓝(调)', py: 'huilan', hex: '#18272c', role: '深色卡片 / 编辑器底', fg: '#dce7ea' },
+      ],
+      light: {
+        base: '#f1f5f6', baseName: '淡云峰白(调)',
+        card: '#ffffff', cardName: '素白',
+        muted: '#e8eff1', mutedName: '调和湖雾',
+        headBg: '#f6f9fa',
+        sideAcc: '#e3ecef',
+        bd: '#dce5e8', bdName: '云峰白(调)',
+        fg: '#132c33', fgName: '深灰蓝',
+        mf: '#52656b', mfName: '夏云灰(调)',
+        pri: '#b0d5df', priName: '湖水蓝',
+        priFg: '#132c33', priFgName: '深灰蓝',
+        priHov: '#9cc8d5', priHovName: '清水调和',
+        priAct: '#8abcd1', priActName: '秋波蓝',
+        link: '#126e82', linkName: '玉鈫蓝',
+        ring: '#3b818c',
+        caret: '#126e82', caretName: '玉鈫蓝',
+        selSrc: '#126e82', selSrcName: '玉鈫蓝',
+        rowSrc: '#7cabb1', rowSrcName: '闪蓝 12%', rowA: 0.12,
+        rowBd: '#3b818c',
+        btnBg: '#ffffff',
+        hit: '#cfd6d8',
+        sxKey: '#126e82', sxStr: '#0b7557', sxNum: '#9c5a14',
+        mGet: '#007762', mPost: '#925d0c', mPut: '#226ea2', mPatch: '#6d5ea6', mDel: '#b74131', mWs: '#0b6b8f', mMcp: '#7a4fc4',
+        ok: '#4bb39a', st2xx: '#007460',
+      },
+      dark: {
+        base: '#111d21', baseName: '墨湖青(调)',
+        card: '#18272c', cardName: '深灰蓝(调)',
+        muted: '#203238', mutedName: '灰蓝(调)',
+        headBg: '#1b2b31',
+        sideAcc: '#1c2b30',
+        bd: '#273a40', bdName: '暗灰蓝(调)',
+        fg: '#dce7ea', fgName: '云峰白',
+        mf: '#9cb0b6', mfName: '星灰(调)',
+        pri: '#b0d5df', priName: '湖水蓝',
+        priFg: '#111d21', priFgName: '墨湖青',
+        priHov: '#9cc8d5', priHovName: '清水调和',
+        priAct: '#8abcd1', priActName: '秋波蓝',
+        link: '#8abcd1', linkName: '秋波蓝',
+        ring: '#8abcd1',
+        caret: '#b0d5df', caretName: '湖水蓝',
+        selSrc: '#7cabb1', selSrcName: '闪蓝',
+        rowSrc: '#7cabb1', rowSrcName: '闪蓝 13%', rowA: 0.13,
+        rowBd: '#b0d5df',
+        btnBg: '#1e3036',
+        hit: '#364a50',
+        sxKey: '#8abcd1', sxStr: '#7fd1a8', sxNum: '#e4a76d',
+        mGet: '#4bb39a', mPost: '#d7a042', mPut: '#6fa8d4', mPatch: '#a596d8', mDel: '#e77968', mWs: '#5fb0d6', mMcp: '#c0a2f2',
+        ok: '#4bb39a', st2xx: '#6ccbb2',
+      }
+    },
+    {
+      id: 'canglan-lake',
+      short: 'B · 湖水同源深釉',
+      name: '方案 B · 苍蓝玉青（湖水蓝同轴 · 深底白字）',
+      badge: '稳健过渡',
+      chroma: '0.068',
+      chromaDrop: '−50%',
+      btnStyle: '沉静湖青 + 白字',
+      surfaceMood: '青碧冰湖底（淡云峰白 / 深灰蓝）',
+      fitFor: '喜欢湖水蓝的青碧水韵，但仍想要清晰「深底白字」主按钮',
+      desc: '与方案 A 共享完全相同的「湖水蓝色相轴（H ≈ 216°）」与全套冰湖青灰底板，但将主按钮向下压深两档：浅色取收敛彩度的「苍玉青 #1F6170」（介于苍蓝 #134857 与玉鈫蓝 #126E82 之间，悬停落回苍蓝 #134857），深色取沉稳的「晚波青 #3B7884」，并用「湖水蓝 #B0D5DF」作深色光标与高亮细节。彩度比现状腰斩一半，既克制又有明确的主操作锚点。',
+      notes: '与方案 A 的底色系统 100% 互通；如果团队纠结「浅底按钮太轻 vs 现状太亮」，本方案正好落在黄金中点。',
+      swatches: [
+        { name: '苍蓝', py: 'canglan', hex: '#134857', role: '浅色悬停 / 深沉湖青', fg: '#fff' },
+        { name: '苍玉青(调)', py: 'yuqin-cang', hex: '#1f6170', role: '浅色主色（白字 7.0:1）', fg: '#fff' },
+        { name: '晚波青(调)', py: 'wanbolan', hex: '#3b7884', role: '深色主色（白字 5.0:1）', fg: '#fff' },
+        { name: '湖水蓝', py: 'hushuilan', hex: '#b0d5df', role: '深色光标 / 细部点亮', fg: '#111d21' },
+        { name: '晚波蓝', py: 'wanbolan', hex: '#648e93', role: '深色选区源 / 当前行', fg: '#fff' },
+        { name: '深灰蓝', py: 'shenhuilan', hex: '#132c33', role: '浅色正文 / 深色基底母色', fg: '#dce7ea' },
+      ],
+      light: {
+        base: '#f1f5f6', baseName: '淡云峰白(调)',
+        card: '#ffffff', cardName: '素白',
+        muted: '#e8eff1', mutedName: '调和湖雾',
+        headBg: '#f6f9fa',
+        sideAcc: '#e3ecef',
+        bd: '#dce5e8', bdName: '云峰白(调)',
+        fg: '#132c33', fgName: '深灰蓝',
+        mf: '#4e6167', mfName: '夏云灰(调)',
+        pri: '#1f6170', priName: '苍玉青(调)',
+        priFg: '#ffffff', priFgName: '素白',
+        priHov: '#134857', priHovName: '苍蓝',
+        priAct: '#0f3b47', priActName: '深苍蓝(调)',
+        link: '#126e82', linkName: '玉鈫蓝',
+        ring: '#1f6170',
+        caret: '#1f6170', caretName: '苍玉青',
+        selSrc: '#126e82', selSrcName: '玉鈫蓝',
+        rowSrc: '#7cabb1', rowSrcName: '闪蓝 12%', rowA: 0.12,
+        rowBd: '#1f6170',
+        btnBg: '#ffffff',
+        hit: '#cfd6d8',
+        sxKey: '#126e82', sxStr: '#0b7557', sxNum: '#9c5a14',
+        mGet: '#007762', mPost: '#925d0c', mPut: '#226ea2', mPatch: '#6d5ea6', mDel: '#b74131', mWs: '#0b6b8f', mMcp: '#7a4fc4',
+        ok: '#4bb39a', st2xx: '#007460',
+      },
+      dark: {
+        base: '#111d21', baseName: '墨湖青(调)',
+        card: '#18272c', cardName: '深灰蓝(调)',
+        muted: '#203238', mutedName: '灰蓝(调)',
+        headBg: '#1b2b31',
+        sideAcc: '#1c2b30',
+        bd: '#273a40', bdName: '暗灰蓝(调)',
+        fg: '#dce7ea', fgName: '云峰白',
+        mf: '#9eb2b8', mfName: '星灰(调)',
+        pri: '#3b7884', priName: '晚波青(调)',
+        priFg: '#ffffff', priFgName: '素白',
+        priHov: '#488a97', priHovName: '蜻蜓调和',
+        priAct: '#316873', priActName: '深晚波(调)',
+        link: '#8abcd1', linkName: '秋波蓝',
+        ring: '#7cabb1',
+        caret: '#b0d5df', caretName: '湖水蓝',
+        selSrc: '#648e93', selSrcName: '晚波蓝',
+        rowSrc: '#648e93', rowSrcName: '晚波蓝 15%', rowA: 0.15,
+        rowBd: '#8abcd1',
+        btnBg: '#1e3036',
+        hit: '#364a50',
+        sxKey: '#8abcd1', sxStr: '#7fd1a8', sxNum: '#e4a76d',
+        mGet: '#4bb39a', mPost: '#d7a042', mPut: '#6fa8d4', mPatch: '#a596d8', mDel: '#e77968', mWs: '#5fb0d6', mMcp: '#c0a2f2',
+        ok: '#4bb39a', st2xx: '#6ccbb2',
+      }
+    },
+    {
+      id: 'yuanshan-slate',
+      short: 'C · 远山蓝灰',
+      name: '方案 C · 远山烟雨「战舰灰 / 淡蓝灰 / 晴山蓝」',
+      badge: '推荐 · 最耐看',
+      chroma: '0.031',
+      chromaDrop: '−77%',
+      btnStyle: '莫兰迪烟灰蓝 + 白字',
+      surfaceMood: '烟雨冷灰（雾灰白 / 暗钢青）',
+      fitFor: '保留理性工程蓝灰气质，把刺眼度降到最低、8 小时零疲劳',
+      desc: '如果你依然偏好「冷灰蓝」作为开发者工具的理性基调，但想把现状靛青的刺眼感彻底抹平，这是最稳妥耐看的方案：主色采用 zhongguose.com 的「战舰灰 #495C69」（C 仅 0.031，较现状猛降 77%！），选区源用「淡蓝灰 #5E7987」，深色链接与焦点用「晴山蓝 #8FB2C9」。整个界面像水墨画里的烟雨远山，冷静、克制、专业，JSON 代码与 HTTP 方法色立刻成为绝对视觉主角。',
+      notes: '和现有 GetCat 品牌与冷灰体系衔接最丝滑，几乎无需改任何方法徽标即可获得高级莫兰迪灰蓝观感。',
+      swatches: [
+        { name: '战舰灰', py: 'zhanjianhui', hex: '#495c69', role: '浅色主色 / 链接 / 焦点', fg: '#fff' },
+        { name: '淡蓝灰', py: 'danlanhui', hex: '#5e7987', role: '浅/深选区源 · 深色主色调和', fg: '#fff' },
+        { name: '晴山蓝', py: 'qingshanlan', hex: '#8fb2c9', role: '深色链接 / 焦点 / 光标', fg: '#14191e' },
+        { name: '云水蓝', py: 'yunshuilan', hex: '#baccd9', role: '浅色高光点缀参考', fg: '#192229' },
+        { name: '雾灰白(调)', py: 'yuantian', hex: '#f2f4f5', role: '浅色窗口底 / 侧栏', fg: '#192229' },
+        { name: '暗钢青(调)', py: 'gangqing', hex: '#1b2229', role: '深色卡片 / 编辑器底', fg: '#dfe6eb' },
+      ],
+      light: {
+        base: '#f2f4f5', baseName: '雾灰白(调)',
+        card: '#ffffff', cardName: '素白',
+        muted: '#eaedf0', mutedName: '调和烟灰',
+        headBg: '#f6f8f9',
+        sideAcc: '#e4e8ec',
+        bd: '#dfe5ea', bdName: '淡远天(调)',
+        fg: '#192229', fgName: '玄钢青(调)',
+        mf: '#525f69', mfName: '铅灰蓝(调)',
+        pri: '#495c69', priName: '战舰灰',
+        priFg: '#ffffff', priFgName: '素白',
+        priHov: '#3a4b57', priHovName: '深战舰灰(调)',
+        priAct: '#2f3d47', priActName: '墨钢灰(调)',
+        link: '#495c69', linkName: '战舰灰',
+        ring: '#5e7987',
+        caret: '#495c69', caretName: '战舰灰',
+        selSrc: '#5e7987', selSrcName: '淡蓝灰',
+        rowSrc: '#8fb2c9', rowSrcName: '晴山蓝 13%', rowA: 0.13,
+        rowBd: '#5e7987',
+        btnBg: '#ffffff',
+        hit: '#d5d9dc',
+        sxKey: '#2e5d7d', sxStr: '#0f7356', sxNum: '#9c5a14',
+        mGet: '#007762', mPost: '#925d0c', mPut: '#226ea2', mPatch: '#6d5ea6', mDel: '#b74131', mWs: '#0b6b8f', mMcp: '#7a4fc4',
+        ok: '#4bb39a', st2xx: '#007460',
+      },
+      dark: {
+        base: '#14191e', baseName: '夜钢蓝(调)',
+        card: '#1b2229', cardName: '暗钢青(调)',
+        muted: '#232c35', mutedName: '调和青灰',
+        headBg: '#1e262e',
+        sideAcc: '#1e252c',
+        bd: '#2b343d', bdName: '青灰',
+        fg: '#dfe6eb', fgName: '淡月魄(调)',
+        mf: '#9daab5', mfName: '雾灰(调)',
+        pri: '#556d7c', priName: '沉淡蓝灰(调)',
+        priFg: '#ffffff', priFgName: '素白',
+        priHov: '#637e8f', priHovName: '淡蓝灰(提)',
+        priAct: '#495c69', priActName: '战舰灰',
+        link: '#8fb2c9', linkName: '晴山蓝',
+        ring: '#8fb2c9',
+        caret: '#baccd9', caretName: '云水蓝',
+        selSrc: '#5e7987', selSrcName: '淡蓝灰',
+        rowSrc: '#5e7987', rowSrcName: '淡蓝灰 15%', rowA: 0.15,
+        rowBd: '#8fb2c9',
+        btnBg: '#222b33',
+        hit: '#36404a',
+        sxKey: '#8fb2c9', sxStr: '#82cca6', sxNum: '#e3a86e',
+        mGet: '#4bb39a', mPost: '#d7a042', mPut: '#6fa8d4', mPatch: '#a596d8', mDel: '#e77968', mWs: '#5fb0d6', mMcp: '#c0a2f2',
+        ok: '#4bb39a', st2xx: '#6ccbb2',
+      }
+    },
+    {
+      id: 'songci-celadon',
+      short: 'D · 宋瓷青韵',
+      name: '方案 D · 宋瓷天青「飞泉绿 / 月白 / 莽丛绿」',
+      badge: '护眼辨识度',
+      chroma: '0.053',
+      chromaDrop: '−61%',
+      btnStyle: '温润青瓷绿 + 白字',
+      surfaceMood: '汝窑青瓷（月白灰 / 莽丛绿 + 苷蓝绿）',
+      fitFor: '想跳出常见的蓝色工具，追求独特东方宋瓷质感与护眼绿调',
+      desc: '从宋代青瓷与山林竹影取色：主色选 zhongguose.com 的「飞泉绿 #497568」（C=0.053，白字对比 5.21:1），悬停落到「绿灰 #314A43」；浅色窗口底带极克制的「月白 #EEF7F2」青韵，深色底板直接用「莽丛绿 #141E1B」与「苷蓝绿 #1F2623」，高亮与链接用「浪花绿 #92B3A5」。青绿色波段生理上最舒缓，极具品牌记忆点。',
+      notes: '为避免主色与 GET 方法徽标撞色，本方案中 GET 徽标略偏松石青（#0A7B6E），200 OK 保持清透翠绿，两者层级自然拉开。',
+      swatches: [
+        { name: '飞泉绿', py: 'feiquanlv', hex: '#497568', role: '浅/深主色（白字 5.2:1）', fg: '#fff' },
+        { name: '绿灰', py: 'lvhui', hex: '#314a43', role: '浅色按下 / 悬停基调', fg: '#fff' },
+        { name: '浪花绿', py: 'langhualv', hex: '#92b3a5', role: '深色链接 / 焦点', fg: '#141e1b' },
+        { name: '玉簪绿', py: 'yuzanlv', hex: '#a4cab6', role: '深色光标', fg: '#141e1b' },
+        { name: '月白(调)', py: 'yuebai', hex: '#f1f5f3', role: '浅色窗口底 / 侧栏', fg: '#16241f' },
+        { name: '莽丛绿', py: 'mangconglv', hex: '#141e1b', role: '深色窗口底 / 浅色正文', fg: '#dde7e2' },
+      ],
+      light: {
+        base: '#f1f5f3', baseName: '淡月白(调)',
+        card: '#ffffff', cardName: '素白',
+        muted: '#e8efeb', mutedName: '调和青瓷',
+        headBg: '#f6f9f7',
+        sideAcc: '#e2ebe6',
+        bd: '#dce5e0', bdName: '淡穹灰(调)',
+        fg: '#16241f', fgName: '深莽丛(调)',
+        mf: '#4d5e57', mfName: '淡绿灰(深)',
+        pri: '#497568', priName: '飞泉绿',
+        priFg: '#ffffff', priFgName: '素白',
+        priHov: '#3a6155', priHovName: '深飞泉(调)',
+        priAct: '#314a43', priActName: '绿灰',
+        link: '#3a6b5d', linkName: '飞泉(深)',
+        ring: '#497568',
+        caret: '#3a6b5d', caretName: '飞泉(深)',
+        selSrc: '#497568', selSrcName: '飞泉绿',
+        rowSrc: '#92b3a5', rowSrcName: '浪花绿 13%', rowA: 0.13,
+        rowBd: '#497568',
+        btnBg: '#ffffff',
+        hit: '#cfd7d3',
+        sxKey: '#2b6a64', sxStr: '#2d7548', sxNum: '#9c5a14',
+        mGet: '#007762', mPost: '#925d0c', mPut: '#226ea2', mPatch: '#6d5ea6', mDel: '#b74131', mWs: '#0b6b8f', mMcp: '#7a4fc4',
+        ok: '#4bb39a', st2xx: '#007460',
+      },
+      dark: {
+        base: '#141e1b', baseName: '莽丛绿',
+        card: '#1b2622', cardName: '苷蓝绿(调)',
+        muted: '#23312c', mutedName: '调和苍绿',
+        headBg: '#1f2b27',
+        sideAcc: '#1e2a25',
+        bd: '#293832', bdName: '暗绿灰(调)',
+        fg: '#dde7e2', fgName: '浅月白(调)',
+        mf: '#9fb0a8', mfName: '竹雾灰(调)',
+        pri: '#497568', priName: '飞泉绿',
+        priFg: '#ffffff', priFgName: '素白',
+        priHov: '#568778', priHovName: '梧枝调和',
+        priAct: '#3e665a', priActName: '深飞泉(调)',
+        link: '#92b3a5', linkName: '浪花绿',
+        ring: '#92b3a5',
+        caret: '#a4cab6', caretName: '玉簪绿',
+        selSrc: '#69a794', selSrcName: '梧枝绿',
+        rowSrc: '#69a794', rowSrcName: '梧枝绿 13%', rowA: 0.13,
+        rowBd: '#92b3a5',
+        btnBg: '#212f2a',
+        hit: '#34443e',
+        sxKey: '#8ec4b0', sxStr: '#8fd49c', sxNum: '#e4a76d',
+        mGet: '#4bb39a', mPost: '#d7a042', mPut: '#6fa8d4', mPatch: '#a596d8', mDel: '#e77968', mWs: '#5fb0d6', mMcp: '#c0a2f2',
+        ok: '#4bb39a', st2xx: '#6ccbb2',
+      }
+    },
+    {
+      id: 'songyan-ink',
+      short: 'E · 松烟墨韵',
+      name: '方案 E · 宣纸松烟「黄昏灰 / 长石灰 / 银白」',
+      badge: '极致去干扰',
+      chroma: '0.004',
+      chromaDrop: '−97%',
+      btnStyle: '纯墨黑 / 素宣纸（零彩色）',
+      surfaceMood: '宣纸徽墨（银白 / 纯炭墨）',
+      fitFor: '推崇 Linear / Raycast 式极简：界面骨架完全退隐，只让语义与代码发光',
+      desc: '将「减少主题色干扰」推到极致：中国传统色里最高级的无彩体系「水墨 × 宣纸」。浅色用温润微暖的「银白 #F2F1EE」作窗口底、「珍珠灰」系作边框，主按钮取「长石灰 / 黄昏灰 #3B3C3C」配白字；深色用纯正徽墨底「#151514 / #1D1E1D」，主按钮反转为温润宣纸白「#DCDAD4」配墨字。界面框架彻底退到幕后，唯一彩度留给 GET/POST/DELETE、200 OK 与语法高亮。',
+      notes: '视觉噪音趋近于零，长时间使用最不挑环境光；若你仍希望界面保留一丝淡淡的青蓝/东方色感，建议优先看方案 A 或 C。',
+      swatches: [
+        { name: '长石灰', py: 'changshihui', hex: '#363433', role: '浅色主按钮深墨基调', fg: '#fff' },
+        { name: '黄昏灰', py: 'huanghunhui', hex: '#474b4c', role: '浅色链接 / 焦点环', fg: '#fff' },
+        { name: '银白', py: 'yinbai', hex: '#f1f0ed', role: '浅色窗口底 / 宣纸韵', fg: '#1c1c1b' },
+        { name: '珍珠灰', py: 'zhenzhuhui', hex: '#e4dfd7', role: '浅色边框母色', fg: '#1c1c1b' },
+        { name: '宣纸素(调)', py: 'qianhui', hex: '#dcdad4', role: '深色主按钮（墨字 13:1）', fg: '#151514' },
+        { name: '徽墨(调)', py: 'hetunhui', hex: '#1d1e1d', role: '深色卡片 / 编辑器底', fg: '#e6e4df' },
+      ],
+      light: {
+        base: '#f2f1ee', baseName: '银白(调)',
+        card: '#ffffff', cardName: '素白',
+        muted: '#eae8e3', mutedName: '调和宣灰',
+        headBg: '#f7f6f3',
+        sideAcc: '#e6e4de',
+        bd: '#e4e1db', bdName: '淡珍珠灰(调)',
+        fg: '#1c1c1b', fgName: '浓墨(调)',
+        mf: '#5c5a57', mfName: '松烟灰(调)',
+        pri: '#3b3c3c', priName: '长石/黄昏(调)',
+        priFg: '#ffffff', priFgName: '素白',
+        priHov: '#282929', priHovName: '深松烟(调)',
+        priAct: '#1c1c1b', priActName: '浓墨',
+        link: '#474b4c', linkName: '黄昏灰',
+        ring: '#5c5f61',
+        caret: '#3b3c3c', caretName: '长石灰',
+        selSrc: '#6a6e70', selSrcName: '淡墨灰(调)',
+        rowSrc: '#8c8a84', rowSrcName: '烟灰 12%', rowA: 0.12,
+        rowBd: '#474b4c',
+        btnBg: '#ffffff',
+        hit: '#dad8d3',
+        sxKey: '#2b5b84', sxStr: '#0a7a55', sxNum: '#a3530b',
+        mGet: '#007762', mPost: '#925d0c', mPut: '#226ea2', mPatch: '#6d5ea6', mDel: '#b74131', mWs: '#0b6b8f', mMcp: '#7a4fc4',
+        ok: '#4bb39a', st2xx: '#007460',
+      },
+      dark: {
+        base: '#151514', baseName: '乌墨(调)',
+        card: '#1d1e1d', cardName: '徽墨(调)',
+        muted: '#262726', mutedName: '焦墨灰(调)',
+        headBg: '#212221',
+        sideAcc: '#222321',
+        bd: '#2e2f2d', bdName: '淡炭灰(调)',
+        fg: '#e6e4df', fgName: '素宣白(调)',
+        mf: '#a3a09a', mfName: '灰烟(调)',
+        pri: '#dcdad4', priName: '宣纸素(调)',
+        priFg: '#151514', priFgName: '乌墨',
+        priHov: '#c9c6be', priHovName: '浅灰(调)',
+        priAct: '#b8b4ab', priActName: '素灰(调)',
+        link: '#c4c2bc', linkName: '浅素灰(调)',
+        ring: '#a3a09a',
+        caret: '#e6e4df', caretName: '素宣白',
+        selSrc: '#8c8f91', selSrcName: '铅墨灰(调)',
+        rowSrc: '#8c8f91', rowSrcName: '铅墨灰 14%', rowA: 0.14,
+        rowBd: '#dcdad4',
+        btnBg: '#252625',
+        hit: '#393b39',
+        sxKey: '#8db4d9', sxStr: '#7fd1a8', sxNum: '#e8a66a',
+        mGet: '#4bb39a', mPost: '#d7a042', mPut: '#6fa8d4', mPatch: '#a596d8', mDel: '#e77968', mWs: '#5fb0d6', mMcp: '#c0a2f2',
+        ok: '#4bb39a', st2xx: '#6ccbb2',
+      }
+    }
+  ];
+
+  /* =========================================================
+     STATE
+     ========================================================= */
+  let activeId = 'hushuilan-direct';
+  let viewMode = 'dual'; // 'dual' | 'compare' | 'gallery'
+  let galleryMode = 'both'; // 'both' | 'light' | 'dark'
+  let activeReqIdx = 0;
+
+  const SIDEBAR_ITEMS = [
+    { m: 'GET',    cls: 'mGet',   name: '用户订单列表', url: 'https://api.getcat.io/v1/users/{{user_id}}/orders?limit=20' },
+    { m: 'POST',   cls: 'mPost',  name: '创建新订单',   url: 'https://api.getcat.io/v1/orders' },
+    { m: 'PUT',    cls: 'mPut',   name: '替换收货地址', url: 'https://api.getcat.io/v1/users/{{user_id}}/address' },
+    { m: 'PATCH',  cls: 'mPatch', name: '更新订单备注', url: 'https://api.getcat.io/v1/orders/ord_8921' },
+    { m: 'DELETE', cls: 'mDel',   name: '取消未付订单', url: 'https://api.getcat.io/v1/orders/ord_8921' },
+    { m: 'WS',     cls: 'mWs',    name: '物流状态推送', url: 'wss://stream.getcat.io/v1/tracking' },
+    { m: 'MCP',    cls: 'mMcp',   name: '订单诊断工具', url: 'https://mcp.getcat.io/orders' },
+  ];
+
+  /* =========================================================
+     BUILD INLINE CSS VARIABLES FOR ONE WINDOW
+     ========================================================= */
+  function winStyleVars(t, mode) {
+    const sel = blend(t.selSrc, t.card, 0.30);
+    const hot = blend(t.selSrc, sel, 0.30);
+    const rowSide = blend(t.rowSrc, t.base, t.rowA);
+    const rowCard = blend(t.rowSrc, t.card, t.rowA);
+    const okTint = hexAlpha(t.ok, mode === 'dark' ? 0.16 : 0.14);
+    const okBorder = hexAlpha(t.ok, mode === 'dark' ? 0.35 : 0.32);
+    const ringSoft = hexAlpha(t.ring, mode === 'dark' ? 0.28 : 0.18);
+    const varBg = hexAlpha(t.link, mode === 'dark' ? 0.16 : 0.10);
+    const rowBdSubtle = mode === 'dark' ? hexAlpha(t.bd, 0.6) : hexAlpha(t.bd, 0.75);
+
+    return {
+      sel, hot, rowSide, rowCard,
+      css: [
+        `--base:${t.base}`,
+        `--card:${t.card}`,
+        `--muted:${t.muted}`,
+        `--head-bg:${t.headBg}`,
+        `--side-acc:${t.sideAcc}`,
+        `--bd:${t.bd}`,
+        `--row-bd-subtle:${rowBdSubtle}`,
+        `--fg:${t.fg}`,
+        `--mf:${t.mf}`,
+        `--pri:${t.pri}`,
+        `--pri-fg:${t.priFg}`,
+        `--pri-hov:${t.priHov}`,
+        `--pri-act:${t.priAct}`,
+        `--link:${t.link}`,
+        `--ring:${t.ring}`,
+        `--ring-soft:${ringSoft}`,
+        `--caret:${t.caret}`,
+        `--sel:${sel}`,
+        `--hit:${t.hit}`,
+        `--hot:${hot}`,
+        `--row-side:${rowSide}`,
+        `--row-card:${rowCard}`,
+        `--row-bd:${t.rowBd}`,
+        `--btn-bg:${t.btnBg}`,
+        `--var-bg:${varBg}`,
+        `--sx-key:${t.sxKey}`,
+        `--sx-str:${t.sxStr}`,
+        `--sx-num:${t.sxNum}`,
+        `--ok:${t.ok}`,
+        `--st-2xx:${t.st2xx}`,
+        `--ok-tint:${okTint}`,
+        `--ok-border:${okBorder}`,
+      ].join(';')
+    };
+  }
+
+  /* =========================================================
+     RENDER ONE HIGH-FIDELITY GETCAT WINDOW
+     ========================================================= */
+  function renderWindow(scheme, mode, isMini) {
+    const t = scheme[mode];
+    const v = winStyleVars(t, mode);
+    const req = SIDEBAR_ITEMS[activeReqIdx];
+    const mColor = t[req.cls];
+    const urlHtml = req.url.replace('{{user_id}}', '<span class="gc-var">{{user_id}}</span>');
+
+    const sideHtml = SIDEBAR_ITEMS.slice(0, isMini ? 5 : 7).map((it, i) => `
+      <div class="gc-item${i === activeReqIdx ? ' active' : ''}" data-req-idx="${i}">
+        <span class="bm" style="color:${t[it.cls]}">${it.m}</span>
+        <span class="bn">${it.name}</span>
+      </div>
+    `).join('');
+
+    const svgIcon = (d) => `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${d}</svg>`;
+
+    return `
+      <div class="gc-win${isMini ? ' mini-win' : ''}" data-mode="${mode}" style="${v.css}">
+        <div class="gc-titlebar">
+          <div class="gc-lights"><i></i><i></i><i></i></div>
+          <div class="gc-tabs">
+            <div class="gc-tab active">
+              <span class="m" style="color:${mColor}">${req.m}</span>
+              <span>${req.name}</span>
+            </div>
+            <div class="gc-tab">
+              <span class="m" style="color:${t.mPost}">POST</span>
+              <span>创建新订单</span>
+            </div>
+            <div class="gc-tab">
+              <span class="m" style="color:${t.mWs}">WS</span>
+              <span>物流推送</span>
+            </div>
+            <div class="gc-tab-add">+</div>
+          </div>
+        </div>
+
+        <div class="gc-body">
+          <div class="gc-rail" aria-hidden="true">
+            <div class="gc-rail-btn active">${svgIcon('<path d="M3 7h18M3 12h18M3 17h12"/>')}</div>
+            <div class="gc-rail-btn">${svgIcon('<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>')}</div>
+            <div class="gc-rail-spacer"></div>
+            <div class="gc-rail-btn">${svgIcon('<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2"/>')}</div>
+            <div class="gc-rail-btn">${svgIcon('<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4"/>')}</div>
+          </div>
+
+          <div class="gc-side">
+            <div class="gc-side-head">
+              <span>电商 API</span>
+              <span style="color:var(--mf);font-weight:400">+</span>
+            </div>
+            <div class="gc-side-search">${svgIcon('<circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/>')}<span>筛选请求…</span></div>
+            <div class="gc-tree">
+              <div class="gc-folder">▾ 订单服务</div>
+              ${sideHtml}
+            </div>
+          </div>
+
+          <div class="gc-main">
+            <div class="gc-titlerow">
+              <div class="gc-crumb">
+                <span>订单服务</span>
+                <span>›</span>
+                <strong>${req.name}</strong>
+              </div>
+              <div class="gc-env"><span class="gc-env-dot"></span>Production</div>
+            </div>
+
+            <div class="gc-urlrow">
+              <div class="gc-capsule">
+                <div class="gc-method-btn" style="color:${mColor}">${req.m} ▾</div>
+                <div class="gc-url-text">${urlHtml}</div>
+              </div>
+              <button type="button" class="gc-send">发送</button>
+              ${isMini ? '' : '<button type="button" class="gc-save">保存</button>'}
+            </div>
+
+            <div class="gc-panes">
+              <div class="gc-card gc-req-card">
+                <div class="gc-subbar">
+                  <div class="gc-subtabs">
+                    <span class="gc-subtab active">Params <span class="gc-count">2</span></span>
+                    <span class="gc-subtab">Headers <span class="gc-count">4</span></span>
+                    <span class="gc-subtab">Body</span>
+                    <span class="gc-subtab">Auth</span>
+                  </div>
+                </div>
+                <div class="gc-kv">
+                  <div class="gc-kv-head"><span></span><span>Key</span><span>Value</span></div>
+                  <div class="gc-kv-row selected">
+                    <span class="gc-chk">✓</span>
+                    <span>limit</span>
+                    <span class="gc-kv-focus">20<span class="gc-caret"></span></span>
+                  </div>
+                  <div class="gc-kv-row">
+                    <span class="gc-chk">✓</span>
+                    <span>status</span>
+                    <span>paid,shipped</span>
+                  </div>
+                  <div class="gc-kv-row">
+                    <span class="gc-chk off">✓</span>
+                    <span style="color:var(--mf)">cursor</span>
+                    <span style="color:var(--mf)">eyJpZCI6NDJ9</span>
+                  </div>
+                </div>
+                <div class="gc-req-footer">
+                  <a class="gc-link" href="#specSection">继承 Base URL</a>
+                  <span style="display:inline-flex;align-items:center;gap:6px;flex:none">
+                    <span>自动跳转</span>
+                    <span class="gc-switch"></span>
+                  </span>
+                </div>
+              </div>
+
+              <div class="gc-card">
+                <div class="gc-subbar">
+                  <div class="gc-subtabs">
+                    <span class="gc-subtab active">Body</span>
+                    <span class="gc-subtab">Headers <span class="gc-count">9</span></span>
+                    <span class="gc-subtab">时间轴</span>
+                  </div>
+                  <div class="gc-status-group">
+                    <span class="gc-status-ok">200 OK</span>
+                    <span>142 ms</span>
+                  </div>
+                </div>
+                <div class="gc-find">
+                  <div class="gc-find-input">
+                    <span>order_id<span class="gc-caret"></span></span>
+                    <span style="color:var(--mf);font-size:10.5px">2 / 3</span>
+                  </div>
+                  <span>↑ ↓</span>
+                </div>
+                <pre class="gc-code"><span class="ln">1</span><span class="sl">{</span>
+<span class="ln">2</span><span class="sl">  <span class="k">"<mark>order_id</mark>"</span>: <span class="s">"ord_8921"</span>,</span>
+<span class="ln">3</span><span class="sl">  <span class="k">"customer"</span>: <span class="s">"Mochi"</span>,</span>
+<span class="ln">4</span>  <span class="k">"parent_<mark class="hot">order_id</mark>"</span>: <span class="n">1024</span>,
+<span class="ln">5</span>  <span class="k">"amount"</span>: <span class="n">268.00</span>,
+<span class="ln">6</span>  <span class="k">"tags"</span>: [<span class="s">"cat"</span>, <span class="s">"vip"</span>],
+<span class="ln">7</span>  <span class="k">"ref_<mark>order_id</mark>"</span>: <span class="n">901</span>
+<span class="ln">8</span>}</pre>
+              </div>
+            </div>
+          </div>
+
+          <div class="gc-rrail" aria-hidden="true">
+            <div class="gc-rrail-btn">${svgIcon('<polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/>')}</div>
+            <div class="gc-rrail-btn">${svgIcon('<path d="M8 3H5a2 2 0 0 0-2 2v14c0 1.1.9 2 2 2h3M16 3h3a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-3"/>')}</div>
+            <div class="gc-rrail-btn">${svgIcon('<polygon points="5 3 19 12 5 21 5 3"/>')}</div>
+            <div class="gc-rrail-btn">${svgIcon('<rect x="3" y="3" width="18" height="18" rx="2"/><line x1="12" y1="3" x2="12" y2="21"/>')}</div>
+          </div>
+        </div>
+      </div>
+    `;
+  }
+
+  /* =========================================================
+     RENDER CONTROLS, BANNER, PREVIEWS, SPEC TABLE, MATRIX
+     ========================================================= */
+  function getScheme(id) {
+    return SCHEMES.find(s => s.id === id) || SCHEMES[0];
+  }
+
+  function renderTabs() {
+    const el = document.getElementById('schemeTabs');
+    el.innerHTML = SCHEMES.map(s => `
+      <button type="button" class="scheme-btn${s.id === activeId ? ' active' : ''}" data-scheme="${s.id}">
+        <span class="dual-dot"><i style="background:${s.light.pri}"></i><i style="background:${s.dark.pri}"></i></span>
+        <span>${s.short}</span>
+        ${s.id === 'yuanshan-slate' || s.id === 'hushuilan-direct' ? `<span class="rec">${s.id === 'hushuilan-direct' ? '你选的' : '推荐'}</span>` : ''}
+      </button>
+    `).join('');
+  }
+
+  function renderBanner() {
+    const s = getScheme(activeId);
+    const lBtnCr = cr(s.light.pri, s.light.priFg);
+    const dBtnCr = cr(s.dark.pri, s.dark.priFg);
+    const lSel = blend(s.light.selSrc, s.light.card, 0.30);
+    const dSel = blend(s.dark.selSrc, s.dark.card, 0.30);
+    document.getElementById('schemeBanner').innerHTML = `
+      <div>
+        <h2>${s.name} <span class="pill" style="font-size:12px;font-weight:600">${s.badge}</span></h2>
+        <p>${s.desc}</p>
+      </div>
+      <div class="metrics-row">
+        <div class="metric-box"><span class="ml">OKLCH 彩度</span><span class="mv">${s.chroma} (${s.chromaDrop})</span></div>
+        <div class="metric-box"><span class="ml">主按钮对比 (浅/深)</span><span class="mv">${lBtnCr} / ${dBtnCr}</span></div>
+        <div class="metric-box"><span class="ml">30% 选区实算 (浅/深)</span><span class="mv">${lSel.toUpperCase()} / ${dSel.toUpperCase()}</span></div>
+      </div>
+    `;
+  }
+
+  function renderPreviews() {
+    const container = document.getElementById('previewContainer');
+    const cur = getScheme('current');
+    const sel = getScheme(activeId);
+
+    document.getElementById('galleryModeSeg').style.display = viewMode === 'gallery' ? 'inline-flex' : 'none';
+
+    if (viewMode === 'dual') {
+      const lv = winStyleVars(sel.light, 'light');
+      const dv = winStyleVars(sel.dark, 'dark');
+      container.innerHTML = `
+        <div class="preview-grid">
+          <div class="win-col">
+            <div class="win-cap">
+              <span><b>浅色模式</b> · ${sel.light.priName} ${sel.light.pri.toUpperCase()}</span>
+              <span class="cap-tags">
+                <span class="cap-tag">底 ${sel.light.base.toUpperCase()}</span>
+                <span class="cap-tag">选区 ${lv.sel.toUpperCase()}</span>
+              </span>
+            </div>
+            ${renderWindow(sel, 'light', false)}
+          </div>
+          <div class="win-col">
+            <div class="win-cap">
+              <span><b>深色模式</b> · ${sel.dark.priName} ${sel.dark.pri.toUpperCase()}</span>
+              <span class="cap-tags">
+                <span class="cap-tag">底 ${sel.dark.base.toUpperCase()} / ${sel.dark.card.toUpperCase()}</span>
+                <span class="cap-tag">选区 ${dv.sel.toUpperCase()}</span>
+              </span>
+            </div>
+            ${renderWindow(sel, 'dark', false)}
+          </div>
+        </div>
+      `;
+    } else if (viewMode === 'compare') {
+      const target = activeId === 'current' ? getScheme('hushuilan-direct') : sel;
+      const clv = winStyleVars(cur.light, 'light');
+      const tlv = winStyleVars(target.light, 'light');
+      const cdv = winStyleVars(cur.dark, 'dark');
+      const tdv = winStyleVars(target.dark, 'dark');
+      container.innerHTML = `
+        <div class="preview-grid">
+          <div class="win-col">
+            <div class="win-cap"><span><b>浅色 · 现状</b>（靛青 #1661AB · C=0.137）</span><span class="cap-tags"><span class="cap-tag">选区 ${clv.sel.toUpperCase()}</span></span></div>
+            ${renderWindow(cur, 'light', false)}
+          </div>
+          <div class="win-col">
+            <div class="win-cap"><span><b>浅色 · ${target.short}</b>（${target.light.priName} ${target.light.pri.toUpperCase()} · ${target.chromaDrop}）</span><span class="cap-tags"><span class="cap-tag">选区 ${tlv.sel.toUpperCase()}</span></span></div>
+            ${renderWindow(target, 'light', false)}
+          </div>
+          <div class="win-col">
+            <div class="win-cap"><span><b>深色 · 现状</b>（景泰蓝 #2775B6 · C=0.126）</span><span class="cap-tags"><span class="cap-tag">选区 ${cdv.sel.toUpperCase()}</span></span></div>
+            ${renderWindow(cur, 'dark', false)}
+          </div>
+          <div class="win-col">
+            <div class="win-cap"><span><b>深色 · ${target.short}</b>（${target.dark.priName} ${target.dark.pri.toUpperCase()} · ${target.chromaDrop}）</span><span class="cap-tags"><span class="cap-tag">选区 ${tdv.sel.toUpperCase()}</span></span></div>
+            ${renderWindow(target, 'dark', false)}
+          </div>
+        </div>
+      `;
+    } else {
+      container.innerHTML = `
+        <div class="preview-grid gallery">
+          ${SCHEMES.map(s => `
+            <div class="gallery-card${s.id === activeId ? ' selected' : ''}" data-pick-scheme="${s.id}">
+              <div class="gallery-head">
+                <h3>
+                  <span class="dual-dot"><i style="background:${s.light.pri}"></i><i style="background:${s.dark.pri}"></i></span>
+                  ${s.short}
+                  <span class="pill" style="font-size:11px;font-weight:500">${s.badge}</span>
+                </h3>
+                <span>C=${s.chroma} (${s.chromaDrop})</span>
+              </div>
+              <div class="gallery-pair" style="${galleryMode !== 'both' ? 'grid-template-columns:minmax(0,1fr)' : ''}">
+                ${galleryMode === 'dark' ? '' : renderWindow(s, 'light', true)}
+                ${galleryMode === 'light' ? '' : renderWindow(s, 'dark', true)}
+              </div>
+            </div>
+          `).join('')}
+        </div>
+      `;
+    }
+  }
+
+  function renderSpec() {
+    const s = getScheme(activeId);
+    const cur = getScheme('current');
+    const L = s.light, D = s.dark;
+    const lSel = blend(L.selSrc, L.card, 0.30);
+    const dSel = blend(D.selSrc, D.card, 0.30);
+    const lHot = blend(L.selSrc, lSel, 0.30);
+    const dHot = blend(D.selSrc, dSel, 0.30);
+    const lRow = blend(L.rowSrc, L.base, L.rowA);
+    const dRow = blend(D.rowSrc, D.base, D.rowA);
+
+    const swatchHtml = s.swatches.map(sw => `
+      <div class="swatch-tile">
+        <div class="swatch-color" style="background:${sw.hex};color:${sw.fg}">
+          <span>${sw.hex.toUpperCase()}</span>
+          <span style="opacity:0.75;font-weight:500">${sw.py}</span>
+        </div>
+        <div class="swatch-info">
+          <strong>${sw.name}</strong>
+          <span>${sw.role}</span>
+        </div>
+      </div>
+    `).join('');
+
+    const cell = (name, hex) => `<span class="cdot" style="background:${hex}"></span>${name} <code>${hex.toUpperCase()}</code>`;
+    const rows = [
+      ['主按钮背景 primary.background', `${cur.light.pri.toUpperCase()} / ${cur.dark.pri.toUpperCase()}`, cell(L.priName, L.pri), cell(D.priName, D.pri), `按钮字 ${cr(L.pri, L.priFg)} / ${cr(D.pri, D.priFg)}`],
+      ['主按钮文字 primary.foreground', '#FFFFFF / #FFFFFF', cell(L.priFgName, L.priFg), cell(D.priFgName, D.priFg), '≥ 4.5 AA'],
+      ['主按钮悬停 primary.hover', `${cur.light.priHov.toUpperCase()} / ${cur.dark.priHov.toUpperCase()}`, cell(L.priHovName, L.priHov), cell(D.priHovName, D.priHov), `${cr(L.priHov, L.priFg)} / ${cr(D.priHov, D.priFg)}`],
+      ['链接 / 焦点环 link & ring', `${cur.light.link.toUpperCase()} / ${cur.dark.link.toUpperCase()}`, cell(L.linkName, L.link), cell(D.linkName, D.link), `对卡片 ${cr(L.link, L.card)} / ${cr(D.link, D.card)}`],
+      ['光标 caret', `${cur.light.caret.toUpperCase()} / ${cur.dark.caret.toUpperCase()}`, cell(L.caretName, L.caret), cell(D.caretName, D.caret), `对卡片 ${cr(L.caret, L.card)} / ${cr(D.caret, D.card)}`],
+      ['选区原色 selection (30% alpha)', `${cur.light.selSrc.toUpperCase()} / ${cur.dark.selSrc.toUpperCase()}`, cell(L.selSrcName, L.selSrc), cell(D.selSrcName, D.selSrc), '传给 theme.json'],
+      ['选区实算混色 / 当前搜索命中', '#B9D0E6 / #2A4C66', cell(`混色 → 命中 ${lHot.toUpperCase()}`, lSel), cell(`混色 → 命中 ${dHot.toUpperCase()}`, dSel), `正文 ${cr(L.fg, lSel)} / ${cr(D.fg, dSel)}`],
+      ['侧栏当前行 list.active', '#E5EAF0 / #162437', cell(`${L.rowSrcName} → ${lRow.toUpperCase()}`, lRow), cell(`${D.rowSrcName} → ${dRow.toUpperCase()}`, dRow), `方法徽标 ≥ 4.6:1`],
+      ['窗口底 title_bar / sidebar / tab_bar', `${cur.light.base.toUpperCase()} / ${cur.dark.base.toUpperCase()}`, cell(L.baseName, L.base), cell(D.baseName, D.base), '—'],
+      ['卡片面 / 编辑器底 background', `${cur.light.card.toUpperCase()} / ${cur.dark.card.toUpperCase()}`, cell(L.cardName, L.card), cell(D.cardName, D.card), '—'],
+      ['边框 border / input.border', `${cur.light.bd.toUpperCase()} / ${cur.dark.bd.toUpperCase()}`, cell(L.bdName, L.bd), cell(D.bdName, D.bd), '—'],
+      ['正文 foreground', `${cur.light.fg.toUpperCase()} / ${cur.dark.fg.toUpperCase()}`, cell(L.fgName, L.fg), cell(D.fgName, D.fg), `${cr(L.fg, L.card)} / ${cr(D.fg, D.card)} AAA`],
+      ['次要文字 muted.foreground', `${cur.light.mf.toUpperCase()} / ${cur.dark.mf.toUpperCase()}`, cell(L.mfName, L.mf), cell(D.mfName, D.mf), `${cr(L.mf, L.card)} / ${cr(D.mf, D.card)} AA+`],
+    ];
+
+    document.getElementById('specSection').innerHTML = `
+      <div class="spec-head">
+        <h3>${s.short} · 全套联动色板与传统色溯源</h3>
+        <p>${s.notes}</p>
+      </div>
+      <div class="swatch-strip">${swatchHtml}</div>
+      <div class="table-wrap">
+        <table class="tok">
+          <thead>
+            <tr>
+              <th>Theme Token 角色</th>
+              <th>现状（浅 / 深）</th>
+              <th>本方案 · 浅色</th>
+              <th>本方案 · 深色</th>
+              <th>实测 WCAG</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${rows.map(r => `
+              <tr>
+                <td><strong>${r[0]}</strong></td>
+                <td><code>${r[1]}</code></td>
+                <td>${r[2]}</td>
+                <td>${r[3]}</td>
+                <td><span class="cr-pill${r[4] === '—' || r[4] === '传给 theme.json' ? ' muted' : ''}">${r[4]}</span></td>
+              </tr>
+            `).join('')}
+          </tbody>
+        </table>
+      </div>
+    `;
+  }
+
+  function renderMatrix() {
+    document.getElementById('matrixBody').innerHTML = SCHEMES.map(s => `
+      <tr class="${s.id === activeId ? 'is-active' : ''}" data-pick-scheme="${s.id}">
+        <td>
+          <span class="dual-dot" style="vertical-align:-3px;margin-right:7px"><i style="background:${s.light.pri}"></i><i style="background:${s.dark.pri}"></i></span>
+          <strong>${s.short}</strong>
+        </td>
+        <td>${s.light.priName} <code>${s.light.pri.toUpperCase()}</code> / ${s.dark.priName} <code>${s.dark.pri.toUpperCase()}</code></td>
+        <td><code>${s.chroma}</code> (${s.chromaDrop})</td>
+        <td>${s.btnStyle}</td>
+        <td>${s.surfaceMood}</td>
+        <td>${s.fitFor}</td>
+      </tr>
+    `).join('');
+  }
+
+  function renderAll() {
+    renderTabs();
+    renderBanner();
+    renderPreviews();
+    renderSpec();
+    renderMatrix();
+  }
+
+  /* =========================================================
+     INTERACTIONS
+     ========================================================= */
+  document.addEventListener('click', (e) => {
+    const schemeBtn = e.target.closest('[data-scheme]');
+    if (schemeBtn) {
+      activeId = schemeBtn.dataset.scheme;
+      renderAll();
+      return;
+    }
+    const pick = e.target.closest('[data-pick-scheme]');
+    if (pick) {
+      activeId = pick.dataset.pickScheme;
+      if (viewMode === 'gallery') {
+        renderTabs();
+        renderBanner();
+        renderSpec();
+        renderMatrix();
+        document.querySelectorAll('.gallery-card').forEach(c => {
+          c.classList.toggle('selected', c.dataset.pickScheme === activeId);
+        });
+      } else {
+        renderAll();
+      }
+      return;
+    }
+    const viewBtn = e.target.closest('[data-view]');
+    if (viewBtn) {
+      viewMode = viewBtn.dataset.view;
+      document.querySelectorAll('#viewSeg button').forEach(b => b.classList.toggle('active', b === viewBtn));
+      renderPreviews();
+      return;
+    }
+    const gBtn = e.target.closest('[data-gmode]');
+    if (gBtn) {
+      galleryMode = gBtn.dataset.gmode;
+      document.querySelectorAll('#galleryModeSeg button').forEach(b => b.classList.toggle('active', b === gBtn));
+      renderPreviews();
+      return;
+    }
+    const reqItem = e.target.closest('[data-req-idx]');
+    if (reqItem) {
+      activeReqIdx = Number(reqItem.dataset.reqIdx);
+      renderPreviews();
+    }
+  });
+
+  renderAll();
+})();
+</script>
+</body>
+</html>

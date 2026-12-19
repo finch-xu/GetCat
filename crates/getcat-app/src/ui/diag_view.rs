@@ -978,7 +978,7 @@ fn render_dns_tab(snap: &DiagSnapshot, cx: &App) -> AnyElement {
                         .flex_none()
                         .font_weight(FontWeight::SEMIBOLD)
                         .font_family(cx.theme().mono_font_family.clone())
-                        .text_color(cx.theme().primary)
+                        .text_color(crate::theme::accent_foreground(cx))
                         .child(rec.record_type.label()),
                 )
                 .child(

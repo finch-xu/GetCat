@@ -501,7 +501,7 @@ impl RequestTab {
         let muted = theme.muted_foreground;
         let selected = self.ws.selected;
         let entity = cx.entity();
-        let sent_color = theme.primary;
+        let sent_color = theme.link;
         let recv_color = theme.success;
         let selection = theme.selection;
         let longest = visible
