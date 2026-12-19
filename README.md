@@ -29,7 +29,7 @@ GPU-rendered · Light on resources · No account · Your data stays local · No 
 
 ## Highlights
 
-- **Native performance, ultra-low memory & CPU**: GPU-rendered native Rust + GPUI window — no Electron, Tauri, or WebView. Cold-starts in `0.75 s`, idles at `0%` CPU and `~100 MB` RAM, and uses **18× less peak memory** on a 50 MB JSON response than mainstream Electron clients thanks to zero-copy streaming and three-tier rendering (syntax-highlighted, line-virtualized, and spill-to-disk).
+- **Native performance, ultra-low memory & CPU**: GPU-rendered native Rust + GPUI window — no Electron, Tauri, or WebView. Cold-starts in `0.76 s`, idles at `0%` CPU and `~73 MB` RAM, and uses **17.9× less peak memory** on a 50 MB JSON response than mainstream Electron clients thanks to zero-copy streaming and three-tier rendering (syntax-highlighted, line-virtualized, and spill-to-disk).
 - **All-in-one multi-protocol support**: far beyond REST — built-in **HTTP/1.1 · HTTP/2 · HTTP/3 (QUIC)**, **gRPC** (`.proto` & Server Reflection, unary and full streaming), **GraphQL** (schema introspection, completion & WebSocket subscriptions), **SSE**, **WebSocket**, **Socket.IO**, **MQTT** (3.1.1 / 5.0), **MCP** (Streamable HTTP, SSE & local Stdio 3-pane console), plus **STUN / TURN**, headless **WebRTC**, and one-stop **Network Diagnostics (`DIAG`)** (DNS, unprivileged traceroute, TLS & X.509 chain audit).
 - **Pin HTTP/3 & fine-grained transport testing**: explicitly pin **HTTP/3 (QUIC)**, `HTTP/2`, or `HTTP/1.1` per request, lock **TLS 1.2 / 1.3**, toggle connection reuse and **post-quantum hybrid key exchange (`X25519MLKEM768`)**, and inspect live DNS / TCP / TLS / TTFB / download timing waterfalls, negotiated cipher suites, and certificate health.
 - **Built for AI streaming & model benchmarking**: renders SSE streams as live Markdown while automatically parsing OpenAI and Anthropic event streams with **TTFT, token usage, and generation rate (`tok/s`)**; run 2–4 models side by side to compare throughput and cost, and import/export MCP configs for Claude Desktop, Cursor, and Claude Code.
@@ -40,8 +40,8 @@ GPU-rendered · Light on resources · No account · Your data stays local · No 
 
 Measured side-by-side on Apple M5 (24 GB RAM, macOS) against **Product X** (a mainstream desktop API client built with Electron) over a 100% local test server, aggregating full process-tree memory (`phys_footprint`) and CPU:
 
-- **18.3× less peak memory on a 50 MB JSON response** (`196 MB` vs. `3,596 MB`, CPU peak `29.8%` vs. `356.6%`) and **9.8× less memory after closing the tab** (`99 MB` vs. `964 MB`).
-- **11.3× smaller app bundle** (`42.2 MB` vs. `476.6 MB`), **5.5× faster cold start to ready** (`0.75 s` vs. `4.12 s`), and **5.6× less steady-state memory after opening & closing 20 requests** (`100 MB` / `0.00%` CPU vs. `559 MB`).
+- **17.9× less peak memory on a 50 MB JSON response** (`199 MB` vs. `3,549 MB`, CPU peak `34.6%` vs. `495.5%`) and **8.9× less memory after closing the tab** (`96 MB` vs. `851 MB`).
+- **8.9× smaller app bundle** (`53.6 MB` vs. `478.4 MB`), **5.2× faster cold start to ready** (`0.76 s` vs. `4.01 s`), and **5.1× less steady-state memory after opening & closing 20 requests** (`106 MB` / `0.00%` CPU vs. `545 MB`).
 
 <p align="center">
   <a href="https://getcat.io/benchmark">
@@ -55,7 +55,7 @@ Measured side-by-side on Apple M5 (24 GB RAM, macOS) against **Product X** (a ma
   </a>
 </p>
 
-👉 **[View the full interactive macOS, Windows 11 & v1.3 → v1.5 benchmark report →](https://getcat.io/benchmark)**
+👉 **[View the full interactive macOS, Windows 11 & v1.5 → v1.6 benchmark report →](https://getcat.io/benchmark)**
 
 ## Install
 

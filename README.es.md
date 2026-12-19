@@ -29,7 +29,7 @@ Renderizado por GPU · Ligero en recursos · Sin cuenta · Tus datos permanecen 
 
 ## Aspectos destacados
 
-- **Rendimiento nativo con mínimo uso de memoria y CPU**: ventana nativa en Rust + GPUI renderizada por GPU — sin Electron, Tauri ni WebView. Arranque en frío en `0.75 s`, `0%` de CPU en reposo y `~100 MB` de RAM estable, con **18× menos pico de memoria** ante una respuesta JSON de 50 MB frente a clientes Electron convencionales gracias al streaming sin copias y al renderizado en tres niveles.
+- **Rendimiento nativo con mínimo uso de memoria y CPU**: ventana nativa en Rust + GPUI renderizada por GPU — sin Electron, Tauri ni WebView. Arranque en frío en `0.76 s`, `0%` de CPU en reposo y `~73 MB` de RAM estable, con **17.9× menos pico de memoria** ante una respuesta JSON de 50 MB frente a clientes Electron convencionales gracias al streaming sin copias y al renderizado en tres niveles.
 - **Soporte multiprotocolo todo en uno**: mucho más allá de REST — soporte integrado para **HTTP/1.1 · HTTP/2 · HTTP/3 (QUIC)**, **gRPC** (`.proto` y Server Reflection, llamadas unarias y streaming completo), **GraphQL** (introspección de esquema, autocompletado y suscripciones WebSocket), **SSE**, **WebSocket**, **Socket.IO**, **MQTT** (3.1.1 / 5.0), **MCP** (consola de 3 paneles para Streamable HTTP, SSE y Stdio local), además de **STUN / TURN**, **WebRTC** sin interfaz y **Diagnóstico de red (`DIAG`)** integral (DNS, traceroute sin privilegios, auditoría TLS y cadena X.509).
 - **Fijación de HTTP/3 y pruebas de transporte precisas**: fija explícitamente **HTTP/3 (QUIC)**, `HTTP/2` o `HTTP/1.1` por solicitud, bloquea **TLS 1.2 / 1.3**, alterna la reutilización de conexiones y el **intercambio híbrido poscuántico de claves (`X25519MLKEM768`)**, e inspecciona en vivo la cascada de tiempos DNS / TCP / TLS / TTFB / descarga, suites de cifrado y salud del certificado.
 - **Diseñado para streaming de IA y comparación de modelos**: renderiza flujos SSE como Markdown en tiempo real reconociendo automáticamente eventos de OpenAI y Anthropic con **TTFT, uso de tokens y velocidad de generación (`tok/s`)**; compara de 2 a 4 modelos en paralelo (rendimiento y coste) e importa/exporta configuraciones MCP para Claude Desktop, Cursor y Claude Code.
@@ -40,8 +40,8 @@ Renderizado por GPU · Ligero en recursos · Sin cuenta · Tus datos permanecen 
 
 Medido lado a lado en Apple M5 (24 GB de RAM, macOS) frente a **Product X** (un cliente API de escritorio convencional basado en Electron) contra un servidor de pruebas 100 % local, sumando la memoria (`phys_footprint`) y CPU de todo el árbol de procesos:
 
-- **18.3× menos pico de memoria con una respuesta JSON de 50 MB** (`196 MB` frente a `3,596 MB`, pico de CPU de `29.8%` frente a `356.6%`) y **9.8× menos memoria tras cerrar la pestaña** (`99 MB` frente a `964 MB`).
-- **Paquete de la app 11.3× más ligero** (`42.2 MB` frente a `476.6 MB`), **arranque en frío hasta estar listo 5.5× más rápido** (`0.75 s` frente a `4.12 s`) y **5.6× menos memoria en estado estable tras abrir y cerrar 20 solicitudes** (`100 MB` / `0.00%` CPU frente a `559 MB`).
+- **17.9× menos pico de memoria con una respuesta JSON de 50 MB** (`199 MB` frente a `3,549 MB`, pico de CPU de `34.6%` frente a `495.5%`) y **8.9× menos memoria tras cerrar la pestaña** (`96 MB` frente a `851 MB`).
+- **Paquete de la app 8.9× más ligero** (`53.6 MB` frente a `478.4 MB`), **arranque en frío hasta estar listo 5.2× más rápido** (`0.76 s` frente a `4.01 s`) y **5.1× menos memoria en estado estable tras abrir y cerrar 20 solicitudes** (`106 MB` / `0.00%` CPU frente a `545 MB`).
 
 <p align="center">
   <a href="https://getcat.io/es/benchmark">
@@ -55,7 +55,7 @@ Medido lado a lado en Apple M5 (24 GB de RAM, macOS) frente a **Product X** (un 
   </a>
 </p>
 
-👉 **[Ver el informe interactivo completo (macOS, Windows 11 y v1.3 → v1.5) →](https://getcat.io/es/benchmark)**
+👉 **[Ver el informe interactivo completo (macOS, Windows 11 y v1.5 → v1.6) →](https://getcat.io/es/benchmark)**
 
 ## Instalación
 

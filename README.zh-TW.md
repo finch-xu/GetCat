@@ -29,7 +29,7 @@ GPU 繪製 · 低資源占用 · 免帳號 · 資料全在本機 · No Electron,
 
 ## 特色
 
-- **原生高效能，極低記憶體與 CPU 占用**：純 Rust + GPUI GPU 原生繪製（無 Electron / Tauri / WebView），冷啟動僅約 `0.75 s`，閒置 `0%` CPU、穩態記憶體約 `100 MB`；串流零拷貝與三段按需渲染讓 50 MB 大 JSON 峰值記憶體比主流 Electron 用戶端低 **18×**，上百 MB 回應與長串流輸出依然順暢不卡頓。
+- **原生高效能，極低記憶體與 CPU 占用**：純 Rust + GPUI GPU 原生繪製（無 Electron / Tauri / WebView），冷啟動僅約 `0.76 s`，閒置 `0%` CPU、穩態記憶體約 `73 MB`；串流零拷貝與三段按需渲染讓 50 MB 大 JSON 峰值記憶體比主流 Electron 用戶端低 **17.9×**，上百 MB 回應與長串流輸出依然順暢不卡頓。
 - **全棧多協定一處搞定**：不只 HTTP REST —— 原生內建 **HTTP/1.1 · HTTP/2 · HTTP/3 (QUIC)**、**gRPC**（`.proto` 與 Server Reflection，Unary 及雙向串流）、**GraphQL**（Schema 內省補全與即時訂閱）、**SSE**、**WebSocket**、**Socket.IO**、**MQTT**（3.1.1 / 5.0）、**MCP**（Streamable HTTP / SSE / 本機 Stdio 三欄主控台），以及 **STUN / TURN**、無頭 **WebRTC** 與一站式**網路診斷（`DIAG`）**（DNS / 免提權路由追蹤 / TLS 與憑證鏈健檢）。
 - **指定 HTTP/3 等底層協定與安全測試**：支援按請求顯式鎖定 **HTTP/3 (QUIC)**、`HTTP/2` 或 `HTTP/1.1`，指定 **TLS 1.2 / 1.3**、切換連線重用與**後量子混合金鑰交換（`X25519MLKEM768`）**，即時呈現 DNS / TCP / TLS / 等待 / 下載階段耗時瀑布圖、協商加密套件與憑證健康狀態。
 - **AI 串流除錯與多模型並排比較**：SSE 回應邊收邊渲染 Markdown，自動辨識 OpenAI 與 Anthropic 事件串流並統計 **TTFT、Token 用量與生成速率（`tok/s`）**；支援 2–4 個模型同題並行比較吞吐量與成本，MCP 設定可與 Claude Desktop / Cursor / Claude Code 一鍵互轉。
@@ -40,8 +40,8 @@ GPU 繪製 · 低資源占用 · 免帳號 · 資料全在本機 · No Electron,
 
 於相同環境（Apple M5 / 24 GB / macOS、100% 本地壓測服務）下，對比 GetCat（原生 Rust + GPUI）與 **「某產品」**（基於 Electron 技術打造的主流桌面 API 用戶端），彙整完整程序樹實體記憶體（`phys_footprint`）與 CPU：
 
-- **50 MB 大 JSON 峰值記憶體低 18.3×**（`196 MB` vs. `3,596 MB`，CPU 峰值 `29.8%` vs. `356.6%`），關閉頁籤 20s 後恢復記憶體低 **9.8×**（`99 MB` vs. `964 MB`）。
-- **應用程式體積小 11.3×**（`42.2 MB` vs. `476.6 MB`），**冷啟動完成快 5.5×**（`0.75 s` vs. `4.12 s`），**20 個請求開啟並全部關閉後穩態記憶體低 5.6×**（`100 MB` / `0.00%` CPU vs. `559 MB`）。
+- **50 MB 大 JSON 峰值記憶體低 17.9×**（`199 MB` vs. `3,549 MB`，CPU 峰值 `34.6%` vs. `495.5%`），關閉頁籤 20s 後恢復記憶體低 **8.9×**（`96 MB` vs. `851 MB`）。
+- **應用程式體積小 8.9×**（`53.6 MB` vs. `478.4 MB`），**冷啟動完成快 5.2×**（`0.76 s` vs. `4.01 s`），**20 個請求開啟並全部關閉後穩態記憶體低 5.1×**（`106 MB` / `0.00%` CPU vs. `545 MB`）。
 
 <p align="center">
   <a href="https://getcat.io/zh-TW/benchmark">
@@ -55,7 +55,7 @@ GPU 繪製 · 低資源占用 · 免帳號 · 資料全在本機 · No Electron,
   </a>
 </p>
 
-👉 **[前往官網檢視完整 macOS / Windows 11 雙平台與 v1.3 → v1.5 互動式效能評測報告 →](https://getcat.io/zh-TW/benchmark)**
+👉 **[前往官網檢視完整 macOS / Windows 11 雙平台與 v1.5 → v1.6 互動式效能評測報告 →](https://getcat.io/zh-TW/benchmark)**
 
 ## 安裝
 

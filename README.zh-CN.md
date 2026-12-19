@@ -29,7 +29,7 @@ GPU 渲染 · 低资源占用 · 无需账号 · 数据全在本地 · No Electr
 
 ## 亮点
 
-- **原生高性能，极低内存与 CPU 占用**：纯 Rust + GPUI GPU 原生渲染（无 Electron / Tauri / WebView），冷启动仅约 `0.75 s`，空闲 `0%` CPU、稳态内存约 `100 MB`；流式零拷贝与三档按需渲染让 50 MB 大 JSON 峰值内存比主流 Electron 客户端低 **18×**，百 MB 响应与长流输出丝滑不卡顿。
+- **原生高性能，极低内存与 CPU 占用**：纯 Rust + GPUI GPU 原生渲染（无 Electron / Tauri / WebView），冷启动仅约 `0.76 s`，空闲 `0%` CPU、稳态内存约 `73 MB`；流式零拷贝与三档按需渲染让 50 MB 大 JSON 峰值内存比主流 Electron 客户端低 **17.9×**，百 MB 响应与长流输出丝滑不卡顿。
 - **全栈多协议一处搞定**：不止 HTTP REST —— 原生内置 **HTTP/1.1 · HTTP/2 · HTTP/3 (QUIC)**、**gRPC**（`.proto` 与 Server Reflection，Unary 及双向流）、**GraphQL**（Schema 内省补全与实时订阅）、**SSE**、**WebSocket**、**Socket.IO**、**MQTT**（3.1.1 / 5.0）、**MCP**（Streamable HTTP / SSE / 本地 Stdio 三栏控制台），以及 **STUN / TURN**、无头 **WebRTC** 与一站式**网络诊断（`DIAG`）**（DNS / 免提权路由追踪 / TLS 与证书链体检）。
 - **指定 HTTP/3 等底层协议与安全测试**：支持按请求显式锁定 **HTTP/3 (QUIC)**、`HTTP/2` 或 `HTTP/1.1`，指定 **TLS 1.2 / 1.3**、开关连接复用与**后量子混合密钥交换（`X25519MLKEM768`）**，实时呈现 DNS / TCP / TLS / 等待 / 下载阶段耗时瀑布图、协商密码套件与证书健康状态。
 - **AI 流式调试与多模型并排对比**：SSE 响应边收边渲染 Markdown，自动识别 OpenAI 与 Anthropic 事件流并统计 **TTFT、Token 用量与生成速率（`tok/s`）**；支持 2–4 个模型同题并行对比吞吐与成本，MCP 配置可与 Claude Desktop / Cursor / Claude Code 一键互导。
@@ -40,8 +40,8 @@ GPU 渲染 · 低资源占用 · 无需账号 · 数据全在本地 · No Electr
 
 同机（Apple M5 / 24 GB / macOS）100% 本地压测环境下，对比 GetCat（原生 Rust + GPUI）与 **「某产品」**（基于 Electron 技术构建的主流桌面 API 客户端），统计完整进程树内存（`phys_footprint`）与 CPU：
 
-- **50 MB 大 JSON 响应峰值内存低 18.3×**（`196 MB` vs. `3,596 MB`，CPU 峰值 `29.8%` vs. `356.6%`），关闭标签 20s 后恢复内存低 **9.8×**（`99 MB` vs. `964 MB`）。
-- **应用体积小 11.3×**（`42.2 MB` vs. `476.6 MB`），**冷启动加载完成快 5.5×**（`0.75 s` vs. `4.12 s`），**20 个请求打开并全部关闭后稳态内存低 5.6×**（`100 MB` / `0.00%` CPU vs. `559 MB`）。
+- **50 MB 大 JSON 响应峰值内存低 17.9×**（`199 MB` vs. `3,549 MB`，CPU 峰值 `34.6%` vs. `495.5%`），关闭标签 20s 后恢复内存低 **8.9×**（`96 MB` vs. `851 MB`）。
+- **应用体积小 8.9×**（`53.6 MB` vs. `478.4 MB`），**冷启动加载完成快 5.2×**（`0.76 s` vs. `4.01 s`），**20 个请求打开并全部关闭后稳态内存低 5.1×**（`106 MB` / `0.00%` CPU vs. `545 MB`）。
 
 <p align="center">
   <a href="https://getcat.io/zh/benchmark">
@@ -55,7 +55,7 @@ GPU 渲染 · 低资源占用 · 无需账号 · 数据全在本地 · No Electr
   </a>
 </p>
 
-👉 **[前往官网查看完整 macOS / Windows 11 双平台与 v1.3 → v1.5 交互式性能测评报告 →](https://getcat.io/zh/benchmark)**
+👉 **[前往官网查看完整 macOS / Windows 11 双平台与 v1.5 → v1.6 交互式性能测评报告 →](https://getcat.io/zh/benchmark)**
 
 ## 安装
 
