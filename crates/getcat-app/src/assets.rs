@@ -7,7 +7,7 @@
 use std::borrow::Cow;
 
 use gpui_kit::assets::{Assets, icon_assets};
-use gpui_kit::{AssetSource, Result, SharedString};
+use gpui_kit::{App, AssetSource, Result, SharedString};
 
 /// Logo 的资源路径（浅色版，`img(LOGO_PATH)`）。位图走 `img()`：整张栅格化、保留原色；
 /// `svg()` 是单色蒙版，只会被 `text_color` 染成一种颜色，多色 logo 用不了——
@@ -127,6 +127,35 @@ icon_assets!(
         Keyboard
     ]
 );
+
+/// Bundled SIL OFL-1.1 static TTF fonts registered in memory at startup so UI and editor
+/// typography remain consistent across macOS, Linux, and Windows.
+///
+/// Static per-weight TTFs are embedded instead of variable fonts because GPUI's Linux text
+/// backend (`cosmic-text` / `fontdb`) selects faces by static `OS/2` weight values.
+pub const BUNDLED_FONTS: &[&[u8]] = &[
+    include_bytes!("../assets/fonts/Inter-Regular.ttf"),
+    include_bytes!("../assets/fonts/Inter-Medium.ttf"),
+    include_bytes!("../assets/fonts/Inter-SemiBold.ttf"),
+    include_bytes!("../assets/fonts/Inter-Bold.ttf"),
+    include_bytes!("../assets/fonts/JetBrainsMonoNL-Regular.ttf"),
+    include_bytes!("../assets/fonts/JetBrainsMonoNL-Medium.ttf"),
+    include_bytes!("../assets/fonts/JetBrainsMonoNL-Bold.ttf"),
+    include_bytes!("../assets/fonts/JetBrainsMonoNL-Italic.ttf"),
+];
+
+/// Registers all bundled fonts with GPUI's `TextSystem`.
+///
+/// Safe to call repeatedly across tests; logs on failure without aborting startup.
+pub fn register_bundled_fonts(cx: &App) {
+    let fonts = BUNDLED_FONTS
+        .iter()
+        .map(|bytes| Cow::Borrowed(*bytes))
+        .collect();
+    if let Err(err) = cx.text_system().add_fonts(fonts) {
+        tracing::error!("Failed to register bundled fonts: {err}");
+    }
+}
 
 pub struct AppAssets;
 
@@ -281,5 +310,102 @@ mod tests {
                     .as_ref()
         }));
         assert!(icons.iter().any(|p| p.as_ref() == "icons/moon.svg"));
+    }
+
+    fn read_opentype_metadata(data: &[u8]) -> (bool, Option<String>, Option<u16>, bool) {
+        assert!(data.len() >= 12);
+        let num_tables = u16::from_be_bytes([data[4], data[5]]) as usize;
+        let mut is_variable = false;
+        let mut name_table = None;
+        let mut os2_table = None;
+        for i in 0..num_tables {
+            let entry = 12 + i * 16;
+            if entry + 16 > data.len() {
+                break;
+            }
+            let tag = &data[entry..entry + 4];
+            let offset =
+                u32::from_be_bytes(data[entry + 8..entry + 12].try_into().unwrap()) as usize;
+            let length =
+                u32::from_be_bytes(data[entry + 12..entry + 16].try_into().unwrap()) as usize;
+            match tag {
+                b"fvar" => is_variable = true,
+                b"name" => name_table = Some(&data[offset..offset + length]),
+                b"OS/2" => os2_table = Some(&data[offset..offset + length]),
+                _ => {}
+            }
+        }
+        let mut family_id1 = None;
+        let mut family_id16 = None;
+        if let Some(table) = name_table {
+            let count = u16::from_be_bytes([table[2], table[3]]) as usize;
+            let str_off = u16::from_be_bytes([table[4], table[5]]) as usize;
+            for i in 0..count {
+                let rec = 6 + i * 12;
+                let pid = u16::from_be_bytes([table[rec], table[rec + 1]]);
+                let eid = u16::from_be_bytes([table[rec + 2], table[rec + 3]]);
+                let lid = u16::from_be_bytes([table[rec + 4], table[rec + 5]]);
+                let nid = u16::from_be_bytes([table[rec + 6], table[rec + 7]]);
+                let len = u16::from_be_bytes([table[rec + 8], table[rec + 9]]) as usize;
+                let off = u16::from_be_bytes([table[rec + 10], table[rec + 11]]) as usize;
+                if pid == 3 && eid == 1 && lid == 0x0409 && (nid == 1 || nid == 16) {
+                    let raw = &table[str_off + off..str_off + off + len];
+                    let chars: Vec<u16> = raw
+                        .as_chunks::<2>()
+                        .0
+                        .iter()
+                        .map(|c| u16::from_be_bytes([c[0], c[1]]))
+                        .collect();
+                    let decoded = String::from_utf16(&chars).expect("valid UTF-16BE name");
+                    if nid == 1 {
+                        family_id1 = Some(decoded);
+                    } else {
+                        family_id16 = Some(decoded);
+                    }
+                }
+            }
+        }
+        let (weight, italic) = match os2_table {
+            Some(os2) => {
+                let w = u16::from_be_bytes([os2[4], os2[5]]);
+                let fs_sel = u16::from_be_bytes([os2[62], os2[63]]);
+                (Some(w), (fs_sel & 1) != 0)
+            }
+            None => (None, false),
+        };
+        (is_variable, family_id16.or(family_id1), weight, italic)
+    }
+
+    #[test]
+    fn bundled_fonts_are_valid_static_truetype_binaries() {
+        assert_eq!(BUNDLED_FONTS.len(), 8);
+        let mut faces = Vec::new();
+        for bytes in BUNDLED_FONTS {
+            assert!(
+                bytes.starts_with(b"\x00\x01\x00\x00") || bytes.starts_with(b"OTTO"),
+                "bundled font must start with TrueType or OpenType magic"
+            );
+            let (is_var, family, weight, italic) = read_opentype_metadata(bytes);
+            assert!(!is_var, "bundled fonts must be static, not variable");
+            faces.push((
+                family.expect("family name"),
+                weight.expect("weight"),
+                italic,
+            ));
+        }
+
+        assert_eq!(
+            faces,
+            vec![
+                ("Inter".to_owned(), 400, false),
+                ("Inter".to_owned(), 500, false),
+                ("Inter".to_owned(), 600, false),
+                ("Inter".to_owned(), 700, false),
+                ("JetBrains Mono NL".to_owned(), 400, false),
+                ("JetBrains Mono NL".to_owned(), 500, false),
+                ("JetBrains Mono NL".to_owned(), 700, false),
+                ("JetBrains Mono NL".to_owned(), 400, true),
+            ]
+        );
     }
 }

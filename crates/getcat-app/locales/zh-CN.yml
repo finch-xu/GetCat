@@ -771,9 +771,16 @@ settings:
   render_mode_desc: 「默认」限制动画帧率并节流实时计时，兼顾流畅与省电；「优先效果」解锁原生高刷（120 Hz+）、物理弹簧动效与更高频实时刷新。
   render_mode_default: 默认
   render_mode_quality: 优先效果
+  ui_font_family: 界面字体
+  ui_font_family_desc: 用于菜单、标签及其他界面文字的无衬线字体
+  ui_font_default: 默认 (Inter)
+  font_system_default: 系统默认
+  ui_font_unavailable: "%{font}（不可用，正在使用默认字体）"
+  ui_font_size: 界面字号
+  ui_font_size_desc: 界面文字的基础字号（px）
   editor_font_family: 编辑器字体
   editor_font_family_desc: 用于请求、响应及其他代码文本的等宽字体
-  editor_font_default: 默认
+  editor_font_default: 默认 (JetBrains Mono NL)
   editor_font_search: 搜索字体…
   editor_font_unavailable: "%{font}（不可用，正在使用默认字体）"
   editor_font_size: 编辑器字号

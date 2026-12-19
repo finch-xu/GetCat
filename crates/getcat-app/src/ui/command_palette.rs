@@ -169,7 +169,8 @@ impl Render for CommandPalette {
         let selected = self.selected;
         let weak = cx.entity().downgrade();
         let count = results.len();
-        let list_height = (count as f32 * ROW_HEIGHT).min(LIST_MAX_HEIGHT);
+        let row_height = (ROW_HEIGHT * crate::theme::ui_scale(cx)).round();
+        let list_height = (count as f32 * row_height).min(LIST_MAX_HEIGHT);
         let list = uniform_list("palette-results", count, move |range, _, cx| {
             let accent = crate::theme::accent_foreground(cx);
             let active_bg = cx.theme().list_active;
@@ -185,7 +186,7 @@ impl Render for CommandPalette {
                     let weak = weak.clone();
                     h_flex()
                         .id(("palette-row", ix))
-                        .h(px(ROW_HEIGHT))
+                        .h(px(row_height))
                         .w_full()
                         .px_3()
                         .gap_2()

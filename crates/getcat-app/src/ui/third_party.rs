@@ -240,6 +240,7 @@ pub fn render_third_party_view(
     } else {
         let indices_for_list = indices.clone();
         let mono_for_list = mono.clone();
+        let row_height = (THIRD_PARTY_ROW_HEIGHT * crate::theme::ui_scale(cx)).round();
         let list = uniform_list("third-party-list", shown, move |range, _window, _cx| {
             range
                 .map(|row_ix| {
@@ -250,7 +251,7 @@ pub fn render_third_party_view(
                     h_flex()
                         .id(("tp-row", row_ix))
                         .w_full()
-                        .h(px(THIRD_PARTY_ROW_HEIGHT))
+                        .h(px(row_height))
                         .px_4()
                         .gap_3()
                         .items_center()
@@ -431,6 +432,15 @@ mod tests {
             .find(|e| e.name.as_ref() == "option-ext")
             .expect("option-ext should be listed in THIRD-PARTY.md");
         assert!(option_ext.note.is_some());
+
+        for font_name in ["Inter", "JetBrains Mono NL"] {
+            let font = cat
+                .entries
+                .iter()
+                .find(|e| e.name.as_ref() == font_name)
+                .unwrap_or_else(|| panic!("{font_name} should be listed in THIRD-PARTY.md"));
+            assert_eq!(font.license.as_ref(), "OFL-1.1");
+        }
 
         let filtered = cat.filter("gpui-kit");
         assert!(!filtered.is_empty());

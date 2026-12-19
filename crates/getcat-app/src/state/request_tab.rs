@@ -1434,7 +1434,7 @@ impl RequestTab {
                 cx.subscribe_in(&input, window, |this, _, ev: &InputEvent, _, cx| {
                     if matches!(ev, InputEvent::Change) {
                         this.ws.selected = None;
-                        if this.ws_handle_is_at_bottom() {
+                        if this.ws_handle_is_at_bottom(cx) {
                             this.ws_scroll_to_bottom_inner(cx);
                         }
                         cx.notify();

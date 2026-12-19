@@ -771,9 +771,16 @@ settings:
   render_mode_desc: Predeterminado limita los FPS de las animaciones y reduce la frecuencia de los temporizadores en vivo para ahorrar CPU y batería. Priorizar calidad desbloquea la frecuencia de actualización nativa (120 Hz+), animaciones con física de resorte y actualizaciones en vivo más rápidas.
   render_mode_default: Predeterminado
   render_mode_quality: Priorizar calidad
+  ui_font_family: Fuente de la interfaz
+  ui_font_family_desc: Fuente sans-serif usada para menús, etiquetas y otro texto de la interfaz
+  ui_font_default: Predeterminada (Inter)
+  font_system_default: Predeterminada del sistema
+  ui_font_unavailable: "%{font} (no disponible, usando la predeterminada)"
+  ui_font_size: Tamaño de fuente de la interfaz
+  ui_font_size_desc: Tamaño base para el texto de la interfaz (px)
   editor_font_family: Fuente del editor
   editor_font_family_desc: Fuente monoespaciada usada en solicitudes, respuestas y otro texto de código
-  editor_font_default: Predeterminada
+  editor_font_default: Predeterminada (JetBrains Mono NL)
   editor_font_search: Buscar fuentes…
   editor_font_unavailable: "%{font} (no disponible, usando la predeterminada)"
   editor_font_size: Tamaño de fuente del editor

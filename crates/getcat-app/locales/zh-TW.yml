@@ -771,9 +771,16 @@ settings:
   render_mode_desc: 「預設」限制動畫影格率並節流即時計時，兼顧流暢與省電；「優先效果」解鎖原生高更新率（120 Hz+）、物理彈簧動效與更高頻即時更新。
   render_mode_default: 預設
   render_mode_quality: 優先效果
+  ui_font_family: 介面字型
+  ui_font_family_desc: 用於選單、標籤及其他介面文字的無襯線字型
+  ui_font_default: 預設 (Inter)
+  font_system_default: 系統預設
+  ui_font_unavailable: "%{font}（無法使用，已套用預設字型）"
+  ui_font_size: 介面字級
+  ui_font_size_desc: 介面文字的基礎字級（px）
   editor_font_family: 編輯器字型
   editor_font_family_desc: 用於請求、回應及其他程式碼文字的等寬字型
-  editor_font_default: 預設
+  editor_font_default: 預設 (JetBrains Mono NL)
   editor_font_search: 搜尋字型…
   editor_font_unavailable: "%{font}（無法使用，已套用預設字型）"
   editor_font_size: 編輯器字級

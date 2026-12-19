@@ -771,9 +771,16 @@ settings:
   render_mode_desc: „Standard“ begrenzt die Animations-FPS und drosselt Live-Timer, um CPU und Akku zu schonen. „Qualität priorisieren“ schaltet die native Bildwiederholrate (120 Hz+), Federphysik und schnellere Live-Aktualisierungen frei.
   render_mode_default: Standard
   render_mode_quality: Qualität priorisieren
+  ui_font_family: Oberfläche-Schriftart
+  ui_font_family_desc: Serifenlose Schriftart für Menüs, Beschriftungen und andere Oberflächentexte
+  ui_font_default: Standard (Inter)
+  font_system_default: Systemstandard
+  ui_font_unavailable: "%{font} (nicht verfügbar, Standard wird verwendet)"
+  ui_font_size: Oberfläche-Schriftgröße
+  ui_font_size_desc: Basisgröße für Oberflächentexte (px)
   editor_font_family: Editor-Schriftart
   editor_font_family_desc: Monospace-Schriftart für Anfragen, Antworten und anderen Quelltext
-  editor_font_default: Standard
+  editor_font_default: Standard (JetBrains Mono NL)
   editor_font_search: Schriftarten suchen…
   editor_font_unavailable: "%{font} (nicht verfügbar, Standard wird verwendet)"
   editor_font_size: Editor-Schriftgröße

@@ -10,7 +10,7 @@ Linux、Windows 三个平台的依赖并集，已排除仅测试期使用的 dev
 > 依赖变化后请重新生成本文件：`python3 scripts/gen-third-party.py`
 
 
-共 **1013** 个第三方依赖，分属 **35** 种许可证声明。
+共 **1015** 个第三方依赖，分属 **36** 种许可证声明。
 
 ## 依赖清单
 
@@ -1159,6 +1159,15 @@ _2 个依赖_
 | --- | --- | --- | --- |
 | `webpki-root-certs` | 1.0.12 | [github.com/rustls/webpki-roots](https://github.com/rustls/webpki-roots) |  |
 | `webpki-roots` | 1.0.12 | [github.com/rustls/webpki-roots](https://github.com/rustls/webpki-roots) |  |
+
+### OFL-1.1
+
+_2 个依赖_
+
+| 依赖 | 版本 | 来源 | 备注 |
+| --- | --- | --- | --- |
+| `Inter` | 4.1 | [github.com/rsms/inter](https://github.com/rsms/inter) | 内置默认界面字体（SIL Open Font License 1.1） |
+| `JetBrains Mono NL` | 2.304 | [github.com/JetBrains/JetBrainsMono](https://github.com/JetBrains/JetBrainsMono) | 内置默认等宽字体（SIL Open Font License 1.1） |
 
 ### (Apache-2.0 OR ISC OR MIT) AND (Apache-2.0 OR ISC OR MIT-0) AND (Apache-2.0 OR ISC) AND Apache-2.0 AND BSD-3-Clause AND ISC AND MIT
 

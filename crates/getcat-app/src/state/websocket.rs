@@ -426,7 +426,7 @@ impl RequestTab {
                 // Keep the inspected historical viewport steady when old leading frames are evicted.
                 let cur = self.ws_timeline_scroll.offset();
                 let shifted_y =
-                    (cur.y + px(crate::ui::ws_view::ROW_HEIGHT * total_trimmed as f32)).min(px(0.));
+                    (cur.y + crate::ui::ws_view::row_height(cx) * total_trimmed as f32).min(px(0.));
                 self.ws_timeline_scroll.set_offset(point(cur.x, shifted_y));
             }
         }
@@ -440,7 +440,7 @@ impl RequestTab {
     /// Returns true when the timeline scroll handle is currently at (or already queued for) the
     /// bottom. Only call from state updates, never inside `Render`, so fast-layer wheel scrolling
     /// is not invalidated.
-    pub(crate) fn ws_handle_is_at_bottom(&self) -> bool {
+    pub(crate) fn ws_handle_is_at_bottom(&self, cx: &App) -> bool {
         let (pending_bottom, base_handle) = {
             let state = self.ws_timeline_scroll.0.borrow();
             let pending_bottom = state
@@ -453,13 +453,13 @@ impl RequestTab {
         }
         let offset = base_handle.offset();
         let max = base_handle.max_offset();
-        max.y <= px(0.) || (-offset.y + px(crate::ui::ws_view::ROW_HEIGHT)) >= max.y
+        max.y <= px(0.) || (-offset.y + crate::ui::ws_view::row_height(cx)) >= max.y
     }
 
     /// Returns true when new messages should auto-follow to the bottom. Treating an empty visible
     /// list as at-bottom avoids stale scroll bounds left over from an earlier filter or session.
     pub(crate) fn ws_is_at_bottom(&self, cx: &App) -> bool {
-        self.ws_handle_is_at_bottom() || !self.ws_has_visible(cx)
+        self.ws_handle_is_at_bottom(cx) || !self.ws_has_visible(cx)
     }
 
     fn ws_visible_count(&self, cx: &App) -> usize {

@@ -2,7 +2,7 @@
 
 use std::sync::LazyLock;
 
-use getcat_core::model::{AppSettings, EDITOR_FONT_SIZE_RANGE};
+use getcat_core::model::{AppSettings, EDITOR_FONT_SIZE_RANGE, UI_FONT_SIZE_RANGE};
 use gpui_kit::{App, Global};
 
 use crate::bridge;
@@ -74,6 +74,9 @@ pub fn update(cx: &mut App, f: impl FnOnce(&mut AppSettings)) {
     let before = settings(cx);
     let mut next = before.clone();
     f(&mut next);
+    next.ui_font_size = next
+        .ui_font_size
+        .clamp(*UI_FONT_SIZE_RANGE.start(), *UI_FONT_SIZE_RANGE.end());
     next.editor_font_size = next.editor_font_size.clamp(
         *EDITOR_FONT_SIZE_RANGE.start(),
         *EDITOR_FONT_SIZE_RANGE.end(),
@@ -91,6 +94,9 @@ pub fn update(cx: &mut App, f: impl FnOnce(&mut AppSettings)) {
             next.request.clone()
         };
         bridge::rebuild_client(cx, &effective);
+    }
+    if next.ui_font_family != before.ui_font_family || next.ui_font_size != before.ui_font_size {
+        apply_ui_font(&next, cx);
     }
     if next.editor_font_family != before.editor_font_family
         || next.editor_font_size != before.editor_font_size
@@ -136,6 +142,7 @@ pub fn reset(cx: &mut App) {
 /// Apply the stored UI preferences before the first window renders.
 fn apply_ui(settings: &AppSettings, cx: &mut App) {
     theme::apply_color_scheme(settings.color_scheme, cx);
+    apply_ui_font(settings, cx);
     apply_editor_font(settings, cx);
     i18n::apply(settings.language, cx);
 }
@@ -148,6 +155,14 @@ fn effective_request_settings(cx: &App) -> getcat_core::model::RequestSettings {
     } else {
         req.clone()
     }
+}
+
+fn apply_ui_font(settings: &AppSettings, cx: &mut App) {
+    theme::apply_ui_font(
+        settings.ui_font_family.as_deref(),
+        settings.ui_font_size,
+        cx,
+    );
 }
 
 fn apply_editor_font(settings: &AppSettings, cx: &mut App) {

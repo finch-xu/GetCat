@@ -74,9 +74,23 @@ const PAGER_WIDTH: f32 = 28.;
 
 /// `rows` 行标签（含行距）的总高度：多行模式下标签区与两个分页键都取这个高度，
 /// 最后一页不满时标题栏也不跟着缩。
+#[cfg_attr(not(test), allow(dead_code))]
 pub fn paged_rows_height(rows: u8) -> f32 {
     let rows = rows.max(1) as f32;
     rows * ROW_HEIGHT + (rows - 1.) * ROW_GAP
+}
+
+pub(crate) fn tab_height(cx: &App) -> f32 {
+    (TAB_HEIGHT * crate::theme::ui_scale(cx)).round()
+}
+
+pub(crate) fn multi_row_height(cx: &App) -> f32 {
+    (ROW_HEIGHT * crate::theme::ui_scale(cx)).round()
+}
+
+pub(crate) fn paged_rows_height_for(rows: u8, cx: &App) -> f32 {
+    let rows = rows.max(1) as f32;
+    rows * multi_row_height(cx) + (rows - 1.) * ROW_GAP
 }
 
 /// 多行模式下每个标签的宽度：`per_row` 个等分可用宽度（扣掉列距），各行按列对齐。
@@ -162,7 +176,7 @@ impl Render for TabDragPreview {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         h_flex()
             .w(px(TAB_WIDTH))
-            .h(px(TAB_HEIGHT))
+            .h(px(tab_height(cx)))
             .px_2()
             .gap_1()
             .border_1()
@@ -494,7 +508,11 @@ impl Workspace {
                         div()
                             .flex_none()
                             .px_1()
-                            .h(px(if multi_row { ROW_HEIGHT } else { TAB_HEIGHT }))
+                            .h(px(if multi_row {
+                                multi_row_height(cx)
+                            } else {
+                                tab_height(cx)
+                            }))
                             .flex()
                             .items_center()
                             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
@@ -584,7 +602,7 @@ impl Workspace {
         v_flex()
             .id("tab-grid")
             .w_full()
-            .min_h(px(paged_rows_height(rows)))
+            .min_h(px(paged_rows_height_for(rows, cx)))
             .gap(px(ROW_GAP))
             .children(rows_out)
             .drag_over::<DragPanel>(move |d, drag, _, cx| {
@@ -643,16 +661,16 @@ impl Workspace {
             .gap_1()
             .flex_none()
             .h(px(if grid_width.is_some() {
-                ROW_HEIGHT
+                multi_row_height(cx)
             } else {
-                TAB_HEIGHT
+                tab_height(cx)
             }))
             .px_2()
             .when(self.tab_drag.source == Some(id), |d| d.opacity(0.5))
             .when_some(drag.filter(|_| draggable), |d, drag| {
                 d.on_drag(drag, move |drag, offset, window, cx| {
                     drag.set_drag_offset(offset);
-                    drag.set_preview_size(size(px(TAB_WIDTH), px(TAB_HEIGHT)));
+                    drag.set_preview_size(size(px(TAB_WIDTH), px(tab_height(cx))));
                     if let Some(owner) = drag_owner.upgrade() {
                         owner.update(cx, |this, cx| this.begin_tab_drag(id, &session, window, cx));
                     }
@@ -840,7 +858,7 @@ impl Workspace {
                 .aria_label(aria)
                 .flex_none()
                 .min_w_12()
-                .h(px(paged_rows_height(rows)))
+                .h(px(paged_rows_height_for(rows, cx)))
                 .px_1()
                 .items_center()
                 .justify_center()
@@ -872,7 +890,7 @@ impl Workspace {
                 .role(Role::Status)
                 .aria_label(aria)
                 .flex_none()
-                .h(px(TAB_HEIGHT))
+                .h(px(tab_height(cx)))
                 .justify_center()
                 .px_1()
                 .text_xs()
@@ -892,7 +910,11 @@ impl Workspace {
         // 行数切换：高度取第一行，内容居中——多行时与第一行对齐
         let top_controls = h_flex()
             .flex_none()
-            .h(px(if multi_row { ROW_HEIGHT } else { TAB_HEIGHT }))
+            .h(px(if multi_row {
+                multi_row_height(cx)
+            } else {
+                tab_height(cx)
+            }))
             .items_center()
             .gap_0p5()
             .child(
@@ -964,7 +986,7 @@ impl Workspace {
                         .active(cx.theme().secondary_active),
                 )
                 .w(px(PAGER_WIDTH))
-                .h(px(paged_rows_height(rows)))
+                .h(px(paged_rows_height_for(rows, cx)))
                 .rounded(cx.theme().radius)
                 .when(disabled, |b| b.opacity(0.4))
         } else {
@@ -974,7 +996,9 @@ impl Workspace {
         div()
             .relative()
             .flex_none()
-            .when(!multi_row, |d| d.h(px(TAB_HEIGHT)).flex().items_center())
+            .when(!multi_row, |d| {
+                d.h(px(tab_height(cx))).flex().items_center()
+            })
             // 同标签一样拦下按下事件：在标题栏里按住分页键稍一移动，不该变成拖窗口
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .child(button)

@@ -2241,6 +2241,12 @@ impl Default for RequestSettings {
 pub struct AppSettings {
     #[serde(default)]
     pub request: RequestSettings,
+    /// Base UI font size (`rem` root size in px).
+    #[serde(default = "default_ui_font_size")]
+    pub ui_font_size: u32,
+    /// Selected UI font family (`None` = bundled Inter, `Some(".SystemUIFont")` = OS default, or installed family).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ui_font_family: Option<String>,
     /// 请求 / 响应编辑器的等宽字号（px）。
     #[serde(default = "default_editor_font_size")]
     pub editor_font_size: u32,
@@ -2285,7 +2291,13 @@ pub struct AppSettings {
     pub shortcuts: BTreeMap<String, String>,
 }
 
+pub const UI_FONT_SIZE_RANGE: std::ops::RangeInclusive<u32> = 13..=20;
+pub const DEFAULT_UI_FONT_SIZE: u32 = 16;
 pub const EDITOR_FONT_SIZE_RANGE: std::ops::RangeInclusive<u32> = 10..=24;
+
+fn default_ui_font_size() -> u32 {
+    DEFAULT_UI_FONT_SIZE
+}
 
 fn default_editor_font_size() -> u32 {
     13
@@ -2295,6 +2307,8 @@ impl Default for AppSettings {
     fn default() -> Self {
         Self {
             request: RequestSettings::default(),
+            ui_font_size: default_ui_font_size(),
+            ui_font_family: None,
             editor_font_size: default_editor_font_size(),
             editor_font_family: None,
             check_updates_on_launch: true,
@@ -2786,6 +2800,8 @@ mod tests {
         assert!(s.request.verify_tls);
         // 空清单 = 默认头全启用；老 settings.json 没有这个字段时就落到这里
         assert!(s.request.disabled_default_headers.is_empty());
+        assert_eq!(s.ui_font_size, 16);
+        assert_eq!(s.ui_font_family, None);
         assert_eq!(s.editor_font_size, 13);
         assert!(s.check_updates_on_launch);
         // 请求体默认换行、响应体默认不换行；两者都能被老 settings.json 的缺字段兜住
@@ -2810,6 +2826,8 @@ mod tests {
             disabled.request.disabled_default_headers,
             ["user-agent", "connection"]
         );
+        assert_eq!(partial.ui_font_size, 16);
+        assert_eq!(partial.ui_font_family, None);
         assert_eq!(partial.editor_font_size, 16);
         assert!(!partial.check_updates_on_launch);
 

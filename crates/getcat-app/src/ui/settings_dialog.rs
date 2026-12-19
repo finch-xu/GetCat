@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 use getcat_core::model::{
     AppSettings, ColorScheme, EDITOR_FONT_SIZE_RANGE, HISTORY_BODY_KB_RANGE, HISTORY_ENTRIES_RANGE,
-    LanguagePref, ProxyMode, RenderMode, ThemePref, UpdateSourcePref,
+    LanguagePref, ProxyMode, RenderMode, ThemePref, UI_FONT_SIZE_RANGE, UpdateSourcePref,
 };
 use gpui_kit::base::SelectableText;
 use gpui_kit::component::{
@@ -133,7 +133,7 @@ struct ActiveSettingsDialog {
 
 impl Global for ActiveSettingsDialog {}
 
-#[cfg(test)]
+#[cfg(all(test, target_os = "macos"))]
 pub(crate) fn active_settings_page(cx: &App) -> Option<SettingsPage> {
     let active = cx.try_global::<ActiveSettingsDialog>()?;
     let view = active.view.as_ref()?.upgrade()?;
@@ -1271,6 +1271,31 @@ fn general_groups(workspace: WeakEntity<Workspace>) -> Vec<GroupSpec> {
             },
         ))
         .item(ItemSpec::labeled(
+            tr!("settings.ui_font_family"),
+            Some(tr!("settings.ui_font_family_desc")),
+            |window, cx| ui_font_picker(window, cx).into_any_element(),
+        ))
+        .item(ItemSpec::labeled(
+            tr!("settings.ui_font_size"),
+            Some(tr!("settings.ui_font_size_desc")),
+            |window, cx| {
+                let value = settings::current(cx).ui_font_size as f64;
+                setting_number_input(
+                    "settings-ui-font-size",
+                    tr!("settings.ui_font_size"),
+                    value,
+                    NumberBounds {
+                        min: *UI_FONT_SIZE_RANGE.start() as f64,
+                        max: *UI_FONT_SIZE_RANGE.end() as f64,
+                        step: 1.0,
+                    },
+                    |value, cx| settings::update(cx, |s| s.ui_font_size = value.round() as u32),
+                    window,
+                    cx,
+                )
+            },
+        ))
+        .item(ItemSpec::labeled(
             tr!("settings.editor_font_family"),
             Some(tr!("settings.editor_font_family_desc")),
             |window, cx| editor_font_picker(window, cx).into_any_element(),
@@ -1304,45 +1329,73 @@ fn general_groups(workspace: WeakEntity<Workspace>) -> Vec<GroupSpec> {
 }
 
 #[derive(Clone)]
-struct EditorFontChoice(Option<SharedString>);
+struct FontChoice {
+    value: Option<SharedString>,
+    title: SharedString,
+}
 
-impl SelectItem for EditorFontChoice {
+impl SelectItem for FontChoice {
     type Value = Option<SharedString>;
 
     fn title(&self) -> SharedString {
-        self.0
-            .clone()
-            .unwrap_or_else(|| tr!("settings.editor_font_default"))
+        self.title.clone()
     }
 
     fn value(&self) -> &Self::Value {
-        &self.0
+        &self.value
     }
 }
 
-fn editor_font_picker(window: &mut Window, cx: &mut App) -> impl IntoElement + use<> {
-    let preferred = settings::current(cx).editor_font_family.clone();
-    let families = theme::editor_font_families(cx);
+struct FontPickerConfig {
+    state_key: &'static str,
+    select_id: &'static str,
+    label: SharedString,
+    default_label: SharedString,
+    default_family: &'static str,
+    system_family: &'static str,
+    unavailable_text: fn(String) -> SharedString,
+    read_pref: fn(&AppSettings) -> Option<String>,
+    write_pref: fn(&mut AppSettings, Option<String>),
+    list_families: fn(&mut App) -> &[String],
+}
+
+fn font_picker(
+    cfg: FontPickerConfig,
+    window: &mut Window,
+    cx: &mut App,
+) -> impl IntoElement + use<> {
+    let raw_preferred = (cfg.read_pref)(settings::current(cx));
+    let preferred = raw_preferred.filter(|name| name != cfg.default_family);
+    let system_family = cfg.system_family;
     let selected_index = match preferred.as_deref() {
         None => Some(IndexPath::default()),
-        Some(family) => families
+        Some(family) if family == system_family => Some(IndexPath::default().row(1)),
+        Some(family) => (cfg.list_families)(cx)
             .iter()
             .position(|name| name == family)
-            .map(|index| IndexPath::default().row(index + 1)),
+            .map(|index| IndexPath::default().row(index + 2)),
     };
-    let state = window.use_keyed_state("editor-font-picker", cx, |window, cx| {
-        let items = std::iter::once(EditorFontChoice(None))
-            .chain(
-                theme::editor_font_families(cx)
-                    .iter()
-                    .map(|name| EditorFontChoice(Some(name.clone().into()))),
-            )
-            .collect::<Vec<_>>();
+    let state = window.use_keyed_state(cfg.state_key, cx, |window, cx| {
+        let mut items = vec![
+            FontChoice {
+                value: None,
+                title: cfg.default_label.clone(),
+            },
+            FontChoice {
+                value: Some(system_family.into()),
+                title: tr!("settings.font_system_default"),
+            },
+        ];
+        items.extend((cfg.list_families)(cx).iter().map(|name| FontChoice {
+            value: Some(name.clone().into()),
+            title: name.clone().into(),
+        }));
+        let write_pref = cfg.write_pref;
         cx.subscribe_self(
-            |_, event: &SelectEvent<SearchableVec<EditorFontChoice>>, cx| {
+            move |_, event: &SelectEvent<SearchableVec<FontChoice>>, cx| {
                 if let SelectEvent::Confirm(Some(family)) = event {
                     settings::update(cx, |settings| {
-                        settings.editor_font_family = family.as_ref().map(ToString::to_string);
+                        write_pref(settings, family.as_ref().map(ToString::to_string));
                     });
                 }
             },
@@ -1365,12 +1418,12 @@ fn editor_font_picker(window: &mut Window, cx: &mut App) -> impl IntoElement + u
         .gap_1()
         .child(
             Select::new(&state)
-                .id("editor-font")
+                .id(cfg.select_id)
                 .small()
                 .w_full()
                 .menu_width(px(240.))
-                .accessibility_label(tr!("settings.editor_font_family"))
-                .placeholder(tr!("settings.editor_font_default"))
+                .accessibility_label(cfg.label)
+                .placeholder(cfg.default_label)
                 .search_placeholder(tr!("settings.editor_font_search")),
         )
         .when_some(unavailable, |field, font| {
@@ -1378,9 +1431,47 @@ fn editor_font_picker(window: &mut Window, cx: &mut App) -> impl IntoElement + u
                 div()
                     .text_xs()
                     .text_color(cx.theme().muted_foreground)
-                    .child(tr!("settings.editor_font_unavailable", font = font)),
+                    .child((cfg.unavailable_text)(font)),
             )
         })
+}
+
+fn ui_font_picker(window: &mut Window, cx: &mut App) -> impl IntoElement + use<> {
+    font_picker(
+        FontPickerConfig {
+            state_key: "ui-font-picker",
+            select_id: "ui-font",
+            label: tr!("settings.ui_font_family"),
+            default_label: tr!("settings.ui_font_default"),
+            default_family: theme::DEFAULT_UI_FONT_FAMILY,
+            system_family: theme::SYSTEM_UI_FONT_FAMILY,
+            unavailable_text: |font| tr!("settings.ui_font_unavailable", font = font),
+            read_pref: |s| s.ui_font_family.clone(),
+            write_pref: |s, value| s.ui_font_family = value,
+            list_families: theme::ui_font_families,
+        },
+        window,
+        cx,
+    )
+}
+
+fn editor_font_picker(window: &mut Window, cx: &mut App) -> impl IntoElement + use<> {
+    font_picker(
+        FontPickerConfig {
+            state_key: "editor-font-picker",
+            select_id: "editor-font",
+            label: tr!("settings.editor_font_family"),
+            default_label: tr!("settings.editor_font_default"),
+            default_family: theme::DEFAULT_EDITOR_FONT_FAMILY,
+            system_family: theme::SYSTEM_EDITOR_FONT_FAMILY,
+            unavailable_text: |font| tr!("settings.editor_font_unavailable", font = font),
+            read_pref: |s| s.editor_font_family.clone(),
+            write_pref: |s, value| s.editor_font_family = value,
+            list_families: theme::editor_font_families,
+        },
+        window,
+        cx,
+    )
 }
 
 /// Linux 专属：「加入应用菜单」开关。真值是 .desktop 文件存不存在，不进 settings.json。
@@ -3092,5 +3183,40 @@ mod tests {
             assert_eq!(settings::current(cx).color_scheme, ColorScheme::Ink);
             assert_eq!(hex(cx.theme().primary), 0x3b3c3c);
         });
+    }
+
+    #[gpui_kit::test]
+    fn settings_ui_font_sizes_and_families_draw_cleanly(cx: &mut TestAppContext) {
+        let _locale = crate::i18n::locale_test_lock();
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            crate::theme::install(cx);
+            crate::bridge::init(cx);
+            settings::install(cx, None);
+        });
+        let (view, cx) = cx.add_window_view(|window, cx| {
+            SettingsDialogView::new(WeakEntity::new_invalid(), SettingsPage::General, window, cx)
+        });
+
+        for size_px in [13, 16, 20] {
+            for family in [
+                None,
+                Some(theme::SYSTEM_UI_FONT_FAMILY.to_owned()),
+                Some("Missing UI Font".to_owned()),
+            ] {
+                cx.update(|_, cx| {
+                    settings::update(cx, |s| {
+                        s.ui_font_size = size_px;
+                        s.ui_font_family = family.clone();
+                    });
+                });
+                for mode in [ThemeMode::Light, ThemeMode::Dark] {
+                    cx.update(|_, cx| Theme::change(mode, None, cx));
+                    cx.draw(point(px(0.), px(0.)), size(px(840.), px(600.)), |_, _| {
+                        view.clone().into_any_element()
+                    });
+                }
+            }
+        }
     }
 }

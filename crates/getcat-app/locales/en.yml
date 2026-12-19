@@ -771,9 +771,16 @@ settings:
   render_mode_desc: Default caps animation FPS and throttles live timers to save CPU and battery. Prioritize Quality unlocks native refresh rate (120 Hz+), spring physics, and faster live updates.
   render_mode_default: Default
   render_mode_quality: Prioritize Quality
+  ui_font_family: Interface font
+  ui_font_family_desc: Sans-serif font used for menus, labels, and other interface text
+  ui_font_default: Default (Inter)
+  font_system_default: System default
+  ui_font_unavailable: "%{font} (unavailable, using default)"
+  ui_font_size: Interface font size
+  ui_font_size_desc: Base size for interface text (px)
   editor_font_family: Editor font
   editor_font_family_desc: Monospace font used for requests, responses, and other code text
-  editor_font_default: Default
+  editor_font_default: Default (JetBrains Mono NL)
   editor_font_search: Search fonts…
   editor_font_unavailable: "%{font} (unavailable, using default)"
   editor_font_size: Editor font size

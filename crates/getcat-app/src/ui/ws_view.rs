@@ -25,7 +25,12 @@ use crate::state::websocket::{WsDirFilter, WsPhase};
 use crate::ui::format_bytes;
 use crate::ui::result_viewer::render_result_toolbar;
 
+#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) const ROW_HEIGHT: f32 = 26.;
+
+pub(crate) fn row_height(cx: &App) -> Pixels {
+    px((ROW_HEIGHT * crate::theme::ui_scale(cx)).round())
+}
 /// Default width of the handshake / saved-messages column.
 const SIDEBAR_WIDTH: f32 = 300.;
 /// Max characters shown per timeline row before clipping; wide rows scroll horizontally.
@@ -515,6 +520,7 @@ impl RequestTab {
             })
             .map(|(row, _)| row);
         let rows = visible.clone();
+        let row_h = row_height(cx);
         let list = uniform_list("ws-timeline", visible.len(), move |range, _window, cx| {
             let tab = entity.read(cx);
             range
@@ -529,7 +535,7 @@ impl RequestTab {
                     Some(
                         h_flex()
                             .id(("ws-row", ix))
-                            .h(px(ROW_HEIGHT))
+                            .h(row_h)
                             .pl_3()
                             .pr_5()
                             .gap_3()

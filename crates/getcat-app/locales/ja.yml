@@ -771,9 +771,16 @@ settings:
   render_mode_desc: 「標準」はアニメーションのフレームレートと更新頻度を抑制して省電力化します。「品質優先」ではネイティブ高リフレッシュレート（120 Hz+）、スプリング物理、高頻度更新を有効にします。
   render_mode_default: 標準
   render_mode_quality: 品質優先
+  ui_font_family: インターフェースフォント
+  ui_font_family_desc: メニュー、ラベル、その他の UI テキストに使うサンセリフフォント
+  ui_font_default: デフォルト (Inter)
+  font_system_default: システムのデフォルト
+  ui_font_unavailable: "%{font}（利用できないためデフォルトを使用）"
+  ui_font_size: インターフェースのフォントサイズ
+  ui_font_size_desc: UI テキストの基本フォントサイズ（px）
   editor_font_family: エディタのフォント
   editor_font_family_desc: リクエスト、レスポンス、その他のコード表示に使う等幅フォント
-  editor_font_default: デフォルト
+  editor_font_default: デフォルト (JetBrains Mono NL)
   editor_font_search: フォントを検索…
   editor_font_unavailable: "%{font}（利用できないためデフォルトを使用）"
   editor_font_size: エディタのフォントサイズ

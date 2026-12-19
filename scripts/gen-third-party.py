@@ -22,6 +22,24 @@ NOTES = {
     "cbindgen": "弱 copyleft（文件级），仅构建期使用，不进入产物",
 }
 
+# 内置的静态资源（非 Cargo 依赖，需一并列明开源许可）
+BUNDLED_ASSETS = [
+    {
+        "name": "Inter",
+        "version": "4.1",
+        "license": "OFL-1.1",
+        "repository": "https://github.com/rsms/inter",
+        "note": "内置默认界面字体（SIL Open Font License 1.1）",
+    },
+    {
+        "name": "JetBrains Mono NL",
+        "version": "2.304",
+        "license": "OFL-1.1",
+        "repository": "https://github.com/JetBrains/JetBrainsMono",
+        "note": "内置默认等宽字体（SIL Open Font License 1.1）",
+    },
+]
+
 HEADER = """# 第三方依赖清单
 
 GetCat 以 [Apache License 2.0](LICENSE) 分发。本文件按 Apache-2.0 第 4 条的要求，
@@ -77,6 +95,8 @@ def main() -> int:
         if crate["name"].startswith("getcat-"):
             continue
         by_license[crate.get("license") or "（未声明）"].append(crate)
+    for asset in BUNDLED_ASSETS:
+        by_license[asset["license"]].append(asset)
 
     lines = [HEADER]
     total = sum(len(v) for v in by_license.values())
@@ -93,7 +113,7 @@ def main() -> int:
             repo = c.get("repository") or fallback_repo.get(c["name"], "")
             repo_cell = f"[{repo.removeprefix('https://')}]({repo})" if repo else "—"
             lines.append(
-                f"| `{c['name']}` | {c['version']} | {repo_cell} | {NOTES.get(c['name'], '')} |"
+                f"| `{c['name']}` | {c['version']} | {repo_cell} | {c.get('note') or NOTES.get(c['name'], '')} |"
             )
         lines.append("")
 

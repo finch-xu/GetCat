@@ -38,7 +38,7 @@ use crate::i18n::tr;
 use crate::state::request_tab::RequestTab;
 use crate::state::workspace::Workspace;
 use crate::ui::badge_color;
-use crate::ui::tab_strip::{COL_GAP, TAB_HEIGHT, TAB_WIDTH, TabDragPreview, tab_menu};
+use crate::ui::tab_strip::{COL_GAP, TAB_WIDTH, TabDragPreview, tab_height, tab_menu};
 
 /// Appearance of the dock area: wraps the stock [`DockSkin`] and swaps in GetCat's tab groups.
 pub(crate) struct GetCatDockRenderer {
@@ -266,7 +266,7 @@ impl GetCatTabGroup {
                 .id(("pane-strip-end", node.as_u64()))
                 .flex_1()
                 .min_w_8()
-                .h(px(TAB_HEIGHT))
+                .h(px(tab_height(cx)))
                 .when(droppable, |d| {
                     d.drag_over::<DragPanel>(|d, _, _, cx| d.bg(cx.theme().tokens.drop_target))
                         .on_drop(move |drag: &DragPanel, window, cx| {
@@ -380,7 +380,7 @@ fn secondary_tab(
         .items_center()
         .gap_1()
         .flex_none()
-        .h(px(TAB_HEIGHT))
+        .h(px(tab_height(cx)))
         .max_w(px(TAB_WIDTH))
         .px_2()
         .rounded(cx.theme().radius)
@@ -402,7 +402,7 @@ fn secondary_tab(
             d.on_drag(drag, move |drag, offset, _, cx| {
                 cx.stop_propagation();
                 drag.set_drag_offset(offset);
-                drag.set_preview_size(size(px(TAB_WIDTH), px(TAB_HEIGHT)));
+                drag.set_preview_size(size(px(TAB_WIDTH), px(tab_height(cx))));
                 let title = title.clone();
                 cx.new(|_| TabDragPreview::new(badge, title, dirty))
             })

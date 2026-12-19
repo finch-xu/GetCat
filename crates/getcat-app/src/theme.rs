@@ -335,8 +335,56 @@ pub fn palette(cx: &App) -> &'static Palette {
     }
 }
 
+/// Bundled default UI sans-serif family (`Inter`, static weights 400/500/600/700).
+pub const DEFAULT_UI_FONT_FAMILY: &str = "Inter";
+/// Virtual family that resolves to the operating system's native UI font.
+pub const SYSTEM_UI_FONT_FAMILY: &str = ".SystemUIFont";
+/// Bundled default monospace editor family (`JetBrains Mono NL`, No-Ligatures).
+pub const DEFAULT_EDITOR_FONT_FAMILY: &str = "JetBrains Mono NL";
+/// Sentinel stored in `settings.json` to select the OS native monospace font.
+pub const SYSTEM_EDITOR_FONT_FAMILY: &str = ".SystemMonoFont";
+
+const EXCLUDED_UI_FAMILIES: &[&str] = &[
+    "Apple Braille",
+    "Apple Color Emoji",
+    "Dingbats",
+    "Hoefler Text Ornaments",
+    "LastResort",
+    "Noto Color Emoji",
+    "Symbol",
+    "Webdings",
+    "Wingdings",
+    "Wingdings 2",
+    "Wingdings 3",
+    "Zapf Dingbats",
+];
+
+/// Current UI scale factor relative to the default `16px` root `rem` size.
+#[inline]
+pub fn ui_scale(cx: &App) -> f32 {
+    f32::from(cx.theme().font_size) / 16.0
+}
+
+struct UiFonts {
+    default_family: SharedString,
+    families: OnceCell<Vec<String>>,
+}
+
+impl Global for UiFonts {}
+
+fn ui_fonts(cx: &mut App) -> &UiFonts {
+    if !cx.has_global::<UiFonts>() {
+        cx.set_global(UiFonts {
+            default_family: DEFAULT_UI_FONT_FAMILY.into(),
+            families: OnceCell::new(),
+        });
+    }
+    cx.global::<UiFonts>()
+}
+
 struct EditorFonts {
     default_family: SharedString,
+    system_family: SharedString,
     families: OnceCell<Vec<String>>,
 }
 
@@ -345,7 +393,8 @@ impl Global for EditorFonts {}
 fn editor_fonts(cx: &mut App) -> &EditorFonts {
     if !cx.has_global::<EditorFonts>() {
         cx.set_global(EditorFonts {
-            default_family: cx.theme().mono_font_family.clone(),
+            default_family: DEFAULT_EDITOR_FONT_FAMILY.into(),
+            system_family: cx.theme().mono_font_family.clone(),
             families: OnceCell::new(),
         });
     }
@@ -448,17 +497,27 @@ pub(crate) fn editor_font_families(cx: &mut App) -> &[String] {
     let text = cx.text_system().clone();
     editor_fonts(cx).families.get_or_init(|| {
         let candidates = platform_monospace_families();
-        text.all_font_names()
+        let mut families = text
+            .all_font_names()
             .into_iter()
             .filter(|family| {
-                candidates.is_none_or(|set| set.contains(family.as_str()))
+                !family.is_empty()
+                    && !family.starts_with('.')
+                    && family != DEFAULT_EDITOR_FONT_FAMILY
+                    && candidates.is_none_or(|set| set.contains(family.as_str()))
                     && is_monospace_family(&text, family)
             })
-            .collect()
+            .collect::<Vec<_>>();
+        families.sort_by_cached_key(|name| name.to_ascii_lowercase());
+        families.dedup();
+        families
     })
 }
 
 fn is_available_editor_font(family: &str, cx: &mut App) -> bool {
+    if family == DEFAULT_EDITOR_FONT_FAMILY || family == SYSTEM_EDITOR_FONT_FAMILY {
+        return true;
+    }
     if let Some(families) = editor_fonts(cx).families.get() {
         return families.iter().any(|name| name == family);
     }
@@ -469,10 +528,16 @@ fn is_available_editor_font(family: &str, cx: &mut App) -> bool {
 }
 
 pub(crate) fn apply_editor_font(family: Option<&str>, size: u32, cx: &mut App) {
-    let default_family = editor_fonts(cx).default_family.clone();
-    let family = family
-        .filter(|family| is_available_editor_font(family, cx))
-        .map_or(default_family, |family| family.to_owned().into());
+    let (default_family, system_family) = {
+        let fonts = editor_fonts(cx);
+        (fonts.default_family.clone(), fonts.system_family.clone())
+    };
+    let family = match family {
+        None | Some(DEFAULT_EDITOR_FONT_FAMILY) => default_family,
+        Some(SYSTEM_EDITOR_FONT_FAMILY) => system_family,
+        Some(other) if is_available_editor_font(other, cx) => other.to_owned().into(),
+        Some(_) => default_family,
+    };
     let size = px(size as f32);
     let current = Theme::global(cx);
     if current.mono_font_family == family && current.mono_font_size == size {
@@ -484,17 +549,114 @@ pub(crate) fn apply_editor_font(family: Option<&str>, size: u32, cx: &mut App) {
     });
 }
 
+/// Validates a single UI font family via GPUI without enumerating or resolving all system fonts.
+fn is_usable_ui_family(text: &TextSystem, family: &str) -> bool {
+    if family.is_empty() || family.starts_with('.') {
+        return false;
+    }
+    let size = px(16.);
+    let id = text.resolve_font(&font(family.to_owned()));
+    if text
+        .get_font_for_id(id)
+        .is_none_or(|resolved| resolved.family.as_ref() != family)
+    {
+        return false;
+    }
+    ['A', 'a', '0'].into_iter().all(|ch| {
+        text.advance(id, size, ch)
+            .is_ok_and(|adv| adv.width > px(0.))
+    })
+}
+
+/// Lazily lists selectable system UI font families, avoiding eager `resolve_font` calls across
+/// all installed fonts so non-Latin and symbol faces are never instantiated just to open Settings.
+pub(crate) fn ui_font_families(cx: &mut App) -> &[String] {
+    let text = cx.text_system().clone();
+    ui_fonts(cx).families.get_or_init(|| {
+        let mut families = text
+            .all_font_names()
+            .into_iter()
+            .filter(|family| {
+                !family.is_empty()
+                    && !family.starts_with('.')
+                    && !family.starts_with('#')
+                    && family != DEFAULT_UI_FONT_FAMILY
+                    && !EXCLUDED_UI_FAMILIES.contains(&family.as_str())
+            })
+            .collect::<Vec<_>>();
+        families.sort_by_cached_key(|name| name.to_ascii_lowercase());
+        families.dedup();
+        families
+    })
+}
+
+fn is_available_ui_font(family: &str, cx: &mut App) -> bool {
+    if family == DEFAULT_UI_FONT_FAMILY || family == SYSTEM_UI_FONT_FAMILY {
+        return true;
+    }
+    let text = cx.text_system().clone();
+    let present = if let Some(families) = ui_fonts(cx).families.get() {
+        families.iter().any(|name| name == family)
+    } else {
+        text.all_font_names().iter().any(|name| name == family)
+    };
+    present && is_usable_ui_family(&text, family)
+}
+
+pub(crate) fn apply_ui_font(family: Option<&str>, size: u32, cx: &mut App) {
+    let default_family = ui_fonts(cx).default_family.clone();
+    let family = match family {
+        None | Some(DEFAULT_UI_FONT_FAMILY) => default_family,
+        Some(SYSTEM_UI_FONT_FAMILY) => SYSTEM_UI_FONT_FAMILY.into(),
+        Some(other) if is_available_ui_font(other, cx) => other.to_owned().into(),
+        Some(_) => default_family,
+    };
+    let size = px(size as f32);
+    let current = Theme::global(cx);
+    // On Linux, `Theme::update` schedules a deferred probe that resolves `.SystemUIFont` to a
+    // concrete family name; avoid skipping when the caller explicitly requests `.SystemUIFont`.
+    if family != SYSTEM_UI_FONT_FAMILY && current.font_family == family && current.font_size == size
+    {
+        return;
+    }
+    Theme::update(cx, |theme| {
+        theme.font_family = family;
+        theme.font_size = size;
+    });
+}
+
 /// Loads all GetCat color schemes into `ThemeRegistry` and activates the default scheme.
 ///
 /// Must be called after `gpui_kit::init`. Failures only log and fall back to the default
 /// gpui-component theme so the app remains usable.
 pub fn install(cx: &mut App) {
+    // Capture the OS-resolved default monospace family before switching to bundled fonts so
+    // users can opt back into their native monospace font from Settings.
+    let system_mono_family = cx.theme().mono_font_family.clone();
+    crate::assets::register_bundled_fonts(cx);
+    if !cx.has_global::<EditorFonts>() {
+        cx.set_global(EditorFonts {
+            default_family: DEFAULT_EDITOR_FONT_FAMILY.into(),
+            system_family: system_mono_family,
+            families: OnceCell::new(),
+        });
+    }
+    if !cx.has_global::<UiFonts>() {
+        cx.set_global(UiFonts {
+            default_family: DEFAULT_UI_FONT_FAMILY.into(),
+            families: OnceCell::new(),
+        });
+    }
+
     if let Err(err) = ThemeRegistry::global_mut(cx).load_themes_from_str(THEME_JSON) {
         tracing::error!("Failed to load GetCat themes; keeping default palette: {err}");
         return;
     }
 
     let theme = Theme::global_mut(cx);
+    theme.font_family = DEFAULT_UI_FONT_FAMILY.into();
+    theme.font_size = px(16.);
+    theme.mono_font_family = DEFAULT_EDITOR_FONT_FAMILY.into();
     // Keep scrollbars visible so wide response lines have a clear horizontal scroll affordance,
     // and stop the caret blink timer after 10 s of inactivity so an idle window stops waking up.
     // Both fields are preserved by `Theme::change` and projected onto `gpui_base::Theme` in one pass.
@@ -546,8 +708,10 @@ mod tests {
             gpui_kit::init(cx);
             install(cx);
             let default_family = cx.theme().mono_font_family.clone();
+            assert_eq!(default_family, DEFAULT_EDITOR_FONT_FAMILY);
             cx.set_global(EditorFonts {
                 default_family: default_family.clone(),
+                system_family: "System Mono".into(),
                 families: OnceCell::from(vec!["Example Mono".to_owned()]),
             });
 
@@ -557,9 +721,59 @@ mod tests {
                 assert_eq!(cx.theme().mono_font_family, "Example Mono");
                 assert_eq!(cx.theme().mono_font_size, px(17.));
             }
+            apply_editor_font(Some(SYSTEM_EDITOR_FONT_FAMILY), 14, cx);
+            assert_eq!(cx.theme().mono_font_family, "System Mono");
+            assert_eq!(cx.theme().mono_font_size, px(14.));
             apply_editor_font(None, 13, cx);
             assert_eq!(cx.theme().mono_font_family, default_family);
             assert_eq!(cx.theme().mono_font_size, px(13.));
+        });
+    }
+
+    #[gpui_kit::test]
+    fn ui_font_defaults_survive_theme_changes_and_can_be_switched(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            install(cx);
+            assert_eq!(cx.theme().font_family, DEFAULT_UI_FONT_FAMILY);
+            assert_eq!(cx.theme().font_size, px(16.));
+            assert_eq!(ui_scale(cx), 1.0);
+
+            apply_ui_font(Some(SYSTEM_UI_FONT_FAMILY), 18, cx);
+            assert_eq!(cx.theme().font_family, SYSTEM_UI_FONT_FAMILY);
+            assert_eq!(cx.theme().font_size, px(18.));
+            assert!((ui_scale(cx) - 18.0 / 16.0).abs() < 1e-5);
+
+            for mode in [ThemeMode::Light, ThemeMode::Dark, ThemeMode::Light] {
+                Theme::change(mode, None, cx);
+                assert_eq!(cx.theme().font_family, SYSTEM_UI_FONT_FAMILY);
+                assert_eq!(cx.theme().font_size, px(18.));
+            }
+
+            apply_color_scheme(ColorScheme::Indigo, cx);
+            assert_eq!(cx.theme().font_family, SYSTEM_UI_FONT_FAMILY);
+            assert_eq!(cx.theme().font_size, px(18.));
+
+            apply_ui_font(None, 16, cx);
+            assert_eq!(cx.theme().font_family, DEFAULT_UI_FONT_FAMILY);
+            assert_eq!(cx.theme().font_size, px(16.));
+        });
+    }
+
+    #[gpui_kit::test]
+    fn apply_ui_font_validates_single_preference_without_enumerating_all_families(
+        cx: &mut TestAppContext,
+    ) {
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            install(cx);
+
+            apply_ui_font(None, 15, cx);
+            apply_ui_font(Some("Missing UI Font"), 17, cx);
+
+            assert!(ui_fonts(cx).families.get().is_none());
+            assert_eq!(cx.theme().font_family, DEFAULT_UI_FONT_FAMILY);
+            assert_eq!(cx.theme().font_size, px(17.));
         });
     }
 

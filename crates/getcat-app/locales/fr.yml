@@ -771,9 +771,16 @@ settings:
   render_mode_desc: « Par défaut » limite la fréquence des animations pour économiser le processeur et la batterie. « Qualité prioritaire » débloque le taux de rafraîchissement natif (120 Hz+), les ressorts physiques et des mises à jour plus rapides.
   render_mode_default: Par défaut
   render_mode_quality: Qualité prioritaire
+  ui_font_family: Police de l’interface
+  ui_font_family_desc: Police sans serif utilisée pour les menus, les libellés et les autres textes de l’interface
+  ui_font_default: Par défaut (Inter)
+  font_system_default: Police système
+  ui_font_unavailable: "%{font} (indisponible, police par défaut utilisée)"
+  ui_font_size: Taille de police de l’interface
+  ui_font_size_desc: Taille de base du texte de l’interface (px)
   editor_font_family: Police de l’éditeur
   editor_font_family_desc: Police à chasse fixe utilisée pour les requêtes, les réponses et les autres textes de code
-  editor_font_default: Par défaut
+  editor_font_default: Par défaut (JetBrains Mono NL)
   editor_font_search: Rechercher une police…
   editor_font_unavailable: "%{font} (indisponible, police par défaut utilisée)"
   editor_font_size: Taille de police de l’éditeur

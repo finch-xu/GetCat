@@ -629,6 +629,23 @@ mod tests {
     use crate::store::codec::encode;
 
     #[test]
+    fn settings_codec_preserves_ui_font_family_and_size() {
+        let settings: AppSettings =
+            decode(br#"{"version":1,"ui_font_family":"Example Sans","ui_font_size":18}"#).unwrap();
+        let encoded = encode(&settings).unwrap();
+        let json: serde_json::Value = serde_json::from_slice(&encoded).unwrap();
+        assert_eq!(json["ui_font_family"], "Example Sans");
+        assert_eq!(json["ui_font_size"], 18);
+
+        let legacy: AppSettings = decode(br#"{"version":1,"editor_font_size":17}"#).unwrap();
+        assert_eq!(legacy.ui_font_family, None);
+        assert_eq!(legacy.ui_font_size, 16);
+        let legacy_encoded = encode(&legacy).unwrap();
+        let legacy_json: serde_json::Value = serde_json::from_slice(&legacy_encoded).unwrap();
+        assert!(legacy_json.get("ui_font_family").is_none());
+    }
+
+    #[test]
     fn settings_codec_preserves_an_editor_font_family() {
         let settings: AppSettings =
             decode(br#"{"version":1,"editor_font_family":"Example Mono","editor_font_size":17}"#)

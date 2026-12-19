@@ -276,7 +276,7 @@ fn render_panel(
             .id(("kind-method", idx))
             .flex_1()
             .min_w_0()
-            .h(px(30.))
+            .h(rems(30. / 16.))
             .flex()
             .items_center()
             .justify_center()
@@ -566,6 +566,7 @@ fn render_panel(
 
     v_flex()
         .id("kind-menu-panel")
+        .role(Role::Menu)
         .w(px(PANEL_WIDTH))
         .gap_2p5()
         .track_focus(&focus_handle)
@@ -606,7 +607,7 @@ fn render_panel(
 
 fn section_header(label: SharedString, cx: &App) -> Div {
     div()
-        .text_size(px(11.))
+        .text_size(rems(11. / 16.))
         .font_weight(FontWeight::MEDIUM)
         .text_color(cx.theme().muted_foreground)
         .child(label)
@@ -639,15 +640,15 @@ struct ProtocolRow {
 fn render_chip(label: &'static str, accent: Hsla, is_dark: bool) -> Div {
     let chip_bg = accent.opacity(if is_dark { 0.20 } else { 0.12 });
     div()
-        .w(px(42.))
-        .h(px(22.))
+        .w(rems(42. / 16.))
+        .h(rems(22. / 16.))
         .flex_none()
         .flex()
         .items_center()
         .justify_center()
         .rounded(px(6.))
         .bg(chip_bg)
-        .text_size(px(11.))
+        .text_size(rems(11. / 16.))
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(accent)
         .child(label)
@@ -669,7 +670,7 @@ fn render_pill_tag(tag: PillTag, cx: &App) -> Div {
             .bg(muted_bg)
             .border_1()
             .border_color(border_subtle)
-            .text_size(px(10.5))
+            .text_size(rems(10.5 / 16.))
             .font_weight(FontWeight::MEDIUM)
             .text_color(muted_fg)
             .child(text),
@@ -680,7 +681,7 @@ fn render_pill_tag(tag: PillTag, cx: &App) -> Div {
             .py(px(1.))
             .rounded_full()
             .bg(color.opacity(if is_dark { 0.22 } else { 0.14 }))
-            .text_size(px(10.5))
+            .text_size(rems(10.5 / 16.))
             .font_weight(FontWeight::SEMIBOLD)
             .text_color(color)
             .child(text),
@@ -752,7 +753,7 @@ fn protocol_row(row: ProtocolRow, cx: &App) -> Stateful<Div> {
                         .flex_wrap()
                         .child(
                             div()
-                                .text_size(px(13.))
+                                .text_size(rems(13. / 16.))
                                 .font_weight(FontWeight::MEDIUM)
                                 .text_color(fg)
                                 .child(row.title),
@@ -797,7 +798,7 @@ fn footer_row(row: ProtocolRow, cx: &App) -> Stateful<Div> {
                 .child(
                     div()
                         .whitespace_nowrap()
-                        .text_size(px(13.))
+                        .text_size(rems(13. / 16.))
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(fg)
                         .child(row.title),

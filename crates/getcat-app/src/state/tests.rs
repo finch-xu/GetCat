@@ -4745,6 +4745,45 @@ fn settings_keep_an_unavailable_editor_font_preference(cx: &mut TestAppContext) 
     });
 }
 
+#[gpui_kit::test]
+fn settings_update_persists_clamps_and_resets_ui_font(cx: &mut TestAppContext) {
+    let _locale = crate::i18n::locale_test_lock();
+    let (cx, store, _dir) = init_with_store(cx);
+    let missing = "GetCat Test Missing UI Font";
+    cx.update(|_, cx| {
+        settings::install(cx, None);
+        assert_eq!(cx.theme().font_family, crate::theme::DEFAULT_UI_FONT_FAMILY);
+        assert_eq!(cx.theme().font_size, px(16.));
+
+        settings::update(cx, |s| {
+            s.ui_font_size = 18;
+            s.ui_font_family = Some(crate::theme::SYSTEM_UI_FONT_FAMILY.into());
+        });
+        assert_eq!(cx.theme().font_size, px(18.));
+        assert_eq!(cx.theme().font_family, crate::theme::SYSTEM_UI_FONT_FAMILY);
+
+        settings::update(cx, |s| s.ui_font_size = 99);
+        assert_eq!(settings::settings(cx).ui_font_size, 20);
+        settings::update(cx, |s| s.ui_font_size = 2);
+        assert_eq!(settings::settings(cx).ui_font_size, 13);
+
+        settings::update(cx, |s| s.ui_font_family = Some(missing.into()));
+        assert_eq!(cx.theme().font_family, crate::theme::DEFAULT_UI_FONT_FAMILY);
+    });
+    assert!(store.flush());
+    let saved = read_settings(&store).expect("settings.json written");
+    assert_eq!(saved.ui_font_family.as_deref(), Some(missing));
+    assert_eq!(saved.ui_font_size, 13);
+
+    cx.update(|_, cx| {
+        settings::reset(cx);
+        assert_eq!(settings::settings(cx).ui_font_family, None);
+        assert_eq!(settings::settings(cx).ui_font_size, 16);
+        assert_eq!(cx.theme().font_family, crate::theme::DEFAULT_UI_FONT_FAMILY);
+        assert_eq!(cx.theme().font_size, px(16.));
+    });
+}
+
 /// 更新源跟随设置即时切换：自动模式随界面语言变，显式选择压过语言；全程不重建 Updater 实体。
 /// 末尾切回英文：locale 是进程级全局，不能把别的测试留在中文里。
 #[gpui_kit::test]
