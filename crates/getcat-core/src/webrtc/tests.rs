@@ -171,6 +171,132 @@ async fn manual_sdp_peers_connect_and_exchange_datachannel_messages() {
 }
 
 #[tokio::test]
+async fn manual_sdp_survives_unreachable_candidate_port() {
+    // Bind and immediately drop a loopback UDP port so ICE probes to it trigger
+    // ICMP Port Unreachable (surfaced as WSAECONNRESET / os error 10054 on Windows).
+    let dead_sock = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    let dead_addr = dead_sock.local_addr().unwrap();
+    drop(dead_sock);
+
+    let inject_dead_candidate = |sdp: &str| {
+        let line = format!(
+            "a=candidate:deadcand1 1 udp 2130706431 127.0.0.1 {} typ host\r\n",
+            dead_addr.port()
+        );
+        if sdp.contains("a=candidate:") {
+            sdp.replacen("a=candidate:", &format!("{line}a=candidate:"), 1)
+        } else {
+            format!("{sdp}{line}")
+        }
+    };
+
+    let offerer_cfg = WebRtcSessionConfig {
+        url: String::new(),
+        settings: WebRtcSettings {
+            mode: WebRtcMode::ManualSdp,
+            manual_role: WebRtcManualRole::Offerer,
+            enable_data_channel: true,
+            data_channel_label: "chat".into(),
+            ..Default::default()
+        },
+        headers: Vec::new(),
+        verify_tls: true,
+        timeout: Duration::from_secs(5),
+    };
+    let answerer_cfg = WebRtcSessionConfig {
+        url: String::new(),
+        settings: WebRtcSettings {
+            mode: WebRtcMode::ManualSdp,
+            manual_role: WebRtcManualRole::Answerer,
+            enable_data_channel: true,
+            ..Default::default()
+        },
+        headers: Vec::new(),
+        verify_tls: true,
+        timeout: Duration::from_secs(5),
+    };
+
+    let (off_handle, mut off_rx, off_task) = connect(offerer_cfg);
+    let (ans_handle, mut ans_rx, ans_task) = connect(answerer_cfg);
+
+    let offer_sdp = tokio::time::timeout(Duration::from_secs(3), async {
+        loop {
+            if let Some(WebRtcEvent::LocalSdpReady { kind, sdp, .. }) = off_rx.recv().await {
+                assert_eq!(kind, "offer");
+                return sdp;
+            }
+        }
+    })
+    .await
+    .unwrap();
+
+    assert!(ans_handle.apply_remote_sdp(inject_dead_candidate(&offer_sdp)));
+    let answer_sdp = tokio::time::timeout(Duration::from_secs(3), async {
+        loop {
+            if let Some(WebRtcEvent::LocalSdpReady { kind, sdp, .. }) = ans_rx.recv().await {
+                assert_eq!(kind, "answer");
+                return sdp;
+            }
+        }
+    })
+    .await
+    .unwrap();
+
+    assert!(off_handle.apply_remote_sdp(inject_dead_candidate(&answer_sdp)));
+
+    let off_cid = tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            match off_rx.recv().await {
+                Some(WebRtcEvent::ChannelOpen { channel_id, .. }) => return channel_id,
+                Some(WebRtcEvent::Error(e)) => panic!("offerer failed: {e}"),
+                None => panic!("offerer event stream closed"),
+                _ => {}
+            }
+        }
+    })
+    .await
+    .unwrap();
+
+    let _ans_cid = tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            match ans_rx.recv().await {
+                Some(WebRtcEvent::ChannelOpen { channel_id, .. }) => return channel_id,
+                Some(WebRtcEvent::Error(e)) => panic!("answerer failed: {e}"),
+                None => panic!("answerer event stream closed"),
+                _ => {}
+            }
+        }
+    })
+    .await
+    .unwrap();
+
+    assert!(off_handle.send_data(off_cid, b"hello-after-icmp-reset".to_vec(), false));
+    let received = tokio::time::timeout(Duration::from_secs(3), async {
+        loop {
+            match ans_rx.recv().await {
+                Some(WebRtcEvent::ChannelData {
+                    binary, payload, ..
+                }) => {
+                    assert!(!binary);
+                    return payload;
+                }
+                Some(WebRtcEvent::Error(e)) => panic!("answerer failed: {e}"),
+                None => panic!("answerer event stream closed"),
+                _ => {}
+            }
+        }
+    })
+    .await
+    .unwrap();
+    assert_eq!(received, b"hello-after-icmp-reset");
+
+    off_handle.disconnect();
+    ans_handle.disconnect();
+    let _ = tokio::time::timeout(Duration::from_secs(2), off_task).await;
+    let _ = tokio::time::timeout(Duration::from_secs(2), ans_task).await;
+}
+
+#[tokio::test]
 async fn whip_health_check_connects_and_deletes_resource() {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let http_addr = listener.local_addr().unwrap();

@@ -25,7 +25,8 @@ pub struct ParsedMcpConfig {
 }
 
 /// Splits a shell-style command line into `(command, args)` tokens.
-/// Supports single quotes, double quotes (`\"` / `\\`), and unquoted backslash escapes.
+/// Supports single quotes, double quotes (`\"` / `\\`), and unquoted backslash escapes for
+/// whitespace and quotes while keeping Windows path separators intact.
 pub fn split_command_line(input: &str) -> Vec<String> {
     let mut tokens = Vec::new();
     let mut current = String::new();
@@ -74,8 +75,12 @@ pub fn split_command_line(input: &str) -> Vec<String> {
             }
             '\\' => {
                 in_token = true;
-                if let Some(next) = chars.next() {
-                    current.push(next);
+                match chars.peek().copied() {
+                    Some(next) if next.is_whitespace() || matches!(next, '\'' | '"') => {
+                        chars.next();
+                        current.push(next);
+                    }
+                    _ => current.push('\\'),
                 }
             }
             _ => {

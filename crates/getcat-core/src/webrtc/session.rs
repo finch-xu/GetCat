@@ -637,6 +637,19 @@ async fn run_session(
                         }
                         next_timeout = drain_rtc(&mut rtc, &socket, &ev_tx, &mut state).await?;
                     }
+                    Err(e)
+                        if matches!(
+                            e.kind(),
+                            std::io::ErrorKind::ConnectionReset
+                                | std::io::ErrorKind::ConnectionRefused
+                                | std::io::ErrorKind::Interrupted
+                        ) =>
+                    {
+                        // Windows surfaces ICMP Port Unreachable from failed ICE candidate
+                        // probes as WSAECONNRESET (`ErrorKind::ConnectionReset`) on the
+                        // shared unconnected UDP socket; ignore it so live candidate pairs survive.
+                        continue;
+                    }
                     Err(e) => {
                         return Err(WebRtcError::Io(e.to_string()));
                     }

@@ -87,15 +87,18 @@ impl StreamableHttpTransport {
             }
         });
 
-        let attempt = self
-            .post(&body, "initialize", None, true, McpVersion::Session2025)
-            .await;
+        let attempt: Result<(Value, Option<String>), McpError> = async {
+            let (resp, session_id) = self
+                .post(&body, "initialize", None, true, McpVersion::Session2025)
+                .await?;
+            let outcome = resp.ok_or_else(|| McpError::InvalidResponse("empty response".into()))?;
+            let result = extract_result(outcome, init_id)?;
+            Ok((result, session_id))
+        }
+        .await;
 
         match attempt {
-            Ok((resp, session_id)) => {
-                let outcome =
-                    resp.ok_or_else(|| McpError::InvalidResponse("empty response".into()))?;
-                let result = extract_result(outcome, init_id)?;
+            Ok((result, session_id)) => {
                 let negotiated = result["protocolVersion"]
                     .as_str()
                     .unwrap_or(SESSION_VERSION)

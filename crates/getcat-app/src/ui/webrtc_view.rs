@@ -557,23 +557,29 @@ impl RequestTab {
                                         )
                                     }),
                             )
-                            .child(
+                            .child(if local_sdp.is_empty() {
                                 div()
                                     .p_2p5()
                                     .rounded(px(8.))
                                     .border_1()
                                     .border_color(theme.border)
                                     .text_xs()
-                                    .child(if local_sdp.is_empty() {
-                                        div()
-                                            .text_color(muted)
-                                            .child(tr!("webrtc.no_local_sdp"))
-                                            .into_any_element()
-                                    } else {
-                                        SelectableText::new("rtc-local-sdp-txt", local_sdp)
-                                            .into_any_element()
-                                    }),
-                            ),
+                                    .text_color(muted)
+                                    .child(tr!("webrtc.no_local_sdp"))
+                                    .into_any_element()
+                            } else {
+                                div()
+                                    .id("rtc-local-sdp-box")
+                                    .max_h(px(220.))
+                                    .overflow_y_scroll()
+                                    .p_2p5()
+                                    .rounded(px(8.))
+                                    .border_1()
+                                    .border_color(theme.border)
+                                    .text_xs()
+                                    .child(SelectableText::new("rtc-local-sdp-txt", local_sdp))
+                                    .into_any_element()
+                            }),
                     )
                     .child(
                         v_flex()

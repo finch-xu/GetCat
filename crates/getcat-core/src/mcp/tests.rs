@@ -575,6 +575,38 @@ async fn auto_falls_back_to_stateless_on_protocol_rejection() {
 }
 
 #[tokio::test]
+async fn auto_falls_back_to_stateless_on_http_200_method_not_found() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(body_partial_json(json!({"method": "initialize"})))
+        .respond_with(|req: &Request| {
+            let body: serde_json::Value = serde_json::from_slice(&req.body).unwrap();
+            ResponseTemplate::new(200).set_body_json(json!({
+                "jsonrpc": "2.0",
+                "id": body["id"],
+                "error": {"code": -32601, "message": "Method not found: initialize"}
+            }))
+        })
+        .expect(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(header("MCP-Protocol-Version", STATELESS_VERSION))
+        .and(header("Mcp-Method", "tools/list"))
+        .respond_with(rpc_result(json!({"tools": [{"name": "stateless_echo"}]})))
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    let mut c = client(&server, McpVersion::Auto);
+    let info = c.initialize().await.unwrap();
+    assert!(info.is_none());
+    assert_eq!(c.effective_version(), Some(McpVersion::Stateless2026));
+    assert_eq!(c.negotiated_protocol(), Some(STATELESS_VERSION));
+    assert_eq!(c.list_tools().await.unwrap()[0].name, "stateless_echo");
+}
+
+#[tokio::test]
 async fn auto_does_not_fallback_on_auth_or_server_error() {
     let server = MockServer::start().await;
     Mock::given(method("POST"))
@@ -1020,6 +1052,53 @@ fn mcp_config_json_cli_curl_and_parse_round_trip() {
     assert_eq!(split, vec!["python3", "my script.py", "--x=1"]);
 }
 
+#[test]
+fn split_and_join_command_line_preserves_windows_backslashes_and_posix_escapes() {
+    // Unquoted Windows paths and UNC paths must keep their backslashes.
+    assert_eq!(
+        config::split_command_line(
+            r"D:\S\nodejs\node.exe E:\dev\bench-tools\win-gui-test\mcp_stdio.mjs"
+        ),
+        vec![
+            r"D:\S\nodejs\node.exe",
+            r"E:\dev\bench-tools\win-gui-test\mcp_stdio.mjs",
+        ]
+    );
+    assert_eq!(
+        config::split_command_line(r"\\server\share\mcp.exe .\scripts\run.mjs"),
+        vec![r"\\server\share\mcp.exe", r".\scripts\run.mjs"]
+    );
+
+    // Quoted paths with spaces stay intact.
+    assert_eq!(
+        config::split_command_line(
+            r#""C:\Program Files\nodejs\node.exe" 'E:\my tools\server.mjs'"#
+        ),
+        vec![
+            r"C:\Program Files\nodejs\node.exe",
+            r"E:\my tools\server.mjs",
+        ]
+    );
+
+    // Unquoted POSIX escapes for whitespace and quotes still work.
+    assert_eq!(
+        config::split_command_line(r#"echo hello\ world \"quoted\" it\'s"#),
+        vec!["echo", "hello world", "\"quoted\"", "it's"]
+    );
+
+    // Round-trip join -> split with spaces, single quotes, and trailing backslash.
+    let cmd = r"C:\Program Files\node.exe";
+    let args = vec![
+        r"E:\it's a dir\script.mjs".to_string(),
+        r"trailing\".to_string(),
+        "--flag=1".to_string(),
+    ];
+    let joined = config::join_command_line(cmd, &args);
+    let mut expected = vec![cmd.to_string()];
+    expected.extend(args);
+    assert_eq!(config::split_command_line(&joined), expected);
+}
+
 #[tokio::test]
 async fn stdio_spawns_real_python_testserver_when_available() {
     let manifest_dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"));
@@ -1028,18 +1107,20 @@ async fn stdio_spawns_real_python_testserver_when_available() {
         .canonicalize()
         .unwrap();
 
-    if std::process::Command::new("python3")
-        .arg("--version")
-        .output()
-        .is_err()
-    {
+    // Windows ships a Store alias stub `python3.exe` that exits non-zero rather than failing to spawn.
+    let Some(python_cmd) = ["python3", "python"].into_iter().find(|cmd| {
+        std::process::Command::new(cmd)
+            .args(["-c", "import sys"])
+            .output()
+            .is_ok_and(|out| out.status.success())
+    }) else {
         return;
-    }
+    };
 
     let mut c = McpClient::from_target(
         None,
         McpTarget::Stdio {
-            command: "python3".into(),
+            command: python_cmd.into(),
             args: vec![script.to_string_lossy().into_owned()],
             cwd: None,
             env: vec![("GETCAT_TEST_VAR".into(), "ok".into())],
