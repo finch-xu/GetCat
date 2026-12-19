@@ -1,6 +1,6 @@
-//! The request kind menu on the left of the URL bar: HTTP methods (4×2 grid), API & RPC,
-//! AI protocols, realtime connections, network diagnostics, and the Get a Cat preset in one
-//! grouped two-column popover panel with a full-width footer.
+//! The request kind menu on the left of the URL bar: a compact horizontal Bento mega-menu
+//! spanning 5 edge-to-edge rows — HTTP methods (1×7 strip), API & RPC + AI (2+1), Realtime
+//! (3+2), and Network diagnostics + Easter egg (2+1).
 //! Picking an entry only switches what the current tab offers; it never creates a tab.
 
 use getcat_core::model::{Method, RequestBadge, RequestKind};
@@ -38,11 +38,11 @@ pub enum KindPick {
 }
 
 /// Visual order of all selectable entries in the kind menu:
-/// left col: row 1 (0..=3) GET..PATCH, row 2 (4..=6) DELETE..OPTIONS,
-///           API/RPC (7..=8) GraphQL, gRPC, AI (9) MCP
-/// right col: realtime (10..=14) WebSocket, SSE, Socket.IO, MQTT, WebRTC,
-///            network (15..=16) Diagnostics, STUN/TURN
-/// footer: (17) Get a Cat
+/// row 0 (0..=6): HTTP methods GET, POST, PUT, PATCH, DELETE, HEAD, OPTIONS
+/// row 1 (7..=9): API & RPC (GraphQL, gRPC) + AI (MCP)
+/// row 2 (10..=12): Realtime row 1 (WebSocket, SSE, Socket.IO)
+/// row 3 (13..=14): Realtime row 2 (MQTT, WebRTC)
+/// row 4 (15..=17): Network (Diagnostics, STUN/TURN) + Easter egg (Get a Cat)
 const ALL_PICKS: [KindPick; 18] = [
     KindPick::Method(Method::Get),
     KindPick::Method(Method::Post),
@@ -64,7 +64,13 @@ const ALL_PICKS: [KindPick; 18] = [
     KindPick::GetCat,
 ];
 
-const PANEL_WIDTH: f32 = 640.;
+const MAX_PANEL_WIDTH: f32 = 780.;
+const MIN_PANEL_WIDTH: f32 = 580.;
+const COL_GAP: f32 = 8.;
+
+fn panel_width_for_viewport(viewport_width: f32) -> f32 {
+    (viewport_width - 44.).clamp(MIN_PANEL_WIDTH, MAX_PANEL_WIDTH)
+}
 
 /// Keyboard navigation state for an open kind menu popover.
 struct KindMenuNav {
@@ -173,9 +179,17 @@ impl RenderOnce for KindMenuTrigger {
                                 kind = self.badge.label()
                             )),
                     )
-                    .content(move |_, _, cx| {
+                    .content(move |_, window, cx| {
                         let popover = cx.entity().downgrade();
-                        render_panel(popover, tab.clone(), nav.clone(), current, cx)
+                        let viewport_width = f32::from(window.viewport_size().width);
+                        render_panel(
+                            popover,
+                            tab.clone(),
+                            nav.clone(),
+                            current,
+                            viewport_width,
+                            cx,
+                        )
                     }),
             )
     }
@@ -198,21 +212,35 @@ fn current_index(kind: RequestKind, method: Method) -> usize {
 fn step_index(current: usize, key: &str) -> Option<usize> {
     match key {
         "down" => Some(match current {
-            0 => 4,
-            1 => 5,
-            2 | 3 => 6,
-            4..=6 => 7,
-            7..=16 => current + 1,
-            17 => 0,
+            0 | 1 => 7,
+            2..=4 => 8,
+            5 | 6 => 9,
+            7 => 10,
+            8 => 11,
+            9 => 12,
+            10 | 11 => 13,
+            12 => 14,
+            13 => 15,
+            14 => 16,
+            15 => 0,
+            16 => 3,
+            17 => 6,
             _ => return None,
         }),
         "up" => Some(match current {
-            0..=3 => 17,
-            4 => 0,
-            5 => 1,
-            6 => 2,
-            7 => 4,
-            8..=17 => current - 1,
+            0 | 1 => 15,
+            2..=4 => 16,
+            5 | 6 => 17,
+            7 => 0,
+            8 => 3,
+            9 => 6,
+            10 => 7,
+            11 => 8,
+            12 => 9,
+            13 => 10,
+            14 => 12,
+            15 => 13,
+            16 | 17 => 14,
             _ => return None,
         }),
         "right" => Some((current + 1) % ALL_PICKS.len()),
@@ -242,11 +270,24 @@ fn apply_and_dismiss(
     }
 }
 
+#[cfg(test)]
+pub(crate) fn render_panel_for_test(
+    tab: WeakEntity<RequestTab>,
+    current: (RequestKind, Method),
+    viewport_width: f32,
+    cx: &mut App,
+) -> AnyElement {
+    let nav = cx.new(|cx| KindMenuNav::new(cx));
+    let popover = cx.new(|cx| PopoverState::new(false, cx));
+    render_panel(popover.downgrade(), tab, nav, current, viewport_width, cx)
+}
+
 fn render_panel(
     popover: WeakEntity<PopoverState>,
     tab: WeakEntity<RequestTab>,
     nav: Entity<KindMenuNav>,
     (kind, method): (RequestKind, Method),
+    viewport_width: f32,
     cx: &App,
 ) -> AnyElement {
     let active_idx = current_index(kind, method);
@@ -254,20 +295,29 @@ fn render_panel(
     let focus_handle = nav.read(cx).focus_handle.clone();
     let is_dark = cx.theme().is_dark();
 
+    let target_width = panel_width_for_viewport(viewport_width);
+    let col_w = ((target_width - COL_GAP * 2.) / 3.).floor();
+    let span2_w = col_w * 2. + COL_GAP;
+    let panel_width = col_w * 3. + COL_GAP * 2.;
+
+    let inactive_bg = cx.theme().muted.opacity(if is_dark { 0.35 } else { 0.45 });
+    let inactive_border = cx.theme().border.opacity(if is_dark { 0.65 } else { 0.75 });
+    let hover_bg = cx.theme().list_hover;
+    let hover_border = cx.theme().border;
+    let ring = cx.theme().ring;
+
     let method_cell = |idx: usize, m: Method| {
         let active = kind == RequestKind::Http && method == m;
         let kb_focused = highlighted == Some(idx);
         let color = badge_color(RequestBadge::Method(m), cx);
         let active_bg = color.opacity(if is_dark { 0.20 } else { 0.12 });
         let active_border = color.opacity(if is_dark { 0.45 } else { 0.35 });
-        let hover_bg = cx.theme().list_hover;
-        let ring = cx.theme().ring;
 
         let (bg, border) = match (active, kb_focused) {
             (true, true) => (active_bg, ring),
             (true, false) => (active_bg, active_border),
             (false, true) => (hover_bg, ring),
-            (false, false) => (transparent_black(), transparent_black()),
+            (false, false) => (inactive_bg, inactive_border),
         };
 
         let popover = popover.clone();
@@ -276,7 +326,7 @@ fn render_panel(
             .id(("kind-method", idx))
             .flex_1()
             .min_w_0()
-            .h(rems(30. / 16.))
+            .h(rems(28. / 16.))
             .flex()
             .items_center()
             .justify_center()
@@ -287,7 +337,9 @@ fn render_panel(
             .cursor_pointer()
             .role(Role::MenuItem)
             .aria_label(m.as_str())
-            .when(!active && !kb_focused, |d| d.hover(|s| s.bg(hover_bg)))
+            .when(!active && !kb_focused, |d| {
+                d.hover(|s| s.bg(hover_bg).border_color(hover_border))
+            })
             .on_click(move |_, window, cx| {
                 apply_and_dismiss(KindPick::Method(m), &popover, &tab, window, cx);
             })
@@ -299,15 +351,6 @@ fn render_panel(
                     .child(m.as_str()),
             )
     };
-
-    let row1 = h_flex()
-        .gap_1p5()
-        .children((0..4).map(|idx| method_cell(idx, Method::ALL[idx])));
-    let row2 = h_flex()
-        .gap_1p5()
-        .children((4..7).map(|idx| method_cell(idx, Method::ALL[idx])))
-        // Keep the second row aligned with the 4-column grid above.
-        .child(div().flex_1().min_w_0());
 
     let gql_color = badge_color(RequestBadge::Method(Method::Post), cx);
     let grpc_color = badge_color(RequestBadge::Grpc, cx);
@@ -325,26 +368,34 @@ fn render_panel(
     let key_popover = popover.clone();
     let key_tab = tab.clone();
 
-    let left_col = v_flex()
-        .flex_1()
-        .min_w_0()
-        .gap_2p5()
+    let http_band = v_flex()
+        .w_full()
+        .gap_1p5()
+        .child(section_header(tr!("kind_menu.group_http"), cx))
         .child(
-            v_flex()
+            h_flex()
+                .w_full()
                 .gap_1p5()
-                .child(section_header(tr!("kind_menu.group_http"), cx))
-                .child(v_flex().gap_1p5().child(row1).child(row2)),
-        )
-        .child(divider(cx))
+                .children((0..7).map(|idx| method_cell(idx, Method::ALL[idx]))),
+        );
+
+    let api_ai_band = h_flex()
+        .w_full()
+        .items_stretch()
+        .gap(px(COL_GAP))
         .child(
             v_flex()
+                .w(px(span2_w))
                 .gap_1p5()
                 .child(section_header(tr!("kind_menu.group_api_rpc"), cx))
                 .child(
-                    v_flex()
-                        .gap_1()
-                        .child(protocol_row(
-                            ProtocolRow {
+                    h_flex()
+                        .w_full()
+                        .flex_1()
+                        .items_stretch()
+                        .gap(px(COL_GAP))
+                        .child(protocol_card(
+                            ProtocolCard {
                                 idx: 7,
                                 id: "kind-graphql",
                                 pick: KindPick::GraphQl,
@@ -360,8 +411,8 @@ fn render_panel(
                             },
                             cx,
                         ))
-                        .child(protocol_row(
-                            ProtocolRow {
+                        .child(protocol_card(
+                            ProtocolCard {
                                 idx: 8,
                                 id: "kind-grpc",
                                 pick: KindPick::Grpc,
@@ -379,43 +430,51 @@ fn render_panel(
                         )),
                 ),
         )
-        .child(divider(cx))
         .child(
             v_flex()
+                .w(px(col_w))
                 .gap_1p5()
                 .child(section_header(tr!("kind_menu.group_ai"), cx))
-                .child(protocol_row(
-                    ProtocolRow {
-                        idx: 9,
-                        id: "kind-mcp",
-                        pick: KindPick::Mcp,
-                        chip_label: "MCP",
-                        title: tr!("kind_menu.mcp"),
-                        desc: tr!("kind_menu.mcp_desc"),
-                        tag: None,
-                        accent: mcp_color,
-                        active: kind == RequestKind::Mcp,
-                        highlighted,
-                        popover: popover.clone(),
-                        tab: tab.clone(),
-                    },
-                    cx,
-                )),
+                .child(
+                    h_flex()
+                        .w_full()
+                        .flex_1()
+                        .items_stretch()
+                        .child(protocol_card(
+                            ProtocolCard {
+                                idx: 9,
+                                id: "kind-mcp",
+                                pick: KindPick::Mcp,
+                                chip_label: "MCP",
+                                title: tr!("kind_menu.mcp"),
+                                desc: tr!("kind_menu.mcp_desc"),
+                                tag: None,
+                                accent: mcp_color,
+                                active: kind == RequestKind::Mcp,
+                                highlighted,
+                                popover: popover.clone(),
+                                tab: tab.clone(),
+                            },
+                            cx,
+                        )),
+                ),
         );
 
-    let right_col = v_flex()
-        .flex_1()
-        .min_w_0()
-        .gap_2p5()
+    let realtime_band = v_flex()
+        .w_full()
+        .gap_1p5()
+        .child(section_header(tr!("kind_menu.group_realtime"), cx))
         .child(
             v_flex()
-                .gap_1p5()
-                .child(section_header(tr!("kind_menu.group_realtime"), cx))
+                .w_full()
+                .gap(px(COL_GAP))
                 .child(
-                    v_flex()
-                        .gap_1()
-                        .child(protocol_row(
-                            ProtocolRow {
+                    h_flex()
+                        .w_full()
+                        .items_stretch()
+                        .gap(px(COL_GAP))
+                        .child(protocol_card(
+                            ProtocolCard {
                                 idx: 10,
                                 id: "kind-ws",
                                 pick: KindPick::WebSocket,
@@ -431,8 +490,8 @@ fn render_panel(
                             },
                             cx,
                         ))
-                        .child(protocol_row(
-                            ProtocolRow {
+                        .child(protocol_card(
+                            ProtocolCard {
                                 idx: 11,
                                 id: "kind-sse",
                                 pick: KindPick::Sse,
@@ -448,8 +507,8 @@ fn render_panel(
                             },
                             cx,
                         ))
-                        .child(protocol_row(
-                            ProtocolRow {
+                        .child(protocol_card(
+                            ProtocolCard {
                                 idx: 12,
                                 id: "kind-socketio",
                                 pick: KindPick::SocketIo,
@@ -464,9 +523,15 @@ fn render_panel(
                                 tab: tab.clone(),
                             },
                             cx,
-                        ))
-                        .child(protocol_row(
-                            ProtocolRow {
+                        )),
+                )
+                .child(
+                    h_flex()
+                        .w_full()
+                        .items_stretch()
+                        .gap(px(COL_GAP))
+                        .child(protocol_card(
+                            ProtocolCard {
                                 idx: 13,
                                 id: "kind-mqtt",
                                 pick: KindPick::Mqtt,
@@ -482,8 +547,8 @@ fn render_panel(
                             },
                             cx,
                         ))
-                        .child(protocol_row(
-                            ProtocolRow {
+                        .child(protocol_card(
+                            ProtocolCard {
                                 idx: 14,
                                 id: "kind-webrtc",
                                 pick: KindPick::WebRtc,
@@ -500,17 +565,25 @@ fn render_panel(
                             cx,
                         )),
                 ),
-        )
-        .child(divider(cx))
+        );
+
+    let network_egg_band = h_flex()
+        .w_full()
+        .items_stretch()
+        .gap(px(COL_GAP))
         .child(
             v_flex()
+                .w(px(span2_w))
                 .gap_1p5()
                 .child(section_header(tr!("kind_menu.group_network"), cx))
                 .child(
-                    v_flex()
-                        .gap_1()
-                        .child(protocol_row(
-                            ProtocolRow {
+                    h_flex()
+                        .w_full()
+                        .flex_1()
+                        .items_stretch()
+                        .gap(px(COL_GAP))
+                        .child(protocol_card(
+                            ProtocolCard {
                                 idx: 15,
                                 id: "kind-diag",
                                 pick: KindPick::Diagnostics,
@@ -526,8 +599,8 @@ fn render_panel(
                             },
                             cx,
                         ))
-                        .child(protocol_row(
-                            ProtocolRow {
+                        .child(protocol_card(
+                            ProtocolCard {
                                 idx: 16,
                                 id: "kind-stun-turn",
                                 pick: KindPick::StunTurn,
@@ -544,30 +617,42 @@ fn render_panel(
                             cx,
                         )),
                 ),
+        )
+        .child(
+            v_flex()
+                .w(px(col_w))
+                .gap_1p5()
+                .child(section_header(tr!("kind_menu.get_cat_badge"), cx))
+                .child(
+                    h_flex()
+                        .w_full()
+                        .flex_1()
+                        .items_stretch()
+                        .child(protocol_card(
+                            ProtocolCard {
+                                idx: 17,
+                                id: "kind-get-cat",
+                                pick: KindPick::GetCat,
+                                chip_label: "CAT",
+                                title: tr!("kind_menu.get_cat"),
+                                desc: tr!("kind_menu.get_cat_desc"),
+                                // Header already displays the Easter egg label above this card.
+                                tag: None,
+                                accent: cat_color,
+                                active: false,
+                                highlighted,
+                                popover,
+                                tab,
+                            },
+                            cx,
+                        )),
+                ),
         );
-
-    let footer = footer_row(
-        ProtocolRow {
-            idx: 17,
-            id: "kind-get-cat",
-            pick: KindPick::GetCat,
-            chip_label: "CAT",
-            title: tr!("kind_menu.get_cat"),
-            desc: tr!("kind_menu.get_cat_desc"),
-            tag: Some(PillTag::Tinted(tr!("kind_menu.get_cat_badge"), cat_color)),
-            accent: cat_color,
-            active: false,
-            highlighted,
-            popover,
-            tab,
-        },
-        cx,
-    );
 
     v_flex()
         .id("kind-menu-panel")
         .role(Role::Menu)
-        .w(px(PANEL_WIDTH))
+        .w(px(panel_width))
         .gap_2p5()
         .track_focus(&focus_handle)
         .on_key_down(move |ev: &KeyDownEvent, window, cx| {
@@ -591,17 +676,10 @@ fn render_panel(
                 cx.stop_propagation();
             }
         })
-        .child(
-            h_flex()
-                .w_full()
-                .items_stretch()
-                .gap_3()
-                .child(left_col)
-                .child(div().w(px(1.)).bg(cx.theme().border))
-                .child(right_col),
-        )
-        .child(divider(cx))
-        .child(footer)
+        .child(http_band)
+        .child(api_ai_band)
+        .child(realtime_band)
+        .child(network_egg_band)
         .into_any_element()
 }
 
@@ -613,16 +691,12 @@ fn section_header(label: SharedString, cx: &App) -> Div {
         .child(label)
 }
 
-fn divider(cx: &App) -> Div {
-    div().h(px(1.)).bg(cx.theme().border)
-}
-
 enum PillTag {
     Neutral(SharedString),
     Tinted(SharedString, Hsla),
 }
 
-struct ProtocolRow {
+struct ProtocolCard {
     idx: usize,
     id: &'static str,
     pick: KindPick,
@@ -640,15 +714,16 @@ struct ProtocolRow {
 fn render_chip(label: &'static str, accent: Hsla, is_dark: bool) -> Div {
     let chip_bg = accent.opacity(if is_dark { 0.20 } else { 0.12 });
     div()
-        .w(rems(42. / 16.))
-        .h(rems(22. / 16.))
+        .min_w(rems(36. / 16.))
+        .px(px(6.))
+        .h(rems(20. / 16.))
         .flex_none()
         .flex()
         .items_center()
         .justify_center()
-        .rounded(px(6.))
+        .rounded(px(5.))
         .bg(chip_bg)
-        .text_size(rems(11. / 16.))
+        .text_size(rems(10.5 / 16.))
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(accent)
         .child(label)
@@ -688,135 +763,94 @@ fn render_pill_tag(tag: PillTag, cx: &App) -> Div {
     }
 }
 
-fn row_container(row: &ProtocolRow, cx: &App) -> Stateful<Div> {
+fn protocol_card(card: ProtocolCard, cx: &App) -> Stateful<Div> {
     let is_dark = cx.theme().is_dark();
-    let kb_focused = row.highlighted == Some(row.idx);
+    let muted_fg = cx.theme().muted_foreground;
+    let fg = cx.theme().foreground;
     let hover_bg = cx.theme().list_hover;
+    let hover_border = cx.theme().border;
     let ring = cx.theme().ring;
+    let inactive_bg = cx.theme().muted.opacity(if is_dark { 0.35 } else { 0.45 });
+    let inactive_border = cx.theme().border.opacity(if is_dark { 0.65 } else { 0.75 });
+    let active_bg = card.accent.opacity(if is_dark { 0.18 } else { 0.10 });
+    let active_border = card.accent.opacity(if is_dark { 0.45 } else { 0.35 });
+    let kb_focused = card.highlighted == Some(card.idx);
 
-    let active_bg = row.accent.opacity(if is_dark { 0.16 } else { 0.08 });
-    let active_border = row.accent.opacity(if is_dark { 0.35 } else { 0.25 });
-
-    let (bg, border) = match (row.active, kb_focused) {
+    let (bg, border) = match (card.active, kb_focused) {
         (true, true) => (active_bg, ring),
         (true, false) => (active_bg, active_border),
         (false, true) => (hover_bg, ring),
-        (false, false) => (transparent_black(), transparent_black()),
+        (false, false) => (inactive_bg, inactive_border),
     };
 
-    let popover = row.popover.clone();
-    let tab = row.tab.clone();
-    let pick = row.pick;
+    let popover = card.popover;
+    let tab = card.tab;
+    let pick = card.pick;
+    let accent = card.accent;
+    let active = card.active;
+    let tag_el = card.tag.map(|tag| render_pill_tag(tag, cx));
 
-    h_flex()
-        .id(row.id)
-        .w_full()
-        .items_center()
-        .gap_2p5()
-        .px_2()
-        .py_1p5()
+    v_flex()
+        .id(card.id)
+        .flex_1()
+        .min_w_0()
+        .gap_1()
+        .px_2p5()
+        .py_2()
         .rounded(cx.theme().radius)
         .border_1()
         .border_color(border)
         .bg(bg)
         .cursor_pointer()
         .role(Role::MenuItem)
-        .aria_label(row.title.clone())
-        .when(!row.active && !kb_focused, |h| h.hover(|s| s.bg(hover_bg)))
+        .aria_label(card.title.clone())
+        .when(!active && !kb_focused, |d| {
+            d.hover(|s| s.bg(hover_bg).border_color(hover_border))
+        })
         .on_click(move |_, window, cx| {
             apply_and_dismiss(pick, &popover, &tab, window, cx);
         })
-}
-
-fn protocol_row(row: ProtocolRow, cx: &App) -> Stateful<Div> {
-    let is_dark = cx.theme().is_dark();
-    let muted_fg = cx.theme().muted_foreground;
-    let fg = cx.theme().foreground;
-    let accent = row.accent;
-    let active = row.active;
-    let chip_label = row.chip_label;
-    let container = row_container(&row, cx);
-    let tag_el = row.tag.map(|tag| render_pill_tag(tag, cx));
-
-    container
-        .child(render_chip(chip_label, accent, is_dark))
-        .child(
-            v_flex()
-                .flex_1()
-                .min_w_0()
-                .gap(px(2.))
-                .child(
-                    h_flex()
-                        .w_full()
-                        .items_center()
-                        .gap_1p5()
-                        .flex_wrap()
-                        .child(
-                            div()
-                                .text_size(rems(13. / 16.))
-                                .font_weight(FontWeight::MEDIUM)
-                                .text_color(fg)
-                                .child(row.title),
-                        )
-                        .children(tag_el),
-                )
-                .child(
-                    div()
-                        .text_xs()
-                        .text_color(muted_fg)
-                        .line_height(relative(1.35))
-                        .child(row.desc),
-                ),
-        )
-        .when(active, |h| {
-            h.child(
-                div()
-                    .flex_none()
-                    .child(Icon::new(IconName::Check).xsmall().text_color(accent)),
-            )
-        })
-}
-
-fn footer_row(row: ProtocolRow, cx: &App) -> Stateful<Div> {
-    let is_dark = cx.theme().is_dark();
-    let muted_fg = cx.theme().muted_foreground;
-    let fg = cx.theme().foreground;
-    let accent = row.accent;
-    let chip_label = row.chip_label;
-    let container = row_container(&row, cx);
-    let tag_el = row.tag.map(|tag| render_pill_tag(tag, cx));
-
-    container
-        .child(render_chip(chip_label, accent, is_dark))
         .child(
             h_flex()
-                .flex_1()
-                .min_w_0()
-                .items_baseline()
-                .gap_2()
-                .flex_wrap()
+                .w_full()
+                .items_center()
+                .gap_1p5()
+                .child(render_chip(card.chip_label, accent, is_dark))
                 .child(
                     div()
-                        .whitespace_nowrap()
-                        .text_size(rems(13. / 16.))
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
+                        .text_size(rems(12.5 / 16.))
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(fg)
-                        .child(row.title),
+                        .child(card.title),
                 )
-                .child(
-                    div()
-                        .text_xs()
-                        .text_color(muted_fg)
-                        .line_height(relative(1.35))
-                        .child(row.desc),
-                ),
+                .children(tag_el)
+                .when(active, |h| {
+                    h.child(
+                        div()
+                            .flex_none()
+                            .child(Icon::new(IconName::Check).xsmall().text_color(accent)),
+                    )
+                }),
         )
-        .children(tag_el)
+        .child(
+            div()
+                .w_full()
+                .text_size(rems(11.5 / 16.))
+                .text_color(muted_fg)
+                .line_height(relative(1.35))
+                .child(card.desc),
+        )
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{ALL_PICKS, KindPick, Method, RequestKind, current_index, step_index};
+    use super::{
+        ALL_PICKS, KindPick, MAX_PANEL_WIDTH, MIN_PANEL_WIDTH, Method, RequestKind, current_index,
+        panel_width_for_viewport, step_index,
+    };
 
     #[test]
     fn current_index_maps_kinds_and_methods() {
@@ -843,30 +877,69 @@ mod tests {
     }
 
     #[test]
+    fn panel_width_clamps_to_viewport() {
+        assert_eq!(panel_width_for_viewport(600.), MIN_PANEL_WIDTH);
+        assert_eq!(panel_width_for_viewport(800.), 756.);
+        assert_eq!(panel_width_for_viewport(1280.), MAX_PANEL_WIDTH);
+    }
+
+    #[test]
     fn step_index_navigates_grid_rows_and_protocols() {
-        // Row 1 -> Row 2 (col 4 clamps to OPTIONS at index 6)
-        assert_eq!(step_index(0, "down"), Some(4));
-        assert_eq!(step_index(1, "down"), Some(5));
-        assert_eq!(step_index(2, "down"), Some(6));
-        assert_eq!(step_index(3, "down"), Some(6));
+        // Row 0 (HTTP 1x7) -> Row 1 (GraphQL, gRPC, MCP)
+        assert_eq!(step_index(0, "down"), Some(7));
+        assert_eq!(step_index(1, "down"), Some(7));
+        assert_eq!(step_index(2, "down"), Some(8));
+        assert_eq!(step_index(3, "down"), Some(8));
+        assert_eq!(step_index(4, "down"), Some(8));
+        assert_eq!(step_index(5, "down"), Some(9));
+        assert_eq!(step_index(6, "down"), Some(9));
 
-        // Row 2 -> GraphQL -> gRPC -> MCP -> WS -> SSE -> Socket.IO -> MQTT -> WebRTC -> Diag -> STUN -> Cat -> wrap
-        assert_eq!(step_index(4, "down"), Some(7));
-        assert_eq!(step_index(5, "down"), Some(7));
-        assert_eq!(step_index(6, "down"), Some(7));
-        assert_eq!(step_index(7, "down"), Some(8));
-        assert_eq!(step_index(16, "down"), Some(17));
-        assert_eq!(step_index(17, "down"), Some(0));
+        // Row 1 -> Row 2 (WS, SSE, Socket.IO)
+        assert_eq!(step_index(7, "down"), Some(10));
+        assert_eq!(step_index(8, "down"), Some(11));
+        assert_eq!(step_index(9, "down"), Some(12));
 
-        // Upward navigation including wrap-around and protocol -> row 2
-        assert_eq!(step_index(0, "up"), Some(17));
-        assert_eq!(step_index(3, "up"), Some(17));
-        assert_eq!(step_index(4, "up"), Some(0));
-        assert_eq!(step_index(5, "up"), Some(1));
-        assert_eq!(step_index(6, "up"), Some(2));
-        assert_eq!(step_index(7, "up"), Some(4));
-        assert_eq!(step_index(8, "up"), Some(7));
-        assert_eq!(step_index(17, "up"), Some(16));
+        // Row 2 -> Row 3 (MQTT, WebRTC)
+        assert_eq!(step_index(10, "down"), Some(13));
+        assert_eq!(step_index(11, "down"), Some(13));
+        assert_eq!(step_index(12, "down"), Some(14));
+
+        // Row 3 -> Row 4 (Diag, STUN/TURN)
+        assert_eq!(step_index(13, "down"), Some(15));
+        assert_eq!(step_index(14, "down"), Some(16));
+
+        // Row 4 -> Row 0 wrap
+        assert_eq!(step_index(15, "down"), Some(0));
+        assert_eq!(step_index(16, "down"), Some(3));
+        assert_eq!(step_index(17, "down"), Some(6));
+
+        // Upward navigation: Row 0 -> Row 4 wrap
+        assert_eq!(step_index(0, "up"), Some(15));
+        assert_eq!(step_index(1, "up"), Some(15));
+        assert_eq!(step_index(2, "up"), Some(16));
+        assert_eq!(step_index(3, "up"), Some(16));
+        assert_eq!(step_index(4, "up"), Some(16));
+        assert_eq!(step_index(5, "up"), Some(17));
+        assert_eq!(step_index(6, "up"), Some(17));
+
+        // Row 1 -> Row 0
+        assert_eq!(step_index(7, "up"), Some(0));
+        assert_eq!(step_index(8, "up"), Some(3));
+        assert_eq!(step_index(9, "up"), Some(6));
+
+        // Row 2 -> Row 1
+        assert_eq!(step_index(10, "up"), Some(7));
+        assert_eq!(step_index(11, "up"), Some(8));
+        assert_eq!(step_index(12, "up"), Some(9));
+
+        // Row 3 -> Row 2
+        assert_eq!(step_index(13, "up"), Some(10));
+        assert_eq!(step_index(14, "up"), Some(12));
+
+        // Row 4 -> Row 3
+        assert_eq!(step_index(15, "up"), Some(13));
+        assert_eq!(step_index(16, "up"), Some(14));
+        assert_eq!(step_index(17, "up"), Some(14));
 
         // Left / right wrap across all 18 entries
         assert_eq!(step_index(0, "left"), Some(17));

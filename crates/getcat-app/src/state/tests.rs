@@ -10759,16 +10759,96 @@ fn kind_menu_actions_update_tab(cx: &mut TestAppContext) {
         assert!(t.is_diagnostics());
         assert_eq!(t.badge(app), getcat_core::model::RequestBadge::Diagnostics);
     });
+    pick(KindPick::GraphQl, cx);
+    cx.read(|app| {
+        let t = tab.read(app);
+        assert_eq!(t.kind, RequestKind::Http);
+        assert_eq!(t.method, Method::Post);
+    });
+    pick(KindPick::Grpc, cx);
+    cx.read(|app| assert_eq!(tab.read(app).kind, RequestKind::Grpc));
+    pick(KindPick::SocketIo, cx);
+    cx.read(|app| assert_eq!(tab.read(app).kind, RequestKind::SocketIo));
+    pick(KindPick::Mqtt, cx);
+    cx.read(|app| assert_eq!(tab.read(app).kind, RequestKind::Mqtt));
+    pick(KindPick::WebRtc, cx);
+    cx.read(|app| assert_eq!(tab.read(app).kind, RequestKind::WebRtc));
+    pick(KindPick::StunTurn, cx);
+    cx.read(|app| assert_eq!(tab.read(app).kind, RequestKind::StunTurn));
+    pick(KindPick::GetCat, cx);
+    cx.read(|app| {
+        let t = tab.read(app);
+        assert_eq!(t.kind, RequestKind::Http);
+        assert_eq!(t.method, Method::Get);
+    });
     // The URL bar with the kind button draws for every kind.
     for kind in [
         RequestKind::Http,
         RequestKind::WebSocket,
         RequestKind::Mcp,
         RequestKind::Diagnostics,
+        RequestKind::Grpc,
+        RequestKind::SocketIo,
+        RequestKind::Mqtt,
+        RequestKind::WebRtc,
+        RequestKind::StunTurn,
     ] {
         set_kind(&tab, kind, cx);
         draw_tab(&tab, cx);
     }
+}
+
+#[gpui_kit::test]
+fn kind_menu_panel_renders_across_themes_and_viewports(cx: &mut TestAppContext) {
+    use gpui_kit::component::{Theme, ThemeMode};
+    use gpui_kit::{Context, Render, WeakEntity, Window};
+
+    struct PanelHost {
+        tab: WeakEntity<RequestTab>,
+        current: (RequestKind, Method),
+        viewport_width: f32,
+    }
+
+    impl Render for PanelHost {
+        fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            crate::ui::kind_menu::render_panel_for_test(
+                self.tab.clone(),
+                self.current,
+                self.viewport_width,
+                cx,
+            )
+        }
+    }
+
+    let cx = init(cx);
+    let tab = new_tab(cx);
+    let prev_dark = cx.read(|app| Theme::global(app).is_dark());
+    let prev_mode = if prev_dark {
+        ThemeMode::Dark
+    } else {
+        ThemeMode::Light
+    };
+
+    for mode in [ThemeMode::Light, ThemeMode::Dark] {
+        cx.update(|_, cx| Theme::change(mode, None, cx));
+        for (w, h) in [(800., 520.), (1280., 820.)] {
+            for current in [
+                (RequestKind::Http, Method::Post),
+                (RequestKind::WebSocket, Method::Get),
+            ] {
+                let host = cx.new(|_| PanelHost {
+                    tab: tab.downgrade(),
+                    current,
+                    viewport_width: w,
+                });
+                cx.draw(point(px(0.), px(0.)), size(px(w), px(h)), |_, _| {
+                    host.into_any_element()
+                });
+            }
+        }
+    }
+
+    cx.update(|_, cx| Theme::change(prev_mode, None, cx));
 }
 
 #[gpui_kit::test]
