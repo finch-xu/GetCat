@@ -209,7 +209,7 @@ jobs:
 
       - name: Upload to draft release
         shell: bash
-        run: gh release upload "$RELEASE_TAG" "dist/GetCat-macos-${{ matrix.label }}.dmg" --clobber
+        run: gh release upload "$RELEASE_TAG" "dist/GetCat-macos-${{ matrix.label }}.dmg" "dist/getcat-cli-macos-${{ matrix.label }}.tar.gz" --clobber
 
   # 选 22.04 而非 24.04：二进制只能向上兼容 glibc，构建机越老、能跑的发行版越多（22.04 = glibc 2.35）。
   # arm64 用 GitHub 原生 ARM runner（public 仓库免费）原生编译，不做交叉编译——
@@ -256,7 +256,7 @@ jobs:
 
       - name: Upload to draft release
         shell: bash
-        run: gh release upload "$RELEASE_TAG" "dist/GetCat-linux-${{ matrix.label }}.tar.gz" --clobber
+        run: gh release upload "$RELEASE_TAG" "dist/GetCat-linux-${{ matrix.label }}.tar.gz" "dist/getcat-cli-linux-${{ matrix.label }}.tar.gz" --clobber
 
   # arm64 用 windows-11-arm runner（目前仅 public 仓库可用）原生编译出 aarch64-pc-windows-msvc
   build-windows:
@@ -306,7 +306,7 @@ jobs:
       # 被识别出来，自动更新会挑 .msi 而不是裸 exe（crates/getcat-app/src/state/update.rs）
       - name: Upload to draft release
         shell: pwsh
-        run: gh release upload "$env:RELEASE_TAG" "dist/GetCat-windows-${{ matrix.label }}.exe" "dist/GetCat-windows-${{ matrix.label }}.msi" --clobber
+        run: gh release upload "$env:RELEASE_TAG" "dist/GetCat-windows-${{ matrix.label }}.exe" "dist/GetCat-windows-${{ matrix.label }}.msi" "dist/getcat-cli-windows-${{ matrix.label }}.zip" --clobber
 
   # 校验和与 minisign 签名集中在这里做：签名私钥只出现在这一个 job 里。
   # 应用内更新器用 Verification::Strict，任一平台缺 .minisig 或 SHA256SUMS 里缺它那一行，
@@ -333,12 +333,15 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          gh release download "$RELEASE_TAG" --dir assets --pattern 'GetCat-*'
+          gh release download "$RELEASE_TAG" --dir assets --pattern 'GetCat-*' --pattern 'getcat-cli-*'
           ls -la assets
           for f in GetCat-macos-arm64.dmg GetCat-macos-x64.dmg \
                    GetCat-linux-x64.tar.gz GetCat-linux-arm64.tar.gz \
                    GetCat-windows-x64.exe GetCat-windows-x64.msi \
-                   GetCat-windows-arm64.exe GetCat-windows-arm64.msi; do
+                   GetCat-windows-arm64.exe GetCat-windows-arm64.msi \
+                   getcat-cli-macos-arm64.tar.gz getcat-cli-macos-x64.tar.gz \
+                   getcat-cli-linux-x64.tar.gz getcat-cli-linux-arm64.tar.gz \
+                   getcat-cli-windows-x64.zip getcat-cli-windows-arm64.zip; do
             [ -f "assets/$f" ] || { echo "::error::缺少资产 $f"; exit 1; }
           done
 
@@ -360,7 +363,10 @@ jobs:
           assets=(GetCat-macos-arm64.dmg GetCat-macos-x64.dmg
                   GetCat-linux-x64.tar.gz GetCat-linux-arm64.tar.gz
                   GetCat-windows-x64.exe GetCat-windows-x64.msi
-                  GetCat-windows-arm64.exe GetCat-windows-arm64.msi)
+                  GetCat-windows-arm64.exe GetCat-windows-arm64.msi
+                  getcat-cli-macos-arm64.tar.gz getcat-cli-macos-x64.tar.gz
+                  getcat-cli-linux-x64.tar.gz getcat-cli-linux-arm64.tar.gz
+                  getcat-cli-windows-x64.zip getcat-cli-windows-arm64.zip)
           # 两个空格分隔的 "<hex>  <name>"，与更新器的解析（按空白切分、取 basename）兼容
           sha256sum "${assets[@]}" > SHA256SUMS
           for f in "${assets[@]}" SHA256SUMS; do
@@ -470,7 +476,7 @@ jobs:
         run: |
           set -euo pipefail
           gh release download "$RELEASE_TAG" --dir assets \
-            --pattern 'GetCat-*' --pattern 'SHA256SUMS*'
+            --pattern 'GetCat-*' --pattern 'getcat-cli-*' --pattern 'SHA256SUMS*'
           ls -la assets
 
       # 生成到 assets/ 之外：下面按目录批量传资产，manifest 单独最后传。

@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# 把 getcat 打成 macOS 的 GetCat.app 与 dmg：构建 → 组装 .app → 签名 →（可选）公证并 staple .app
-# → 打 dmg → 签名 dmg →（可选）公证并 staple dmg。
+# 把 getcat 与 getcat-cli 打成 macOS 的 GetCat.app、dmg 以及独立 CLI 压缩包：构建 → 组装 .app
+# （内含 getcat 与 getcat-cli）→ 签名 →（可选）公证并 staple .app → 打 dmg → 签名 dmg
+# →（可选）公证并 staple dmg。
 #
 # 全部参数走环境变量：
 #   TARGET                  cargo --target（默认 aarch64-apple-darwin；x64 传 x86_64-apple-darwin）
@@ -13,7 +14,8 @@
 #   SKIP_BUILD              1 = 跳过 cargo build，复用已有二进制（本地反复调试打包时用）
 #   MACOSX_DEPLOYMENT_TARGET 默认 11.0，与 Info.plist 的 LSMinimumSystemVersion 一致
 #
-# 产物：$OUT_DIR/$ARCH_LABEL/GetCat.app 与 $OUT_DIR/GetCat-macos-$ARCH_LABEL.dmg
+# 产物：$OUT_DIR/$ARCH_LABEL/GetCat.app、$OUT_DIR/GetCat-macos-$ARCH_LABEL.dmg
+#       以及 $OUT_DIR/getcat-cli-macos-$ARCH_LABEL.tar.gz（内含已签名的 getcat-cli、LICENSE、THIRD-PARTY.md）
 #
 # 为什么先公证 .app 再打 dmg、dmg 再公证一次：应用内更新器（gpui-updater）会从 dmg 里
 # ditto 出 .app 直接替换正在运行的那份，之后 Gatekeeper 只看 .app 自带的 staple ticket，
@@ -36,6 +38,7 @@ cd "$repo_root"
 resources="crates/getcat-app/resources/macos"
 app_name="GetCat"
 bin_name="getcat"
+cli_bin_name="getcat-cli"
 
 log() { printf '\n==> %s\n' "$*"; }
 die() { echo "错误：$*" >&2; exit 1; }
@@ -63,11 +66,13 @@ log "版本 ${version}，目标 ${TARGET}（${ARCH_LABEL}），签名身份：$A
 # 构建
 # ---------------------------------------------------------------------------
 binary="target/$TARGET/release/$bin_name"
+cli_binary="target/$TARGET/release/$cli_bin_name"
 if [ "$SKIP_BUILD" != "1" ]; then
   log "cargo build --release --target $TARGET"
-  cargo build --release --locked -p getcat-app --target "$TARGET"
+  cargo build --release --locked -p getcat-app -p getcat-cli --target "$TARGET"
 fi
 [ -x "$binary" ] || die "找不到二进制 $binary"
+[ -x "$cli_binary" ] || die "找不到二进制 $cli_binary"
 
 # ---------------------------------------------------------------------------
 # 组装 .app
@@ -84,6 +89,8 @@ plutil -lint "$contents/Info.plist" >/dev/null
 printf 'APPL????' >"$contents/PkgInfo"
 cp "$binary" "$contents/MacOS/$bin_name"
 chmod 755 "$contents/MacOS/$bin_name"
+cp "$cli_binary" "$contents/MacOS/$cli_bin_name"
+chmod 755 "$contents/MacOS/$cli_bin_name"
 cp LICENSE "$contents/Resources/LICENSE"
 cp THIRD-PARTY.md "$contents/Resources/THIRD-PARTY.md"
 
@@ -101,7 +108,7 @@ iconutil -c icns "$iconset" -o "$contents/Resources/$app_name.icns"
 rm -rf "$iconset"
 
 # ---------------------------------------------------------------------------
-# 签名：先内层 Mach-O，再整个 bundle（Apple 已弃用 --deep，且这里只有一个可执行文件）
+# 签名：先内层 Mach-O（getcat-cli 与 getcat），再整个 bundle（Apple 已弃用 --deep）
 # ---------------------------------------------------------------------------
 sign_flags=(--force --options runtime --sign "$APPLE_SIGNING_IDENTITY")
 if [ "$APPLE_SIGNING_IDENTITY" != "-" ]; then
@@ -112,9 +119,21 @@ if [ -n "$ENTITLEMENTS" ]; then
 fi
 
 log "codesign"
+codesign "${sign_flags[@]}" "$contents/MacOS/$cli_bin_name"
 codesign "${sign_flags[@]}" "$contents/MacOS/$bin_name"
 codesign "${sign_flags[@]}" "$app"
 codesign --verify --deep --strict --verbose=2 "$app"
+
+# 独立 CLI 压缩包：打入已签名的 getcat-cli（供 CI 与未安装 .app 的用户单独下载）
+cli_stage="$stage/cli-root"
+cli_tarball="$OUT_DIR/$cli_bin_name-macos-$ARCH_LABEL.tar.gz"
+rm -rf "$cli_stage" "$cli_tarball"
+mkdir -p "$cli_stage"
+cp -p "$contents/MacOS/$cli_bin_name" "$cli_stage/$cli_bin_name"
+cp LICENSE "$cli_stage/LICENSE"
+cp THIRD-PARTY.md "$cli_stage/THIRD-PARTY.md"
+tar -C "$cli_stage" -cf - "$cli_bin_name" LICENSE THIRD-PARTY.md | gzip -9 > "$cli_tarball"
+rm -rf "$cli_stage"
 
 # ---------------------------------------------------------------------------
 # 公证
@@ -173,5 +192,5 @@ if [ "$NOTARIZE" = "1" ]; then
 fi
 
 log "完成"
-ls -la "$dmg"
+ls -la "$dmg" "$cli_tarball"
 codesign -dv --verbose=1 "$app" 2>&1 | grep -E '^(Identifier|TeamIdentifier|Authority|flags)' || true

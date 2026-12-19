@@ -1,7 +1,8 @@
-﻿# Windows 打包：构建 release 二进制，产出两份东西 ——
+﻿# Windows 打包：构建 release 二进制（getcat 与 getcat-cli），产出三份东西 ——
 #
-#   $OUT_DIR/GetCat-windows-$ARCH_LABEL.exe   免安装单文件（名字不能改：老版本的更新器按它匹配）
-#   $OUT_DIR/GetCat-windows-$ARCH_LABEL.msi   per-user 安装包（WiX v6，装到 %LOCALAPPDATA%\Programs\GetCat）
+#   $OUT_DIR/GetCat-windows-$ARCH_LABEL.exe       免安装单文件（名字不能改：老版本的更新器按它匹配）
+#   $OUT_DIR/GetCat-windows-$ARCH_LABEL.msi       per-user 安装包（WiX v6，装到 %LOCALAPPDATA%\Programs\GetCat，内含 getcat.exe 与 getcat-cli.exe）
+#   $OUT_DIR/getcat-cli-windows-$ARCH_LABEL.zip   独立 CLI 压缩包（内含 getcat-cli.exe、LICENSE、THIRD-PARTY.md）
 #
 # 环境变量：
 #   $env:OUT_DIR     输出目录（默认 dist）
@@ -32,12 +33,14 @@ $repoRoot = Resolve-Path (Join-Path $PSScriptRoot '..')
 Set-Location $repoRoot
 
 if ($env:SKIP_BUILD -ne '1') {
-    cargo build --release --locked -p getcat-app
+    cargo build --release --locked -p getcat-app -p getcat-cli
     if ($LASTEXITCODE -ne 0) { throw "cargo build 失败（exit $LASTEXITCODE）" }
 }
 
 $binary = Join-Path $repoRoot 'target\release\getcat.exe'
+$cliBinary = Join-Path $repoRoot 'target\release\getcat-cli.exe'
 if (-not (Test-Path $binary)) { throw "找不到 $binary" }
+if (-not (Test-Path $cliBinary)) { throw "找不到 $cliBinary" }
 
 New-Item -ItemType Directory -Force -Path $outDir | Out-Null
 
@@ -48,6 +51,17 @@ New-Item -ItemType Directory -Force -Path $outDir | Out-Null
 $portable = Join-Path $outDir "GetCat-windows-$archLabel.exe"
 Copy-Item -LiteralPath $binary -Destination $portable -Force
 Write-Host "已生成 $portable"
+
+$cliStage = Join-Path (Join-Path $repoRoot $outDir) 'cli-payload'
+if (Test-Path $cliStage) { Remove-Item -LiteralPath $cliStage -Recurse -Force }
+New-Item -ItemType Directory -Force -Path $cliStage | Out-Null
+Copy-Item -LiteralPath $cliBinary -Destination (Join-Path $cliStage 'getcat-cli.exe') -Force
+Copy-Item -LiteralPath (Join-Path $repoRoot 'LICENSE') -Destination (Join-Path $cliStage 'LICENSE') -Force
+Copy-Item -LiteralPath (Join-Path $repoRoot 'THIRD-PARTY.md') -Destination (Join-Path $cliStage 'THIRD-PARTY.md') -Force
+$cliZip = Join-Path $outDir "getcat-cli-windows-$archLabel.zip"
+Compress-Archive -Path "$cliStage\*" -DestinationPath $cliZip -Force
+Remove-Item -LiteralPath $cliStage -Recurse -Force
+Write-Host "已生成 $cliZip"
 
 if ($env:SKIP_MSI -eq '1') {
     Get-Item $portable | Format-List Name, Length
@@ -79,6 +93,7 @@ if (Test-Path $payloadDir) { Remove-Item -LiteralPath $payloadDir -Recurse -Forc
 New-Item -ItemType Directory -Force -Path $payloadDir | Out-Null
 
 Copy-Item -LiteralPath $binary -Destination (Join-Path $payloadDir 'getcat.exe') -Force
+Copy-Item -LiteralPath $cliBinary -Destination (Join-Path $payloadDir 'getcat-cli.exe') -Force
 Copy-Item -LiteralPath (Join-Path $repoRoot 'LICENSE') -Destination (Join-Path $payloadDir 'LICENSE') -Force
 Copy-Item -LiteralPath (Join-Path $repoRoot 'THIRD-PARTY.md') -Destination (Join-Path $payloadDir 'THIRD-PARTY.md') -Force
 
