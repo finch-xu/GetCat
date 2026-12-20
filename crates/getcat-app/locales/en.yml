@@ -253,13 +253,137 @@ sidebar:
     menu_delete_folder: Delete Folder…
   templates:
     title: Templates
-    hint: Replace YOUR_API_KEY before sending
+    title_with_count: "Templates (%{count})"
     row_aria: "Template: %{name} (%{variant})"
-    variant_text: Plain text
-    variant_vision: With image
-    variant_stream: Streaming (SSE)
-    variant_mcp_stateless: 2026-07-28 · stateless
-    variant_mcp_session: 2025-06-18 · session
+    search_placeholder: Search templates, protocols, or features…
+    search_aria: Search templates
+    filter_all: All
+    filter_aria: "Filter templates by %{name}"
+    group_toggle_aria: "Toggle category %{name}"
+    empty_title: No matching templates
+    empty_hint: Try a different keyword or clear the category filter.
+    clear_filter: Clear filters
+    open_new_tab: Open in new tab
+    save_to_collection: Save to collection…
+    copy_url: Copy URL
+    cat_features: Core Features
+    cat_ai: AI & LLM
+    cat_api_rpc: API & RPC
+    cat_mcp: MCP
+    cat_realtime: Realtime
+    cat_diagnostics: Network
+    tag_jsonc: JSONC
+    tag_js_script: JS Script
+    tag_pre_post_ops: Pre/Post Ops
+    tag_assertions: Assertions
+    tag_variables: Variables
+    tag_rest: REST
+    tag_form_data: Form Data
+    tag_auth: Auth
+    tag_text: Text
+    tag_vision: Vision
+    tag_stream: SSE
+    tag_graphql: GraphQL
+    tag_grpc: gRPC
+    tag_sse: SSE
+    tag_mcp_native: Native MCP
+    tag_stdio: Stdio
+    tag_raw_jsonrpc: Raw JSON-RPC
+    tag_websocket: WebSocket
+    tag_socketio: Socket.IO
+    tag_mqtt: MQTT
+    tag_webrtc: WebRTC
+    tag_diagnostics: Diagnostics
+    tag_stun_turn: STUN/TURN
+    tag_api_key: API Key
+    tag_local_testserver: Local testserver
+    items:
+      feature_jsonc_body:
+        title: JSONC Body with Comments
+        desc: "Use //, # and /* */ comments and trailing commas; stripped automatically on send while keeping strings and comments intact when formatting."
+      feature_js_scripts:
+        title: JS Scripts & Assertions
+        desc: "Sign requests with HMAC-SHA256 in a QuickJS sandbox before sending and verify the echoed signature after receiving."
+      feature_pre_post_ops:
+        title: Declarative Pre/Post Ops
+        desc: "Generate a nonce before send, extract JSONPath fields into environment variables, and assert response status without code."
+      feature_rest_params:
+        title: REST Path & Query Params
+        desc: "Combine {user_id} path placeholders with enabled/disabled query parameters and field descriptions."
+      feature_form_data:
+        title: Multipart Form Data
+        desc: "Send mixed text fields and an optional file upload placeholder as multipart/form-data."
+      feature_auth_bearer:
+        title: Bearer Auth with Variables
+        desc: "Configure structured Bearer authentication referencing {{api_token}} in the Auth tab."
+      openai_chat_text:
+        desc: "Minimal text prompt to OpenAI Chat Completions (replace YOUR_API_KEY)."
+      openai_chat_vision:
+        desc: "Multimodal image input using OpenAI Chat Completions image_url blocks."
+      openai_chat_stream:
+        desc: "SSE streaming with include_usage enabled for TTFT and token/s metrics."
+      openai_responses_text:
+        desc: "Minimal text prompt using the OpenAI Responses API."
+      openai_responses_vision:
+        desc: "Multimodal image input using Responses API input_image blocks."
+      openai_responses_stream:
+        desc: "SSE streaming Responses request with trailing usage metadata."
+      anthropic_messages_text:
+        desc: "Minimal text prompt to Anthropic Messages API (requires max_tokens)."
+      anthropic_messages_vision:
+        desc: "Multimodal image source block ordered before text per Anthropic guidance."
+      anthropic_messages_stream:
+        desc: "SSE streaming Messages request with input/output token counts."
+      gemini_generate_text:
+        desc: "Minimal text prompt to Google Gemini generateContent API."
+      gemini_generate_stream:
+        desc: "SSE streaming via Gemini streamGenerateContent?alt=sse."
+      api_graphql_query:
+        title: GraphQL Query & JSONC Vars
+        desc: "Typed GraphQL query with operation name and commented JSONC variables."
+      api_grpc_unary:
+        title: gRPC Unary Call
+        desc: "Invoke a unary gRPC method using server reflection and a JSON request payload."
+      api_sse_stream:
+        title: HTTP SSE Event Stream
+        desc: "GET request accepting text/event-stream to inspect live Server-Sent Events."
+      mcp_native_streamable:
+        title: MCP · Streamable HTTP
+        desc: "Native MCP client over Streamable HTTP with automatic protocol negotiation."
+      mcp_native_stdio:
+        title: MCP · Local Stdio
+        desc: "Native MCP client launching the bundled local testserver subprocess over stdin/stdout."
+      mcp_native_legacy_sse:
+        title: MCP · Legacy HTTP+SSE
+        desc: "Native MCP client connecting to the 2024-11-05 HTTP+SSE transport."
+      mcp_tools_list:
+        desc: "Raw stateless 2026-07-28 JSON-RPC request to list MCP tools with mirrored headers."
+      mcp_tools_call:
+        desc: "Raw stateless 2026-07-28 JSON-RPC request to invoke the echo tool."
+      mcp_initialize:
+        desc: "Raw session 2025-06-18 handshake returning an Mcp-Session-Id header."
+      mcp_initialized:
+        desc: "Raw session notification acknowledging handshake completion (202 Accepted)."
+      mcp_session_tools_call:
+        desc: "Raw session 2025-06-18 tool call using Mcp-Session-Id."
+      rt_websocket_echo:
+        title: WebSocket Echo Session
+        desc: "RFC 6455 WebSocket session preloaded with ping, echo, burst, and binary message presets."
+      rt_socketio_session:
+        title: Socket.IO Session
+        desc: "Socket.IO v4 client with JSONC handshake auth, listeners, and emit templates."
+      rt_mqtt_pubsub:
+        title: MQTT Publish & Subscribe
+        desc: "MQTT 5.0 session preconfigured with wildcard topic subscription and JSON payload template."
+      rt_webrtc_datachannel:
+        title: WebRTC DataChannel
+        desc: "Manual SDP DataChannel session with public STUN ICE server and sample message preset."
+      net_diagnostics:
+        title: Network Diagnostics
+        desc: "Measure DNS, TCP, TLS, HTTP latency phases, and traceroute hops for a target host."
+      net_stun_turn:
+        title: STUN / TURN NAT Probe
+        desc: "Test public IP mapping and NAT behavior against a STUN server."
 tab:
   untitled: New request
   new: New request
@@ -999,7 +1123,7 @@ compare:
   history_title: "History: %{method} %{url} (%{status})"
   current_title: "Current: %{method} %{url} (%{status})"
 palette:
-  placeholder: Search commands, requests, folders, environments, history…
+  placeholder: Search commands, requests, folders, environments, history, templates…
   aria: Command palette
   no_results: No results
   no_environment: No environment
@@ -1012,6 +1136,7 @@ palette:
     folders: Folders
     environments: Environments
     history: History
+    templates: Templates
   cmd:
     new_tab: New tab
     save: Save request

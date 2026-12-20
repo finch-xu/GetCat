@@ -77,6 +77,8 @@ pub enum PaletteItem {
     /// None = 不使用环境。
     Environment(Option<Ulid>),
     History(Ulid),
+    /// Built-in template id (from `crate::templates`).
+    Template(&'static str),
 }
 
 /// 分组，也是同分时的排序先后。
@@ -87,6 +89,7 @@ pub enum PaletteGroup {
     Folders,
     Environments,
     History,
+    Templates,
 }
 
 impl PaletteGroup {
@@ -97,6 +100,7 @@ impl PaletteGroup {
             PaletteGroup::Folders => tr!("palette.group.folders"),
             PaletteGroup::Environments => tr!("palette.group.environments"),
             PaletteGroup::History => tr!("palette.group.history"),
+            PaletteGroup::Templates => tr!("palette.group.templates"),
         }
     }
 }

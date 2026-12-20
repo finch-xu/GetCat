@@ -69,7 +69,7 @@ use crate::state::update;
 use crate::state::variables;
 use crate::state::websocket::WsPhase;
 use crate::state::workspaces;
-use crate::templates;
+use crate::templates::{self, TemplateCategory};
 use crate::ui::card_gap_resizable;
 use crate::ui::code_sheet::CodeSheet;
 use crate::ui::command_palette::{CommandPalette, PALETTE_WIDTH, PaletteEvent};
@@ -277,6 +277,14 @@ pub struct Workspace {
     history_filters_open: bool,
     history_view: HistoryViewMode,
     running_scroll: ScrollHandle,
+    /// Vertical scroll state for the sidebar Templates drawer.
+    templates_scroll: ScrollHandle,
+    /// Search input at the top of the Templates drawer (session-only).
+    pub(crate) templates_search: Entity<InputState>,
+    /// Active category chip filter in the Templates drawer (`None` = All).
+    templates_category: Option<TemplateCategory>,
+    /// Collapsed category headers in the Templates drawer.
+    collapsed_template_categories: HashSet<TemplateCategory>,
     /// Drives the elapsed-time readouts while the History panel shows running items.
     activity_tick_task: Option<Task<()>>,
     activity_ticking: bool,
@@ -506,6 +514,12 @@ impl Workspace {
             history_filters_open: false,
             history_view: HistoryViewMode::default(),
             running_scroll: ScrollHandle::new(),
+            templates_scroll: ScrollHandle::new(),
+            templates_search: cx.new(|cx| {
+                InputState::new(window, cx).placeholder(tr!("sidebar.templates.search_placeholder"))
+            }),
+            templates_category: None,
+            collapsed_template_categories: HashSet::new(),
             activity_tick_task: None,
             activity_ticking: false,
             runner_was_running: false,
@@ -572,10 +586,24 @@ impl Workspace {
                 }
             },
         ));
+        let templates_search = ws.templates_search.clone();
+        ws._subs.push(cx.subscribe_in(
+            &templates_search,
+            window,
+            |this, _, event: &InputEvent, _, cx| {
+                if matches!(event, InputEvent::Change) {
+                    this.templates_scroll.set_offset(point(px(0.), px(0.)));
+                    cx.notify();
+                }
+            },
+        ));
         ws._subs
             .push(cx.observe_global_in::<Locale>(window, |this, window, cx| {
                 this.history_search.update(cx, |s, cx| {
                     s.set_placeholder(tr!("sidebar.history.search_placeholder"), window, cx)
+                });
+                this.templates_search.update(cx, |s, cx| {
+                    s.set_placeholder(tr!("sidebar.templates.search_placeholder"), window, cx)
                 });
             }));
 
@@ -1936,6 +1964,54 @@ impl Workspace {
         &self.history_scroll
     }
 
+    pub(crate) fn templates_scroll(&self) -> &ScrollHandle {
+        &self.templates_scroll
+    }
+
+    pub fn templates_query(&self, cx: &App) -> String {
+        self.templates_search.read(cx).value().to_string()
+    }
+
+    pub fn templates_category(&self) -> Option<TemplateCategory> {
+        self.templates_category
+    }
+
+    /// Selects a category chip filter in the Templates drawer; clicking the active chip clears it.
+    pub fn set_templates_category(
+        &mut self,
+        category: Option<TemplateCategory>,
+        cx: &mut Context<Self>,
+    ) {
+        let next = match (self.templates_category, category) {
+            (Some(cur), Some(picked)) if cur == picked => None,
+            (_, other) => other,
+        };
+        if self.templates_category != next {
+            self.templates_category = next;
+            self.templates_scroll.set_offset(point(px(0.), px(0.)));
+            cx.notify();
+        }
+    }
+
+    pub fn clear_templates_filter(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.templates_category = None;
+        self.templates_search
+            .update(cx, |s, cx| s.set_value("", window, cx));
+        self.templates_scroll.set_offset(point(px(0.), px(0.)));
+        cx.notify();
+    }
+
+    pub fn is_template_category_collapsed(&self, category: TemplateCategory) -> bool {
+        self.collapsed_template_categories.contains(&category)
+    }
+
+    pub fn toggle_template_category(&mut self, category: TemplateCategory, cx: &mut Context<Self>) {
+        if !self.collapsed_template_categories.remove(&category) {
+            self.collapsed_template_categories.insert(category);
+        }
+        cx.notify();
+    }
+
     /// 侧栏实际显示的历史（经搜索框过滤，存下标避免每次按键深拷贝条目）。
     pub(crate) fn visible_history_indices(&self) -> Rc<Vec<usize>> {
         self.visible_history.clone()
@@ -2195,6 +2271,13 @@ impl Workspace {
                 badge: Some(h.draft.badge()),
             }
         }));
+        out.extend(templates::all().iter().map(|t| Candidate {
+            item: PaletteItem::Template(t.id),
+            group: PaletteGroup::Templates,
+            title: t.display_name(),
+            subtitle: Some(format!("{} · {}", t.category.label(), t.description()).into()),
+            badge: Some(t.badge),
+        }));
         out
     }
 
@@ -2230,6 +2313,7 @@ impl Workspace {
             PaletteItem::Folder(id) => self.reveal_folder(id, cx),
             PaletteItem::Environment(id) => self.select_environment(id, window, cx),
             PaletteItem::History(id) => self.open_history_entry(id, window, cx),
+            PaletteItem::Template(id) => self.open_template(id, window, cx),
         }
     }
 
@@ -3334,25 +3418,41 @@ impl Workspace {
         );
     }
 
-    /// 模板列表点击：总是开一个新 Tab（不像 open_saved 那样去重——同一个模板
-    /// 允许并排开好几份改着用）。产出的是全新未保存请求，所以不设 `saved_id`：
-    /// `saved_name` 在 restore 时只从 `saved_id` 反查，设了会在重启后丢，
-    /// 标题因此统一走 URL 末段推导。
+    /// Opens a built-in template in a new unsaved tab (multiple copies may be opened side by side).
+    /// Also focuses the template's featured sub-section (Body, Scripts, Ops, Params, or Auth).
     pub fn open_template(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
         let Some(template) = templates::find(id) else {
             return;
         };
         let draft = template.draft();
+        let initial_section = template.initial_section;
         self.open_tab_with_draft(
             &draft,
             |t, _, _| {
                 t.saved_id = None;
-                // load_draft 走的是不发事件的程序化写入，不会置脏，这里手动标记
+                // load_draft writes programmatically without emitting InputEvent, so mark dirty.
                 t.dirty = true;
+                if let Some(section) = initial_section {
+                    t.request_section = section;
+                }
             },
             window,
             cx,
         );
+    }
+
+    /// Opens a built-in template in a new tab and immediately triggers the Save dialog.
+    pub fn open_template_and_save(
+        &mut self,
+        id: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if templates::find(id).is_none() {
+            return;
+        }
+        self.open_template(id, window, cx);
+        self.save_active(window, cx);
     }
 
     /// Hot-reloads the entire Workspace view in-place after switching to another local workspace.

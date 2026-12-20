@@ -2458,6 +2458,7 @@ fn open_template_prefills_a_new_tab(cx: &mut TestAppContext) {
     let (cx, _store, _dir) = init_with_store(cx);
     let ws = cx.update(|window, cx| cx.new(|cx| Workspace::new(window, cx)));
     let template = crate::templates::find("openai-chat-vision").unwrap();
+    let expected = template.draft();
 
     cx.update(|window, cx| {
         ws.update(cx, |ws, cx| {
@@ -2471,20 +2472,26 @@ fn open_template_prefills_a_new_tab(cx: &mut TestAppContext) {
         let t = t.read(app);
         let draft = t.draft(app);
         assert_eq!(draft.method, Method::Post);
-        assert_eq!(draft.url, template.url);
-        assert_eq!(draft.headers.len(), template.headers.len());
+        assert_eq!(draft.url, expected.url);
+        assert_eq!(draft.headers.len(), expected.headers.len());
         assert!(
             draft
                 .headers
                 .iter()
                 .any(|h| h.key == "Authorization" && h.value == "Bearer YOUR_API_KEY")
         );
-        match draft.body {
-            BodyKind::Raw { format, ref text } => {
-                assert_eq!(format, RawFormat::Json);
-                assert_eq!(text, template.body, "请求体应原样进编辑器");
+        match (&draft.body, &expected.body) {
+            (
+                BodyKind::Raw { format, text },
+                BodyKind::Raw {
+                    text: expected_text,
+                    ..
+                },
+            ) => {
+                assert_eq!(*format, RawFormat::Json);
+                assert_eq!(text, expected_text, "请求体应原样进编辑器");
             }
-            ref other => panic!("期望 Raw JSON，实际 {other:?}"),
+            (other, _) => panic!("期望 Raw JSON，实际 {other:?}"),
         }
         // 模板产出的是全新未保存请求；标题走 URL 末段，saved_name 只属于真保存过的
         assert!(t.saved_id.is_none());
@@ -2504,6 +2511,150 @@ fn open_template_prefills_a_new_tab(cx: &mut TestAppContext) {
     // 不存在的 id：no-op
     cx.update(|window, cx| ws.update(cx, |ws, cx| ws.open_template("nope", window, cx)));
     cx.read(|app| assert_eq!(ws.read(app).tab_count(), 3));
+}
+
+#[gpui_kit::test]
+fn open_feature_and_protocol_templates_focus_section_and_kind(cx: &mut TestAppContext) {
+    use getcat_core::model::RequestKind;
+
+    let (cx, _store, _dir) = init_with_store(cx);
+    let ws = cx.update(|window, cx| cx.new(|cx| Workspace::new(window, cx)));
+
+    let open = |ws: &Entity<Workspace>, id: &'static str, cx: &mut VisualTestContext| {
+        cx.update(|window, cx| ws.update(cx, |ws, cx| ws.open_template(id, window, cx)));
+        cx.read(|app| {
+            let tab = ws.read(app).active_tab().clone();
+            let t = tab.read(app);
+            (t.request_section, t.draft(app))
+        })
+    };
+
+    let (sec, draft) = open(&ws, "feature-jsonc-body", cx);
+    assert_eq!(sec, RequestSection::Body);
+    match draft.body {
+        BodyKind::Raw { format, text } => {
+            assert_eq!(format, RawFormat::Json);
+            assert!(text.contains("//"));
+            assert!(text.contains('#'));
+        }
+        other => panic!("expected Raw JSONC body, got {other:?}"),
+    }
+
+    let (sec, draft) = open(&ws, "feature-js-scripts", cx);
+    assert_eq!(sec, RequestSection::Scripts);
+    assert!(draft.pre_script.is_active());
+    assert!(draft.post_script.is_active());
+
+    let (sec, draft) = open(&ws, "feature-pre-post-ops", cx);
+    assert_eq!(sec, RequestSection::Ops);
+    assert!(!draft.pre_ops.is_empty());
+    assert!(!draft.post_ops.is_empty());
+
+    let (sec, draft) = open(&ws, "feature-auth-bearer", cx);
+    assert_eq!(sec, RequestSection::Auth);
+    assert!(matches!(draft.auth, AuthConfig::Bearer { .. }));
+
+    let (_, draft) = open(&ws, "mcp-native-streamable", cx);
+    assert_eq!(draft.resolved_kind(), RequestKind::Mcp);
+
+    let (_, draft) = open(&ws, "rt-websocket-echo", cx);
+    assert_eq!(draft.resolved_kind(), RequestKind::WebSocket);
+    assert_eq!(draft.ws_messages.len(), 4);
+
+    let (_, draft) = open(&ws, "api-grpc-unary", cx);
+    assert_eq!(draft.resolved_kind(), RequestKind::Grpc);
+    assert_eq!(draft.grpc.service, "helloworld.Greeter");
+
+    let (_, draft) = open(&ws, "rt-mqtt-pubsub", cx);
+    assert_eq!(draft.resolved_kind(), RequestKind::Mqtt);
+    assert!(!draft.mqtt.subscriptions.is_empty());
+
+    let (_, draft) = open(&ws, "net-diagnostics", cx);
+    assert_eq!(draft.resolved_kind(), RequestKind::Diagnostics);
+
+    let (_, draft) = open(&ws, "net-stun-turn", cx);
+    assert_eq!(draft.resolved_kind(), RequestKind::StunTurn);
+
+    let (_, draft) = open(&ws, "rt-webrtc-datachannel", cx);
+    assert_eq!(draft.resolved_kind(), RequestKind::WebRtc);
+}
+
+#[gpui_kit::test]
+fn templates_panel_search_filter_collapse_and_draws(cx: &mut TestAppContext) {
+    use crate::templates::TemplateCategory;
+
+    let (cx, _store, _dir) = init_with_store(cx);
+    let ws = cx.update(|window, cx| cx.new(|cx| Workspace::new(window, cx)));
+
+    cx.update(|_, cx| {
+        ws.update(cx, |ws, cx| {
+            ws.open_sidebar_section(SidebarSection::Templates, cx)
+        })
+    });
+    cx.update(|window, cx| window.blur(cx));
+
+    // Default width draw
+    let ws_el = ws.clone();
+    cx.draw(point(px(0.), px(0.)), size(px(1200.), px(800.)), |_, _| {
+        ws_el.into_any_element()
+    });
+
+    // Narrow viewport draw
+    let ws_el = ws.clone();
+    cx.draw(point(px(0.), px(0.)), size(px(900.), px(700.)), |_, _| {
+        ws_el.into_any_element()
+    });
+
+    // Toggle category collapse and redraw
+    cx.update(|_, cx| {
+        ws.update(cx, |ws, cx| {
+            ws.toggle_template_category(TemplateCategory::Features, cx);
+        })
+    });
+    cx.read(|app| {
+        assert!(
+            ws.read(app)
+                .is_template_category_collapsed(TemplateCategory::Features)
+        );
+    });
+    let ws_el = ws.clone();
+    cx.draw(point(px(0.), px(0.)), size(px(1200.), px(800.)), |_, _| {
+        ws_el.into_any_element()
+    });
+
+    // Category filter chip selection & toggle back to None
+    cx.update(|_, cx| {
+        ws.update(cx, |ws, cx| {
+            ws.set_templates_category(Some(TemplateCategory::Realtime), cx);
+        })
+    });
+    cx.read(|app| {
+        assert_eq!(
+            ws.read(app).templates_category(),
+            Some(TemplateCategory::Realtime)
+        );
+    });
+    let ws_el = ws.clone();
+    cx.draw(point(px(0.), px(0.)), size(px(1200.), px(800.)), |_, _| {
+        ws_el.into_any_element()
+    });
+
+    // Search query matching no templates -> empty state renders cleanly
+    cx.update(|window, cx| {
+        let search = ws.read(cx).templates_search.clone();
+        search.update(cx, |s, cx| s.set_value("zzzz-no-match", window, cx));
+    });
+    let ws_el = ws.clone();
+    cx.draw(point(px(0.), px(0.)), size(px(1200.), px(800.)), |_, _| {
+        ws_el.into_any_element()
+    });
+
+    // Clear filters restores full catalog
+    cx.update(|window, cx| ws.update(cx, |ws, cx| ws.clear_templates_filter(window, cx)));
+    cx.read(|app| {
+        assert!(ws.read(app).templates_category().is_none());
+        assert!(ws.read(app).templates_query(app).is_empty());
+    });
 }
 
 #[gpui_kit::test]
@@ -5111,6 +5262,15 @@ fn switching_language_updates_all_persistent_placeholders(cx: &mut TestAppContex
                 .placeholder()
                 .as_ref(),
             rust_i18n::t!("sidebar.history.search_placeholder", locale = "zh-CN").as_ref()
+        );
+        assert_eq!(
+            ws.read(app)
+                .templates_search
+                .read(app)
+                .presentation()
+                .placeholder()
+                .as_ref(),
+            rust_i18n::t!("sidebar.templates.search_placeholder", locale = "zh-CN").as_ref()
         );
         assert_eq!(
             ws.read(app)
@@ -9758,6 +9918,33 @@ fn palette_runs_command(cx: &mut TestAppContext) {
             .filter(|e| matches!(e.candidate.item, PaletteItem::Command(_)))
             .count();
         assert_eq!(n, PaletteCommand::ALL.len());
+    });
+}
+
+#[gpui_kit::test]
+fn palette_finds_and_opens_template(cx: &mut TestAppContext) {
+    use crate::state::palette::PaletteItem;
+
+    let (cx, _store, _dir) = init_with_store(cx);
+    let ws = cx.update(|window, cx| cx.new(|cx| Workspace::new(window, cx)));
+    let palette = open_palette(&ws, cx);
+
+    cx.update(|window, cx| palette.update(cx, |p, cx| p.set_query("jsonc", window, cx)));
+    let item = cx.read(|app| {
+        palette
+            .read(app)
+            .results
+            .iter()
+            .find(|e| e.candidate.item == PaletteItem::Template("feature-jsonc-body"))
+            .map(|e| e.candidate.item)
+    });
+    assert_eq!(item, Some(PaletteItem::Template("feature-jsonc-body")));
+
+    cx.update(|window, cx| ws.update(cx, |ws, cx| ws.run_palette_item(item.unwrap(), window, cx)));
+    cx.read(|app| {
+        let tab = ws.read(app).active_tab().clone();
+        assert_eq!(tab.read(app).request_section, RequestSection::Body);
+        assert!(tab.read(app).draft(app).url.contains("httpbin.org/post"));
     });
 }
 

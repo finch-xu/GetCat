@@ -38,12 +38,12 @@ use crate::state::workspace::{
     FolderNameTarget, HistoryViewMode, MAX_INLINE_RUNNING, MainViewMode, RunningActivity,
     SidebarSection, Workspace,
 };
-use crate::templates::{self, TemplateGroup};
+use crate::templates;
 use crate::ui::text::theme_label;
 use crate::ui::variables_sheet::SheetScope;
 use crate::ui::{
     LOGO_WIGGLE_DURATION, badge_color, card, format_duration, format_elapsed_clock,
-    format_history_time, logo_wiggle_offset, method_color, status_color,
+    format_history_time, logo_wiggle_offset, status_color,
 };
 use crate::{OpenClearHistory, OpenHistory, OpenSettings, SaveRequest, ToggleSidebar};
 
@@ -161,6 +161,12 @@ impl Workspace {
                     (SidebarSection::History, _, n) if n > 0 => {
                         tr!("sidebar.history.title_with_count", count = n)
                     }
+                    (SidebarSection::Templates, _, _) => {
+                        tr!(
+                            "sidebar.templates.title_with_count",
+                            count = templates::all().len()
+                        )
+                    }
                     _ => section.title(),
                 };
                 let show_running = section == SidebarSection::History && running_count > 0;
@@ -254,6 +260,17 @@ impl Workspace {
         let section = self.sidebar_section();
         let show_clear_history = section == SidebarSection::History && !self.history().is_empty();
         let show_new_folder = section == SidebarSection::Saved;
+        let templates_count_badge = (section == SidebarSection::Templates).then(|| {
+            let total = templates::all().len();
+            let query = self.templates_query(cx);
+            let cat = self.templates_category();
+            if query.trim().is_empty() && cat.is_none() {
+                total.to_string()
+            } else {
+                let shown = templates::filter(cat, &query).len();
+                format!("{shown}/{total}")
+            }
+        });
         v_flex()
             .size_full()
             .child(
@@ -265,14 +282,33 @@ impl Workspace {
                     .gap_2()
                     .items_center()
                     .child(
-                        div()
+                        h_flex()
                             .flex_1()
                             .min_w_0()
-                            .text_sm()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(cx.theme().sidebar_foreground)
-                            .truncate()
-                            .child(section.title()),
+                            .gap_1p5()
+                            .items_center()
+                            .child(
+                                div()
+                                    .min_w_0()
+                                    .text_sm()
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(cx.theme().sidebar_foreground)
+                                    .truncate()
+                                    .child(section.title()),
+                            )
+                            .when_some(templates_count_badge, |h, label| {
+                                h.child(
+                                    div()
+                                        .flex_none()
+                                        .px_1p5()
+                                        .py_0p5()
+                                        .rounded_full()
+                                        .bg(cx.theme().secondary)
+                                        .text_color(cx.theme().muted_foreground)
+                                        .text_size(px(11.))
+                                        .child(label),
+                                )
+                            }),
                     )
                     .when(show_new_folder, |h| {
                         h.child(
@@ -320,7 +356,7 @@ impl Workspace {
             .child(match section {
                 SidebarSection::Saved => self.render_saved_list(window, cx),
                 SidebarSection::History => self.render_history_list(cx),
-                SidebarSection::Templates => self.render_template_list(cx),
+                SidebarSection::Templates => self.render_templates_panel(cx),
             })
     }
 
@@ -1053,110 +1089,6 @@ impl Workspace {
                         .on_click(cx.listener(|this, _, _, cx| this.reset_history_filters(cx))),
                 )
             })
-            .into_any_element()
-    }
-
-    /// 模板面板：内置模板是编译期常量、只有几条，用不上 uniform_list 虚拟化，
-    /// 直接把「组标题 + 行」平铺成一列。
-    fn render_template_list(&self, cx: &mut Context<Self>) -> AnyElement {
-        let hover_bg = cx.theme().list_hover;
-        let muted = cx.theme().muted_foreground;
-        let radius = cx.theme().radius;
-        let weak = cx.entity().downgrade();
-
-        let mut items: Vec<AnyElement> = Vec::new();
-        for group in TemplateGroup::ALL {
-            items.push(
-                div()
-                    .px_2()
-                    .pt_2()
-                    .pb_0p5()
-                    .text_xs()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(muted)
-                    .child(group.label())
-                    .into_any_element(),
-            );
-            for (ix, template) in templates::all()
-                .iter()
-                .enumerate()
-                .filter(|(_, t)| t.group == group)
-            {
-                let id = template.id;
-                let name = template.display_name();
-                let variant = template.variant.label();
-                let method = template.method;
-                let open = weak.clone();
-                items.push(
-                    // 与已保存列表同款行高与 2 px 上下间隙，两个面板看起来是一套
-                    div()
-                        .h_11()
-                        .w_full()
-                        .py_0p5()
-                        .child(
-                            h_flex()
-                                .id(("template-row", ix))
-                                .size_full()
-                                .px_2()
-                                .gap_2()
-                                .items_center()
-                                .rounded(radius)
-                                .hover(|style| style.bg(hover_bg))
-                                .aria_label(tr!(
-                                    "sidebar.templates.row_aria",
-                                    name = name.clone(),
-                                    variant = variant.clone()
-                                ))
-                                .on_click(move |_, window, cx| {
-                                    if let Some(ws) = open.upgrade() {
-                                        ws.update(cx, |ws, cx| ws.open_template(id, window, cx));
-                                    }
-                                })
-                                .child(
-                                    div()
-                                        .w_12()
-                                        .flex_none()
-                                        .text_xs()
-                                        .font_weight(FontWeight::SEMIBOLD)
-                                        .text_color(method_color(method, cx))
-                                        .child(method.as_str()),
-                                )
-                                .child(
-                                    v_flex()
-                                        .flex_1()
-                                        .min_w_0()
-                                        .child(div().text_sm().truncate().child(name))
-                                        .child(
-                                            div()
-                                                .text_xs()
-                                                .text_color(muted)
-                                                .truncate()
-                                                .child(variant),
-                                        ),
-                                ),
-                        )
-                        .into_any_element(),
-                );
-            }
-        }
-
-        v_flex()
-            .id("templates")
-            .flex_1()
-            .min_h_0()
-            .px_2()
-            .pb_2()
-            .overflow_y_scroll()
-            .child(
-                // 认证头填的是占位符，先提醒一句，省掉一次 401
-                div()
-                    .px_2()
-                    .pt_1()
-                    .text_xs()
-                    .text_color(muted)
-                    .child(tr!("sidebar.templates.hint")),
-            )
-            .children(items)
             .into_any_element()
     }
 

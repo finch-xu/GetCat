@@ -34,6 +34,7 @@ pub mod sidebar;
 pub mod socketio_view;
 pub mod stun_turn_view;
 pub mod tab_strip;
+pub mod templates_panel;
 pub mod text;
 pub mod third_party;
 pub mod timeline_view;
@@ -48,7 +49,7 @@ pub mod ws_view;
 use std::rc::Rc;
 use std::time::Duration;
 
-use getcat_core::model::{Method, RenderMode, RequestBadge, utc_second_label, utc_ymd};
+use getcat_core::model::{RenderMode, RequestBadge, utc_second_label, utc_ymd};
 use gpui_kit::base::{
     MotionStatus, ResizablePanelGroup, ResizeHandleState, Transition, TransitionId, spring,
     transition, transition_with_status,
@@ -357,7 +358,8 @@ pub fn logo_wiggle_offset(delta: f32) -> f32 {
 }
 
 /// HTTP 方法的语义色，取自产品 token 层（见 [`crate::theme::Palette`]）。
-pub fn method_color(method: Method, cx: &App) -> Hsla {
+#[cfg(test)]
+pub fn method_color(method: getcat_core::model::Method, cx: &App) -> Hsla {
     badge_color(RequestBadge::Method(method), cx)
 }
 
@@ -432,6 +434,7 @@ pub(crate) fn snippets_dropdown_button<T: 'static>(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use getcat_core::model::Method;
     use gpui_kit::TestAppContext;
     use gpui_kit::component::{Theme, ThemeMode};
     use std::time::Duration;

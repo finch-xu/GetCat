@@ -253,13 +253,137 @@ sidebar:
     menu_delete_folder: 刪除資料夾…
   templates:
     title: 範本
-    hint: 傳送前先替換 YOUR_API_KEY
+    title_with_count: "範本（%{count}）"
     row_aria: 範本：%{name}（%{variant}）
-    variant_text: 純文字
-    variant_vision: 含圖片
-    variant_stream: 串流（SSE）
-    variant_mcp_stateless: 2026-07-28 · 無狀態
-    variant_mcp_session: 2025-06-18 · 工作階段式
+    search_placeholder: 搜尋範本、協定或功能…
+    search_aria: 搜尋範本
+    filter_all: 全部
+    filter_aria: 依%{name}篩選範本
+    group_toggle_aria: 展開或收合分組%{name}
+    empty_title: 沒有符合的範本
+    empty_hint: 請嘗試其他關鍵字或清除分類篩選。
+    clear_filter: 清除篩選
+    open_new_tab: 在新分頁開啟
+    save_to_collection: 儲存至集合…
+    copy_url: 複製 URL
+    cat_features: 核心功能
+    cat_ai: AI 與大語言模型
+    cat_api_rpc: API 與 RPC
+    cat_mcp: MCP
+    cat_realtime: 即時通訊
+    cat_diagnostics: 網路診斷
+    tag_jsonc: JSONC
+    tag_js_script: JS 腳本
+    tag_pre_post_ops: 前後置操作
+    tag_assertions: 斷言
+    tag_variables: 變數
+    tag_rest: REST
+    tag_form_data: 表單上傳
+    tag_auth: 驗證
+    tag_text: 純文字
+    tag_vision: 含圖片
+    tag_stream: 串流 SSE
+    tag_graphql: GraphQL
+    tag_grpc: gRPC
+    tag_sse: SSE
+    tag_mcp_native: 原生 MCP
+    tag_stdio: Stdio
+    tag_raw_jsonrpc: Raw JSON-RPC
+    tag_websocket: WebSocket
+    tag_socketio: Socket.IO
+    tag_mqtt: MQTT
+    tag_webrtc: WebRTC
+    tag_diagnostics: 連線診斷
+    tag_stun_turn: STUN/TURN
+    tag_api_key: 需 API Key
+    tag_local_testserver: 本機 testserver
+    items:
+      feature_jsonc_body:
+        title: JSONC 帶註解請求主體
+        desc: 示範 //、#、/* */ 註解與尾隨逗號傳送前自動移除，字串內符號不受影響，格式化保留註解。
+      feature_js_scripts:
+        title: JS 腳本簽章與斷言
+        desc: 在 QuickJS 沙箱中於傳送前計算 HMAC-SHA256 簽章，回應後以 test/expect 驗證回傳標頭。
+      feature_pre_post_ops:
+        title: 宣告式前後置操作
+        desc: 免寫程式：傳送前產生隨機 nonce，回應後以 JSONPath 擷取變數並斷言狀態碼。
+      feature_rest_params:
+        title: REST 路徑與查詢參數
+        desc: 示範 {user_id} 路徑預留位置、啟用/停用查詢參數與欄位備註。
+      feature_form_data:
+        title: Multipart 表單上傳
+        desc: 示範文字欄位與可選檔案欄位預留位置組成的 multipart/form-data 請求主體。
+      feature_auth_bearer:
+        title: Bearer 驗證與變數
+        desc: 在驗證分頁透過 {{api_token}} 變數設定結構化 Bearer Token。
+      openai_chat_text:
+        desc: OpenAI Chat Completions 最簡純文字請求（請替換 YOUR_API_KEY）。
+      openai_chat_vision:
+        desc: OpenAI Chat Completions 多模態圖片輸入（image_url 區塊）。
+      openai_chat_stream:
+        desc: 開啟 include_usage 的 SSE 串流請求，支援 TTFT 與 tok/s 統計。
+      openai_responses_text:
+        desc: OpenAI Responses API 最簡純文字請求。
+      openai_responses_vision:
+        desc: OpenAI Responses API 多模態圖片輸入（input_image 區塊）。
+      openai_responses_stream:
+        desc: OpenAI Responses API 串流請求，末尾事件自帶 token 用量。
+      anthropic_messages_text:
+        desc: Anthropic Messages API 最簡純文字請求（必填 max_tokens）。
+      anthropic_messages_vision:
+        desc: Anthropic 多模態圖片輸入，依官方建議將圖片區塊置於文字前。
+      anthropic_messages_stream:
+        desc: Anthropic Messages 串流請求，自動彙總輸入/輸出 token 數。
+      gemini_generate_text:
+        desc: Google Gemini generateContent 最簡純文字請求。
+      gemini_generate_stream:
+        desc: Google Gemini streamGenerateContent SSE 串流請求。
+      api_graphql_query:
+        title: GraphQL 查詢與 JSONC 變數
+        desc: 含操作名稱與帶註解 JSONC 變數的 GraphQL 查詢範例。
+      api_grpc_unary:
+        title: gRPC Unary 呼叫
+        desc: 透過伺服器反射與 JSON 內容發起 gRPC 單次呼叫。
+      api_sse_stream:
+        title: HTTP SSE 事件串流
+        desc: 宣告 Accept text/event-stream 的 GET 請求，即時檢視 SSE 事件。
+      mcp_native_streamable:
+        title: MCP · Streamable HTTP
+        desc: 原生 MCP 用戶端連線 Streamable HTTP，自動協商協定版本。
+      mcp_native_stdio:
+        title: MCP · 本機 Stdio
+        desc: 原生 MCP 用戶端透過 stdin/stdout 啟動本機 testserver 子程序。
+      mcp_native_legacy_sse:
+        title: MCP · 舊版 HTTP+SSE
+        desc: 原生 MCP 用戶端連線 2024-11-05 HTTP+SSE 傳輸端點。
+      mcp_tools_list:
+        desc: 無狀態 2026-07-28 底層 JSON-RPC 列出工具請求，標頭與主體鏡像一致。
+      mcp_tools_call:
+        desc: 無狀態 2026-07-28 底層 JSON-RPC 呼叫 echo 工具。
+      mcp_initialize:
+        desc: 工作階段式 2025-06-18 交握請求，從回應標頭取得 Mcp-Session-Id。
+      mcp_initialized:
+        desc: 工作階段式交握確認通知（無 id，回傳 202 Accepted）。
+      mcp_session_tools_call:
+        desc: 攜帶 Mcp-Session-Id 的 2025-06-18 工作階段式工具呼叫。
+      rt_websocket_echo:
+        title: WebSocket 回顯工作階段
+        desc: RFC 6455 工作階段，預置 ping、echo、burst 與 binary 快捷訊息範本。
+      rt_socketio_session:
+        title: Socket.IO 工作階段
+        desc: Socket.IO v4 用戶端，含 JSONC 交握驗證、事件監聽與發送範本。
+      rt_mqtt_pubsub:
+        title: MQTT 發布與訂閱
+        desc: MQTT 5.0 工作階段，預置萬用字元主題訂閱與 JSON 發布範本。
+      rt_webrtc_datachannel:
+        title: WebRTC DataChannel
+        desc: 手動 SDP 資料通道工作階段，預置公開 STUN 伺服器與訊息範本。
+      net_diagnostics:
+        title: 網路連線診斷
+        desc: 分階段測量目標主機的 DNS、TCP、TLS、HTTP 耗時與路由跳數。
+      net_stun_turn:
+        title: STUN / TURN NAT 探測
+        desc: 探測公開 IP 對應與 NAT 類型行為。
 tab:
   untitled: 新請求
   new: 新增請求
@@ -999,7 +1123,7 @@ compare:
   history_title: 歷史：%{method} %{url}（%{status}）
   current_title: 目前：%{method} %{url}（%{status}）
 palette:
-  placeholder: 搜尋指令、請求、資料夾、環境、歷史…
+  placeholder: 搜尋指令、請求、資料夾、環境、歷史、範本…
   aria: 命令面板
   no_results: 沒有結果
   no_environment: 不使用環境
@@ -1012,6 +1136,7 @@ palette:
     folders: 資料夾
     environments: 環境
     history: 歷史
+    templates: 範本
   cmd:
     new_tab: 新增分頁
     save: 儲存請求

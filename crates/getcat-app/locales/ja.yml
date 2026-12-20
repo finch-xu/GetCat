@@ -253,13 +253,137 @@ sidebar:
     menu_delete_folder: フォルダを削除…
   templates:
     title: テンプレート
-    hint: 送信前に YOUR_API_KEY を置き換えてください
+    title_with_count: "テンプレート（%{count}）"
     row_aria: テンプレート：%{name}（%{variant}）
-    variant_text: テキストのみ
-    variant_vision: 画像付き
-    variant_stream: ストリーミング（SSE）
-    variant_mcp_stateless: 2026-07-28 · ステートレス
-    variant_mcp_session: 2025-06-18 · セッション
+    search_placeholder: テンプレート・プロトコル・機能を検索…
+    search_aria: テンプレートを検索
+    filter_all: すべて
+    filter_aria: "%{name}でテンプレートを絞り込む"
+    group_toggle_aria: "カテゴリ %{name} を開閉"
+    empty_title: 一致するテンプレートがありません
+    empty_hint: 別のキーワードを試すか、カテゴリ絞り込みを解除してください。
+    clear_filter: 絞り込みを解除
+    open_new_tab: 新しいタブで開く
+    save_to_collection: コレクションに保存…
+    copy_url: URL をコピー
+    cat_features: 主要機能
+    cat_ai: AI・LLM
+    cat_api_rpc: API・RPC
+    cat_mcp: MCP
+    cat_realtime: リアルタイム
+    cat_diagnostics: ネットワーク診断
+    tag_jsonc: JSONC
+    tag_js_script: JS スクリプト
+    tag_pre_post_ops: 前後処理
+    tag_assertions: アサーション
+    tag_variables: 変数
+    tag_rest: REST
+    tag_form_data: フォーム送信
+    tag_auth: 認証
+    tag_text: テキスト
+    tag_vision: 画像付き
+    tag_stream: SSE ストリーム
+    tag_graphql: GraphQL
+    tag_grpc: gRPC
+    tag_sse: SSE
+    tag_mcp_native: ネイティブ MCP
+    tag_stdio: Stdio
+    tag_raw_jsonrpc: Raw JSON-RPC
+    tag_websocket: WebSocket
+    tag_socketio: Socket.IO
+    tag_mqtt: MQTT
+    tag_webrtc: WebRTC
+    tag_diagnostics: 経路診断
+    tag_stun_turn: STUN/TURN
+    tag_api_key: API Key 必要
+    tag_local_testserver: ローカル testserver
+    items:
+      feature_jsonc_body:
+        title: コメント付き JSONC ボディ
+        desc: //・#・/* */ コメントと末尾カンマを送信前に自動除去。文字列内は保持し、整形時もコメントを残します。
+      feature_js_scripts:
+        title: JS スクリプト署名・アサーション
+        desc: QuickJS サンドボックスで送信前に HMAC-SHA256 署名を付与し、応答後に test/expect で検証します。
+      feature_pre_post_ops:
+        title: 宣言的な前後処理オペレーション
+        desc: コード不要で送信前に nonce を生成し、JSONPath で変数抽出およびステータス検証を行います。
+      feature_rest_params:
+        title: REST パス・クエリパラメータ
+        desc: "{user_id} パスプレースホルダと有効/無効クエリパラメータ、備考欄のサンプルです。"
+      feature_form_data:
+        title: Multipart フォームデータ
+        desc: テキスト項目と任意のファイル添付プレースホルダを含む multipart/form-data 送信例です。
+      feature_auth_bearer:
+        title: 変数を使った Bearer 認証
+        desc: 認証タブで {{api_token}} 変数を参照する Bearer トークン認証を設定します。
+      openai_chat_text:
+        desc: OpenAI Chat Completions 最小構成テキストリクエスト（YOUR_API_KEY を置換）。
+      openai_chat_vision:
+        desc: OpenAI Chat Completions のマルチモーダル画像入力（image_url ブロック）。
+      openai_chat_stream:
+        desc: include_usage 有効の SSE ストリーミング。TTFT と tok/s を計測できます。
+      openai_responses_text:
+        desc: OpenAI Responses API の最小構成テキストリクエスト。
+      openai_responses_vision:
+        desc: OpenAI Responses API のマルチモーダル画像入力（input_image ブロック）。
+      openai_responses_stream:
+        desc: 末尾イベントに usage を含む Responses API ストリーミング。
+      anthropic_messages_text:
+        desc: Anthropic Messages API の最小構成テキストリクエスト（max_tokens 必須）。
+      anthropic_messages_vision:
+        desc: Anthropic 推奨順に画像ブロックをテキストより前に配置した入力例。
+      anthropic_messages_stream:
+        desc: 入力/出力トークン数を集計する Anthropic Messages ストリーミング。
+      gemini_generate_text:
+        desc: Google Gemini generateContent の最小構成テキストリクエスト。
+      gemini_generate_stream:
+        desc: Google Gemini streamGenerateContent?alt=sse の SSE ストリーミング。
+      api_graphql_query:
+        title: GraphQL クエリ・JSONC 変数
+        desc: 操作名とコメント付き JSONC 変数を含む GraphQL クエリ例です。
+      api_grpc_unary:
+        title: gRPC Unary 呼び出し
+        desc: サーバーリフレクションと JSON ペイロードを使った gRPC 単発呼び出しです。
+      api_sse_stream:
+        title: HTTP SSE イベントストリーム
+        desc: Accept text/event-stream を指定し、リアルタイムの SSE イベントを確認します。
+      mcp_native_streamable:
+        title: MCP · Streamable HTTP
+        desc: プロトコルバージョンを自動ネゴシエーションするネイティブ MCP クライアントです。
+      mcp_native_stdio:
+        title: MCP · ローカル Stdio
+        desc: 同梱の testserver サブプロセスを stdin/stdout 経由で起動するネイティブ MCP です。
+      mcp_native_legacy_sse:
+        title: MCP · 旧版 HTTP+SSE
+        desc: 2024-11-05 の HTTP+SSE トランスポートに接続するネイティブ MCP クライアントです。
+      mcp_tools_list:
+        desc: ミラーヘッダー付きのステートレス 2026-07-28 生 JSON-RPC tools/list リクエスト。
+      mcp_tools_call:
+        desc: ステートレス 2026-07-28 生 JSON-RPC による echo ツール呼び出し。
+      mcp_initialize:
+        desc: Mcp-Session-Id ヘッダーを受け取るセッション型 2025-06-18 ハンドシェイク。
+      mcp_initialized:
+        desc: ハンドシェイク完了を通知するセッション通知（202 Accepted）。
+      mcp_session_tools_call:
+        desc: Mcp-Session-Id を付与する 2025-06-18 セッション型ツール呼び出し。
+      rt_websocket_echo:
+        title: WebSocket エコーセッション
+        desc: ping / echo / burst / binary のプリセットメッセージ付き RFC 6455 セッション。
+      rt_socketio_session:
+        title: Socket.IO セッション
+        desc: JSONC ハンドシェイク認証、リスナー、送信テンプレート付きの Socket.IO v4 クライアント。
+      rt_mqtt_pubsub:
+        title: MQTT Publish / Subscribe
+        desc: ワイルドカード購読と JSON 送信テンプレートを備えた MQTT 5.0 セッション。
+      rt_webrtc_datachannel:
+        title: WebRTC DataChannel
+        desc: 公開 STUN サーバーとメッセージプリセット付きの手動 SDP DataChannel セッション。
+      net_diagnostics:
+        title: ネットワーク診断
+        desc: 対象ホストへの DNS・TCP・TLS・HTTP 遅延と経路ホップを段階計測します。
+      net_stun_turn:
+        title: STUN / TURN NAT プローブ
+        desc: STUN サーバーに対して公開 IP マッピングと NAT 挙動を検証します。
 tab:
   untitled: 新しいリクエスト
   new: 新しいリクエスト
@@ -999,7 +1123,7 @@ compare:
   history_title: "履歴: %{method} %{url}（%{status}）"
   current_title: "現在: %{method} %{url}（%{status}）"
 palette:
-  placeholder: コマンド・リクエスト・フォルダー・環境・履歴を検索…
+  placeholder: コマンド・リクエスト・フォルダー・環境・履歴・テンプレートを検索…
   aria: コマンドパレット
   no_results: 結果がありません
   no_environment: 環境なし
@@ -1012,6 +1136,7 @@ palette:
     folders: フォルダー
     environments: 環境
     history: 履歴
+    templates: テンプレート
   cmd:
     new_tab: 新しいタブ
     save: リクエストを保存

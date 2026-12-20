@@ -253,13 +253,137 @@ sidebar:
     menu_delete_folder: 删除文件夹…
   templates:
     title: 模板
-    hint: 发送前先替换 YOUR_API_KEY
+    title_with_count: "模板（%{count}）"
     row_aria: 模板：%{name}（%{variant}）
-    variant_text: 纯文本
-    variant_vision: 含图片
-    variant_stream: 流式（SSE）
-    variant_mcp_stateless: 2026-07-28 · 无状态
-    variant_mcp_session: 2025-06-18 · 会话式
+    search_placeholder: 搜索模板、协议或功能…
+    search_aria: 搜索模板
+    filter_all: 全部
+    filter_aria: 按%{name}筛选模板
+    group_toggle_aria: 展开或折叠分组%{name}
+    empty_title: 没有匹配的模板
+    empty_hint: 请尝试其他关键词或清除分类筛选。
+    clear_filter: 清除筛选
+    open_new_tab: 在新标签页打开
+    save_to_collection: 保存到集合…
+    copy_url: 复制 URL
+    cat_features: 核心功能
+    cat_ai: AI 与大模型
+    cat_api_rpc: API 与 RPC
+    cat_mcp: MCP
+    cat_realtime: 实时通信
+    cat_diagnostics: 网络诊断
+    tag_jsonc: JSONC
+    tag_js_script: JS 脚本
+    tag_pre_post_ops: 前后置操作
+    tag_assertions: 断言
+    tag_variables: 变量
+    tag_rest: REST
+    tag_form_data: 表单上传
+    tag_auth: 鉴权
+    tag_text: 纯文本
+    tag_vision: 含图片
+    tag_stream: 流式 SSE
+    tag_graphql: GraphQL
+    tag_grpc: gRPC
+    tag_sse: SSE
+    tag_mcp_native: 原生 MCP
+    tag_stdio: Stdio
+    tag_raw_jsonrpc: Raw JSON-RPC
+    tag_websocket: WebSocket
+    tag_socketio: Socket.IO
+    tag_mqtt: MQTT
+    tag_webrtc: WebRTC
+    tag_diagnostics: 链路诊断
+    tag_stun_turn: STUN/TURN
+    tag_api_key: 需 API Key
+    tag_local_testserver: 本地 testserver
+    items:
+      feature_jsonc_body:
+        title: JSONC 带注释请求体
+        desc: 演示 //、#、/* */ 注释与尾随逗号发送前自动剥离，字符串内符号不受影响，格式化保留注释。
+      feature_js_scripts:
+        title: JS 脚本签名与断言
+        desc: 在 QuickJS 沙箱中发送前计算 HMAC-SHA256 签名，响应后用 test/expect 校验回显头。
+      feature_pre_post_ops:
+        title: 声明式前后置操作
+        desc: 无需写代码：发送前生成随机 nonce，响应后按 JSONPath 提取变量并断言状态码。
+      feature_rest_params:
+        title: REST 路径与查询参数
+        desc: 演示 {user_id} 路径占位符、启用/禁用查询参数与字段备注。
+      feature_form_data:
+        title: Multipart 表单上传
+        desc: 演示文本字段与可选文件字段占位组成的 multipart/form-data 请求体。
+      feature_auth_bearer:
+        title: Bearer 鉴权与变量
+        desc: 在鉴权页签中通过 {{api_token}} 变量配置结构化 Bearer Token。
+      openai_chat_text:
+        desc: OpenAI Chat Completions 最简纯文本请求（需替换 YOUR_API_KEY）。
+      openai_chat_vision:
+        desc: OpenAI Chat Completions 多模态图片输入（image_url 块）。
+      openai_chat_stream:
+        desc: 开启 include_usage 的 SSE 流式请求，支持 TTFT 与 tok/s 统计。
+      openai_responses_text:
+        desc: OpenAI Responses API 最简纯文本请求。
+      openai_responses_vision:
+        desc: OpenAI Responses API 多模态图片输入（input_image 块）。
+      openai_responses_stream:
+        desc: OpenAI Responses API 流式请求，末尾事件自带 token 用量。
+      anthropic_messages_text:
+        desc: Anthropic Messages API 最简纯文本请求（必填 max_tokens）。
+      anthropic_messages_vision:
+        desc: Anthropic 多模态图片输入，按官方建议将图片块置于文字前。
+      anthropic_messages_stream:
+        desc: Anthropic Messages 流式请求，自动汇总输入/输出 token 数。
+      gemini_generate_text:
+        desc: Google Gemini generateContent 最简纯文本请求。
+      gemini_generate_stream:
+        desc: Google Gemini streamGenerateContent SSE 流式请求。
+      api_graphql_query:
+        title: GraphQL 查询与 JSONC 变量
+        desc: 含操作名与带注释 JSONC 变量的 GraphQL 查询示例。
+      api_grpc_unary:
+        title: gRPC Unary 调用
+        desc: 基于服务端反射与 JSON 载荷发起 gRPC 一元调用。
+      api_sse_stream:
+        title: HTTP SSE 事件流
+        desc: 声明 Accept text/event-stream 的 GET 请求，实时查看 SSE 事件。
+      mcp_native_streamable:
+        title: MCP · Streamable HTTP
+        desc: 原生 MCP 客户端连接 Streamable HTTP，自动协商协议版本。
+      mcp_native_stdio:
+        title: MCP · 本地 Stdio
+        desc: 原生 MCP 客户端通过 stdin/stdout 启动本地 testserver 子进程。
+      mcp_native_legacy_sse:
+        title: MCP · 旧版 HTTP+SSE
+        desc: 原生 MCP 客户端连接 2024-11-05 HTTP+SSE 传输端点。
+      mcp_tools_list:
+        desc: 无状态 2026-07-28 底层 JSON-RPC 列出工具请求，请求头与正文镜像一致。
+      mcp_tools_call:
+        desc: 无状态 2026-07-28 底层 JSON-RPC 调用 echo 工具。
+      mcp_initialize:
+        desc: 会话式 2025-06-18 握手请求，从响应头获取 Mcp-Session-Id。
+      mcp_initialized:
+        desc: 会话式握手确认通知（无 id，返回 202 Accepted）。
+      mcp_session_tools_call:
+        desc: 携带 Mcp-Session-Id 的 2025-06-18 会话式工具调用。
+      rt_websocket_echo:
+        title: WebSocket 回显会话
+        desc: RFC 6455 会话，预置 ping、echo、burst 与 binary 快捷消息模板。
+      rt_socketio_session:
+        title: Socket.IO 会话
+        desc: Socket.IO v4 客户端，含 JSONC 握手鉴权、事件监听与发送模板。
+      rt_mqtt_pubsub:
+        title: MQTT 发布与订阅
+        desc: MQTT 5.0 会话，预置通配符主题订阅与 JSON 发布模板。
+      rt_webrtc_datachannel:
+        title: WebRTC DataChannel
+        desc: 手动 SDP 数据通道会话，预置公开 STUN 服务器与消息模板。
+      net_diagnostics:
+        title: 网络链路诊断
+        desc: 分阶段测量目标主机的 DNS、TCP、TLS、HTTP 耗时与路由跳数。
+      net_stun_turn:
+        title: STUN / TURN NAT 探测
+        desc: 探测公网 IP 映射与 NAT 类型行为。
 tab:
   untitled: 新请求
   new: 新建请求
@@ -999,7 +1123,7 @@ compare:
   history_title: 历史：%{method} %{url}（%{status}）
   current_title: 当前：%{method} %{url}（%{status}）
 palette:
-  placeholder: 搜索命令、请求、文件夹、环境、历史…
+  placeholder: 搜索命令、请求、文件夹、环境、历史、模板…
   aria: 命令面板
   no_results: 没有结果
   no_environment: 不使用环境
@@ -1012,6 +1136,7 @@ palette:
     folders: 文件夹
     environments: 环境
     history: 历史
+    templates: 模板
   cmd:
     new_tab: 新建标签
     save: 保存请求
