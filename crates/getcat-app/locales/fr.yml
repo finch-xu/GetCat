@@ -202,7 +202,6 @@ sidebar:
     proto_stun_turn: STUN / TURN
     proto_webrtc: WebRTC
     source_saved: Enregistrée
-    source_temp: Temp.
     menu_reveal_saved: Afficher dans les enregistrées
     time_just_now: à l’instant
     time_mins: "%{n} min"
@@ -233,6 +232,11 @@ sidebar:
     empty_title: Aucune requête enregistrée
     empty_hint_prefix: Appuyez sur
     empty_hint_suffix: pour enregistrer la requête en cours
+    search_placeholder: Rechercher requêtes ou dossiers…
+    search_aria: Rechercher les requêtes enregistrées
+    no_match: Aucune requête correspondante
+    no_match_hint: Essayez un autre mot-clé ou effacez la recherche.
+    clear_search: Effacer la recherche
     row_aria: "Requête enregistrée : %{name}"
     delete: Supprimer…
     menu_open: Ouvrir

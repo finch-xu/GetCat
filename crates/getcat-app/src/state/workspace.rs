@@ -260,6 +260,8 @@ pub struct Workspace {
     saved: Rc<Vec<SavedRequest>>,
     /// 侧栏列表的滚动句柄。
     saved_scroll: UniformListScrollHandle,
+    /// Search input at the top of the Saved Requests drawer (session-only).
+    pub(crate) saved_search: Entity<InputState>,
     /// 侧栏「已保存」树里展开着的文件夹；写入 workspace.json。
     expanded_folders: HashSet<Ulid>,
     /// Cached flattened rows of the saved-request tree; invalidated whenever `saved`,
@@ -500,6 +502,9 @@ impl Workspace {
             split: state.split,
             saved,
             saved_scroll: UniformListScrollHandle::new(),
+            saved_search: cx.new(|cx| {
+                InputState::new(window, cx).placeholder(tr!("sidebar.saved.search_placeholder"))
+            }),
             expanded_folders: state.expanded_folders.iter().copied().collect(),
             visible_tree_rows: Rc::new(Vec::new()),
             visible_history: Rc::new(Vec::new()),
@@ -586,6 +591,19 @@ impl Workspace {
                 }
             },
         ));
+        let saved_search = ws.saved_search.clone();
+        ws._subs.push(cx.subscribe_in(
+            &saved_search,
+            window,
+            |this, _, event: &InputEvent, _, cx| {
+                if matches!(event, InputEvent::Change) {
+                    this.rebuild_tree_rows(cx);
+                    this.saved_scroll
+                        .scroll_to_item(0, gpui_kit::ScrollStrategy::Top);
+                    cx.notify();
+                }
+            },
+        ));
         let templates_search = ws.templates_search.clone();
         ws._subs.push(cx.subscribe_in(
             &templates_search,
@@ -604,6 +622,9 @@ impl Workspace {
                 });
                 this.templates_search.update(cx, |s, cx| {
                     s.set_placeholder(tr!("sidebar.templates.search_placeholder"), window, cx)
+                });
+                this.saved_search.update(cx, |s, cx| {
+                    s.set_placeholder(tr!("sidebar.saved.search_placeholder"), window, cx)
                 });
             }));
 
@@ -1897,12 +1918,27 @@ impl Workspace {
         &self.saved_scroll
     }
 
-    /// Recomputes the cached flattened tree rows from `Collections`, `saved`, and `expanded_folders`.
+    pub fn saved_query(&self, cx: &App) -> String {
+        self.saved_search.read(cx).value().to_string()
+    }
+
+    pub fn clear_saved_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.saved_search
+            .update(cx, |s, cx| s.set_value("", window, cx));
+        self.rebuild_tree_rows(cx);
+        self.saved_scroll
+            .scroll_to_item(0, gpui_kit::ScrollStrategy::Top);
+        cx.notify();
+    }
+
+    /// Recomputes the cached flattened tree rows from `Collections`, `saved`, `expanded_folders`,
+    /// and the active `saved_search` query.
     fn rebuild_tree_rows(&mut self, cx: &App) {
-        self.visible_tree_rows = Rc::new(folder_tree::visible_rows(
+        self.visible_tree_rows = Rc::new(folder_tree::filtered_visible_rows(
             collections::collections(cx),
             &self.saved,
             &self.expanded_folders,
+            &self.saved_query(cx),
         ));
     }
 
@@ -2566,6 +2602,21 @@ impl Workspace {
 
     pub fn reset_history_filters(&mut self, cx: &mut Context<Self>) {
         self.update_history_filter(|f| *f = HistoryFilter::default(), cx);
+    }
+
+    pub fn clear_history_filters_and_search(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.history_search
+            .update(cx, |s, cx| s.set_value("", window, cx));
+        self.history_query = HistoryQuery::default();
+        self.history_filter = HistoryFilter::default();
+        self.refilter_history();
+        self.history_scroll
+            .scroll_to_item(0, gpui_kit::ScrollStrategy::Top);
+        cx.notify();
     }
 
     /// Environment names offered by the filter bar: those seen in the history plus the current
@@ -5849,6 +5900,7 @@ impl Render for Workspace {
                                                     .size_full()
                                                     .min_w_0()
                                                     .pb_3()
+                                                    .when(!self.sidebar_collapsed, |d| d.pl_1p5())
                                                     .child(
                                                         self.render_workspace_overview(window, cx),
                                                     )
@@ -5857,6 +5909,7 @@ impl Render for Workspace {
                                                     .size_full()
                                                     .min_w_0()
                                                     .gap_3()
+                                                    .when(!self.sidebar_collapsed, |d| d.pl_1p5())
                                                     .child(self.render_tab_strip(cx))
                                                     // Panes (each with its own title row) live in
                                                     // the dock area under the primary strip.

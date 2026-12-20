@@ -202,7 +202,6 @@ sidebar:
     proto_stun_turn: STUN / TURN
     proto_webrtc: WebRTC
     source_saved: Guardada
-    source_temp: Temp
     menu_reveal_saved: Mostrar solicitud guardada
     time_just_now: ahora mismo
     time_mins: "%{n}m"
@@ -233,6 +232,11 @@ sidebar:
     empty_title: Aún no hay solicitudes guardadas
     empty_hint_prefix: Pulsa
     empty_hint_suffix: para guardar la solicitud actual
+    search_placeholder: Buscar solicitudes o carpetas…
+    search_aria: Buscar solicitudes guardadas
+    no_match: Sin solicitudes coincidentes
+    no_match_hint: Prueba otra palabra clave o limpia la búsqueda.
+    clear_search: Limpiar búsqueda
     row_aria: "Solicitud guardada: %{name}"
     delete: Eliminar…
     menu_open: Abrir

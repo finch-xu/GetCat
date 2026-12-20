@@ -202,7 +202,6 @@ sidebar:
     proto_stun_turn: STUN / TURN
     proto_webrtc: WebRTC
     source_saved: Saved
-    source_temp: Temp
     menu_reveal_saved: Reveal saved request
     time_just_now: just now
     time_mins: "%{n}m"
@@ -233,6 +232,11 @@ sidebar:
     empty_title: No saved requests yet
     empty_hint_prefix: Press
     empty_hint_suffix: to save the current request
+    search_placeholder: Search requests or folders…
+    search_aria: Search saved requests
+    no_match: No matching requests
+    no_match_hint: Try a different keyword or clear the search.
+    clear_search: Clear search
     row_aria: "Saved request: %{name}"
     delete: Delete…
     menu_open: Open

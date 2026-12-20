@@ -202,7 +202,6 @@ sidebar:
     proto_stun_turn: STUN / TURN
     proto_webrtc: WebRTC
     source_saved: 已儲存
-    source_temp: 臨時
     menu_reveal_saved: 在已儲存中定位
     time_just_now: 剛剛
     time_mins: "%{n} 分鐘前"
@@ -233,6 +232,11 @@ sidebar:
     empty_title: 尚無已儲存的請求
     empty_hint_prefix: 按
     empty_hint_suffix: 儲存目前的請求
+    search_placeholder: 搜尋請求或資料夾…
+    search_aria: 搜尋已儲存請求
+    no_match: 沒有符合的請求
+    no_match_hint: 請嘗試其他關鍵字或清除搜尋。
+    clear_search: 清除搜尋
     row_aria: 已儲存的請求：%{name}
     delete: 刪除…
     menu_open: 開啟

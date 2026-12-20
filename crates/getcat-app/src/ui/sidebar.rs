@@ -52,6 +52,10 @@ use crate::{OpenClearHistory, OpenHistory, OpenSettings, SaveRequest, ToggleSide
 #[cfg(test)]
 pub const SAVED_ROW_HEIGHT: f32 = 44.;
 
+const HISTORY_ROW_GROUP: &str = "history-row";
+const SAVED_FOLDER_GROUP: &str = "saved-folder";
+const SAVED_ROW_GROUP: &str = "saved-row";
+
 fn theme_icon(pref: ThemePref) -> IconName {
     match pref {
         ThemePref::System => IconName::Palette,
@@ -243,9 +247,10 @@ impl Workspace {
             // 反映不出 flex 收缩），非测试构建下这是内联空操作
             .debug_selector(|| "sidebar-panel".into())
             .size_full()
-            // 面板本体是一张卡片，与请求 / 响应卡片同款；外层这圈内边距就是卡片之间的缝。
-            // 内边距放在 `#sidebar-panel` 里面而不是外面：回归测试量的是这一层的渲染宽度。
-            .pr_3()
+            // Floating card with symmetrical 12 px outer gap shared 6 px + 6 px with the main pane
+            // so the resize handle pill sits dead center. Padding stays inside `#sidebar-panel`
+            // because regression tests measure this layer's rendered width.
+            .pr_1p5()
             .pb_3()
             .child(
                 card(cx)
@@ -260,17 +265,45 @@ impl Workspace {
         let section = self.sidebar_section();
         let show_clear_history = section == SidebarSection::History && !self.history().is_empty();
         let show_new_folder = section == SidebarSection::Saved;
-        let templates_count_badge = (section == SidebarSection::Templates).then(|| {
-            let total = templates::all().len();
-            let query = self.templates_query(cx);
-            let cat = self.templates_category();
-            if query.trim().is_empty() && cat.is_none() {
-                total.to_string()
-            } else {
-                let shown = templates::filter(cat, &query).len();
-                format!("{shown}/{total}")
+        let section_count_badge = match section {
+            SidebarSection::Saved => {
+                let total = self.saved().len();
+                (total > 0).then(|| {
+                    if self.saved_query(cx).trim().is_empty() {
+                        total.to_string()
+                    } else {
+                        let matched = self
+                            .tree_rows_rc()
+                            .iter()
+                            .filter(|r| matches!(r, TreeRow::Request { .. }))
+                            .count();
+                        format!("{matched}/{total}")
+                    }
+                })
             }
-        });
+            SidebarSection::History => {
+                let total = self.history().len();
+                (total > 0).then(|| {
+                    let visible = self.visible_history_indices().len();
+                    if visible == total {
+                        total.to_string()
+                    } else {
+                        format!("{visible}/{total}")
+                    }
+                })
+            }
+            SidebarSection::Templates => {
+                let total = templates::all().len();
+                let query = self.templates_query(cx);
+                let cat = self.templates_category();
+                Some(if query.trim().is_empty() && cat.is_none() {
+                    total.to_string()
+                } else {
+                    let shown = templates::filter(cat, &query).len();
+                    format!("{shown}/{total}")
+                })
+            }
+        };
         v_flex()
             .size_full()
             .child(
@@ -296,7 +329,7 @@ impl Workspace {
                                     .truncate()
                                     .child(section.title()),
                             )
-                            .when_some(templates_count_badge, |h, label| {
+                            .when_some(section_count_badge, |h, label| {
                                 h.child(
                                     div()
                                         .flex_none()
@@ -390,6 +423,11 @@ impl Workspace {
         view: HistoryViewMode,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
+        let accent = crate::theme::accent_foreground(cx);
+        let primary = cx.theme().primary;
+        let secondary = cx.theme().secondary;
+        let muted = cx.theme().muted_foreground;
+        let hover_bg = cx.theme().list_hover;
         let modes = [
             (HistoryViewMode::All, tr!("sidebar.history.view_all")),
             (
@@ -403,17 +441,36 @@ impl Workspace {
         ];
         h_flex()
             .flex_none()
+            .flex_wrap()
             .px_2()
             .pb_2()
             .gap_1()
             .children(modes.into_iter().enumerate().map(|(i, (mode, label))| {
-                Button::new(("history-view", i))
-                    .ghost()
-                    .xsmall()
-                    .selected(view == mode)
-                    .label(label.clone())
-                    .accessibility_label(label)
+                let active = view == mode;
+                div()
+                    .id(("history-view", i))
+                    .flex_none()
+                    .px_2()
+                    .py_0p5()
+                    .rounded_full()
+                    .border_1()
+                    .text_xs()
+                    .cursor_pointer()
+                    .aria_label(label.clone())
+                    .when(active, |d| {
+                        d.bg(primary.opacity(0.14))
+                            .border_color(primary.opacity(0.35))
+                            .text_color(accent)
+                            .font_weight(FontWeight::MEDIUM)
+                    })
+                    .when(!active, |d| {
+                        d.bg(secondary.opacity(0.55))
+                            .border_color(transparent_black())
+                            .text_color(muted)
+                            .hover(move |s| s.bg(hover_bg))
+                    })
                     .on_click(cx.listener(move |this, _, _, cx| this.set_history_view(mode, cx)))
+                    .child(label)
             }))
     }
 
@@ -543,17 +600,28 @@ impl Workspace {
     /// virtualized list. `uniform_list` renders O(visible rows) per frame.
     fn render_history_entries(&self, cx: &mut Context<Self>) -> AnyElement {
         if self.history().is_empty() {
+            let muted = cx.theme().muted_foreground;
             return v_flex()
                 .flex_1()
                 .items_center()
                 .justify_center()
-                .gap_1()
+                .gap_2()
                 .px_4()
-                .text_sm()
                 .text_center()
-                .text_color(cx.theme().muted_foreground)
-                .child(tr!("sidebar.history.empty_title"))
-                .child(div().text_xs().child(tr!("sidebar.history.empty_hint")))
+                .child(Icon::empty().path(ICON_HISTORY).size_5().text_color(muted))
+                .child(
+                    div()
+                        .text_sm()
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(cx.theme().foreground)
+                        .child(tr!("sidebar.history.empty_title")),
+                )
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(muted)
+                        .child(tr!("sidebar.history.empty_hint")),
+                )
                 .into_any_element();
         }
         let active_filters = self.history_filter().active_count();
@@ -591,6 +659,7 @@ impl Workspace {
         let filter_bar = filters_open.then(|| self.render_history_filter_bar(active_filters, cx));
         let visible = self.visible_history_indices();
         if visible.is_empty() {
+            let muted = cx.theme().muted_foreground;
             return v_flex()
                 .flex_1()
                 .min_h_0()
@@ -601,13 +670,33 @@ impl Workspace {
                         .flex_1()
                         .items_center()
                         .justify_center()
-                        .gap_1()
+                        .gap_2()
                         .px_4()
-                        .text_sm()
                         .text_center()
-                        .text_color(cx.theme().muted_foreground)
-                        .child(tr!("sidebar.history.no_match"))
-                        .child(div().text_xs().child(tr!("sidebar.history.search_hint"))),
+                        .child(Icon::new(IconName::Search).size_5().text_color(muted))
+                        .child(
+                            div()
+                                .text_sm()
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(cx.theme().foreground)
+                                .child(tr!("sidebar.history.no_match")),
+                        )
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(muted)
+                                .child(tr!("sidebar.history.search_hint")),
+                        )
+                        .child(
+                            Button::new("history-clear-all-filters")
+                                .outline()
+                                .small()
+                                .label(tr!("sidebar.history.filter_reset"))
+                                .accessibility_label(tr!("sidebar.history.filter_reset"))
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    this.clear_history_filters_and_search(window, cx)
+                                })),
+                        ),
                 )
                 .into_any_element();
         }
@@ -615,56 +704,108 @@ impl Workspace {
         let weak = cx.entity().downgrade();
         let mark = self.compare_mark;
         let now = getcat_core::model::now_ms();
-        let list =
-            uniform_list("history-list", visible.len(), move |range, _window, cx| {
-                let hover_bg = cx.theme().list_hover;
-                let muted = cx.theme().muted_foreground;
-                let danger = cx.theme().danger;
-                let primary = cx.theme().primary;
-                let chip_bg = cx.theme().secondary;
-                let radius = cx.theme().radius;
-                range
-                    .map(|ix| {
-                        let entry = &history[visible[ix]];
-                        let id = entry.id;
-                        let badge = entry.draft.badge();
-                        let badge_label: SharedString = match HistoryProtocol::classify(entry) {
-                            HistoryProtocol::Sse => "SSE".into(),
-                            HistoryProtocol::GraphQl => "GQL".into(),
-                            _ => badge.label().into(),
-                        };
-                        let url = entry.draft.url.clone();
-                        let display_url = if url.is_empty() {
-                            tab_title(&url)
-                        } else {
-                            SharedString::from(url.clone())
-                        };
-                        let title = entry
-                            .saved_name
-                            .clone()
-                            .map(SharedString::from)
-                            .unwrap_or_else(|| display_url.clone());
-                        let duration =
-                            format_duration(std::time::Duration::from_millis(entry.duration_ms));
-                        let status = entry.status;
-                        let (time_label, time_full) = format_history_time(entry.timestamp, now);
-                        let env_name = entry.env_name.clone();
-                        let saved_id = entry.saved_id;
-                        let is_saved = saved_id.is_some();
-                        let open = weak.clone();
-                        let delete = weak.clone();
-                        let menu_ws = weak.clone();
-                        let has_body = entry.response.as_ref().is_some_and(|r| r.body_file);
+        let list = uniform_list("history-list", visible.len(), move |range, _window, cx| {
+            let hover_bg = cx.theme().list_hover;
+            let card_bg = cx.theme().group_box;
+            let border = cx.theme().border;
+            let fg = cx.theme().foreground;
+            let muted = cx.theme().muted_foreground;
+            let danger = cx.theme().danger;
+            let primary = cx.theme().primary;
+            let accent = crate::theme::accent_foreground(cx);
+            let chip_bg = cx.theme().secondary;
+            let radius = cx.theme().radius;
+            let radius_lg = cx.theme().radius_lg;
+            range
+                .map(|ix| {
+                    let entry = &history[visible[ix]];
+                    let id = entry.id;
+                    let badge = entry.draft.badge();
+                    let badge_fg = badge_color(badge, cx);
+                    let badge_label: SharedString = match HistoryProtocol::classify(entry) {
+                        HistoryProtocol::Sse => "SSE".into(),
+                        HistoryProtocol::GraphQl => "GQL".into(),
+                        _ => badge.label().into(),
+                    };
+                    let url = entry.draft.url.clone();
+                    let display_url = if url.is_empty() {
+                        tab_title(&url)
+                    } else {
+                        SharedString::from(url.clone())
+                    };
+                    let title = entry
+                        .saved_name
+                        .clone()
+                        .map(SharedString::from)
+                        .unwrap_or_else(|| display_url.clone());
+                    let duration =
+                        format_duration(std::time::Duration::from_millis(entry.duration_ms));
+                    let status = entry.status;
+                    let (time_label, time_full) = format_history_time(entry.timestamp, now);
+                    let env_name = entry.env_name.clone();
+                    let saved_id = entry.saved_id;
+                    let is_saved = saved_id.is_some();
+                    let is_marked = mark == Some(id);
+                    let open = weak.clone();
+                    let delete = weak.clone();
+                    let menu_ws = weak.clone();
+                    let has_body = entry.response.as_ref().is_some_and(|r| r.body_file);
 
-                        div().h(rems(3.5)).w_full().py_0p5().child(
-                        h_flex()
-                            .id(("history-row", ix))
-                            .size_full()
-                            .px_2()
-                            .gap_2()
+                    let status_pill = match status {
+                        Some(code) => {
+                            let s_color = status_color(code, cx);
+                            h_flex()
+                                .flex_none()
+                                .gap_1()
+                                .items_center()
+                                .px_1p5()
+                                .py_0p5()
+                                .rounded(radius)
+                                .bg(s_color.opacity(0.12))
+                                .text_color(s_color)
+                                .text_size(px(11.))
+                                .font_weight(FontWeight::MEDIUM)
+                                .child(div().size_1p5().flex_none().rounded_full().bg(s_color))
+                                .child(code.to_string())
+                        }
+                        None => h_flex()
+                            .flex_none()
+                            .gap_1()
                             .items_center()
+                            .px_1p5()
+                            .py_0p5()
                             .rounded(radius)
-                            .hover(|style| style.bg(hover_bg))
+                            .bg(danger.opacity(0.12))
+                            .text_color(danger)
+                            .text_size(px(11.))
+                            .font_weight(FontWeight::MEDIUM)
+                            .child(div().size_1p5().flex_none().rounded_full().bg(danger))
+                            .child(tr!("sidebar.history.failed")),
+                    };
+
+                    div().h(rems(4.25)).w_full().py_0p5().pr_2p5().child(
+                        v_flex()
+                            .id(("history-row", ix))
+                            .group(HISTORY_ROW_GROUP)
+                            .size_full()
+                            .relative()
+                            .px_2p5()
+                            .py_1p5()
+                            .justify_center()
+                            .gap_1()
+                            .rounded(radius_lg)
+                            .border_1()
+                            .when(is_marked, |d| {
+                                d.border_color(primary.opacity(0.55))
+                                    .bg(primary.opacity(0.06))
+                            })
+                            .when(!is_marked, |d| {
+                                d.border_color(border.opacity(0.6)).bg(card_bg)
+                            })
+                            .cursor_pointer()
+                            .hover(move |style| {
+                                style.bg(hover_bg).border_color(primary.opacity(0.35))
+                            })
                             .aria_label(tr!(
                                 "sidebar.history.row_aria",
                                 method = badge.label(),
@@ -676,114 +817,128 @@ impl Workspace {
                                 }
                             })
                             .child(
-                                div()
-                                    .w_12()
-                                    .flex_none()
-                                    .text_xs()
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .text_color(badge_color(badge, cx))
-                                    .child(badge_label),
-                            )
-                            .child(
-                                v_flex()
-                                    .flex_1()
+                                h_flex()
+                                    .w_full()
+                                    .gap_1p5()
+                                    .items_center()
                                     .min_w_0()
-                                    .gap_0p5()
                                     .child(
-                                        h_flex()
-                                            .gap_2()
-                                            .items_center()
-                                            .child(
-                                                div()
-                                                    .flex_1()
-                                                    .min_w_0()
-                                                    .text_sm()
-                                                    .truncate()
-                                                    .child(title),
-                                            )
-                                            .child(
-                                                div()
-                                                    .id(("history-time", ix))
-                                                    .flex_none()
-                                                    .text_xs()
-                                                    .text_color(muted)
-                                                    .tooltip(move |window, cx| {
-                                                        gpui_kit::component::tooltip::Tooltip::new(
-                                                            time_full.clone(),
-                                                        )
-                                                        .build(window, cx)
-                                                    })
-                                                    .child(time_label),
-                                            ),
+                                        div()
+                                            .flex_none()
+                                            .px_1p5()
+                                            .py_0p5()
+                                            .rounded(radius)
+                                            .bg(badge_fg.opacity(0.12))
+                                            .text_color(badge_fg)
+                                            .text_size(px(11.))
+                                            .font_weight(FontWeight::SEMIBOLD)
+                                            .child(badge_label),
                                     )
                                     .child(
-                                        h_flex()
-                                            .gap_2()
-                                            .items_center()
+                                        div()
+                                            .flex_1()
+                                            .min_w_0()
+                                            .text_sm()
+                                            .font_weight(FontWeight::MEDIUM)
+                                            .text_color(fg)
+                                            .truncate()
+                                            .child(title),
+                                    )
+                                    .child(
+                                        div()
+                                            .id(("history-time", ix))
+                                            .flex_none()
                                             .text_xs()
-                                            .child(match status {
-                                                Some(code) => div()
-                                                    .font_weight(FontWeight::MEDIUM)
-                                                    .text_color(status_color(code, cx))
-                                                    .child(code.to_string()),
-                                                None => div()
-                                                    .font_weight(FontWeight::MEDIUM)
-                                                    .text_color(danger)
-                                                    .child(tr!("sidebar.history.failed")),
-                                            })
-                                            .child(div().text_color(muted).child(duration))
-                                            .when_some(env_name, |h, name| {
-                                                h.child(
-                                                    div()
-                                                        .min_w_0()
-                                                        .max_w_20()
-                                                        .truncate()
-                                                        .px_1()
-                                                        .rounded(radius)
-                                                        .bg(chip_bg)
-                                                        .text_color(muted)
-                                                        .child(name),
+                                            .text_color(muted)
+                                            .tooltip(move |window, cx| {
+                                                gpui_kit::component::tooltip::Tooltip::new(
+                                                    time_full.clone(),
                                                 )
+                                                .build(window, cx)
                                             })
-                                            .child(if is_saved {
-                                                h_flex()
-                                                    .flex_none()
-                                                    .gap_0p5()
-                                                    .items_center()
-                                                    .px_1()
-                                                    .rounded(radius)
-                                                    .bg(primary.opacity(0.12))
-                                                    .text_color(primary)
-                                                    .child(
-                                                        Icon::new(
-                                                            gpui_kit::assets::IconName::Bookmark,
-                                                        )
-                                                        .size_3(),
-                                                    )
-                                                    .child(tr!("sidebar.history.source_saved"))
-                                            } else {
-                                                h_flex()
-                                                    .flex_none()
-                                                    .px_1()
-                                                    .rounded(radius)
-                                                    .text_color(muted)
-                                                    .child(tr!("sidebar.history.source_temp"))
-                                            }),
+                                            .child(time_label),
                                     ),
                             )
                             .child(
-                                Button::new(("history-delete", ix))
-                                    .ghost()
-                                    .xsmall()
-                                    .icon(IconName::Close)
-                                    .accessibility_label(tr!("sidebar.history.delete"))
-                                    .tooltip(tr!("sidebar.history.delete"))
-                                    .on_click(move |_, _, cx| {
-                                        cx.stop_propagation();
-                                        if let Some(ws) = delete.upgrade() {
-                                            ws.update(cx, |ws, cx| ws.delete_history_entry(id, cx));
-                                        }
+                                h_flex()
+                                    .w_full()
+                                    .gap_1p5()
+                                    .items_center()
+                                    .min_w_0()
+                                    .text_xs()
+                                    .child(status_pill)
+                                    .child(div().flex_none().text_color(muted).child(duration))
+                                    .when_some(env_name, |h, name| {
+                                        let tip_name = name.clone();
+                                        h.child(
+                                            div()
+                                                .id(("history-env", ix))
+                                                .min_w_0()
+                                                .max_w(px(112.))
+                                                .truncate()
+                                                .px_1p5()
+                                                .py_0p5()
+                                                .rounded(radius)
+                                                .bg(chip_bg)
+                                                .text_color(muted)
+                                                .text_size(px(11.))
+                                                .tooltip(move |window, cx| {
+                                                    gpui_kit::component::tooltip::Tooltip::new(
+                                                        tip_name.clone(),
+                                                    )
+                                                    .build(window, cx)
+                                                })
+                                                .child(name),
+                                        )
+                                    })
+                                    .when(is_saved, |h| {
+                                        h.child(
+                                            h_flex()
+                                                .flex_none()
+                                                .gap_0p5()
+                                                .items_center()
+                                                .px_1p5()
+                                                .py_0p5()
+                                                .rounded(radius)
+                                                .bg(primary.opacity(0.12))
+                                                .text_color(accent)
+                                                .text_size(px(11.))
+                                                .child(
+                                                    Icon::new(gpui_kit::assets::IconName::Bookmark)
+                                                        .size_3(),
+                                                )
+                                                .child(tr!("sidebar.history.source_saved")),
+                                        )
                                     }),
+                            )
+                            .child(
+                                div()
+                                    .absolute()
+                                    .right_1p5()
+                                    .top_1()
+                                    .flex()
+                                    .items_center()
+                                    .pl_2()
+                                    .rounded(radius)
+                                    .bg(hover_bg)
+                                    .invisible()
+                                    .group_hover(HISTORY_ROW_GROUP, |s| s.visible())
+                                    .child(
+                                        Button::new(("history-delete", ix))
+                                            .ghost()
+                                            .xsmall()
+                                            .icon(IconName::Close)
+                                            .accessibility_label(tr!("sidebar.history.delete"))
+                                            .tooltip(tr!("sidebar.history.delete"))
+                                            .on_click(move |_, _, cx| {
+                                                cx.stop_propagation();
+                                                if let Some(ws) = delete.upgrade() {
+                                                    ws.update(cx, |ws, cx| {
+                                                        ws.delete_history_entry(id, cx)
+                                                    });
+                                                }
+                                            }),
+                                    ),
                             )
                             .context_menu(move |menu, _, cx| {
                                 let open = menu_ws.clone();
@@ -820,9 +975,12 @@ impl Workspace {
                                                 }
                                             }),
                                     );
-                                let menu = match saved_target {
-                                    Some(sid) => menu.item(
-                                        PopupMenuItem::new(tr!("sidebar.history.menu_reveal_saved"))
+                                let menu =
+                                    match saved_target {
+                                        Some(sid) => menu.item(
+                                            PopupMenuItem::new(tr!(
+                                                "sidebar.history.menu_reveal_saved"
+                                            ))
                                             .on_click(move |_, _, cx| {
                                                 if let Some(ws) = reveal.upgrade() {
                                                     ws.update(cx, |ws, cx| {
@@ -834,9 +992,9 @@ impl Workspace {
                                                     });
                                                 }
                                             }),
-                                    ),
-                                    None => menu,
-                                };
+                                        ),
+                                        None => menu,
+                                    };
                                 menu.separator()
                                     .item(
                                         PopupMenuItem::new(tr!("sidebar.history.compare_current"))
@@ -889,11 +1047,11 @@ impl Workspace {
                                     )
                             }),
                     )
-                    })
-                    .collect()
-            })
-            .size_full()
-            .track_scroll(self.history_scroll());
+                })
+                .collect()
+        })
+        .size_full()
+        .track_scroll(self.history_scroll());
 
         v_flex()
             .flex_1()
@@ -950,9 +1108,14 @@ impl Workspace {
         h_flex()
             .flex_none()
             .flex_wrap()
-            .px_2()
-            .pb_2()
+            .mx_2()
+            .mb_2()
+            .p_1p5()
             .gap_1()
+            .rounded(cx.theme().radius_lg)
+            .border_1()
+            .border_color(cx.theme().border.opacity(0.5))
+            .bg(cx.theme().group_box)
             .child(filter_dropdown(
                 "history-filter-protocol",
                 protocol_label_text,
@@ -1094,38 +1257,111 @@ impl Workspace {
 
     fn render_saved_list(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         if self.saved().is_empty() && collections::collections(cx).folders.is_empty() {
+            let muted = cx.theme().muted_foreground;
             // 快捷键用 Kbd 按当前绑定渲染（平台自动显示 ⌘ 或 Ctrl），不手写字符串
             let save_key = Kbd::binding_for_action(&SaveRequest, None, window);
             return v_flex()
                 .flex_1()
                 .items_center()
                 .justify_center()
-                .gap_1()
+                .gap_2()
                 .px_4()
-                .text_sm()
                 .text_center()
-                .text_color(cx.theme().muted_foreground)
-                .child(tr!("sidebar.saved.empty_title"))
+                .child(Icon::new(IconName::Inbox).size_5().text_color(muted))
+                .child(
+                    div()
+                        .text_sm()
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(cx.theme().foreground)
+                        .child(tr!("sidebar.saved.empty_title")),
+                )
                 .child(
                     h_flex()
                         .gap_1()
                         .items_center()
                         .text_xs()
+                        .text_color(muted)
                         .child(tr!("sidebar.saved.empty_hint_prefix"))
                         .children(save_key)
                         .child(tr!("sidebar.saved.empty_hint_suffix")),
+                )
+                .child(
+                    Button::new("saved-empty-new-folder")
+                        .outline()
+                        .small()
+                        .icon(Icon::new(IconName::Plus).size_3p5())
+                        .label(tr!("sidebar.saved.new_folder"))
+                        .accessibility_label(tr!("sidebar.saved.new_folder"))
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.prompt_folder_name(
+                                FolderNameTarget::New { parent: None },
+                                window,
+                                cx,
+                            )
+                        })),
                 )
                 .into_any_element();
         }
         self.render_saved_tree(cx)
     }
 
-    /// 「已保存」树：文件夹与请求同在一个 `uniform_list` 里，所有行同高（issue #3：
-    /// 旧版分类列与请求列行高不同，展开后间距参差）。缩进按 depth 计。
+    /// Saved requests tree: lightweight search bar above a virtualized `uniform_list` where
+    /// folder and request rows share `SAVED_ROW_HEIGHT` (44 px).
     fn render_saved_tree(&self, cx: &mut Context<Self>) -> AnyElement {
+        let muted = cx.theme().muted_foreground;
+        let search = div().flex_none().px_2().pb_1p5().child(
+            Input::new(&self.saved_search)
+                .small()
+                .cleanable(true)
+                .prefix(Icon::new(IconName::Search).size_4().text_color(muted))
+                .aria_label(tr!("sidebar.saved.search_aria")),
+        );
+
+        let rows = self.tree_rows_rc();
+        if rows.is_empty() {
+            return v_flex()
+                .flex_1()
+                .min_h_0()
+                .child(search)
+                .child(
+                    v_flex()
+                        .id("saved-empty-match")
+                        .flex_1()
+                        .items_center()
+                        .justify_center()
+                        .gap_2()
+                        .px_4()
+                        .text_center()
+                        .child(Icon::new(IconName::Search).size_5().text_color(muted))
+                        .child(
+                            div()
+                                .text_sm()
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(cx.theme().foreground)
+                                .child(tr!("sidebar.saved.no_match")),
+                        )
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(muted)
+                                .child(tr!("sidebar.saved.no_match_hint")),
+                        )
+                        .child(
+                            Button::new("saved-clear-search")
+                                .outline()
+                                .small()
+                                .label(tr!("sidebar.saved.clear_search"))
+                                .accessibility_label(tr!("sidebar.saved.clear_search"))
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    this.clear_saved_search(window, cx)
+                                })),
+                        ),
+                )
+                .into_any_element();
+        }
+
         // 渲染闭包只持有 Rc 与弱引用：每帧 O(可见行)，不复制列表内容。
         let saved = self.saved_rc();
-        let rows = self.tree_rows_rc();
         let active_saved = self.active_tab().read(cx).saved_id;
         let weak = cx.entity().downgrade();
         let list = uniform_list("saved-requests", rows.len(), move |range, _window, cx| {
@@ -1158,21 +1394,27 @@ impl Workspace {
         .size_full();
 
         let root_drop = cx.entity().downgrade();
-        div()
-            .id("saved-tree")
-            .role(Role::Tree)
-            .aria_label(tr!("sidebar.saved.tree_aria"))
-            .debug_selector(|| "saved-tree".into())
-            .relative()
+        v_flex()
             .flex_1()
             .min_h_0()
-            .min_w_0()
-            .px_2()
-            .pb_2()
-            // 拖到列表空白处 = 移到根
-            .on_drop(move |drag: &TreeDrag, _, cx| drop_into(&root_drop, drag, None, cx))
-            .child(list)
-            .child(Scrollbar::vertical(self.saved_scroll()))
+            .child(search)
+            .child(
+                div()
+                    .id("saved-tree")
+                    .role(Role::Tree)
+                    .aria_label(tr!("sidebar.saved.tree_aria"))
+                    .debug_selector(|| "saved-tree".into())
+                    .relative()
+                    .flex_1()
+                    .min_h_0()
+                    .min_w_0()
+                    .px_2()
+                    .pb_2()
+                    // 拖到列表空白处 = 移到根
+                    .on_drop(move |drag: &TreeDrag, _, cx| drop_into(&root_drop, drag, None, cx))
+                    .child(list)
+                    .child(Scrollbar::vertical(self.saved_scroll())),
+            )
             .into_any_element()
     }
 }
@@ -1279,15 +1521,21 @@ fn running_row(
             let stop = weak.clone();
             let name = folder_label.clone();
             let primary = cx.theme().primary;
+            let card_bg = cx.theme().group_box;
+            let border = cx.theme().border;
             v_flex()
                 .id(("running-runner", ix))
                 .mx_2()
-                .px_2()
+                .mb_1()
+                .px_2p5()
                 .py_1p5()
                 .gap_1()
-                .rounded(radius)
+                .rounded(cx.theme().radius_lg)
+                .border_1()
+                .border_color(border.opacity(0.6))
+                .bg(card_bg)
                 .cursor_pointer()
-                .hover(move |s| s.bg(hover_bg))
+                .hover(move |s| s.bg(hover_bg).border_color(primary.opacity(0.35)))
                 .aria_label(name.clone())
                 .on_click(move |_, window, cx| {
                     if let Some(ws) = open.upgrade() {
@@ -1371,16 +1619,24 @@ fn running_row(
                 }
                 sub.push_str(detail);
             }
+            let badge_fg = badge_color(*badge, cx);
+            let card_bg = cx.theme().group_box;
+            let border = cx.theme().border;
+            let primary = cx.theme().primary;
             h_flex()
                 .id(("running-tab", ix))
                 .mx_2()
-                .px_2()
-                .py_1()
+                .mb_1()
+                .px_2p5()
+                .py_1p5()
                 .gap_2()
                 .items_center()
-                .rounded(radius)
+                .rounded(cx.theme().radius_lg)
+                .border_1()
+                .border_color(border.opacity(0.6))
+                .bg(card_bg)
                 .cursor_pointer()
-                .hover(move |s| s.bg(hover_bg))
+                .hover(move |s| s.bg(hover_bg).border_color(primary.opacity(0.35)))
                 .aria_label(title.clone())
                 .on_click(move |_, window, cx| {
                     if let Some(ws) = focus.upgrade() {
@@ -1396,11 +1652,14 @@ fn running_row(
                 )
                 .child(
                     div()
-                        .w_10()
                         .flex_none()
-                        .text_xs()
+                        .px_1p5()
+                        .py_0p5()
+                        .rounded(radius)
+                        .bg(badge_fg.opacity(0.12))
+                        .text_size(px(11.))
                         .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(badge_color(*badge, cx))
+                        .text_color(badge_fg)
                         .child(label),
                 )
                 .child(
@@ -1506,6 +1765,23 @@ fn indent(depth: usize) -> Pixels {
     px(12. * depth as f32)
 }
 
+/// Renders subtle vertical hierarchy guide lines for nested tree rows (`depth > 0`).
+fn render_depth_guides(depth: usize, cx: &App) -> Vec<AnyElement> {
+    let color = cx.theme().border.opacity(0.5);
+    (0..depth)
+        .map(|level| {
+            div()
+                .absolute()
+                .top_0()
+                .bottom_0()
+                .left(px(12. * level as f32 + 10.))
+                .w(px(1.))
+                .bg(color)
+                .into_any_element()
+        })
+        .collect()
+}
+
 #[allow(clippy::too_many_arguments)]
 fn render_folder_row(
     ix: usize,
@@ -1519,9 +1795,13 @@ fn render_folder_row(
 ) -> AnyElement {
     let hover_bg = cx.theme().list_hover;
     let muted = cx.theme().muted_foreground;
+    let primary = cx.theme().primary;
+    let accent = crate::theme::accent_foreground(cx);
+    let secondary = cx.theme().secondary;
     let radius = cx.theme().radius;
     let drop_bg = cx.theme().list_active;
     let toggle = weak.clone();
+    let run_quick = weak.clone();
     let menu_ws = weak.clone();
     let drop_ws = weak.clone();
     let drag = TreeDrag::Folder {
@@ -1529,13 +1809,17 @@ fn render_folder_row(
         name: name.clone(),
     };
     div()
+        .relative()
         .h_11()
         .w_full()
         .py_0p5()
+        .pr_2p5()
+        .children(render_depth_guides(depth, cx))
         .child(
             h_flex()
                 .id(("saved-folder", ix))
                 .debug_selector(move || format!("saved-folder-{id}"))
+                .group(SAVED_FOLDER_GROUP)
                 .role(Role::TreeItem)
                 .aria_expanded(expanded)
                 .aria_label(tr!(
@@ -1545,14 +1829,17 @@ fn render_folder_row(
                 ))
                 .size_full()
                 .pl(indent(depth) + px(4.))
-                .pr_2()
-                .gap_1()
+                .pr_1p5()
+                .gap_1p5()
                 .items_center()
                 .rounded(radius)
-                .hover(|s| s.bg(hover_bg))
+                .border_1()
+                .border_color(transparent_black())
+                .cursor_pointer()
+                .hover(move |s| s.bg(hover_bg))
                 .drag_over::<TreeDrag>(move |style, drag, _, cx| {
                     if drag.can_drop_into(Some(id), cx) {
-                        style.bg(drop_bg)
+                        style.bg(drop_bg).border_color(primary.opacity(0.45))
                     } else {
                         style
                     }
@@ -1589,7 +1876,11 @@ fn render_folder_row(
                         IconName::Folder
                     })
                     .small()
-                    .text_color(muted)
+                    .text_color(if expanded {
+                        accent.opacity(0.85)
+                    } else {
+                        muted
+                    })
                     .flex_none(),
                 )
                 .child(
@@ -1597,13 +1888,41 @@ fn render_folder_row(
                         .flex_1()
                         .min_w_0()
                         .text_sm()
+                        .font_weight(FontWeight::MEDIUM)
                         .truncate()
                         .child(name.clone()),
                 )
+                .when(count > 0, |row| {
+                    row.child(
+                        div()
+                            .flex_none()
+                            .invisible()
+                            .group_hover(SAVED_FOLDER_GROUP, |s| s.visible())
+                            .child(
+                                Button::new(("saved-folder-run", ix))
+                                    .ghost()
+                                    .xsmall()
+                                    .icon(Icon::new(IconName::Play).size_3p5())
+                                    .tooltip(tr!("sidebar.saved.menu_run_folder"))
+                                    .on_click(move |_, window, cx| {
+                                        cx.stop_propagation();
+                                        if let Some(ws) = run_quick.upgrade() {
+                                            ws.update(cx, |ws, cx| {
+                                                ws.open_runner(Some(id), window, cx)
+                                            });
+                                        }
+                                    }),
+                            ),
+                    )
+                })
                 .child(
                     div()
                         .flex_none()
-                        .text_xs()
+                        .px_1p5()
+                        .py_0p5()
+                        .rounded_full()
+                        .bg(secondary)
+                        .text_size(px(11.))
                         .text_color(muted)
                         .child(count.to_string()),
                 )
@@ -1743,9 +2062,12 @@ fn render_request_row(
     let active_bg = cx.theme().list_active;
     let hover_bg = cx.theme().list_hover;
     let muted = cx.theme().muted_foreground;
+    let primary = cx.theme().primary;
     let radius = cx.theme().radius;
+    let drop_bg = cx.theme().list_active;
     let id = request.id;
     let badge = request.draft.badge();
+    let badge_fg = badge_color(badge, cx);
     let name: SharedString = request.name.clone().into();
     let tail = tab_title(&request.draft.url);
     let open = weak.clone();
@@ -1758,14 +2080,18 @@ fn render_request_row(
     };
     // 行本身留 2 px 上下间隙，让选中底色成为一个悬浮的圆角块而不是整条色带
     div()
+        .relative()
         .h_11()
         .w_full()
         .py_0p5()
+        .pr_2p5()
+        .children(render_depth_guides(depth, cx))
         .child(
             h_flex()
                 .id(("saved-row", ix))
                 .debug_selector(move || format!("saved-row-{id}"))
-                .group("saved-row")
+                .group(SAVED_ROW_GROUP)
+                .relative()
                 .role(Role::TreeItem)
                 .size_full()
                 // 与同层文件夹行的名字对齐：文件夹行前面有箭头 + 图标
@@ -1774,8 +2100,18 @@ fn render_request_row(
                 .gap_2()
                 .items_center()
                 .rounded(radius)
+                .border_1()
+                .border_color(transparent_black())
+                .cursor_pointer()
                 .when(selected, |row| row.bg(active_bg))
-                .hover(|style| style.bg(hover_bg))
+                .hover(move |style| style.bg(hover_bg))
+                .drag_over::<TreeDrag>(move |style, drag, _, cx| {
+                    if drag.can_drop_into(parent, cx) {
+                        style.bg(drop_bg).border_color(primary.opacity(0.45))
+                    } else {
+                        style
+                    }
+                })
                 .aria_selected(selected)
                 .aria_label(tr!("sidebar.saved.row_aria", name = name.clone()))
                 .on_drag(drag, |drag, _, _, cx| {
@@ -1794,37 +2130,76 @@ fn render_request_row(
                         ws.update(cx, |ws, cx| ws.open_saved(id, window, cx));
                     }
                 })
+                .when(selected, |row| {
+                    row.child(
+                        div()
+                            .absolute()
+                            .left_0()
+                            .top_1p5()
+                            .bottom_1p5()
+                            .w(px(2.5))
+                            .rounded_full()
+                            .bg(primary),
+                    )
+                })
                 .child(
                     div()
-                        .w_12()
                         .flex_none()
-                        .text_xs()
+                        .min_w(px(40.))
+                        .px_1p5()
+                        .py_0p5()
+                        .rounded(radius)
+                        .bg(badge_fg.opacity(0.12))
+                        .text_color(badge_fg)
+                        .text_size(px(10.5))
                         .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(badge_color(badge, cx))
+                        .text_center()
                         .child(badge.label()),
                 )
                 .child(
                     v_flex()
                         .flex_1()
                         .min_w_0()
-                        .child(div().text_sm().truncate().child(name))
+                        .child(
+                            div()
+                                .text_sm()
+                                .when(selected, |d| d.font_weight(FontWeight::MEDIUM))
+                                .truncate()
+                                .child(name),
+                        )
                         .child(div().text_xs().text_color(muted).truncate().child(tail)),
                 )
                 .child(
-                    Button::new(("saved-delete", ix))
-                        .ghost()
-                        .xsmall()
-                        .icon(IconName::Delete)
-                        // Button 只实现 InteractiveElement（非 Stateful），没有
-                        // aria_label；tooltip 就是它对外的可读名字。
-                        .tooltip(tr!("sidebar.saved.delete"))
-                        .on_click(move |_, window, cx| {
-                            // 不让点击冒泡成"打开"
-                            cx.stop_propagation();
-                            if let Some(ws) = delete.upgrade() {
-                                ws.update(cx, |ws, cx| ws.confirm_delete_saved(id, window, cx));
-                            }
-                        }),
+                    div()
+                        .absolute()
+                        .right_1()
+                        .top_0()
+                        .bottom_0()
+                        .flex()
+                        .items_center()
+                        .pl_2()
+                        .rounded(radius)
+                        .bg(if selected { active_bg } else { hover_bg })
+                        .invisible()
+                        .group_hover(SAVED_ROW_GROUP, |s| s.visible())
+                        .child(
+                            Button::new(("saved-delete", ix))
+                                .ghost()
+                                .xsmall()
+                                .icon(IconName::Delete)
+                                // Button 只实现 InteractiveElement（非 Stateful），没有
+                                // aria_label；tooltip 就是它对外的可读名字。
+                                .tooltip(tr!("sidebar.saved.delete"))
+                                .on_click(move |_, window, cx| {
+                                    // 不让点击冒泡成"打开"
+                                    cx.stop_propagation();
+                                    if let Some(ws) = delete.upgrade() {
+                                        ws.update(cx, |ws, cx| {
+                                            ws.confirm_delete_saved(id, window, cx)
+                                        });
+                                    }
+                                }),
+                        ),
                 )
                 // 对象级命令放右键菜单（设计指南）：与行内按钮是同一组动作，
                 // 键盘与辅助技术用户多一条可达路径

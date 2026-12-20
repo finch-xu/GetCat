@@ -202,7 +202,6 @@ sidebar:
     proto_stun_turn: STUN / TURN
     proto_webrtc: WebRTC
     source_saved: Gespeichert
-    source_temp: Temp
     menu_reveal_saved: Gespeicherte Anfrage anzeigen
     time_just_now: gerade eben
     time_mins: "%{n} Min."
@@ -233,6 +232,11 @@ sidebar:
     empty_title: Noch keine gespeicherten Anfragen
     empty_hint_prefix: Drücke
     empty_hint_suffix: um die aktuelle Anfrage zu speichern
+    search_placeholder: Requests oder Ordner suchen…
+    search_aria: Gespeicherte Requests durchsuchen
+    no_match: Keine passenden Requests
+    no_match_hint: Versuchen Sie einen anderen Suchbegriff oder leeren Sie die Suche.
+    clear_search: Suche leeren
     row_aria: "Gespeicherte Anfrage: %{name}"
     delete: Löschen…
     menu_open: Öffnen

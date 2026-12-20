@@ -57,6 +57,177 @@ pub fn visible_rows(
     rows
 }
 
+/// Filters the saved-request tree using case-insensitive whitespace-tokenized AND matching.
+///
+/// - When `query` is empty or whitespace-only, returns [`visible_rows`] unchanged.
+/// - Matching folders include their entire subtree (expanded).
+/// - Matching requests force all of their ancestor folders to appear expanded.
+/// - Folder `count` values reflect the number of included requests in each subtree.
+pub fn filtered_visible_rows(
+    c: &Collections,
+    saved: &[SavedRequest],
+    expanded: &HashSet<Ulid>,
+    query: &str,
+) -> Vec<TreeRow> {
+    let trimmed = query.trim();
+    if trimmed.is_empty() {
+        return visible_rows(c, saved, expanded);
+    }
+    let tokens: Vec<String> = trimmed
+        .split_whitespace()
+        .map(|t| t.to_lowercase())
+        .collect();
+
+    let mut by_folder: HashMap<Option<Ulid>, Vec<usize>> = HashMap::new();
+    for (ix, r) in saved.iter().enumerate() {
+        by_folder
+            .entry(effective_folder(c, r))
+            .or_default()
+            .push(ix);
+    }
+    for list in by_folder.values_mut() {
+        list.sort_by_cached_key(|&ix| (saved[ix].name.to_lowercase(), ix));
+    }
+
+    let matches_text = |text: &str| {
+        let lower = text.to_lowercase();
+        tokens.iter().all(|tok| lower.contains(tok))
+    };
+    let folder_matches = |id: Ulid| c.get(id).is_some_and(|f| matches_text(&f.name));
+    let request_matches = |r: &SavedRequest| {
+        let name = r.name.to_lowercase();
+        let url = r.draft.url.to_lowercase();
+        let badge = r.draft.badge().label().to_lowercase();
+        tokens
+            .iter()
+            .all(|tok| name.contains(tok) || url.contains(tok) || badge.contains(tok))
+    };
+
+    let mut included_requests: HashMap<Option<Ulid>, Vec<usize>> = HashMap::new();
+    let mut included_folders: HashSet<Ulid> = HashSet::new();
+    let mut visited = HashSet::new();
+
+    #[allow(clippy::too_many_arguments)]
+    fn mark_level(
+        c: &Collections,
+        saved: &[SavedRequest],
+        parent: Option<Ulid>,
+        ancestor_matched: bool,
+        by_folder: &HashMap<Option<Ulid>, Vec<usize>>,
+        folder_matches: &impl Fn(Ulid) -> bool,
+        request_matches: &impl Fn(&SavedRequest) -> bool,
+        included_requests: &mut HashMap<Option<Ulid>, Vec<usize>>,
+        included_folders: &mut HashSet<Ulid>,
+        visited: &mut HashSet<Ulid>,
+    ) -> bool {
+        let mut any = false;
+        for folder in c.children(parent) {
+            if !visited.insert(folder.id) {
+                continue;
+            }
+            let self_match = ancestor_matched || folder_matches(folder.id);
+            let child_match = mark_level(
+                c,
+                saved,
+                Some(folder.id),
+                self_match,
+                by_folder,
+                folder_matches,
+                request_matches,
+                included_requests,
+                included_folders,
+                visited,
+            );
+            if self_match || child_match {
+                included_folders.insert(folder.id);
+                any = true;
+            }
+        }
+        if let Some(requests) = by_folder.get(&parent) {
+            let kept: Vec<usize> = requests
+                .iter()
+                .copied()
+                .filter(|&ix| ancestor_matched || request_matches(&saved[ix]))
+                .collect();
+            if !kept.is_empty() {
+                included_requests.insert(parent, kept);
+                any = true;
+            }
+        }
+        any
+    }
+
+    mark_level(
+        c,
+        saved,
+        None,
+        false,
+        &by_folder,
+        &folder_matches,
+        &request_matches,
+        &mut included_requests,
+        &mut included_folders,
+        &mut visited,
+    );
+
+    let counts = subtree_counts(c, &included_requests);
+    let mut rows = Vec::new();
+    let mut push_visited = HashSet::new();
+
+    #[allow(clippy::too_many_arguments)]
+    fn push_filtered_level(
+        c: &Collections,
+        parent: Option<Ulid>,
+        depth: usize,
+        included_folders: &HashSet<Ulid>,
+        included_requests: &HashMap<Option<Ulid>, Vec<usize>>,
+        counts: &HashMap<Ulid, usize>,
+        visited: &mut HashSet<Ulid>,
+        rows: &mut Vec<TreeRow>,
+    ) {
+        for folder in c.children(parent) {
+            if !included_folders.contains(&folder.id) || !visited.insert(folder.id) {
+                continue;
+            }
+            rows.push(TreeRow::Folder {
+                id: folder.id,
+                depth,
+                expanded: true,
+                count: counts.get(&folder.id).copied().unwrap_or(0),
+            });
+            push_filtered_level(
+                c,
+                Some(folder.id),
+                depth + 1,
+                included_folders,
+                included_requests,
+                counts,
+                visited,
+                rows,
+            );
+        }
+        if let Some(requests) = included_requests.get(&parent) {
+            rows.extend(
+                requests
+                    .iter()
+                    .map(|&index| TreeRow::Request { index, depth }),
+            );
+        }
+    }
+
+    push_filtered_level(
+        c,
+        None,
+        0,
+        &included_folders,
+        &included_requests,
+        &counts,
+        &mut push_visited,
+        &mut rows,
+    );
+    rows
+}
+
 #[allow(clippy::too_many_arguments)]
 fn push_level(
     c: &Collections,
@@ -240,5 +411,70 @@ mod tests {
                 (zid, "Z".to_string()),
             ]
         );
+    }
+
+    #[test]
+    fn filtered_rows_empty_query_matches_visible_rows() {
+        let (c, saved, aid, _) = fixture();
+        let expanded = HashSet::from([aid]);
+        assert_eq!(
+            filtered_visible_rows(&c, &saved, &expanded, "   "),
+            visible_rows(&c, &saved, &expanded)
+        );
+    }
+
+    #[test]
+    fn filtered_rows_matching_request_expands_ancestors() {
+        let (c, saved, aid, bid) = fixture();
+        let rows = filtered_visible_rows(&c, &saved, &HashSet::new(), "b1");
+        assert_eq!(
+            rows,
+            vec![
+                TreeRow::Folder {
+                    id: aid,
+                    depth: 0,
+                    expanded: true,
+                    count: 1
+                },
+                TreeRow::Folder {
+                    id: bid,
+                    depth: 1,
+                    expanded: true,
+                    count: 1
+                },
+                TreeRow::Request { index: 1, depth: 2 },
+            ]
+        );
+    }
+
+    #[test]
+    fn filtered_rows_matching_folder_includes_its_subtree() {
+        let (c, saved, aid, bid) = fixture();
+        let rows = filtered_visible_rows(&c, &saved, &HashSet::new(), "a");
+        assert_eq!(
+            rows,
+            vec![
+                TreeRow::Folder {
+                    id: aid,
+                    depth: 0,
+                    expanded: true,
+                    count: 2
+                },
+                TreeRow::Folder {
+                    id: bid,
+                    depth: 1,
+                    expanded: true,
+                    count: 1
+                },
+                TreeRow::Request { index: 1, depth: 2 },
+                TreeRow::Request { index: 2, depth: 1 },
+            ]
+        );
+    }
+
+    #[test]
+    fn filtered_rows_no_match_is_empty() {
+        let (c, saved, _, _) = fixture();
+        assert!(filtered_visible_rows(&c, &saved, &HashSet::new(), "nope-xyz").is_empty());
     }
 }

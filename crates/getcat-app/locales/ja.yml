@@ -202,7 +202,6 @@ sidebar:
     proto_stun_turn: STUN / TURN
     proto_webrtc: WebRTC
     source_saved: 保存済み
-    source_temp: 一時
     menu_reveal_saved: 保存済みで表示
     time_just_now: たった今
     time_mins: "%{n} 分前"
@@ -233,6 +232,11 @@ sidebar:
     empty_title: 保存済みリクエストはまだありません
     empty_hint_prefix: 現在のリクエストは
     empty_hint_suffix: で保存できます
+    search_placeholder: リクエストやフォルダーを検索…
+    search_aria: 保存済みリクエストを検索
+    no_match: 一致するリクエストがありません
+    no_match_hint: 別のキーワードを試すか、検索を解除してください。
+    clear_search: 検索を解除
     row_aria: 保存済みリクエスト：%{name}
     delete: 削除…
     menu_open: 開く

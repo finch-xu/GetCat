@@ -202,7 +202,6 @@ sidebar:
     proto_stun_turn: STUN / TURN
     proto_webrtc: WebRTC
     source_saved: 已保存
-    source_temp: 临时
     menu_reveal_saved: 在已保存中定位
     time_just_now: 刚刚
     time_mins: "%{n} 分钟前"
@@ -233,6 +232,11 @@ sidebar:
     empty_title: 尚无已保存的请求
     empty_hint_prefix: 按
     empty_hint_suffix: 保存当前请求
+    search_placeholder: 搜索请求或文件夹…
+    search_aria: 搜索已保存请求
+    no_match: 没有匹配的请求
+    no_match_hint: 请尝试其他关键词或清除搜索。
+    clear_search: 清除搜索
     row_aria: 已保存请求：%{name}
     delete: 删除…
     menu_open: 打开

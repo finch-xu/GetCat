@@ -5274,6 +5274,15 @@ fn switching_language_updates_all_persistent_placeholders(cx: &mut TestAppContex
         );
         assert_eq!(
             ws.read(app)
+                .saved_search
+                .read(app)
+                .presentation()
+                .placeholder()
+                .as_ref(),
+            rust_i18n::t!("sidebar.saved.search_placeholder", locale = "zh-CN").as_ref()
+        );
+        assert_eq!(
+            ws.read(app)
                 .palette
                 .as_ref()
                 .unwrap()
@@ -7023,6 +7032,85 @@ fn saved_tree_draws_nested_folders_with_uniform_rows(cx: &mut TestAppContext) {
             .collect();
         assert_eq!(depths, vec![0, 1, 2, 0]);
     });
+}
+
+#[gpui_kit::test]
+fn saved_search_filters_tree_and_draws(cx: &mut TestAppContext) {
+    let (ws, cx, _store, _dir) = workspace_in_root_window(cx);
+    let (_a, _b, deep, _loose) = tree_fixture(&ws, cx);
+    draw_window(cx);
+
+    // Search for nested request name -> ancestors expand automatically and row draws.
+    cx.update(|window, cx| {
+        let search = ws.read(cx).saved_search.clone();
+        search.update(cx, |s, cx| {
+            s.set_value("deep", window, cx);
+            cx.emit(InputEvent::Change);
+        });
+    });
+    draw_window(cx);
+    cx.read(|app| {
+        let rows = ws.read(app).tree_rows(app);
+        assert_eq!(rows.len(), 3, "A, B, and deep request should be visible");
+    });
+    assert!(cx.debug_bounds(leak(format!("saved-row-{deep}"))).is_some());
+
+    // Search with no matches draws empty-match state cleanly.
+    cx.update(|window, cx| {
+        let search = ws.read(cx).saved_search.clone();
+        search.update(cx, |s, cx| {
+            s.set_value("zzzz-no-match", window, cx);
+            cx.emit(InputEvent::Change);
+        });
+    });
+    draw_window(cx);
+    cx.read(|app| assert!(ws.read(app).tree_rows(app).is_empty()));
+
+    // Clear search restores collapsed tree.
+    cx.update(|window, cx| ws.update(cx, |ws, cx| ws.clear_saved_search(window, cx)));
+    draw_window(cx);
+    cx.read(|app| assert_eq!(ws.read(app).tree_rows(app).len(), 2));
+}
+
+#[gpui_kit::test]
+fn history_cards_and_compare_mark_draw_cleanly(cx: &mut TestAppContext) {
+    let (ws, cx, _store, _dir) = workspace_in_root_window(cx);
+    let saved_id = Ulid::generate();
+    let mut saved_entry =
+        history_fixture(Method::Post, "https://api.example.com/v1/orders", Some(200));
+    saved_entry.saved_id = Some(saved_id);
+    saved_entry.saved_name = Some("Create Order".into());
+    saved_entry.env_name = Some("Production Environment".into());
+    saved_entry.duration_ms = 142;
+    let marked_id = saved_entry.id;
+
+    let mut temp_entry = history_fixture(Method::Get, "http://127.0.0.1:8765/health", None);
+    temp_entry.env_name = Some("Local".into());
+    temp_entry.duration_ms = 30;
+
+    cx.update(|_, cx| {
+        ws.update(cx, |ws, cx| {
+            ws.record_history(saved_entry, cx);
+            ws.record_history(temp_entry, cx);
+            ws.mark_history_for_compare(marked_id, cx);
+            ws.open_sidebar_section(SidebarSection::History, cx);
+        });
+    });
+    draw_window(cx);
+
+    // Search with no match renders empty-match card cleanly and clears back.
+    cx.update(|window, cx| {
+        let search = ws.read(cx).history_search.clone();
+        search.update(cx, |s, cx| {
+            s.set_value("zzzz-no-match", window, cx);
+            cx.emit(InputEvent::Change);
+        });
+    });
+    cx.read(|app| assert!(ws.read(app).visible_history_indices().is_empty()));
+    draw_window(cx);
+    cx.update(|window, cx| ws.update(cx, |ws, cx| ws.clear_history_filters_and_search(window, cx)));
+    cx.read(|app| assert_eq!(ws.read(app).visible_history_indices().len(), 2));
+    draw_window(cx);
 }
 
 fn drag(cx: &mut VisualTestContext, from: Point<Pixels>, to: Point<Pixels>) {

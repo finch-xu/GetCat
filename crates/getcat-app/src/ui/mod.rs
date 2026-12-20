@@ -51,20 +51,20 @@ use std::time::Duration;
 
 use getcat_core::model::{RenderMode, RequestBadge, utc_second_label, utc_ymd};
 use gpui_kit::base::{
-    MotionStatus, ResizablePanelGroup, ResizeHandleState, Transition, TransitionId, spring,
-    transition, transition_with_status,
+    MotionStatus, ResizablePanelGroup, ResizeHandleContext, ResizeHandleState, Transition,
+    TransitionId, spring, transition, transition_with_status,
 };
 use gpui_kit::component::{
     ActiveTheme, IconName, IconNamed as _, Sizable,
     button::Button,
     menu::{DropdownMenu as _, PopupMenuItem},
-    resizable::resize_handle_appearance,
     resolve_icon_path,
 };
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    Anchor, App, Axis, Context, Div, Easing, ElementId, FontWeight, Hsla, IntoElement,
-    ParentElement as _, SharedString, Styled as _, Svg, TimedTransformation, Transformation,
-    Window, div, svg,
+    Anchor, AnyElement, App, Axis, Context, Div, Easing, ElementId, FontWeight, Hsla, IntoElement,
+    ParentElement as _, Pixels, SharedString, Styled as _, Svg, TimedTransformation,
+    Transformation, Window, deferred, div, px, svg,
 };
 
 use crate::i18n::tr;
@@ -330,21 +330,81 @@ pub fn card(cx: &App) -> Div {
         .overflow_hidden()
 }
 
-/// 卡片之间的分栏：静止时不画分隔线——两张卡片之间的缝本身就是分隔，再压一条
-/// 1 px 细线反而显脏；悬停 / 按下 / 拖动时才交回上游外观（细线 + 指示条）。
+/// Resizable split between floating cards: leaves the gap completely clean at rest (Style A),
+/// and smoothly reveals a centered rounded grab pill on hover, press, or drag.
+///
+/// Returning `Some(...)` even when `Idle` is essential: returning `None` falls back to
+/// `gpui-base`'s built-in 1 px full-height border line.
 pub fn card_gap_resizable(id: impl Into<ElementId>, axis: Axis) -> ResizablePanelGroup {
-    let appearance = resize_handle_appearance();
     let group = match axis {
         Axis::Horizontal => gpui_kit::base::h_resizable(id),
         Axis::Vertical => gpui_kit::base::v_resizable(id),
     };
-    group.with_handle_appearance(Rc::new(move |handle, window, cx| {
-        if handle.state() == ResizeHandleState::Idle {
-            None
-        } else {
-            appearance(handle, window, cx)
-        }
+    group.with_handle_appearance(Rc::new(|handle, window, cx| {
+        Some(render_card_gap_handle(handle, window, cx))
     }))
+}
+
+fn render_card_gap_handle(
+    handle: &ResizeHandleContext,
+    window: &mut Window,
+    cx: &mut App,
+) -> AnyElement {
+    const INDICATOR_THICKNESS: Pixels = px(3.);
+    let axis = handle.axis();
+    let (target_length, target_opacity) = match handle.state() {
+        ResizeHandleState::Idle => (px(0.), 0.),
+        ResizeHandleState::Hovered => (px(20.), 0.35),
+        ResizeHandleState::Pressed => (px(28.), 0.6),
+        ResizeHandleState::Dragging => (px(44.), 0.9),
+    };
+    let motion = cx.theme().motion_tokens();
+    let policy = Transition::new(motion.duration_fast).easing(motion.easing_move.clone());
+    let length = transition(
+        "card-gap-handle-length",
+        target_length,
+        policy.clone(),
+        window,
+        cx,
+    );
+    let opacity = transition(
+        "card-gap-handle-opacity",
+        target_opacity,
+        policy,
+        window,
+        cx,
+    )
+    .clamp(0., 1.);
+
+    div()
+        .flex_none()
+        .flex()
+        .map(|band| match axis {
+            Axis::Horizontal => band.w(px(1.)).h_full().items_center(),
+            Axis::Vertical => band.h(px(1.)).w_full().items_start().justify_center(),
+        })
+        .when(length > px(0.5), |band| {
+            let pill = div()
+                .flex_none()
+                .rounded_full()
+                .bg(cx.theme().muted_foreground)
+                .opacity(opacity)
+                .map(|p| match axis {
+                    Axis::Horizontal => p
+                        .w(INDICATOR_THICKNESS)
+                        .h(length)
+                        .ml((INDICATOR_THICKNESS - px(1.)) * -0.5),
+                    Axis::Vertical => p
+                        .h(INDICATOR_THICKNESS)
+                        .w(length)
+                        .mt((INDICATOR_THICKNESS - px(1.)) * -0.5),
+                });
+            band.child(match handle.edge() {
+                Some(_) => deferred(pill).into_any_element(),
+                None => pill.into_any_element(),
+            })
+        })
+        .into_any_element()
 }
 
 /// 发送时 logo 晃一下的总时长。
