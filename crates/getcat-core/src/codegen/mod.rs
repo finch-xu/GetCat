@@ -120,6 +120,52 @@ pub fn generate_named(
     if kind == RequestKind::StunTurn {
         return Ok(crate::stun::format_cli_command(draft));
     }
+    if kind == RequestKind::S3 {
+        let s = &draft.s3;
+        let query = s.operation.default_query(&s.prefix);
+        let bucket = if s.operation.needs_bucket() {
+            s.bucket.as_str()
+        } else {
+            ""
+        };
+        let key = s.operation.needs_key().then_some(s.object_key.as_str());
+        let url = crate::storage::s3::build_s3_url(
+            &s.endpoint,
+            bucket,
+            key,
+            s.path_style,
+            query.as_deref(),
+        )
+        .map(|u| u.to_string())
+        .unwrap_or_else(|_| draft.url.clone());
+        return Ok(crate::storage::format_curl(
+            s.operation.method(),
+            &url,
+            &[],
+            None,
+        ));
+    }
+    if kind == RequestKind::WebDav {
+        let d = &draft.webdav;
+        let base = draft.url.trim().trim_end_matches('/');
+        let rel = d.target_path.trim().trim_start_matches('/');
+        let url = if rel.is_empty() {
+            format!("{base}/")
+        } else {
+            format!("{base}/{rel}")
+        };
+        let mut headers = Vec::new();
+        if d.method.uses_depth() {
+            headers.push(("Depth".into(), d.depth.as_str().into()));
+        }
+        let body = (!d.xml_body.trim().is_empty()).then_some(d.xml_body.as_str());
+        return Ok(crate::storage::format_curl(
+            d.method.as_str(),
+            &url,
+            &headers,
+            body,
+        ));
+    }
     if kind == RequestKind::WebRtc {
         return Ok(crate::webrtc::format_cli_command(draft));
     }
@@ -204,6 +250,8 @@ mod tests {
             mqtt: crate::model::MqttSettings::default(),
             stun_turn: crate::model::StunTurnSettings::default(),
             webrtc: crate::model::WebRtcSettings::default(),
+            s3: crate::model::S3Settings::default(),
+            webdav: crate::model::WebDavSettings::default(),
             ws_messages: Vec::new(),
             options: Default::default(),
         }

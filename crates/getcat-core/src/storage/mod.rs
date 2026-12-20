@@ -5,6 +5,7 @@
 //! extra cryptographic stacks.
 
 pub mod s3;
+pub mod webdav;
 pub mod xml;
 
 use serde::{Deserialize, Serialize};

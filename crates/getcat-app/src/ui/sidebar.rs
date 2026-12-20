@@ -1433,6 +1433,8 @@ fn protocol_label(p: HistoryProtocol) -> SharedString {
         HistoryProtocol::Mqtt => tr!("sidebar.history.proto_mqtt"),
         HistoryProtocol::StunTurn => tr!("sidebar.history.proto_stun_turn"),
         HistoryProtocol::WebRtc => tr!("sidebar.history.proto_webrtc"),
+        HistoryProtocol::S3 => SharedString::from("S3"),
+        HistoryProtocol::WebDav => SharedString::from("WebDAV"),
     }
 }
 

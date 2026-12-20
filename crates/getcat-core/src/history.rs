@@ -25,10 +25,12 @@ pub enum HistoryProtocol {
     Mqtt,
     StunTurn,
     WebRtc,
+    S3,
+    WebDav,
 }
 
 impl HistoryProtocol {
-    pub const ALL: [HistoryProtocol; 11] = [
+    pub const ALL: [HistoryProtocol; 13] = [
         HistoryProtocol::Http,
         HistoryProtocol::Sse,
         HistoryProtocol::GraphQl,
@@ -40,6 +42,8 @@ impl HistoryProtocol {
         HistoryProtocol::Mqtt,
         HistoryProtocol::StunTurn,
         HistoryProtocol::WebRtc,
+        HistoryProtocol::S3,
+        HistoryProtocol::WebDav,
     ];
 
     pub fn classify(entry: &HistoryEntry) -> HistoryProtocol {
@@ -52,6 +56,8 @@ impl HistoryProtocol {
             RequestKind::Mqtt => HistoryProtocol::Mqtt,
             RequestKind::StunTurn => HistoryProtocol::StunTurn,
             RequestKind::WebRtc => HistoryProtocol::WebRtc,
+            RequestKind::S3 => HistoryProtocol::S3,
+            RequestKind::WebDav => HistoryProtocol::WebDav,
             RequestKind::Http => {
                 if entry.is_sse {
                     HistoryProtocol::Sse
@@ -77,6 +83,8 @@ impl HistoryProtocol {
             "mqtt" => Some(HistoryProtocol::Mqtt),
             "stun" | "turn" | "stun-turn" | "stun_turn" => Some(HistoryProtocol::StunTurn),
             "webrtc" | "rtc" => Some(HistoryProtocol::WebRtc),
+            "s3" => Some(HistoryProtocol::S3),
+            "webdav" | "dav" => Some(HistoryProtocol::WebDav),
             _ => None,
         }
     }

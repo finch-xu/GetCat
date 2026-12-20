@@ -430,6 +430,8 @@ impl Workspace {
         let mut mqtt_count = 0usize;
         let mut stun_count = 0usize;
         let mut rtc_count = 0usize;
+        let mut s3_count = 0usize;
+        let mut dav_count = 0usize;
         for req in saved.iter() {
             match req.draft.kind {
                 RequestKind::Http => http_count += 1,
@@ -441,6 +443,8 @@ impl Workspace {
                 RequestKind::Mqtt => mqtt_count += 1,
                 RequestKind::StunTurn => stun_count += 1,
                 RequestKind::WebRtc => rtc_count += 1,
+                RequestKind::S3 => s3_count += 1,
+                RequestKind::WebDav => dav_count += 1,
             }
         }
         let mut parts = vec![
@@ -463,6 +467,12 @@ impl Workspace {
         }
         if rtc_count > 0 {
             parts.push(format!("RTC {rtc_count}"));
+        }
+        if s3_count > 0 {
+            parts.push(format!("S3 {s3_count}"));
+        }
+        if dav_count > 0 {
+            parts.push(format!("DAV {dav_count}"));
         }
         let req_detail: SharedString = parts.join(" · ").into();
 

@@ -52,7 +52,9 @@ impl HeaderCategory {
             | RequestKind::SocketIo
             | RequestKind::Mqtt
             | RequestKind::StunTurn
-            | RequestKind::WebRtc => Self::ALL,
+            | RequestKind::WebRtc
+            | RequestKind::S3
+            | RequestKind::WebDav => Self::ALL,
             RequestKind::WebSocket => [
                 HeaderCategory::WebSocket,
                 HeaderCategory::Auth,
@@ -130,7 +132,9 @@ pub fn is_managed_header(kind: RequestKind, name: &str) -> bool {
         | RequestKind::Diagnostics
         | RequestKind::Mqtt
         | RequestKind::StunTurn
-        | RequestKind::WebRtc => false,
+        | RequestKind::WebRtc
+        | RequestKind::S3
+        | RequestKind::WebDav => false,
         RequestKind::Grpc => [
             "content-type",
             "te",

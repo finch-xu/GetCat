@@ -1029,6 +1029,8 @@ impl RequestTab {
             RequestKind::Mqtt => RequestBadge::Mqtt,
             RequestKind::StunTurn => RequestBadge::StunTurn,
             RequestKind::WebRtc => RequestBadge::WebRtc,
+            RequestKind::S3 => RequestBadge::S3,
+            RequestKind::WebDav => RequestBadge::WebDav,
         }
     }
 
@@ -1094,6 +1096,7 @@ impl RequestTab {
             RequestKind::Mqtt => self.mqtt_reset(cx),
             RequestKind::StunTurn => self.stun_turn_reset(cx),
             RequestKind::WebRtc => self.webrtc_reset(cx),
+            RequestKind::S3 | RequestKind::WebDav => {}
             RequestKind::Http => self.gql_sub.reset(),
         }
     }
@@ -1702,6 +1705,8 @@ impl RequestTab {
             mqtt: self.mqtt_settings.clone(),
             stun_turn: self.stun_turn_settings.clone(),
             webrtc: self.webrtc_settings.clone(),
+            s3: Default::default(),
+            webdav: Default::default(),
             ws_messages: self.ws_templates.clone(),
             options: self.options,
         }

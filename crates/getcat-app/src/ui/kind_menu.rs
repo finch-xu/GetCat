@@ -206,6 +206,7 @@ fn current_index(kind: RequestKind, method: Method) -> usize {
         RequestKind::WebRtc => 14,
         RequestKind::Diagnostics => 15,
         RequestKind::StunTurn => 16,
+        RequestKind::S3 | RequestKind::WebDav => 0,
     }
 }
 

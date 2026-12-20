@@ -797,6 +797,12 @@ pub struct RequestDraft {
     /// WebRTC session settings (only meaningful when `kind` is `WebRtc`).
     #[serde(default, skip_serializing_if = "WebRtcSettings::is_default")]
     pub webrtc: WebRtcSettings,
+    /// S3-compatible object storage settings (only meaningful when `kind` is `S3`).
+    #[serde(default, skip_serializing_if = "S3Settings::is_default")]
+    pub s3: S3Settings,
+    /// WebDAV settings (only meaningful when `kind` is `WebDav`).
+    #[serde(default, skip_serializing_if = "WebDavSettings::is_default")]
+    pub webdav: WebDavSettings,
     /// WebSocket 消息模板（URL 为 ws:// / wss:// 时使用）；空时不写进 JSON。
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub ws_messages: Vec<WsTemplate>,
@@ -820,6 +826,9 @@ pub enum RequestKind {
     Mqtt,
     StunTurn,
     WebRtc,
+    S3,
+    #[serde(rename = "webdav")]
+    WebDav,
 }
 
 impl RequestKind {
@@ -1457,6 +1466,8 @@ pub enum RequestBadge {
     Mqtt,
     StunTurn,
     WebRtc,
+    S3,
+    WebDav,
 }
 
 impl RequestBadge {
@@ -1471,6 +1482,8 @@ impl RequestBadge {
             RequestBadge::Mqtt => "MQTT",
             RequestBadge::StunTurn => "STUN",
             RequestBadge::WebRtc => "RTC",
+            RequestBadge::S3 => "S3",
+            RequestBadge::WebDav => "DAV",
         }
     }
 
@@ -1504,7 +1517,122 @@ impl RequestDraft {
             RequestKind::Mqtt => RequestBadge::Mqtt,
             RequestKind::StunTurn => RequestBadge::StunTurn,
             RequestKind::WebRtc => RequestBadge::WebRtc,
+            RequestKind::S3 => RequestBadge::S3,
+            RequestKind::WebDav => RequestBadge::WebDav,
         }
+    }
+}
+
+/// Settings for an S3-compatible object storage request/browser tab.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct S3Settings {
+    #[serde(default)]
+    pub provider: crate::sync::S3ProviderPreset,
+    #[serde(default)]
+    pub endpoint: String,
+    #[serde(default)]
+    pub bucket: String,
+    #[serde(default)]
+    pub prefix: String,
+    #[serde(default = "default_s3_settings_region")]
+    pub region: String,
+    #[serde(default)]
+    pub path_style: bool,
+    #[serde(default)]
+    pub account_id: String,
+    #[serde(default)]
+    pub jurisdiction: crate::storage::s3::S3Jurisdiction,
+    #[serde(default)]
+    pub bucket_scoped: bool,
+    #[serde(default)]
+    pub public_base_url: String,
+    #[serde(default)]
+    pub access_key: String,
+    #[serde(default)]
+    pub secret_key: String,
+    #[serde(default)]
+    pub session_token: String,
+    #[serde(default)]
+    pub operation: crate::storage::s3::S3Operation,
+    #[serde(default)]
+    pub object_key: String,
+}
+
+fn default_s3_settings_region() -> String {
+    "us-east-1".into()
+}
+
+impl Default for S3Settings {
+    fn default() -> Self {
+        Self {
+            provider: crate::sync::S3ProviderPreset::AwsS3,
+            endpoint: "https://s3.us-east-1.amazonaws.com".into(),
+            bucket: String::new(),
+            prefix: String::new(),
+            region: default_s3_settings_region(),
+            path_style: false,
+            account_id: String::new(),
+            jurisdiction: crate::storage::s3::S3Jurisdiction::Default,
+            bucket_scoped: false,
+            public_base_url: String::new(),
+            access_key: String::new(),
+            secret_key: String::new(),
+            session_token: String::new(),
+            operation: crate::storage::s3::S3Operation::ListObjectsV2,
+            object_key: String::new(),
+        }
+    }
+}
+
+impl S3Settings {
+    pub fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
+/// Settings for a WebDAV request/browser tab.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WebDavSettings {
+    #[serde(default)]
+    pub preset: crate::storage::webdav::WebDavPreset,
+    #[serde(default)]
+    pub auth_mode: crate::storage::webdav::WebDavAuthMode,
+    #[serde(default)]
+    pub username: String,
+    #[serde(default)]
+    pub password: String,
+    #[serde(default)]
+    pub method: crate::storage::webdav::WebDavMethod,
+    #[serde(default)]
+    pub depth: crate::storage::webdav::WebDavDepth,
+    #[serde(default)]
+    pub target_path: String,
+    #[serde(default = "default_webdav_xml_body")]
+    pub xml_body: String,
+}
+
+fn default_webdav_xml_body() -> String {
+    crate::storage::webdav::DEFAULT_PROPFIND_BODY.to_string()
+}
+
+impl Default for WebDavSettings {
+    fn default() -> Self {
+        Self {
+            preset: crate::storage::webdav::WebDavPreset::Nextcloud,
+            auth_mode: crate::storage::webdav::WebDavAuthMode::Basic,
+            username: String::new(),
+            password: String::new(),
+            method: crate::storage::webdav::WebDavMethod::Propfind,
+            depth: crate::storage::webdav::WebDavDepth::One,
+            target_path: String::new(),
+            xml_body: default_webdav_xml_body(),
+        }
+    }
+}
+
+impl WebDavSettings {
+    pub fn is_default(&self) -> bool {
+        *self == Self::default()
     }
 }
 
@@ -2556,6 +2684,8 @@ mod tests {
             mqtt: MqttSettings::default(),
             stun_turn: StunTurnSettings::default(),
             webrtc: WebRtcSettings::default(),
+            s3: S3Settings::default(),
+            webdav: WebDavSettings::default(),
             ws_messages: vec![WsTemplate {
                 name: "ping".into(),
                 text: r#"{"op":"ping"}"#.into(),
@@ -3634,5 +3764,67 @@ mod tests {
             let back: AppSettings = serde_json::from_str(&json).unwrap();
             assert_eq!(back.color_scheme, scheme);
         }
+    }
+
+    #[test]
+    fn s3_and_webdav_kinds_and_settings_round_trip() {
+        let default_json = serde_json::to_value(RequestDraft::default()).unwrap();
+        assert!(default_json.get("s3").is_none());
+        assert!(default_json.get("webdav").is_none());
+
+        let s3_draft = RequestDraft {
+            kind: RequestKind::S3,
+            url: "https://acct.r2.cloudflarestorage.com".into(),
+            s3: S3Settings {
+                provider: crate::sync::S3ProviderPreset::CloudflareR2,
+                endpoint: "https://acct.r2.cloudflarestorage.com".into(),
+                bucket: "cdn-assets".into(),
+                prefix: "uploads/".into(),
+                region: "auto".into(),
+                path_style: true,
+                account_id: "acct".into(),
+                jurisdiction: crate::storage::s3::S3Jurisdiction::Eu,
+                bucket_scoped: true,
+                public_base_url: "https://cdn.example.com".into(),
+                access_key: "AK".into(),
+                secret_key: String::new(),
+                session_token: String::new(),
+                operation: crate::storage::s3::S3Operation::ListObjectsV2,
+                object_key: "uploads/a.json".into(),
+            },
+            ..Default::default()
+        };
+        assert_eq!(s3_draft.badge(), RequestBadge::S3);
+        assert_eq!(s3_draft.badge().label(), "S3");
+        let s3_json = serde_json::to_value(&s3_draft).unwrap();
+        assert_eq!(s3_json["kind"], "s3");
+        assert_eq!(
+            serde_json::from_value::<RequestDraft>(s3_json).unwrap(),
+            s3_draft
+        );
+
+        let dav_draft = RequestDraft {
+            kind: RequestKind::WebDav,
+            url: "https://dav.example.com/files/".into(),
+            webdav: WebDavSettings {
+                preset: crate::storage::webdav::WebDavPreset::Synology,
+                auth_mode: crate::storage::webdav::WebDavAuthMode::Digest,
+                username: "alice".into(),
+                password: String::new(),
+                method: crate::storage::webdav::WebDavMethod::Propfind,
+                depth: crate::storage::webdav::WebDavDepth::One,
+                target_path: "docs/".into(),
+                xml_body: "<D:propfind/>".into(),
+            },
+            ..Default::default()
+        };
+        assert_eq!(dav_draft.badge(), RequestBadge::WebDav);
+        assert_eq!(dav_draft.badge().label(), "DAV");
+        let dav_json = serde_json::to_value(&dav_draft).unwrap();
+        assert_eq!(dav_json["kind"], "webdav");
+        assert_eq!(
+            serde_json::from_value::<RequestDraft>(dav_json).unwrap(),
+            dav_draft
+        );
     }
 }

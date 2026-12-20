@@ -1258,6 +1258,8 @@ fn parse_request_kind(raw: &str) -> Option<RequestKind> {
         "mqtt" => Some(RequestKind::Mqtt),
         "stun_turn" | "stun" | "turn" => Some(RequestKind::StunTurn),
         "webrtc" | "rtc" => Some(RequestKind::WebRtc),
+        "s3" => Some(RequestKind::S3),
+        "webdav" | "dav" => Some(RequestKind::WebDav),
         _ => None,
     }
 }
@@ -1273,6 +1275,8 @@ fn request_kind_label(kind: RequestKind) -> &'static str {
         RequestKind::Mqtt => "mqtt",
         RequestKind::StunTurn => "stun_turn",
         RequestKind::WebRtc => "webrtc",
+        RequestKind::S3 => "s3",
+        RequestKind::WebDav => "webdav",
     }
 }
 

@@ -422,6 +422,24 @@ pub fn resolve_draft(draft: RequestDraft, ctx: &VarContext) -> Resolved {
                 r.resolve_in(&mut server.credential);
             }
         }
+        RequestKind::S3 => {
+            r.resolve_in(&mut out.s3.endpoint);
+            r.resolve_in(&mut out.s3.bucket);
+            r.resolve_in(&mut out.s3.prefix);
+            r.resolve_in(&mut out.s3.region);
+            r.resolve_in(&mut out.s3.account_id);
+            r.resolve_in(&mut out.s3.public_base_url);
+            r.resolve_in(&mut out.s3.access_key);
+            r.resolve_in(&mut out.s3.secret_key);
+            r.resolve_in(&mut out.s3.session_token);
+            r.resolve_in(&mut out.s3.object_key);
+        }
+        RequestKind::WebDav => {
+            r.resolve_in(&mut out.webdav.username);
+            r.resolve_in(&mut out.webdav.password);
+            r.resolve_in(&mut out.webdav.target_path);
+            r.resolve_in(&mut out.webdav.xml_body);
+        }
         RequestKind::Http | RequestKind::WebSocket | RequestKind::Diagnostics => {}
     }
     for post in out.post_ops.iter_mut().filter(|o| o.enabled) {

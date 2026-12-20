@@ -1659,6 +1659,8 @@ fn load_draft_restores_every_body_kind_without_dirtying(cx: &mut TestAppContext)
             mqtt: Default::default(),
             stun_turn: Default::default(),
             webrtc: Default::default(),
+            s3: Default::default(),
+            webdav: Default::default(),
             ws_messages: vec![getcat_core::model::WsTemplate {
                 name: "hi".into(),
                 text: "hello".into(),

@@ -288,6 +288,8 @@ impl Collected {
                 mqtt: crate::model::MqttSettings::default(),
                 stun_turn: crate::model::StunTurnSettings::default(),
                 webrtc: crate::model::WebRtcSettings::default(),
+                s3: crate::model::S3Settings::default(),
+                webdav: crate::model::WebDavSettings::default(),
                 ws_messages: Vec::new(),
                 options: self.options,
             },
