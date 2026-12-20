@@ -40,6 +40,7 @@ use crate::ui::global_headers_sheet::GLOBAL_HEADERS_SHEET_WIDTH;
 use crate::ui::import_sheet::{IMPORT_SHEET_WIDTH, collection_import_button};
 use crate::ui::model_compare_sheet::MODEL_COMPARE_SHEET_WIDTH;
 use crate::ui::runner_sheet::RUNNER_SHEET_WIDTH;
+use crate::ui::schedules_sheet::SCHEDULES_SHEET_WIDTH;
 use crate::ui::settings_dialog::SettingsPage;
 use crate::ui::variables_sheet::VARIABLES_SHEET_WIDTH;
 
@@ -52,6 +53,7 @@ impl ToolSection {
             ToolSection::Variables => tr!("tools.variables.title"),
             ToolSection::Cookies => tr!("cookies.title"),
             ToolSection::Runner => tr!("runner.title"),
+            ToolSection::Schedules => tr!("schedules.title"),
             ToolSection::ModelCompare => tr!("model_compare.title"),
             ToolSection::FolderSettings => tr!("folder_settings.title"),
             ToolSection::Compare => tr!("compare.title"),
@@ -67,6 +69,7 @@ impl ToolSection {
             ToolSection::Variables => VARIABLES_SHEET_WIDTH,
             ToolSection::Cookies => COOKIES_SHEET_WIDTH,
             ToolSection::Runner => RUNNER_SHEET_WIDTH,
+            ToolSection::Schedules => SCHEDULES_SHEET_WIDTH,
             ToolSection::ModelCompare => MODEL_COMPARE_SHEET_WIDTH,
             ToolSection::FolderSettings => FOLDER_SETTINGS_SHEET_WIDTH,
             ToolSection::Compare => COMPARE_SHEET_WIDTH,
@@ -83,6 +86,7 @@ impl ToolSection {
             ToolSection::Variables => Icon::empty().path(ICON_BRACES),
             ToolSection::Cookies => Icon::empty().path(ICON_COOKIE),
             ToolSection::Runner => Icon::new(IconName::Play),
+            ToolSection::Schedules => Icon::new(gpui_kit::assets::IconName::Clock),
             ToolSection::ModelCompare => Icon::empty().path(ICON_COLUMNS),
             ToolSection::FolderSettings => Icon::new(IconName::Settings),
             ToolSection::Compare => Icon::new(IconName::Copy),
@@ -114,7 +118,19 @@ impl Workspace {
             .bg(cx.theme().sidebar)
             .children(ToolSection::ALL.iter().map(|section| {
                 let section = *section;
-                Button::new(("rail-tool", section as usize))
+                let sched_dot = if section == ToolSection::Schedules {
+                    let s = self.schedules.read(cx);
+                    if s.has_recent_failure() {
+                        Some(cx.theme().danger)
+                    } else if s.enabled_count() > 0 {
+                        Some(cx.theme().success)
+                    } else {
+                        None
+                    }
+                } else {
+                    None
+                };
+                let btn = Button::new(("rail-tool", section as usize))
                     .ghost()
                     .selected(active_tool == Some(section))
                     .icon(section.icon().size_4())
@@ -124,7 +140,21 @@ impl Workspace {
                     .tooltip(section.title())
                     .on_click(cx.listener(move |this, _, window, cx| {
                         this.open_tool_section(section, window, cx)
-                    }))
+                    }));
+                div()
+                    .relative()
+                    .child(btn)
+                    .when_some(sched_dot, |d, color| {
+                        d.child(
+                            div()
+                                .absolute()
+                                .top_1()
+                                .right_1()
+                                .size_1p5()
+                                .rounded_full_style(cx)
+                                .bg(color),
+                        )
+                    })
             }))
             .child(div().flex_1())
             .when_some(update_hint, |rail, (version, staged)| {
@@ -169,6 +199,10 @@ impl Workspace {
                 .map_or_else(|| div().into_any_element(), |s| s.into_any_element()),
             ToolSection::Runner => self
                 .runner_sheet
+                .clone()
+                .map_or_else(|| div().into_any_element(), |s| s.into_any_element()),
+            ToolSection::Schedules => self
+                .schedules_sheet
                 .clone()
                 .map_or_else(|| div().into_any_element(), |s| s.into_any_element()),
             ToolSection::ModelCompare => self

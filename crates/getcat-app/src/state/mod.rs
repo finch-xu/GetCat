@@ -15,6 +15,7 @@ pub mod request_tab;
 pub mod response;
 pub mod response_filter;
 pub mod runner;
+pub mod schedules;
 pub mod settings;
 pub mod socketio;
 pub mod storage;

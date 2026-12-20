@@ -18,7 +18,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use crate::i18n::tr;
-use crate::state::request_tab::RequestTab;
+use crate::state::request_tab::{RequestSection, RequestTab};
 
 /// 收起来显示在按钮上的短标签。协议名照写，只有 `Auto` 需要本地化。
 fn version_label(pref: HttpVersionPref) -> SharedString {
@@ -198,6 +198,22 @@ fn render_content(tab: &WeakEntity<RequestTab>, cx: &App) -> AnyElement {
             .child(field_hint(tr!("request_options.disable_pq_desc"), cx).pl_6())
     };
 
+    let all_settings = {
+        let tab = tab.clone();
+        Button::new("request-options-all-settings")
+            .ghost()
+            .xsmall()
+            .label(tr!("request_options.all_settings"))
+            .on_click(move |_, _, cx| {
+                if let Some(t) = tab.upgrade() {
+                    t.update(cx, |t, cx| {
+                        t.request_section = RequestSection::Settings;
+                        cx.notify();
+                    });
+                }
+            })
+    };
+
     let reset = {
         let tab = tab.clone();
         Button::new("request-options-reset")
@@ -269,7 +285,7 @@ fn render_content(tab: &WeakEntity<RequestTab>, cx: &App) -> AnyElement {
                 .child(fresh)
                 .child(no_pq),
         )
-        .child(h_flex().justify_end().child(reset))
+        .child(h_flex().justify_between().child(all_settings).child(reset))
         .into_any_element()
 }
 

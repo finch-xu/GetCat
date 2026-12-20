@@ -63,6 +63,7 @@ use crate::state::palette::{Candidate, PaletteCommand, PaletteGroup, PaletteItem
 use crate::state::request_tab::{ActivityPulse, CompletedRequest, RequestTab, SendPulse};
 use crate::state::response::ResponseState;
 use crate::state::runner::RunPhase;
+use crate::state::schedules::{SchedulesEvent, SchedulesState};
 use crate::state::settings;
 use crate::state::store::{banner, store};
 use crate::state::update;
@@ -82,6 +83,7 @@ use crate::ui::global_headers_sheet::GlobalHeadersSheet;
 use crate::ui::import_sheet::ImportSheet;
 use crate::ui::model_compare_sheet::ModelCompareSheet;
 use crate::ui::runner_sheet::{RunnerSheet, RunnerSheetEvent};
+use crate::ui::schedules_sheet::{SchedulesSheet, SchedulesSheetEvent, trigger_summary};
 use crate::ui::settings_dialog::{SettingsPage, open_settings, open_settings_page};
 use crate::ui::tab_strip::{
     TabDragState, next_tab_rows, page_count, render_tab_env_switcher, tabs_per_page,
@@ -145,6 +147,8 @@ pub enum ToolSection {
     Cookies,
     /// 运行集合抽屉；也能从文件夹右键带着文件夹打开。
     Runner,
+    /// Scheduled tasks drawer (also opened from saved request / folder context menus).
+    Schedules,
     /// 模型对比抽屉：同一提示并行发给多个已保存的大模型请求。
     ModelCompare,
     /// 文件夹设置抽屉：从侧栏右键打开，不在图标栏上（不在 `ALL` 里）。
@@ -156,13 +160,14 @@ pub enum ToolSection {
 }
 
 impl ToolSection {
-    pub const ALL: [ToolSection; 7] = [
+    pub const ALL: [ToolSection; 8] = [
         ToolSection::CodeGen,
         ToolSection::ImportCurl,
         ToolSection::ImportCollection,
         ToolSection::Variables,
         ToolSection::Cookies,
         ToolSection::Runner,
+        ToolSection::Schedules,
         ToolSection::ModelCompare,
     ];
 }
@@ -206,6 +211,18 @@ pub(crate) enum RunningActivity {
         title: SharedString,
         started: Option<Instant>,
         detail: SharedString,
+    },
+    Schedule {
+        id: Ulid,
+        name: SharedString,
+        trigger_summary: SharedString,
+        next_run_at_ms: Option<i64>,
+        executing: bool,
+        started: Option<Instant>,
+        done: usize,
+        total: usize,
+        last_succeeded: Option<bool>,
+        last_status: Option<u16>,
     },
 }
 
@@ -332,6 +349,9 @@ pub struct Workspace {
     pub(crate) cookies_sheet: Option<Entity<CookiesSheet>>,
     pub(crate) compare_sheet: Option<Entity<CompareSheet>>,
     pub(crate) runner_sheet: Option<Entity<RunnerSheet>>,
+    pub(crate) schedules: Entity<SchedulesState>,
+    pub(crate) schedules_sheet: Option<Entity<SchedulesSheet>>,
+    pub(crate) last_paused_schedules: Vec<Ulid>,
     pub(crate) model_compare_sheet: Option<Entity<ModelCompareSheet>>,
     pub(crate) palette: Option<Entity<CommandPalette>>,
     /// 命令面板是否开着（对话框没法从测试窗口里查询，自己记）。
@@ -381,6 +401,7 @@ impl Workspace {
             // Cookie 罐同理，main 里已灌入全局罐
             cookies: _,
             oauth_tokens: _,
+            schedules: loaded_schedules,
             mut history,
             drafts,
             requests,
@@ -500,7 +521,7 @@ impl Workspace {
             panels_normalize_pending: true,
             theme: state.theme,
             split: state.split,
-            saved,
+            saved: saved.clone(),
             saved_scroll: UniformListScrollHandle::new(),
             saved_search: cx.new(|cx| {
                 InputState::new(window, cx).placeholder(tr!("sidebar.saved.search_placeholder"))
@@ -546,6 +567,10 @@ impl Workspace {
             cookies_sheet: None,
             compare_sheet: None,
             runner_sheet: None,
+            schedules: cx
+                .new(|cx| SchedulesState::from_loaded(loaded_schedules, saved.clone(), cx)),
+            schedules_sheet: None,
+            last_paused_schedules: Vec::new(),
             model_compare_sheet: None,
             palette: None,
             palette_open: false,
@@ -573,6 +598,63 @@ impl Workspace {
 
         ws.rebuild_tree_rows(cx);
         ws.refilter_history();
+        let schedules_entity = ws.schedules.clone();
+        ws._subs.push(cx.subscribe_in(
+            &schedules_entity,
+            window,
+            |this, _, event: &SchedulesEvent, window, cx| match event {
+                SchedulesEvent::Changed => {
+                    this.sync_activity_ticker(cx);
+                    cx.notify();
+                }
+                SchedulesEvent::RunCompleted {
+                    task_name,
+                    record,
+                    history_entries,
+                    history_bodies,
+                    var_updates,
+                    notify_failure,
+                    ..
+                } => {
+                    if let Some(store) = store(cx) {
+                        for (id, bytes) in history_bodies {
+                            store.write_history_body(*id, bytes.clone());
+                        }
+                    }
+                    for entry in history_entries {
+                        this.record_history(entry.clone(), cx);
+                    }
+                    if let Some(boxed) = var_updates {
+                        let (before, after) = boxed.as_ref();
+                        let mut after_mut = after.clone();
+                        variables::update(cx, |current| {
+                            getcat_core::runner::merge_variable_changes(
+                                current,
+                                before,
+                                &mut after_mut,
+                            );
+                        });
+                    }
+                    if *notify_failure {
+                        let detail = record
+                            .error
+                            .clone()
+                            .or_else(|| record.status.map(|s| format!("HTTP {s}")))
+                            .unwrap_or_else(|| "error".to_string());
+                        window.push_notification(
+                            gpui_kit::component::notification::Notification::error(tr!(
+                                "schedules.run_failed_toast",
+                                name = task_name.clone(),
+                                detail = detail
+                            )),
+                            cx,
+                        );
+                    }
+                    this.sync_activity_ticker(cx);
+                    cx.notify();
+                }
+            },
+        ));
         ws.prune_history_bodies(cx);
         // 「保留条数」调小后生效。要去抖：数字框每按一个键就写一次设置（输入 500 时会先经过
         // 被夹到 10 的「5」），立刻截断会把历史永久删掉
@@ -2752,44 +2834,52 @@ impl Workspace {
                 });
             }
         }
+        // Scheduled tasks: executing ones sit immediately after Runner (before active tabs);
+        // waiting enabled ones sit at the bottom sorted by soonest next_run_at_ms.
+        let sched = self.schedules.read(cx);
+        let mut executing_scheds = Vec::new();
+        let mut waiting_scheds = Vec::new();
+        for task in sched.tasks() {
+            let active = sched.active_run(task.id);
+            if !task.enabled && active.is_none() {
+                continue;
+            }
+            let last = task.last_run();
+            let row = RunningActivity::Schedule {
+                id: task.id,
+                name: task.name.clone().into(),
+                trigger_summary: trigger_summary(&task.trigger),
+                next_run_at_ms: sched.next_run(task.id),
+                executing: active.is_some(),
+                started: active.map(|a| a.started),
+                done: active.map_or(0, |a| a.done),
+                total: active.map_or(0, |a| a.total),
+                last_succeeded: last.map(|r| r.succeeded),
+                last_status: last.and_then(|r| r.status),
+            };
+            if active.is_some() {
+                executing_scheds.push(row);
+            } else {
+                waiting_scheds.push(row);
+            }
+        }
+        waiting_scheds.sort_by_key(|a| match a {
+            RunningActivity::Schedule { next_run_at_ms, .. } => next_run_at_ms.unwrap_or(i64::MAX),
+            _ => i64::MAX,
+        });
+        let runner_prefix = usize::from(
+            out.first()
+                .is_some_and(|a| matches!(a, RunningActivity::Runner { .. })),
+        );
+        for (i, item) in executing_scheds.into_iter().enumerate() {
+            out.insert(runner_prefix + i, item);
+        }
+        out.extend(waiting_scheds);
         out
     }
 
     pub(crate) fn running_activity_count(&self, cx: &App) -> usize {
-        let mut count = usize::from(self.runner_sheet.as_ref().is_some_and(|sheet| {
-            matches!(
-                sheet.read(cx).state.read(cx).phase,
-                RunPhase::Running { .. }
-            )
-        }));
-        for tab in &self.tabs {
-            let t = tab.read(cx);
-            let active = match t.kind {
-                getcat_core::model::RequestKind::Http => {
-                    matches!(t.response, ResponseState::InFlight { .. })
-                        || t.gql_sub.phase.is_active()
-                }
-                getcat_core::model::RequestKind::WebSocket => t.ws.is_active(),
-                getcat_core::model::RequestKind::Mcp => {
-                    t.mcp.as_ref().is_some_and(|m| m.read(cx).is_active())
-                }
-                getcat_core::model::RequestKind::Diagnostics => {
-                    matches!(t.diag.phase, DiagPhase::Running { .. })
-                }
-                getcat_core::model::RequestKind::Grpc => t.grpc_state.phase.is_active(),
-                getcat_core::model::RequestKind::SocketIo => t.socketio_state.phase.is_active(),
-                getcat_core::model::RequestKind::Mqtt => t.mqtt_state.phase.is_active(),
-                getcat_core::model::RequestKind::StunTurn => t.stun_turn_state.phase.is_running(),
-                getcat_core::model::RequestKind::WebRtc => t.webrtc_state.phase.is_active(),
-                getcat_core::model::RequestKind::S3 | getcat_core::model::RequestKind::WebDav => {
-                    t.storage_state.busy
-                }
-            };
-            if active {
-                count += 1;
-            }
-        }
-        count
+        self.running_activities(cx).len()
     }
 
     /// Starts or stops the elapsed-time ticker: it only runs while the History panel is visible
@@ -2867,7 +2957,7 @@ impl Workspace {
         });
     }
 
-    /// Stops the collection run and every running tab.
+    /// Stops the collection run, every running tab, and pauses enabled scheduled tasks.
     pub fn stop_all_running(&mut self, cx: &mut Context<Self>) {
         if let Some(sheet) = &self.runner_sheet {
             let runner = sheet.read(cx).state.clone();
@@ -2878,11 +2968,31 @@ impl Workspace {
             .into_iter()
             .filter_map(|a| match a {
                 RunningActivity::Tab { id, .. } => Some(id),
-                RunningActivity::Runner { .. } => None,
+                RunningActivity::Runner { .. } | RunningActivity::Schedule { .. } => None,
             })
             .collect();
         for id in ids {
             self.stop_running_tab(id, cx);
+        }
+        let paused = self.schedules.update(cx, |s, cx| s.pause_all_enabled(cx));
+        if !paused.is_empty() {
+            self.last_paused_schedules = paused;
+        }
+        cx.notify();
+    }
+
+    pub fn pause_schedule(&mut self, id: Ulid, cx: &mut Context<Self>) {
+        self.schedules
+            .update(cx, |s, cx| s.set_enabled(id, false, cx));
+        self.last_paused_schedules = vec![id];
+        cx.notify();
+    }
+
+    pub fn resume_paused_schedules(&mut self, cx: &mut Context<Self>) {
+        let ids = std::mem::take(&mut self.last_paused_schedules);
+        if !ids.is_empty() {
+            self.schedules.update(cx, |s, cx| s.resume_many(&ids, cx));
+            cx.notify();
         }
     }
 
@@ -3518,6 +3628,7 @@ impl Workspace {
     ) {
         let Loaded {
             workspace: state,
+            schedules: loaded_schedules,
             mut history,
             drafts,
             requests,
@@ -3609,7 +3720,9 @@ impl Workspace {
         self.active = active_id
             .and_then(|id| self.tabs.iter().position(|t| t.read(cx).id == id))
             .unwrap_or(0);
-        self.saved = saved;
+        self.saved = saved.clone();
+        self.schedules
+            .update(cx, |s, cx| s.reload(loaded_schedules, saved, cx));
         self.history = Rc::new(history);
         self.expanded_folders = state.expanded_folders.iter().copied().collect();
         self.split = split;
@@ -3662,7 +3775,8 @@ impl Workspace {
                 });
             }
         }
-        self.saved = saved;
+        self.saved = saved.clone();
+        self.schedules.update(cx, |s, _| s.set_saved(saved));
         self.rebuild_tree_rows(cx);
         cx.notify();
     }
@@ -5159,6 +5273,7 @@ impl Workspace {
             }
             ToolSection::Cookies => self.open_cookies_sheet(window, cx),
             ToolSection::Runner => self.open_runner(None, window, cx),
+            ToolSection::Schedules => self.open_schedules(None, window, cx),
             ToolSection::ModelCompare => self.open_model_compare(window, cx),
             // 不在图标栏上，只从侧栏右键带着文件夹 id 打开
             ToolSection::FolderSettings => {
@@ -5612,6 +5727,88 @@ impl Workspace {
         });
         sheet.update(cx, |s, cx| s.refresh_folders(window, cx));
         self.show_tool_drawer(ToolSection::Runner, window, cx);
+    }
+
+    pub(crate) fn ensure_schedules_sheet(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Entity<SchedulesSheet> {
+        if let Some(sheet) = &self.schedules_sheet {
+            return sheet.clone();
+        }
+        let state = self.schedules.clone();
+        let sheet = cx.new(|cx| SchedulesSheet::new(state, window, cx));
+        self._subs.push(cx.subscribe_in(
+            &sheet,
+            window,
+            |this, _, event: &SchedulesSheetEvent, window, cx| match event {
+                SchedulesSheetEvent::OpenHistory(hist_id) => {
+                    this.open_history_entry(*hist_id, window, cx);
+                }
+                SchedulesSheetEvent::Notify(msg) => {
+                    window.push_notification(
+                        gpui_kit::component::notification::Notification::info(msg.clone()),
+                        cx,
+                    );
+                }
+            },
+        ));
+        self.schedules_sheet = Some(sheet.clone());
+        sheet
+    }
+
+    pub fn open_schedules(
+        &mut self,
+        selected: Option<Ulid>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let saved = self.saved.clone();
+        self.schedules.update(cx, |s, _| s.set_saved(saved));
+        let sheet = self.ensure_schedules_sheet(window, cx);
+        if let Some(id) = selected {
+            sheet.update(cx, |s, cx| s.open_detail(id, cx));
+        }
+        self.show_tool_drawer(ToolSection::Schedules, window, cx);
+    }
+
+    pub fn open_schedules_for_request(
+        &mut self,
+        saved_id: Ulid,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let saved = self.saved.clone();
+        self.schedules.update(cx, |s, _| s.set_saved(saved));
+        let sheet = self.ensure_schedules_sheet(window, cx);
+        sheet.update(cx, |s, cx| {
+            s.open_new_with_target(
+                Some(getcat_core::schedule::ScheduleTarget::Request { saved_id }),
+                window,
+                cx,
+            );
+        });
+        self.show_tool_drawer(ToolSection::Schedules, window, cx);
+    }
+
+    pub fn open_schedules_for_folder(
+        &mut self,
+        folder_id: Ulid,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let saved = self.saved.clone();
+        self.schedules.update(cx, |s, _| s.set_saved(saved));
+        let sheet = self.ensure_schedules_sheet(window, cx);
+        sheet.update(cx, |s, cx| {
+            s.open_new_with_target(
+                Some(getcat_core::schedule::ScheduleTarget::Folder { folder_id }),
+                window,
+                cx,
+            );
+        });
+        self.show_tool_drawer(ToolSection::Schedules, window, cx);
     }
 
     /// 打开「模型对比」抽屉；候选列表与最新保存的请求对齐。

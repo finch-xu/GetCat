@@ -37,7 +37,7 @@ menu:
   find_in_response: Find in Response
   view: View
   command_palette: Command Palette…
-  history: History
+  history: Activity
   toggle_sidebar: Toggle Sidebar
   toggle_fullscreen: Toggle Full Screen
   window: Window
@@ -163,8 +163,8 @@ sidebar:
   collapse: Collapse
   theme_tooltip: "Theme: %{theme} (click to switch)"
   history:
-    title: History
-    title_with_count: History (%{count})
+    title: Activity
+    title_with_count: "Activity (%{count})"
     empty_title: No request history yet
     empty_hint: Sent requests will appear here automatically
     view_all: All
@@ -188,6 +188,16 @@ sidebar:
     filter_env_none: No environment
     filter_saved: Saved
     filter_temp: Temporary
+    filter_scheduled: Scheduled
+    schedule_badge: SCHED
+    pause_item: "Pause %{name}"
+    schedule_next: "Next %{time} · %{rel}"
+    schedule_running: "Running %{elapsed}"
+    schedule_running_progress: "Running %{done}/%{total}"
+    schedule_last_ok: "Last %{status}"
+    schedule_last_fail: Last failed
+    paused_all_toast: "Paused %{count} scheduled task(s)"
+    undo_resume: Undo
     filter_status_ok: Success (2xx)
     filter_status_err: Error / failed
     proto_http: HTTP
@@ -928,6 +938,9 @@ settings:
   history_clear: Clear history (%{count})
   history_clear_confirm: Click again to clear
   timeout: Timeout
+  http_version: HTTP version
+  http_version_desc: Default HTTP protocol version for new and Auto requests
+  http_version_auto: Auto
   timeout_total: Total timeout (s)
   timeout_desc: Upper bound from connect to the last byte; 0 means unlimited. The connect timeout is fixed at 10 s
   redirects: Redirects
@@ -1063,7 +1076,7 @@ settings:
     close_window: Close window
     open_command_palette: Command palette
     toggle_sidebar: Toggle sidebar
-    open_history: History
+    open_history: Activity
     open_clear_history: Clear history
     open_settings: Settings
     find_in_response: Find in response
@@ -1161,7 +1174,7 @@ palette:
     cookies: Cookies
     global_headers: Global Headers
     code_gen: Generate code
-    open_history: Open history
+    open_history: Open Activity
     clear_history: Clear history…
 runner:
   skipped_non_http: "%{count} WebSocket/MCP request(s) are not run by the collection runner"
@@ -1411,6 +1424,7 @@ timeline:
   new_connection: New connection
   aria: "Request timeline: %{summary}"
 request_options:
+  all_settings: All settings…
   tooltip: Request options
   title: Request options
   subtitle: Apply to this request only and are saved with it
@@ -2260,3 +2274,123 @@ storage:
   loaded_count: "Loaded %{count} item(s)"
   sending: "Sending..."
   cancelled: "Cancelled"
+schedules:
+  menu_create: Create Schedule…
+  title: Scheduled Tasks
+  notice: Schedules run automatically while GetCat is open. Use Export below to run via crontab / launchd / schtasks when closed.
+  new: New Schedule
+  edit: Edit
+  delete: Delete
+  delete_confirm: "Delete schedule \"%{name}\"?"
+  empty_title: No scheduled tasks yet
+  empty_hint: Schedule a saved HTTP request or folder to run once or repeatedly.
+  run_now: Run now
+  pause: Pause
+  resume: Resume
+  back: Back
+  save: Save schedule
+  cancel: Cancel
+  field_name: Name
+  field_name_placeholder: e.g. Daily health check
+  field_target_kind: Target type
+  target_request: Request
+  target_folder: Folder
+  field_target: Target
+  target_placeholder: Select target…
+  field_env: Environment
+  env_none: No environment
+  env_protected_title: Schedule on protected environment?
+  env_protected_desc: "Environment \"%{env}\" is marked protected. Automated runs may execute unattended requests against production."
+  env_protected_confirm: Enable anyway
+  field_trigger: Trigger
+  trigger_once: Once
+  trigger_interval: Interval
+  trigger_daily: Daily
+  trigger_cron: Cron
+  field_once_at: "Run at (YYYY-MM-DD HH:MM)"
+  field_interval_secs: Every (seconds, min 10)
+  field_time: "Time (HH:MM)"
+  field_weekdays: Weekdays
+  weekday_mon: Mon
+  weekday_tue: Tue
+  weekday_wed: Wed
+  weekday_thu: Thu
+  weekday_fri: Fri
+  weekday_sat: Sat
+  weekday_sun: Sun
+  field_cron: Cron expression (5 fields)
+  cron_placeholder: "*/5 * * * *"
+  cron_invalid: "Invalid cron: %{error}"
+  cron_preview: "Next runs: %{list}"
+  field_misfire: If missed
+  misfire_skip: Skip missed runs
+  misfire_run_once: Run once immediately
+  field_max_runs: Max runs (blank = unlimited)
+  field_persist_vars: Persist variable changes
+  field_persist_vars_desc: Off by default so background runs do not overwrite active variables.
+  field_notify_failure: Notify on failure
+  next_run: "Next: %{time}"
+  last_run_ok: "Passed · %{detail}"
+  last_run_fail: "Failed · %{detail}"
+  never_run: Not run yet
+  disabled: Paused
+  running_now: Running…
+  recent_runs: Recent runs
+  recent_empty: No runs recorded yet
+  export_title: Export OS Schedule (getcat-cli)
+  export_cli: CLI command
+  export_cron: crontab
+  export_launchd: macOS launchd plist
+  export_schtasks: Windows schtasks
+  export_once_na: Not applicable to one-shot schedules
+  copied: Copied to clipboard
+  run_failed_toast: "Schedule \"%{name}\" failed: %{detail}"
+  error_name: Please enter a name.
+  error_target: Please select a target request or folder.
+  error_once: "Enter a valid local date/time (YYYY-MM-DD HH:MM)."
+  interval_label: "Every %{secs}s"
+  interval_min_label: "Every %{mins}m"
+  interval_hour_label: "Every %{hours}h"
+  daily_label: "Daily %{time}"
+  once_label: "Once %{time}"
+  cron_label: "Cron %{expr}"
+  run_count_label: "%{count} run(s)"
+request_settings:
+  tab: Settings
+  tab_with_count: "Settings (%{count})"
+  group_protocol: "Protocol & TLS"
+  group_redirects: Redirects
+  group_general: "Request & Cookies"
+  follow_global: Global
+  on: "On"
+  off: "Off"
+  default_global_link: "Default: Global Settings"
+  reset: Reset to defaults
+  http_version: HTTP version
+  http_version_desc: Auto inherits the global default HTTP version.
+  tls_version: TLS version
+  tls_version_desc: Restrict the negotiated TLS version (HTTP/3 requires TLS 1.3).
+  verify_tls: SSL certificate verification
+  verify_tls_desc: Override global certificate verification for this request.
+  disable_pq: Disable post-quantum key exchange
+  disable_pq_desc: Offer only classic ECDHE groups for legacy middleboxes.
+  fresh_connection: Do not reuse connection
+  fresh_connection_desc: Open a fresh TCP/TLS connection every send to measure full handshake timing.
+  security_probe: Connection security probe
+  security_probe_desc: "Run an extra handshake after the response to inspect TLS & post-quantum support."
+  follow_redirects: Automatically follow redirects
+  follow_redirects_desc: Override global 3xx redirect following for this request.
+  max_redirects: Maximum redirects
+  max_redirects_desc: "Leave blank to follow global default (%{global})."
+  follow_original_method: Follow original HTTP method
+  follow_original_method_desc: Keep the original method on 301/302/303 redirects instead of switching to GET.
+  follow_auth_header: Follow Authorization header
+  follow_auth_header_desc: Retain the Authorization header when redirecting to a different origin.
+  remove_referer: Remove Referer header on redirect
+  remove_referer_desc: Strip the Referer header when following redirects.
+  timeout_secs: Request timeout (seconds)
+  timeout_secs_desc: "0 = no timeout. Leave blank to follow global default (%{global}s)."
+  encode_url: Encode URL automatically
+  encode_url_desc: Percent-encode path and query parameters. Disable to send pre-encoded URLs verbatim.
+  disable_cookies: Disable cookie jar
+  disable_cookies_desc: Do not send cookies from or store Set-Cookie into the cookie jar for this request.

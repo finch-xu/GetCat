@@ -15,7 +15,7 @@ pub use codec::{FORMAT_VERSION, StoreError};
 pub use disk::{
     COLLECTIONS_FILE, COOKIES_FILE, DRAFTS_DIR, ENVIRONMENTS_DIR, FOLDERS_DIR, FolderFile,
     GLOBALS_FILE, GlobalsFile, HISTORY_BODY_EXT, HISTORY_DIR, HISTORY_FILE, LOCAL_OVERRIDES_FILE,
-    Layout, LoadError, Loaded, OAUTH_TOKENS_FILE, REQUESTS_DIR, SECRETS_LOCAL_FILE,
+    Layout, LoadError, Loaded, OAUTH_TOKENS_FILE, REQUESTS_DIR, SCHEDULES_FILE, SECRETS_LOCAL_FILE,
     SECRETS_SHARED_FILE, SETTINGS_FILE, SYNC_STATE_FILE, UI_STATE_FILE, VARIABLES_FILE,
     WORKSPACE_FILE, WORKSPACE_META_FILE, WORKSPACE_OVERRIDES_FILE, copy_atomic, copy_atomic_user,
     load_all, load_all_readonly, write_atomic, write_atomic_user,
@@ -29,6 +29,7 @@ use crate::model::{
     AppSettings, Environment, HistoryEntry, HistoryLog, SavedRequest, TabDraft, TabId, Ulid,
     Variable, VariableSets, WorkspaceState,
 };
+use crate::schedule::{ScheduleFile, ScheduledTask};
 use crate::workspace::{LocalVariableOverrides, WorkspaceMeta, WorkspaceOverrides};
 
 /// 持久化门面：路径布局 + 写入线程。可 Clone（共享同一线程）。
@@ -250,6 +251,12 @@ impl Store {
     pub fn write_oauth_tokens(&self, tokens: TokenFile) {
         let path = self.layout.oauth_tokens_path();
         self.writer.write(path, move || codec::encode(&tokens));
+    }
+
+    pub fn write_schedules(&self, tasks: Vec<ScheduledTask>) {
+        let path = self.layout.schedules_path();
+        let file = ScheduleFile { tasks };
+        self.writer.write(path, move || codec::encode(&file));
     }
 
     pub fn write_history(&self, entries: Vec<HistoryEntry>) {
@@ -563,6 +570,8 @@ mod tests {
             env_id: None,
             env_name: None,
             is_sse: false,
+            schedule_id: None,
+            schedule_name: None,
         };
         store.write_history(vec![entry.clone()]);
         assert!(store.flush());

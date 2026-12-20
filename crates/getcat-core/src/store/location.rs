@@ -2,8 +2,8 @@
 
 use super::{
     COLLECTIONS_FILE, COOKIES_FILE, DRAFTS_DIR, HISTORY_BODY_EXT, HISTORY_DIR, HISTORY_FILE,
-    Layout, OAUTH_TOKENS_FILE, REQUESTS_DIR, SETTINGS_FILE, StoreError, VARIABLES_FILE,
-    WORKSPACE_FILE, WORKSPACE_META_FILE, write_atomic,
+    Layout, OAUTH_TOKENS_FILE, REQUESTS_DIR, SCHEDULES_FILE, SETTINGS_FILE, StoreError,
+    VARIABLES_FILE, WORKSPACE_FILE, WORKSPACE_META_FILE, write_atomic,
 };
 use crate::crypto::keystore::{FALLBACK_KEYFILE_NAME, IDENTITY_PUBLIC_FILE};
 use crate::workspace::{APP_SETTINGS_FILE, WORKSPACES_REGISTRY_FILE};
@@ -17,7 +17,7 @@ const CONFIG_FILE: &str = "storage-location.json";
 const PORTABLE_CONFIG_FILE: &str = "getcat-storage.json";
 const PORTABLE_DATA_DIR: &str = "GetCatData";
 const MIGRATION_MARKER: &str = ".getcat-migration-in-progress";
-const ROOT_FILES: [&str; 12] = [
+const ROOT_FILES: [&str; 13] = [
     WORKSPACE_FILE,
     WORKSPACE_META_FILE,
     SETTINGS_FILE,
@@ -28,6 +28,7 @@ const ROOT_FILES: [&str; 12] = [
     COLLECTIONS_FILE,
     COOKIES_FILE,
     OAUTH_TOKENS_FILE,
+    SCHEDULES_FILE,
     FALLBACK_KEYFILE_NAME,
     IDENTITY_PUBLIC_FILE,
 ];
@@ -481,11 +482,13 @@ mod tests {
         data(&loc.system_root, "collections.json", b"tree");
         data(&loc.system_root, "cookies.json", b"jar");
         data(&loc.system_root, "oauth_tokens.json", b"tok");
+        data(&loc.system_root, "schedules.json", b"sched");
         let target = loc.select(&dir.path().join("target")).unwrap();
-        assert_eq!(loc.migrate_from_system(&target).unwrap(), 3);
+        assert_eq!(loc.migrate_from_system(&target).unwrap(), 4);
         assert_eq!(fs::read(target.join("oauth_tokens.json")).unwrap(), b"tok");
         assert_eq!(fs::read(target.join("collections.json")).unwrap(), b"tree");
         assert_eq!(fs::read(target.join("cookies.json")).unwrap(), b"jar");
+        assert_eq!(fs::read(target.join("schedules.json")).unwrap(), b"sched");
     }
 
     #[test]

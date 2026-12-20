@@ -1762,6 +1762,12 @@ pub struct HistoryEntry {
     /// The response was a Server-Sent Events stream.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub is_sse: bool,
+    /// Scheduled task that triggered this request, if run automatically by a schedule.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub schedule_id: Option<Ulid>,
+    /// Name of the scheduled task at send time (kept even if the task is deleted later).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub schedule_name: Option<String>,
 }
 
 /// 历史记录文件（`history.json`）的顶层对象：走版本化包装要求顶层是结构体而非裸数组。
@@ -2130,9 +2136,9 @@ impl TlsVersionPref {
     }
 }
 
-/// 针对单个请求的高级 / 实验性选项（URL 栏「请求选项」面板）。随请求保存；
+/// 针对单个请求的高级 / 实验性选项（URL 栏「请求选项」面板与请求设置页）。随请求保存；
 /// 全是默认值时不写进 JSON。集合运行器与 CLI 同样遵守。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct RequestOptions {
     #[serde(default)]
     pub http_version: HttpVersionPref,
@@ -2147,6 +2153,58 @@ pub struct RequestOptions {
     /// 关闭后量子密钥交换（只提供经典 ECDHE 组），排查中间设备不兼容
     #[serde(default)]
     pub disable_post_quantum: bool,
+    /// Per-request total timeout override in seconds (`None` = follow global, `Some(0)` = unlimited).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub timeout_secs: Option<u64>,
+    /// Per-request TLS certificate verification override (`None` = follow global).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub verify_tls: Option<bool>,
+    /// Per-request automatic redirect following override (`None` = follow global).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub follow_redirects: Option<bool>,
+    /// Per-request max redirect hops override (`None` = follow global).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_redirects: Option<u32>,
+    /// Disable cookie jar for this request (neither send cookies nor store `Set-Cookie`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub disable_cookies: bool,
+    /// Automatically percent-encode path and query parameters (default `true`).
+    #[serde(default = "default_true", skip_serializing_if = "is_true")]
+    pub encode_url: bool,
+    /// Keep original HTTP method (and body) on 301/302/303 redirects instead of switching to GET.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub follow_original_method: bool,
+    /// Retain `Authorization` header when redirecting across origins.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub follow_auth_header: bool,
+    /// Strip `Referer` header when following redirects.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub remove_referer_on_redirect: bool,
+}
+
+fn is_true(v: &bool) -> bool {
+    *v
+}
+
+impl Default for RequestOptions {
+    fn default() -> Self {
+        Self {
+            http_version: HttpVersionPref::Auto,
+            tls_version: TlsVersionPref::Auto,
+            security_probe: false,
+            fresh_connection: false,
+            disable_post_quantum: false,
+            timeout_secs: None,
+            verify_tls: None,
+            follow_redirects: None,
+            max_redirects: None,
+            disable_cookies: false,
+            encode_url: true,
+            follow_original_method: false,
+            follow_auth_header: false,
+            remove_referer_on_redirect: false,
+        }
+    }
 }
 
 impl RequestOptions {
@@ -2154,13 +2212,34 @@ impl RequestOptions {
         *self == RequestOptions::default()
     }
 
-    /// 决定用哪个 client 的那几项（`security_probe` 只影响响应后的额外探测）。
+    /// Number of fields differing from defaults (for the `Settings (N)` tab badge).
+    pub fn override_count(&self) -> usize {
+        let d = Self::default();
+        usize::from(self.http_version != d.http_version)
+            + usize::from(self.tls_version != d.tls_version)
+            + usize::from(self.security_probe != d.security_probe)
+            + usize::from(self.fresh_connection != d.fresh_connection)
+            + usize::from(self.disable_post_quantum != d.disable_post_quantum)
+            + usize::from(self.timeout_secs.is_some())
+            + usize::from(self.verify_tls.is_some())
+            + usize::from(self.follow_redirects.is_some())
+            + usize::from(self.max_redirects.is_some())
+            + usize::from(self.disable_cookies)
+            + usize::from(!self.encode_url)
+            + usize::from(self.follow_original_method)
+            + usize::from(self.follow_auth_header)
+            + usize::from(self.remove_referer_on_redirect)
+    }
+
+    /// Options that select which pre-built client instance is used.
     pub fn client_key(&self) -> ClientKey {
         ClientKey {
             http_version: self.http_version,
             tls_version: self.tls_version,
             fresh_connection: self.fresh_connection,
             post_quantum: !self.disable_post_quantum,
+            verify_tls: self.verify_tls,
+            disable_cookies: self.disable_cookies,
         }
     }
 }
@@ -2172,6 +2251,8 @@ pub struct ClientKey {
     pub tls_version: TlsVersionPref,
     pub fresh_connection: bool,
     pub post_quantum: bool,
+    pub verify_tls: Option<bool>,
+    pub disable_cookies: bool,
 }
 
 impl Default for ClientKey {
@@ -2193,6 +2274,9 @@ impl From<HttpVersionPref> for ClientKey {
 /// 发送请求的行为设置（`settings.json` 的 `request` 段）；改动后要重建 HTTP client。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RequestSettings {
+    /// Default HTTP protocol version for requests set to `Auto`.
+    #[serde(default)]
+    pub http_version: HttpVersionPref,
     /// 整个请求（连接 + 读完响应）的总超时，秒；0 表示不限（默认值，见 [`default_timeout_secs`]）。
     #[serde(default = "default_timeout_secs")]
     pub timeout_secs: u64,
@@ -2352,6 +2436,7 @@ pub(crate) fn default_true() -> bool {
 impl Default for RequestSettings {
     fn default() -> Self {
         Self {
+            http_version: HttpVersionPref::Auto,
             timeout_secs: default_timeout_secs(),
             follow_redirects: true,
             max_redirects: default_max_redirects(),
@@ -2696,6 +2781,7 @@ mod tests {
                 security_probe: true,
                 fresh_connection: true,
                 disable_post_quantum: true,
+                ..Default::default()
             },
         };
         let json = serde_json::to_string(&d).unwrap();
@@ -3826,5 +3912,25 @@ mod tests {
             serde_json::from_value::<RequestDraft>(dav_json).unwrap(),
             dav_draft
         );
+    }
+
+    #[test]
+    fn request_options_legacy_json_defaults_encode_url_true_and_counts_overrides() {
+        let legacy: RequestOptions = serde_json::from_str(r#"{"http_version":"http2"}"#).unwrap();
+        assert!(legacy.encode_url);
+        assert_eq!(legacy.http_version, HttpVersionPref::Http2);
+        assert_eq!(legacy.override_count(), 1);
+
+        let mut custom = RequestOptions::default();
+        assert!(custom.is_default());
+        assert_eq!(custom.override_count(), 0);
+        custom.encode_url = false;
+        custom.disable_cookies = true;
+        custom.timeout_secs = Some(15);
+        custom.follow_redirects = Some(false);
+        assert_eq!(custom.override_count(), 4);
+        let back: RequestOptions =
+            serde_json::from_str(&serde_json::to_string(&custom).unwrap()).unwrap();
+        assert_eq!(back, custom);
     }
 }

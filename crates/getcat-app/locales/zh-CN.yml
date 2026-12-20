@@ -37,7 +37,7 @@ menu:
   find_in_response: 在响应中查找
   view: 视图
   command_palette: 命令面板…
-  history: 历史记录
+  history: 活动
   toggle_sidebar: 切换侧栏
   toggle_fullscreen: 进入/退出全屏
   window: 窗口
@@ -163,8 +163,8 @@ sidebar:
   collapse: 收起
   theme_tooltip: 主题：%{theme}（点击切换）
   history:
-    title: 历史记录
-    title_with_count: 历史记录（%{count}）
+    title: 活动
+    title_with_count: "活动 (%{count})"
     empty_title: 尚无请求历史
     empty_hint: 发送过的请求会自动记录在这里
     view_all: 全部
@@ -188,6 +188,16 @@ sidebar:
     filter_env_none: 无环境
     filter_saved: 已保存
     filter_temp: 临时
+    filter_scheduled: 定时任务
+    schedule_badge: 定时
+    pause_item: "暂停 %{name}"
+    schedule_next: "下次 %{time} · %{rel}"
+    schedule_running: "执行中 %{elapsed}"
+    schedule_running_progress: "执行中 %{done}/%{total}"
+    schedule_last_ok: "上次 %{status}"
+    schedule_last_fail: 上次失败
+    paused_all_toast: "已暂停 %{count} 个定时任务"
+    undo_resume: 撤销
     filter_status_ok: 成功（2xx）
     filter_status_err: 错误 / 失败
     proto_http: HTTP
@@ -928,6 +938,9 @@ settings:
   history_clear: 清空历史（%{count}）
   history_clear_confirm: 再点一次确认清空
   timeout: 超时
+  http_version: HTTP 版本
+  http_version_desc: 新建及“自动”请求的默认 HTTP 协议版本
+  http_version_auto: 自动
   timeout_total: 总超时（秒）
   timeout_desc: 从连接到读完响应的总时长上限；0 表示不限。连接超时固定 10 秒
   redirects: 跳转
@@ -1063,7 +1076,7 @@ settings:
     close_window: 关闭窗口
     open_command_palette: 打开命令面板
     toggle_sidebar: 切换侧栏
-    open_history: 打开历史记录
+    open_history: 活动
     open_clear_history: 清空历史记录
     open_settings: 打开设置
     find_in_response: 在响应中查找
@@ -1161,7 +1174,7 @@ palette:
     cookies: Cookies
     global_headers: 全局请求头
     code_gen: 生成代码
-    open_history: 打开历史记录
+    open_history: 打开活动
     clear_history: 清空历史记录…
 runner:
   skipped_non_http: 有 %{count} 个 WebSocket / MCP 请求不会被运行
@@ -1411,6 +1424,7 @@ timeline:
   new_connection: 新建连接
   aria: 请求时间轴：%{summary}
 request_options:
+  all_settings: 全部设置…
   tooltip: 请求选项
   title: 请求选项
   subtitle: 只作用于这个请求，并随请求保存
@@ -2260,3 +2274,123 @@ storage:
   loaded_count: "已加载 %{count} 项"
   sending: "发送中..."
   cancelled: "已取消"
+schedules:
+  menu_create: 创建定时任务…
+  title: 定时任务
+  notice: 定时任务在 GetCat 运行期间自动执行。如需在关闭应用后运行，可使用下方“导出”生成 crontab / launchd / schtasks 命令。
+  new: 新建任务
+  edit: 编辑
+  delete: 删除
+  delete_confirm: "确认删除定时任务“%{name}”？"
+  empty_title: 还没有定时任务
+  empty_hint: 可为已保存的 HTTP 请求或文件夹设置一次性定点或周期自动执行。
+  run_now: 立即运行
+  pause: 暂停
+  resume: 启用
+  back: 返回
+  save: 保存任务
+  cancel: 取消
+  field_name: 任务名称
+  field_name_placeholder: 例如：每日健康检查
+  field_target_kind: 目标类型
+  target_request: 请求
+  target_folder: 文件夹
+  field_target: 执行目标
+  target_placeholder: 选择目标…
+  field_env: 运行环境
+  env_none: 无环境
+  env_protected_title: 在受保护环境上创建定时任务？
+  env_protected_desc: "环境“%{env}”已标记为受保护，自动任务可能会在无人值守时访问生产环境。"
+  env_protected_confirm: 仍然启用
+  field_trigger: 触发规则
+  trigger_once: 一次性
+  trigger_interval: 间隔
+  trigger_daily: 每天
+  trigger_cron: Cron
+  field_once_at: "执行时间 (YYYY-MM-DD HH:MM)"
+  field_interval_secs: 间隔秒数（最小 10）
+  field_time: "时刻 (HH:MM)"
+  field_weekdays: 重复星期
+  weekday_mon: 一
+  weekday_tue: 二
+  weekday_wed: 三
+  weekday_thu: 四
+  weekday_fri: 五
+  weekday_sat: 六
+  weekday_sun: 日
+  field_cron: Cron 表达式（5 段）
+  cron_placeholder: "*/5 * * * *"
+  cron_invalid: "Cron 无效：%{error}"
+  cron_preview: "接下来：%{list}"
+  field_misfire: 错过触发时
+  misfire_skip: 跳过错过的触发
+  misfire_run_once: 立即补跑一次
+  field_max_runs: 最大次数（留空为不限）
+  field_persist_vars: 写回变量更改
+  field_persist_vars_desc: 默认关闭，避免后台运行覆盖当前调试中的变量。
+  field_notify_failure: 失败时通知
+  next_run: "下次：%{time}"
+  last_run_ok: "通过 · %{detail}"
+  last_run_fail: "失败 · %{detail}"
+  never_run: 尚未运行
+  disabled: 已暂停
+  running_now: 运行中…
+  recent_runs: 最近执行记录
+  recent_empty: 暂无执行记录
+  export_title: 导出系统计划任务 (getcat-cli)
+  export_cli: CLI 命令
+  export_cron: crontab
+  export_launchd: macOS launchd plist
+  export_schtasks: Windows schtasks
+  export_once_na: 一次性任务不适用周期导出
+  copied: 已复制到剪贴板
+  run_failed_toast: "定时任务“%{name}”失败：%{detail}"
+  error_name: 请输入任务名称。
+  error_target: 请选择目标请求或文件夹。
+  error_once: "请输入有效的本地日期时间 (YYYY-MM-DD HH:MM)。"
+  interval_label: "每 %{secs} 秒"
+  interval_min_label: "每 %{mins} 分钟"
+  interval_hour_label: "每 %{hours} 小时"
+  daily_label: "每天 %{time}"
+  once_label: "单次 %{time}"
+  cron_label: "Cron %{expr}"
+  run_count_label: "已跑 %{count} 次"
+request_settings:
+  tab: 设置
+  tab_with_count: "设置 (%{count})"
+  group_protocol: 协议与 TLS
+  group_redirects: 重定向
+  group_general: 请求与 Cookie
+  follow_global: 全局
+  on: 开
+  off: 关
+  default_global_link: 默认：全局设置
+  reset: 恢复默认
+  http_version: HTTP 版本
+  http_version_desc: 选择“自动”时继承全局默认 HTTP 版本。
+  tls_version: TLS 版本
+  tls_version_desc: 限制协商的 TLS 版本（HTTP/3 仅支持 TLS 1.3）。
+  verify_tls: SSL 证书校验
+  verify_tls_desc: 仅为当前请求覆盖全局证书校验设置。
+  disable_pq: 关闭后量子密钥交换
+  disable_pq_desc: 仅提供经典 ECDHE 组，排查旧中间设备兼容问题。
+  fresh_connection: 不复用连接
+  fresh_connection_desc: 每次新建 TCP/TLS 连接，测出完整握手耗时。
+  security_probe: 连接安全检测
+  security_probe_desc: 响应后额外握手探测 TLS 版本与后量子支持。
+  follow_redirects: 自动跟随重定向
+  follow_redirects_desc: 仅为当前请求覆盖全局 3xx 跟随策略。
+  max_redirects: 最大重定向次数
+  max_redirects_desc: "留空则跟随全局默认（%{global}）。"
+  follow_original_method: 重定向时保留原方法
+  follow_original_method_desc: 301/302/303 跳转时保留原 HTTP 方法，而非转为 GET。
+  follow_auth_header: 重定向时保留 Authorization 头
+  follow_auth_header_desc: 跳转到不同主机/源时仍保留 Authorization 请求头。
+  remove_referer: 重定向时移除 Referer 头
+  remove_referer_desc: 跟随跳转时移除 Referer 请求头。
+  timeout_secs: 请求超时（秒）
+  timeout_secs_desc: "0 表示不限。留空则跟随全局默认（%{global} 秒）。"
+  encode_url: 自动编码 URL
+  encode_url_desc: 对路径与查询参数做百分号编码。关闭后按原样发送。
+  disable_cookies: 禁用 Cookie 罐
+  disable_cookies_desc: 此请求不带出 Cookie，也不将响应 Set-Cookie 写入 Cookie 罐。

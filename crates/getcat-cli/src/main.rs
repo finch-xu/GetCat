@@ -57,7 +57,11 @@ enum Command {
 #[derive(clap::Args)]
 struct RunArgs {
     /// Folder path as shown in the sidebar, e.g. "API/Users" (case-insensitive).
-    folder: String,
+    #[arg(required_unless_present = "request", conflicts_with = "request")]
+    folder: Option<String>,
+    /// Run a single saved HTTP request by ULID or name (case-insensitive).
+    #[arg(long, value_name = "ID|NAME", conflicts_with = "folder")]
+    request: Option<String>,
     /// Environment to use (by name, case-insensitive). Defaults to the one active in the app.
     #[arg(long = "env", value_name = "NAME")]
     environment: Option<String>,
@@ -431,8 +435,44 @@ fn run(args: RunArgs) -> Result<ExitCode, UsageError> {
         compose_effective_variables(&sets, &local_overrides, &local_secrets, &team_secrets, None)
             .sets;
 
-    let folder = runner::find_folder_by_path(&collections, &args.folder)
-        .ok_or_else(|| UsageError(format!("folder \"{}\" not found", args.folder)))?;
+    let (items, label) = if let Some(req_spec) = &args.request {
+        let trimmed = req_spec.trim();
+        let req_id = trimmed.parse::<getcat_core::model::Ulid>().ok();
+        let found = loaded
+            .requests
+            .iter()
+            .find(|r| {
+                if let Some(id) = req_id {
+                    r.id == id
+                } else {
+                    r.name.trim().eq_ignore_ascii_case(trimmed)
+                }
+            })
+            .ok_or_else(|| UsageError(format!("request \"{req_spec}\" not found")))?;
+        if found.draft.kind != getcat_core::model::RequestKind::Http {
+            return Err(UsageError(format!(
+                "request \"{}\" is not an HTTP request",
+                found.name
+            )));
+        }
+        let item = runner::RunItem {
+            id: found.id,
+            name: found.name.clone(),
+            folder: found.folder,
+            draft: found.draft.clone(),
+        };
+        (vec![item], found.name.clone())
+    } else {
+        let folder_path = args.folder.as_deref().unwrap_or_default();
+        let folder = runner::find_folder_by_path(&collections, folder_path)
+            .ok_or_else(|| UsageError(format!("folder \"{folder_path}\" not found")))?;
+        let items = runner::plan_folder(&collections, &loaded.requests, folder);
+        let skipped = runner::skipped_non_http(&collections, &loaded.requests, folder);
+        if skipped > 0 {
+            eprintln!("Skipped {skipped} WebSocket/MCP request(s) (not supported by the runner)");
+        }
+        (items, folder_path.to_string())
+    };
     if let Some(name) = &args.environment {
         let env = sets
             .environments
@@ -445,11 +485,6 @@ fn run(args: RunArgs) -> Result<ExitCode, UsageError> {
         Some(path) => read_data(path)?,
         None => Vec::new(),
     };
-    let items = runner::plan_folder(&collections, &loaded.requests, folder);
-    let skipped = runner::skipped_non_http(&collections, &loaded.requests, folder);
-    if skipped > 0 {
-        eprintln!("Skipped {skipped} WebSocket/MCP request(s) (not supported by the runner)");
-    }
 
     let base_settings = loaded.settings.take().unwrap_or_default().request;
     let ws_overrides = loaded.workspace_overrides.take().unwrap_or_default();
@@ -495,7 +530,7 @@ fn run(args: RunArgs) -> Result<ExitCode, UsageError> {
     let live = args.reporter == Reporter::Cli || args.out.is_some();
     let multi = opts.iteration_count() > 1;
     if items.is_empty() {
-        eprintln!("warning: folder \"{}\" has no requests", args.folder);
+        eprintln!("warning: \"{label}\" has no requests");
     }
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
@@ -510,7 +545,7 @@ fn run(args: RunArgs) -> Result<ExitCode, UsageError> {
     let output = match args.reporter {
         Reporter::Cli => None,
         Reporter::Json => Some(report::to_json(&summary)),
-        Reporter::Junit => Some(report::to_junit(&summary, &args.folder)),
+        Reporter::Junit => Some(report::to_junit(&summary, &label)),
     };
     match (output, &args.out) {
         (Some(text), Some(path)) => write_report(path, &text)?,

@@ -2686,6 +2686,7 @@ dependencies = [
  "http",
  "http-body-util",
  "hyper-util",
+ "jiff 1.1.1",
  "libc",
  "md-5",
  "memchr",

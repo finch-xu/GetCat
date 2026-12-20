@@ -17,6 +17,7 @@ use crate::model::{
     AppSettings, Environment, HistoryEntry, HistoryLog, SavedRequest, TabDraft, TabId, Ulid,
     Variable, VariableSets, WorkspaceState, now_ms,
 };
+use crate::schedule::{ScheduleFile, ScheduledTask};
 use crate::store::codec::{StoreError, decode};
 use crate::workspace::{LocalVariableOverrides, WorkspaceMeta, WorkspaceOverrides, git};
 
@@ -30,6 +31,7 @@ pub const HISTORY_FILE: &str = "history.json";
 pub const COLLECTIONS_FILE: &str = "collections.json";
 pub const COOKIES_FILE: &str = "cookies.json";
 pub const OAUTH_TOKENS_FILE: &str = "oauth_tokens.json";
+pub const SCHEDULES_FILE: &str = "schedules.json";
 pub const SECRETS_LOCAL_FILE: &str = "secrets.enc";
 pub const SECRETS_SHARED_FILE: &str = "secrets.shared.enc";
 pub const LOCAL_OVERRIDES_FILE: &str = "local-overrides.json";
@@ -168,6 +170,10 @@ impl Layout {
 
     pub fn oauth_tokens_path(&self) -> PathBuf {
         self.local_root.join(OAUTH_TOKENS_FILE)
+    }
+
+    pub fn schedules_path(&self) -> PathBuf {
+        self.local_root.join(SCHEDULES_FILE)
     }
 
     pub fn secrets_local_path(&self) -> PathBuf {
@@ -388,6 +394,7 @@ pub struct Loaded {
     pub cookies: Option<CookieFile>,
     /// OAuth 2.0 令牌缓存；同上。
     pub oauth_tokens: Option<TokenFile>,
+    pub schedules: Vec<ScheduledTask>,
     pub history: Vec<HistoryEntry>,
     pub drafts: Vec<TabDraft>,
     pub requests: Vec<SavedRequest>,
@@ -497,6 +504,10 @@ fn load(layout: &Layout, isolate_local: bool) -> Loaded {
     let mut drafts = Vec::new();
     load_dir(&layout.drafts_dir(), &mut drafts, &mut local_ctx);
 
+    let schedules = load_file::<ScheduleFile>(&layout.schedules_path(), &mut local_ctx)
+        .map(|f| f.tasks)
+        .unwrap_or_default();
+
     let mut errors = shared_ctx.errors;
     errors.extend(local_ctx.errors);
     Loaded {
@@ -509,6 +520,7 @@ fn load(layout: &Layout, isolate_local: bool) -> Loaded {
         collections,
         cookies,
         oauth_tokens,
+        schedules,
         history,
         drafts,
         requests,

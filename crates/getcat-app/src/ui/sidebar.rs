@@ -197,17 +197,40 @@ impl Workspace {
                 } else {
                     button.tooltip(tooltip)
                 };
-                div().relative().child(button).when(show_running, |d| {
-                    d.child(
-                        div()
-                            .absolute()
-                            .top_1()
-                            .right_1()
-                            .size_2()
-                            .rounded_full_style(cx)
-                            .bg(cx.theme().success),
-                    )
-                })
+                let badge_label: Option<SharedString> = if show_running {
+                    Some(if running_count > 99 {
+                        "99+".into()
+                    } else {
+                        running_count.to_string().into()
+                    })
+                } else {
+                    None
+                };
+                div()
+                    .relative()
+                    .child(button)
+                    .when_some(badge_label, |d, label| {
+                        d.child(
+                            div()
+                                .id("activity-running-badge")
+                                .debug_selector(|| "activity-running-badge".into())
+                                .absolute()
+                                .top_0()
+                                .right_0()
+                                .min_w_4()
+                                .h_4()
+                                .px_1()
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .rounded_full_style(cx)
+                                .bg(cx.theme().success)
+                                .text_color(gpui_kit::white())
+                                .text_size(px(10.))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .child(label),
+                        )
+                    })
             }))
             .child(div().flex_1())
             .child(
@@ -496,7 +519,31 @@ impl Workspace {
                         .ghost()
                         .xsmall()
                         .label(tr!("sidebar.history.stop_all"))
-                        .on_click(cx.listener(|this, _, _, cx| this.stop_all_running(cx))),
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.stop_all_running(cx);
+                            let count = this.last_paused_schedules.len();
+                            if count > 0 {
+                                let ws = cx.entity().downgrade();
+                                let note = gpui_kit::component::notification::Notification::info(
+                                    tr!("sidebar.history.paused_all_toast", count = count),
+                                )
+                                .action(move |_, _, _| {
+                                    let ws = ws.clone();
+                                    Button::new("undo-pause-schedules")
+                                        .ghost()
+                                        .xsmall()
+                                        .label(tr!("sidebar.history.undo_resume"))
+                                        .on_click(move |_, _, cx| {
+                                            if let Some(ws) = ws.upgrade() {
+                                                ws.update(cx, |ws, cx| {
+                                                    ws.resume_paused_schedules(cx)
+                                                });
+                                            }
+                                        })
+                                });
+                                gpui_kit::component::WindowExt::push_notification(window, note, cx);
+                            }
+                        })),
                 )
             })
     }
@@ -744,6 +791,7 @@ impl Workspace {
                     let env_name = entry.env_name.clone();
                     let saved_id = entry.saved_id;
                     let is_saved = saved_id.is_some();
+                    let is_scheduled = entry.schedule_id.is_some();
                     let is_marked = mark == Some(id);
                     let open = weak.clone();
                     let delete = weak.clone();
@@ -888,6 +936,26 @@ impl Workspace {
                                                     .build(window, cx)
                                                 })
                                                 .child(name),
+                                        )
+                                    })
+                                    .when(is_scheduled, |h| {
+                                        h.child(
+                                            h_flex()
+                                                .flex_none()
+                                                .gap_0p5()
+                                                .items_center()
+                                                .px_1p5()
+                                                .py_0p5()
+                                                .rounded(radius)
+                                                .bg(cx.theme().warning.opacity(0.16))
+                                                .text_color(cx.theme().warning)
+                                                .text_size(px(11.))
+                                                .font_weight(FontWeight::MEDIUM)
+                                                .child(
+                                                    Icon::new(gpui_kit::assets::IconName::Clock)
+                                                        .size_3(),
+                                                )
+                                                .child(tr!("sidebar.history.schedule_badge")),
                                         )
                                     })
                                     .when(is_saved, |h| {
@@ -1094,6 +1162,7 @@ impl Workspace {
         let source_label_text = match source_filter {
             Some(HistorySource::Saved) => tr!("sidebar.history.filter_saved"),
             Some(HistorySource::Temporary) => tr!("sidebar.history.filter_temp"),
+            Some(HistorySource::Scheduled) => tr!("sidebar.history.filter_scheduled"),
             None => tr!("sidebar.history.filter_source"),
         };
         let status_label_text = match status_filter {
@@ -1204,6 +1273,13 @@ impl Workspace {
                             source_filter == Some(HistorySource::Temporary),
                             Rc::new(|ws, cx| {
                                 ws.set_history_source_filter(Some(HistorySource::Temporary), cx)
+                            }),
+                        ),
+                        (
+                            tr!("sidebar.history.filter_scheduled"),
+                            source_filter == Some(HistorySource::Scheduled),
+                            Rc::new(|ws, cx| {
+                                ws.set_history_source_filter(Some(HistorySource::Scheduled), cx)
                             }),
                         ),
                     ]
@@ -1684,6 +1760,148 @@ fn running_row(
                 ))
                 .into_any_element()
         }
+        RunningActivity::Schedule {
+            id,
+            name,
+            trigger_summary,
+            next_run_at_ms,
+            executing,
+            started,
+            done,
+            total,
+            last_succeeded,
+            last_status,
+        } => {
+            let id = *id;
+            let open = weak.clone();
+            let pause = weak.clone();
+            let accent = cx.theme().warning;
+            let primary = cx.theme().primary;
+            let card_bg = cx.theme().group_box;
+            let border = cx.theme().border;
+            let mut sub = if *executing {
+                if *total > 1 {
+                    tr!(
+                        "sidebar.history.schedule_running_progress",
+                        done = *done,
+                        total = *total
+                    )
+                    .to_string()
+                } else {
+                    let elapsed = started
+                        .map(|s| format_elapsed_clock(s.elapsed()))
+                        .unwrap_or_else(|| "0:00".to_string());
+                    tr!("sidebar.history.schedule_running", elapsed = elapsed).to_string()
+                }
+            } else if let Some(next_ms) = next_run_at_ms {
+                let now = getcat_core::model::now_ms();
+                let rel = crate::ui::schedules_sheet::format_countdown(*next_ms, now);
+                let time_str = jiff::Timestamp::from_millisecond(*next_ms)
+                    .map(|ts| {
+                        let zdt = ts.to_zoned_datetime(jiff::tz::TimeZone::system());
+                        format!("{:02}:{:02}", zdt.hour(), zdt.minute())
+                    })
+                    .unwrap_or_default();
+                tr!("sidebar.history.schedule_next", time = time_str, rel = rel).to_string()
+            } else {
+                trigger_summary.to_string()
+            };
+            if let Some(ok) = last_succeeded {
+                if *ok {
+                    let status_text = last_status
+                        .map(|s| s.to_string())
+                        .unwrap_or_else(|| "OK".to_string());
+                    sub.push_str(&format!(
+                        " \u{b7} {}",
+                        tr!("sidebar.history.schedule_last_ok", status = status_text)
+                    ));
+                } else {
+                    sub.push_str(&format!(
+                        " \u{b7} {}",
+                        tr!("sidebar.history.schedule_last_fail")
+                    ));
+                }
+            }
+            let pause_label = tr!("sidebar.history.pause_item", name = name.clone());
+            v_flex()
+                .id(("running-schedule", ix))
+                .debug_selector(move || format!("running-schedule-{id}"))
+                .mx_2()
+                .mb_1()
+                .px_2p5()
+                .py_1p5()
+                .gap_0p5()
+                .rounded(cx.theme().radius_lg)
+                .border_1()
+                .border_color(if *executing {
+                    primary.opacity(0.45)
+                } else {
+                    border.opacity(0.6)
+                })
+                .bg(card_bg)
+                .cursor_pointer()
+                .hover(move |s| s.bg(hover_bg).border_color(accent.opacity(0.45)))
+                .aria_label(name.clone())
+                .on_click(move |_, window, cx| {
+                    if let Some(ws) = open.upgrade() {
+                        ws.update(cx, |ws, cx| ws.open_schedules(Some(id), window, cx));
+                    }
+                })
+                .child(
+                    h_flex()
+                        .gap_1p5()
+                        .items_center()
+                        .child(
+                            div()
+                                .flex_none()
+                                .px_1p5()
+                                .py_0p5()
+                                .rounded(radius)
+                                .bg(accent.opacity(0.16))
+                                .text_color(accent)
+                                .text_size(px(10.))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .child(tr!("sidebar.history.schedule_badge")),
+                        )
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .text_sm()
+                                .truncate()
+                                .child(name.clone()),
+                        )
+                        .child(
+                            Button::new(("running-sched-pause", ix))
+                                .ghost()
+                                .xsmall()
+                                .icon(
+                                    Icon::new(if *executing {
+                                        gpui_kit::assets::IconName::CircleStop
+                                    } else {
+                                        gpui_kit::assets::IconName::Pause
+                                    })
+                                    .size_3p5(),
+                                )
+                                .accessibility_label(pause_label.clone())
+                                .tooltip(pause_label)
+                                .on_click(move |_, _, cx| {
+                                    cx.stop_propagation();
+                                    if let Some(ws) = pause.upgrade() {
+                                        ws.update(cx, |ws, cx| ws.pause_schedule(id, cx));
+                                    }
+                                }),
+                        ),
+                )
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(muted)
+                        .truncate()
+                        .child(SharedString::from(sub)),
+                )
+                .into_any_element()
+        }
     }
 }
 
@@ -1986,6 +2204,18 @@ fn render_folder_row(
                             },
                         ),
                     )
+                    .item({
+                        let sched_ws = menu_ws.clone();
+                        PopupMenuItem::new(tr!("schedules.menu_create")).on_click(
+                            move |_, window, cx| {
+                                if let Some(ws) = sched_ws.upgrade() {
+                                    ws.update(cx, |ws, cx| {
+                                        ws.open_schedules_for_folder(id, window, cx)
+                                    });
+                                }
+                            },
+                        )
+                    })
                     .item(
                         PopupMenuItem::new(tr!("sidebar.saved.menu_folder_settings")).on_click(
                             move |_, window, cx| {
@@ -2208,11 +2438,21 @@ fn render_request_row(
                     let open = menu_ws.clone();
                     let rename = menu_ws.clone();
                     let move_ws = menu_ws.clone();
+                    let sched_ws = menu_ws.clone();
                     let delete = menu_ws.clone();
                     menu.item(PopupMenuItem::new(tr!("sidebar.saved.menu_open")).on_click(
                         move |_, window, cx| {
                             if let Some(ws) = open.upgrade() {
                                 ws.update(cx, |ws, cx| ws.open_saved(id, window, cx));
+                            }
+                        },
+                    ))
+                    .item(PopupMenuItem::new(tr!("schedules.menu_create")).on_click(
+                        move |_, window, cx| {
+                            if let Some(ws) = sched_ws.upgrade() {
+                                ws.update(cx, |ws, cx| {
+                                    ws.open_schedules_for_request(id, window, cx)
+                                });
                             }
                         },
                     ))

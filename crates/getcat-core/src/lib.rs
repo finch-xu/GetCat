@@ -30,6 +30,7 @@ pub mod postman_env;
 pub mod release_notes;
 pub mod runner;
 pub mod save_name;
+pub mod schedule;
 pub mod script;
 pub mod socketio;
 pub mod sse;

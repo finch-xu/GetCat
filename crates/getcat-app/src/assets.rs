@@ -124,7 +124,9 @@ icon_assets!(
         GitBranch,
         ShieldCheck,
         Layers,
-        Keyboard
+        Keyboard,
+        Clock,
+        Pause
     ]
 );
 
@@ -270,6 +272,8 @@ mod tests {
             gpui_kit::assets::IconName::ShieldCheck,
             gpui_kit::assets::IconName::Layers,
             gpui_kit::assets::IconName::Keyboard,
+            gpui_kit::assets::IconName::Clock,
+            gpui_kit::assets::IconName::Pause,
         ] {
             let path = icon.path();
             let bytes = AppAssets

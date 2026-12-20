@@ -48,8 +48,8 @@ use crate::client_cert::{self, ClientSet};
 use crate::cookies::SharedJar;
 use crate::model::{
     ApiKeyLocation, AuthConfig, BodyKind, ClientKey, ConnectionInfo, FormValue, HttpVersionPref,
-    Method, ProxyMode, ProxySettings, RawFormat, RequestDraft, RequestSettings, ResponseMeta,
-    TlsVersionPref,
+    Method, ProxyMode, ProxySettings, RawFormat, RequestDraft, RequestOptions, RequestSettings,
+    ResponseMeta, TlsVersionPref,
 };
 use crate::tls;
 use crate::url::build_url;
@@ -135,6 +135,8 @@ pub struct HttpRequest {
     pub oauth2: Option<OAuth2Config>,
     /// 令牌缓存；app 在发送前挂上全局的那份，None 时用一次性的空缓存（每次都重新获取）。
     pub tokens: Option<TokenStore>,
+    /// Per-request execution overrides (timeout, redirects, URL encoding, etc.).
+    pub options: RequestOptions,
 }
 
 /// 用户名 + 密码。`Debug` 不打印密码，免得进日志。
@@ -373,16 +375,28 @@ pub enum StreamEvent {
 pub struct Client {
     inner: reqwest::Client,
     verify_tls: bool,
+    follow_redirects: bool,
+    max_redirects: u32,
+    timeout_secs: u64,
     handshakes: Arc<Mutex<HashMap<String, TlsDetails>>>,
     /// 选了 HTTP/3 的 client：请求改由 quinn + h3 发出（reqwest client 仍留给取令牌等旁路请求）
     h3: Option<Arc<http3::H3Client>>,
 }
 
 impl Client {
-    fn new(inner: reqwest::Client, verify_tls: bool) -> Client {
+    fn new(
+        inner: reqwest::Client,
+        verify_tls: bool,
+        follow_redirects: bool,
+        max_redirects: u32,
+        timeout_secs: u64,
+    ) -> Client {
         Client {
             inner,
             verify_tls,
+            follow_redirects,
+            max_redirects,
+            timeout_secs,
             handshakes: Arc::default(),
             h3: None,
         }
@@ -429,20 +443,16 @@ fn build_one(
     identity: Option<&[u8]>,
     key: ClientKey,
 ) -> Client {
-    let redirect = if settings.follow_redirects {
-        let max = settings.max_redirects as usize;
-        // 与 Policy::limited 同样的计数规则（previous 含初始 URL），外加给时间轴记一个跳转边界
-        reqwest::redirect::Policy::custom(move |attempt| {
-            trace::redirect(attempt.status().as_u16(), attempt.url().as_str());
-            if attempt.previous().len() > max {
-                attempt.error("too many redirects")
-            } else {
-                attempt.follow()
-            }
-        })
+    let effective_http = if key.http_version == HttpVersionPref::Auto {
+        settings.http_version
     } else {
-        reqwest::redirect::Policy::none()
+        key.http_version
     };
+    let effective_verify_tls = key.verify_tls.unwrap_or(settings.verify_tls);
+    // Redirects and total timeouts are enforced per request inside `execute_inner` so each
+    // request can override follow_redirects, max_redirects, timeout_secs, method/auth/referer
+    // behavior without exploding the cached client matrix.
+    let redirect = reqwest::redirect::Policy::none();
     let disabled = &settings.disabled_default_headers;
     let mut defaults = HeaderMap::new();
     for (key, value) in DEFAULT_HEADERS {
@@ -471,12 +481,12 @@ fn build_one(
         // 「证书」页签也就无从谈起
         .tls_info(true);
     // HTTP/3 的请求不走 reqwest；这个 reqwest client 只发旁路请求（取 OAuth 令牌等），按自动协商配
-    let reqwest_http = match key.http_version {
+    let reqwest_http = match effective_http {
         HttpVersionPref::Http3 => HttpVersionPref::Auto,
         other => other,
     };
     let tls = TlsOptions {
-        verify: settings.verify_tls,
+        verify: effective_verify_tls,
         versions: key.tls_version,
         post_quantum: key.post_quantum,
         http: reqwest_http,
@@ -484,14 +494,8 @@ fn build_one(
     match tls_config::client_config(&tls, identity) {
         Ok(config) => builder = builder.tls_backend_preconfigured(config),
         Err(err) => {
-            // 自建配置失败（理论上只有平台根证书加载失败）：退回 reqwest 自己的配置，
-            // 请求照常能发，只是时间轴里没有 TLS 细节
             tracing::warn!(%err, "custom TLS config unavailable; falling back to reqwest defaults");
-            // verify_tls 默认打开（安全默认）；关闭是设置里的显式选项，服务于本地
-            // 自签名接口调试——这是 HTTP 调试工具的刚需，与 curl -k / Postman 的
-            // 对应开关同类。CodeQL 的 rust/disabled-certificate-check 会指到这一行，
-            // 属于对该功能本身的告警，不是默认值配置错误。
-            builder = builder.danger_accept_invalid_certs(!settings.verify_tls);
+            builder = builder.danger_accept_invalid_certs(!effective_verify_tls);
             if let Some(identity) = identity.and_then(|pem| reqwest::Identity::from_pem(pem).ok()) {
                 builder = builder.identity(identity);
             }
@@ -508,11 +512,9 @@ fn build_one(
         // 用完即关：每次请求都新建连接，时间轴能看到完整的 DNS / TCP / TLS
         builder = builder.pool_max_idle_per_host(0);
     }
-    if settings.timeout_secs > 0 {
-        builder = builder.timeout(Duration::from_secs(settings.timeout_secs));
-    }
     builder = apply_proxy(builder, &settings.proxy);
-    if let Some(jar) = jar {
+    let effective_jar = if key.disable_cookies { None } else { jar };
+    if let Some(jar) = effective_jar {
         // 开关在罐上而不是这里：关掉 cookie 时 client 照样挂着罐，由罐自己不存不发，
         // 这样切换开关不必等 client 重建也立刻生效
         jar.set_enabled(settings.cookies_enabled);
@@ -520,18 +522,20 @@ fn build_one(
     }
     let mut client = Client::new(
         builder.build().expect("reqwest client"),
-        settings.verify_tls,
+        effective_verify_tls,
+        settings.follow_redirects,
+        settings.max_redirects,
+        settings.timeout_secs,
     );
-    if key.http_version == HttpVersionPref::Http3 {
+    if effective_http == HttpVersionPref::Http3 {
         let tls = TlsOptions {
             http: HttpVersionPref::Http3,
             ..tls
         };
         let h3 = http3::H3Settings {
-            timeout: (settings.timeout_secs > 0)
-                .then(|| Duration::from_secs(settings.timeout_secs)),
-            follow_redirects: settings.follow_redirects,
-            max_redirects: settings.max_redirects,
+            timeout: None,
+            follow_redirects: false,
+            max_redirects: 0,
             decompress,
             defaults: defaults.clone(),
             proxy: settings.proxy.clone(),
@@ -540,7 +544,7 @@ fn build_one(
         client.h3 = Some(Arc::new(http3::H3Client::new(
             tls_config::client_config(&tls, identity),
             h3,
-            jar.cloned(),
+            effective_jar.cloned(),
         )));
     }
     client
@@ -859,6 +863,7 @@ pub fn prepare(draft: &RequestDraft) -> Result<HttpRequest, RequestError> {
         sigv4,
         oauth2: oauth,
         tokens: None,
+        options: draft.options,
     })
 }
 
@@ -1097,31 +1102,110 @@ async fn execute_inner(
     // 总耗时与 TTFB 仍从真正开始发送算起（与历史、运行器报告口径一致）；时间轴从 origin 起算
     let started = Instant::now();
     let trace = ConnTrace::new(origin, progress.clone());
-    // 取令牌 / 签名在追踪上下文之外：令牌请求自己的建连不该算进这次请求的时间轴，
-    // 它们整体落在「准备」阶段里
-    let result = match authorize(client, &mut req).await {
-        Ok(()) => {
-            trace
-                .scope(async {
-                    let resp = send_with_digest(client, req).await?;
-                    receive(
-                        resp,
-                        client,
-                        started,
-                        progress,
-                        spill_threshold,
-                        &trace,
-                        progress_interval,
-                    )
+    let timeout_secs = req.options.timeout_secs.unwrap_or(client.timeout_secs);
+    let fut = async {
+        match authorize(client, &mut req).await {
+            Ok(()) => {
+                trace
+                    .scope(async {
+                        let resp = send_with_redirects(client, req).await?;
+                        receive(
+                            resp,
+                            client,
+                            started,
+                            progress,
+                            spill_threshold,
+                            &trace,
+                            progress_interval,
+                        )
+                        .await
+                    })
                     .await
-                })
-                .await
+            }
+            Err(err) => Err(err),
         }
-        Err(err) => Err(err),
+    };
+    let result = if timeout_secs > 0 {
+        match tokio::time::timeout(Duration::from_secs(timeout_secs), fut).await {
+            Ok(res) => res,
+            Err(_) => Err(RequestError::Timeout),
+        }
+    } else {
+        fut.await
     };
     result.inspect_err(|_| {
         trace.finish(true);
     })
+}
+
+fn is_same_origin(a: &Url, b: &Url) -> bool {
+    a.scheme() == b.scheme()
+        && a.host_str() == b.host_str()
+        && a.port_or_known_default() == b.port_or_known_default()
+}
+
+/// Executes a request with manual redirect handling so per-request options (`follow_redirects`,
+/// `max_redirects`, `follow_original_method`, `follow_auth_header`, `remove_referer_on_redirect`)
+/// work identically across HTTP/1.1, HTTP/2, and HTTP/3.
+async fn send_with_redirects(
+    client: &Client,
+    mut req: HttpRequest,
+) -> Result<Incoming, RequestError> {
+    let follow = req
+        .options
+        .follow_redirects
+        .unwrap_or(client.follow_redirects);
+    let max_redirects = req.options.max_redirects.unwrap_or(client.max_redirects) as usize;
+    let mut hops = 0usize;
+    loop {
+        let next_template = follow.then(|| req.clone());
+        let resp = send_with_digest(client, req).await?;
+        let Some(mut next_req) = next_template else {
+            return Ok(resp);
+        };
+        let status = resp.status.as_u16();
+        let is_redirect = matches!(status, 301 | 302 | 303 | 307 | 308);
+        let Some(location) = is_redirect
+            .then(|| resp.headers.get(reqwest::header::LOCATION))
+            .flatten()
+            .and_then(|v| v.to_str().ok())
+        else {
+            return Ok(resp);
+        };
+        let Ok(next_url) = resp.url.join(location) else {
+            return Ok(resp);
+        };
+        if hops >= max_redirects {
+            return Err(RequestError::Other("too many redirects".to_string()));
+        }
+        hops += 1;
+        // `send_once` records each hop via `trace::begin_hop` and `response_headers`.
+
+        let preserve_method =
+            matches!(status, 307 | 308) || next_req.options.follow_original_method;
+        if !preserve_method {
+            next_req.method = Method::Get;
+            next_req.body = OutboundBody::Empty;
+            next_req.headers.retain(|(k, _)| {
+                !k.eq_ignore_ascii_case("content-type")
+                    && !k.eq_ignore_ascii_case("content-length")
+                    && !k.eq_ignore_ascii_case("content-encoding")
+            });
+        }
+        if !is_same_origin(&resp.url, &next_url) && !next_req.options.follow_auth_header {
+            next_req.headers.retain(|(k, _)| {
+                !k.eq_ignore_ascii_case("authorization")
+                    && !k.eq_ignore_ascii_case("proxy-authorization")
+            });
+        }
+        if next_req.options.remove_referer_on_redirect {
+            next_req
+                .headers
+                .retain(|(k, _)| !k.eq_ignore_ascii_case("referer"));
+        }
+        next_req.url = next_url;
+        req = next_req;
+    }
 }
 
 /// 收到响应头时的响应，与底层传输无关：reqwest（HTTP/1.1、HTTP/2）与 quinn + h3（HTTP/3）
@@ -3217,5 +3301,184 @@ mod tests {
         let payload = graphql_payload("query { ok }", "{\n  // var\n  \"id\": 7,\n}").unwrap();
         let v: serde_json::Value = serde_json::from_slice(&payload).unwrap();
         assert_eq!(v["variables"], serde_json::json!({ "id": 7 }));
+    }
+
+    #[tokio::test]
+    async fn per_request_redirect_overrides_work() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/r"))
+            .respond_with(ResponseTemplate::new(302).insert_header("location", "/dest"))
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/dest"))
+            .respond_with(ResponseTemplate::new(200).set_body_string("arrived"))
+            .mount(&server)
+            .await;
+
+        let client = build_client_with(&RequestSettings {
+            follow_redirects: true,
+            ..Default::default()
+        });
+        let mut no_follow = draft(Method::Get, format!("{}/r", server.uri()));
+        no_follow.options.follow_redirects = Some(false);
+        let res = execute(&client, prepare(&no_follow).unwrap(), None)
+            .await
+            .unwrap();
+        assert_eq!(res.meta.status, 302);
+
+        let follow = draft(Method::Get, format!("{}/r", server.uri()));
+        let res2 = execute(&client, prepare(&follow).unwrap(), None)
+            .await
+            .unwrap();
+        assert_eq!(res2.meta.status, 200);
+    }
+
+    #[tokio::test]
+    async fn follow_original_method_preserves_post_on_302() {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/jump"))
+            .respond_with(ResponseTemplate::new(302).insert_header("location", "/target"))
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/target"))
+            .respond_with(ResponseTemplate::new(200).set_body_string("got"))
+            .mount(&server)
+            .await;
+        Mock::given(method("POST"))
+            .and(path("/target"))
+            .respond_with(ResponseTemplate::new(200).set_body_string("posted"))
+            .mount(&server)
+            .await;
+
+        let client = build_client();
+        let mut d = draft(Method::Post, format!("{}/jump", server.uri()));
+        let default_res = execute(&client, prepare(&d).unwrap(), None).await.unwrap();
+        assert_eq!(default_res.body.memory().unwrap(), b"got");
+
+        d.options.follow_original_method = true;
+        let kept_res = execute(&client, prepare(&d).unwrap(), None).await.unwrap();
+        assert_eq!(kept_res.body.memory().unwrap(), b"posted");
+    }
+
+    #[tokio::test]
+    async fn cross_origin_redirect_auth_and_referer_flags() {
+        let s1 = MockServer::start().await;
+        let s2 = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/start"))
+            .respond_with(
+                ResponseTemplate::new(302).insert_header("location", format!("{}/end", s2.uri())),
+            )
+            .mount(&s1)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/end"))
+            .respond_with(ResponseTemplate::new(200).set_body_string("ok"))
+            .mount(&s2)
+            .await;
+
+        let client = build_client();
+        let mut d = draft(Method::Get, format!("{}/start", s1.uri()));
+        d.headers = vec![
+            crate::model::KeyValue::new("Authorization", "Bearer secret"),
+            crate::model::KeyValue::new("Referer", "https://origin.example/page"),
+        ];
+        // Default strips Authorization on cross-origin redirect and keeps Referer.
+        execute(&client, prepare(&d).unwrap(), None).await.unwrap();
+        let reqs = s2.received_requests().await.unwrap();
+        assert!(reqs[0].headers.get("authorization").is_none());
+        assert!(reqs[0].headers.get("referer").is_some());
+
+        // With both flags flipped: keep Authorization, strip Referer.
+        d.options.follow_auth_header = true;
+        d.options.remove_referer_on_redirect = true;
+        execute(&client, prepare(&d).unwrap(), None).await.unwrap();
+        let reqs2 = s2.received_requests().await.unwrap();
+        assert_eq!(
+            reqs2[1]
+                .headers
+                .get("authorization")
+                .unwrap()
+                .to_str()
+                .unwrap(),
+            "Bearer secret"
+        );
+        assert!(reqs2[1].headers.get("referer").is_none());
+    }
+
+    #[tokio::test]
+    async fn disable_cookies_prevents_sending_and_storing() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/set"))
+            .respond_with(ResponseTemplate::new(200).insert_header("set-cookie", "sid=abc; Path=/"))
+            .mount(&server)
+            .await;
+
+        let jar = SharedJar::default();
+        let clients = build_clients_with_jar(&RequestSettings::default(), Some(&jar));
+
+        let mut d = draft(Method::Get, format!("{}/set", server.uri()));
+        d.options.disable_cookies = true;
+        let client = clients.get(d.options.client_key());
+        execute(&client, prepare(&d).unwrap(), None).await.unwrap();
+        assert!(jar.list("global").is_empty());
+
+        d.options.disable_cookies = false;
+        let client_with_jar = clients.get(d.options.client_key());
+        execute(&client_with_jar, prepare(&d).unwrap(), None)
+            .await
+            .unwrap();
+        assert_eq!(jar.list("global").len(), 1);
+    }
+
+    #[tokio::test]
+    async fn per_request_timeout_override_triggers_timeout() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/slow"))
+            .respond_with(ResponseTemplate::new(200).set_delay(Duration::from_secs(3)))
+            .mount(&server)
+            .await;
+
+        let client = build_client(); // global timeout_secs = 0 (unlimited)
+        let mut d = draft(Method::Get, format!("{}/slow", server.uri()));
+        d.options.timeout_secs = Some(1);
+        let err = execute(&client, prepare(&d).unwrap(), None)
+            .await
+            .unwrap_err();
+        assert_eq!(err, RequestError::Timeout);
+    }
+
+    #[tokio::test]
+    async fn per_request_max_redirects_override() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/a"))
+            .respond_with(ResponseTemplate::new(302).insert_header("location", "/b"))
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/b"))
+            .respond_with(ResponseTemplate::new(302).insert_header("location", "/c"))
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/c"))
+            .respond_with(ResponseTemplate::new(200))
+            .mount(&server)
+            .await;
+
+        let client = build_client();
+        let mut d = draft(Method::Get, format!("{}/a", server.uri()));
+        d.options.max_redirects = Some(1);
+        let err = execute(&client, prepare(&d).unwrap(), None)
+            .await
+            .unwrap_err();
+        assert!(err.to_string().contains("too many redirects"), "{err}");
     }
 }

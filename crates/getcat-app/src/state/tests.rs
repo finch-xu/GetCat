@@ -8575,6 +8575,8 @@ fn history_records_persists_opens_and_clears(cx: &mut TestAppContext) {
         env_id: None,
         env_name: None,
         is_sse: false,
+        schedule_id: None,
+        schedule_name: None,
     };
 
     cx.update(|_, cx| {
@@ -9403,6 +9405,8 @@ fn history_fixture(
         env_id: None,
         env_name: None,
         is_sse: false,
+        schedule_id: None,
+        schedule_name: None,
     }
 }
 
@@ -17108,4 +17112,161 @@ fn storage_locale_switch_updates_placeholders(cx: &mut TestAppContext) {
         assert!(zh_bucket.contains("桶"));
         crate::i18n::apply(getcat_core::model::LanguagePref::English, cx);
     });
+}
+
+#[gpui_kit::test]
+fn activity_panel_title_and_schedules_lifecycle(cx: &mut TestAppContext) {
+    let _locale = crate::i18n::locale_test_lock();
+    let cx = init(cx);
+    let (ws, cx) = cx.add_window_view(Workspace::new);
+    cx.update(|_, cx| {
+        crate::i18n::apply(getcat_core::model::LanguagePref::English, cx);
+        assert_eq!(SidebarSection::History.title(), "Activity");
+        crate::i18n::apply(getcat_core::model::LanguagePref::Chinese, cx);
+        assert_eq!(SidebarSection::History.title(), "活动");
+        crate::i18n::apply(getcat_core::model::LanguagePref::English, cx);
+
+        let sched = ws.read(cx).schedules.clone();
+        assert_eq!(ws.read(cx).running_activity_count(cx), 0);
+
+        let task = getcat_core::schedule::ScheduledTask {
+            id: Ulid::generate(),
+            name: "Daily ping".into(),
+            enabled: true,
+            target: getcat_core::schedule::ScheduleTarget::Request {
+                saved_id: Ulid::generate(),
+            },
+            environment_id: None,
+            trigger: getcat_core::schedule::ScheduleTrigger::Daily {
+                hour: 9,
+                minute: 0,
+                weekdays: getcat_core::schedule::ALL_WEEKDAYS,
+            },
+            misfire: getcat_core::schedule::MisfirePolicy::Skip,
+            max_runs: None,
+            run_count: 0,
+            persist_var_changes: false,
+            notify_on_failure: true,
+            created_at_ms: getcat_core::model::now_ms(),
+            last_run_at_ms: None,
+            recent_runs: Vec::new(),
+        };
+        let task_id = task.id;
+        sched.update(cx, |s, cx| {
+            s.create_task(task, cx);
+        });
+        let w = ws.read(cx);
+        assert_eq!(w.running_activity_count(cx), 1);
+        assert!(matches!(
+            w.running_activities(cx).as_slice(),
+            [crate::state::workspace::RunningActivity::Schedule { id, .. }] if *id == task_id
+        ));
+
+        ws.update(cx, |ws, cx| ws.stop_all_running(cx));
+        assert_eq!(ws.read(cx).running_activity_count(cx), 0);
+        ws.update(cx, |ws, cx| ws.resume_paused_schedules(cx));
+        assert_eq!(ws.read(cx).running_activity_count(cx), 1);
+    });
+}
+
+#[gpui_kit::test]
+fn scheduled_execution_records_history_and_auto_disables_once(cx: &mut TestAppContext) {
+    cx.executor().allow_parking();
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    let handle = std::thread::spawn(move || {
+        use std::io::{Read, Write};
+        if let Ok((mut stream, _)) = listener.accept() {
+            let mut buf = [0u8; 1024];
+            let _ = stream.read(&mut buf);
+            let _ = stream
+                .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok");
+            let _ = stream.flush();
+        }
+    });
+
+    let cx = init(cx);
+    let (ws, cx) = cx.add_window_view(Workspace::new);
+    let saved = getcat_core::model::SavedRequest::new(
+        "Health",
+        RequestDraft {
+            method: Method::Get,
+            url: format!("http://{addr}/tick"),
+            ..Default::default()
+        },
+    );
+    let saved_id = saved.id;
+    let task = getcat_core::schedule::ScheduledTask {
+        id: Ulid::generate(),
+        name: "Once Ping".into(),
+        enabled: true,
+        target: getcat_core::schedule::ScheduleTarget::Request { saved_id },
+        environment_id: None,
+        trigger: getcat_core::schedule::ScheduleTrigger::Once {
+            at_ms: getcat_core::model::now_ms() + 3_600_000,
+        },
+        misfire: getcat_core::schedule::MisfirePolicy::Skip,
+        max_runs: None,
+        run_count: 0,
+        persist_var_changes: false,
+        notify_on_failure: true,
+        created_at_ms: getcat_core::model::now_ms(),
+        last_run_at_ms: None,
+        recent_runs: Vec::new(),
+    };
+    let task_id = task.id;
+    cx.update(|_, cx| {
+        let sched = ws.read(cx).schedules.clone();
+        sched.update(cx, |s, cx| {
+            s.set_saved(std::rc::Rc::new(vec![saved]));
+            s.create_task(task, cx);
+            s.run_now(task_id, cx);
+        });
+    });
+
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    loop {
+        cx.run_until_parked();
+        let done = cx.read(|cx| {
+            ws.read(cx)
+                .schedules
+                .read(cx)
+                .task(task_id)
+                .is_some_and(|t| t.run_count == 1)
+        });
+        if done || std::time::Instant::now() > deadline {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    cx.update(|_, cx| {
+        let w = ws.read(cx);
+        let t = w.schedules.read(cx).task(task_id).unwrap();
+        assert_eq!(t.run_count, 1);
+        assert!(!t.enabled);
+        assert!(
+            w.history()
+                .iter()
+                .any(|h| h.schedule_id == Some(task_id) && h.status == Some(200))
+        );
+    });
+    let _ = handle.join();
+}
+
+#[test]
+fn request_section_settings_round_trip() {
+    for (ix, s) in crate::state::request_tab::RequestSection::ALL
+        .iter()
+        .enumerate()
+    {
+        assert_eq!(s.index(), ix);
+        assert_eq!(
+            crate::state::request_tab::RequestSection::from_index(ix),
+            *s
+        );
+    }
+    assert!(
+        crate::state::request_tab::RequestSection::ALL
+            .contains(&crate::state::request_tab::RequestSection::Settings)
+    );
 }

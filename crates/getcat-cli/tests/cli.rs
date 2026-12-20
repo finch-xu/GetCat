@@ -485,3 +485,41 @@ async fn cli_sends_workspace_global_headers_from_workspace_meta() {
         stderr(&out)
     );
 }
+
+#[tokio::test]
+async fn cli_runs_single_request_by_name_and_id() {
+    let server = server(200).await;
+    let f = Fixture::new(&server.uri());
+
+    // By name (case-insensitive)
+    let out = f.run(&["--request", "LIST USERS", "--env", "staging"]);
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "stdout={}\nstderr={}",
+        stdout(&out),
+        stderr(&out)
+    );
+    assert!(stdout(&out).contains("1 passed, 0 failed"));
+
+    // Extract saved request ID from requests/ directory and run by ULID.
+    let req_id = std::fs::read_dir(f.root().join("requests"))
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path()
+        .file_stem()
+        .unwrap()
+        .to_string_lossy()
+        .into_owned();
+    let out_id = f.run(&["--request", &req_id, "--env", "staging"]);
+    assert_eq!(
+        out_id.status.code(),
+        Some(0),
+        "stdout={}\nstderr={}",
+        stdout(&out_id),
+        stderr(&out_id)
+    );
+    assert!(stdout(&out_id).contains("1 passed, 0 failed"));
+}

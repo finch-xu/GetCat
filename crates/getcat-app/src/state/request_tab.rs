@@ -106,16 +106,18 @@ pub enum RequestSection {
     Body,
     Ops,
     Scripts,
+    Settings,
 }
 
 impl RequestSection {
-    pub const ALL: [RequestSection; 6] = [
+    pub const ALL: [RequestSection; 7] = [
         RequestSection::Params,
         RequestSection::Auth,
         RequestSection::Headers,
         RequestSection::Body,
         RequestSection::Ops,
         RequestSection::Scripts,
+        RequestSection::Settings,
     ];
     pub fn index(self) -> usize {
         Self::ALL.iter().position(|s| *s == self).unwrap_or(0)
@@ -3013,6 +3015,8 @@ impl RequestTab {
                         env_id: sent_env,
                         env_name: sent_env_name.clone(),
                         is_sse: view.sse.is_some(),
+                        schedule_id: None,
+                        schedule_name: None,
                     });
                 }
                 if let Some(entry) = history_entry.as_mut() {
@@ -3102,6 +3106,8 @@ impl RequestTab {
                             env_id: sent_env,
                             env_name: sent_env_name,
                             is_sse: false,
+                            schedule_id: None,
+                            schedule_name: None,
                         });
                     }
                     let post = ops::skip_all(&sent_post_ops);

@@ -39,7 +39,7 @@ const PATH_SEGMENT: &AsciiSet = &NON_ALPHANUMERIC
 
 /// 对原始 URL 做单遍扫描：每个 `{name}` 只根据 `params` 查找一次，
 /// 替换结果不再参与后续匹配，因此参数值里出现 `{other}` 也不会被二次替换。
-fn substitute_path_params(url: &str, params: &[KeyValue]) -> String {
+fn substitute_path_params(url: &str, params: &[KeyValue], encode: bool) -> String {
     let mut out = String::with_capacity(url.len());
     let mut rest = url;
     while let Some(start) = rest.find('{') {
@@ -53,7 +53,10 @@ fn substitute_path_params(url: &str, params: &[KeyValue]) -> String {
             .iter()
             .find(|p| p.enabled && !p.key.is_empty() && p.key == name)
         {
-            Some(p) => out.push_str(&utf8_percent_encode(&p.value, PATH_SEGMENT).to_string()),
+            Some(p) if encode => {
+                out.push_str(&utf8_percent_encode(&p.value, PATH_SEGMENT).to_string())
+            }
+            Some(p) => out.push_str(&p.value),
             None => out.push_str(&rest[start..token_end]),
         }
         rest = &rest[token_end..];
@@ -78,12 +81,43 @@ pub fn build_url(draft: &RequestDraft) -> Result<Url, UrlError> {
     if raw.is_empty() {
         return Err(UrlError::Empty);
     }
-    let substituted = substitute_path_params(raw, &draft.path_params);
+    let encode = draft.options.encode_url;
+    let substituted = substitute_path_params(raw, &draft.path_params, encode);
     let with_scheme = if has_scheme(&substituted) {
         substituted
     } else {
         format!("http://{substituted}")
     };
+    let enabled: Vec<&KeyValue> = draft
+        .params
+        .iter()
+        .filter(|p| p.enabled && !p.key.is_empty())
+        .collect();
+    if !encode && !enabled.is_empty() {
+        // Preserve pre-encoded path/query bytes verbatim without re-encoding via query_pairs_mut.
+        let mut combined = with_scheme;
+        let mut has_query = combined.contains('?');
+        let hash_pos = combined.find('#');
+        let frag = hash_pos.map(|i| combined.split_off(i));
+        for p in enabled {
+            combined.push(if has_query { '&' } else { '?' });
+            has_query = true;
+            combined.push_str(&p.key);
+            combined.push('=');
+            combined.push_str(&p.value);
+        }
+        if let Some(f) = frag {
+            combined.push_str(&f);
+        }
+        let url = Url::parse(&combined).map_err(|e| UrlError::Invalid(e.to_string()))?;
+        if !matches!(url.scheme(), "http" | "https") {
+            return Err(UrlError::Invalid(format!(
+                "Unsupported scheme: {}",
+                url.scheme()
+            )));
+        }
+        return Ok(url);
+    }
     let mut url = Url::parse(&with_scheme).map_err(|e| UrlError::Invalid(e.to_string()))?;
     if !matches!(url.scheme(), "http" | "https") {
         return Err(UrlError::Invalid(format!(
@@ -91,11 +125,6 @@ pub fn build_url(draft: &RequestDraft) -> Result<Url, UrlError> {
             url.scheme()
         )));
     }
-    let enabled: Vec<&KeyValue> = draft
-        .params
-        .iter()
-        .filter(|p| p.enabled && !p.key.is_empty())
-        .collect();
     if !enabled.is_empty() {
         let mut pairs = url.query_pairs_mut();
         for p in enabled {
@@ -208,5 +237,22 @@ mod tests {
         assert!(!has_scheme("localhost:8080/cb?to=https://x"));
         assert!(!has_scheme("1abc://x"));
         assert!(!has_scheme("example.com/a"));
+    }
+
+    #[test]
+    fn encode_url_false_preserves_pre_encoded_segments_and_queries() {
+        let mut d = draft("https://x.com/files/{name}");
+        d.path_params = vec![KeyValue::new("name", "a%2Fb")];
+        d.params = vec![KeyValue::new("q", "hello%20world")];
+        // Default encodes `%` to `%25`.
+        let encoded = build_url(&d).unwrap();
+        assert_eq!(encoded.path(), "/files/a%252Fb");
+        assert_eq!(encoded.query(), Some("q=hello%2520world"));
+
+        // Disabled leaves pre-encoded sequences untouched.
+        d.options.encode_url = false;
+        let raw = build_url(&d).unwrap();
+        assert_eq!(raw.path(), "/files/a%2Fb");
+        assert_eq!(raw.query(), Some("q=hello%20world"));
     }
 }

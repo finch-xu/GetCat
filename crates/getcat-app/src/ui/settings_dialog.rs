@@ -8,7 +8,8 @@ use std::sync::Arc;
 
 use getcat_core::model::{
     AppSettings, ColorScheme, EDITOR_FONT_SIZE_RANGE, HISTORY_BODY_KB_RANGE, HISTORY_ENTRIES_RANGE,
-    LanguagePref, ProxyMode, RenderMode, ThemePref, UI_FONT_SIZE_RANGE, UpdateSourcePref,
+    HttpVersionPref, LanguagePref, ProxyMode, RenderMode, ThemePref, UI_FONT_SIZE_RANGE,
+    UpdateSourcePref,
 };
 use gpui_kit::base::SelectableText;
 use gpui_kit::component::{
@@ -1497,6 +1498,32 @@ fn linux_system_group() -> GroupSpec {
 fn request_groups() -> Vec<GroupSpec> {
     vec![
         GroupSpec::new()
+            .title(tr!("settings.http_version"))
+            .item(ItemSpec::labeled(
+                tr!("settings.http_version"),
+                Some(tr!("settings.http_version_desc")),
+                |_, cx| {
+                    let current = http_version_key(settings::current(cx).request.http_version);
+                    setting_dropdown(
+                        "settings-http-version",
+                        tr!("settings.http_version"),
+                        HttpVersionPref::ALL
+                            .iter()
+                            .map(|v| (http_version_key(*v), http_version_label(*v)))
+                            .collect(),
+                        current,
+                        |value, cx| {
+                            let pref = HttpVersionPref::ALL
+                                .iter()
+                                .copied()
+                                .find(|v| http_version_key(*v) == value)
+                                .unwrap_or_default();
+                            settings::update(cx, |s| s.request.http_version = pref);
+                        },
+                    )
+                },
+            )),
+        GroupSpec::new()
             .title(tr!("settings.timeout"))
             .item(ItemSpec::labeled(
                 tr!("settings.timeout_total"),
@@ -1611,6 +1638,23 @@ fn request_groups() -> Vec<GroupSpec> {
                 },
             )),
     ]
+}
+
+fn http_version_key(v: HttpVersionPref) -> SharedString {
+    match v {
+        HttpVersionPref::Auto => "auto",
+        HttpVersionPref::Http1 => "http1",
+        HttpVersionPref::Http2 => "http2",
+        HttpVersionPref::Http3 => "http3",
+    }
+    .into()
+}
+
+fn http_version_label(v: HttpVersionPref) -> SharedString {
+    match v {
+        HttpVersionPref::Auto => tr!("settings.http_version_auto"),
+        other => other.label().into(),
+    }
 }
 
 fn proxy_group() -> GroupSpec {

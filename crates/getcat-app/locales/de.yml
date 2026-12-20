@@ -37,7 +37,7 @@ menu:
   find_in_response: In Antwort suchen
   view: Darstellung
   command_palette: Befehlspalette…
-  history: Verlauf
+  history: Aktivität
   toggle_sidebar: Seitenleiste ein-/ausblenden
   toggle_fullscreen: Vollbild ein/aus
   window: Fenster
@@ -163,8 +163,8 @@ sidebar:
   collapse: Einklappen
   theme_tooltip: "Theme: %{theme} (zum Wechseln klicken)"
   history:
-    title: Verlauf
-    title_with_count: Verlauf (%{count})
+    title: Aktivität
+    title_with_count: "Aktivität (%{count})"
     empty_title: Noch kein Anfrageverlauf
     empty_hint: Gesendete Anfragen erscheinen hier automatisch
     view_all: Alle
@@ -188,6 +188,16 @@ sidebar:
     filter_env_none: Keine Umgebung
     filter_saved: Gespeichert
     filter_temp: Temporär
+    filter_scheduled: Geplant
+    schedule_badge: PLAN
+    pause_item: "%{name} pausieren"
+    schedule_next: "Nächste %{time} · %{rel}"
+    schedule_running: "Läuft %{elapsed}"
+    schedule_running_progress: "Läuft %{done}/%{total}"
+    schedule_last_ok: "Zuletzt %{status}"
+    schedule_last_fail: Zuletzt fehlgeschlagen
+    paused_all_toast: "%{count} geplante Aufgabe(n) pausiert"
+    undo_resume: Rückgängig
     filter_status_ok: Erfolg (2xx)
     filter_status_err: Fehler / fehlgeschlagen
     proto_http: HTTP
@@ -928,6 +938,9 @@ settings:
   history_clear: Verlauf leeren (%{count})
   history_clear_confirm: Zum Leeren erneut klicken
   timeout: Timeout
+  http_version: HTTP-Version
+  http_version_desc: Standard-HTTP-Version für Anfragen im Modus Auto
+  http_version_auto: Auto
   timeout_total: Gesamt-Timeout (s)
   timeout_desc: Obergrenze vom Verbindungsaufbau bis zum letzten Byte; 0 bedeutet unbegrenzt. Das Verbindungs-Timeout ist fest auf 10 s eingestellt
   redirects: Weiterleitungen
@@ -1063,7 +1076,7 @@ settings:
     close_window: Fenster schließen
     open_command_palette: Befehlspalette
     toggle_sidebar: Seitenleiste ein-/ausblenden
-    open_history: Verlauf
+    open_history: Aktivität
     open_clear_history: Verlauf leeren
     open_settings: Einstellungen
     find_in_response: In Antwort suchen
@@ -1161,7 +1174,7 @@ palette:
     cookies: Cookies
     global_headers: Globale Header
     code_gen: Code generieren
-    open_history: Verlauf öffnen
+    open_history: Aktivität öffnen
     clear_history: Verlauf löschen…
 runner:
   skipped_non_http: "%{count} WebSocket-/MCP-Anfrage(n) werden vom Collection-Runner nicht ausgeführt"
@@ -1411,6 +1424,7 @@ timeline:
   new_connection: Neue Verbindung
   aria: "Request-Zeitleiste: %{summary}"
 request_options:
+  all_settings: Alle Einstellungen…
   tooltip: Anfrageoptionen
   title: Anfrageoptionen
   subtitle: Gelten nur für diese Anfrage und werden mit ihr gespeichert
@@ -2260,3 +2274,123 @@ storage:
   loaded_count: "%{count} Eintrag/Einträge geladen"
   sending: "Senden..."
   cancelled: "Abgebrochen"
+schedules:
+  menu_create: Zeitplan erstellen…
+  title: Geplante Aufgaben
+  notice: Zeitpläne laufen, solange GetCat geöffnet ist. Unten exportieren für crontab / launchd / schtasks.
+  new: Neuer Zeitplan
+  edit: Bearbeiten
+  delete: Löschen
+  delete_confirm: "Zeitplan „%{name}“ löschen?"
+  empty_title: Keine geplanten Aufgaben
+  empty_hint: HTTP-Anfragen oder Ordner einmalig oder regelmäßig ausführen.
+  run_now: Jetzt ausführen
+  pause: Pause
+  resume: Fortsetzen
+  back: Zurück
+  save: Speichern
+  cancel: Abbrechen
+  field_name: Name
+  field_name_placeholder: z. B. Täglicher Health-Check
+  field_target_kind: Zieltyp
+  target_request: Anfrage
+  target_folder: Ordner
+  field_target: Ziel
+  target_placeholder: Ziel wählen…
+  field_env: Umgebung
+  env_none: Keine Umgebung
+  env_protected_title: In geschützter Umgebung planen?
+  env_protected_desc: "Umgebung „%{env}“ ist geschützt. Automatisierte Läufe können Produktivsysteme treffen."
+  env_protected_confirm: Trotzdem aktivieren
+  field_trigger: Auslöser
+  trigger_once: Einmalig
+  trigger_interval: Intervall
+  trigger_daily: Täglich
+  trigger_cron: Cron
+  field_once_at: "Ausführen am (YYYY-MM-DD HH:MM)"
+  field_interval_secs: Alle (Sekunden, min. 10)
+  field_time: "Uhrzeit (HH:MM)"
+  field_weekdays: Wochentage
+  weekday_mon: Mo
+  weekday_tue: Di
+  weekday_wed: Mi
+  weekday_thu: Do
+  weekday_fri: Fr
+  weekday_sat: Sa
+  weekday_sun: So
+  field_cron: Cron-Ausdruck (5 Felder)
+  cron_placeholder: "*/5 * * * *"
+  cron_invalid: "Ungültiges Cron: %{error}"
+  cron_preview: "Nächste: %{list}"
+  field_misfire: Bei Versäumnis
+  misfire_skip: Überspringen
+  misfire_run_once: Einmal sofort ausführen
+  field_max_runs: Max. Läufe (leer = unbegrenzt)
+  field_persist_vars: Variablenänderungen speichern
+  field_persist_vars_desc: Standardmäßig aus, damit Hintergrundläufe aktive Variablen nicht überschreiben.
+  field_notify_failure: Bei Fehler benachrichtigen
+  next_run: "Nächste: %{time}"
+  last_run_ok: "Bestanden · %{detail}"
+  last_run_fail: "Fehlgeschlagen · %{detail}"
+  never_run: Noch nicht ausgeführt
+  disabled: Pausiert
+  running_now: Läuft…
+  recent_runs: Letzte Ausführungen
+  recent_empty: Noch keine Ausführungen
+  export_title: OS-Zeitplan exportieren (getcat-cli)
+  export_cli: CLI-Befehl
+  export_cron: crontab
+  export_launchd: macOS launchd plist
+  export_schtasks: Windows schtasks
+  export_once_na: Nicht anwendbar auf einmalige Aufgaben
+  copied: In Zwischenablage kopiert
+  run_failed_toast: "Zeitplan „%{name}“ fehlgeschlagen: %{detail}"
+  error_name: Bitte einen Namen eingeben.
+  error_target: Bitte Ziel wählen.
+  error_once: "Ungültige lokale Zeit (YYYY-MM-DD HH:MM)."
+  interval_label: "Alle %{secs} s"
+  interval_min_label: "Alle %{mins} Min."
+  interval_hour_label: "Alle %{hours} Std."
+  daily_label: "Täglich %{time}"
+  once_label: "Einmal %{time}"
+  cron_label: "Cron %{expr}"
+  run_count_label: "%{count} Läufe"
+request_settings:
+  tab: Einstellungen
+  tab_with_count: "Einstellungen (%{count})"
+  group_protocol: "Protokoll & TLS"
+  group_redirects: Weiterleitungen
+  group_general: "Anfrage & Cookies"
+  follow_global: Global
+  on: Ein
+  off: Aus
+  default_global_link: "Standard: Globale Einstellungen"
+  reset: Zurücksetzen
+  http_version: HTTP-Version
+  http_version_desc: Auto übernimmt den globalen Standard.
+  tls_version: TLS-Version
+  tls_version_desc: TLS-Version einschränken (HTTP/3 benötigt TLS 1.3).
+  verify_tls: SSL-Zertifikat prüfen
+  verify_tls_desc: Überschreibt die globale Einstellung nur für diese Anfrage.
+  disable_pq: Post-Quanten-KX deaktivieren
+  disable_pq_desc: Nur klassische ECDHE-Gruppen anbieten.
+  fresh_connection: Verbindung nicht wiederverwenden
+  fresh_connection_desc: Jedes Mal eine neue TCP/TLS-Verbindung öffnen.
+  security_probe: Sicherheitsprobe
+  security_probe_desc: Zusätzlichen Handshake nach der Antwort ausführen.
+  follow_redirects: Weiterleitungen folgen
+  follow_redirects_desc: Überschreibt globales 3xx-Verhalten nur hier.
+  max_redirects: Max. Weiterleitungen
+  max_redirects_desc: "Leer lassen für globalen Standard (%{global})."
+  follow_original_method: Ursprüngliche HTTP-Methode behalten
+  follow_original_method_desc: Behält die Methode bei 301/302/303 statt GET.
+  follow_auth_header: Authorization-Header behalten
+  follow_auth_header_desc: Behält Authorization bei Redirect zu anderer Origin.
+  remove_referer: Referer bei Redirect entfernen
+  remove_referer_desc: Entfernt den Referer-Header beim Weiterleiten.
+  timeout_secs: Timeout (Sekunden)
+  timeout_secs_desc: "0 = kein Limit. Leer = global (%{global} s)."
+  encode_url: URL automatisch kodieren
+  encode_url_desc: Pfad und Query-Parameter prozentkodieren.
+  disable_cookies: Cookie-Jar deaktivieren
+  disable_cookies_desc: Sendet und speichert keine Cookies für diese Anfrage.

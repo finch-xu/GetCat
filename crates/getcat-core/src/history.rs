@@ -7,7 +7,7 @@
 //! - 时间窗：`30m`、`1h`、`24h`、`7d`（最近这么久以内）
 //! - 协议：`type:http|sse|graphql|ws|mcp|diag|grpc|socketio|mqtt`（`sse` / `gql` / `ws` / `mcp` / `diag` / `grpc` / `sio` / `mqtt` 可省略前缀）
 //! - 环境：`env:prod`、`env:none`（没用环境）
-//! - 来源：`saved`（来自已保存请求）、`temp`（临时 Tab）
+//! - 来源：`saved`（来自已保存请求）、`temp`（临时 Tab）、`scheduled`（定时任务）
 
 use crate::model::{BodyKind, HistoryEntry, Method, RequestKind};
 
@@ -94,18 +94,20 @@ impl HistoryProtocol {
     }
 }
 
-/// Whether the request came from a saved request or a temporary tab.
+/// Whether the request came from a saved request, a temporary tab, or a scheduled task.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum HistorySource {
     Saved,
     Temporary,
+    Scheduled,
 }
 
 impl HistorySource {
     pub fn matches(self, entry: &HistoryEntry) -> bool {
         match self {
             HistorySource::Saved => entry.saved_id.is_some(),
-            HistorySource::Temporary => entry.saved_id.is_none(),
+            HistorySource::Temporary => entry.saved_id.is_none() && entry.schedule_id.is_none(),
+            HistorySource::Scheduled => entry.schedule_id.is_some(),
         }
     }
 }
@@ -282,6 +284,7 @@ impl HistoryQuery {
                 match value {
                     "saved" => q.sources.push(HistorySource::Saved),
                     "temp" | "temporary" => q.sources.push(HistorySource::Temporary),
+                    "schedule" | "scheduled" => q.sources.push(HistorySource::Scheduled),
                     "" => {}
                     _ => q.words.push(lower.clone()),
                 }
@@ -314,6 +317,10 @@ impl HistoryQuery {
                 }
                 "temp" | "temporary" => {
                     q.sources.push(HistorySource::Temporary);
+                    continue;
+                }
+                "schedule" | "scheduled" => {
+                    q.sources.push(HistorySource::Scheduled);
                     continue;
                 }
                 _ => {}
@@ -491,6 +498,8 @@ mod tests {
             env_id: None,
             env_name: None,
             is_sse: false,
+            schedule_id: None,
+            schedule_name: None,
         }
     }
 
@@ -659,6 +668,15 @@ mod tests {
         assert!(!hit("saved", &plain));
         assert!(hit("temp", &plain));
         assert!(hit("source:temp", &plain));
+        let scheduled = tagged(|e| {
+            e.schedule_id = Some(Ulid::generate());
+            e.schedule_name = Some("Nightly Ping".into());
+        });
+        assert!(hit("scheduled", &scheduled));
+        assert!(hit("schedule", &scheduled));
+        assert!(hit("source:schedule", &scheduled));
+        assert!(!hit("temp", &scheduled));
+        assert!(!hit("scheduled", &plain));
         // saved / environment names are searchable as free text
         assert!(hit("chat", &sse));
         assert!(hit("type:sse env:prod saved", &sse));

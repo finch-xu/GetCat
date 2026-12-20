@@ -5,16 +5,17 @@ use getcat_core::folders::effective::{
 };
 use getcat_core::graphql::{GraphQlOpKind, extract_operations};
 use getcat_core::http::{DEFAULT_HEADERS, default_header_enabled};
-use getcat_core::model::{AuthConfig, RawFormat};
+use getcat_core::model::{AuthConfig, HttpVersionPref, RawFormat, RequestOptions, TlsVersionPref};
 use gpui_kit::base::actions::Cancel;
 use gpui_kit::component::{
-    ActiveTheme, Icon, IconName, Selectable, Sizable,
+    ActiveTheme, Disableable as _, Icon, IconName, Selectable, Sizable,
     button::{Button, ButtonVariants},
     checkbox::Checkbox,
     h_flex,
-    input::{Editor, EditorState, Escape, Input},
+    input::{Editor, EditorState, Escape, Input, InputEvent, InputState},
     menu::{DropdownMenu as _, PopupMenuItem},
     scroll::Scrollbar,
+    switch::Switch,
     tab::{Tab, TabBar},
     tag::Tag,
     v_flex,
@@ -87,6 +88,7 @@ impl RequestTab {
                 .child(self.post_ops.clone())
                 .into_any_element(),
             RequestSection::Scripts => self.render_scripts_section(window, cx),
+            RequestSection::Settings => self.render_settings_section(window, cx),
         };
 
         v_flex()
@@ -119,7 +121,15 @@ impl RequestTab {
                         &tr!("request.section_ops"),
                         self.pre_ops.read(cx).count(cx) + self.post_ops.read(cx).count(cx),
                     )))
-                    .child(Tab::new().label(label(&tr!("request.section_scripts"), scripts_count))),
+                    .child(Tab::new().label(label(&tr!("request.section_scripts"), scripts_count)))
+                    .child(Tab::new().label({
+                        let count = self.options.override_count();
+                        if count > 0 {
+                            tr!("request_settings.tab_with_count", count = count)
+                        } else {
+                            tr!("request_settings.tab")
+                        }
+                    })),
             )
             .child(
                 div()
@@ -193,9 +203,10 @@ impl RequestTab {
                     )
                     .into_any_element()
             }
-            RequestSection::Body | RequestSection::Ops | RequestSection::Scripts => {
-                div().into_any_element()
-            }
+            RequestSection::Body
+            | RequestSection::Ops
+            | RequestSection::Scripts
+            | RequestSection::Settings => div().into_any_element(),
         }
     }
 
@@ -1370,6 +1381,389 @@ impl RequestTab {
                     }),
             )
             .child(surface)
+    }
+
+    fn render_settings_section(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let options = self.options;
+        let global = settings::current(cx).request.clone();
+        let muted = cx.theme().muted_foreground;
+        let border = cx.theme().border;
+        let card_bg = cx.theme().group_box;
+        let entity_id = cx.entity_id();
+
+        let max_redir_input = window.use_keyed_state(
+            ("req-settings-max-redirects", entity_id),
+            cx,
+            |window, cx| {
+                let mut s =
+                    InputState::new(window, cx).placeholder(global.max_redirects.to_string());
+                if let Some(v) = options.max_redirects {
+                    s.set_value(v.to_string(), window, cx);
+                }
+                s
+            },
+        );
+        let timeout_input =
+            window.use_keyed_state(("req-settings-timeout", entity_id), cx, |window, cx| {
+                let mut s =
+                    InputState::new(window, cx).placeholder(global.timeout_secs.to_string());
+                if let Some(v) = options.timeout_secs {
+                    s.set_value(v.to_string(), window, cx);
+                }
+                s
+            });
+        let weak_tab_r = cx.entity().downgrade();
+        let _max_sub = window.use_keyed_state(("req-settings-max-sub", entity_id), cx, |_, cx| {
+            cx.subscribe(&max_redir_input, move |_, input, ev: &InputEvent, cx| {
+                if matches!(ev, InputEvent::Blur | InputEvent::PressEnter { .. })
+                    && let Some(tab) = weak_tab_r.upgrade()
+                {
+                    let raw = input.read(cx).value().trim().to_string();
+                    let parsed = (!raw.is_empty())
+                        .then(|| raw.parse::<u32>().ok().map(|v| v.clamp(1, 50)))
+                        .flatten();
+                    tab.update(cx, |t, cx| {
+                        let mut next = t.options;
+                        next.max_redirects = parsed;
+                        t.set_options(next, cx);
+                    });
+                }
+            })
+        });
+        let weak_tab_t = cx.entity().downgrade();
+        let _timeout_sub =
+            window.use_keyed_state(("req-settings-to-sub", entity_id), cx, |_, cx| {
+                cx.subscribe(&timeout_input, move |_, input, ev: &InputEvent, cx| {
+                    if matches!(ev, InputEvent::Blur | InputEvent::PressEnter { .. })
+                        && let Some(tab) = weak_tab_t.upgrade()
+                    {
+                        let raw = input.read(cx).value().trim().to_string();
+                        let parsed = (!raw.is_empty())
+                            .then(|| raw.parse::<u64>().ok().map(|v| v.min(3600)))
+                            .flatten();
+                        tab.update(cx, |t, cx| {
+                            let mut next = t.options;
+                            next.timeout_secs = parsed;
+                            t.set_options(next, cx);
+                        });
+                    }
+                })
+            });
+
+        let row = |title: SharedString, desc: SharedString, control: AnyElement| {
+            h_flex()
+                .w_full()
+                .items_center()
+                .justify_between()
+                .gap_4()
+                .py_2()
+                .child(
+                    v_flex()
+                        .flex_1()
+                        .min_w_0()
+                        .gap_0p5()
+                        .child(div().text_sm().font_weight(FontWeight::MEDIUM).child(title))
+                        .child(div().text_xs().text_color(muted).child(desc)),
+                )
+                .child(div().flex_none().child(control))
+        };
+
+        let tristate = |id: &'static str,
+                        aria: SharedString,
+                        value: Option<bool>,
+                        on_change: fn(&mut RequestOptions, Option<bool>)| {
+            let selected = match value {
+                None => 0,
+                Some(true) => 1,
+                Some(false) => 2,
+            };
+            div()
+                .id(id)
+                .role(Role::Group)
+                .aria_label(aria)
+                .child(
+                    TabBar::new(id)
+                        .segmented()
+                        .xsmall()
+                        .selected_index(selected)
+                        .on_click(cx.listener(move |this, ix: &usize, _, cx| {
+                            let next_val = match ix {
+                                1 => Some(true),
+                                2 => Some(false),
+                                _ => None,
+                            };
+                            let mut next = this.options;
+                            on_change(&mut next, next_val);
+                            this.set_options(next, cx);
+                        }))
+                        .child(Tab::new().label(tr!("request_settings.follow_global")))
+                        .child(Tab::new().label(tr!("request_settings.on")))
+                        .child(Tab::new().label(tr!("request_settings.off"))),
+                )
+                .into_any_element()
+        };
+
+        let switch_row = |id: &'static str,
+                          title: SharedString,
+                          desc: SharedString,
+                          checked: bool,
+                          on_change: fn(&mut RequestOptions, bool)| {
+            let label = title.clone();
+            row(
+                title,
+                desc,
+                Switch::new(id)
+                    .small()
+                    .checked(checked)
+                    .accessibility_label(label)
+                    .on_click(cx.listener(move |this, val: &bool, _, cx| {
+                        let val = *val;
+                        let mut next = this.options;
+                        on_change(&mut next, val);
+                        this.set_options(next, cx);
+                    }))
+                    .into_any_element(),
+            )
+        };
+
+        let group_card = |heading: SharedString, items: Vec<AnyElement>| {
+            v_flex()
+                .p_3()
+                .gap_1()
+                .rounded(cx.theme().radius_lg)
+                .border_1()
+                .border_color(border.opacity(0.7))
+                .bg(card_bg)
+                .child(
+                    div()
+                        .pb_1()
+                        .text_xs()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(muted)
+                        .child(heading),
+                )
+                .children(items)
+        };
+
+        let http_tabs = TabBar::new("req-settings-http")
+            .segmented()
+            .xsmall()
+            .selected_index(
+                HttpVersionPref::ALL
+                    .iter()
+                    .position(|p| *p == options.http_version)
+                    .unwrap_or(0),
+            )
+            .on_click(cx.listener(|this, ix: &usize, _, cx| {
+                if let Some(pref) = HttpVersionPref::ALL.get(*ix).copied() {
+                    let mut next = this.options;
+                    next.http_version = pref;
+                    this.set_options(next, cx);
+                }
+            }))
+            .children(HttpVersionPref::ALL.iter().map(|p| {
+                let label: SharedString = match p {
+                    HttpVersionPref::Auto => tr!("url_bar.http_version_auto"),
+                    other => other.label().into(),
+                };
+                Tab::new().label(label)
+            }));
+
+        let tls_tabs = TabBar::new("req-settings-tls")
+            .segmented()
+            .xsmall()
+            .selected_index(
+                TlsVersionPref::ALL
+                    .iter()
+                    .position(|p| *p == options.tls_version)
+                    .unwrap_or(0),
+            )
+            .on_click(cx.listener(|this, ix: &usize, _, cx| {
+                if let Some(pref) = TlsVersionPref::ALL.get(*ix).copied() {
+                    let mut next = this.options;
+                    next.tls_version = pref;
+                    this.set_options(next, cx);
+                }
+            }))
+            .children(TlsVersionPref::ALL.iter().map(|p| {
+                let label: SharedString = match p {
+                    TlsVersionPref::Auto => tr!("url_bar.http_version_auto"),
+                    other => other.label().into(),
+                };
+                Tab::new().label(label)
+            }));
+
+        let max_redir_reset = max_redir_input.clone();
+        let timeout_reset = timeout_input.clone();
+
+        v_flex()
+            .gap_3()
+            .pb_4()
+            .child(
+                h_flex()
+                    .justify_between()
+                    .items_center()
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(muted)
+                            .child(tr!("request_settings.default_global_link")),
+                    )
+                    .child(
+                        Button::new("req-settings-reset")
+                            .ghost()
+                            .xsmall()
+                            .label(tr!("request_settings.reset"))
+                            .disabled(options.is_default())
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                this.set_options(RequestOptions::default(), cx);
+                                max_redir_reset.update(cx, |s, cx| s.set_value("", window, cx));
+                                timeout_reset.update(cx, |s, cx| s.set_value("", window, cx));
+                            })),
+                    ),
+            )
+            .child(group_card(
+                tr!("request_settings.group_protocol"),
+                vec![
+                    row(
+                        tr!("request_settings.http_version"),
+                        tr!("request_settings.http_version_desc"),
+                        http_tabs.into_any_element(),
+                    )
+                    .into_any_element(),
+                    row(
+                        tr!("request_settings.tls_version"),
+                        tr!("request_settings.tls_version_desc"),
+                        tls_tabs.into_any_element(),
+                    )
+                    .into_any_element(),
+                    row(
+                        tr!("request_settings.verify_tls"),
+                        tr!("request_settings.verify_tls_desc"),
+                        tristate(
+                            "req-settings-verify-tls",
+                            tr!("request_settings.verify_tls"),
+                            options.verify_tls,
+                            |o, v| o.verify_tls = v,
+                        ),
+                    )
+                    .into_any_element(),
+                    switch_row(
+                        "req-settings-disable-pq",
+                        tr!("request_settings.disable_pq"),
+                        tr!("request_settings.disable_pq_desc"),
+                        options.disable_post_quantum,
+                        |o, v| o.disable_post_quantum = v,
+                    )
+                    .into_any_element(),
+                    switch_row(
+                        "req-settings-fresh-conn",
+                        tr!("request_settings.fresh_connection"),
+                        tr!("request_settings.fresh_connection_desc"),
+                        options.fresh_connection,
+                        |o, v| o.fresh_connection = v,
+                    )
+                    .into_any_element(),
+                    switch_row(
+                        "req-settings-sec-probe",
+                        tr!("request_settings.security_probe"),
+                        tr!("request_settings.security_probe_desc"),
+                        options.security_probe,
+                        |o, v| o.security_probe = v,
+                    )
+                    .into_any_element(),
+                ],
+            ))
+            .child(group_card(
+                tr!("request_settings.group_redirects"),
+                vec![
+                    row(
+                        tr!("request_settings.follow_redirects"),
+                        tr!("request_settings.follow_redirects_desc"),
+                        tristate(
+                            "req-settings-follow-redir",
+                            tr!("request_settings.follow_redirects"),
+                            options.follow_redirects,
+                            |o, v| o.follow_redirects = v,
+                        ),
+                    )
+                    .into_any_element(),
+                    row(
+                        tr!("request_settings.max_redirects"),
+                        tr!(
+                            "request_settings.max_redirects_desc",
+                            global = global.max_redirects
+                        ),
+                        div()
+                            .w(px(96.))
+                            .child(Input::new(&max_redir_input).small())
+                            .into_any_element(),
+                    )
+                    .into_any_element(),
+                    switch_row(
+                        "req-settings-orig-method",
+                        tr!("request_settings.follow_original_method"),
+                        tr!("request_settings.follow_original_method_desc"),
+                        options.follow_original_method,
+                        |o, v| o.follow_original_method = v,
+                    )
+                    .into_any_element(),
+                    switch_row(
+                        "req-settings-follow-auth",
+                        tr!("request_settings.follow_auth_header"),
+                        tr!("request_settings.follow_auth_header_desc"),
+                        options.follow_auth_header,
+                        |o, v| o.follow_auth_header = v,
+                    )
+                    .into_any_element(),
+                    switch_row(
+                        "req-settings-strip-referer",
+                        tr!("request_settings.remove_referer"),
+                        tr!("request_settings.remove_referer_desc"),
+                        options.remove_referer_on_redirect,
+                        |o, v| o.remove_referer_on_redirect = v,
+                    )
+                    .into_any_element(),
+                ],
+            ))
+            .child(group_card(
+                tr!("request_settings.group_general"),
+                vec![
+                    row(
+                        tr!("request_settings.timeout_secs"),
+                        tr!(
+                            "request_settings.timeout_secs_desc",
+                            global = global.timeout_secs
+                        ),
+                        div()
+                            .w(px(96.))
+                            .child(Input::new(&timeout_input).small())
+                            .into_any_element(),
+                    )
+                    .into_any_element(),
+                    switch_row(
+                        "req-settings-encode-url",
+                        tr!("request_settings.encode_url"),
+                        tr!("request_settings.encode_url_desc"),
+                        options.encode_url,
+                        |o, v| o.encode_url = v,
+                    )
+                    .into_any_element(),
+                    switch_row(
+                        "req-settings-disable-cookies",
+                        tr!("request_settings.disable_cookies"),
+                        tr!("request_settings.disable_cookies_desc"),
+                        options.disable_cookies,
+                        |o, v| o.disable_cookies = v,
+                    )
+                    .into_any_element(),
+                ],
+            ))
+            .into_any_element()
     }
 }
 
