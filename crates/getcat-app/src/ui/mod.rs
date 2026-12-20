@@ -32,6 +32,7 @@ pub mod selectable_lines;
 pub mod settings_dialog;
 pub mod sidebar;
 pub mod socketio_view;
+pub mod storage_view;
 pub mod stun_turn_view;
 pub mod tab_strip;
 pub mod templates_panel;

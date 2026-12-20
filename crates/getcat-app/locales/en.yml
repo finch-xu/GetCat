@@ -201,6 +201,8 @@ sidebar:
     proto_mqtt: MQTT
     proto_stun_turn: STUN / TURN
     proto_webrtc: WebRTC
+    proto_s3: S3
+    proto_webdav: WebDAV
     source_saved: Saved
     menu_reveal_saved: Reveal saved request
     time_just_now: just now
@@ -451,6 +453,11 @@ kind_menu:
   webrtc_desc: "WHIP/WHEP & Manual SDP · DataChannel & RTP"
   stun_turn: STUN / TURN
   stun_turn_desc: "NAT mapping, TURN relay & ICE candidates"
+  group_storage: Files & Storage
+  s3: S3 Storage
+  s3_desc: "AWS S3, Cloudflare R2, OSS, COS & MinIO"
+  webdav: WebDAV
+  webdav_desc: "Nextcloud, Synology NAS, Jianguoyun & Alist"
 url_bar:
   hint_ws_url: This is a WebSocket URL; a %{method} request can't connect to it.
   hint_switch_ws: Switch to WebSocket
@@ -2178,3 +2185,78 @@ webrtc:
   tracks_stats: Media Tracks (RTP / RTCP)
   no_track_stats: No RTP media track statistics yet.
   no_events: No session events yet.
+storage:
+  mode_explorer: "Explorer"
+  mode_debug: "API Debug"
+  refresh: "Refresh"
+  hide_connection: "Hide connection"
+  edit_connection: "Edit connection"
+  account_id: "Account ID"
+  account_id_placeholder: "Cloudflare Account ID"
+  jurisdiction: "Jurisdiction"
+  public_base_url: "Public Base URL"
+  region: "Region"
+  endpoint: "Endpoint"
+  bucket: "Bucket"
+  bucket_placeholder: "Leave blank to list buckets"
+  prefix: "Prefix"
+  access_key: "Access Key ID"
+  secret_key: "Secret Access Key"
+  session_token: "Session Token"
+  session_token_placeholder: "Optional STS token"
+  path_style: "Path-style"
+  bucket_scoped: "Bucket-scoped token"
+  auth_mode: "Auth"
+  username: "Username"
+  username_placeholder: "Username"
+  password: "Password / Token"
+  password_placeholder: "Password or app password"
+  hint_r2: "Cloudflare R2 uses region=auto and path-style by default; ACLs, versioning, and tagging are not supported."
+  hint_virtual_hosted: "This provider requires virtual-hosted style URLs (bucket in the hostname)."
+  hint_custom: "Override endpoint, region, or addressing style above as needed."
+  hint_jianguoyun: "Use an app-specific password generated in the Jianguoyun console."
+  compat_r2_acl: "Cloudflare R2 does not support S3 ACLs (PutObjectAcl). You can still send this request to inspect the server response."
+  compat_r2_tagging: "Cloudflare R2 does not support object tagging (PutObjectTagging). You can still send this request to inspect the server response."
+  go_up: "Up"
+  filter_placeholder: "Filter current folder..."
+  new_folder: "New folder"
+  new_folder_placeholder: "Folder name"
+  upload: "Upload"
+  uploading: "Uploading %{name}..."
+  upload_done: "Upload complete"
+  downloading: "Downloading..."
+  download_done: "Download saved"
+  download: "Download"
+  preview: "Preview"
+  preview_title: "Preview (first 64 KB)"
+  delete: "Delete"
+  open_folder: "Open folder"
+  metadata: "Metadata"
+  presigned_url: "Presigned URL"
+  presigned_expiry: "Presigned expiry"
+  copy_presigned: "Copy presigned URL"
+  presigned_copied: "Presigned URL copied"
+  public_url: "Public URL"
+  copy_public: "Copy public URL"
+  public_url_copied: "Public URL copied"
+  empty_title: "No items loaded"
+  empty_body: "Configure the connection above and click Refresh to browse or upload files."
+  select_entry_hint: "Select a file or folder to inspect metadata, preview, or share links."
+  operation: "Operation"
+  object_key: "Object key"
+  target_path: "Target path"
+  copy_curl: "Copy cURL"
+  curl_copied: "cURL copied to clipboard"
+  sigv4_incomplete: "Enter a valid endpoint URL to preview the SigV4 breakdown."
+  sigv4_auto_headers: "host, x-amz-date, x-amz-content-sha256, and Authorization are signed automatically before sending."
+  no_body_for_op: "This operation does not take a request body."
+  debug_empty: "Send a request to inspect status, headers, XML, or parsed 207 entries."
+  table_view: "Table"
+  wire_trace: "HTTP Wire Trace"
+  clear_traces: "Clear"
+  open_in_debug: "Open in Debug"
+  trace_empty: "Actions in Explorer and Debug modes record real HTTP requests here."
+  loading: "Loading..."
+  loaded_count: "Loaded %{count} item(s)"
+  sending: "Sending..."
+  cancelled: "Cancelled"

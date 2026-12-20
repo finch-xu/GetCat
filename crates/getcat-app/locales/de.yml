@@ -201,6 +201,8 @@ sidebar:
     proto_mqtt: MQTT
     proto_stun_turn: STUN / TURN
     proto_webrtc: WebRTC
+    proto_s3: S3
+    proto_webdav: WebDAV
     source_saved: Gespeichert
     menu_reveal_saved: Gespeicherte Anfrage anzeigen
     time_just_now: gerade eben
@@ -451,6 +453,11 @@ kind_menu:
   webrtc_desc: "WHIP/WHEP & Manuelles SDP · DataChannel & RTP"
   stun_turn: STUN / TURN
   stun_turn_desc: "NAT-Mapping, TURN-Relay & ICE-Kandidaten"
+  group_storage: Dateien & Speicher
+  s3: S3-Speicher
+  s3_desc: "AWS S3, Cloudflare R2, OSS, COS & MinIO"
+  webdav: WebDAV
+  webdav_desc: "Nextcloud, Synology NAS, Jianguoyun & Alist"
 url_bar:
   hint_ws_url: Dies ist eine WebSocket-URL; eine %{method}-Anfrage kann keine Verbindung dazu herstellen.
   hint_switch_ws: Zu WebSocket wechseln
@@ -2178,3 +2185,78 @@ webrtc:
   tracks_stats: Medientracks (RTP / RTCP)
   no_track_stats: Noch keine RTP-Track-Statistiken.
   no_events: Noch keine Sitzungsereignisse.
+storage:
+  mode_explorer: "Explorer"
+  mode_debug: "API-Debug"
+  refresh: "Aktualisieren"
+  hide_connection: "Verbindung ausblenden"
+  edit_connection: "Verbindung bearbeiten"
+  account_id: "Account ID"
+  account_id_placeholder: "Cloudflare Account ID"
+  jurisdiction: "Jurisdiktion"
+  public_base_url: "Öffentliche Basis-URL"
+  region: "Region"
+  endpoint: "Endpoint"
+  bucket: "Bucket"
+  bucket_placeholder: "Leer lassen zum Auflisten"
+  prefix: "Präfix"
+  access_key: "Access Key ID"
+  secret_key: "Secret Access Key"
+  session_token: "Sitzungstoken"
+  session_token_placeholder: "Optionales STS-Token"
+  path_style: "Path-Style"
+  bucket_scoped: "Bucket-bezogenes Token"
+  auth_mode: "Auth"
+  username: "Benutzername"
+  username_placeholder: "Benutzername"
+  password: "Passwort / Token"
+  password_placeholder: "Passwort oder App-Passwort"
+  hint_r2: "Cloudflare R2 nutzt standardmäßig region=auto und Path-Style; ACLs, Versionierung und Tagging werden nicht unterstützt."
+  hint_virtual_hosted: "Dieser Anbieter erfordert Virtual-Hosted-URLs."
+  hint_custom: "Endpoint, Region oder Adressierungsstil bei Bedarf überschreiben."
+  hint_jianguoyun: "Verwenden Sie ein App-Passwort aus der Jianguoyun-Konsole."
+  compat_r2_acl: "Cloudflare R2 unterstützt keine S3-ACLs (PutObjectAcl). Sie können die Anfrage dennoch zum Testen senden."
+  compat_r2_tagging: "Cloudflare R2 unterstützt kein Tagging (PutObjectTagging). Sie können die Anfrage dennoch zum Testen senden."
+  go_up: "Nach oben"
+  filter_placeholder: "Ordner filtern..."
+  new_folder: "Neuer Ordner"
+  new_folder_placeholder: "Ordnername"
+  upload: "Hochladen"
+  uploading: "Lade %{name} hoch..."
+  upload_done: "Upload abgeschlossen"
+  downloading: "Wird heruntergeladen..."
+  download_done: "Download gespeichert"
+  download: "Herunterladen"
+  preview: "Vorschau"
+  preview_title: "Vorschau (erste 64 KB)"
+  delete: "Löschen"
+  open_folder: "Ordner öffnen"
+  metadata: "Metadaten"
+  presigned_url: "Presigned-URL"
+  presigned_expiry: "Gültigkeit"
+  copy_presigned: "Presigned-URL kopieren"
+  presigned_copied: "Presigned-URL kopiert"
+  public_url: "Öffentliche URL"
+  copy_public: "Öffentliche URL kopieren"
+  public_url_copied: "Öffentliche URL kopiert"
+  empty_title: "Keine Einträge geladen"
+  empty_body: "Verbindung oben eingeben und auf Aktualisieren klicken."
+  select_entry_hint: "Wählen Sie eine Datei oder einen Ordner aus."
+  operation: "Operation"
+  object_key: "Objektschlüssel"
+  target_path: "Zielpfad"
+  copy_curl: "cURL kopieren"
+  curl_copied: "cURL kopiert"
+  sigv4_incomplete: "Gültige Endpoint-URL für die SigV4-Vorschau eingeben."
+  sigv4_auto_headers: "host, x-amz-date, x-amz-content-sha256 und Authorization werden automatisch signiert."
+  no_body_for_op: "Diese Operation hat keinen Request-Body."
+  debug_empty: "Anfrage senden, um Status, Header und XML anzuzeigen."
+  table_view: "Tabelle"
+  wire_trace: "HTTP Wire Trace"
+  clear_traces: "Leeren"
+  open_in_debug: "Im Debug öffnen"
+  trace_empty: "Aktionen aus Explorer und Debug werden hier protokolliert."
+  loading: "Laden..."
+  loaded_count: "%{count} Eintrag/Einträge geladen"
+  sending: "Senden..."
+  cancelled: "Abgebrochen"

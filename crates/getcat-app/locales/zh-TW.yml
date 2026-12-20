@@ -201,6 +201,8 @@ sidebar:
     proto_mqtt: MQTT
     proto_stun_turn: STUN / TURN
     proto_webrtc: WebRTC
+    proto_s3: S3
+    proto_webdav: WebDAV
     source_saved: 已儲存
     menu_reveal_saved: 在已儲存中定位
     time_just_now: 剛剛
@@ -451,6 +453,11 @@ kind_menu:
   webrtc_desc: WHIP/WHEP 與手動 SDP · DataChannel 與 RTP
   stun_turn: STUN / TURN
   stun_turn_desc: NAT 映射偵測、TURN 中繼迴環與 ICE 候選收集
+  group_storage: 檔案與儲存
+  s3: S3 物件儲存
+  s3_desc: "AWS S3 / Cloudflare R2 / OSS / COS / MinIO"
+  webdav: WebDAV
+  webdav_desc: "Nextcloud / Synology NAS / 堅果雲 / Alist"
 url_bar:
   hint_ws_url: 這是 WebSocket 位址，%{method} 請求無法連線。
   hint_switch_ws: 切換到 WebSocket
@@ -2178,3 +2185,78 @@ webrtc:
   tracks_stats: 媒體軌道 (RTP / RTCP)
   no_track_stats: 尚無 RTP 媒體軌道統計。
   no_events: 尚無工作階段事件。
+storage:
+  mode_explorer: "檔案瀏覽 · 簡易模式"
+  mode_debug: "介面偵錯 · 開發模式"
+  refresh: "重新整理目錄"
+  hide_connection: "收合連線表單"
+  edit_connection: "編輯連線設定"
+  account_id: "Account ID"
+  account_id_placeholder: "Cloudflare Account ID"
+  jurisdiction: "轄區"
+  public_base_url: "公開存取網域"
+  region: "Region"
+  endpoint: "Endpoint"
+  bucket: "Bucket"
+  bucket_placeholder: "留空以列出貯體"
+  prefix: "前綴"
+  access_key: "Access Key ID"
+  secret_key: "Secret Access Key"
+  session_token: "Session Token"
+  session_token_placeholder: "選用 STS 暫時權杖"
+  path_style: "Path-style"
+  bucket_scoped: "單貯體權杖"
+  auth_mode: "驗證方式"
+  username: "使用者名稱"
+  username_placeholder: "使用者名稱"
+  password: "密碼 / 權杖"
+  password_placeholder: "密碼或應用程式密碼"
+  hint_r2: "Cloudflare R2 預設使用 region=auto 與 Path-style；不支援 ACL、版本控制與標籤。"
+  hint_virtual_hosted: "此服務商要求使用 Virtual-Hosted 位址風格（貯體位於網域前綴）。"
+  hint_custom: "可依需求覆寫 Endpoint、Region 或定址風格。"
+  hint_jianguoyun: "請使用堅果雲主控台產生的「應用程式密碼」。"
+  compat_r2_acl: "Cloudflare R2 不支援 S3 ACL（PutObjectAcl），仍可傳送以檢視伺服器回應。"
+  compat_r2_tagging: "Cloudflare R2 不支援物件標籤（PutObjectTagging），仍可傳送以檢視伺服器回應。"
+  go_up: "返回上層"
+  filter_placeholder: "篩選目前目錄..."
+  new_folder: "新增資料夾"
+  new_folder_placeholder: "資料夾名稱"
+  upload: "上傳檔案"
+  uploading: "正在上傳 %{name}..."
+  upload_done: "上傳完成"
+  downloading: "正在下載..."
+  download_done: "下載已儲存"
+  download: "下載"
+  preview: "預覽"
+  preview_title: "內容預覽（前 64 KB）"
+  delete: "刪除"
+  open_folder: "開啟資料夾"
+  metadata: "物件屬性"
+  presigned_url: "Presigned 暫時連結"
+  presigned_expiry: "暫時連結效期"
+  copy_presigned: "複製暫時連結"
+  presigned_copied: "暫時下載連結已複製"
+  public_url: "公開存取連結"
+  copy_public: "複製公開連結"
+  public_url_copied: "公開連結已複製"
+  empty_title: "目前沒有項目"
+  empty_body: "填寫上方連線資訊後點擊「重新整理目錄」即可瀏覽或上傳。"
+  select_entry_hint: "選取左側檔案或資料夾以檢視屬性、預覽或分享連結。"
+  operation: "操作"
+  object_key: "物件鍵 (Key)"
+  target_path: "目標路徑"
+  copy_curl: "複製 cURL"
+  curl_copied: "已複製 cURL 指令"
+  sigv4_incomplete: "請輸入有效的 Endpoint URL 以預覽 SigV4 簽章拆解。"
+  sigv4_auto_headers: "傳送前會自動簽署 host、x-amz-date、x-amz-content-sha256 與 Authorization。"
+  no_body_for_op: "此操作不需要請求主體。"
+  debug_empty: "傳送偵錯請求後可檢視狀態碼、標頭、XML 或解析表格。"
+  table_view: "表格"
+  wire_trace: "HTTP Wire Trace"
+  clear_traces: "清除"
+  open_in_debug: "在偵錯模式開啟"
+  trace_empty: "瀏覽與偵錯模式的操作皆會記錄真實 HTTP 報文。"
+  loading: "載入中..."
+  loaded_count: "已載入 %{count} 個項目"
+  sending: "傳送中..."
+  cancelled: "已取消"

@@ -201,6 +201,8 @@ sidebar:
     proto_mqtt: MQTT
     proto_stun_turn: STUN / TURN
     proto_webrtc: WebRTC
+    proto_s3: S3
+    proto_webdav: WebDAV
     source_saved: Guardada
     menu_reveal_saved: Mostrar solicitud guardada
     time_just_now: ahora mismo
@@ -451,6 +453,11 @@ kind_menu:
   webrtc_desc: "WHIP/WHEP y SDP manual · DataChannel y RTP"
   stun_turn: STUN / TURN
   stun_turn_desc: "Mapeo NAT, relé TURN y candidatos ICE"
+  group_storage: Archivos y almacenamiento
+  s3: Almacenamiento S3
+  s3_desc: "AWS S3, Cloudflare R2, OSS, COS y MinIO"
+  webdav: WebDAV
+  webdav_desc: "Nextcloud, Synology NAS, Jianguoyun y Alist"
 url_bar:
   hint_ws_url: Esta es una URL de WebSocket; una solicitud %{method} no puede conectarse a ella.
   hint_switch_ws: Cambiar a WebSocket
@@ -2178,3 +2185,78 @@ webrtc:
   tracks_stats: Pistas multimedia (RTP / RTCP)
   no_track_stats: Aún no hay estadísticas de pistas RTP.
   no_events: Aún no hay eventos de sesión.
+storage:
+  mode_explorer: "Explorador"
+  mode_debug: "Depuración API"
+  refresh: "Actualizar"
+  hide_connection: "Ocultar conexión"
+  edit_connection: "Editar conexión"
+  account_id: "Account ID"
+  account_id_placeholder: "ID de cuenta Cloudflare"
+  jurisdiction: "Jurisdicción"
+  public_base_url: "URL pública base"
+  region: "Región"
+  endpoint: "Endpoint"
+  bucket: "Bucket"
+  bucket_placeholder: "Vacío para listar buckets"
+  prefix: "Prefijo"
+  access_key: "Access Key ID"
+  secret_key: "Secret Access Key"
+  session_token: "Token de sesión"
+  session_token_placeholder: "Token STS opcional"
+  path_style: "Path-style"
+  bucket_scoped: "Token limitado al bucket"
+  auth_mode: "Auth"
+  username: "Usuario"
+  username_placeholder: "Usuario"
+  password: "Contraseña / Token"
+  password_placeholder: "Contraseña o contraseña de app"
+  hint_r2: "Cloudflare R2 usa region=auto y path-style por defecto; ACL, versionado y etiquetas no están soportados."
+  hint_virtual_hosted: "Este proveedor requiere URLs de estilo virtual-hosted."
+  hint_custom: "Anule endpoint, región o estilo de direccionamiento según sea necesario."
+  hint_jianguoyun: "Use una contraseña de aplicación generada en la consola de Jianguoyun."
+  compat_r2_acl: "Cloudflare R2 no admite ACL S3 (PutObjectAcl). Aún puede enviar la solicitud para inspeccionar la respuesta."
+  compat_r2_tagging: "Cloudflare R2 no admite etiquetas (PutObjectTagging). Aún puede enviar la solicitud para inspeccionar la respuesta."
+  go_up: "Subir"
+  filter_placeholder: "Filtrar carpeta..."
+  new_folder: "Nueva carpeta"
+  new_folder_placeholder: "Nombre de carpeta"
+  upload: "Subir"
+  uploading: "Subiendo %{name}..."
+  upload_done: "Subida completada"
+  downloading: "Descargando..."
+  download_done: "Descarga guardada"
+  download: "Descargar"
+  preview: "Vista previa"
+  preview_title: "Vista previa (primeros 64 KB)"
+  delete: "Eliminar"
+  open_folder: "Abrir carpeta"
+  metadata: "Metadatos"
+  presigned_url: "URL prefirmada"
+  presigned_expiry: "Expiración"
+  copy_presigned: "Copiar URL prefirmada"
+  presigned_copied: "URL prefirmada copiada"
+  public_url: "URL pública"
+  copy_public: "Copiar URL pública"
+  public_url_copied: "URL pública copiada"
+  empty_title: "Sin elementos cargados"
+  empty_body: "Configure la conexión arriba y pulse Actualizar para explorar o subir archivos."
+  select_entry_hint: "Seleccione un archivo o carpeta para ver sus metadatos."
+  operation: "Operación"
+  object_key: "Clave del objeto"
+  target_path: "Ruta destino"
+  copy_curl: "Copiar cURL"
+  curl_copied: "cURL copiado"
+  sigv4_incomplete: "Introduzca un endpoint válido para previsualizar SigV4."
+  sigv4_auto_headers: "host, x-amz-date, x-amz-content-sha256 y Authorization se firman automáticamente."
+  no_body_for_op: "Esta operación no requiere cuerpo."
+  debug_empty: "Envíe una solicitud para inspeccionar estado, cabeceras y XML."
+  table_view: "Tabla"
+  wire_trace: "HTTP Wire Trace"
+  clear_traces: "Limpiar"
+  open_in_debug: "Abrir en depuración"
+  trace_empty: "Las acciones del Explorador y Depuración se registran aquí."
+  loading: "Cargando..."
+  loaded_count: "%{count} elemento(s) cargado(s)"
+  sending: "Enviando..."
+  cancelled: "Cancelado"

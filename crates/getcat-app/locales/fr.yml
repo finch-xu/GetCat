@@ -201,6 +201,8 @@ sidebar:
     proto_mqtt: MQTT
     proto_stun_turn: STUN / TURN
     proto_webrtc: WebRTC
+    proto_s3: S3
+    proto_webdav: WebDAV
     source_saved: Enregistrée
     menu_reveal_saved: Afficher dans les enregistrées
     time_just_now: à l’instant
@@ -451,6 +453,11 @@ kind_menu:
   webrtc_desc: "WHIP/WHEP & SDP manuel · DataChannel & RTP"
   stun_turn: STUN / TURN
   stun_turn_desc: "Mappage NAT, relais TURN & candidats ICE"
+  group_storage: Fichiers et stockage
+  s3: Stockage S3
+  s3_desc: "AWS S3, Cloudflare R2, OSS, COS et MinIO"
+  webdav: WebDAV
+  webdav_desc: "Nextcloud, Synology NAS, Jianguoyun et Alist"
 url_bar:
   hint_ws_url: Ceci est une URL WebSocket ; une requête %{method} ne peut pas s’y connecter.
   hint_switch_ws: Passer en WebSocket
@@ -2178,3 +2185,78 @@ webrtc:
   tracks_stats: Pistes média (RTP / RTCP)
   no_track_stats: Aucune statistique de piste RTP pour le moment.
   no_events: Aucun événement de session pour le moment.
+storage:
+  mode_explorer: "Explorateur"
+  mode_debug: "Débogage API"
+  refresh: "Actualiser"
+  hide_connection: "Masquer la connexion"
+  edit_connection: "Modifier la connexion"
+  account_id: "Account ID"
+  account_id_placeholder: "ID de compte Cloudflare"
+  jurisdiction: "Juridiction"
+  public_base_url: "URL publique"
+  region: "Région"
+  endpoint: "Endpoint"
+  bucket: "Bucket"
+  bucket_placeholder: "Vide pour lister les buckets"
+  prefix: "Préfixe"
+  access_key: "Access Key ID"
+  secret_key: "Secret Access Key"
+  session_token: "Jeton de session"
+  session_token_placeholder: "Jeton STS optionnel"
+  path_style: "Path-style"
+  bucket_scoped: "Jeton limité au bucket"
+  auth_mode: "Auth"
+  username: "Utilisateur"
+  username_placeholder: "Nom d'utilisateur"
+  password: "Mot de passe / Jeton"
+  password_placeholder: "Mot de passe ou mot de passe d'application"
+  hint_r2: "Cloudflare R2 utilise region=auto et path-style ; les ACL, le versionnage et les tags ne sont pas pris en charge."
+  hint_virtual_hosted: "Ce fournisseur exige des URL de style virtual-hosted."
+  hint_custom: "Remplacez l'endpoint, la région ou le style d'adressage si nécessaire."
+  hint_jianguoyun: "Utilisez un mot de passe d'application généré dans la console Jianguoyun."
+  compat_r2_acl: "Cloudflare R2 ne prend pas en charge les ACL S3 (PutObjectAcl). Vous pouvez tout de même envoyer la requête."
+  compat_r2_tagging: "Cloudflare R2 ne prend pas en charge le tagging (PutObjectTagging). Vous pouvez tout de même envoyer la requête."
+  go_up: "Remonter"
+  filter_placeholder: "Filtrer le dossier..."
+  new_folder: "Nouveau dossier"
+  new_folder_placeholder: "Nom du dossier"
+  upload: "Téléverser"
+  uploading: "Téléversement de %{name}..."
+  upload_done: "Téléversement terminé"
+  downloading: "Téléchargement..."
+  download_done: "Téléchargement enregistré"
+  download: "Télécharger"
+  preview: "Aperçu"
+  preview_title: "Aperçu (64 premiers Ko)"
+  delete: "Supprimer"
+  open_folder: "Ouvrir le dossier"
+  metadata: "Métadonnées"
+  presigned_url: "URL présignée"
+  presigned_expiry: "Expiration"
+  copy_presigned: "Copier l'URL présignée"
+  presigned_copied: "URL présignée copiée"
+  public_url: "URL publique"
+  copy_public: "Copier l'URL publique"
+  public_url_copied: "URL publique copiée"
+  empty_title: "Aucun élément chargé"
+  empty_body: "Configurez la connexion ci-dessus puis cliquez sur Actualiser."
+  select_entry_hint: "Sélectionnez un fichier ou dossier pour voir ses détails."
+  operation: "Opération"
+  object_key: "Clé d'objet"
+  target_path: "Chemin cible"
+  copy_curl: "Copier cURL"
+  curl_copied: "Commande cURL copiée"
+  sigv4_incomplete: "Saisissez une URL d'endpoint valide pour prévisualiser SigV4."
+  sigv4_auto_headers: "host, x-amz-date, x-amz-content-sha256 et Authorization sont signés automatiquement."
+  no_body_for_op: "Cette opération n'accepte pas de corps."
+  debug_empty: "Envoyez une requête pour inspecter la réponse HTTP/XML."
+  table_view: "Tableau"
+  wire_trace: "HTTP Wire Trace"
+  clear_traces: "Effacer"
+  open_in_debug: "Ouvrir en débogage"
+  trace_empty: "Les actions en mode Explorateur et Débogage sont enregistrées ici."
+  loading: "Chargement..."
+  loaded_count: "%{count} élément(s) chargé(s)"
+  sending: "Envoi..."
+  cancelled: "Annulé"

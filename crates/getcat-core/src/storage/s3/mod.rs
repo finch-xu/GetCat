@@ -78,6 +78,95 @@ impl S3ClientConfig {
     }
 }
 
+/// Computes a local SigV4 preview without allocating a pooled HTTP client.
+pub fn preview_sigv4_offline(
+    config: &S3ClientConfig,
+    op: S3Operation,
+    key: Option<&str>,
+    prefix: &str,
+    body: &[u8],
+) -> Result<(Url, SigV4Breakdown), StorageError> {
+    let region = if config.region.trim().is_empty() {
+        "us-east-1".to_string()
+    } else {
+        config.region.trim().to_string()
+    };
+    let sigv4 = SigV4Config {
+        access_key: config.access_key.clone(),
+        secret_key: config.secret_key.clone(),
+        session_token: config.session_token.clone(),
+        region,
+        service: "s3".into(),
+    };
+    let bucket = if op.needs_bucket() {
+        config.bucket.as_str()
+    } else {
+        ""
+    };
+    let obj_key = op.needs_key().then_some(key.unwrap_or_default());
+    let query = op.default_query(prefix);
+    let url = build_s3_url(
+        &config.endpoint,
+        bucket,
+        obj_key,
+        config.path_style,
+        query.as_deref(),
+    )?;
+    let payload_hash = sigv4::sha256_hex(body);
+    let amz_date = sigv4::amz_date_now();
+    let mut headers = Vec::new();
+    let breakdown = sigv4::sign_headers_with_breakdown(
+        &sigv4,
+        op.method(),
+        &url,
+        &mut headers,
+        &payload_hash,
+        &amz_date,
+    );
+    Ok((url, breakdown))
+}
+
+/// Generates a SigV4 presigned URL offline without constructing a network client.
+pub fn presign_url_offline(
+    config: &S3ClientConfig,
+    method: &str,
+    key: &str,
+    expires_secs: u64,
+) -> Result<Url, StorageError> {
+    if config.bucket.trim().is_empty() {
+        return Err(StorageError::InvalidConfig(
+            "S3 bucket is required to generate a presigned URL".into(),
+        ));
+    }
+    let region = if config.region.trim().is_empty() {
+        "us-east-1".to_string()
+    } else {
+        config.region.trim().to_string()
+    };
+    let sigv4 = SigV4Config {
+        access_key: config.access_key.clone(),
+        secret_key: config.secret_key.clone(),
+        session_token: config.session_token.clone(),
+        region,
+        service: "s3".into(),
+    };
+    let url = build_s3_url(
+        &config.endpoint,
+        &config.bucket,
+        Some(key),
+        config.path_style,
+        None,
+    )?;
+    let amz_date = sigv4::amz_date_now();
+    Ok(sigv4::presign_url(
+        &sigv4,
+        method,
+        &url,
+        expires_secs,
+        &amz_date,
+    ))
+}
+
 /// Lightweight S3-compatible client capturing full HTTP & SigV4 traces for every operation.
 pub struct S3Client {
     client: Client,

@@ -33,6 +33,8 @@ pub enum KindPick {
     Mcp,
     Diagnostics,
     StunTurn,
+    S3,
+    WebDav,
     /// Easter egg preset: `GET https://getcat.io/cat`.
     GetCat,
 }
@@ -43,7 +45,8 @@ pub enum KindPick {
 /// row 2 (10..=12): Realtime row 1 (WebSocket, SSE, Socket.IO)
 /// row 3 (13..=14): Realtime row 2 (MQTT, WebRTC)
 /// row 4 (15..=17): Network (Diagnostics, STUN/TURN) + Easter egg (Get a Cat)
-const ALL_PICKS: [KindPick; 18] = [
+/// row 5 (18..=19): Files & Storage (S3, WebDAV)
+const ALL_PICKS: [KindPick; 20] = [
     KindPick::Method(Method::Get),
     KindPick::Method(Method::Post),
     KindPick::Method(Method::Put),
@@ -62,6 +65,8 @@ const ALL_PICKS: [KindPick; 18] = [
     KindPick::Diagnostics,
     KindPick::StunTurn,
     KindPick::GetCat,
+    KindPick::S3,
+    KindPick::WebDav,
 ];
 
 const MAX_PANEL_WIDTH: f32 = 780.;
@@ -104,6 +109,8 @@ impl RequestTab {
             KindPick::Mcp => self.set_kind(RequestKind::Mcp, window, cx),
             KindPick::Diagnostics => self.set_kind(RequestKind::Diagnostics, window, cx),
             KindPick::StunTurn => self.set_kind(RequestKind::StunTurn, window, cx),
+            KindPick::S3 => self.set_kind(RequestKind::S3, window, cx),
+            KindPick::WebDav => self.set_kind(RequestKind::WebDav, window, cx),
             KindPick::GetCat => self.apply_get_cat_preset(window, cx),
         }
     }
@@ -206,7 +213,8 @@ fn current_index(kind: RequestKind, method: Method) -> usize {
         RequestKind::WebRtc => 14,
         RequestKind::Diagnostics => 15,
         RequestKind::StunTurn => 16,
-        RequestKind::S3 | RequestKind::WebDav => 0,
+        RequestKind::S3 => 18,
+        RequestKind::WebDav => 19,
     }
 }
 
@@ -223,15 +231,15 @@ fn step_index(current: usize, key: &str) -> Option<usize> {
             12 => 14,
             13 => 15,
             14 => 16,
-            15 => 0,
-            16 => 3,
-            17 => 6,
+            15 => 18,
+            16 | 17 => 19,
+            18 => 0,
+            19 => 3,
             _ => return None,
         }),
         "up" => Some(match current {
-            0 | 1 => 15,
-            2..=4 => 16,
-            5 | 6 => 17,
+            0 | 1 => 18,
+            2..=6 => 19,
             7 => 0,
             8 => 3,
             9 => 6,
@@ -242,6 +250,8 @@ fn step_index(current: usize, key: &str) -> Option<usize> {
             14 => 12,
             15 => 13,
             16 | 17 => 14,
+            18 => 15,
+            19 => 16,
             _ => return None,
         }),
         "right" => Some((current + 1) % ALL_PICKS.len()),
@@ -363,6 +373,8 @@ fn render_panel(
     let mcp_color = badge_color(RequestBadge::Mcp, cx);
     let diag_color = badge_color(RequestBadge::Diagnostics, cx);
     let stun_color = badge_color(RequestBadge::StunTurn, cx);
+    let s3_color = badge_color(RequestBadge::S3, cx);
+    let dav_color = badge_color(RequestBadge::WebDav, cx);
     let cat_color = badge_color(RequestBadge::Method(Method::Post), cx);
 
     let key_nav = nav.clone();
@@ -642,12 +654,57 @@ fn render_panel(
                                 accent: cat_color,
                                 active: false,
                                 highlighted,
-                                popover,
-                                tab,
+                                popover: popover.clone(),
+                                tab: tab.clone(),
                             },
                             cx,
                         )),
                 ),
+        );
+
+    let storage_band = v_flex()
+        .w_full()
+        .gap_1p5()
+        .child(section_header(tr!("kind_menu.group_storage"), cx))
+        .child(
+            h_flex()
+                .w_full()
+                .items_stretch()
+                .gap(px(COL_GAP))
+                .child(protocol_card(
+                    ProtocolCard {
+                        idx: 18,
+                        id: "kind-s3",
+                        pick: KindPick::S3,
+                        chip_label: "S3",
+                        title: tr!("kind_menu.s3"),
+                        desc: tr!("kind_menu.s3_desc"),
+                        tag: Some(PillTag::Tinted(tr!("kind_menu.new_badge"), s3_color)),
+                        accent: s3_color,
+                        active: kind == RequestKind::S3,
+                        highlighted,
+                        popover: popover.clone(),
+                        tab: tab.clone(),
+                    },
+                    cx,
+                ))
+                .child(protocol_card(
+                    ProtocolCard {
+                        idx: 19,
+                        id: "kind-webdav",
+                        pick: KindPick::WebDav,
+                        chip_label: "DAV",
+                        title: tr!("kind_menu.webdav"),
+                        desc: tr!("kind_menu.webdav_desc"),
+                        tag: Some(PillTag::Tinted(tr!("kind_menu.new_badge"), dav_color)),
+                        accent: dav_color,
+                        active: kind == RequestKind::WebDav,
+                        highlighted,
+                        popover,
+                        tab,
+                    },
+                    cx,
+                )),
         );
 
     v_flex()
@@ -681,6 +738,7 @@ fn render_panel(
         .child(api_ai_band)
         .child(realtime_band)
         .child(network_egg_band)
+        .child(storage_band)
         .into_any_element()
 }
 
@@ -869,6 +927,8 @@ mod tests {
             (RequestKind::WebRtc, 14, KindPick::WebRtc),
             (RequestKind::Diagnostics, 15, KindPick::Diagnostics),
             (RequestKind::StunTurn, 16, KindPick::StunTurn),
+            (RequestKind::S3, 18, KindPick::S3),
+            (RequestKind::WebDav, 19, KindPick::WebDav),
         ];
         for (kind, expected_idx, expected_pick) in expected {
             let idx = current_index(kind, Method::Get);
@@ -909,19 +969,23 @@ mod tests {
         assert_eq!(step_index(13, "down"), Some(15));
         assert_eq!(step_index(14, "down"), Some(16));
 
-        // Row 4 -> Row 0 wrap
-        assert_eq!(step_index(15, "down"), Some(0));
-        assert_eq!(step_index(16, "down"), Some(3));
-        assert_eq!(step_index(17, "down"), Some(6));
+        // Row 4 -> Row 5 (Files & Storage: S3, WebDAV)
+        assert_eq!(step_index(15, "down"), Some(18));
+        assert_eq!(step_index(16, "down"), Some(19));
+        assert_eq!(step_index(17, "down"), Some(19));
 
-        // Upward navigation: Row 0 -> Row 4 wrap
-        assert_eq!(step_index(0, "up"), Some(15));
-        assert_eq!(step_index(1, "up"), Some(15));
-        assert_eq!(step_index(2, "up"), Some(16));
-        assert_eq!(step_index(3, "up"), Some(16));
-        assert_eq!(step_index(4, "up"), Some(16));
-        assert_eq!(step_index(5, "up"), Some(17));
-        assert_eq!(step_index(6, "up"), Some(17));
+        // Row 5 -> Row 0 wrap
+        assert_eq!(step_index(18, "down"), Some(0));
+        assert_eq!(step_index(19, "down"), Some(3));
+
+        // Upward navigation: Row 0 -> Row 5 wrap
+        assert_eq!(step_index(0, "up"), Some(18));
+        assert_eq!(step_index(1, "up"), Some(18));
+        assert_eq!(step_index(2, "up"), Some(19));
+        assert_eq!(step_index(3, "up"), Some(19));
+        assert_eq!(step_index(4, "up"), Some(19));
+        assert_eq!(step_index(5, "up"), Some(19));
+        assert_eq!(step_index(6, "up"), Some(19));
 
         // Row 1 -> Row 0
         assert_eq!(step_index(7, "up"), Some(0));
@@ -942,9 +1006,13 @@ mod tests {
         assert_eq!(step_index(16, "up"), Some(14));
         assert_eq!(step_index(17, "up"), Some(14));
 
-        // Left / right wrap across all 18 entries
-        assert_eq!(step_index(0, "left"), Some(17));
-        assert_eq!(step_index(17, "right"), Some(0));
+        // Row 5 -> Row 4
+        assert_eq!(step_index(18, "up"), Some(15));
+        assert_eq!(step_index(19, "up"), Some(16));
+
+        // Left / right wrap across all 20 entries
+        assert_eq!(step_index(0, "left"), Some(19));
+        assert_eq!(step_index(19, "right"), Some(0));
         assert_eq!(step_index(4, "right"), Some(5));
         assert_eq!(step_index(5, "left"), Some(4));
 

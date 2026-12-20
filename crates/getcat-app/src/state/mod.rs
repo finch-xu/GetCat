@@ -17,6 +17,7 @@ pub mod response_filter;
 pub mod runner;
 pub mod settings;
 pub mod socketio;
+pub mod storage;
 pub mod store;
 pub mod stun_turn;
 pub mod update;

@@ -124,6 +124,8 @@ impl RequestTab {
             self.render_stun_turn_action(cx)
         } else if self.is_webrtc() {
             self.render_webrtc_action(cx)
+        } else if self.is_storage() {
+            self.render_storage_action(cx)
         } else if self.gql_sub.phase.is_active() {
             let indicator = if cx.reduce_motion() {
                 Icon::new(IconName::Close).xsmall().into_any_element()

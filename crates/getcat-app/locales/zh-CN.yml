@@ -201,6 +201,8 @@ sidebar:
     proto_mqtt: MQTT
     proto_stun_turn: STUN / TURN
     proto_webrtc: WebRTC
+    proto_s3: S3
+    proto_webdav: WebDAV
     source_saved: 已保存
     menu_reveal_saved: 在已保存中定位
     time_just_now: 刚刚
@@ -451,6 +453,11 @@ kind_menu:
   webrtc_desc: WHIP/WHEP 与手动 SDP · DataChannel 与 RTP
   stun_turn: STUN / TURN
   stun_turn_desc: NAT 映射检测、TURN 中继回环与 ICE 候选收集
+  group_storage: 文件与存储
+  s3: S3 对象存储
+  s3_desc: "AWS S3 / Cloudflare R2 / OSS / COS / MinIO"
+  webdav: WebDAV
+  webdav_desc: "Nextcloud / 群晖 NAS / 坚果云 / Alist"
 url_bar:
   hint_ws_url: 这是 WebSocket 地址，%{method} 请求无法连接。
   hint_switch_ws: 切换到 WebSocket
@@ -2178,3 +2185,78 @@ webrtc:
   tracks_stats: 媒体轨道 (RTP / RTCP)
   no_track_stats: 暂无 RTP 媒体轨道统计。
   no_events: 暂无会话事件。
+storage:
+  mode_explorer: "文件浏览 · 简易模式"
+  mode_debug: "接口调试 · 开发模式"
+  refresh: "刷新目录"
+  hide_connection: "收起连接表单"
+  edit_connection: "编辑连接配置"
+  account_id: "Account ID"
+  account_id_placeholder: "Cloudflare Account ID"
+  jurisdiction: "辖区"
+  public_base_url: "公开访问域名"
+  region: "Region"
+  endpoint: "Endpoint"
+  bucket: "Bucket"
+  bucket_placeholder: "留空以列出桶"
+  prefix: "前缀"
+  access_key: "Access Key ID"
+  secret_key: "Secret Access Key"
+  session_token: "Session Token"
+  session_token_placeholder: "可选 STS 临时令牌"
+  path_style: "Path-style"
+  bucket_scoped: "单桶权限 Token"
+  auth_mode: "认证方式"
+  username: "用户名"
+  username_placeholder: "用户名"
+  password: "密码 / 令牌"
+  password_placeholder: "密码或应用专用密码"
+  hint_r2: "Cloudflare R2 默认使用 region=auto 与 Path-style；官方不支持 ACL、版本控制与对象标签。"
+  hint_virtual_hosted: "该服务商要求使用 Virtual-Hosted 寻址（桶名位于域名前缀）。"
+  hint_custom: "可按需覆盖 Endpoint、Region 或寻址风格。"
+  hint_jianguoyun: "请使用坚果云控制台生成的「应用专用密码」，而非登录密码。"
+  compat_r2_acl: "Cloudflare R2 不支持 S3 ACL（PutObjectAcl），仍允许发送以查看服务端真实返回。"
+  compat_r2_tagging: "Cloudflare R2 不支持对象标签（PutObjectTagging），仍允许发送以查看服务端真实返回。"
+  go_up: "返回上级"
+  filter_placeholder: "过滤当前目录..."
+  new_folder: "新建目录"
+  new_folder_placeholder: "目录名"
+  upload: "上传文件"
+  uploading: "正在上传 %{name}..."
+  upload_done: "上传完成"
+  downloading: "正在下载..."
+  download_done: "下载已保存"
+  download: "下载"
+  preview: "预览"
+  preview_title: "内容预览（前 64 KB）"
+  delete: "删除"
+  open_folder: "打开目录"
+  metadata: "对象属性"
+  presigned_url: "Presigned 临时链接"
+  presigned_expiry: "临时链接有效期"
+  copy_presigned: "复制临时链接"
+  presigned_copied: "临时下载链接已复制"
+  public_url: "公开访问链接"
+  copy_public: "复制公开链接"
+  public_url_copied: "公开链接已复制"
+  empty_title: "当前没有条目"
+  empty_body: "在上方填写连接信息后点击「刷新目录」，即可浏览或上传文件。"
+  select_entry_hint: "选择左侧文件或目录以查看属性、预览或生成分享链接。"
+  operation: "操作"
+  object_key: "对象键 (Key)"
+  target_path: "目标路径"
+  copy_curl: "复制 cURL"
+  curl_copied: "已复制 cURL 命令"
+  sigv4_incomplete: "填写合法的 Endpoint URL 后即可预览 SigV4 签名拆解。"
+  sigv4_auto_headers: "发送前会自动计算并签名 host、x-amz-date、x-amz-content-sha256 与 Authorization。"
+  no_body_for_op: "此操作不需要请求体。"
+  debug_empty: "发送调试请求后可查看状态码、响应头、XML 原文或解析表格。"
+  table_view: "表格"
+  wire_trace: "HTTP Wire Trace"
+  clear_traces: "清空"
+  open_in_debug: "在调试模式打开"
+  trace_empty: "简易与开发模式的操作都会在这里记录真实 HTTP 报文。"
+  loading: "加载中..."
+  loaded_count: "已加载 %{count} 项"
+  sending: "发送中..."
+  cancelled: "已取消"

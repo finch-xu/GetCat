@@ -113,6 +113,29 @@ pub struct StorageDebugResponse {
     pub trace: WireTraceEvent,
 }
 
+/// Builds a `reqwest::Client` honoring GetCat's TLS & proxy settings for storage requests.
+pub fn build_storage_client(
+    settings: &crate::model::RequestSettings,
+) -> Result<reqwest::Client, StorageError> {
+    let mut s = settings.clone();
+    if s.timeout_secs == 0 {
+        s.timeout_secs = 60;
+    }
+    crate::sync::build_sync_client(&s).map_err(|e| StorageError::Http(e.to_string()))
+}
+
+/// Runs an async storage operation with panic guarding so background panics become errors.
+pub async fn run_guarded<F, T>(fut: F) -> Result<T, String>
+where
+    F: std::future::Future<Output = Result<T, String>>,
+{
+    use futures::FutureExt as _;
+    std::panic::AssertUnwindSafe(fut)
+        .catch_unwind()
+        .await
+        .unwrap_or_else(|_| Err("Background storage task panicked".into()))
+}
+
 /// Escapes a string as a POSIX single-quoted shell argument.
 fn shell_quote(s: &str) -> String {
     if !s.is_empty()

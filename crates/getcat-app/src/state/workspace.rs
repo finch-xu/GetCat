@@ -2782,7 +2782,7 @@ impl Workspace {
                 getcat_core::model::RequestKind::StunTurn => t.stun_turn_state.phase.is_running(),
                 getcat_core::model::RequestKind::WebRtc => t.webrtc_state.phase.is_active(),
                 getcat_core::model::RequestKind::S3 | getcat_core::model::RequestKind::WebDav => {
-                    false
+                    t.storage_state.busy
                 }
             };
             if active {

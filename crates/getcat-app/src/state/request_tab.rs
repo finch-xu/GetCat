@@ -18,8 +18,8 @@ use getcat_core::http::{self, BodyStore, HttpResponse, RequestError, guess_conte
 use getcat_core::model::{
     BodyKind, DiagSettings, GrpcSettings, HistoryEntry, HistoryResponse, KeyValue, McpSettings,
     Method, MqttSettings, PostOp, PreOp, RawFormat, RequestBadge, RequestDraft, RequestKind,
-    RequestOptions, ScriptSlot, SocketIoSettings, SplitDirection, StunTurnSettings, TabDraft,
-    TabEnvironment, TabId, Ulid, WebRtcSettings, WsTemplate, now_ms,
+    RequestOptions, S3Settings, ScriptSlot, SocketIoSettings, SplitDirection, StunTurnSettings,
+    TabDraft, TabEnvironment, TabId, Ulid, WebDavSettings, WebRtcSettings, WsTemplate, now_ms,
 };
 use getcat_core::ops::{self, OpOutcome};
 use getcat_core::pipeline;
@@ -61,6 +61,7 @@ use crate::state::response::{
 use crate::state::response_filter::ResponseFilter;
 use crate::state::settings;
 use crate::state::socketio::SocketIoState;
+use crate::state::storage::StorageState;
 use crate::state::store::store;
 use crate::state::stun_turn::StunTurnSession;
 use crate::state::variables;
@@ -540,6 +541,9 @@ pub struct RequestTab {
     pub stun_turn_state: StunTurnSession,
     pub webrtc_settings: WebRtcSettings,
     pub webrtc_state: WebRtcSession,
+    pub s3_settings: S3Settings,
+    pub webdav_settings: WebDavSettings,
+    pub storage_state: StorageState,
     /// WebSocket message timeline scroll state (vertical + horizontal).
     pub ws_timeline_scroll: UniformListScrollHandle,
     /// WebSocket handshake sidebar scroll state.
@@ -735,6 +739,9 @@ impl RequestTab {
             stun_turn_state: StunTurnSession::default(),
             webrtc_settings: WebRtcSettings::default(),
             webrtc_state: WebRtcSession::default(),
+            s3_settings: S3Settings::default(),
+            webdav_settings: WebDavSettings::default(),
+            storage_state: StorageState::default(),
             url_hint_dismissed: None,
             url,
             prepare_error: None,
@@ -877,6 +884,7 @@ impl RequestTab {
             InputEvent::PressEnter { .. } if self.is_mqtt() => self.mqtt_connect(cx),
             InputEvent::PressEnter { .. } if self.is_stun_turn() => self.stun_turn_start(cx),
             InputEvent::PressEnter { .. } if self.is_webrtc() => self.webrtc_connect(cx),
+            InputEvent::PressEnter { .. } if self.is_storage() => self.storage_primary_action(cx),
             InputEvent::PressEnter { .. } => self.send(window, cx),
             _ => {}
         }
@@ -1096,7 +1104,7 @@ impl RequestTab {
             RequestKind::Mqtt => self.mqtt_reset(cx),
             RequestKind::StunTurn => self.stun_turn_reset(cx),
             RequestKind::WebRtc => self.webrtc_reset(cx),
-            RequestKind::S3 | RequestKind::WebDav => {}
+            RequestKind::S3 | RequestKind::WebDav => self.storage_reset(cx),
             RequestKind::Http => self.gql_sub.reset(),
         }
     }
@@ -1705,8 +1713,8 @@ impl RequestTab {
             mqtt: self.mqtt_settings.clone(),
             stun_turn: self.stun_turn_settings.clone(),
             webrtc: self.webrtc_settings.clone(),
-            s3: Default::default(),
-            webdav: Default::default(),
+            s3: self.s3_settings.clone(),
+            webdav: self.webdav_settings.clone(),
             ws_messages: self.ws_templates.clone(),
             options: self.options,
         }
@@ -2132,6 +2140,10 @@ impl RequestTab {
         self.webrtc_settings = draft.webrtc.clone();
         self.webrtc_state.reset();
         self.sync_webrtc_inputs_from_settings(window, cx);
+        self.s3_settings = draft.s3.clone();
+        self.webdav_settings = draft.webdav.clone();
+        self.storage_state.reset();
+        self.sync_storage_inputs_from_settings(window, cx);
         self.gql_sub.reset();
         self.sync_url_placeholder(window, cx);
         self.url_hint_dismissed = None;
@@ -3836,6 +3848,14 @@ impl Render for RequestTab {
                     .min_h_0()
                     .min_w_0()
                     .child(card(cx).child(rtc_session))
+                    .into_any_element()
+            } else if self.is_storage() {
+                let storage_session = self.render_storage_session(window, cx);
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .min_w_0()
+                    .child(card(cx).child(storage_session))
                     .into_any_element()
             } else if self.is_stun_turn() {
                 let stun_group = match split {
