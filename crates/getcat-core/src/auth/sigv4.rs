@@ -144,16 +144,29 @@ pub fn host_header(url: &Url) -> String {
     }
 }
 
-/// 计算 Authorization 头。`headers` 是要签的全部头（含 host 与 x-amz-date）；
-/// `amz_date` 形如 `20150830T123600Z`。
-pub fn authorization(
+/// Structured breakdown of a SigV4 signing computation for debugging UIs.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SigV4Breakdown {
+    pub canonical_request: String,
+    pub string_to_sign: String,
+    pub credential_scope: String,
+    pub signed_headers: String,
+    pub payload_hash: String,
+    pub authorization: String,
+    pub amz_date: String,
+}
+
+/// Computes the SigV4 `Authorization` header and returns the full breakdown.
+/// `headers` contains every header to sign (including `host` and `x-amz-date`);
+/// `amz_date` has the form `20150830T123600Z`.
+pub fn authorization_with_breakdown(
     config: &SigV4Config,
     method: &str,
     url: &Url,
     headers: &[(String, String)],
     payload_hash: &str,
     amz_date: &str,
-) -> String {
+) -> SigV4Breakdown {
     let mut canon: Vec<(String, String)> = Vec::new();
     for (k, v) in headers {
         let name = k.trim().to_ascii_lowercase();
@@ -192,10 +205,32 @@ pub fn authorization(
     let k_service = hmac(&k_region, config.service.as_bytes());
     let k_signing = hmac(&k_service, b"aws4_request");
     let signature = crate::encode_hex(&hmac(&k_signing, string_to_sign.as_bytes()));
-    format!(
+    let authorization = format!(
         "AWS4-HMAC-SHA256 Credential={}/{scope}, SignedHeaders={signed_headers}, Signature={signature}",
         config.access_key
-    )
+    );
+    SigV4Breakdown {
+        canonical_request,
+        string_to_sign,
+        credential_scope: scope,
+        signed_headers,
+        payload_hash: payload_hash.to_string(),
+        authorization,
+        amz_date: amz_date.to_string(),
+    }
+}
+
+/// 计算 Authorization 头。`headers` 是要签的全部头（含 host 与 x-amz-date）；
+/// `amz_date` 形如 `20150830T123600Z`。
+pub fn authorization(
+    config: &SigV4Config,
+    method: &str,
+    url: &Url,
+    headers: &[(String, String)],
+    payload_hash: &str,
+    amz_date: &str,
+) -> String {
+    authorization_with_breakdown(config, method, url, headers, payload_hash, amz_date).authorization
 }
 
 /// 当前 UTC 时间的 `x-amz-date`。
@@ -212,16 +247,15 @@ pub fn amz_date_now() -> String {
     )
 }
 
-/// 给请求补上签名相关的头（就地追加）：x-amz-date、x-amz-content-sha256、
-/// x-amz-security-token（有会话令牌时）、Authorization。用户手写了同名的 x-amz 头时以手写为准。
-pub fn sign_headers(
+/// Signs `headers` in place with SigV4 and returns the structured breakdown for debugging.
+pub fn sign_headers_with_breakdown(
     config: &SigV4Config,
     method: &str,
     url: &Url,
     headers: &mut Vec<(String, String)>,
     payload_hash: &str,
     amz_date: &str,
-) {
+) -> SigV4Breakdown {
     let has = |headers: &[(String, String)], name: &str| {
         headers.iter().any(|(k, _)| k.eq_ignore_ascii_case(name))
     };
@@ -251,8 +285,87 @@ pub fn sign_headers(
         .cloned()
         .collect();
     signed.push(("host".into(), host_header(url)));
-    let auth = authorization(config, method, url, &signed, &payload_hash, &amz_date);
-    headers.push(("Authorization".into(), auth));
+    let breakdown =
+        authorization_with_breakdown(config, method, url, &signed, &payload_hash, &amz_date);
+    headers.push(("Authorization".into(), breakdown.authorization.clone()));
+    breakdown
+}
+
+/// 给请求补上签名相关的头（就地追加）：x-amz-date、x-amz-content-sha256、
+/// x-amz-security-token（有会话令牌时）、Authorization。用户手写了同名的 x-amz 头时以手写为准。
+pub fn sign_headers(
+    config: &SigV4Config,
+    method: &str,
+    url: &Url,
+    headers: &mut Vec<(String, String)>,
+    payload_hash: &str,
+    amz_date: &str,
+) {
+    let _ = sign_headers_with_breakdown(config, method, url, headers, payload_hash, amz_date);
+}
+
+/// Builds a SigV4 query-string presigned URL using `UNSIGNED-PAYLOAD`.
+/// Existing query parameters are preserved and merged into the canonical query string.
+pub fn presign_url(
+    config: &SigV4Config,
+    method: &str,
+    url: &Url,
+    expires_secs: u64,
+    amz_date: &str,
+) -> Url {
+    let mut out = url.clone();
+    let date = &amz_date[..8.min(amz_date.len())];
+    let scope = format!("{date}/{}/{}/aws4_request", config.region, config.service);
+    let credential = format!("{}/{scope}", config.access_key);
+
+    let mut pairs = encoded_pairs(&out);
+    pairs.retain(|(k, _)| {
+        !matches!(
+            k.as_str(),
+            "X-Amz-Algorithm"
+                | "X-Amz-Credential"
+                | "X-Amz-Date"
+                | "X-Amz-Expires"
+                | "X-Amz-SignedHeaders"
+                | "X-Amz-Security-Token"
+                | "X-Amz-Signature"
+        )
+    });
+    pairs.push(("X-Amz-Algorithm".into(), "AWS4-HMAC-SHA256".into()));
+    pairs.push(("X-Amz-Credential".into(), aws_encode(credential.as_bytes())));
+    pairs.push(("X-Amz-Date".into(), aws_encode(amz_date.as_bytes())));
+    pairs.push(("X-Amz-Expires".into(), expires_secs.to_string()));
+    pairs.push(("X-Amz-SignedHeaders".into(), "host".into()));
+    if !config.session_token.is_empty() {
+        pairs.push((
+            "X-Amz-Security-Token".into(),
+            aws_encode(config.session_token.as_bytes()),
+        ));
+    }
+    pairs.sort();
+    let canonical_query = join_pairs(pairs.clone());
+
+    let host = host_header(&out);
+    let canonical_request = format!(
+        "{method}\n{}\n{canonical_query}\nhost:{host}\n\nhost\n{UNSIGNED_PAYLOAD}",
+        canonical_uri(&out, &config.service),
+    );
+    let string_to_sign = format!(
+        "AWS4-HMAC-SHA256\n{amz_date}\n{scope}\n{}",
+        sha256_hex(canonical_request.as_bytes())
+    );
+    let k_date = hmac(
+        format!("AWS4{}", config.secret_key).as_bytes(),
+        date.as_bytes(),
+    );
+    let k_region = hmac(&k_date, config.region.as_bytes());
+    let k_service = hmac(&k_region, config.service.as_bytes());
+    let k_signing = hmac(&k_service, b"aws4_request");
+    let signature = crate::encode_hex(&hmac(&k_signing, string_to_sign.as_bytes()));
+
+    pairs.push(("X-Amz-Signature".into(), signature));
+    out.set_query(Some(&join_pairs(pairs)));
+    out
 }
 
 /// 不进签名的头：长度 / 连接类由传输层决定，Host 单独按 URL 算。
@@ -473,5 +586,97 @@ mod tests {
         let url = Url::parse("https://h/a%20b/c").unwrap();
         assert_eq!(canonical_uri(&url, "execute-api"), "/a%2520b/c");
         assert_eq!(canonical_uri(&url, "s3"), "/a%20b/c");
+    }
+
+    #[test]
+    fn sign_headers_with_breakdown_exposes_scope_and_canonical_request() {
+        let config = SigV4Config {
+            region: "auto".into(),
+            service: "s3".into(),
+            ..suite()
+        };
+        let url =
+            Url::parse("https://acct.r2.cloudflarestorage.com/bucket/uploads/a.json?list-type=2")
+                .unwrap();
+        let mut headers = Vec::new();
+        let bd = sign_headers_with_breakdown(&config, "GET", &url, &mut headers, "HASH", DATE);
+        assert_eq!(bd.credential_scope, "20150830/auto/s3/aws4_request");
+        assert_eq!(bd.amz_date, DATE);
+        assert_eq!(bd.payload_hash, "HASH");
+        assert!(
+            bd.canonical_request
+                .starts_with("GET\n/bucket/uploads/a.json\nlist-type=2\n")
+        );
+        assert!(bd.string_to_sign.starts_with("AWS4-HMAC-SHA256\n"));
+        assert!(bd.authorization.starts_with("AWS4-HMAC-SHA256 "));
+        assert_eq!(bd.signed_headers, "host;x-amz-content-sha256;x-amz-date");
+        let header_auth = headers
+            .iter()
+            .find(|(k, _)| k == "Authorization")
+            .map(|(_, v)| v.as_str());
+        assert_eq!(header_auth, Some(bd.authorization.as_str()));
+    }
+
+    #[test]
+    fn presign_url_includes_expected_query_params_and_session_token() {
+        let config = SigV4Config {
+            region: "us-east-1".into(),
+            service: "s3".into(),
+            session_token: "STS/TOKEN+1".into(),
+            ..suite()
+        };
+        let url = Url::parse(
+            "https://examplebucket.s3.amazonaws.com/test.txt?response-content-type=text%2Fplain",
+        )
+        .unwrap();
+        let signed = presign_url(&config, "GET", &url, 3600, DATE);
+        let query = signed.query().unwrap();
+        assert!(
+            query.contains("X-Amz-Algorithm=AWS4-HMAC-SHA256"),
+            "{query}"
+        );
+        assert!(
+            query.contains(
+                "X-Amz-Credential=AKIDEXAMPLE%2F20150830%2Fus-east-1%2Fs3%2Faws4_request"
+            ),
+            "{query}"
+        );
+        assert!(query.contains("X-Amz-Date=20150830T123600Z"), "{query}");
+        assert!(query.contains("X-Amz-Expires=3600"), "{query}");
+        assert!(query.contains("X-Amz-SignedHeaders=host"), "{query}");
+        assert!(
+            query.contains("X-Amz-Security-Token=STS%2FTOKEN%2B1"),
+            "{query}"
+        );
+        assert!(
+            query.contains("response-content-type=text%2Fplain"),
+            "{query}"
+        );
+        assert!(query.contains("X-Amz-Signature="), "{query}");
+        // Re-signing replaces previous signature params rather than duplicating them.
+        let resigned = presign_url(&config, "GET", &signed, 900, DATE);
+        assert_eq!(
+            resigned
+                .query()
+                .unwrap()
+                .matches("X-Amz-Signature=")
+                .count(),
+            1
+        );
+        assert!(resigned.query().unwrap().contains("X-Amz-Expires=900"));
+    }
+
+    #[test]
+    fn presign_url_supports_r2_auto_region() {
+        let config = SigV4Config {
+            region: "auto".into(),
+            service: "s3".into(),
+            ..suite()
+        };
+        let url = Url::parse("https://acct.r2.cloudflarestorage.com/my-bucket/hello.png").unwrap();
+        let signed = presign_url(&config, "GET", &url, 86400, "20261220T050000Z");
+        let q = signed.query().unwrap();
+        assert!(q.contains("20261220%2Fauto%2Fs3%2Faws4_request"), "{q}");
+        assert!(!q.contains("X-Amz-Security-Token="), "{q}");
     }
 }

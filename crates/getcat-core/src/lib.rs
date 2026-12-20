@@ -33,6 +33,7 @@ pub mod save_name;
 pub mod script;
 pub mod socketio;
 pub mod sse;
+pub mod storage;
 pub mod store;
 pub mod stun;
 pub mod sync;
