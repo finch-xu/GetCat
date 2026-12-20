@@ -583,13 +583,12 @@ impl Workspace {
                     .flex_1()
                     .min_h_0()
                     .child(
-                        v_flex()
+                        div()
                             .id("running-list")
                             .size_full()
                             .overflow_y_scroll()
                             .track_scroll(self.running_scroll())
-                            .pb_2()
-                            .children(rows),
+                            .child(v_flex().w_full().min_w_0().pr_2().pb_2().children(rows)),
                     )
                     .child(Scrollbar::vertical(self.running_scroll())),
             )

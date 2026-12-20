@@ -187,20 +187,27 @@ impl Workspace {
             .child(
                 div()
                     .id("templates")
+                    .debug_selector(|| "templates-viewport".into())
                     .relative()
                     .flex_1()
                     .min_h_0()
                     .min_w_0()
                     .child(
-                        v_flex()
+                        div()
                             .id("templates-scroll")
                             .size_full()
                             .overflow_y_scroll()
                             .track_scroll(self.templates_scroll())
-                            .px_2()
-                            .pb_3()
-                            .gap_2p5()
-                            .children(sections),
+                            .child(
+                                v_flex()
+                                    .w_full()
+                                    .min_w_0()
+                                    .pl_2()
+                                    .pr_4()
+                                    .pb_3()
+                                    .gap_2p5()
+                                    .children(sections),
+                            ),
                     )
                     .child(Scrollbar::vertical(self.templates_scroll())),
             )
@@ -282,6 +289,7 @@ impl Workspace {
 
         v_flex()
             .id(("template-row", global_ix))
+            .debug_selector(move || format!("template-card-{id}"))
             .w_full()
             .px_2p5()
             .py_2()

@@ -2598,12 +2598,42 @@ fn templates_panel_search_filter_collapse_and_draws(cx: &mut TestAppContext) {
     cx.draw(point(px(0.), px(0.)), size(px(1200.), px(800.)), |_, _| {
         ws_el.into_any_element()
     });
+    let viewport = cx
+        .debug_bounds("templates-viewport")
+        .expect("templates viewport should render");
+    let card = cx
+        .debug_bounds("template-card-feature-jsonc-body")
+        .expect("first template card should render");
+    assert!(
+        card.left() >= viewport.left() + px(7.),
+        "card left {:?} should respect left padding inside viewport {:?}",
+        card.left(),
+        viewport.left()
+    );
+    assert!(
+        card.right() <= viewport.right() - px(15.),
+        "card right {:?} should clear the 16 px scrollbar inside viewport {:?}",
+        card.right(),
+        viewport.right()
+    );
 
     // Narrow viewport draw
     let ws_el = ws.clone();
     cx.draw(point(px(0.), px(0.)), size(px(900.), px(700.)), |_, _| {
         ws_el.into_any_element()
     });
+    let viewport = cx
+        .debug_bounds("templates-viewport")
+        .expect("narrow templates viewport should render");
+    let card = cx
+        .debug_bounds("template-card-feature-jsonc-body")
+        .expect("narrow template card should render");
+    assert!(
+        card.right() <= viewport.right() - px(15.),
+        "narrow card right {:?} should still clear scrollbar inside viewport {:?}",
+        card.right(),
+        viewport.right()
+    );
 
     // Toggle category collapse and redraw
     cx.update(|_, cx| {
