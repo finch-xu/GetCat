@@ -16843,3 +16843,269 @@ fn timeline_reveal_animates_and_respects_reduce_motion(cx: &mut TestAppContext) 
     draw_window(cx);
     assert_eq!(cx.update(|window, cx| window.simulate_next_frame(cx)), 0);
 }
+
+fn spawn_static_http_server(
+    status_line: &'static str,
+    content_type: &'static str,
+    body: &'static str,
+) -> String {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    std::thread::spawn(move || {
+        for stream in listener.incoming().flatten() {
+            let mut stream = stream;
+            let mut buf = [0u8; 4096];
+            let _ = stream.read(&mut buf);
+            let resp = format!(
+                "HTTP/1.1 {status_line}\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            let _ = stream.write_all(resp.as_bytes());
+        }
+    });
+    format!("http://{addr}")
+}
+
+#[gpui_kit::test]
+fn storage_kind_switch_presets_and_draft_round_trip(cx: &mut TestAppContext) {
+    let cx = init(cx);
+    let tab = new_tab(cx);
+    cx.update(|window, cx| {
+        tab.update(cx, |t, cx| {
+            t.apply_kind_pick(crate::ui::kind_menu::KindPick::S3, window, cx);
+            assert!(t.is_s3());
+            assert_eq!(t.badge(cx), getcat_core::model::RequestBadge::S3);
+
+            t.storage_apply_s3_preset(
+                getcat_core::sync::S3ProviderPreset::CloudflareR2,
+                window,
+                cx,
+            );
+            assert_eq!(t.s3_settings.region, "auto");
+            assert!(t.s3_settings.path_style);
+            assert!(t.s3_settings.bucket_scoped);
+
+            t.s3_settings.account_id = "acct42".into();
+            t.storage_apply_s3_jurisdiction(
+                getcat_core::storage::s3::S3Jurisdiction::Eu,
+                window,
+                cx,
+            );
+            assert_eq!(
+                t.s3_settings.endpoint,
+                "https://acct42.eu.r2.cloudflarestorage.com"
+            );
+
+            t.storage_set_s3_op(getcat_core::storage::s3::S3Operation::PutObjectAcl, cx);
+            assert!(t.s3_compat_warning().is_some());
+
+            t.storage_apply_s3_preset(getcat_core::sync::S3ProviderPreset::AliyunOss, window, cx);
+            assert!(!t.s3_settings.path_style);
+            assert!(t.s3_settings.endpoint.contains("aliyuncs.com"));
+            assert!(t.s3_compat_warning().is_none());
+
+            let saved = t.draft(cx);
+            assert_eq!(saved.kind, RequestKind::S3);
+
+            t.apply_kind_pick(crate::ui::kind_menu::KindPick::WebDav, window, cx);
+            assert!(t.is_webdav());
+            assert_eq!(t.badge(cx), getcat_core::model::RequestBadge::WebDav);
+
+            t.load_draft(&saved, window, cx);
+            assert!(t.is_s3());
+            assert_eq!(
+                t.s3_settings.provider,
+                getcat_core::sync::S3ProviderPreset::AliyunOss
+            );
+        });
+    });
+}
+
+#[gpui_kit::test]
+fn storage_s3_refresh_replay_and_debug_round_trip(cx: &mut TestAppContext) {
+    cx.executor().allow_parking();
+    let cx = init(cx);
+    let xml = r#"<?xml version="1.0" encoding="UTF-8"?>
+<ListBucketResult xmlns="http://s3.amazonaws.com/doc/2006-03-01/">
+  <IsTruncated>false</IsTruncated>
+  <CommonPrefixes><Prefix>uploads/docs/</Prefix></CommonPrefixes>
+  <Contents>
+    <Key>uploads/manifest.json</Key>
+    <ETag>"etag-m1"</ETag>
+    <Size>42</Size>
+  </Contents>
+</ListBucketResult>"#;
+    let base = spawn_static_http_server("200 OK", "application/xml", xml);
+    let tab = new_tab(cx);
+
+    cx.update(|window, cx| {
+        tab.update(cx, |t, cx| {
+            t.set_kind(RequestKind::S3, window, cx);
+            t.s3_settings.endpoint = base.clone();
+            t.s3_settings.bucket = "test-bucket".into();
+            t.s3_settings.prefix = "uploads/".into();
+            t.s3_settings.region = "auto".into();
+            t.s3_settings.path_style = true;
+            t.s3_settings.access_key = "AK".into();
+            t.s3_settings.secret_key = "SK".into();
+            t.storage_refresh(cx);
+        });
+    });
+
+    for _ in 0..100 {
+        cx.run_until_parked();
+        if !cx.read(|app| tab.read(app).storage_state.busy) {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+
+    cx.update(|window, cx| {
+        tab.update(cx, |t, cx| {
+            assert!(!t.storage_state.busy);
+            assert!(
+                t.storage_state.error.is_none(),
+                "{:?}",
+                t.storage_state.error
+            );
+            assert_eq!(t.storage_state.entries.len(), 2);
+            assert!(t.storage_state.entries[0].is_dir);
+            assert_eq!(t.storage_state.entries[0].name, "docs/");
+            assert_eq!(t.storage_state.entries[1].name, "manifest.json");
+            assert_eq!(t.storage_state.traces.len(), 1);
+            assert!(
+                t.storage_state.traces[0]
+                    .sigv4
+                    .as_ref()
+                    .unwrap()
+                    .credential_scope
+                    .contains("/auto/s3/aws4_request")
+            );
+
+            t.storage_replay_trace(0, window, cx);
+            assert_eq!(
+                t.storage_state.mode,
+                crate::state::storage::StorageMode::Debug
+            );
+            t.storage_send_debug(cx);
+        });
+    });
+
+    for _ in 0..100 {
+        cx.run_until_parked();
+        if !cx.read(|app| tab.read(app).storage_state.busy) {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+
+    cx.read(|app| {
+        let t = tab.read(app);
+        let dbg = t.storage_state.debug_response.as_ref().unwrap();
+        assert_eq!(dbg.status, 200);
+        assert!(dbg.sigv4.is_some());
+        assert_eq!(t.storage_state.traces.len(), 2);
+    });
+}
+
+#[gpui_kit::test]
+fn storage_webdav_refresh_and_debug_207_round_trip(cx: &mut TestAppContext) {
+    cx.executor().allow_parking();
+    let cx = init(cx);
+    let xml = r#"<?xml version="1.0" encoding="utf-8"?>
+<d:multistatus xmlns:d="DAV:">
+  <d:response>
+    <d:href>/dav/</d:href>
+    <d:propstat><d:prop><d:resourcetype><d:collection/></d:resourcetype></d:prop></d:propstat>
+  </d:response>
+  <d:response>
+    <d:href>/dav/notes.md</d:href>
+    <d:propstat>
+      <d:prop>
+        <d:getetag>"dav-42"</d:getetag>
+        <d:getcontentlength>128</d:getcontentlength>
+        <d:resourcetype/>
+      </d:prop>
+    </d:propstat>
+  </d:response>
+</d:multistatus>"#;
+    let base = spawn_static_http_server("207 Multi-Status", "application/xml", xml);
+    let tab = new_tab(cx);
+
+    cx.update(|window, cx| {
+        tab.update(cx, |t, cx| {
+            t.set_kind(RequestKind::WebDav, window, cx);
+            t.url
+                .update(cx, |u, cx| u.set_value(format!("{base}/dav/"), window, cx));
+            t.webdav_settings.username = "alice".into();
+            t.webdav_settings.password = "pw".into();
+            t.storage_refresh(cx);
+        });
+    });
+
+    for _ in 0..100 {
+        cx.run_until_parked();
+        if !cx.read(|app| tab.read(app).storage_state.busy) {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+
+    cx.update(|_, cx| {
+        tab.update(cx, |t, cx| {
+            assert!(!t.storage_state.busy);
+            assert!(
+                t.storage_state.error.is_none(),
+                "{:?}",
+                t.storage_state.error
+            );
+            assert_eq!(t.storage_state.entries.len(), 1);
+            assert_eq!(t.storage_state.entries[0].name, "notes.md");
+            assert_eq!(t.storage_state.entries[0].etag, "dav-42");
+
+            t.storage_set_mode(crate::state::storage::StorageMode::Debug, cx);
+            t.storage_send_debug(cx);
+        });
+    });
+
+    for _ in 0..100 {
+        cx.run_until_parked();
+        if !cx.read(|app| tab.read(app).storage_state.busy) {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+
+    cx.read(|app| {
+        let t = tab.read(app);
+        let dbg = t.storage_state.debug_response.as_ref().unwrap();
+        assert_eq!(dbg.status, 207);
+        assert_eq!(dbg.parsed_entries.len(), 1);
+        assert_eq!(dbg.parsed_entries[0].name, "notes.md");
+    });
+}
+
+#[gpui_kit::test]
+fn storage_locale_switch_updates_placeholders(cx: &mut TestAppContext) {
+    let _locale = crate::i18n::locale_test_lock();
+    let cx = init(cx);
+    let tab = new_tab(cx);
+    cx.update(|window, cx| {
+        crate::i18n::apply(getcat_core::model::LanguagePref::English, cx);
+        let en_bucket = crate::i18n::tr!("storage.bucket_placeholder").to_string();
+        tab.update(cx, |t, cx| {
+            t.ensure_storage_inputs(window, cx);
+            t.refresh_storage_placeholders(window, cx);
+        });
+
+        crate::i18n::apply(getcat_core::model::LanguagePref::Chinese, cx);
+        let zh_bucket = crate::i18n::tr!("storage.bucket_placeholder").to_string();
+        tab.update(cx, |t, cx| {
+            t.refresh_storage_placeholders(window, cx);
+        });
+
+        assert_ne!(en_bucket, zh_bucket);
+        assert!(zh_bucket.contains("桶"));
+        crate::i18n::apply(getcat_core::model::LanguagePref::English, cx);
+    });
+}

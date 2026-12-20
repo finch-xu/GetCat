@@ -1051,6 +1051,8 @@ mod tests {
             assert_eq!(hex(badge_color(RequestBadge::Mqtt, cx)), 0x286e22);
             assert_eq!(hex(badge_color(RequestBadge::StunTurn, cx)), 0x5a6308);
             assert_eq!(hex(badge_color(RequestBadge::WebRtc, cx)), 0x364fc7);
+            assert_eq!(hex(badge_color(RequestBadge::S3, cx)), 0x9e3f08);
+            assert_eq!(hex(badge_color(RequestBadge::WebDav, cx)), 0x165a9c);
             assert_eq!(
                 badge_color(RequestBadge::Method(Method::Post), cx),
                 method_color(Method::Post, cx)
@@ -1063,6 +1065,8 @@ mod tests {
             assert!(badge_chip_bg(RequestBadge::Mqtt, cx).is_some());
             assert!(badge_chip_bg(RequestBadge::StunTurn, cx).is_some());
             assert!(badge_chip_bg(RequestBadge::WebRtc, cx).is_some());
+            assert!(badge_chip_bg(RequestBadge::S3, cx).is_some());
+            assert!(badge_chip_bg(RequestBadge::WebDav, cx).is_some());
 
             Theme::change(ThemeMode::Dark, None, cx);
             assert_eq!(hex(badge_color(RequestBadge::WebSocket, cx)), 0x5fb0d6);
@@ -1073,6 +1077,8 @@ mod tests {
             assert_eq!(hex(badge_color(RequestBadge::Mqtt, cx)), 0x7ed06a);
             assert_eq!(hex(badge_color(RequestBadge::StunTurn, cx)), 0xc5cf5a);
             assert_eq!(hex(badge_color(RequestBadge::WebRtc, cx)), 0x8ea6ff);
+            assert_eq!(hex(badge_color(RequestBadge::S3, cx)), 0xf29f58);
+            assert_eq!(hex(badge_color(RequestBadge::WebDav, cx)), 0x6fb3f2);
         });
     }
 
@@ -1100,6 +1106,8 @@ mod tests {
                         RequestBadge::Mqtt,
                         RequestBadge::StunTurn,
                         RequestBadge::WebRtc,
+                        RequestBadge::S3,
+                        RequestBadge::WebDav,
                     ] {
                         for bg in surfaces {
                             let ratio = contrast_ratio(badge_color(badge, cx), bg);
