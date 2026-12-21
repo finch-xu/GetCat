@@ -332,7 +332,7 @@ pub struct Workspace {
     /// 布局测量都触发一次重绘（gpui-component 的 TabBar 出于同样理由用 `Rc<RefCell>`）。
     strip_width: Rc<Cell<f32>>,
     pub(crate) tab_drag: TabDragState,
-    focus_handle: FocusHandle,
+    pub(crate) focus_handle: FocusHandle,
     /// 全局更新器状态的副本（观察到变化时同步），状态栏提示与「关于」页据此渲染。
     update_status: UpdateStatus,
     /// 「生成代码」抽屉的正文。**必须是独立实体**：它由 `Sheet` 的 builder 在
@@ -5313,7 +5313,14 @@ impl Workspace {
             sheet.update(cx, |s, cx| s.stop(cx));
         }
         if self.open_tool.is_none() {
-            self.tool_drawer_prev_focus = window.focused(cx).map(|h| h.downgrade());
+            self.tool_drawer_prev_focus = window
+                .focused(cx)
+                .filter(|h| {
+                    h.is_rendered(window)
+                        && self.focus_handle.contains(h, window)
+                        && !self.tool_drawer_focus.contains(h, window)
+                })
+                .map(|h| h.downgrade());
         }
         self.open_tool = Some(section);
         self.last_open_tool = Some(section);
@@ -5330,12 +5337,17 @@ impl Workspace {
             sheet.update(cx, |s, cx| s.stop(cx));
         }
         if self.open_tool.take().is_some() {
-            if let Some(prev) = self
+            let restored = self
                 .tool_drawer_prev_focus
                 .take()
                 .and_then(|weak| weak.upgrade())
-            {
+                .filter(|h| h.is_rendered(window) && self.focus_handle.contains(h, window));
+            if let Some(prev) = restored {
                 prev.focus(window, cx);
+            } else {
+                // Fall back to Workspace root so actions and shortcuts never stay
+                // stranded on an unmounted drawer or popup focus handle.
+                self.focus_handle.focus(window, cx);
             }
             cx.notify();
         }

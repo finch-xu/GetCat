@@ -16471,6 +16471,157 @@ fn global_headers_sheet_persists_syncs_defaults_and_preserves_network_defaults(
 }
 
 #[gpui_kit::test]
+fn tool_drawer_close_restores_workspace_focus_when_prev_focus_dropped(cx: &mut TestAppContext) {
+    use crate::OpenGlobalHeaders;
+    use crate::ui::variables_sheet::SheetScope;
+
+    cx.executor().allow_parking();
+    let dir = tempfile::tempdir().unwrap();
+    let initial = crate::state::workspaces::open_initial(dir.path().to_path_buf(), false);
+    let mut loaded = initial.loaded;
+    let store_res = initial.store;
+    let handle = initial.handle;
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+        crate::theme::install(cx);
+        crate::bridge::init(cx);
+        cx.set_global(handle);
+        crate::state::store::install(cx, store_res);
+        crate::state::settings::install(cx, initial.app_settings);
+        variables::install(cx, loaded.variables.take(), true);
+        collections::install(cx, loaded.collections.take(), true);
+        crate::state::cookies::load(cx, loaded.cookies.take(), true);
+        crate::state::oauth::load(cx, loaded.oauth_tokens.take(), true);
+    });
+    let slot: Rc<RefCell<Option<Entity<Workspace>>>> = Rc::new(RefCell::new(None));
+    let slot_for_root = slot.clone();
+    let (_, visual_cx) = cx.add_window_view(move |window, cx| {
+        let ws = cx.new(|cx| Workspace::restore(loaded, window, cx));
+        *slot_for_root.borrow_mut() = Some(ws.clone());
+        Root::new(ws, window, cx)
+    });
+    let ws = slot.borrow_mut().take().unwrap();
+    visual_cx.run_until_parked();
+    draw_window(visual_cx);
+
+    // First open and close the Global Headers drawer.
+    visual_cx.update(|window, cx| ws.update(cx, |ws, cx| ws.open_global_headers(window, cx)));
+    draw_window(visual_cx);
+    visual_cx.update(|window, cx| ws.update(cx, |ws, cx| ws.close_tool_sheet(window, cx)));
+    draw_window(visual_cx);
+
+    // Simulate opening Variables from env_switcher's ephemeral PopupMenu focus handle.
+    visual_cx.update(|window, cx| {
+        let ephemeral = cx.focus_handle();
+        ephemeral.focus(window, cx);
+        ws.update(cx, |ws, cx| {
+            ws.open_variables_sheet(SheetScope::Environment, None, window, cx)
+        });
+        drop(ephemeral);
+    });
+    draw_window(visual_cx);
+
+    // Close Variables and advance past the exit animation so the drawer fully unmounts.
+    visual_cx.update(|window, cx| ws.update(cx, |ws, cx| ws.close_tool_sheet(window, cx)));
+    draw_window(visual_cx);
+    visual_cx.executor().advance_clock(Duration::from_secs(1));
+    draw_window(visual_cx);
+
+    visual_cx.update(|window, cx| {
+        assert!(
+            ws.read(cx).focus_handle.contains_focused(window, cx),
+            "closing a drawer whose previous focus was dropped must restore focus inside Workspace"
+        );
+        window.dispatch_action(Box::new(OpenGlobalHeaders), cx);
+    });
+    visual_cx.run_until_parked();
+    draw_window(visual_cx);
+
+    visual_cx.read(|app| {
+        assert_eq!(ws.read(app).open_tool(), Some(ToolSection::GlobalHeaders));
+    });
+}
+
+#[gpui_kit::test]
+fn request_tab_action_buttons_dispatch_even_when_window_blurred(cx: &mut TestAppContext) {
+    cx.executor().allow_parking();
+    let dir = tempfile::tempdir().unwrap();
+    let initial = crate::state::workspaces::open_initial(dir.path().to_path_buf(), false);
+    let mut loaded = initial.loaded;
+    let store_res = initial.store;
+    let handle = initial.handle;
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+        crate::theme::install(cx);
+        crate::bridge::init(cx);
+        cx.set_global(handle);
+        crate::state::store::install(cx, store_res);
+        crate::state::settings::install(cx, initial.app_settings);
+        variables::install(cx, loaded.variables.take(), true);
+        collections::install(cx, loaded.collections.take(), true);
+        crate::state::cookies::load(cx, loaded.cookies.take(), true);
+        crate::state::oauth::load(cx, loaded.oauth_tokens.take(), true);
+    });
+    let slot: Rc<RefCell<Option<Entity<Workspace>>>> = Rc::new(RefCell::new(None));
+    let slot_for_root = slot.clone();
+    let (_, visual_cx) = cx.add_window_view(move |window, cx| {
+        let ws = cx.new(|cx| Workspace::restore(loaded, window, cx));
+        *slot_for_root.borrow_mut() = Some(ws.clone());
+        Root::new(ws, window, cx)
+    });
+    let ws = slot.borrow_mut().take().unwrap();
+    visual_cx.run_until_parked();
+
+    let tab = visual_cx.read(|app| ws.read(app).active_tab());
+    visual_cx.update(|_, cx| tab.update(cx, |t, _| t.request_section = RequestSection::Headers));
+    draw_window(visual_cx);
+
+    let manage_pt = visual_cx
+        .debug_bounds("manage-global-headers")
+        .expect("manage-global-headers button should be visible")
+        .center();
+    visual_cx.update(|window, cx| {
+        window.blur(cx);
+        assert!(window.focused(cx).is_none());
+    });
+    visual_cx.simulate_click(manage_pt, Modifiers::none());
+    visual_cx.run_until_parked();
+    draw_window(visual_cx);
+    visual_cx.read(|app| {
+        assert_eq!(
+            ws.read(app).open_tool(),
+            Some(ToolSection::GlobalHeaders),
+            "clicking manage-global-headers while window is blurred should open the drawer"
+        );
+    });
+
+    visual_cx.update(|window, cx| {
+        ws.update(cx, |ws, cx| ws.close_tool_sheet(window, cx));
+    });
+    draw_window(visual_cx);
+    visual_cx.executor().advance_clock(Duration::from_secs(1));
+    draw_window(visual_cx);
+
+    let save_pt = visual_cx
+        .debug_bounds("save-request")
+        .expect("save-request button should be visible")
+        .center();
+    visual_cx.update(|window, cx| {
+        window.blur(cx);
+        assert!(window.focused(cx).is_none());
+    });
+    visual_cx.simulate_click(save_pt, Modifiers::none());
+    visual_cx.run_until_parked();
+    draw_window(visual_cx);
+    visual_cx.update(|window, cx| {
+        assert!(
+            window.has_active_dialog(cx),
+            "clicking save-request while window is blurred should open the save dialog"
+        );
+    });
+}
+
+#[gpui_kit::test]
 fn graphql_preset_and_grpc_socketio_mqtt_draft_roundtrips(cx: &mut TestAppContext) {
     use getcat_core::model::{
         GrpcSettings, MqttQos, MqttSettings, MqttSubscription, MqttVersion, RequestBadge,

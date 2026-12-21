@@ -274,21 +274,26 @@ impl RequestTab {
                         // dropdown_menu 会把整个 Button 包成 popover 触发器，两半
                         // 因此必须是独立按钮，去掉相接侧的圆角拼成一体。
                         h_flex()
-                            .child(
-                                Button::new("save-request")
-                                    .outline()
-                                    .large()
-                                    .label(tr!("url_bar.save"))
-                                    .rounded_r_none()
-                                    .tooltip_with_action(
-                                        tr!("url_bar.save_tooltip"),
-                                        &SaveRequest,
-                                        None,
-                                    )
-                                    .on_click(|_, window, cx| {
-                                        window.dispatch_action(Box::new(SaveRequest), cx)
-                                    }),
-                            )
+                            .child({
+                                let save_focus = self.focus_handle(cx);
+                                div().debug_selector(|| "save-request".into()).child(
+                                    Button::new("save-request")
+                                        .outline()
+                                        .large()
+                                        .label(tr!("url_bar.save"))
+                                        .rounded_r_none()
+                                        .tooltip_with_action(
+                                            tr!("url_bar.save_tooltip"),
+                                            &SaveRequest,
+                                            None,
+                                        )
+                                        .on_click(move |_, window, cx| {
+                                            // Dispatch from RequestTab's rendered focus handle so SaveRequest
+                                            // always bubbles to Workspace even when window focus is missing or stale.
+                                            save_focus.dispatch_action(&SaveRequest, window, cx);
+                                        }),
+                                )
+                            })
                             .child(
                                 Button::new("save-more")
                                     .outline()

@@ -265,6 +265,7 @@ impl RequestTab {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let globals = active_global_headers(workspaces::global_headers(cx));
+        let focus_handle = self.focus_handle(cx);
         let header_row = h_flex()
             .items_center()
             .justify_between()
@@ -282,14 +283,20 @@ impl RequestTab {
                     ),
             )
             .child(
-                Button::new("manage-global-headers")
-                    .outline()
-                    .xsmall()
-                    .label(tr!("request.global_headers_manage"))
-                    .accessibility_label(tr!("request.global_headers_manage"))
-                    .on_click(|_, window, cx| {
-                        window.dispatch_action(Box::new(OpenGlobalHeaders), cx);
-                    }),
+                div()
+                    .debug_selector(|| "manage-global-headers".into())
+                    .child(
+                        Button::new("manage-global-headers")
+                            .outline()
+                            .xsmall()
+                            .label(tr!("request.global_headers_manage"))
+                            .accessibility_label(tr!("request.global_headers_manage"))
+                            .on_click(move |_, window, cx| {
+                                // Dispatch from RequestTab's rendered focus handle so OpenGlobalHeaders
+                                // always bubbles to Workspace even when window focus is missing or stale.
+                                focus_handle.dispatch_action(&OpenGlobalHeaders, window, cx);
+                            }),
+                    ),
             );
 
         if globals.is_empty() {
