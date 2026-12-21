@@ -8577,6 +8577,8 @@ fn history_records_persists_opens_and_clears(cx: &mut TestAppContext) {
         is_sse: false,
         schedule_id: None,
         schedule_name: None,
+        status_label: None,
+        detail: None,
     };
 
     cx.update(|_, cx| {
@@ -9407,6 +9409,8 @@ fn history_fixture(
         is_sse: false,
         schedule_id: None,
         schedule_name: None,
+        status_label: None,
+        detail: None,
     }
 }
 
@@ -17420,4 +17424,294 @@ fn request_section_settings_round_trip() {
         crate::state::request_tab::RequestSection::ALL
             .contains(&crate::state::request_tab::RequestSection::Settings)
     );
+}
+
+#[gpui_kit::test]
+fn mcp_connect_and_invoke_record_history_without_secret_leak(cx: &mut TestAppContext) {
+    use crate::state::mcp::{CallState, McpPhase};
+    use getcat_core::history::{HistoryProtocol, HistoryStatusGroup};
+
+    cx.executor().allow_parking();
+    let (cx, _store, _dir) = init_with_store(cx);
+    let url = mcp_fake_server();
+    cx.update(|_, app| {
+        variables::update(app, |s| {
+            let mut env = Environment::new("dev");
+            env.variables.push(Variable::new("secret_tok", "real-key"));
+            s.active_environment = Some(env.id);
+            s.environments.push(env);
+        });
+    });
+
+    let ws = cx.update(|window, cx| cx.new(|cx| Workspace::new(window, cx)));
+    let tab = cx.read(|app| ws.read(app).active_tab());
+    set_kind(&tab, RequestKind::Mcp, cx);
+    change_url(&tab, &url, cx);
+    cx.update(|window, cx| {
+        tab.update(cx, |t, cx| {
+            t.auth.update(cx, |a, cx| {
+                a.set_config(
+                    &AuthConfig::Bearer {
+                        token: "{{secret_tok}}".into(),
+                    },
+                    window,
+                    cx,
+                );
+            });
+            t.send(window, cx);
+        });
+    });
+    wait_mcp_settled(&tab, cx);
+    cx.read(|app| {
+        let phase = tab.read(app).mcp.as_ref().unwrap().read(app).phase.clone();
+        assert!(matches!(phase, McpPhase::Connected { .. }), "{phase:?}");
+    });
+
+    // Select first tool ("add") and invoke it via tab.send.
+    let mcp = cx.read(|app| tab.read(app).mcp.clone().unwrap());
+    cx.update(|window, cx| {
+        mcp.update(cx, |s, cx| {
+            s.select(0, window, cx);
+            if let Some(row) = s.form.first() {
+                row.input.update(cx, |i, cx| i.set_value("2", window, cx));
+            }
+            if let Some(row) = s.form.get(1) {
+                row.input.update(cx, |i, cx| i.set_value("3", window, cx));
+            }
+        });
+        tab.update(cx, |t, cx| t.send(window, cx));
+    });
+    wait_until(cx, |cx| {
+        cx.read(|app| !matches!(mcp.read(app).call, CallState::Idle | CallState::Running))
+    });
+    cx.run_until_parked();
+
+    cx.read(|app| {
+        let history = ws.read(app).history();
+        assert_eq!(history.len(), 2, "expected connect + tool invoke entries");
+
+        let invoke_entry = &history[0];
+        let connect_entry = &history[1];
+        assert_eq!(
+            HistoryProtocol::classify(connect_entry),
+            HistoryProtocol::Mcp
+        );
+        assert_eq!(connect_entry.status_label.as_deref(), Some("Connected"));
+        assert!(connect_entry.is_success());
+        assert!(
+            connect_entry
+                .detail
+                .as_deref()
+                .is_some_and(|d| d.starts_with("connect"))
+        );
+
+        assert_eq!(
+            HistoryProtocol::classify(invoke_entry),
+            HistoryProtocol::Mcp
+        );
+        assert_eq!(invoke_entry.status_label.as_deref(), Some("OK"));
+        assert_eq!(invoke_entry.detail.as_deref(), Some("tool: add"));
+        assert!(invoke_entry.is_success());
+        assert!(HistoryStatusGroup::Success.matches(invoke_entry));
+        assert!(!HistoryStatusGroup::Error.matches(invoke_entry));
+
+        // Raw variable template must be preserved, never expanded secret.
+        assert_eq!(
+            invoke_entry.draft.auth,
+            AuthConfig::Bearer {
+                token: "{{secret_tok}}".into()
+            }
+        );
+        assert_eq!(
+            connect_entry.draft.auth,
+            AuthConfig::Bearer {
+                token: "{{secret_tok}}".into()
+            }
+        );
+    });
+
+    let invoke_id = cx.read(|app| ws.read(app).history()[0].id);
+    cx.update(|window, cx| {
+        ws.update(cx, |ws, cx| ws.open_history_entry(invoke_id, window, cx));
+    });
+    cx.read(|app| {
+        assert_eq!(ws.read(app).active_tab().read(app).kind, RequestKind::Mcp);
+    });
+}
+
+#[gpui_kit::test]
+fn non_http_history_filters_renders_and_reopens(cx: &mut TestAppContext) {
+    use crate::state::request_tab::{HistoryContext, push_protocol_history};
+    use getcat_core::history::{HistoryProtocol, HistoryStatusGroup};
+    use getcat_core::mcp::McpTransport;
+
+    let (cx, _store, _dir) = init_with_store(cx);
+    let ws = cx.update(|window, cx| cx.new(|cx| Workspace::new(window, cx)));
+
+    let ctx_for = |draft: RequestDraft| HistoryContext {
+        draft,
+        folder: None,
+        saved_id: None,
+        saved_name: None,
+        env_id: None,
+        env_name: None,
+    };
+
+    cx.update(|_, cx| {
+        let mut mcp_draft = RequestDraft {
+            kind: RequestKind::Mcp,
+            ..Default::default()
+        };
+        mcp_draft.mcp.transport = McpTransport::Stdio;
+        mcp_draft.mcp.stdio.command = "npx".into();
+        mcp_draft.mcp.stdio.args = vec!["-y".into(), "demo-mcp".into()];
+        push_protocol_history(
+            ctx_for(mcp_draft),
+            None,
+            Some("OK".into()),
+            Some("tool: search".into()),
+            15,
+            None,
+            None,
+            cx,
+        );
+
+        let grpc_draft = RequestDraft {
+            kind: RequestKind::Grpc,
+            url: "grpcs://grpc.test:443".into(),
+            ..Default::default()
+        };
+        push_protocol_history(
+            ctx_for(grpc_draft),
+            None,
+            Some("UNAVAILABLE (14)".into()),
+            Some("pkg.Svc/Call".into()),
+            42,
+            None,
+            Some("server down".into()),
+            cx,
+        );
+
+        let diag_draft = RequestDraft {
+            kind: RequestKind::Diagnostics,
+            url: "example.com".into(),
+            ..Default::default()
+        };
+        push_protocol_history(
+            ctx_for(diag_draft),
+            None,
+            Some("Done".into()),
+            None,
+            120,
+            None,
+            None,
+            cx,
+        );
+
+        let mut s3_draft = RequestDraft {
+            kind: RequestKind::S3,
+            ..Default::default()
+        };
+        s3_draft.s3.endpoint = "https://s3.test".into();
+        s3_draft.s3.bucket = "media".into();
+        push_protocol_history(
+            ctx_for(s3_draft),
+            Some(200),
+            None,
+            Some("ListObjectsV2 · media".into()),
+            30,
+            None,
+            None,
+            cx,
+        );
+    });
+    cx.run_until_parked();
+
+    cx.read(|app| {
+        assert_eq!(ws.read(app).history().len(), 4);
+    });
+
+    cx.update(|_, cx| {
+        ws.update(cx, |ws, cx| {
+            ws.open_sidebar_section(SidebarSection::History, cx);
+            ws.set_history_status_filter(Some(HistoryStatusGroup::Error), cx);
+        });
+    });
+    cx.read(|app| {
+        let vis = ws.read(app).visible_history();
+        assert_eq!(vis.len(), 1);
+        assert_eq!(HistoryProtocol::classify(vis[0]), HistoryProtocol::Grpc);
+    });
+
+    cx.update(|_, cx| {
+        ws.update(cx, |ws, cx| {
+            ws.set_history_status_filter(Some(HistoryStatusGroup::Success), cx);
+        });
+    });
+    cx.read(|app| {
+        assert_eq!(ws.read(app).visible_history().len(), 3);
+    });
+
+    cx.update(|_, cx| {
+        ws.update(cx, |ws, cx| {
+            ws.reset_history_filters(cx);
+        });
+    });
+    cx.draw(
+        gpui_kit::point(gpui_kit::px(0.), gpui_kit::px(0.)),
+        gpui_kit::size(gpui_kit::px(1200.), gpui_kit::px(760.)),
+        |_, _| ws.clone().into_any_element(),
+    );
+
+    let mcp_id = cx.read(|app| {
+        ws.read(app)
+            .history()
+            .iter()
+            .find(|h| h.draft.kind == RequestKind::Mcp)
+            .unwrap()
+            .id
+    });
+    cx.update(|window, cx| {
+        ws.update(cx, |ws, cx| ws.open_history_entry(mcp_id, window, cx));
+    });
+    cx.read(|app| {
+        assert_eq!(ws.read(app).active_tab().read(app).kind, RequestKind::Mcp);
+    });
+}
+
+#[gpui_kit::test]
+fn ws_opened_then_error_records_single_history_entry(cx: &mut TestAppContext) {
+    use getcat_core::ws::WsEvent;
+
+    let (cx, _store, _dir) = init_with_store(cx);
+    let ws = cx.update(|window, cx| cx.new(|cx| Workspace::new(window, cx)));
+    let tab = cx.read(|app| ws.read(app).active_tab());
+    set_kind(&tab, RequestKind::WebSocket, cx);
+    change_url(&tab, "ws://127.0.0.1:9999/ws", cx);
+    cx.update(|_, cx| {
+        tab.update(cx, |t, cx| {
+            t.ws.set_history_ctx_for_test(t.snapshot_history_context(cx));
+            let generation = t.ws.generation();
+            t.ws_apply(
+                generation,
+                WsEvent::Opened {
+                    status: 101,
+                    headers: Vec::new(),
+                },
+                cx,
+            );
+            t.ws_apply(generation, WsEvent::Error("reset by peer".into()), cx);
+        });
+    });
+    cx.run_until_parked();
+    cx.read(|app| {
+        let history = ws.read(app).history();
+        assert_eq!(
+            history.len(),
+            1,
+            "post-connect error must not duplicate entry"
+        );
+        assert_eq!(history[0].status_label.as_deref(), Some("Connected"));
+        assert!(history[0].is_success());
+    });
 }

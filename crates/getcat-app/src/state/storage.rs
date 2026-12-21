@@ -1,7 +1,7 @@
 //! Dual-mode (Explorer + API Debug) state and Tokio task lifecycle for S3 and WebDAV tabs.
 
 use std::path::PathBuf;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use getcat_core::model::RequestKind;
 use getcat_core::storage::s3::{
@@ -25,7 +25,7 @@ use gpui_kit::{
 use gpui_tokio::Tokio;
 
 use crate::i18n::{Locale, tr};
-use crate::state::request_tab::RequestTab;
+use crate::state::request_tab::{RequestTab, push_protocol_history};
 use crate::state::settings;
 
 const MAX_PREVIEW_BYTES: usize = 64 * 1024;
@@ -823,7 +823,7 @@ impl RequestTab {
         self.storage_state.selected_entry = None;
         self.storage_state.preview_text = None;
         self.storage_state.presigned_url = None;
-        self.storage_refresh(cx);
+        self.storage_refresh_inner(false, cx);
     }
 
     pub fn storage_go_up(&mut self, cx: &mut Context<Self>) {
@@ -836,13 +836,19 @@ impl RequestTab {
         self.storage_state.selected_entry = None;
         self.storage_state.preview_text = None;
         self.storage_state.presigned_url = None;
-        self.storage_refresh(cx);
+        self.storage_refresh_inner(false, cx);
     }
 
     pub fn storage_refresh(&mut self, cx: &mut Context<Self>) {
+        self.storage_refresh_inner(true, cx);
+    }
+
+    fn storage_refresh_inner(&mut self, record_history: bool, cx: &mut Context<Self>) {
         if self.storage_state.busy {
             return;
         }
+        let history_ctx = record_history.then(|| self.snapshot_history_context(cx));
+        let started = Instant::now();
         let http_settings = settings::current(cx).request.clone();
         let generation = self.storage_state.generation.wrapping_add(1);
         self.storage_state.generation = generation;
@@ -860,6 +866,13 @@ impl RequestTab {
             };
             let bucket_scoped = self.s3_settings.bucket_scoped;
             let list_buckets = cfg.bucket.trim().is_empty() && !bucket_scoped;
+            let detail = if list_buckets {
+                "ListBuckets".to_string()
+            } else if prefix.is_empty() {
+                format!("ListObjectsV2 · {}", cfg.bucket)
+            } else {
+                format!("ListObjectsV2 · {}/{prefix}", cfg.bucket)
+            };
 
             let handle = Tokio::spawn(
                 cx,
@@ -889,6 +902,25 @@ impl RequestTab {
                     tab.storage_state.busy = false;
                     match res {
                         Ok(Ok((entries, trace, resolved_prefix))) => {
+                            if let Some(ctx) = history_ctx {
+                                let status = trace.status;
+                                let elapsed = trace.elapsed_ms;
+                                let op_detail = if trace.operation.is_empty() {
+                                    detail
+                                } else {
+                                    trace.operation.clone()
+                                };
+                                push_protocol_history(
+                                    ctx,
+                                    Some(status),
+                                    None,
+                                    Some(op_detail),
+                                    elapsed,
+                                    None,
+                                    None,
+                                    cx,
+                                );
+                            }
                             let count = entries.len();
                             tab.storage_state.entries = entries;
                             tab.storage_state.current_path = resolved_prefix;
@@ -899,11 +931,36 @@ impl RequestTab {
                                 Some(tr!("storage.loaded_count", count = count.to_string()));
                         }
                         Ok(Err(e)) => {
+                            if let Some(ctx) = history_ctx {
+                                push_protocol_history(
+                                    ctx,
+                                    None,
+                                    None,
+                                    Some(detail),
+                                    started.elapsed().as_millis() as u64,
+                                    None,
+                                    Some(e.clone()),
+                                    cx,
+                                );
+                            }
                             tab.storage_state.error = Some(e.into());
                             tab.storage_state.status_message = None;
                         }
                         Err(e) => {
-                            tab.storage_state.error = Some(e.to_string().into());
+                            let msg = e.to_string();
+                            if let Some(ctx) = history_ctx {
+                                push_protocol_history(
+                                    ctx,
+                                    None,
+                                    None,
+                                    Some(detail),
+                                    started.elapsed().as_millis() as u64,
+                                    None,
+                                    Some(msg.clone()),
+                                    cx,
+                                );
+                            }
+                            tab.storage_state.error = Some(msg.into());
                             tab.storage_state.status_message = None;
                         }
                     }
@@ -913,6 +970,11 @@ impl RequestTab {
         } else {
             let cfg = self.resolve_webdav_config(cx);
             let dir = self.storage_state.current_path.clone();
+            let detail = if dir.is_empty() {
+                "PROPFIND /".to_string()
+            } else {
+                format!("PROPFIND {dir}")
+            };
             let handle = Tokio::spawn(
                 cx,
                 run_guarded(async move {
@@ -931,6 +993,25 @@ impl RequestTab {
                     tab.storage_state.busy = false;
                     match res {
                         Ok(Ok((entries, trace))) => {
+                            if let Some(ctx) = history_ctx {
+                                let status = trace.status;
+                                let elapsed = trace.elapsed_ms;
+                                let op_detail = if trace.operation.is_empty() {
+                                    detail
+                                } else {
+                                    trace.operation.clone()
+                                };
+                                push_protocol_history(
+                                    ctx,
+                                    Some(status),
+                                    None,
+                                    Some(op_detail),
+                                    elapsed,
+                                    None,
+                                    None,
+                                    cx,
+                                );
+                            }
                             let count = entries.len();
                             tab.storage_state.entries = entries;
                             tab.storage_state.selected_entry = (count > 0).then_some(0);
@@ -940,11 +1021,36 @@ impl RequestTab {
                                 Some(tr!("storage.loaded_count", count = count.to_string()));
                         }
                         Ok(Err(e)) => {
+                            if let Some(ctx) = history_ctx {
+                                push_protocol_history(
+                                    ctx,
+                                    None,
+                                    None,
+                                    Some(detail),
+                                    started.elapsed().as_millis() as u64,
+                                    None,
+                                    Some(e.clone()),
+                                    cx,
+                                );
+                            }
                             tab.storage_state.error = Some(e.into());
                             tab.storage_state.status_message = None;
                         }
                         Err(e) => {
-                            tab.storage_state.error = Some(e.to_string().into());
+                            let msg = e.to_string();
+                            if let Some(ctx) = history_ctx {
+                                push_protocol_history(
+                                    ctx,
+                                    None,
+                                    None,
+                                    Some(detail),
+                                    started.elapsed().as_millis() as u64,
+                                    None,
+                                    Some(msg.clone()),
+                                    cx,
+                                );
+                            }
+                            tab.storage_state.error = Some(msg.into());
                             tab.storage_state.status_message = None;
                         }
                     }
@@ -1366,6 +1472,8 @@ impl RequestTab {
         if self.storage_state.busy {
             return;
         }
+        let history_ctx = self.snapshot_history_context(cx);
+        let started = Instant::now();
         let http_settings = settings::current(cx).request.clone();
         let generation = self.storage_state.generation.wrapping_add(1);
         self.storage_state.generation = generation;
@@ -1383,6 +1491,24 @@ impl RequestTab {
         let dav_method = self.webdav_settings.method;
         let dav_depth = self.webdav_settings.depth;
         let dav_target = self.webdav_settings.target_path.clone();
+        let detail = if is_s3 {
+            let suffix = if !s3_key.trim().is_empty() {
+                s3_key.trim()
+            } else if !s3_prefix.trim().is_empty() {
+                s3_prefix.trim()
+            } else {
+                ""
+            };
+            if suffix.is_empty() {
+                s3_op.label().to_string()
+            } else {
+                format!("{} · {suffix}", s3_op.label())
+            }
+        } else if dav_target.trim().is_empty() {
+            dav_method.as_str().to_string()
+        } else {
+            format!("{} {}", dav_method.as_str(), dav_target.trim())
+        };
         let body = if is_s3 {
             if s3_op.accepts_body() {
                 self.storage_state
@@ -1430,17 +1556,53 @@ impl RequestTab {
                     Ok(Ok(dbg)) => {
                         let status = dbg.status;
                         let ms = dbg.elapsed_ms;
+                        let content_type = dbg
+                            .headers
+                            .iter()
+                            .find(|(k, _)| k.eq_ignore_ascii_case("content-type"))
+                            .map(|(_, v)| v.clone());
+                        push_protocol_history(
+                            history_ctx,
+                            Some(status),
+                            None,
+                            Some(detail),
+                            ms,
+                            Some((dbg.body.as_bytes(), content_type, dbg.headers.clone())),
+                            None,
+                            cx,
+                        );
                         tab.storage_state.push_trace(dbg.trace.clone());
                         tab.storage_state.debug_response = Some(dbg);
                         tab.storage_state.status_message =
                             Some(SharedString::from(format!("HTTP {status} · {ms} ms")));
                     }
                     Ok(Err(e)) => {
+                        push_protocol_history(
+                            history_ctx,
+                            None,
+                            None,
+                            Some(detail),
+                            started.elapsed().as_millis() as u64,
+                            None,
+                            Some(e.clone()),
+                            cx,
+                        );
                         tab.storage_state.error = Some(e.into());
                         tab.storage_state.status_message = None;
                     }
                     Err(e) => {
-                        tab.storage_state.error = Some(e.to_string().into());
+                        let msg = e.to_string();
+                        push_protocol_history(
+                            history_ctx,
+                            None,
+                            None,
+                            Some(detail),
+                            started.elapsed().as_millis() as u64,
+                            None,
+                            Some(msg.clone()),
+                            cx,
+                        );
+                        tab.storage_state.error = Some(msg.into());
                         tab.storage_state.status_message = None;
                     }
                 }

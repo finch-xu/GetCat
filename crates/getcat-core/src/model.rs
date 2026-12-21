@@ -1768,6 +1768,66 @@ pub struct HistoryEntry {
     /// Name of the scheduled task at send time (kept even if the task is deleted later).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub schedule_name: Option<String>,
+    /// Non-HTTP status label (e.g. "Connected", "OK", "OK (0)", "Done", "RPC -32602").
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub status_label: Option<String>,
+    /// Short operation summary for non-HTTP entries (e.g. "tool: search", "pkg.Svc/Method").
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub detail: Option<String>,
+}
+
+impl HistoryEntry {
+    /// Returns `true` when the recorded call succeeded.
+    /// HTTP entries check `200..300`; non-HTTP entries without an HTTP status code succeed
+    /// when there is no `error` and an explicit `status_label` was recorded.
+    pub fn is_success(&self) -> bool {
+        match self.status {
+            Some(code) => (200..300).contains(&code),
+            None => self.error.is_none() && self.status_label.is_some(),
+        }
+    }
+
+    /// Returns `true` when the recorded call represents an error (4xx/5xx, transport failure,
+    /// or legacy entry lacking both `status` and `status_label`).
+    pub fn is_error(&self) -> bool {
+        match self.status {
+            Some(code) => code >= 400,
+            None => self.error.is_some() || self.status_label.is_none(),
+        }
+    }
+
+    /// Returns `true` when the call failed without an HTTP status code (network/RPC/handshake error
+    /// or legacy entry lacking both `status` and `status_label`).
+    pub fn is_failed(&self) -> bool {
+        self.status.is_none() && (self.error.is_some() || self.status_label.is_none())
+    }
+
+    /// Target string displayed in history lists, command palette, and search: prefers `draft.url`,
+    /// falling back to the MCP stdio command line or S3 endpoint/bucket when `url` is empty.
+    pub fn display_target(&self) -> String {
+        if !self.draft.url.trim().is_empty() {
+            return self.draft.url.clone();
+        }
+        match self.draft.resolved_kind() {
+            RequestKind::Mcp if self.draft.mcp.transport == crate::mcp::McpTransport::Stdio => {
+                crate::mcp::config::join_command_line(
+                    &self.draft.mcp.stdio.command,
+                    &self.draft.mcp.stdio.args,
+                )
+            }
+            RequestKind::S3 => {
+                let endpoint = self.draft.s3.endpoint.trim();
+                let bucket = self.draft.s3.bucket.trim();
+                match (endpoint.is_empty(), bucket.is_empty()) {
+                    (false, false) => format!("{}/{bucket}", endpoint.trim_end_matches('/')),
+                    (false, true) => endpoint.to_string(),
+                    (true, false) => bucket.to_string(),
+                    (true, true) => String::new(),
+                }
+            }
+            _ => String::new(),
+        }
+    }
 }
 
 /// 历史记录文件（`history.json`）的顶层对象：走版本化包装要求顶层是结构体而非裸数组。

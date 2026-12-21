@@ -13,7 +13,9 @@ use gpui_tokio::Tokio;
 use tokio::sync::mpsc;
 
 use crate::i18n::tr;
-use crate::state::request_tab::{RequestTab, bump_activity_pulse};
+use crate::state::request_tab::{
+    HistoryContext, RequestTab, bump_activity_pulse, push_protocol_history,
+};
 use crate::state::{collections, settings, variables};
 use crate::ui::result_viewer::{
     PreparedResult, ResultViewerState, ViewMode, prepare_result, try_pretty_json,
@@ -67,6 +69,7 @@ pub struct MqttState {
     subs: Vec<Subscription>,
     outgoing: Option<mpsc::Sender<MqttCmd>>,
     task: Option<Task<()>>,
+    history_ctx: Option<HistoryContext>,
     generation: u64,
 }
 
@@ -81,6 +84,7 @@ impl MqttState {
         self.detail_prepared = None;
         self.detail_synced = false;
         self.started_at = None;
+        self.history_ctx = None;
     }
 
     pub fn can_publish(&self) -> bool {
@@ -272,6 +276,7 @@ impl RequestTab {
         if self.mqtt_state.phase.is_active() {
             return;
         }
+        let history_ctx = self.snapshot_history_context(cx);
         let (resolved, _) = self.resolve_effective_draft(self.draft(cx), cx);
         let req_settings = &settings::current(cx).request;
         let timeout = match req_settings.timeout_secs {
@@ -288,6 +293,7 @@ impl RequestTab {
         self.mqtt_state.detail_synced = false;
         self.mqtt_state.phase = MqttPhase::Connecting;
         self.mqtt_state.started_at = Some(Instant::now());
+        self.mqtt_state.history_ctx = Some(history_ctx);
         bump_activity_pulse(cx);
 
         let connect = Tokio::spawn(cx, mqtt::connect(req));
@@ -346,6 +352,23 @@ impl RequestTab {
         if self.mqtt_state.generation != generation {
             return;
         }
+        if let Some(ctx) = self.mqtt_state.history_ctx.take() {
+            let duration_ms = self
+                .mqtt_state
+                .started_at
+                .map(|s| s.elapsed().as_millis() as u64)
+                .unwrap_or(0);
+            push_protocol_history(
+                ctx,
+                None,
+                None,
+                Some("connect".into()),
+                duration_ms,
+                None,
+                Some(msg.to_string()),
+                cx,
+            );
+        }
         self.mqtt_state.outgoing = None;
         self.mqtt_state.started_at = None;
         self.mqtt_state.phase = MqttPhase::Failed(msg);
@@ -359,6 +382,25 @@ impl RequestTab {
         }
         match ev {
             MqttEvent::Connected { session_present } => {
+                if let Some(ctx) = self.mqtt_state.history_ctx.take() {
+                    let duration_ms = self
+                        .mqtt_state
+                        .started_at
+                        .map(|s| s.elapsed().as_millis() as u64)
+                        .unwrap_or(0);
+                    let detail = (!self.mqtt_settings.client_id.trim().is_empty())
+                        .then(|| self.mqtt_settings.client_id.clone());
+                    push_protocol_history(
+                        ctx,
+                        None,
+                        Some("Connected".into()),
+                        detail,
+                        duration_ms,
+                        None,
+                        None,
+                        cx,
+                    );
+                }
                 self.mqtt_state.phase = MqttPhase::Connected { session_present };
                 bump_activity_pulse(cx);
             }
@@ -367,12 +409,30 @@ impl RequestTab {
                 self.mqtt_state.push(msg);
             }
             MqttEvent::Disconnected { reason } => {
+                self.mqtt_state.history_ctx = None;
                 self.mqtt_state.outgoing = None;
                 self.mqtt_state.started_at = None;
                 self.mqtt_state.phase = MqttPhase::Disconnected(reason);
                 bump_activity_pulse(cx);
             }
             MqttEvent::Error(e) => {
+                if let Some(ctx) = self.mqtt_state.history_ctx.take() {
+                    let duration_ms = self
+                        .mqtt_state
+                        .started_at
+                        .map(|s| s.elapsed().as_millis() as u64)
+                        .unwrap_or(0);
+                    push_protocol_history(
+                        ctx,
+                        None,
+                        None,
+                        Some("connect".into()),
+                        duration_ms,
+                        None,
+                        Some(e.clone()),
+                        cx,
+                    );
+                }
                 self.mqtt_state.outgoing = None;
                 self.mqtt_state.started_at = None;
                 self.mqtt_state.phase = MqttPhase::Failed(e.into());
@@ -390,6 +450,7 @@ impl RequestTab {
         self.mqtt_state.generation = self.mqtt_state.generation.wrapping_add(1);
         self.mqtt_state.task = None;
         self.mqtt_state.started_at = None;
+        self.mqtt_state.history_ctx = None;
         self.mqtt_state.phase = MqttPhase::Disconnected("Disconnected".into());
         bump_activity_pulse(cx);
         cx.notify();

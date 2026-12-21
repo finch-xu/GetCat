@@ -123,8 +123,8 @@ pub enum HistoryStatusGroup {
 impl HistoryStatusGroup {
     pub fn matches(self, entry: &HistoryEntry) -> bool {
         match self {
-            HistoryStatusGroup::Success => entry.status.is_some_and(|c| (200..300).contains(&c)),
-            HistoryStatusGroup::Error => entry.status.is_none_or(|c| c >= 400),
+            HistoryStatusGroup::Success => entry.is_success(),
+            HistoryStatusGroup::Error => entry.is_error(),
         }
     }
 }
@@ -338,7 +338,7 @@ impl HistoryQuery {
         if !self.methods.is_empty() && !self.methods.contains(&entry.draft.method) {
             return false;
         }
-        if !self.statuses.is_empty() && !self.statuses.iter().any(|s| s.matches(entry.status)) {
+        if !self.statuses.is_empty() && !self.statuses.iter().any(|s| s.matches(entry)) {
             return false;
         }
         if let Some(window) = self.within_ms
@@ -374,12 +374,11 @@ impl HistoryQuery {
 }
 
 impl StatusFilter {
-    fn matches(self, status: Option<u16>) -> bool {
-        match (self, status) {
-            (StatusFilter::Failed, None) => true,
-            (StatusFilter::Exact(want), Some(code)) => code == want,
-            (StatusFilter::Class(class), Some(code)) => code / 100 == class,
-            _ => false,
+    fn matches(self, entry: &HistoryEntry) -> bool {
+        match self {
+            StatusFilter::Failed => entry.is_failed(),
+            StatusFilter::Exact(want) => entry.status == Some(want),
+            StatusFilter::Class(class) => entry.status.is_some_and(|code| code / 100 == class),
         }
     }
 }
@@ -430,6 +429,12 @@ fn entry_contains_plain_ascii_word(entry: &HistoryEntry, word_lower_ascii: &str)
     if contains_ci_ascii_word(&entry.draft.url, word_lower_ascii) {
         return true;
     }
+    if entry.draft.url.trim().is_empty() {
+        let target = entry.display_target();
+        if !target.is_empty() && contains_ci_ascii_word(&target, word_lower_ascii) {
+            return true;
+        }
+    }
     for p in entry.draft.params.iter().filter(|p| p.enabled) {
         if contains_ci_ascii_word(&p.key, word_lower_ascii)
             || contains_ci_ascii_word(&p.value, word_lower_ascii)
@@ -437,7 +442,15 @@ fn entry_contains_plain_ascii_word(entry: &HistoryEntry, word_lower_ascii: &str)
             return true;
         }
     }
-    for extra in [&entry.saved_name, &entry.env_name].into_iter().flatten() {
+    for extra in [
+        &entry.saved_name,
+        &entry.env_name,
+        &entry.detail,
+        &entry.status_label,
+    ]
+    .into_iter()
+    .flatten()
+    {
         if contains_ci_ascii_word(extra, word_lower_ascii) {
             return true;
         }
@@ -453,17 +466,32 @@ fn push_lowercased(out: &mut String, s: &str) {
     }
 }
 
-/// 被普通词搜索的文本：URL 加上启用的查询参数，统一小写。
+/// 被普通词搜索的文本：URL（或非 HTTP 回退目标）加上启用的查询参数、名称、环境与操作摘要，统一小写。
 fn haystack(entry: &HistoryEntry) -> String {
     let mut text = String::with_capacity(entry.draft.url.len() + 32);
     push_lowercased(&mut text, &entry.draft.url);
+    if entry.draft.url.trim().is_empty() {
+        let target = entry.display_target();
+        if !target.is_empty() {
+            text.push(' ');
+            push_lowercased(&mut text, &target);
+        }
+    }
     for p in entry.draft.params.iter().filter(|p| p.enabled) {
         text.push(' ');
         push_lowercased(&mut text, &p.key);
         text.push('=');
         push_lowercased(&mut text, &p.value);
     }
-    for extra in [&entry.saved_name, &entry.env_name].into_iter().flatten() {
+    for extra in [
+        &entry.saved_name,
+        &entry.env_name,
+        &entry.detail,
+        &entry.status_label,
+    ]
+    .into_iter()
+    .flatten()
+    {
         text.push(' ');
         push_lowercased(&mut text, extra);
     }
@@ -500,6 +528,8 @@ mod tests {
             is_sse: false,
             schedule_id: None,
             schedule_name: None,
+            status_label: None,
+            detail: None,
         }
     }
 
@@ -734,8 +764,63 @@ mod tests {
     fn legacy_entries_without_new_fields_still_load() {
         let json = r#"{"id":"01ARZ3NDEKTSV4RRFFQ69G5FAV","timestamp":1,"draft":{"method":"GET","url":"https://a"}}"#;
         let e: HistoryEntry = serde_json::from_str(json).unwrap();
-        assert!(e.saved_id.is_none() && e.env_name.is_none() && !e.is_sse);
+        assert!(
+            e.saved_id.is_none()
+                && e.env_name.is_none()
+                && !e.is_sse
+                && e.status_label.is_none()
+                && e.detail.is_none()
+        );
+        assert!(e.is_error());
+        assert!(e.is_failed());
+        assert!(!e.is_success());
         let back = serde_json::to_string(&e).unwrap();
-        assert!(!back.contains("saved_id") && !back.contains("is_sse"));
+        assert!(
+            !back.contains("saved_id")
+                && !back.contains("is_sse")
+                && !back.contains("status_label")
+                && !back.contains("detail")
+        );
+    }
+
+    #[test]
+    fn non_http_entries_status_and_search() {
+        use crate::mcp::McpTransport;
+        let mut mcp_ok = entry(Method::Get, "", None, 0);
+        mcp_ok.draft.kind = RequestKind::Mcp;
+        mcp_ok.draft.mcp.transport = McpTransport::Stdio;
+        mcp_ok.draft.mcp.stdio.command = "npx".into();
+        mcp_ok.draft.mcp.stdio.args = vec!["-y".into(), "demo-mcp".into()];
+        mcp_ok.status_label = Some("OK".into());
+        mcp_ok.detail = Some("tool: search_docs".into());
+
+        assert!(mcp_ok.is_success());
+        assert!(!mcp_ok.is_error());
+        assert!(!mcp_ok.is_failed());
+        assert!(HistoryStatusGroup::Success.matches(&mcp_ok));
+        assert!(!HistoryStatusGroup::Error.matches(&mcp_ok));
+        assert!(!hit("failed", &mcp_ok));
+        assert!(hit("mcp search_docs", &mcp_ok));
+        assert!(hit("npx", &mcp_ok));
+        assert!(hit("demo-mcp", &mcp_ok));
+        assert_eq!(mcp_ok.display_target(), "npx -y demo-mcp");
+
+        let mut mcp_err = mcp_ok.clone();
+        mcp_err.status_label = Some("RPC -32602".into());
+        mcp_err.error = Some("invalid params".into());
+        assert!(!mcp_err.is_success());
+        assert!(mcp_err.is_error());
+        assert!(mcp_err.is_failed());
+        assert!(HistoryStatusGroup::Error.matches(&mcp_err));
+        assert!(hit("failed", &mcp_err));
+        assert!(hit("-32602", &mcp_err));
+
+        let mut s3_ok = entry(Method::Get, "", Some(200), 0);
+        s3_ok.draft.kind = RequestKind::S3;
+        s3_ok.draft.s3.endpoint = "https://s3.example.com/".into();
+        s3_ok.draft.s3.bucket = "assets".into();
+        assert_eq!(s3_ok.display_target(), "https://s3.example.com/assets");
+        assert!(hit("assets", &s3_ok));
+        assert!(hit("s3.example.com", &s3_ok));
     }
 }

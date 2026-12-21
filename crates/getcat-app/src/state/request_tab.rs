@@ -418,6 +418,85 @@ pub struct CompletedRequest(pub std::cell::RefCell<Vec<HistoryEntry>>);
 
 impl Global for CompletedRequest {}
 
+/// Snapshot of raw (unresolved) request metadata captured before sending a non-HTTP operation,
+/// so history entries always preserve `{{var}}` templates and never leak secret values.
+#[derive(Clone)]
+pub(crate) struct HistoryContext {
+    pub draft: RequestDraft,
+    pub folder: Option<Ulid>,
+    pub saved_id: Option<Ulid>,
+    pub saved_name: Option<String>,
+    pub env_id: Option<Ulid>,
+    pub env_name: Option<String>,
+}
+
+/// Optional response payload snapshot attached to a non-HTTP history entry.
+pub(crate) type HistoryBody<'a> = (&'a [u8], Option<String>, Vec<(String, String)>);
+
+/// Enqueues a non-HTTP (or dual-mode storage) history entry onto [`CompletedRequest`], honoring
+/// the user's `history.save_responses` and `history.max_body_kb` settings when `body` is provided.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn push_protocol_history(
+    ctx: HistoryContext,
+    status: Option<u16>,
+    status_label: Option<String>,
+    detail: Option<String>,
+    duration_ms: u64,
+    body: Option<HistoryBody<'_>>,
+    error: Option<String>,
+    cx: &mut App,
+) {
+    let id = Ulid::generate();
+    let body_len = body.as_ref().map(|(b, _, _)| b.len() as u64);
+    let response = if let Some((bytes, content_type, headers)) = body {
+        let history = &settings::current(cx).history;
+        if history.save_responses {
+            let max_bytes = history.max_body_bytes();
+            let end = bytes.len().min(max_bytes);
+            let slice = &bytes[..end];
+            let truncated = end < bytes.len();
+            let body_file = !slice.is_empty();
+            if body_file && let Some(store) = store(cx) {
+                store.write_history_body(id, slice.to_vec());
+            }
+            Some(HistoryResponse {
+                content_type,
+                headers,
+                body_file,
+                truncated,
+            })
+        } else {
+            None
+        }
+    } else {
+        None
+    };
+    let entry = HistoryEntry {
+        id,
+        timestamp: now_ms(),
+        draft: ctx.draft,
+        status,
+        duration_ms,
+        body_len,
+        error,
+        folder: ctx.folder,
+        response,
+        saved_id: ctx.saved_id,
+        saved_name: ctx.saved_name,
+        env_id: ctx.env_id,
+        env_name: ctx.env_name,
+        is_sse: false,
+        schedule_id: None,
+        schedule_name: None,
+        status_label,
+        detail,
+    };
+    cx.default_global::<CompletedRequest>()
+        .0
+        .borrow_mut()
+        .push(entry);
+}
+
 pub struct RequestTab {
     /// Tab 的稳定标识：也是草稿文件名 `drafts/<id>.json`。
     pub id: TabId,
@@ -2409,6 +2488,10 @@ impl RequestTab {
             }
             return;
         }
+        if self.is_storage() {
+            self.storage_primary_action(cx);
+            return;
+        }
         if self.is_graphql_subscription(cx) {
             self.gql_subscribe(cx);
             return;
@@ -2923,6 +3006,27 @@ impl RequestTab {
         cx.notify();
     }
 
+    /// Captures the raw (unexpanded) request draft and environment/folder metadata before a
+    /// non-HTTP operation runs, so recorded history never persists expanded secrets.
+    pub(crate) fn snapshot_history_context(&self, cx: &App) -> HistoryContext {
+        let env_id = self.effective_environment(cx);
+        let env_name = env_id.and_then(|id| {
+            variables::variables(cx)
+                .environments
+                .iter()
+                .find(|e| e.id == id)
+                .map(|e| e.name.clone())
+        });
+        HistoryContext {
+            draft: self.draft(cx),
+            folder: self.saved_folder,
+            saved_id: self.saved_id,
+            saved_name: self.saved_name.as_ref().map(|s| s.to_string()),
+            env_id,
+            env_name,
+        }
+    }
+
     /// 开了「保存响应」时把响应摘要挂到历史条目上、正文（截到上限）交给写入线程。
     /// 正文在这里写而不是等 Workspace 记录：BodyStore 只在这一刻还在手里。
     fn keep_history_response(
@@ -3017,6 +3121,8 @@ impl RequestTab {
                         is_sse: view.sse.is_some(),
                         schedule_id: None,
                         schedule_name: None,
+                        status_label: None,
+                        detail: None,
                     });
                 }
                 if let Some(entry) = history_entry.as_mut() {
@@ -3108,6 +3214,8 @@ impl RequestTab {
                             is_sse: false,
                             schedule_id: None,
                             schedule_name: None,
+                            status_label: None,
+                            detail: None,
                         });
                     }
                     let post = ops::skip_all(&sent_post_ops);

@@ -1073,12 +1073,20 @@ impl Workspace {
                         |(ix, entry)| {
                             let entry_id = entry.id;
                             let badge = entry.draft.badge();
+                            let target = entry.display_target();
+                            let display_target = if target.is_empty() {
+                                crate::state::request_tab::tab_title("")
+                            } else {
+                                SharedString::from(target)
+                            };
                             let (time_label, _) = format_history_time(entry.timestamp, now);
                             let status = entry.status;
+                            let is_success = entry.is_success();
+                            let status_label = entry.status_label.clone();
                             h_flex()
                                 .id(("overview-recent-history", ix))
                                 .role(Role::Button)
-                                .aria_label(entry.draft.url.clone())
+                                .aria_label(display_target.clone())
                                 .w_full()
                                 .px_2p5()
                                 .py_1p5()
@@ -1111,7 +1119,7 @@ impl Workspace {
                                                 .min_w_0()
                                                 .truncate()
                                                 .text_xs()
-                                                .child(entry.draft.url.clone()),
+                                                .child(display_target),
                                         ),
                                 )
                                 .child(
@@ -1119,14 +1127,28 @@ impl Workspace {
                                         .flex_none()
                                         .gap_2()
                                         .items_center()
-                                        .when_some(status, |r, code| {
-                                            r.child(
-                                                div()
-                                                    .text_xs()
-                                                    .font_weight(FontWeight::SEMIBOLD)
-                                                    .text_color(status_color(code, cx))
-                                                    .child(code.to_string()),
-                                            )
+                                        .child(match status {
+                                            Some(code) => div()
+                                                .text_xs()
+                                                .font_weight(FontWeight::SEMIBOLD)
+                                                .text_color(status_color(code, cx))
+                                                .child(code.to_string()),
+                                            None if is_success => div()
+                                                .text_xs()
+                                                .font_weight(FontWeight::SEMIBOLD)
+                                                .text_color(status_color(200, cx))
+                                                .child(status_label.unwrap_or_else(|| "OK".into())),
+                                            None => div()
+                                                .text_xs()
+                                                .font_weight(FontWeight::SEMIBOLD)
+                                                .text_color(cx.theme().danger)
+                                                .child(
+                                                    status_label
+                                                        .map(SharedString::from)
+                                                        .unwrap_or_else(|| {
+                                                            tr!("sidebar.history.failed")
+                                                        }),
+                                                ),
                                         })
                                         .child(div().text_xs().text_color(muted).child(time_label)),
                                 )

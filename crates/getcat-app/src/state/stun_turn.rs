@@ -18,7 +18,9 @@ use gpui_tokio::Tokio;
 use tokio::sync::mpsc;
 
 use crate::i18n::tr;
-use crate::state::request_tab::{RequestTab, SendPulse, bump_activity_pulse};
+use crate::state::request_tab::{
+    RequestTab, SendPulse, bump_activity_pulse, push_protocol_history,
+};
 use crate::state::settings;
 use crate::ui::elapsed_tick_interval_for;
 
@@ -286,6 +288,7 @@ impl RequestTab {
     }
 
     pub fn stun_turn_start(&mut self, cx: &mut Context<Self>) {
+        let history_ctx = self.snapshot_history_context(cx);
         let raw_draft = self.draft(cx);
         let (resolved, _) = self.resolve_effective_draft(raw_draft, cx);
         let target = resolved.url.trim().to_string();
@@ -347,18 +350,49 @@ impl RequestTab {
                     return;
                 }
                 this.stun_turn_state.tick = None;
+                let duration = started.elapsed();
                 match res {
                     Ok(Ok(report)) => {
+                        push_protocol_history(
+                            history_ctx,
+                            None,
+                            Some("Done".into()),
+                            None,
+                            duration.as_millis() as u64,
+                            None,
+                            None,
+                            cx,
+                        );
                         this.stun_turn_state.report = Some(report);
-                        this.stun_turn_state.phase = StunTurnPhase::Done {
-                            duration: started.elapsed(),
-                        };
+                        this.stun_turn_state.phase = StunTurnPhase::Done { duration };
                     }
                     Ok(Err(err)) => {
-                        this.stun_turn_state.phase = StunTurnPhase::Failed(format_stun_error(&err));
+                        let msg = format_stun_error(&err);
+                        push_protocol_history(
+                            history_ctx,
+                            None,
+                            None,
+                            None,
+                            duration.as_millis() as u64,
+                            None,
+                            Some(msg.to_string()),
+                            cx,
+                        );
+                        this.stun_turn_state.phase = StunTurnPhase::Failed(msg);
                     }
                     Err(e) => {
-                        this.stun_turn_state.phase = StunTurnPhase::Failed(e.to_string().into());
+                        let msg = e.to_string();
+                        push_protocol_history(
+                            history_ctx,
+                            None,
+                            None,
+                            None,
+                            duration.as_millis() as u64,
+                            None,
+                            Some(msg.clone()),
+                            cx,
+                        );
+                        this.stun_turn_state.phase = StunTurnPhase::Failed(msg.into());
                     }
                 }
                 bump_activity_pulse(cx);

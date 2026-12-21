@@ -18,7 +18,9 @@ use gpui_tokio::Tokio;
 use tokio::sync::mpsc;
 
 use crate::i18n::tr;
-use crate::state::request_tab::{RequestTab, bump_activity_pulse};
+use crate::state::request_tab::{
+    HistoryContext, RequestTab, bump_activity_pulse, push_protocol_history,
+};
 use crate::state::settings;
 use crate::ui::result_viewer::{PreparedResult, ResultViewerState, ViewMode, prepare_result};
 
@@ -117,6 +119,8 @@ pub struct GrpcState {
     call_task: Option<Task<()>>,
     schema_gen: u64,
     call_gen: u64,
+    history_ctx: Option<HistoryContext>,
+    history_detail: Option<String>,
 }
 
 impl GrpcState {
@@ -132,6 +136,8 @@ impl GrpcState {
         self.response_prepared = None;
         self.response_synced = false;
         self.started_at = None;
+        self.history_ctx = None;
+        self.history_detail = None;
     }
 
     pub fn active_method_kind(&self, service: &str, method: &str) -> GrpcMethodKind {
@@ -415,6 +421,7 @@ impl RequestTab {
             cx.notify();
             return;
         };
+        let history_ctx = self.snapshot_history_context(cx);
         let (resolved, _) = self.resolve_effective_draft(self.draft(cx), cx);
         let req_settings = settings::current(cx).request.clone();
         let timeout = if resolved.grpc.timeout_ms > 0 {
@@ -449,6 +456,8 @@ impl RequestTab {
             .grpc_state
             .active_method_kind(&call_req.service, &call_req.method);
 
+        let started = Instant::now();
+        let detail = format!("{}/{}", call_req.service, call_req.method);
         self.grpc_state.call_gen = self.grpc_state.call_gen.wrapping_add(1);
         let generation = self.grpc_state.call_gen;
         self.grpc_state.unary = None;
@@ -456,7 +465,9 @@ impl RequestTab {
         self.grpc_state.outgoing = None;
         self.grpc_state.response_prepared = None;
         self.grpc_state.response_synced = false;
-        self.grpc_state.started_at = Some(Instant::now());
+        self.grpc_state.started_at = Some(started);
+        self.grpc_state.history_ctx = None;
+        self.grpc_state.history_detail = None;
         bump_activity_pulse(cx);
 
         if kind == GrpcMethodKind::Unary {
@@ -475,6 +486,33 @@ impl RequestTab {
                     t.grpc_state.started_at = None;
                     match res {
                         Ok(Ok(resp)) => {
+                            let ok = resp.status == GrpcStatus::OK;
+                            let status_label =
+                                format!("{} ({})", resp.status.name(), resp.status.0);
+                            let error = (!ok).then(|| {
+                                if resp.grpc_message.is_empty() {
+                                    status_label.clone()
+                                } else {
+                                    resp.grpc_message.clone()
+                                }
+                            });
+                            let body = (!resp.json.is_empty()).then(|| {
+                                (
+                                    resp.json.as_bytes(),
+                                    Some("application/json".to_string()),
+                                    resp.headers.clone(),
+                                )
+                            });
+                            push_protocol_history(
+                                history_ctx,
+                                None,
+                                Some(status_label),
+                                Some(detail),
+                                resp.duration_ms,
+                                body,
+                                error,
+                                cx,
+                            );
                             let body_text = if resp.json.is_empty() {
                                 if resp.grpc_message.is_empty() {
                                     format!("{} ({})", resp.status.name(), resp.status.0)
@@ -492,10 +530,32 @@ impl RequestTab {
                             t.grpc_state.phase = GrpcPhase::Done;
                         }
                         Ok(Err(e)) => {
-                            t.grpc_state.phase = GrpcPhase::Failed(e.to_string().into());
+                            let msg = e.to_string();
+                            push_protocol_history(
+                                history_ctx,
+                                None,
+                                None,
+                                Some(detail),
+                                started.elapsed().as_millis() as u64,
+                                None,
+                                Some(msg.clone()),
+                                cx,
+                            );
+                            t.grpc_state.phase = GrpcPhase::Failed(msg.into());
                         }
                         Err(e) => {
-                            t.grpc_state.phase = GrpcPhase::Failed(e.to_string().into());
+                            let msg = e.to_string();
+                            push_protocol_history(
+                                history_ctx,
+                                None,
+                                None,
+                                Some(detail),
+                                started.elapsed().as_millis() as u64,
+                                None,
+                                Some(msg.clone()),
+                                cx,
+                            );
+                            t.grpc_state.phase = GrpcPhase::Failed(msg.into());
                         }
                     }
                     bump_activity_pulse(cx);
@@ -503,6 +563,8 @@ impl RequestTab {
                 });
             }));
         } else {
+            self.grpc_state.history_ctx = Some(history_ctx);
+            self.grpc_state.history_detail = Some(detail);
             self.grpc_state.phase = GrpcPhase::Streaming;
             let task = Tokio::spawn(cx, grpc::start_stream(schema, call_req));
             self.grpc_state.call_task = Some(cx.spawn(async move |this, cx| {
@@ -545,6 +607,7 @@ impl RequestTab {
                 }
                 let _ = this.update(cx, |t, cx| {
                     if t.grpc_state.call_gen == generation && t.grpc_state.phase.is_active() {
+                        t.grpc_record_stream_history(Some("OK".into()), None, cx);
                         t.grpc_state.outgoing = None;
                         t.grpc_state.phase = GrpcPhase::Done;
                         t.grpc_state.started_at = None;
@@ -557,10 +620,37 @@ impl RequestTab {
         cx.notify();
     }
 
+    fn grpc_record_stream_history(
+        &mut self,
+        status_label: Option<String>,
+        error: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(ctx) = self.grpc_state.history_ctx.take() {
+            let detail = self.grpc_state.history_detail.take();
+            let duration_ms = self
+                .grpc_state
+                .started_at
+                .map(|s| s.elapsed().as_millis() as u64)
+                .unwrap_or(0);
+            push_protocol_history(
+                ctx,
+                None,
+                status_label,
+                detail,
+                duration_ms,
+                None,
+                error,
+                cx,
+            );
+        }
+    }
+
     fn grpc_fail_stream(&mut self, generation: u64, msg: SharedString, cx: &mut Context<Self>) {
         if self.grpc_state.call_gen != generation {
             return;
         }
+        self.grpc_record_stream_history(None, Some(msg.to_string()), cx);
         self.grpc_state.outgoing = None;
         self.grpc_state.phase = GrpcPhase::Failed(msg);
         self.grpc_state.started_at = None;
@@ -621,6 +711,15 @@ impl RequestTab {
                     text: summary,
                     at_ms,
                 });
+                let status_label = format!("{} ({})", status.name(), status.0);
+                let error = (status != GrpcStatus::OK).then(|| {
+                    if message.is_empty() {
+                        status_label.clone()
+                    } else {
+                        message.clone()
+                    }
+                });
+                self.grpc_record_stream_history(Some(status_label), error, cx);
                 self.grpc_state.outgoing = None;
                 self.grpc_state.started_at = None;
                 self.grpc_state.phase = if status == GrpcStatus::OK {
@@ -631,6 +730,7 @@ impl RequestTab {
                 bump_activity_pulse(cx);
             }
             GrpcStreamEvent::Error(e) => {
+                self.grpc_record_stream_history(None, Some(e.clone()), cx);
                 self.grpc_state.outgoing = None;
                 self.grpc_state.started_at = None;
                 self.grpc_state.phase = GrpcPhase::Failed(e.into());
@@ -669,6 +769,8 @@ impl RequestTab {
         self.grpc_state.call_gen = self.grpc_state.call_gen.wrapping_add(1);
         self.grpc_state.call_task = None;
         self.grpc_state.started_at = None;
+        self.grpc_state.history_ctx = None;
+        self.grpc_state.history_detail = None;
         self.grpc_state.phase = GrpcPhase::Idle;
         bump_activity_pulse(cx);
         cx.notify();

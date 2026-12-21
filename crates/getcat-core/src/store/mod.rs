@@ -572,6 +572,8 @@ mod tests {
             is_sse: false,
             schedule_id: None,
             schedule_name: None,
+            status_label: None,
+            detail: None,
         };
         store.write_history(vec![entry.clone()]);
         assert!(store.flush());

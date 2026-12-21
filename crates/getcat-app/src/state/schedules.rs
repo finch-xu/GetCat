@@ -650,6 +650,8 @@ async fn execute_snapshot(
                     is_sse: false,
                     schedule_id: Some(snap.task.id),
                     schedule_name: Some(snap.task.name),
+                    status_label: None,
+                    detail: None,
                 };
                 return ExecutionOutcome {
                     record: ScheduleRunRecord {
@@ -692,6 +694,8 @@ async fn execute_snapshot(
                         is_sse: false,
                         schedule_id: Some(snap.task.id),
                         schedule_name: Some(snap.task.name),
+                        status_label: None,
+                        detail: None,
                     };
                     return ExecutionOutcome {
                         record: ScheduleRunRecord {
@@ -739,6 +743,8 @@ async fn execute_snapshot(
                         is_sse: false,
                         schedule_id: Some(snap.task.id),
                         schedule_name: Some(snap.task.name),
+                        status_label: None,
+                        detail: None,
                     };
                     return ExecutionOutcome {
                         record: ScheduleRunRecord {
@@ -838,6 +844,8 @@ async fn execute_snapshot(
                         is_sse: false,
                         schedule_id: Some(snap.task.id),
                         schedule_name: Some(snap.task.name),
+                        status_label: None,
+                        detail: None,
                     };
                     ExecutionOutcome {
                         record: ScheduleRunRecord {
@@ -880,6 +888,8 @@ async fn execute_snapshot(
                         is_sse: false,
                         schedule_id: Some(snap.task.id),
                         schedule_name: Some(snap.task.name),
+                        status_label: None,
+                        detail: None,
                     };
                     ExecutionOutcome {
                         record: ScheduleRunRecord {
@@ -979,6 +989,8 @@ async fn execute_snapshot(
                     is_sse: false,
                     schedule_id: Some(snap.task.id),
                     schedule_name: Some(snap.task.name.clone()),
+                    status_label: None,
+                    detail: None,
                 });
             }
 

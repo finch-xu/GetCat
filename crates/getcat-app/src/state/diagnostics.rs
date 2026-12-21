@@ -10,7 +10,9 @@ use tokio::sync::mpsc;
 
 use crate::bridge;
 use crate::i18n::tr;
-use crate::state::request_tab::{RequestTab, SendPulse, bump_activity_pulse};
+use crate::state::request_tab::{
+    RequestTab, SendPulse, bump_activity_pulse, push_protocol_history,
+};
 use crate::state::settings;
 use crate::ui::elapsed_tick_interval_for;
 
@@ -148,6 +150,7 @@ impl RequestTab {
 
         // Resolve folder `base_url` inheritance and `{{variables}}` read-only without running HTTP
         // pre-ops or mutating variable state.
+        let history_ctx = self.snapshot_history_context(cx);
         let (resolved_draft, _) = self.resolve_effective_draft(self.draft(cx), cx);
         let target_text = resolved_draft.url.trim().to_string();
 
@@ -179,6 +182,7 @@ impl RequestTab {
         self.diag.task = Some(cx.spawn(async move |this, cx| {
             // Keep the tokio task handle alive until either the stream finishes or this task is dropped.
             let _bg = bg;
+            let mut history_ctx = Some(history_ctx);
             while let Some(ev) = rx.recv().await {
                 let stop_loop = matches!(ev, DiagEvent::Finished | DiagEvent::Failed(_));
                 let updated = this.update(cx, |this, cx| {
@@ -187,14 +191,38 @@ impl RequestTab {
                     }
                     match ev {
                         DiagEvent::Finished => {
+                            let duration = started.elapsed();
+                            if let Some(ctx) = history_ctx.take() {
+                                push_protocol_history(
+                                    ctx,
+                                    None,
+                                    Some("Done".into()),
+                                    None,
+                                    duration.as_millis() as u64,
+                                    None,
+                                    None,
+                                    cx,
+                                );
+                            }
                             this.diag.tick = None;
-                            this.diag.phase = DiagPhase::Done {
-                                duration: started.elapsed(),
-                            };
+                            this.diag.phase = DiagPhase::Done { duration };
                         }
                         DiagEvent::Failed(err) => {
+                            let msg = format_diag_error(&err);
+                            if let Some(ctx) = history_ctx.take() {
+                                push_protocol_history(
+                                    ctx,
+                                    None,
+                                    None,
+                                    None,
+                                    started.elapsed().as_millis() as u64,
+                                    None,
+                                    Some(msg.to_string()),
+                                    cx,
+                                );
+                            }
                             this.diag.tick = None;
-                            this.diag.phase = DiagPhase::Failed(format_diag_error(&err));
+                            this.diag.phase = DiagPhase::Failed(msg);
                         }
                         other => {
                             this.diag.snapshot.apply(other);
@@ -211,10 +239,21 @@ impl RequestTab {
             }
             let _ = this.update(cx, |this, cx| {
                 if this.diag.generation == generation && this.diag.phase.is_running() {
+                    let duration = started.elapsed();
+                    if let Some(ctx) = history_ctx.take() {
+                        push_protocol_history(
+                            ctx,
+                            None,
+                            Some("Done".into()),
+                            None,
+                            duration.as_millis() as u64,
+                            None,
+                            None,
+                            cx,
+                        );
+                    }
                     this.diag.tick = None;
-                    this.diag.phase = DiagPhase::Done {
-                        duration: started.elapsed(),
-                    };
+                    this.diag.phase = DiagPhase::Done { duration };
                     bump_activity_pulse(cx);
                     cx.notify();
                 }

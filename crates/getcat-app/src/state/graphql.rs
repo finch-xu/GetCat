@@ -6,7 +6,7 @@
 
 use std::cell::RefCell;
 use std::rc::Rc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use anyhow::Result;
 use getcat_core::graphql::subscription::{self, GqlSubEvent, GqlSubProtocol, GqlSubRequest};
@@ -22,7 +22,10 @@ use lsp_types::{
 use tokio::sync::mpsc;
 
 use crate::i18n::tr;
-use crate::state::request_tab::{BodyMode, RequestSection, RequestTab, bump_activity_pulse};
+use crate::state::request_tab::{
+    BodyMode, HistoryContext, RequestSection, RequestTab, bump_activity_pulse,
+    push_protocol_history,
+};
 use crate::state::settings;
 
 /// 共享的 schema 槽。
@@ -132,6 +135,8 @@ pub struct GqlSubState {
     pub scroll: ScrollHandle,
     stop_tx: Option<mpsc::Sender<()>>,
     task: Option<Task<()>>,
+    history_ctx: Option<HistoryContext>,
+    started_at: Option<Instant>,
     generation: u64,
 }
 
@@ -142,6 +147,8 @@ impl GqlSubState {
             let _ = tx.try_send(());
         }
         self.task = None;
+        self.history_ctx = None;
+        self.started_at = None;
         self.phase = GqlSubPhase::Idle;
         self.items.clear();
     }
@@ -203,6 +210,7 @@ impl RequestTab {
             self.gql_sub_stop(cx);
             return;
         }
+        let history_ctx = self.snapshot_history_context(cx);
         let (resolved, _) = self.resolve_effective_draft(self.draft(cx), cx);
         let getcat_core::model::BodyKind::GraphQl {
             query,
@@ -253,17 +261,25 @@ impl RequestTab {
             headers,
             query,
             variables: vars_val,
-            operation_name: (!operation_name.trim().is_empty()).then_some(operation_name),
+            operation_name: (!operation_name.trim().is_empty()).then_some(operation_name.clone()),
             connection_init_payload: None,
             protocol: GqlSubProtocol::GraphqlTransportWs,
             verify_tls: req_settings.verify_tls,
             timeout,
         };
 
+        let detail = if operation_name.trim().is_empty() {
+            "subscription".to_string()
+        } else {
+            format!("sub: {}", operation_name.trim())
+        };
+        let started = Instant::now();
         self.gql_sub.generation = self.gql_sub.generation.wrapping_add(1);
         let generation = self.gql_sub.generation;
         self.gql_sub.items.clear();
         self.gql_sub.phase = GqlSubPhase::Connecting;
+        self.gql_sub.history_ctx = Some(history_ctx);
+        self.gql_sub.started_at = Some(started);
         bump_activity_pulse(cx);
 
         let task = Tokio::spawn(cx, subscription::subscribe(req));
@@ -274,6 +290,19 @@ impl RequestTab {
                     let msg: SharedString = e.to_string().into();
                     let _ = this.update(cx, |t, cx| {
                         if t.gql_sub.generation == generation {
+                            if let Some(ctx) = t.gql_sub.history_ctx.take() {
+                                push_protocol_history(
+                                    ctx,
+                                    None,
+                                    None,
+                                    Some(detail),
+                                    started.elapsed().as_millis() as u64,
+                                    None,
+                                    Some(msg.to_string()),
+                                    cx,
+                                );
+                            }
+                            t.gql_sub.started_at = None;
                             t.gql_sub.phase = GqlSubPhase::Failed(msg);
                             bump_activity_pulse(cx);
                             cx.notify();
@@ -285,6 +314,19 @@ impl RequestTab {
                     let msg: SharedString = e.to_string().into();
                     let _ = this.update(cx, |t, cx| {
                         if t.gql_sub.generation == generation {
+                            if let Some(ctx) = t.gql_sub.history_ctx.take() {
+                                push_protocol_history(
+                                    ctx,
+                                    None,
+                                    None,
+                                    Some(detail),
+                                    started.elapsed().as_millis() as u64,
+                                    None,
+                                    Some(msg.to_string()),
+                                    cx,
+                                );
+                            }
+                            t.gql_sub.started_at = None;
                             t.gql_sub.phase = GqlSubPhase::Failed(msg);
                             bump_activity_pulse(cx);
                             cx.notify();
@@ -317,6 +359,18 @@ impl RequestTab {
                         }
                         match ev {
                             GqlSubEvent::Connected => {
+                                if let Some(ctx) = t.gql_sub.history_ctx.take() {
+                                    push_protocol_history(
+                                        ctx,
+                                        None,
+                                        Some("Connected".into()),
+                                        Some(detail.clone()),
+                                        started.elapsed().as_millis() as u64,
+                                        None,
+                                        None,
+                                        cx,
+                                    );
+                                }
                                 t.gql_sub.phase = GqlSubPhase::Active;
                                 bump_activity_pulse(cx);
                             }
@@ -377,6 +431,8 @@ impl RequestTab {
         }
         self.gql_sub.generation = self.gql_sub.generation.wrapping_add(1);
         self.gql_sub.task = None;
+        self.gql_sub.history_ctx = None;
+        self.gql_sub.started_at = None;
         self.gql_sub.phase = GqlSubPhase::Completed;
         bump_activity_pulse(cx);
         cx.notify();

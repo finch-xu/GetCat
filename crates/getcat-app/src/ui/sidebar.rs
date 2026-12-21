@@ -773,7 +773,7 @@ impl Workspace {
                         HistoryProtocol::GraphQl => "GQL".into(),
                         _ => badge.label().into(),
                     };
-                    let url = entry.draft.url.clone();
+                    let url = entry.display_target();
                     let display_url = if url.is_empty() {
                         tab_title(&url)
                     } else {
@@ -784,9 +784,12 @@ impl Workspace {
                         .clone()
                         .map(SharedString::from)
                         .unwrap_or_else(|| display_url.clone());
+                    let detail = entry.detail.clone();
                     let duration =
                         format_duration(std::time::Duration::from_millis(entry.duration_ms));
                     let status = entry.status;
+                    let is_success = entry.is_success();
+                    let status_label = entry.status_label.clone();
                     let (time_label, time_full) = format_history_time(entry.timestamp, now);
                     let env_name = entry.env_name.clone();
                     let saved_id = entry.saved_id;
@@ -815,19 +818,42 @@ impl Workspace {
                                 .child(div().size_1p5().flex_none().rounded_full().bg(s_color))
                                 .child(code.to_string())
                         }
-                        None => h_flex()
-                            .flex_none()
-                            .gap_1()
-                            .items_center()
-                            .px_1p5()
-                            .py_0p5()
-                            .rounded(radius)
-                            .bg(danger.opacity(0.12))
-                            .text_color(danger)
-                            .text_size(px(11.))
-                            .font_weight(FontWeight::MEDIUM)
-                            .child(div().size_1p5().flex_none().rounded_full().bg(danger))
-                            .child(tr!("sidebar.history.failed")),
+                        None if is_success => {
+                            let s_color = status_color(200, cx);
+                            let label: SharedString =
+                                status_label.unwrap_or_else(|| "OK".into()).into();
+                            h_flex()
+                                .flex_none()
+                                .gap_1()
+                                .items_center()
+                                .px_1p5()
+                                .py_0p5()
+                                .rounded(radius)
+                                .bg(s_color.opacity(0.12))
+                                .text_color(s_color)
+                                .text_size(px(11.))
+                                .font_weight(FontWeight::MEDIUM)
+                                .child(div().size_1p5().flex_none().rounded_full().bg(s_color))
+                                .child(label)
+                        }
+                        None => {
+                            let label = status_label
+                                .map(SharedString::from)
+                                .unwrap_or_else(|| tr!("sidebar.history.failed"));
+                            h_flex()
+                                .flex_none()
+                                .gap_1()
+                                .items_center()
+                                .px_1p5()
+                                .py_0p5()
+                                .rounded(radius)
+                                .bg(danger.opacity(0.12))
+                                .text_color(danger)
+                                .text_size(px(11.))
+                                .font_weight(FontWeight::MEDIUM)
+                                .child(div().size_1p5().flex_none().rounded_full().bg(danger))
+                                .child(label)
+                        }
                     };
 
                     div().h(rems(4.25)).w_full().py_0p5().pr_2p5().child(
@@ -915,6 +941,23 @@ impl Workspace {
                                     .text_xs()
                                     .child(status_pill)
                                     .child(div().flex_none().text_color(muted).child(duration))
+                                    .when_some(detail, |h, text| {
+                                        let tip_text = text.clone();
+                                        h.child(
+                                            div()
+                                                .id(("history-detail", ix))
+                                                .min_w_0()
+                                                .truncate()
+                                                .text_color(muted)
+                                                .tooltip(move |window, cx| {
+                                                    gpui_kit::component::tooltip::Tooltip::new(
+                                                        tip_text.clone(),
+                                                    )
+                                                    .build(window, cx)
+                                                })
+                                                .child(text),
+                                        )
+                                    })
                                     .when_some(env_name, |h, name| {
                                         let tip_name = name.clone();
                                         h.child(

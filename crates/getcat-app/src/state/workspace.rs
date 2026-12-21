@@ -2373,19 +2373,25 @@ impl Workspace {
             badge: None,
         }));
         out.extend(self.history.iter().map(|h| {
+            let target = h.display_target();
+            let status_text: SharedString = h
+                .status
+                .map(|s| s.to_string().into())
+                .or_else(|| h.status_label.clone().map(SharedString::from))
+                .unwrap_or_else(|| tr!("sidebar.history.failed"));
+            let subtitle: SharedString = match &h.detail {
+                Some(d) => format!("{status_text} · {d}").into(),
+                None => status_text,
+            };
             Candidate {
                 item: PaletteItem::History(h.id),
                 group: PaletteGroup::History,
-                title: if h.draft.url.is_empty() {
+                title: if target.is_empty() {
                     tr!("palette.untitled")
                 } else {
-                    h.draft.url.clone().into()
+                    target.into()
                 },
-                subtitle: Some(
-                    h.status
-                        .map(|s| s.to_string().into())
-                        .unwrap_or_else(|| tr!("sidebar.history.failed")),
-                ),
+                subtitle: Some(subtitle),
                 badge: Some(h.draft.badge()),
             }
         }));
@@ -2547,11 +2553,15 @@ impl Workspace {
                 if !entry.response.as_ref().is_some_and(|r| r.body_file) {
                     return Err(tr!("compare.no_body"));
                 }
-                let status = entry.status.map(|s| s.to_string()).unwrap_or_default();
+                let status = entry
+                    .status
+                    .map(|s| s.to_string())
+                    .or_else(|| entry.status_label.clone())
+                    .unwrap_or_default();
                 let title = tr!(
                     "compare.history_title",
-                    method = entry.draft.method.as_str(),
-                    url = entry.draft.url.clone(),
+                    method = entry.draft.badge().label(),
+                    url = entry.display_target(),
                     status = status
                 );
                 let note = entry

@@ -14,7 +14,9 @@ use gpui_kit::{
 use gpui_tokio::Tokio;
 
 use crate::i18n::tr;
-use crate::state::request_tab::{RequestTab, bump_activity_pulse};
+use crate::state::request_tab::{
+    HistoryContext, RequestTab, bump_activity_pulse, push_protocol_history,
+};
 use crate::state::settings;
 
 const MAX_MESSAGES: usize = 1000;
@@ -133,6 +135,7 @@ pub struct WebRtcSession {
     subs: Vec<Subscription>,
     handle: Option<WebRtcSessionHandle>,
     task: Option<Task<()>>,
+    history_ctx: Option<HistoryContext>,
     pub generation: u64,
 }
 
@@ -158,6 +161,7 @@ impl WebRtcSession {
         self.messages.clear();
         self.logs.clear();
         self.stats = WebRtcStatsSnapshot::default();
+        self.history_ctx = None;
         self.generation = self.generation.wrapping_add(1);
     }
 
@@ -411,6 +415,7 @@ impl RequestTab {
         if self.webrtc_state.phase.is_active() {
             return;
         }
+        let history_ctx = self.snapshot_history_context(cx);
         let (resolved, _) = self.resolve_effective_draft(self.draft(cx), cx);
         let verify_tls = settings::current(cx).request.verify_tls;
         let timeout_secs = settings::current(cx).request.timeout_secs;
@@ -423,6 +428,7 @@ impl RequestTab {
         self.webrtc_state.reset();
         let generation = self.webrtc_state.generation;
         self.webrtc_state.started_at = Some(Instant::now());
+        self.webrtc_state.history_ctx = Some(history_ctx);
         self.webrtc_state.phase = match resolved.webrtc.mode {
             WebRtcMode::Whip | WebRtcMode::Whep => WebRtcPhase::Signaling,
             WebRtcMode::ManualSdp => WebRtcPhase::Connecting,
@@ -471,6 +477,23 @@ impl RequestTab {
         if self.webrtc_state.generation != generation {
             return;
         }
+        if let Some(ctx) = self.webrtc_state.history_ctx.take() {
+            let duration_ms = self
+                .webrtc_state
+                .started_at
+                .map(|s| s.elapsed().as_millis() as u64)
+                .unwrap_or(0);
+            push_protocol_history(
+                ctx,
+                None,
+                None,
+                Some(self.webrtc_settings.mode.label().to_string()),
+                duration_ms,
+                None,
+                Some(msg.to_string()),
+                cx,
+            );
+        }
         self.webrtc_state.handle = None;
         self.webrtc_state.phase = WebRtcPhase::Failed(msg);
         bump_activity_pulse(cx);
@@ -507,6 +530,23 @@ impl RequestTab {
                 self.webrtc_state.ice_state = Some(s);
             }
             WebRtcEvent::Connected { dtls_fingerprint } => {
+                if let Some(ctx) = self.webrtc_state.history_ctx.take() {
+                    let duration_ms = self
+                        .webrtc_state
+                        .started_at
+                        .map(|s| s.elapsed().as_millis() as u64)
+                        .unwrap_or(0);
+                    push_protocol_history(
+                        ctx,
+                        None,
+                        Some("Connected".into()),
+                        Some(self.webrtc_settings.mode.label().to_string()),
+                        duration_ms,
+                        None,
+                        None,
+                        cx,
+                    );
+                }
                 self.webrtc_state.dtls_fingerprint = Some(dtls_fingerprint);
                 self.webrtc_state.phase = WebRtcPhase::Connected;
                 bump_activity_pulse(cx);
@@ -554,10 +594,28 @@ impl RequestTab {
                 self.webrtc_state.push_log(level, message);
             }
             WebRtcEvent::Error(err) => {
+                if let Some(ctx) = self.webrtc_state.history_ctx.take() {
+                    let duration_ms = self
+                        .webrtc_state
+                        .started_at
+                        .map(|s| s.elapsed().as_millis() as u64)
+                        .unwrap_or(0);
+                    push_protocol_history(
+                        ctx,
+                        None,
+                        None,
+                        Some(self.webrtc_settings.mode.label().to_string()),
+                        duration_ms,
+                        None,
+                        Some(err.clone()),
+                        cx,
+                    );
+                }
                 self.webrtc_state.push_log("error", err.clone());
                 self.webrtc_state.phase = WebRtcPhase::Failed(err.into());
             }
             WebRtcEvent::Disconnected { reason } => {
+                self.webrtc_state.history_ctx = None;
                 self.webrtc_state.handle = None;
                 self.webrtc_state.task = None;
                 if !matches!(self.webrtc_state.phase, WebRtcPhase::Failed(_)) {

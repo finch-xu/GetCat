@@ -12,7 +12,9 @@ use gpui_tokio::Tokio;
 use tokio::sync::mpsc;
 
 use crate::i18n::tr;
-use crate::state::request_tab::{RequestTab, bump_activity_pulse};
+use crate::state::request_tab::{
+    HistoryContext, RequestTab, bump_activity_pulse, push_protocol_history,
+};
 use crate::state::{collections, settings, variables};
 
 /// 时间线最多保留的消息数；超出后成批丢掉最早的（避免每条消息都整体搬移）
@@ -74,6 +76,7 @@ pub struct WsConn {
     outgoing: Option<mpsc::Sender<WsOutgoing>>,
     /// 接收事件的前台任务；drop 即丢弃事件接收端，后台连接随之收尾
     task: Option<Task<()>>,
+    history_ctx: Option<HistoryContext>,
     generation: u64,
 }
 
@@ -170,6 +173,11 @@ impl WsConn {
         self.generation
     }
 
+    #[cfg(test)]
+    pub(crate) fn set_history_ctx_for_test(&mut self, ctx: HistoryContext) {
+        self.history_ctx = Some(ctx);
+    }
+
     pub(crate) fn clear_messages(&mut self) {
         self.messages.clear();
         self.dropped = 0;
@@ -221,6 +229,7 @@ impl WsConn {
         self.task = None;
         self.phase = WsPhase::Idle;
         self.started_at = None;
+        self.history_ctx = None;
     }
 }
 
@@ -262,11 +271,12 @@ impl RequestTab {
         }
     }
 
-    /// 用合成后的请求（文件夹继承、变量、鉴权头）握手。前置 / 后置操作不执行，也不写历史。
+    /// 用合成后的请求（文件夹继承、变量、鉴权头）握手并记录连接结果到历史。前置 / 后置操作不执行。
     pub fn ws_connect(&mut self, cx: &mut Context<Self>) {
         if self.ws.is_active() {
             return;
         }
+        let history_ctx = self.snapshot_history_context(cx);
         let (resolved_draft, _) = self.resolve_effective_draft(self.draft(cx), cx);
         let request = &settings::current(cx).request;
         let timeout = match request.timeout_secs {
@@ -276,7 +286,18 @@ impl RequestTab {
         let req = match ws::request_from_draft(&resolved_draft, request.verify_tls, timeout) {
             Ok(req) => req,
             Err(e) => {
-                self.ws.phase = WsPhase::Failed(crate::ui::text::error_detail(&e));
+                let msg = crate::ui::text::error_detail(&e);
+                push_protocol_history(
+                    history_ctx,
+                    None,
+                    None,
+                    Some("connect".into()),
+                    0,
+                    None,
+                    Some(msg.to_string()),
+                    cx,
+                );
+                self.ws.phase = WsPhase::Failed(msg);
                 cx.notify();
                 return;
             }
@@ -289,6 +310,7 @@ impl RequestTab {
         self.ws_timeline_scroll.set_offset(point(px(0.), px(0.)));
         self.ws.phase = WsPhase::Connecting;
         self.ws.started_at = Some(Instant::now());
+        self.ws.history_ctx = Some(history_ctx);
         bump_activity_pulse(cx);
         let connect = Tokio::spawn(cx, ws::connect(req));
         self.ws.task = Some(cx.spawn(async move |this, cx| {
@@ -354,6 +376,23 @@ impl RequestTab {
         if self.ws.generation != generation {
             return;
         }
+        if let Some(ctx) = self.ws.history_ctx.take() {
+            let duration_ms = self
+                .ws
+                .started_at
+                .map(|s| s.elapsed().as_millis() as u64)
+                .unwrap_or(0);
+            push_protocol_history(
+                ctx,
+                None,
+                None,
+                Some("connect".into()),
+                duration_ms,
+                None,
+                Some(text.to_string()),
+                cx,
+            );
+        }
         self.ws.outgoing = None;
         self.ws.phase = WsPhase::Failed(text);
         self.ws.started_at = None;
@@ -391,6 +430,23 @@ impl RequestTab {
             }
             match ev {
                 WsEvent::Opened { status, headers } => {
+                    if let Some(ctx) = self.ws.history_ctx.take() {
+                        let duration_ms = self
+                            .ws
+                            .started_at
+                            .map(|s| s.elapsed().as_millis() as u64)
+                            .unwrap_or(0);
+                        push_protocol_history(
+                            ctx,
+                            None,
+                            Some("Connected".into()),
+                            Some(format!("HTTP {status}")),
+                            duration_ms,
+                            None,
+                            None,
+                            cx,
+                        );
+                    }
                     self.ws.phase = WsPhase::Open { status };
                     self.ws.handshake_headers = headers;
                 }
@@ -402,11 +458,29 @@ impl RequestTab {
                     pushed_any = true;
                 }
                 WsEvent::Closed { code, reason } => {
+                    self.ws.history_ctx = None;
                     self.ws.outgoing = None;
                     self.ws.phase = WsPhase::Closed { code, reason };
                     self.ws.started_at = None;
                 }
                 WsEvent::Error(e) => {
+                    if let Some(ctx) = self.ws.history_ctx.take() {
+                        let duration_ms = self
+                            .ws
+                            .started_at
+                            .map(|s| s.elapsed().as_millis() as u64)
+                            .unwrap_or(0);
+                        push_protocol_history(
+                            ctx,
+                            None,
+                            None,
+                            Some("connect".into()),
+                            duration_ms,
+                            None,
+                            Some(e.clone()),
+                            cx,
+                        );
+                    }
                     self.ws.outgoing = None;
                     self.ws.phase = WsPhase::Failed(e.into());
                     self.ws.started_at = None;

@@ -13,7 +13,9 @@ use gpui_tokio::Tokio;
 use tokio::sync::mpsc;
 
 use crate::i18n::tr;
-use crate::state::request_tab::{RequestTab, bump_activity_pulse};
+use crate::state::request_tab::{
+    HistoryContext, RequestTab, bump_activity_pulse, push_protocol_history,
+};
 use crate::state::{collections, settings, variables};
 use crate::ui::result_viewer::{
     PreparedResult, ResultViewerState, ViewMode, prepare_result, try_pretty_json,
@@ -86,6 +88,7 @@ pub struct SocketIoState {
     subs: Vec<Subscription>,
     outgoing: Option<mpsc::Sender<SocketIoCmd>>,
     task: Option<Task<()>>,
+    history_ctx: Option<HistoryContext>,
     generation: u64,
 }
 
@@ -100,6 +103,7 @@ impl SocketIoState {
         self.detail_prepared = None;
         self.detail_synced = false;
         self.started_at = None;
+        self.history_ctx = None;
     }
 
     pub fn can_emit(&self) -> bool {
@@ -266,6 +270,7 @@ impl RequestTab {
         if self.socketio_state.phase.is_active() {
             return;
         }
+        let history_ctx = self.snapshot_history_context(cx);
         let (resolved, _) = self.resolve_effective_draft(self.draft(cx), cx);
         let req_settings = &settings::current(cx).request;
         let timeout = match req_settings.timeout_secs {
@@ -275,7 +280,18 @@ impl RequestTab {
         let req = match socketio::request_from_draft(&resolved, req_settings.verify_tls, timeout) {
             Ok(r) => r,
             Err(e) => {
-                self.socketio_state.phase = SocketIoPhase::Failed(e.to_string().into());
+                let msg = e.to_string();
+                push_protocol_history(
+                    history_ctx,
+                    None,
+                    None,
+                    Some("connect".into()),
+                    0,
+                    None,
+                    Some(msg.clone()),
+                    cx,
+                );
+                self.socketio_state.phase = SocketIoPhase::Failed(msg.into());
                 cx.notify();
                 return;
             }
@@ -288,6 +304,7 @@ impl RequestTab {
         self.socketio_state.detail_synced = false;
         self.socketio_state.phase = SocketIoPhase::Connecting;
         self.socketio_state.started_at = Some(Instant::now());
+        self.socketio_state.history_ctx = Some(history_ctx);
         bump_activity_pulse(cx);
 
         let connect = Tokio::spawn(cx, socketio::connect(req));
@@ -346,6 +363,23 @@ impl RequestTab {
         if self.socketio_state.generation != generation {
             return;
         }
+        if let Some(ctx) = self.socketio_state.history_ctx.take() {
+            let duration_ms = self
+                .socketio_state
+                .started_at
+                .map(|s| s.elapsed().as_millis() as u64)
+                .unwrap_or(0);
+            push_protocol_history(
+                ctx,
+                None,
+                None,
+                Some("connect".into()),
+                duration_ms,
+                None,
+                Some(msg.to_string()),
+                cx,
+            );
+        }
         self.socketio_state.outgoing = None;
         self.socketio_state.started_at = None;
         self.socketio_state.phase = SocketIoPhase::Failed(msg);
@@ -368,6 +402,23 @@ impl RequestTab {
                 namespace,
                 transport,
             } => {
+                if let Some(ctx) = self.socketio_state.history_ctx.take() {
+                    let duration_ms = self
+                        .socketio_state
+                        .started_at
+                        .map(|s| s.elapsed().as_millis() as u64)
+                        .unwrap_or(0);
+                    push_protocol_history(
+                        ctx,
+                        None,
+                        Some("Connected".into()),
+                        Some(format!("{namespace} ({transport})")),
+                        duration_ms,
+                        None,
+                        None,
+                        cx,
+                    );
+                }
                 self.socketio_state.phase = SocketIoPhase::Connected {
                     sid,
                     namespace,
@@ -432,12 +483,30 @@ impl RequestTab {
                 });
             }
             SocketIoEvent::Disconnected { reason } => {
+                self.socketio_state.history_ctx = None;
                 self.socketio_state.outgoing = None;
                 self.socketio_state.started_at = None;
                 self.socketio_state.phase = SocketIoPhase::Disconnected(reason);
                 bump_activity_pulse(cx);
             }
             SocketIoEvent::Error(e) => {
+                if let Some(ctx) = self.socketio_state.history_ctx.take() {
+                    let duration_ms = self
+                        .socketio_state
+                        .started_at
+                        .map(|s| s.elapsed().as_millis() as u64)
+                        .unwrap_or(0);
+                    push_protocol_history(
+                        ctx,
+                        None,
+                        None,
+                        Some("connect".into()),
+                        duration_ms,
+                        None,
+                        Some(e.clone()),
+                        cx,
+                    );
+                }
                 self.socketio_state.outgoing = None;
                 self.socketio_state.started_at = None;
                 self.socketio_state.phase = SocketIoPhase::Failed(e.into());
@@ -455,6 +524,7 @@ impl RequestTab {
         self.socketio_state.generation = self.socketio_state.generation.wrapping_add(1);
         self.socketio_state.task = None;
         self.socketio_state.started_at = None;
+        self.socketio_state.history_ctx = None;
         self.socketio_state.phase = SocketIoPhase::Disconnected("Disconnected".into());
         bump_activity_pulse(cx);
         cx.notify();

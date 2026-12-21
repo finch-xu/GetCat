@@ -22,7 +22,9 @@ use tokio::sync::Mutex;
 
 use crate::bridge::HttpClient;
 use crate::i18n::{Locale, tr};
-use crate::state::request_tab::{RequestSection, RequestTab, bump_activity_pulse};
+use crate::state::request_tab::{
+    HistoryContext, RequestSection, RequestTab, bump_activity_pulse, push_protocol_history,
+};
 use crate::state::settings;
 use crate::ui::kv_table::{KvPlaceholder, KvTable, KvTableEvent};
 use crate::ui::result_viewer::{
@@ -178,6 +180,7 @@ pub struct McpSession {
     pub connected_at: Option<Instant>,
     pub transport: McpTransport,
     pub stderr: SharedString,
+    history_ctx: Option<HistoryContext>,
     client: Option<Arc<Mutex<McpClient>>>,
     /// 每次连接自增；旧连接的结果回来时丢弃
     generation: u64,
@@ -245,6 +248,7 @@ impl McpSession {
             list_filter,
             transport: McpTransport::StreamableHttp,
             stderr: SharedString::default(),
+            history_ctx: None,
             client: None,
             generation: 0,
             connect_task: None,
@@ -428,6 +432,7 @@ impl McpSession {
         self.phase = McpPhase::Idle;
         self.connected_at = None;
         self.stderr = SharedString::default();
+        self.history_ctx = None;
         self.reset_lists();
         bump_activity_pulse(cx);
         cx.notify();
@@ -473,7 +478,19 @@ impl McpSession {
     }
 
     /// Connects using `target`, runs handshake / capability discovery, and updates session state.
+    #[cfg(test)]
     pub fn connect(&mut self, target: McpTarget, cx: &mut Context<Self>) {
+        self.connect_with_history(target, None, cx);
+    }
+
+    /// Connects using `target` and records handshake and subsequent tool/resource/prompt calls
+    /// into history using `history_ctx` (captured before variable expansion).
+    pub(crate) fn connect_with_history(
+        &mut self,
+        target: McpTarget,
+        history_ctx: Option<HistoryContext>,
+        cx: &mut Context<Self>,
+    ) {
         if let Some(old_client) = self.client.take() {
             Tokio::spawn(cx, async move {
                 old_client.lock().await.close().await;
@@ -487,6 +504,7 @@ impl McpSession {
         let generation = self.generation;
         self.reset_lists();
         self.stderr = SharedString::default();
+        self.history_ctx = history_ctx.clone();
         if self.transport != McpTransport::Stdio && self.result_view == McpResultView::Stderr {
             self.result_view = McpResultView::Result;
         }
@@ -495,16 +513,30 @@ impl McpSession {
             Ok(c) => Arc::new(Mutex::new(c)),
             Err(e) => {
                 self.client = None;
-                self.phase = McpPhase::Failed(mcp_error_text(&e));
+                let msg = mcp_error_text(&e);
+                self.phase = McpPhase::Failed(msg.clone());
                 self.connected_at = None;
+                if let Some(ctx) = history_ctx {
+                    push_protocol_history(
+                        ctx,
+                        None,
+                        None,
+                        Some("connect".into()),
+                        0,
+                        None,
+                        Some(msg.to_string()),
+                        cx,
+                    );
+                }
                 bump_activity_pulse(cx);
                 cx.notify();
                 return;
             }
         };
+        let started = Instant::now();
         self.client = Some(client.clone());
         self.phase = McpPhase::Connecting;
-        self.connected_at = Some(Instant::now());
+        self.connected_at = Some(started);
         bump_activity_pulse(cx);
         let work = Tokio::spawn(cx, async move {
             let mut c = client.lock().await;
@@ -532,6 +564,7 @@ impl McpSession {
                     return;
                 }
                 this.connect_task = None;
+                let duration_ms = started.elapsed().as_millis() as u64;
                 match result {
                     Ok(Ok((info, protocol, stderr, tools, resources, prompts))) => {
                         let server = info.and_then(|i| {
@@ -539,6 +572,22 @@ impl McpSession {
                             let version = i["version"].as_str().unwrap_or("");
                             Some(format!("{name} {version}").trim().to_string())
                         });
+                        if let Some(ctx) = this.history_ctx.clone() {
+                            let detail = server
+                                .as_ref()
+                                .map(|s| format!("connect · {s}"))
+                                .unwrap_or_else(|| "connect".into());
+                            push_protocol_history(
+                                ctx,
+                                None,
+                                Some("Connected".into()),
+                                Some(detail),
+                                duration_ms,
+                                None,
+                                None,
+                                cx,
+                            );
+                        }
                         this.stderr = stderr.into();
                         this.phase = McpPhase::Connected { server, protocol };
                         this.tools = slot(tools);
@@ -548,11 +597,38 @@ impl McpSession {
                     Ok(Err((e, stderr))) => {
                         this.client = None;
                         this.stderr = stderr.into();
-                        this.phase = McpPhase::Failed(mcp_error_text(&e));
+                        let msg = mcp_error_text(&e);
+                        if let Some(ctx) = this.history_ctx.clone() {
+                            let (status, status_label) = mcp_error_status(&e);
+                            push_protocol_history(
+                                ctx,
+                                status,
+                                status_label,
+                                Some("connect".into()),
+                                duration_ms,
+                                None,
+                                Some(msg.to_string()),
+                                cx,
+                            );
+                        }
+                        this.phase = McpPhase::Failed(msg);
                     }
                     Err(e) => {
                         this.client = None;
-                        this.phase = McpPhase::Failed(e.to_string().into());
+                        let msg = e.to_string();
+                        if let Some(ctx) = this.history_ctx.clone() {
+                            push_protocol_history(
+                                ctx,
+                                None,
+                                None,
+                                Some("connect".into()),
+                                duration_ms,
+                                None,
+                                Some(msg.clone()),
+                                cx,
+                            );
+                        }
+                        this.phase = McpPhase::Failed(msg.into());
                     }
                 }
                 if !matches!(this.phase, McpPhase::Connected { .. }) {
@@ -681,6 +757,13 @@ impl McpSession {
                 Op::Prompt(self.prompts.items()[ix].name.clone(), args)
             }
         };
+        let detail = match &op {
+            Op::Tool(name, _) => format!("tool: {name}"),
+            Op::Resource(uri) => format!("resource: {uri}"),
+            Op::Prompt(name, _) => format!("prompt: {name}"),
+        };
+        let history_ctx = self.history_ctx.clone();
+        let started = Instant::now();
         self.form_error = None;
         self.call = CallState::Running;
         self.invalidate_prepared();
@@ -703,6 +786,22 @@ impl McpSession {
                 }
                 this.call = match result {
                     Ok((Ok(outcome), stderr)) => {
+                        if let Some(ctx) = history_ctx {
+                            let body_bytes = serde_json::to_vec_pretty(&outcome.result).ok();
+                            let body = body_bytes
+                                .as_deref()
+                                .map(|b| (b, Some("application/json".to_string()), Vec::new()));
+                            push_protocol_history(
+                                ctx,
+                                None,
+                                Some("OK".into()),
+                                Some(detail),
+                                outcome.duration_ms,
+                                body,
+                                None,
+                                cx,
+                            );
+                        }
                         this.stderr = stderr.into();
                         if this.result_view == McpResultView::Result {
                             this.view_mode = default_result_view_mode(&outcome);
@@ -713,17 +812,46 @@ impl McpSession {
                     }
                     Ok((Err(err), stderr)) => {
                         this.stderr = stderr.into();
+                        let message = mcp_error_text(&err.error);
+                        if let Some(ctx) = history_ctx {
+                            let (status, status_label) = mcp_error_status(&err.error);
+                            push_protocol_history(
+                                ctx,
+                                status,
+                                status_label,
+                                Some(detail),
+                                started.elapsed().as_millis() as u64,
+                                None,
+                                Some(message.to_string()),
+                                cx,
+                            );
+                        }
                         CallState::Failed {
-                            message: mcp_error_text(&err.error),
+                            message,
                             request: err.request,
                             response: err.response,
                         }
                     }
-                    Err(e) => CallState::Failed {
-                        message: e.to_string().into(),
-                        request: None,
-                        response: None,
-                    },
+                    Err(e) => {
+                        let message = e.to_string();
+                        if let Some(ctx) = history_ctx {
+                            push_protocol_history(
+                                ctx,
+                                None,
+                                None,
+                                Some(detail),
+                                started.elapsed().as_millis() as u64,
+                                None,
+                                Some(message.clone()),
+                                cx,
+                            );
+                        }
+                        CallState::Failed {
+                            message: message.into(),
+                            request: None,
+                            response: None,
+                        }
+                    }
                 };
                 this.invalidate_prepared();
                 bump_activity_pulse(cx);
@@ -731,6 +859,14 @@ impl McpSession {
             });
         }));
         cx.notify();
+    }
+}
+
+fn mcp_error_status(err: &McpError) -> (Option<u16>, Option<String>) {
+    match err {
+        McpError::Http { status, .. } => (Some(*status), None),
+        McpError::Rpc { code, .. } => (None, Some(format!("RPC {code}"))),
+        _ => (None, None),
     }
 }
 
@@ -816,15 +952,18 @@ fn default_result_view_mode(outcome: &McpOutcome) -> ViewMode {
 }
 
 impl RequestTab {
-    /// Connects with the merged request (folder inheritance, variables, auth). Pre/post ops do
-    /// not run, and nothing goes to history.
+    /// Connects with the merged request (folder inheritance, variables, auth) and records
+    /// handshake and subsequent calls into history. Pre/post ops do not run.
     pub fn mcp_connect(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let history_ctx = self.snapshot_history_context(cx);
         let (draft, _) = self.resolve_effective_draft(self.draft(cx), cx);
         let mcp = self.ensure_mcp(window, cx);
         match mcp::target_from_draft(&draft) {
             Ok(target) => {
                 self.prepare_error = None;
-                mcp.update(cx, |s, cx| s.connect(target, cx));
+                mcp.update(cx, |s, cx| {
+                    s.connect_with_history(target, Some(history_ctx), cx)
+                });
             }
             Err(e) => {
                 mcp.update(cx, |s, cx| s.reset(cx));
