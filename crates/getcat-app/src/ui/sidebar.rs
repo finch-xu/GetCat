@@ -811,11 +811,15 @@ impl Workspace {
                                 .px_1p5()
                                 .py_0p5()
                                 .rounded(radius)
-                                .bg(s_color.opacity(0.12))
+                                .bg(crate::ui::tint_bg(s_color, 0.12, cx.theme().background, cx))
                                 .text_color(s_color)
                                 .text_size(px(11.))
                                 .font_weight(FontWeight::MEDIUM)
-                                .child(div().size_1p5().flex_none().rounded_full().bg(s_color))
+                                .child(crate::ui::status_indicator(
+                                    crate::ui::status_tone(code),
+                                    s_color,
+                                    cx,
+                                ))
                                 .child(code.to_string())
                         }
                         None if is_success => {
@@ -829,11 +833,15 @@ impl Workspace {
                                 .px_1p5()
                                 .py_0p5()
                                 .rounded(radius)
-                                .bg(s_color.opacity(0.12))
+                                .bg(crate::ui::tint_bg(s_color, 0.12, cx.theme().background, cx))
                                 .text_color(s_color)
                                 .text_size(px(11.))
                                 .font_weight(FontWeight::MEDIUM)
-                                .child(div().size_1p5().flex_none().rounded_full().bg(s_color))
+                                .child(crate::ui::status_indicator(
+                                    crate::ui::StatusTone::Success,
+                                    s_color,
+                                    cx,
+                                ))
                                 .child(label)
                         }
                         None => {
@@ -847,11 +855,15 @@ impl Workspace {
                                 .px_1p5()
                                 .py_0p5()
                                 .rounded(radius)
-                                .bg(danger.opacity(0.12))
+                                .bg(crate::ui::tint_bg(danger, 0.12, cx.theme().background, cx))
                                 .text_color(danger)
                                 .text_size(px(11.))
                                 .font_weight(FontWeight::MEDIUM)
-                                .child(div().size_1p5().flex_none().rounded_full().bg(danger))
+                                .child(crate::ui::status_indicator(
+                                    crate::ui::StatusTone::Danger,
+                                    danger,
+                                    cx,
+                                ))
                                 .child(label)
                         }
                     };

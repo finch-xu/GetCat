@@ -907,6 +907,19 @@ settings:
   theme_desc: 「システムに従う」を選ぶと macOS の外観に合わせて自動で切り替わります
   color_scheme: カラーテーマ
   color_scheme_desc: アクセント・背景・選択範囲をライト／ダーク両モードで統一調整します
+  color_scheme_system_hc_active: macOS の「コントラストを上げる」に合わせてハイコントラストが有効です。別の配色を選ぶと上書きできます。
+  notifications: 通知
+  system_notifications: デスクトップ通知
+  system_notifications_desc: GetCat がバックグラウンドのとき、スケジュール失敗・コレクション実行完了・長時間リクエストの OS 通知を表示します。
+  accessibility: アクセシビリティ
+  follow_system_high_contrast: システムのハイコントラストに従う
+  follow_system_high_contrast_desc: macOS の「コントラストを上げる」が有効なとき自動でハイコントラスト配色に切り替えます。オフにすると選択した配色に戻ります。
+  accessibility_status_none: macOS のシステム設定に自動追従します（現在有効な表示アクセシビリティ項目はありません）。
+  accessibility_status_active: "有効な macOS 表示アクセシビリティ項目: %{list}"
+  a11y_increase_contrast: コントラストを上げる
+  a11y_reduce_motion: 視差効果を減らす
+  a11y_differentiate_without_color: カラー以外で識別
+  a11y_reduce_transparency: 透明度を下げる
   language: 言語
   system: システム
   app_menu_entry: アプリケーションメニューに追加
@@ -2345,6 +2358,9 @@ schedules:
   export_once_na: 1 回のみのタスクには適用されません
   copied: クリップボードにコピーしました
   run_failed_toast: "スケジュール「%{name}」が失敗しました: %{detail}"
+  notifications_disabled_hint: デスクトップ通知がオフのため、失敗は GetCat 内でのみ通知されます。
+  notifications_disabled_toast: デスクトップ通知が無効です。バックグラウンドでの失敗を知らせるには設定で有効にしてください。
+  enable_notifications_btn: 設定を開く
   error_name: 名前を入力してください。
   error_target: 対象のリクエストまたはフォルダを選択してください。
   error_once: "有効なローカル日時 (YYYY-MM-DD HH:MM) を入力してください。"
@@ -2394,3 +2410,12 @@ request_settings:
   encode_url_desc: パスとクエリをパーセントエンコードします。
   disable_cookies: Cookie ジャーを無効化
   disable_cookies_desc: Cookie の送信と Set-Cookie の保存を行いません。
+
+notifications:
+  schedule_failed_title: "スケジュール「%{name}」が失敗しました"
+  runner_finished_title: コレクション実行が完了しました
+  runner_finished_body: "成功 %{passed} 件、失敗 %{failed} 件"
+  request_done_title: "リクエスト完了: %{name}"
+  request_done_body: "%{status} · %{duration}"
+  request_failed_title: "リクエスト失敗: %{name}"
+  request_failed_body: "%{detail} · %{duration}"

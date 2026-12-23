@@ -907,6 +907,19 @@ settings:
   theme_desc: „System“ übernimmt automatisch das Erscheinungsbild von macOS
   color_scheme: Farbschema
   color_scheme_desc: Abgestimmte Palette für Akzente, Flächen und Auswahl im Hell- und Dunkelmodus
+  color_scheme_system_hc_active: Hoher Kontrast ist aktiv, da „Kontrast erhöhen“ in macOS aktiviert ist. Wähle ein anderes Schema zum Überschreiben.
+  notifications: Benachrichtigungen
+  system_notifications: Desktop-Benachrichtigungen
+  system_notifications_desc: "Zeigt Systembenachrichtigungen für fehlgeschlagene Zeitpläne, abgeschlossene Sammlungsläufe und lang laufende Anfragen an, während GetCat im Hintergrund läuft."
+  accessibility: Bedienungshilfen
+  follow_system_high_contrast: System-Hochkontrast folgen
+  follow_system_high_contrast_desc: "Wechselt automatisch zur Palette „Hoher Kontrast“, wenn „Kontrast erhöhen“ in macOS aktiviert ist. Beim Deaktivieren wird deine Palette wiederhergestellt."
+  accessibility_status_none: Folgt automatisch den macOS-Systemeinstellungen (derzeit keine Anzeige-Bedienungshilfen aktiv).
+  accessibility_status_active: "Aktive macOS-Anzeige-Bedienungshilfen: %{list}"
+  a11y_increase_contrast: Kontrast erhöhen
+  a11y_reduce_motion: Bewegung reduzieren
+  a11y_differentiate_without_color: Ohne Farbe unterscheiden
+  a11y_reduce_transparency: Transparenz reduzieren
   language: Sprache
   system: System
   app_menu_entry: Zum Anwendungsmenü hinzufügen
@@ -2345,6 +2358,9 @@ schedules:
   export_once_na: Nicht anwendbar auf einmalige Aufgaben
   copied: In Zwischenablage kopiert
   run_failed_toast: "Zeitplan „%{name}“ fehlgeschlagen: %{detail}"
+  notifications_disabled_hint: Desktop-Benachrichtigungen sind aus; Fehler erscheinen nur innerhalb von GetCat.
+  notifications_disabled_toast: Desktop-Benachrichtigungen sind deaktiviert. Aktiviere sie in den Einstellungen, um bei Fehlern im Hintergrund benachrichtigt zu werden.
+  enable_notifications_btn: Einstellungen öffnen
   error_name: Bitte einen Namen eingeben.
   error_target: Bitte Ziel wählen.
   error_once: "Ungültige lokale Zeit (YYYY-MM-DD HH:MM)."
@@ -2394,3 +2410,12 @@ request_settings:
   encode_url_desc: Pfad und Query-Parameter prozentkodieren.
   disable_cookies: Cookie-Jar deaktivieren
   disable_cookies_desc: Sendet und speichert keine Cookies für diese Anfrage.
+
+notifications:
+  schedule_failed_title: "Zeitplan „%{name}“ fehlgeschlagen"
+  runner_finished_title: Sammlungslauf abgeschlossen
+  runner_finished_body: "%{passed} bestanden, %{failed} fehlgeschlagen"
+  request_done_title: "Anfrage abgeschlossen: %{name}"
+  request_done_body: "%{status} · %{duration}"
+  request_failed_title: "Anfrage fehlgeschlagen: %{name}"
+  request_failed_body: "%{detail} · %{duration}"

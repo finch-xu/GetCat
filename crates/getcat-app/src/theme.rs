@@ -678,6 +678,78 @@ pub fn install(cx: &mut App) {
     apply_color_scheme(ColorScheme::default(), cx);
 }
 
+/// Returns the effective color scheme after applying OS high-contrast overrides.
+///
+/// Preserves the user's preferred scheme in settings so turning off the OS setting restores it.
+pub fn effective_color_scheme(
+    preferred: ColorScheme,
+    follow_system_hc: bool,
+    a11y: crate::accessibility::SystemAccessibility,
+) -> ColorScheme {
+    if follow_system_hc && a11y.increase_contrast {
+        ColorScheme::HighContrast
+    } else {
+        preferred
+    }
+}
+
+/// Alpha-composites a translucent `fg` over an opaque `bg`, returning an opaque color (`a = 1.0`).
+pub fn composite_over(fg: Hsla, bg: Hsla) -> Hsla {
+    let f = gpui_kit::Rgba::from(fg);
+    let b = gpui_kit::Rgba::from(bg);
+    let a = f.a.clamp(0.0, 1.0);
+    let out = gpui_kit::Rgba {
+        r: f.r * a + b.r * (1.0 - a),
+        g: f.g * a + b.g * (1.0 - a),
+        b: f.b * a + b.b * (1.0 - a),
+        a: 1.0,
+    };
+    out.into()
+}
+
+/// Flattens translucent theme surface colors to opaque equivalents when Reduce Transparency is active.
+///
+/// Leaves `overlay` semi-transparent (raised to at least 0.60 alpha) so modal dialogs and drawers
+/// remain distinguishable from the workspace without hiding context behind a solid wall.
+pub(crate) fn apply_accessibility_to_theme(cx: &mut App) {
+    if !crate::accessibility::state(cx).reduce_transparency {
+        return;
+    }
+    let theme = Theme::global_mut(cx);
+    let bg = theme.colors.background;
+    if theme.colors.list_active.a < 1.0 {
+        theme.colors.list_active = composite_over(theme.colors.list_active, bg);
+    }
+    if theme.colors.list_hover.a < 1.0 {
+        theme.colors.list_hover = composite_over(theme.colors.list_hover, bg);
+    }
+    if theme.colors.table_active.a < 1.0 {
+        theme.colors.table_active = composite_over(theme.colors.table_active, bg);
+    }
+    if theme.colors.table_hover.a < 1.0 {
+        theme.colors.table_hover = composite_over(theme.colors.table_hover, bg);
+    }
+    if theme.colors.selection.a < 1.0 {
+        theme.colors.selection = composite_over(theme.colors.selection, bg);
+    }
+    if theme.colors.overlay.a < 0.6 {
+        theme.colors.overlay = theme.colors.overlay.alpha(0.6);
+    }
+}
+
+/// Recomputes and applies the effective color scheme and accessibility surface adjustments
+/// from current settings and OS accessibility state.
+pub fn refresh_effective_theme(cx: &mut App) {
+    let settings = crate::state::settings::current(cx);
+    let a11y = crate::accessibility::state(cx);
+    let effective = effective_color_scheme(
+        settings.color_scheme,
+        settings.follow_system_high_contrast,
+        a11y,
+    );
+    apply_color_scheme(effective, cx);
+}
+
 /// Switches GetCat's active light/dark theme pair to `scheme` and immediately refreshes the UI.
 ///
 /// Replaces both `light_theme` and `dark_theme` on the global `Theme` so subsequent light/dark
@@ -706,6 +778,7 @@ pub fn apply_color_scheme(scheme: ColorScheme, cx: &mut App) {
     theme.dark_theme = with_highlight(&dark, HighlightTheme::default_dark(), spec.dark_editor_bg);
     let mode = theme.mode;
     Theme::change(mode, None, cx);
+    apply_accessibility_to_theme(cx);
 }
 
 #[cfg(test)]
@@ -1231,6 +1304,67 @@ mod tests {
             apply_color_scheme(ColorScheme::Ink, cx);
             Theme::change(ThemeMode::Light, None, cx);
             assert_eq!(hex(palette(cx).method(Method::Get)), 0x007762);
+        });
+    }
+
+    #[gpui_kit::test]
+    fn system_increase_contrast_and_reduce_transparency_affect_theme(cx: &mut TestAppContext) {
+        use crate::accessibility::{self, SystemAccessibility};
+        use crate::state::settings;
+
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            install(cx);
+            settings::install(cx, None);
+            settings::update(cx, |s| {
+                s.color_scheme = ColorScheme::Indigo;
+                s.follow_system_high_contrast = true;
+            });
+
+            // Normal mode keeps user's chosen Indigo scheme.
+            accessibility::apply_snapshot(SystemAccessibility::default(), cx);
+            Theme::change(ThemeMode::Light, None, cx);
+            assert_eq!(hex(palette(cx).method(Method::Get)), 0x007762);
+
+            // System Increase Contrast switches effective palette to HighContrast while preserving setting.
+            accessibility::apply_snapshot(
+                SystemAccessibility {
+                    increase_contrast: true,
+                    ..Default::default()
+                },
+                cx,
+            );
+            assert_eq!(settings::current(cx).color_scheme, ColorScheme::Indigo);
+            assert_eq!(hex(palette(cx).method(Method::Get)), 0x005742);
+
+            // Disabling follow_system_high_contrast restores Indigo even while OS HC is still on.
+            settings::update(cx, |s| s.follow_system_high_contrast = false);
+            assert_eq!(hex(palette(cx).method(Method::Get)), 0x007762);
+
+            // Re-enabling follow restores HighContrast; turning OS HC off restores Indigo.
+            settings::update(cx, |s| s.follow_system_high_contrast = true);
+            assert_eq!(hex(palette(cx).method(Method::Get)), 0x005742);
+            accessibility::apply_snapshot(SystemAccessibility::default(), cx);
+            assert_eq!(hex(palette(cx).method(Method::Get)), 0x007762);
+
+            // Reduce Transparency flattens translucent surface colors to opaque (a == 1.0)
+            // while keeping `overlay` usable as a scrim.
+            accessibility::apply_snapshot(
+                SystemAccessibility {
+                    reduce_transparency: true,
+                    ..Default::default()
+                },
+                cx,
+            );
+            assert_eq!(cx.theme().list_active.a, 1.0);
+            assert_eq!(cx.theme().list_hover.a, 1.0);
+            assert_eq!(cx.theme().table_active.a, 1.0);
+            assert_eq!(cx.theme().table_hover.a, 1.0);
+            assert_eq!(cx.theme().selection.a, 1.0);
+            assert!(cx.theme().overlay.a >= 0.6 && cx.theme().overlay.a < 1.0);
+
+            // Restore defaults.
+            accessibility::apply_snapshot(SystemAccessibility::default(), cx);
         });
     }
 }

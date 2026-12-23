@@ -907,6 +907,19 @@ settings:
   theme_desc: 跟随系统会随 macOS 的外观自动切换
   color_scheme: 主题配色
   color_scheme_desc: 联动调整主色、窗口底色、选区与深浅模式整体色调
+  color_scheme_system_hc_active: 已跟随 macOS“增强对比度”自动启用高对比度配色；选择其他配色可手动覆盖。
+  notifications: 通知
+  system_notifications: 桌面通知
+  system_notifications_desc: 当 GetCat 在后台时，为定时任务失败、集合运行完成和长耗时请求发送系统通知。
+  accessibility: 辅助功能
+  follow_system_high_contrast: 跟随系统高对比度
+  follow_system_high_contrast_desc: 当 macOS 开启“增强对比度”时自动切换到高对比度配色；关闭后恢复你选择的配色。
+  accessibility_status_none: 自动跟随 macOS 系统设置（当前未开启显示类辅助功能）。
+  accessibility_status_active: "当前已启用的 macOS 显示辅助功能：%{list}"
+  a11y_increase_contrast: 增强对比度
+  a11y_reduce_motion: 减弱动态效果
+  a11y_differentiate_without_color: 区分而不使用颜色
+  a11y_reduce_transparency: 降低透明度
   language: 语言
   system: 系统
   app_menu_entry: 加入应用菜单
@@ -2345,6 +2358,9 @@ schedules:
   export_once_na: 一次性任务不适用周期导出
   copied: 已复制到剪贴板
   run_failed_toast: "定时任务“%{name}”失败：%{detail}"
+  notifications_disabled_hint: 桌面通知已关闭，任务失败仅会在 GetCat 窗口内提示。
+  notifications_disabled_toast: 桌面通知当前已关闭，可在设置中开启，以便定时任务在后台失败时及时提醒。
+  enable_notifications_btn: 打开设置
   error_name: 请输入任务名称。
   error_target: 请选择目标请求或文件夹。
   error_once: "请输入有效的本地日期时间 (YYYY-MM-DD HH:MM)。"
@@ -2394,3 +2410,12 @@ request_settings:
   encode_url_desc: 对路径与查询参数做百分号编码。关闭后按原样发送。
   disable_cookies: 禁用 Cookie 罐
   disable_cookies_desc: 此请求不带出 Cookie，也不将响应 Set-Cookie 写入 Cookie 罐。
+
+notifications:
+  schedule_failed_title: "定时任务“%{name}”失败"
+  runner_finished_title: 集合运行已完成
+  runner_finished_body: "%{passed} 项通过，%{failed} 项失败"
+  request_done_title: "请求已完成：%{name}"
+  request_done_body: "%{status} · %{duration}"
+  request_failed_title: "请求失败：%{name}"
+  request_failed_body: "%{detail} · %{duration}"

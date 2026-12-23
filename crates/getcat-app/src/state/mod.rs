@@ -9,6 +9,7 @@ pub mod graphql;
 pub mod grpc;
 pub mod mcp;
 pub mod mqtt;
+pub mod notifications;
 pub mod oauth;
 pub mod palette;
 pub mod request_tab;

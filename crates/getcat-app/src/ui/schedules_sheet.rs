@@ -21,6 +21,7 @@ use gpui_kit::*;
 use crate::i18n::tr;
 use crate::state::collections;
 use crate::state::schedules::SchedulesState;
+use crate::state::settings;
 use crate::state::variables;
 
 pub const SCHEDULES_SHEET_WIDTH: f32 = 520.;
@@ -30,6 +31,8 @@ pub const SCHEDULES_SHEET_WIDTH: f32 = 520.;
 pub enum SchedulesSheetEvent {
     OpenHistory(Ulid),
     Notify(SharedString),
+    OpenSettingsGeneral,
+    PromptEnableNotifications,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -525,6 +528,10 @@ impl SchedulesSheet {
 
     fn commit_task(&mut self, task: ScheduledTask, is_edit: bool, cx: &mut Context<Self>) {
         let id = task.id;
+        let should_prompt_notifications = !is_edit
+            && task.enabled
+            && task.notify_on_failure
+            && !settings::current(cx).system_notifications;
         self.state.update(cx, |s, cx| {
             if is_edit {
                 s.update_task(task, cx);
@@ -533,6 +540,9 @@ impl SchedulesSheet {
             }
         });
         self.mode = SheetMode::Detail(id);
+        if should_prompt_notifications {
+            cx.emit(SchedulesSheetEvent::PromptEnableNotifications);
+        }
         cx.notify();
     }
 
@@ -587,7 +597,12 @@ impl SchedulesSheet {
                     .px_3()
                     .py_2()
                     .rounded(cx.theme().radius)
-                    .bg(cx.theme().secondary.opacity(0.45))
+                    .bg(crate::ui::tint_bg(
+                        cx.theme().secondary,
+                        0.45,
+                        cx.theme().background,
+                        cx,
+                    ))
                     .border_1()
                     .border_color(border.opacity(0.6))
                     .text_xs()
@@ -673,10 +688,20 @@ impl SchedulesSheet {
                             .status
                             .map(|s| s.to_string())
                             .unwrap_or_else(|| format!("{}✓", last.passed));
-                        div()
-                            .text_xs()
-                            .text_color(success)
-                            .child(tr!("schedules.last_run_ok", detail = detail))
+                        h_flex()
+                            .gap_1()
+                            .items_center()
+                            .child(crate::ui::status_indicator(
+                                crate::ui::StatusTone::Success,
+                                success,
+                                cx,
+                            ))
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(success)
+                                    .child(tr!("schedules.last_run_ok", detail = detail)),
+                            )
                     }
                     Some(last) => {
                         let detail = last
@@ -684,16 +709,29 @@ impl SchedulesSheet {
                             .clone()
                             .or_else(|| last.status.map(|s| format!("HTTP {s}")))
                             .unwrap_or_else(|| format!("{}✗", last.failed));
+                        h_flex()
+                            .gap_1()
+                            .items_center()
+                            .min_w_0()
+                            .child(crate::ui::status_indicator(
+                                crate::ui::StatusTone::Danger,
+                                danger,
+                                cx,
+                            ))
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(danger)
+                                    .truncate()
+                                    .child(tr!("schedules.last_run_fail", detail = detail)),
+                            )
+                    }
+                    None => h_flex().gap_1().items_center().child(
                         div()
                             .text_xs()
-                            .text_color(danger)
-                            .truncate()
-                            .child(tr!("schedules.last_run_fail", detail = detail))
-                    }
-                    None => div()
-                        .text_xs()
-                        .text_color(muted)
-                        .child(tr!("schedules.never_run")),
+                            .text_color(muted)
+                            .child(tr!("schedules.never_run")),
+                    ),
                 };
                 let task_name = task.name.clone();
                 let task_name_del = task.name.clone();
@@ -1221,6 +1259,46 @@ impl SchedulesSheet {
                             })),
                     ),
             )
+            .when(
+                self.notify_failure && !settings::current(cx).system_notifications,
+                |v| {
+                    v.child(
+                        h_flex()
+                            .w_full()
+                            .px_2p5()
+                            .py_2()
+                            .gap_2()
+                            .items_center()
+                            .justify_between()
+                            .rounded(cx.theme().radius)
+                            .bg(crate::ui::tint_bg(
+                                cx.theme().secondary,
+                                0.45,
+                                cx.theme().background,
+                                cx,
+                            ))
+                            .border_1()
+                            .border_color(border.opacity(0.7))
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .text_xs()
+                                    .text_color(muted)
+                                    .child(tr!("schedules.notifications_disabled_hint")),
+                            )
+                            .child(
+                                Button::new("sched-enable-notifications")
+                                    .ghost()
+                                    .xsmall()
+                                    .label(tr!("schedules.enable_notifications_btn"))
+                                    .on_click(cx.listener(|_, _, _, cx| {
+                                        cx.emit(SchedulesSheetEvent::OpenSettingsGeneral);
+                                    })),
+                            ),
+                    )
+                },
+            )
             .when_some(self.form_error.clone(), |v, err| {
                 v.child(div().text_xs().text_color(danger).child(err))
             })
@@ -1553,5 +1631,93 @@ impl Render for SchedulesSheet {
             SheetMode::Edit => self.render_form(cx),
             SheetMode::Detail(id) => self.render_detail(id, cx),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{SchedulesSheet, SchedulesSheetEvent, SchedulesState};
+    use crate::state::settings;
+    use getcat_core::model::{Ulid, now_ms};
+    use getcat_core::schedule::{MisfirePolicy, ScheduleTarget, ScheduleTrigger, ScheduledTask};
+    use gpui_kit::{AppContext as _, TestAppContext};
+    use std::cell::Cell;
+    use std::rc::Rc;
+
+    fn sample_task(notify_on_failure: bool) -> ScheduledTask {
+        ScheduledTask {
+            id: Ulid::generate(),
+            name: "Health check".to_string(),
+            enabled: true,
+            target: ScheduleTarget::Request {
+                saved_id: Ulid::generate(),
+            },
+            environment_id: None,
+            trigger: ScheduleTrigger::Interval { every_secs: 60 },
+            misfire: MisfirePolicy::Skip,
+            max_runs: None,
+            run_count: 0,
+            persist_var_changes: false,
+            notify_on_failure,
+            created_at_ms: now_ms(),
+            last_run_at_ms: None,
+            recent_runs: Vec::new(),
+        }
+    }
+
+    #[gpui_kit::test]
+    fn creating_schedule_prompts_to_enable_notifications_only_when_disabled(
+        cx: &mut TestAppContext,
+    ) {
+        cx.update(|cx| {
+            crate::i18n::init();
+            gpui_kit::init(cx);
+            crate::theme::install(cx);
+            settings::install(cx, None);
+        });
+        let win = cx.add_empty_window();
+        let prompts = Rc::new(Cell::new(0usize));
+        let prompts_clone = prompts.clone();
+        let sheet = win.update(|window, cx| {
+            let state = cx.new(|_| SchedulesState::default());
+            let sheet = cx.new(|cx| SchedulesSheet::new(state, window, cx));
+            cx.subscribe(&sheet, move |_, ev: &SchedulesSheetEvent, _| {
+                if matches!(ev, SchedulesSheetEvent::PromptEnableNotifications) {
+                    prompts_clone.set(prompts_clone.get() + 1);
+                }
+            })
+            .detach();
+            sheet
+        });
+
+        // Default system_notifications is false -> creating enabled notify_on_failure task emits prompt.
+        win.update(|_, cx| {
+            assert!(!settings::current(cx).system_notifications);
+            sheet.update(cx, |s, cx| s.commit_task(sample_task(true), false, cx));
+        });
+        win.run_until_parked();
+        assert_eq!(prompts.get(), 1);
+
+        // Editing an existing task does not re-prompt.
+        win.update(|_, cx| {
+            sheet.update(cx, |s, cx| s.commit_task(sample_task(true), true, cx));
+        });
+        win.run_until_parked();
+        assert_eq!(prompts.get(), 1);
+
+        // Creating with notify_on_failure=false does not prompt.
+        win.update(|_, cx| {
+            sheet.update(cx, |s, cx| s.commit_task(sample_task(false), false, cx));
+        });
+        win.run_until_parked();
+        assert_eq!(prompts.get(), 1);
+
+        // Once system_notifications is enabled, creating a new task does not prompt.
+        win.update(|_, cx| {
+            settings::update(cx, |s| s.system_notifications = true);
+            sheet.update(cx, |s, cx| s.commit_task(sample_task(true), false, cx));
+        });
+        win.run_until_parked();
+        assert_eq!(prompts.get(), 1);
     }
 }

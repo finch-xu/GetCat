@@ -907,6 +907,19 @@ settings:
   theme_desc: « Système » suit automatiquement l’apparence de macOS
   color_scheme: Palette de couleurs
   color_scheme_desc: Palette harmonisée pour les accents, surfaces et sélections en modes clair et sombre
+  color_scheme_system_hc_active: Le contraste élevé est actif car « Augmenter le contraste » est activé sur macOS. Choisissez une autre palette pour remplacer.
+  notifications: Notifications
+  system_notifications: Notifications du bureau
+  system_notifications_desc: "Afficher des notifications système pour les tâches planifiées en échec, les exécutions de collection terminées et les requêtes longues lorsque GetCat est en arrière-plan."
+  accessibility: Accessibilité
+  follow_system_high_contrast: Suivre le contraste élevé du système
+  follow_system_high_contrast_desc: "Activer automatiquement la palette Contraste élevé lorsque « Augmenter le contraste » est activé sur macOS. Votre palette est restaurée lorsqu'il est désactivé."
+  accessibility_status_none: Suit automatiquement les Réglages Système macOS (aucune option d'affichage active actuellement).
+  accessibility_status_active: "Options d'affichage d'accessibilité macOS actives : %{list}"
+  a11y_increase_contrast: Augmenter le contraste
+  a11y_reduce_motion: Réduire les animations
+  a11y_differentiate_without_color: Différencier sans couleur
+  a11y_reduce_transparency: Réduire la transparence
   language: Langue
   system: Système
   app_menu_entry: Ajouter au menu des applications
@@ -2345,6 +2358,9 @@ schedules:
   export_once_na: Non applicable aux tâches uniques
   copied: Copié dans le presse-papiers
   run_failed_toast: "Échec de « %{name} » : %{detail}"
+  notifications_disabled_hint: Les notifications du bureau sont désactivées ; les échecs apparaissent uniquement dans GetCat.
+  notifications_disabled_toast: Les notifications du bureau sont désactivées. Activez-les dans les réglages pour être alerté lorsqu'une tâche échoue en arrière-plan.
+  enable_notifications_btn: Ouvrir les réglages
   error_name: Veuillez saisir un nom.
   error_target: Veuillez sélectionner une cible.
   error_once: "Date/heure locale invalide (YYYY-MM-DD HH:MM)."
@@ -2394,3 +2410,12 @@ request_settings:
   encode_url_desc: Encode le chemin et la requête en pourcentage.
   disable_cookies: Désactiver les cookies
   disable_cookies_desc: "N'envoie ni ne stocke de cookies pour cette requête."
+
+notifications:
+  schedule_failed_title: "Échec de la tâche « %{name} »"
+  runner_finished_title: Exécution de la collection terminée
+  runner_finished_body: "%{passed} réussie(s), %{failed} échouée(s)"
+  request_done_title: "Requête terminée : %{name}"
+  request_done_body: "%{status} · %{duration}"
+  request_failed_title: "Requête échouée : %{name}"
+  request_failed_body: "%{detail} · %{duration}"

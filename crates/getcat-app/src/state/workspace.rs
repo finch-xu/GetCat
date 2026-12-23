@@ -107,6 +107,11 @@ pub(crate) const SIDEBAR_MAX_WIDTH: f32 = 560.;
 /// 标签栏箭头一次滚动的距离，约一个标签宽（标签上限 200 px）。
 const TAB_SCROLL_STEP: f32 = 180.;
 
+/// Stable notification ID namespaces for OS desktop notifications.
+struct ScheduleFailureNotification;
+struct RunnerFinishedNotification;
+struct LongRequestNotification;
+
 /// 图标栏上的功能；展开的面板显示其中一个的内容。
 /// 判别值即图标栏上的下标（rail 的 Button id 用的是 `section as usize`），
 /// 所以 `ALL` 的顺序必须与变体声明顺序一致，有测试钉住。
@@ -608,6 +613,7 @@ impl Workspace {
                     cx.notify();
                 }
                 SchedulesEvent::RunCompleted {
+                    task_id,
                     task_name,
                     record,
                     history_entries,
@@ -641,14 +647,37 @@ impl Workspace {
                             .clone()
                             .or_else(|| record.status.map(|s| format!("HTTP {s}")))
                             .unwrap_or_else(|| "error".to_string());
-                        window.push_notification(
-                            gpui_kit::component::notification::Notification::error(tr!(
-                                "schedules.run_failed_toast",
-                                name = task_name.clone(),
-                                detail = detail
-                            )),
+                        let task_id = *task_id;
+                        let weak = cx.entity().downgrade();
+                        let sent_system = crate::state::notifications::push_background_system::<
+                            ScheduleFailureNotification,
+                        >(
+                            task_id.to_string(),
+                            tr!(
+                                "notifications.schedule_failed_title",
+                                name = task_name.clone()
+                            ),
+                            detail.clone().into(),
+                            move |window, cx| {
+                                if let Some(ws) = weak.upgrade() {
+                                    ws.update(cx, |ws, cx| {
+                                        ws.open_schedules(Some(task_id), window, cx);
+                                    });
+                                }
+                            },
+                            window,
                             cx,
                         );
+                        if !sent_system {
+                            window.push_notification(
+                                gpui_kit::component::notification::Notification::error(tr!(
+                                    "schedules.run_failed_toast",
+                                    name = task_name.clone(),
+                                    detail = detail
+                                )),
+                                cx,
+                            );
+                        }
                     }
                     this.sync_activity_ticker(cx);
                     cx.notify();
@@ -722,19 +751,82 @@ impl Workspace {
         // 任意 Tab 完成请求（成功或非取消失败）→ 追加进历史记录并落盘。
         // 必须用 `try_global` 只读借出 + `RefCell::borrow_mut` 排空；不能用 `default_global` /
         // `global_mut`，否则 GPUI 会把全局再次标脏，导致 `observe_global` 无限自触发。
-        ws._subs
-            .push(cx.observe_global::<CompletedRequest>(|this, cx| {
+        ws._subs.push(
+            cx.observe_global_in::<CompletedRequest>(window, |this, window, cx| {
                 let entries: Vec<HistoryEntry> = cx
                     .try_global::<CompletedRequest>()
                     .map(|queue| queue.0.borrow_mut().drain(..).collect())
                     .unwrap_or_default();
+                let threshold_ms =
+                    crate::state::notifications::LONG_REQUEST_NOTIFY_THRESHOLD.as_millis() as u64;
                 for entry in entries {
+                    if entry.schedule_id.is_none() && entry.duration_ms >= threshold_ms {
+                        let entry_id = entry.id;
+                        let name = entry
+                            .saved_name
+                            .clone()
+                            .filter(|s| !s.trim().is_empty())
+                            .unwrap_or_else(|| {
+                                let target = entry.display_target();
+                                if target.trim().is_empty() {
+                                    entry.draft.method.as_str().to_string()
+                                } else {
+                                    format!("{} {}", entry.draft.method.as_str(), target)
+                                }
+                            });
+                        let title = if entry.is_error() {
+                            tr!("notifications.request_failed_title", name = name)
+                        } else {
+                            tr!("notifications.request_done_title", name = name)
+                        };
+                        let duration = crate::ui::format_duration(
+                            std::time::Duration::from_millis(entry.duration_ms),
+                        );
+                        let body = match (&entry.error, entry.status) {
+                            (Some(err), _) => tr!(
+                                "notifications.request_failed_body",
+                                detail = err.clone(),
+                                duration = duration
+                            ),
+                            (None, Some(code)) => tr!(
+                                "notifications.request_done_body",
+                                status = code.to_string(),
+                                duration = duration
+                            ),
+                            (None, None) => tr!(
+                                "notifications.request_done_body",
+                                status = entry
+                                    .status_label
+                                    .clone()
+                                    .unwrap_or_else(|| "OK".to_string()),
+                                duration = duration
+                            ),
+                        };
+                        let weak = cx.entity().downgrade();
+                        crate::state::notifications::push_background_system::<
+                            LongRequestNotification,
+                        >(
+                            entry_id.to_string(),
+                            title,
+                            body,
+                            move |window, cx| {
+                                if let Some(ws) = weak.upgrade() {
+                                    ws.update(cx, |ws, cx| {
+                                        ws.open_history_entry(entry_id, window, cx);
+                                    });
+                                }
+                            },
+                            window,
+                            cx,
+                        );
+                    }
                     this.record_history(entry, cx);
                 }
                 // 响应里的 Set-Cookie 已在 tokio 线程上进了罐，这里顺手落盘
                 cookies::persist_if_changed(cx);
                 oauth::persist_if_changed(cx);
-            }));
+            }),
+        );
         // 更新器状态变化 → 刷新状态栏提示；设置对话框层在本实体的 render 里，同一次 notify 也刷新「关于」页
         if let Some(updater) = update::updater(cx) {
             ws._subs.push(cx.observe(&updater, |this, updater, cx| {
@@ -829,9 +921,22 @@ impl Workspace {
                 if let Some(ws) = weak.upgrade()
                     && ws.read(cx).theme == ThemePref::System
                 {
-                    Theme::sync_system_appearance(Some(window), cx);
+                    apply_theme(ThemePref::System, Some(window), cx);
                 }
             }));
+        let weak_a11y = cx.entity().downgrade();
+        ws._subs.push(
+            cx.observe_global_in::<crate::accessibility::SystemAccessibility>(
+                window,
+                move |_, window, cx| {
+                    if let Some(ws) = weak_a11y.upgrade()
+                        && ws.read(cx).theme == ThemePref::System
+                    {
+                        apply_theme(ThemePref::System, Some(window), cx);
+                    }
+                },
+            ),
+        );
         ws
     }
 
@@ -5079,12 +5184,7 @@ pub(crate) fn sort_saved(list: &mut [SavedRequest]) {
 /// 目标模式已经生效时直接跳过，避免启动阶段重复触发 `Theme::change` 与全窗重绘。
 pub(crate) fn apply_theme(pref: ThemePref, window: Option<&mut Window>, cx: &mut App) {
     let target = match pref {
-        ThemePref::System => ThemeMode::from(
-            window
-                .as_ref()
-                .map(|w| w.appearance())
-                .unwrap_or_else(|| cx.window_appearance()),
-        ),
+        ThemePref::System => crate::accessibility::system_theme_mode(window.as_deref(), cx),
         ThemePref::Light => ThemeMode::Light,
         ThemePref::Dark => ThemeMode::Dark,
     };
@@ -5092,6 +5192,7 @@ pub(crate) fn apply_theme(pref: ThemePref, window: Option<&mut Window>, cx: &mut
         return;
     }
     Theme::change(target, window, cx);
+    crate::theme::apply_accessibility_to_theme(cx);
 }
 
 /// 右侧图标栏的功能入口与「生成代码」抽屉的开合。
@@ -5204,6 +5305,40 @@ impl Workspace {
             },
         ));
         let runner_state = sheet.read(cx).state.clone();
+        self._subs.push(cx.subscribe_in(
+            &runner_state,
+            window,
+            |this, state, _: &crate::state::runner::RunFinished, window, cx| {
+                let Some(summary) = state.read(cx).summary.as_ref() else {
+                    return;
+                };
+                if summary.cancelled {
+                    return;
+                }
+                let passed = state.read(cx).passed_count();
+                let failed = state.read(cx).failed_count();
+                let weak = cx.entity().downgrade();
+                let _ = this;
+                crate::state::notifications::push_background_system::<RunnerFinishedNotification>(
+                    "collection-runner",
+                    tr!("notifications.runner_finished_title"),
+                    tr!(
+                        "notifications.runner_finished_body",
+                        passed = passed.to_string(),
+                        failed = failed.to_string()
+                    ),
+                    move |window, cx| {
+                        if let Some(ws) = weak.upgrade() {
+                            ws.update(cx, |ws, cx| {
+                                ws.open_runner(None, window, cx);
+                            });
+                        }
+                    },
+                    window,
+                    cx,
+                );
+            },
+        ));
         self._subs
             .push(cx.observe(&runner_state, |this, state, cx| {
                 let is_running = state.read(cx).is_running();
@@ -5771,6 +5906,21 @@ impl Workspace {
                 SchedulesSheetEvent::Notify(msg) => {
                     window.push_notification(
                         gpui_kit::component::notification::Notification::info(msg.clone()),
+                        cx,
+                    );
+                }
+                SchedulesSheetEvent::OpenSettingsGeneral => {
+                    crate::ui::settings_dialog::open_settings_page(
+                        cx.entity(),
+                        crate::ui::settings_dialog::SettingsPage::General,
+                        window,
+                        cx,
+                    );
+                }
+                SchedulesSheetEvent::PromptEnableNotifications => {
+                    crate::state::notifications::push_enable_notifications_prompt(
+                        cx.entity().downgrade(),
+                        window,
                         cx,
                     );
                 }

@@ -907,6 +907,19 @@ settings:
   theme_desc: “Sistema” sigue automáticamente la apariencia de macOS
   color_scheme: Combinación de colores
   color_scheme_desc: Paleta coordinada para acentos, superficies y selección en modo claro y oscuro
+  color_scheme_system_hc_active: Alto contraste está activo porque «Aumentar contraste» está activado en macOS. Selecciona otro esquema para anularlo.
+  notifications: Notificaciones
+  system_notifications: Notificaciones del escritorio
+  system_notifications_desc: Muestra notificaciones del sistema para tareas programadas fallidas, ejecuciones de colecciones completadas y solicitudes largas cuando GetCat está en segundo plano.
+  accessibility: Accesibilidad
+  follow_system_high_contrast: Seguir alto contraste del sistema
+  follow_system_high_contrast_desc: Cambia automáticamente a la paleta Alto contraste cuando «Aumentar contraste» está activado en macOS. Se restaura tu paleta al desactivarlo.
+  accessibility_status_none: Sigue automáticamente los Ajustes del Sistema de macOS (ninguna opción de accesibilidad visual activa).
+  accessibility_status_active: "Opciones de accesibilidad visual activas en macOS: %{list}"
+  a11y_increase_contrast: Aumentar contraste
+  a11y_reduce_motion: Reducir movimiento
+  a11y_differentiate_without_color: Diferenciar sin color
+  a11y_reduce_transparency: Reducir transparencia
   language: Idioma
   system: Sistema
   app_menu_entry: Añadir al menú de aplicaciones
@@ -2345,6 +2358,9 @@ schedules:
   export_once_na: No aplica a tareas de una sola vez
   copied: Copiado al portapapeles
   run_failed_toast: "Falló «%{name}»: %{detail}"
+  notifications_disabled_hint: Las notificaciones del escritorio están desactivadas; los fallos solo aparecen dentro de GetCat.
+  notifications_disabled_toast: Las notificaciones del escritorio están desactivadas. Actívalas en Ajustes para recibir alertas cuando una tarea falle en segundo plano.
+  enable_notifications_btn: Abrir Ajustes
   error_name: Introduce un nombre.
   error_target: Selecciona un destino.
   error_once: "Fecha/hora local inválida (YYYY-MM-DD HH:MM)."
@@ -2394,3 +2410,12 @@ request_settings:
   encode_url_desc: Codifica la ruta y parámetros de consulta.
   disable_cookies: Desactivar cookies
   disable_cookies_desc: No envía ni guarda cookies en esta solicitud.
+
+notifications:
+  schedule_failed_title: "Falló la tarea «%{name}»"
+  runner_finished_title: Ejecución de colección finalizada
+  runner_finished_body: "%{passed} aprobada(s), %{failed} fallida(s)"
+  request_done_title: "Solicitud finalizada: %{name}"
+  request_done_body: "%{status} · %{duration}"
+  request_failed_title: "Solicitud fallida: %{name}"
+  request_failed_body: "%{detail} · %{duration}"

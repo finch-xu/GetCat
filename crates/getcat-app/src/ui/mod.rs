@@ -57,7 +57,7 @@ use gpui_kit::base::{
     TransitionId, spring, transition, transition_with_status,
 };
 use gpui_kit::component::{
-    ActiveTheme, IconName, IconNamed as _, Sizable,
+    ActiveTheme, Icon, IconName, IconNamed as _, Sizable,
     button::Button,
     menu::{DropdownMenu as _, PopupMenuItem},
     resolve_icon_path,
@@ -432,10 +432,92 @@ pub fn badge_color(badge: RequestBadge, cx: &App) -> Hsla {
 
 /// WS and MCP badges sit on a light tint of their own color so they read as a different kind
 /// of request; HTTP methods stay plain text.
+/// Semantic status tone used by [`status_indicator`] so shape/icon can reinforce color
+/// when the OS "Differentiate Without Color" accessibility option is active.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StatusTone {
+    Success,
+    Info,
+    Warning,
+    Danger,
+    Muted,
+}
+
+/// Renders a compact status indicator.
+///
+/// Uses a simple colored dot normally, and switches to distinct icons/shapes when
+/// `differentiate_without_color` is enabled so status is never conveyed by hue alone.
+pub fn status_indicator(tone: StatusTone, color: Hsla, cx: &App) -> AnyElement {
+    if !crate::accessibility::state(cx).differentiate_without_color {
+        return div()
+            .size_1p5()
+            .flex_none()
+            .rounded_full()
+            .bg(color)
+            .into_any_element();
+    }
+    match tone {
+        StatusTone::Success => Icon::new(IconName::Check)
+            .size_3()
+            .text_color(color)
+            .flex_none()
+            .into_any_element(),
+        StatusTone::Danger => Icon::new(IconName::Close)
+            .size_3()
+            .text_color(color)
+            .flex_none()
+            .into_any_element(),
+        StatusTone::Warning => Icon::new(IconName::TriangleAlert)
+            .size_3()
+            .text_color(color)
+            .flex_none()
+            .into_any_element(),
+        StatusTone::Info => Icon::new(IconName::Info)
+            .size_3()
+            .text_color(color)
+            .flex_none()
+            .into_any_element(),
+        StatusTone::Muted => div()
+            .size_2()
+            .flex_none()
+            .border_1()
+            .border_color(color)
+            .rounded(px(2.))
+            .into_any_element(),
+    }
+}
+
+/// Returns a tinted background color, flattening alpha over `base` into an opaque color
+/// when the OS "Reduce Transparency" accessibility option is active.
+pub fn tint_bg(tint: Hsla, alpha: f32, base: Hsla, cx: &App) -> Hsla {
+    let translucent = tint.opacity(alpha);
+    if crate::accessibility::state(cx).reduce_transparency {
+        crate::theme::composite_over(translucent, base)
+    } else {
+        translucent
+    }
+}
+
+/// Maps an HTTP status code to its semantic [`StatusTone`].
+pub fn status_tone(status: u16) -> StatusTone {
+    match status {
+        200..=299 => StatusTone::Success,
+        300..=399 => StatusTone::Info,
+        400..=499 => StatusTone::Warning,
+        500..=599 => StatusTone::Danger,
+        _ => StatusTone::Muted,
+    }
+}
+
 pub fn badge_chip_bg(badge: RequestBadge, cx: &App) -> Option<Hsla> {
     match badge {
         RequestBadge::Method(_) => None,
-        other => Some(badge_color(other, cx).opacity(0.12)),
+        other => Some(tint_bg(
+            badge_color(other, cx),
+            0.12,
+            cx.theme().background,
+            cx,
+        )),
     }
 }
 
@@ -1181,5 +1263,46 @@ mod tests {
     fn duration_formatting_carries_at_one_second() {
         assert_eq!(format_duration(Duration::from_micros(999_600)), "1.00 s");
         assert_eq!(format_duration(Duration::from_micros(999_400)), "999 ms");
+    }
+
+    #[gpui_kit::test]
+    fn tint_bg_and_status_indicator_respect_accessibility_flags(cx: &mut TestAppContext) {
+        use crate::accessibility::{self, SystemAccessibility};
+
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            crate::theme::install(cx);
+
+            let base = cx.theme().background;
+            let tint = cx.theme().primary;
+
+            // Default: translucent tint preserved.
+            accessibility::apply_snapshot(SystemAccessibility::default(), cx);
+            assert!((tint_bg(tint, 0.12, base, cx).a - 0.12).abs() < 1e-4);
+            let _ = status_indicator(StatusTone::Success, cx.theme().success, cx);
+
+            // Reduce transparency: flattened to opaque.
+            accessibility::apply_snapshot(
+                SystemAccessibility {
+                    reduce_transparency: true,
+                    differentiate_without_color: true,
+                    ..Default::default()
+                },
+                cx,
+            );
+            assert_eq!(tint_bg(tint, 0.12, base, cx).a, 1.0);
+            for tone in [
+                StatusTone::Success,
+                StatusTone::Info,
+                StatusTone::Warning,
+                StatusTone::Danger,
+                StatusTone::Muted,
+            ] {
+                let _ = status_indicator(tone, cx.theme().primary, cx);
+            }
+
+            // Restore defaults.
+            accessibility::apply_snapshot(SystemAccessibility::default(), cx);
+        });
     }
 }

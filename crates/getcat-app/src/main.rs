@@ -1,6 +1,7 @@
 // Windows 的 release 构建不要附带控制台窗口（debug 构建保留，方便看 tracing 输出）
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
+mod accessibility;
 mod assets;
 /// 品牌标识：应用名、作者、仓库地址、协议。
 ///
@@ -110,8 +111,10 @@ fn main() {
     app.run(|cx| {
         i18n::init();
         gpui_kit::init(cx);
+        cx.set_app_identity(brand::APP_ID, brand::APP_NAME);
         shortcuts::init(cx);
         theme::install(cx);
+        accessibility::init(cx);
         bridge::init_runtime(cx);
 
         // 上次崩溃 / 被 kill 时来不及清理的落盘目录：后台清扫 24 h 以上的 getcat-<pid>（不碰本进程的）；

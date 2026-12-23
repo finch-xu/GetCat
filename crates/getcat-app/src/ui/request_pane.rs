@@ -1379,7 +1379,11 @@ impl RequestTab {
                     .id("header-presets-overlay")
                     .absolute()
                     .inset_0()
-                    .bg(cx.theme().overlay.opacity(motion.progress))
+                    .bg(if crate::accessibility::state(cx).reduce_transparency {
+                        cx.theme().overlay
+                    } else {
+                        cx.theme().overlay.opacity(motion.progress)
+                    })
                     .when(!motion.exiting, |d| {
                         d.occlude().on_mouse_down(
                             MouseButton::Left,

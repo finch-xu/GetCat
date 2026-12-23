@@ -1079,10 +1079,18 @@ fn setting_text_input_inner(
 }
 
 fn render_color_scheme_row(cx: &mut Context<SettingsDialogView>) -> AnyElement {
-    let current = settings::current(cx).color_scheme;
+    let prefs = settings::current(cx);
+    let current = prefs.color_scheme;
+    let a11y = crate::accessibility::state(cx);
+    let system_hc_active = a11y.increase_contrast && prefs.follow_system_high_contrast;
+    let effective = theme::effective_color_scheme(current, prefs.follow_system_high_contrast, a11y);
     let title = tr!("settings.color_scheme");
     let desc = tr!("settings.color_scheme_desc");
-    let hc_desc = tr!("color_scheme.high_contrast_desc");
+    let hc_desc = if system_hc_active {
+        tr!("settings.color_scheme_system_hc_active")
+    } else {
+        tr!("color_scheme.high_contrast_desc")
+    };
     let fg = cx.theme().foreground;
     let muted = cx.theme().muted_foreground;
     let border = cx.theme().border;
@@ -1092,7 +1100,7 @@ fn render_color_scheme_row(cx: &mut Context<SettingsDialogView>) -> AnyElement {
     let radius = cx.theme().radius;
 
     let make_chip = |ix: usize, scheme: ColorScheme| {
-        let selected = scheme == current;
+        let selected = scheme == effective;
         let label = color_scheme_label(scheme);
         let aria = format!("{title}: {label}");
         let (light_swatch, dark_swatch) = theme::scheme_swatches(scheme);
@@ -1115,12 +1123,20 @@ fn render_color_scheme_row(cx: &mut Context<SettingsDialogView>) -> AnyElement {
             })
             .when(!selected, |h| {
                 h.border_color(border)
-                    .bg(card_bg.opacity(0.6))
+                    .bg(crate::ui::tint_bg(card_bg, 0.6, cx.theme().secondary, cx))
                     .text_color(muted)
                     .hover(move |s| s.bg(hover_bg).text_color(fg))
             })
             .on_click(move |_, _, cx| {
-                settings::update(cx, |s| s.color_scheme = scheme);
+                let os_hc = crate::accessibility::state(cx).increase_contrast;
+                settings::update(cx, |s| {
+                    s.color_scheme = scheme;
+                    // Choosing a non-high-contrast palette while macOS Increase Contrast is on
+                    // explicitly disables auto-follow so the selection visibly takes effect.
+                    if os_hc && scheme != ColorScheme::HighContrast {
+                        s.follow_system_high_contrast = false;
+                    }
+                });
             })
             .child(
                 h_flex()
@@ -1322,11 +1338,88 @@ fn general_groups(workspace: WeakEntity<Workspace>) -> Vec<GroupSpec> {
             },
         ));
 
-    #[cfg_attr(not(target_os = "linux"), allow(unused_mut))]
-    let mut groups = vec![appearance];
+    let notifications =
+        GroupSpec::new()
+            .title(tr!("settings.notifications"))
+            .item(ItemSpec::labeled(
+                tr!("settings.system_notifications"),
+                Some(tr!("settings.system_notifications_desc")),
+                |_, cx| {
+                    setting_switch(
+                        "settings-system-notifications",
+                        tr!("settings.system_notifications"),
+                        settings::current(cx).system_notifications,
+                        |value, cx| settings::update(cx, |s| s.system_notifications = value),
+                    )
+                },
+            ));
+
+    #[allow(unused_mut)]
+    let mut groups = vec![appearance, notifications];
+    #[cfg(target_os = "macos")]
+    groups.push(macos_accessibility_group());
     #[cfg(target_os = "linux")]
     groups.push(linux_system_group());
     groups
+}
+
+#[cfg(target_os = "macos")]
+fn macos_accessibility_group() -> GroupSpec {
+    GroupSpec::new()
+        .title(tr!("settings.accessibility"))
+        .item(ItemSpec::labeled(
+            tr!("settings.follow_system_high_contrast"),
+            Some(tr!("settings.follow_system_high_contrast_desc")),
+            |_, cx| {
+                setting_switch(
+                    "settings-follow-system-high-contrast",
+                    tr!("settings.follow_system_high_contrast"),
+                    settings::current(cx).follow_system_high_contrast,
+                    |value, cx| settings::update(cx, |s| s.follow_system_high_contrast = value),
+                )
+            },
+        ))
+        .item(ItemSpec::custom(
+            format!(
+                "{} {}",
+                tr!("settings.accessibility"),
+                tr!("settings.accessibility_status_none")
+            ),
+            |_, cx| {
+                let a11y = crate::accessibility::state(cx);
+                let mut active: Vec<SharedString> = Vec::new();
+                if a11y.increase_contrast {
+                    active.push(tr!("settings.a11y_increase_contrast"));
+                }
+                if a11y.reduce_motion {
+                    active.push(tr!("settings.a11y_reduce_motion"));
+                }
+                if a11y.differentiate_without_color {
+                    active.push(tr!("settings.a11y_differentiate_without_color"));
+                }
+                if a11y.reduce_transparency {
+                    active.push(tr!("settings.a11y_reduce_transparency"));
+                }
+                let text: SharedString = if active.is_empty() {
+                    tr!("settings.accessibility_status_none")
+                } else {
+                    let list = active
+                        .into_iter()
+                        .map(|s| s.to_string())
+                        .collect::<Vec<_>>()
+                        .join(", ");
+                    tr!("settings.accessibility_status_active", list = list)
+                };
+                div()
+                    .w_full()
+                    .px_3p5()
+                    .py_2()
+                    .text_xs()
+                    .text_color(cx.theme().muted_foreground)
+                    .child(text)
+                    .into_any_element()
+            },
+        ))
 }
 
 #[derive(Clone)]

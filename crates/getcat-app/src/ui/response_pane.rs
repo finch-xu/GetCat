@@ -407,10 +407,10 @@ fn render_ops_report(
     let secrets = secret_values(sets);
     let line =
         |ix: usize, title: SharedString, outcome: &OpOutcome, extra: Option<SharedString>| {
-            let color = match outcome {
-                OpOutcome::Passed => cx.theme().success,
-                OpOutcome::Failed(_) => cx.theme().danger,
-                OpOutcome::Skipped(_) => cx.theme().warning,
+            let (tone, color) = match outcome {
+                OpOutcome::Passed => (crate::ui::StatusTone::Success, cx.theme().success),
+                OpOutcome::Failed(_) => (crate::ui::StatusTone::Danger, cx.theme().danger),
+                OpOutcome::Skipped(_) => (crate::ui::StatusTone::Warning, cx.theme().warning),
             };
             let detail =
                 op_detail(outcome).map(|text| SharedString::from(mask_with(&text, &secrets)));
@@ -422,7 +422,7 @@ fn render_ops_report(
                     h_flex()
                         .gap_2()
                         .items_center()
-                        .child(div().w_2().h_2().rounded_full().bg(color).flex_none())
+                        .child(crate::ui::status_indicator(tone, color, cx))
                         .child(div().text_sm().child(title))
                         .child(
                             div()
@@ -483,14 +483,11 @@ fn render_ops_report(
                         h_flex()
                             .gap_2()
                             .items_center()
-                            .child(
-                                div()
-                                    .w_2()
-                                    .h_2()
-                                    .rounded_full()
-                                    .bg(cx.theme().danger)
-                                    .flex_none(),
-                            )
+                            .child(crate::ui::status_indicator(
+                                crate::ui::StatusTone::Danger,
+                                cx.theme().danger,
+                                cx,
+                            ))
                             .child(div().text_sm().child(title))
                             .child(
                                 div()
@@ -556,7 +553,15 @@ fn render_ops_report(
                         h_flex()
                             .gap_2()
                             .items_center()
-                            .child(div().w_2().h_2().rounded_full().bg(color).flex_none())
+                            .child(crate::ui::status_indicator(
+                                if t.passed {
+                                    crate::ui::StatusTone::Success
+                                } else {
+                                    crate::ui::StatusTone::Danger
+                                },
+                                color,
+                                cx,
+                            ))
                             .child(div().text_sm().child(test_name))
                             .child(div().text_xs().text_color(color).child(status_label)),
                     )
@@ -595,14 +600,11 @@ fn render_ops_report(
                         h_flex()
                             .gap_2()
                             .items_center()
-                            .child(
-                                div()
-                                    .w_2()
-                                    .h_2()
-                                    .rounded_full()
-                                    .bg(cx.theme().danger)
-                                    .flex_none(),
-                            )
+                            .child(crate::ui::status_indicator(
+                                crate::ui::StatusTone::Danger,
+                                cx.theme().danger,
+                                cx,
+                            ))
                             .child(div().text_sm().child(title))
                             .child(
                                 div()
@@ -1470,7 +1472,25 @@ impl RequestTab {
                             .outline()
                             .text_sm()
                             .font_weight(FontWeight::SEMIBOLD)
-                            .child(format!("{} {}", view.meta.status, view.meta.status_text)),
+                            .child(
+                                h_flex()
+                                    .gap_1p5()
+                                    .items_center()
+                                    .when(
+                                        crate::accessibility::state(cx).differentiate_without_color,
+                                        |h| {
+                                            h.child(crate::ui::status_indicator(
+                                                crate::ui::status_tone(view.meta.status),
+                                                color,
+                                                cx,
+                                            ))
+                                        },
+                                    )
+                                    .child(format!(
+                                        "{} {}",
+                                        view.meta.status, view.meta.status_text
+                                    )),
+                            ),
                     )
                     .child(duration_view)
                     .child(

@@ -2630,8 +2630,10 @@ name = "getcat-app"
 version = "1.6.0"
 dependencies = [
  "anyhow",
+ "block2 0.6.2",
  "embed-resource",
  "fontdb 0.24.0",
+ "futures",
  "getcat-core",
  "gpui-kit",
  "gpui-tokio",
@@ -2639,8 +2641,11 @@ dependencies = [
  "image",
  "jiff 1.1.1",
  "lsp-types",
+ "objc2 0.6.5",
+ "objc2-app-kit 0.3.2",
  "objc2-core-foundation",
  "objc2-core-text",
+ "objc2-foundation 0.3.2",
  "rcgen",
  "rust-i18n",
  "serde_json",

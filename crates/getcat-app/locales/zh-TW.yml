@@ -907,6 +907,19 @@ settings:
   theme_desc: 跟隨系統會隨 macOS 的外觀自動切換
   color_scheme: 主題配色
   color_scheme_desc: 連動調整主色、視窗底色、選取區與深淺模式整體色調
+  color_scheme_system_hc_active: 已跟隨 macOS「增加對比」自動啟用高對比配色；選擇其他配色可手動覆蓋。
+  notifications: 通知
+  system_notifications: 桌面通知
+  system_notifications_desc: 當 GetCat 在背景時，為排程任務失敗、集合執行完成與長耗時請求發送系統通知。
+  accessibility: 輔助使用
+  follow_system_high_contrast: 跟隨系統高對比
+  follow_system_high_contrast_desc: 當 macOS 開啟「增加對比」時自動切換至高對比配色；關閉後還原你選擇的配色。
+  accessibility_status_none: 自動跟隨 macOS 系統設定（目前未開啟顯示類輔助使用功能）。
+  accessibility_status_active: "目前已啟用的 macOS 顯示輔助使用功能：%{list}"
+  a11y_increase_contrast: 增加對比
+  a11y_reduce_motion: 減少動態效果
+  a11y_differentiate_without_color: 不僅以顏色區分
+  a11y_reduce_transparency: 減少透明度
   language: 語言
   system: 系統
   app_menu_entry: 加入應用程式選單
@@ -2345,6 +2358,9 @@ schedules:
   export_once_na: 單次任務不適用週期匯出
   copied: 已複製到剪貼簿
   run_failed_toast: "排程任務「%{name}」失敗：%{detail}"
+  notifications_disabled_hint: 桌面通知已關閉，任務失敗只會在 GetCat 視窗內提示。
+  notifications_disabled_toast: 桌面通知目前已關閉，可在設定中開啟，以便排程任務在背景失敗時即時提醒。
+  enable_notifications_btn: 開啟設定
   error_name: 請輸入任務名稱。
   error_target: 請選擇目標請求或資料夾。
   error_once: "請輸入有效的本機日期時間 (YYYY-MM-DD HH:MM)。"
@@ -2394,3 +2410,12 @@ request_settings:
   encode_url_desc: 對路徑與查詢參數做百分比編碼。關閉後按原樣送出。
   disable_cookies: 停用 Cookie 罐
   disable_cookies_desc: 此請求不帶出 Cookie，也不將回應 Set-Cookie 寫入 Cookie 罐。
+
+notifications:
+  schedule_failed_title: "排程任務「%{name}」失敗"
+  runner_finished_title: 集合執行已完成
+  runner_finished_body: "%{passed} 項通過，%{failed} 項失敗"
+  request_done_title: "請求已完成：%{name}"
+  request_done_body: "%{status} · %{duration}"
+  request_failed_title: "請求失敗：%{name}"
+  request_failed_body: "%{detail} · %{duration}"

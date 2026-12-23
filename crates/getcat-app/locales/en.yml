@@ -907,6 +907,19 @@ settings:
   theme_desc: System follows the macOS appearance automatically
   color_scheme: Color scheme
   color_scheme_desc: Coordinated palette for accents, surfaces, and selection across light and dark modes
+  color_scheme_system_hc_active: High Contrast is active because macOS Increase Contrast is enabled. Select another scheme to override.
+  notifications: Notifications
+  system_notifications: Desktop notifications
+  system_notifications_desc: Show OS notifications for failed scheduled tasks, completed collection runs, and long-running requests while GetCat is in the background.
+  accessibility: Accessibility
+  follow_system_high_contrast: Follow system High Contrast
+  follow_system_high_contrast_desc: Automatically switch to the High Contrast palette when macOS Increase Contrast is enabled. Your chosen palette is restored when turned off.
+  accessibility_status_none: Follows macOS System Settings automatically (no display accessibility options currently active).
+  accessibility_status_active: "Active macOS display accessibility options: %{list}"
+  a11y_increase_contrast: Increase Contrast
+  a11y_reduce_motion: Reduce Motion
+  a11y_differentiate_without_color: Differentiate Without Color
+  a11y_reduce_transparency: Reduce Transparency
   language: Language
   system: System
   app_menu_entry: Add to application menu
@@ -2345,6 +2358,9 @@ schedules:
   export_once_na: Not applicable to one-shot schedules
   copied: Copied to clipboard
   run_failed_toast: "Schedule \"%{name}\" failed: %{detail}"
+  notifications_disabled_hint: Desktop notifications are off, so failures only appear while GetCat is open.
+  notifications_disabled_toast: Desktop notifications are disabled. Enable them in Settings to be alerted when scheduled tasks fail in the background.
+  enable_notifications_btn: Open Settings
   error_name: Please enter a name.
   error_target: Please select a target request or folder.
   error_once: "Enter a valid local date/time (YYYY-MM-DD HH:MM)."
@@ -2394,3 +2410,12 @@ request_settings:
   encode_url_desc: Percent-encode path and query parameters. Disable to send pre-encoded URLs verbatim.
   disable_cookies: Disable cookie jar
   disable_cookies_desc: Do not send cookies from or store Set-Cookie into the cookie jar for this request.
+
+notifications:
+  schedule_failed_title: "Schedule \"%{name}\" failed"
+  runner_finished_title: Collection run finished
+  runner_finished_body: "%{passed} passed, %{failed} failed"
+  request_done_title: "Request finished: %{name}"
+  request_done_body: "%{status} · %{duration}"
+  request_failed_title: "Request failed: %{name}"
+  request_failed_body: "%{detail} · %{duration}"

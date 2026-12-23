@@ -66,6 +66,7 @@ enum RunProgress {
 pub enum SchedulesEvent {
     Changed,
     RunCompleted {
+        task_id: Ulid,
         task_name: String,
         record: Box<ScheduleRunRecord>,
         history_entries: Vec<HistoryEntry>,
@@ -535,6 +536,7 @@ impl SchedulesState {
                     None
                 };
                 cx.emit(SchedulesEvent::RunCompleted {
+                    task_id,
                     task_name,
                     record: Box::new(outcome.record),
                     history_entries: outcome.history_entries,

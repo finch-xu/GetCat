@@ -106,9 +106,8 @@ pub fn update(cx: &mut App, f: impl FnOnce(&mut AppSettings)) {
     if next.language != before.language {
         i18n::apply(next.language, cx);
     }
-    if next.color_scheme != before.color_scheme {
-        theme::apply_color_scheme(next.color_scheme, cx);
-    }
+    let theme_changed = next.color_scheme != before.color_scheme
+        || next.follow_system_high_contrast != before.follow_system_high_contrast;
     // 语言影响「自动」更新源的解析结果，所以语言变了也要重算；
     // 必须在 set_global 之后调，sync_source 要读到新设置。
     let source_inputs_changed =
@@ -120,6 +119,9 @@ pub fn update(cx: &mut App, f: impl FnOnce(&mut AppSettings)) {
         store.write_settings(next.clone());
     }
     cx.set_global(SettingsHandle { settings: next });
+    if theme_changed {
+        theme::refresh_effective_theme(cx);
+    }
     if shortcuts_changed {
         crate::shortcuts::apply(cx);
     }
@@ -141,7 +143,13 @@ pub fn reset(cx: &mut App) {
 
 /// Apply the stored UI preferences before the first window renders.
 fn apply_ui(settings: &AppSettings, cx: &mut App) {
-    theme::apply_color_scheme(settings.color_scheme, cx);
+    let a11y = crate::accessibility::state(cx);
+    let effective = theme::effective_color_scheme(
+        settings.color_scheme,
+        settings.follow_system_high_contrast,
+        a11y,
+    );
+    theme::apply_color_scheme(effective, cx);
     apply_ui_font(settings, cx);
     apply_editor_font(settings, cx);
     i18n::apply(settings.language, cx);

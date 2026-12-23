@@ -2558,6 +2558,17 @@ pub struct AppSettings {
     /// explicitly enabled; when disabled, keys stay in a strict `0600` local file.
     #[serde(default)]
     pub use_os_keychain: bool,
+    /// Opt-in cross-platform OS desktop notifications (macOS `UNUserNotificationCenter`,
+    /// Windows Toast, Linux XDG notifications) for background events such as failed scheduled
+    /// tasks, completed collection runs, and long-running requests. Disabled by default so
+    /// GetCat never triggers OS notification permission prompts unless explicitly enabled.
+    #[serde(default)]
+    pub system_notifications: bool,
+    /// Automatically switch to [`ColorScheme::HighContrast`] when the operating system's
+    /// high-contrast / Increase Contrast accessibility setting is enabled. Preserves the
+    /// user's saved `color_scheme` so turning off the OS setting restores it.
+    #[serde(default = "default_true")]
+    pub follow_system_high_contrast: bool,
     /// User-customized keyboard shortcuts keyed by stable action ID (e.g. `"close_tab"`).
     /// Missing keys fall back to platform defaults; an empty string explicitly unbinds the action.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -2594,6 +2605,8 @@ impl Default for AppSettings {
             timeline_expanded: false,
             history: HistorySettings::default(),
             use_os_keychain: false,
+            system_notifications: false,
+            follow_system_high_contrast: true,
             shortcuts: BTreeMap::new(),
         }
     }
@@ -3992,5 +4005,28 @@ mod tests {
         let back: RequestOptions =
             serde_json::from_str(&serde_json::to_string(&custom).unwrap()).unwrap();
         assert_eq!(back, custom);
+    }
+
+    #[test]
+    fn app_settings_accessibility_and_notification_defaults_and_serde() {
+        let defaults = AppSettings::default();
+        assert!(!defaults.system_notifications);
+        assert!(defaults.follow_system_high_contrast);
+
+        // Legacy settings.json without the new fields must preserve defaults.
+        let legacy: AppSettings = serde_json::from_str(r#"{"editor_font_size":15}"#).unwrap();
+        assert!(!legacy.system_notifications);
+        assert!(legacy.follow_system_high_contrast);
+        assert_eq!(legacy.editor_font_size, 15);
+
+        let custom = AppSettings {
+            system_notifications: true,
+            follow_system_high_contrast: false,
+            ..AppSettings::default()
+        };
+        let back: AppSettings =
+            serde_json::from_str(&serde_json::to_string(&custom).unwrap()).unwrap();
+        assert!(back.system_notifications);
+        assert!(!back.follow_system_high_contrast);
     }
 }
