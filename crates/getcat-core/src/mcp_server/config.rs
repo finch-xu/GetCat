@@ -71,6 +71,40 @@ pub fn format_server_claude_cli(
     parts.join(" ")
 }
 
+/// Renders an English-only setup prompt that users can paste directly into an AI coding agent
+/// (Claude Code, Cursor, Windsurf, Codex, Antigravity, etc.) to configure and verify GetCat MCP.
+pub fn format_server_agent_prompt(
+    cli_command: &str,
+    workspace: Option<&str>,
+    data_dir: Option<&Path>,
+) -> String {
+    let command = normalized_command(cli_command);
+    let args = build_server_args(workspace, data_dir);
+    let args_json = serde_json::to_string(&args).unwrap_or_else(|_| r#"["mcp"]"#.to_string());
+    let mcp_json = format_server_mcp_json(&command, workspace, data_dir);
+
+    format!(
+        "Please add the GetCat local read-only MCP server to your MCP configuration \
+(or tell me the exact config file to update if you cannot edit it directly), \
+then verify the connection by calling `list_workspaces`.\n\
+\n\
+Server name: `getcat`\n\
+Transport: `stdio`\n\
+Command: `{command}`\n\
+Args: `{args_json}`\n\
+\n\
+Standard `mcpServers` JSON snippet:\n\
+```json\n\
+{mcp_json}\n\
+```\n\
+\n\
+Notes:\n\
+- Strictly read-only on disk; secrets and sensitive headers are always redacted.\n\
+- Mutating HTTP methods are blocked on protected environments by default.\n\
+- Available tools: `list_workspaces`, `list_environments`, `search_requests`, `get_request`, `generate_code`, `run_request`, `run_folder`, `probe_network`."
+    )
+}
+
 fn normalized_command(cli_command: &str) -> String {
     let trimmed = cli_command.trim();
     if trimmed.is_empty() {

@@ -1006,9 +1006,7 @@ settings:
   mcp_server_desc: Expose workspaces, collections, environments, and request execution to Claude Code, Cursor, or Windsurf over stdio.
   mcp_server_cli_found: "CLI detected: %{command}"
   mcp_server_cli_missing: getcat-cli not found in PATH or beside the app binary
-  mcp_server_copy_json: Copy MCP JSON
-  mcp_server_copy_claude: Copy Claude CLI
-  mcp_server_copied: Copied to clipboard
+  mcp_server_open: Open MCP setup
   mcp_server_readonly_hint: Read-only on disk · Secrets & sensitive headers redacted · Protected environments guarded
   data_dir: Data directory
   choose_data_dir: Choose directory
@@ -1187,8 +1185,29 @@ palette:
     cookies: Cookies
     global_headers: Global Headers
     code_gen: Generate code
+    mcp_server: MCP Server (AI Agents)
     open_history: Open Activity
     clear_history: Clear history…
+mcp_server:
+  title: MCP Server (AI Agents)
+  tab_prompt: AI Prompt
+  tab_json: MCP JSON
+  tab_cli: CLI Command
+  prompt_hint: Paste this prompt into Claude Code, Cursor, Windsurf, Codex, or any AI agent to configure and verify GetCat MCP automatically.
+  json_hint: Standard mcpServers JSON configuration for Claude Desktop, Cursor, Windsurf, and compatible clients.
+  cli_hint: Run this command in your terminal to register GetCat as a local stdio MCP server in Claude Code.
+  copy_prompt: Copy AI prompt
+  copy_json: Copy MCP JSON
+  copy_cli: Copy CLI command
+  copied: Copied
+  scope_label: Scope
+  scope_current: "Current workspace (%{name})"
+  scope_all: All workspaces
+  data_dir_note: "Custom data directory: %{path}"
+  capabilities_toggle: Exposed capabilities (8 tools · 4 resources)
+  capabilities_tools: Tools
+  capabilities_resources: Resources
+  cli_missing_tooltip: getcat-cli not detected
 runner:
   skipped_non_http: "%{count} WebSocket/MCP request(s) are not run by the collection runner"
   title: Run Collection

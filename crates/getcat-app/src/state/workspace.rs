@@ -81,6 +81,7 @@ use crate::ui::dock_renderer::GetCatDockRenderer;
 use crate::ui::folder_settings_sheet::FolderSettingsSheet;
 use crate::ui::global_headers_sheet::GlobalHeadersSheet;
 use crate::ui::import_sheet::ImportSheet;
+use crate::ui::mcp_server_sheet::{self, McpServerSheet};
 use crate::ui::model_compare_sheet::ModelCompareSheet;
 use crate::ui::runner_sheet::{RunnerSheet, RunnerSheetEvent};
 use crate::ui::schedules_sheet::{SchedulesSheet, SchedulesSheetEvent, trigger_summary};
@@ -372,6 +373,13 @@ pub struct Workspace {
     /// Last tool section shown in the drawer, kept while exiting so the close
     /// animation can finish rendering the drawer contents before unmount.
     last_open_tool: Option<ToolSection>,
+    /// Whether the left-anchored MCP Server setup drawer is open.
+    mcp_server_open: bool,
+    pub(crate) mcp_server_sheet: Option<Entity<McpServerSheet>>,
+    pub(crate) mcp_server_drawer_focus: FocusHandle,
+    mcp_server_drawer_prev_focus: Option<WeakFocusHandle>,
+    /// Cached result of `getcat-cli` detection so `render_sidebar_rail` never does disk I/O.
+    mcp_cli_detected: bool,
     /// 标题行原地改名用的输入框（窗口里同时只会编辑一个标题，全局一份）。
     pub(crate) title_editor: Entity<InputState>,
     /// 正在改名的是哪个 Tab；None = 标题行在展示状态。提交 / 取消都先清掉它，
@@ -584,6 +592,11 @@ impl Workspace {
             tool_drawer_focus: cx.focus_handle(),
             tool_drawer_prev_focus: None,
             last_open_tool: None,
+            mcp_server_open: false,
+            mcp_server_sheet: None,
+            mcp_server_drawer_focus: cx.focus_handle(),
+            mcp_server_drawer_prev_focus: None,
+            mcp_cli_detected: mcp_server_sheet::detect_cli_command().1,
             title_editor: cx.new(|cx| InputState::new(window, cx)),
             editing_title: None,
             _subs: Vec::new(),
@@ -2535,6 +2548,7 @@ impl Workspace {
                 PaletteCommand::Cookies => self.open_cookies_sheet(window, cx),
                 PaletteCommand::GlobalHeaders => self.open_global_headers(window, cx),
                 PaletteCommand::CodeGen => self.open_code_sheet(window, cx),
+                PaletteCommand::McpServer => self.open_mcp_server_drawer(window, cx),
                 PaletteCommand::OpenHistory => self.open_history_panel(cx),
                 PaletteCommand::ClearHistory => self.open_clear_history_dialog(window, cx),
             },
@@ -5451,6 +5465,10 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.mcp_server_open {
+            self.mcp_server_open = false;
+            self.mcp_server_drawer_prev_focus = None;
+        }
         if self.open_tool == Some(ToolSection::ModelCompare)
             && section != ToolSection::ModelCompare
             && let Some(sheet) = &self.model_compare_sheet
@@ -5995,6 +6013,72 @@ impl Workspace {
         self.open_tool
     }
 
+    pub fn is_mcp_server_open(&self) -> bool {
+        self.mcp_server_open
+    }
+
+    pub fn mcp_cli_detected(&self) -> bool {
+        self.mcp_cli_detected
+    }
+
+    pub fn toggle_mcp_server_drawer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.mcp_server_open {
+            self.close_mcp_server_drawer(window, cx);
+        } else {
+            self.open_mcp_server_drawer(window, cx);
+        }
+    }
+
+    pub fn open_mcp_server_drawer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.open_tool.is_some() {
+            if self.open_tool == Some(ToolSection::ModelCompare)
+                && let Some(sheet) = &self.model_compare_sheet
+            {
+                sheet.update(cx, |s, cx| s.stop(cx));
+            }
+            self.open_tool = None;
+            self.tool_drawer_prev_focus = None;
+        }
+        if let Some(sheet) = &self.mcp_server_sheet {
+            let found = sheet.update(cx, |s, cx| s.refresh(cx));
+            self.mcp_cli_detected = found;
+        } else {
+            let sheet = cx.new(McpServerSheet::new);
+            self.mcp_cli_detected = sheet.read(cx).cli_found_status();
+            self.mcp_server_sheet = Some(sheet);
+        }
+        if !self.mcp_server_open {
+            self.mcp_server_drawer_prev_focus = window
+                .focused(cx)
+                .filter(|h| {
+                    h.is_rendered(window)
+                        && self.focus_handle.contains(h, window)
+                        && !self.mcp_server_drawer_focus.contains(h, window)
+                })
+                .map(|h| h.downgrade());
+        }
+        self.mcp_server_open = true;
+        self.mcp_server_drawer_focus.focus(window, cx);
+        cx.notify();
+    }
+
+    pub fn close_mcp_server_drawer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.mcp_server_open {
+            self.mcp_server_open = false;
+            let restored = self
+                .mcp_server_drawer_prev_focus
+                .take()
+                .and_then(|weak| weak.upgrade())
+                .filter(|h| h.is_rendered(window) && self.focus_handle.contains(h, window));
+            if let Some(prev) = restored {
+                prev.focus(window, cx);
+            } else {
+                self.focus_handle.focus(window, cx);
+            }
+            cx.notify();
+        }
+    }
+
     pub(crate) fn select_runner_folder(&mut self, id: Ulid, cx: &mut Context<Self>) {
         let Some(sheet) = &self.runner_sheet else {
             return;
@@ -6229,9 +6313,12 @@ impl Render for Workspace {
                     .min_h_0()
                     .w_full()
                     .items_stretch()
-                    // 右侧图标栏左侧的整块区域包成 `.relative().overflow_hidden()`：
-                    // 工具抽屉贴着这块区域的右边界（也就是 `#tool-rail` 的左侧边）滑出，
-                    // `#tool-rail` 本身始终裸露在外、可见且可点击切换。
+                    // Left icon rail sits outside the drawer clipping container so it stays
+                    // exposed and clickable while the MCP Server drawer slides out from its edge.
+                    .child(self.render_sidebar_rail(cx))
+                    // Middle region bounded by the left and right fixed icon rails:
+                    // the MCP Server drawer slides in from the left edge and tool drawers slide
+                    // in from the right edge, leaving both rails permanently visible.
                     .child(
                         h_flex()
                             .flex_1()
@@ -6240,9 +6327,6 @@ impl Render for Workspace {
                             .relative()
                             .overflow_hidden()
                             .items_stretch()
-                            // 图标栏固定在最左、从不移动；功能面板是可拖宽的分栏面板，
-                            // 收起时 visible(false) 整块让出（宽度照旧记在 sidebar_width）。
-                            .child(self.render_sidebar_rail(cx))
                             .child(
                                 div().flex_1().min_w_0().h_full().child(
                                     card_gap_resizable("workspace", Axis::Horizontal)
@@ -6298,6 +6382,15 @@ impl Render for Workspace {
                                 ),
                             )
                             .map(|container| {
+                                let mcp_motion = crate::ui::drawer_presence(
+                                    "mcp-server-drawer",
+                                    self.mcp_server_open,
+                                    window,
+                                    cx,
+                                );
+                                let container = container.when(mcp_motion.should_render, |c| {
+                                    c.child(self.render_mcp_server_drawer(mcp_motion, cx))
+                                });
                                 let drawer_motion = crate::ui::drawer_presence(
                                     "tool-drawer",
                                     self.open_tool.is_some(),

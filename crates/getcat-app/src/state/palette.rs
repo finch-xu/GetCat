@@ -27,12 +27,13 @@ pub enum PaletteCommand {
     Cookies,
     GlobalHeaders,
     CodeGen,
+    McpServer,
     OpenHistory,
     ClearHistory,
 }
 
 impl PaletteCommand {
-    pub const ALL: [PaletteCommand; 14] = [
+    pub const ALL: [PaletteCommand; 15] = [
         PaletteCommand::NewTab,
         PaletteCommand::Save,
         PaletteCommand::Send,
@@ -45,6 +46,7 @@ impl PaletteCommand {
         PaletteCommand::Cookies,
         PaletteCommand::GlobalHeaders,
         PaletteCommand::CodeGen,
+        PaletteCommand::McpServer,
         PaletteCommand::OpenHistory,
         PaletteCommand::ClearHistory,
     ];
@@ -63,6 +65,7 @@ impl PaletteCommand {
             PaletteCommand::Cookies => tr!("palette.cmd.cookies"),
             PaletteCommand::GlobalHeaders => tr!("palette.cmd.global_headers"),
             PaletteCommand::CodeGen => tr!("palette.cmd.code_gen"),
+            PaletteCommand::McpServer => tr!("palette.cmd.mcp_server"),
             PaletteCommand::OpenHistory => tr!("palette.cmd.open_history"),
             PaletteCommand::ClearHistory => tr!("palette.cmd.clear_history"),
         }

@@ -1006,9 +1006,7 @@ settings:
   mcp_server_desc: 通过 stdio 将工作区、请求集合、环境变量和执行能力提供给 Claude Code、Cursor、Windsurf 等 AI 编程工具。
   mcp_server_cli_found: "已检测到 CLI：%{command}"
   mcp_server_cli_missing: 未在 PATH 或应用同级目录中找到 getcat-cli
-  mcp_server_copy_json: 复制 MCP JSON
-  mcp_server_copy_claude: 复制 Claude CLI
-  mcp_server_copied: 已复制到剪贴板
+  mcp_server_open: 打开 MCP 接入面板
   mcp_server_readonly_hint: 磁盘只读 · 密钥与敏感请求头自动脱敏 · 受保护环境默认拦截写操作
   data_dir: 数据目录
   choose_data_dir: 选择目录
@@ -1187,8 +1185,29 @@ palette:
     cookies: Cookies
     global_headers: 全局请求头
     code_gen: 生成代码
+    mcp_server: MCP 服务（AI Agent 接入）
     open_history: 打开活动
     clear_history: 清空历史记录…
+mcp_server:
+  title: MCP 服务（AI Agent 接入）
+  tab_prompt: AI 提示词
+  tab_json: MCP JSON
+  tab_cli: CLI 命令
+  prompt_hint: 直接粘贴给 Claude Code、Cursor、Windsurf、Codex 等 AI Agent，让它自动完成配置并验证连通性。
+  json_hint: 标准 mcpServers JSON 配置，适用于 Claude Desktop、Cursor、Windsurf 等兼容客户端。
+  cli_hint: 在终端运行此命令，即可将 GetCat 注册为 Claude Code 的本地 stdio MCP 服务。
+  copy_prompt: 复制 AI 提示词
+  copy_json: 复制 MCP JSON
+  copy_cli: 复制 CLI 命令
+  copied: 已复制
+  scope_label: 作用域
+  scope_current: "当前工作区（%{name}）"
+  scope_all: 全部工作区
+  data_dir_note: "自定义数据目录：%{path}"
+  capabilities_toggle: 已暴露的能力（8 个工具 · 4 类资源）
+  capabilities_tools: 工具（Tools）
+  capabilities_resources: 资源（Resources）
+  cli_missing_tooltip: 未检测到 getcat-cli
 runner:
   skipped_non_http: 有 %{count} 个 WebSocket / MCP 请求不会被运行
   title: 运行集合

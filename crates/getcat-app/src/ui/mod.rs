@@ -17,6 +17,7 @@ pub mod grpc_view;
 pub mod import_sheet;
 pub mod kind_menu;
 pub mod kv_table;
+pub mod mcp_server_sheet;
 pub mod mcp_view;
 pub mod model_compare_sheet;
 pub mod mqtt_view;

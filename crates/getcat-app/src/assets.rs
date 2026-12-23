@@ -60,7 +60,8 @@ pub const ICON_HISTORY: &str = "icons/history.svg";
 pub const ICON_COOKIE: &str = "icons/cookie.svg";
 /// 右侧工具栏「导入集合」抽屉的图标。
 pub const ICON_FOLDER_INPUT: &str = "icons/folder-input.svg";
-/// 右侧工具栏「MCP」抽屉的图标。
+/// 左侧图标栏底部「MCP 服务（AI Agent 接入）」抽屉的图标。
+pub const ICON_MCP: &str = "icons/mcp.svg";
 /// 右侧工具栏「模型对比」抽屉的图标（并排的列）。
 pub const ICON_COLUMNS: &str = "icons/columns-3.svg";
 
@@ -100,6 +101,7 @@ const ASSETS: &[(&str, &[u8])] = &[
     (ICON_BRACES, include_bytes!("../assets/icons/braces.svg")),
     (ICON_HISTORY, include_bytes!("../assets/icons/history.svg")),
     (ICON_COOKIE, include_bytes!("../assets/icons/cookie.svg")),
+    (ICON_MCP, include_bytes!("../assets/icons/mcp.svg")),
     (
         ICON_COLUMNS,
         include_bytes!("../assets/icons/columns-3.svg"),
@@ -230,6 +232,7 @@ mod tests {
             ICON_BRACES,
             ICON_HISTORY,
             ICON_COOKIE,
+            ICON_MCP,
             ICON_FOLDER_INPUT,
             ICON_COLUMNS,
         ] {

@@ -13,7 +13,7 @@ use getcat_core::model::{
 };
 use gpui_kit::base::SelectableText;
 use gpui_kit::component::{
-    ActiveTheme, Disableable, Icon, IconName, IndexPath, Sizable, WindowExt,
+    ActiveTheme, Disableable, Icon, IconName, IndexPath, Sizable, ThemeStyled as _, WindowExt,
     button::{Button, ButtonVariants},
     dialog::DialogFooter,
     h_flex,
@@ -1851,194 +1851,87 @@ fn data_groups(workspace: WeakEntity<Workspace>) -> Vec<GroupSpec> {
             )),
         key_storage_group(),
         personal_identity_group(),
-        mcp_server_group(),
+        mcp_server_group(workspace.clone()),
         history_group(workspace),
     ]
 }
 
-fn detect_cli_command() -> (String, bool) {
-    let bin_name = if cfg!(windows) {
-        "getcat-cli.exe"
-    } else {
-        "getcat-cli"
-    };
-    if let Ok(exe) = std::env::current_exe()
-        && let Some(dir) = exe.parent()
-    {
-        let sibling = dir.join(bin_name);
-        if sibling.is_file() {
-            return (sibling.display().to_string(), true);
-        }
-    }
-    if let Some(path_var) = std::env::var_os("PATH") {
-        for dir in std::env::split_paths(&path_var) {
-            if dir.join(bin_name).is_file() {
-                return ("getcat-cli".to_string(), true);
-            }
-        }
-    }
-    ("getcat-cli".to_string(), false)
-}
-
-fn custom_data_dir_arg(cx: &App) -> Option<std::path::PathBuf> {
-    let active = crate::state::data_directory::state(cx)?.active.as_ref()?;
-    let default_root = getcat_core::store::Store::default_root()?;
-    let active_canon = active.canonicalize().unwrap_or_else(|_| active.clone());
-    let default_canon = default_root
-        .canonicalize()
-        .unwrap_or_else(|_| default_root.clone());
-    if active_canon != default_canon {
-        Some(active.clone())
-    } else {
-        None
-    }
-}
-
-fn active_workspace_arg(cx: &App) -> Option<String> {
-    let entry = workspaces::active_entry(cx)?;
-    if entry.is_default_workspace() {
-        None
-    } else {
-        Some(entry.name.clone())
-    }
-}
-
-fn mcp_server_group() -> GroupSpec {
+fn mcp_server_group(workspace: WeakEntity<Workspace>) -> GroupSpec {
     GroupSpec::new()
         .title(tr!("settings.mcp_server"))
         .description(tr!("settings.mcp_server_desc"))
         .item(ItemSpec::custom(
             format!(
-                "{} {} {} {} getcat-cli mcp stdio claude cursor windsurf",
+                "{} {} {} getcat-cli mcp stdio claude cursor windsurf codex prompt",
                 tr!("settings.mcp_server"),
                 tr!("settings.mcp_server_desc"),
-                tr!("settings.mcp_server_copy_json"),
-                tr!("settings.mcp_server_copy_claude"),
+                tr!("settings.mcp_server_open"),
             ),
-            |window, cx| {
-                let notice = window.use_keyed_state("settings-mcp-notice", cx, |_, _| false);
-                let copied = *notice.read(cx);
-                let (cli_cmd, cli_found) = detect_cli_command();
-                let workspace_arg = active_workspace_arg(cx);
-                let data_dir_arg = custom_data_dir_arg(cx);
-                let mcp_json = getcat_core::mcp_server::config::format_server_mcp_json(
-                    &cli_cmd,
-                    workspace_arg.as_deref(),
-                    data_dir_arg.as_deref(),
-                );
-                let claude_cli = getcat_core::mcp_server::config::format_server_claude_cli(
-                    &cli_cmd,
-                    workspace_arg.as_deref(),
-                    data_dir_arg.as_deref(),
-                );
-                let mono = cx.theme().mono_font_family.clone();
+            move |_, cx| {
+                let (cli_cmd, cli_found) = crate::ui::mcp_server_sheet::detect_cli_command();
                 let muted = cx.theme().muted_foreground;
-                let border = cx.theme().border;
-                let code_bg = cx.theme().secondary;
-                let fg = cx.theme().foreground;
                 let status_color = if cli_found {
                     cx.theme().success
                 } else {
                     cx.theme().warning
                 };
                 let status_text = if cli_found {
-                    tr!("settings.mcp_server_cli_found", command = cli_cmd.clone())
+                    tr!("settings.mcp_server_cli_found", command = cli_cmd)
                 } else {
                     tr!("settings.mcp_server_cli_missing")
                 };
-                let mcp_json_copy = mcp_json.clone();
-                let notice_json = notice.clone();
-                let notice_cli = notice.clone();
+                let workspace = workspace.clone();
 
-                v_flex()
+                h_flex()
                     .w_full()
                     .p_3p5()
-                    .gap_2p5()
+                    .gap_3()
+                    .items_center()
+                    .justify_between()
+                    .flex_wrap()
                     .child(
-                        h_flex()
-                            .w_full()
-                            .gap_2()
-                            .items_center()
-                            .justify_between()
-                            .flex_wrap()
+                        v_flex()
+                            .flex_1()
+                            .min_w_0()
+                            .gap_1()
                             .child(
-                                v_flex()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .gap_0p5()
+                                h_flex()
+                                    .gap_2()
+                                    .items_center()
                                     .child(
-                                        div().text_xs().text_color(status_color).child(status_text),
+                                        div()
+                                            .size_1p5()
+                                            .flex_none()
+                                            .rounded_full_style(cx)
+                                            .bg(status_color),
                                     )
                                     .child(
                                         div()
                                             .text_xs()
-                                            .text_color(muted)
-                                            .child(tr!("settings.mcp_server_readonly_hint")),
+                                            .text_color(cx.theme().foreground)
+                                            .child(status_text),
                                     ),
                             )
                             .child(
-                                h_flex()
-                                    .gap_2()
-                                    .flex_none()
-                                    .child(
-                                        Button::new("settings-copy-mcp-json")
-                                            .outline()
-                                            .small()
-                                            .accessibility_label(tr!(
-                                                "settings.mcp_server_copy_json"
-                                            ))
-                                            .label(tr!("settings.mcp_server_copy_json"))
-                                            .on_click(move |_, _, cx| {
-                                                cx.write_to_clipboard(ClipboardItem::new_string(
-                                                    mcp_json_copy.clone(),
-                                                ));
-                                                notice_json.update(cx, |n, cx| {
-                                                    *n = true;
-                                                    cx.notify();
-                                                });
-                                            }),
-                                    )
-                                    .child(
-                                        Button::new("settings-copy-mcp-claude")
-                                            .ghost()
-                                            .small()
-                                            .accessibility_label(tr!(
-                                                "settings.mcp_server_copy_claude"
-                                            ))
-                                            .label(tr!("settings.mcp_server_copy_claude"))
-                                            .on_click(move |_, _, cx| {
-                                                cx.write_to_clipboard(ClipboardItem::new_string(
-                                                    claude_cli.clone(),
-                                                ));
-                                                notice_cli.update(cx, |n, cx| {
-                                                    *n = true;
-                                                    cx.notify();
-                                                });
-                                            }),
-                                    ),
+                                div()
+                                    .text_xs()
+                                    .text_color(muted)
+                                    .child(tr!("settings.mcp_server_readonly_hint")),
                             ),
                     )
                     .child(
-                        div()
-                            .w_full()
-                            .p_2p5()
-                            .rounded_md()
-                            .border_1()
-                            .border_color(border)
-                            .bg(code_bg)
-                            .text_xs()
-                            .font_family(mono)
-                            .text_color(fg)
-                            .child(mcp_json),
+                        Button::new("settings-open-mcp-drawer")
+                            .outline()
+                            .small()
+                            .flex_none()
+                            .accessibility_label(tr!("settings.mcp_server_open"))
+                            .label(tr!("settings.mcp_server_open"))
+                            .on_click(move |_, window, cx| {
+                                window.close_dialog(cx);
+                                let _ = workspace
+                                    .update(cx, |ws, cx| ws.open_mcp_server_drawer(window, cx));
+                            }),
                     )
-                    .when(copied, |col| {
-                        col.child(
-                            div()
-                                .text_xs()
-                                .text_color(cx.theme().success)
-                                .child(tr!("settings.mcp_server_copied")),
-                        )
-                    })
                     .into_any_element()
             },
         ))

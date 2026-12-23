@@ -11,14 +11,15 @@
 
 use std::rc::Rc;
 
+use gpui_kit::base::actions::Cancel;
 use gpui_kit::component::{
     ActiveTheme, Icon, IconName, Selectable, Sizable, ThemeStyled as _,
     button::{Button, ButtonVariants},
     h_flex,
-    input::Input,
+    input::{Escape, Input},
     kbd::Kbd,
     menu::{ContextMenuExt as _, DropdownMenu as _, PopupMenuItem},
-    scroll::Scrollbar,
+    scroll::{ScrollableElement as _, Scrollbar},
     v_flex,
 };
 use gpui_kit::prelude::FluentBuilder as _;
@@ -27,7 +28,7 @@ use gpui_kit::*;
 use getcat_core::history::{HistoryEnvFilter, HistoryProtocol, HistorySource, HistoryStatusGroup};
 use getcat_core::model::{SavedRequest, ThemePref, Ulid};
 
-use crate::assets::{ICON_HISTORY, logo_mini_path};
+use crate::assets::{ICON_HISTORY, ICON_MCP, logo_mini_path};
 use crate::brand::APP_NAME;
 use crate::i18n::tr;
 use crate::state::collections;
@@ -39,6 +40,7 @@ use crate::state::workspace::{
     SidebarSection, Workspace,
 };
 use crate::templates;
+use crate::ui::mcp_server_sheet::MCP_SERVER_SHEET_WIDTH;
 use crate::ui::text::theme_label;
 use crate::ui::variables_sheet::SheetScope;
 use crate::ui::{
@@ -116,6 +118,7 @@ impl Workspace {
         let overview_active = self.main_view() == MainViewMode::WorkspaceOverview;
         v_flex()
             .id("sidebar-rail")
+            .debug_selector(|| "sidebar-rail".into())
             .role(Role::Group)
             .aria_label(tr!("sidebar.rail_aria"))
             // 48 px：与 gpui-component `Sidebar` 的折叠宽度一致
@@ -233,6 +236,43 @@ impl Workspace {
                     })
             }))
             .child(div().flex_1())
+            .child({
+                let cli_detected = self.mcp_cli_detected();
+                let tooltip: SharedString = if cli_detected {
+                    tr!("mcp_server.title")
+                } else {
+                    format!(
+                        "{} — {}",
+                        tr!("mcp_server.title"),
+                        tr!("mcp_server.cli_missing_tooltip")
+                    )
+                    .into()
+                };
+                div()
+                    .relative()
+                    .child(
+                        Button::new("rail-mcp-server")
+                            .ghost()
+                            .selected(self.is_mcp_server_open())
+                            .icon(Icon::empty().path(ICON_MCP).size_4())
+                            .accessibility_label(tr!("mcp_server.title"))
+                            .tooltip(tooltip)
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.toggle_mcp_server_drawer(window, cx);
+                            })),
+                    )
+                    .when(!cli_detected, |d| {
+                        d.child(
+                            div()
+                                .absolute()
+                                .top_1()
+                                .right_1()
+                                .size_1p5()
+                                .rounded_full_style(cx)
+                                .bg(cx.theme().warning),
+                        )
+                    })
+            })
             .child(
                 Button::new("rail-workspaces")
                     .ghost()
@@ -257,6 +297,118 @@ impl Workspace {
                     .tooltip_with_action(tr!("sidebar.settings"), &OpenSettings, None)
                     .on_click(cx.listener(|this, _, window, cx| this.open_settings(window, cx))),
             )
+    }
+
+    /// Left-anchored slide-over drawer for GetCat's read-only local MCP server setup.
+    ///
+    /// Mirrors [`Workspace::render_tool_drawer`] inside the middle `.relative().overflow_hidden()`
+    /// container so `#sidebar-rail` stays exposed and clickable while the drawer slides out from
+    /// the rail's right edge.
+    pub fn render_mcp_server_drawer(
+        &self,
+        motion: crate::ui::DrawerMotion,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let body: AnyElement = self
+            .mcp_server_sheet
+            .clone()
+            .map_or_else(|| div().into_any_element(), |s| s.into_any_element());
+
+        let surface = v_flex()
+            .id("mcp-server-drawer")
+            .debug_selector(|| "mcp-server-drawer".into())
+            .role(Role::Dialog)
+            .aria_label(tr!("mcp_server.title"))
+            .absolute()
+            .top_0()
+            .bottom_0()
+            .left_0()
+            .w(px(MCP_SERVER_SHEET_WIDTH))
+            .max_w_full()
+            .when(!motion.exiting, |d| d.occlude())
+            .bg(cx.theme().background)
+            .border_l_1()
+            .border_r_1()
+            .border_color(cx.theme().border)
+            .shadow_xl()
+            .key_context("Sheet")
+            .when(!motion.exiting, |d| {
+                d.track_focus(&self.mcp_server_drawer_focus)
+            })
+            .on_action(cx.listener(|this, _: &Cancel, window, cx| {
+                this.close_mcp_server_drawer(window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &Escape, window, cx| {
+                this.close_mcp_server_drawer(window, cx);
+            }))
+            .child(
+                h_flex()
+                    .flex_none()
+                    .justify_between()
+                    .items_center()
+                    .pl_4()
+                    .pr_3()
+                    .py_2()
+                    .w_full()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .child(tr!("mcp_server.title")),
+                    )
+                    .child(
+                        Button::new("mcp-server-drawer-close")
+                            .small()
+                            .ghost()
+                            .icon(IconName::Close)
+                            .accessibility_label(tr!("common.close"))
+                            .tooltip(tr!("common.close"))
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.close_mcp_server_drawer(window, cx);
+                            })),
+                    ),
+            )
+            .child(
+                div().flex_1().min_h_0().overflow_hidden().child(
+                    v_flex()
+                        .size_full()
+                        .overflow_y_scrollbar()
+                        .px_4()
+                        .pt_1()
+                        .child(body),
+                ),
+            );
+
+        let surface = surface
+            .left(px(-100.) * (1.0 - motion.progress))
+            .opacity(motion.progress);
+
+        div()
+            .id("mcp-server-drawer-layer")
+            .absolute()
+            .inset_0()
+            .child(
+                div()
+                    .id("mcp-server-drawer-overlay")
+                    .absolute()
+                    .inset_0()
+                    .bg(if crate::accessibility::state(cx).reduce_transparency {
+                        cx.theme().overlay
+                    } else {
+                        cx.theme().overlay.opacity(motion.progress)
+                    })
+                    .when(!motion.exiting, |d| {
+                        d.occlude().on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(|this, _, window, cx| {
+                                this.close_mcp_server_drawer(window, cx)
+                            }),
+                        )
+                    }),
+            )
+            .child(surface)
     }
 
     /// 展开的功能面板：标题行 + 当前功能的内容。

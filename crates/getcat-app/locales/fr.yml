@@ -1006,9 +1006,7 @@ settings:
   mcp_server_desc: Exposez vos espaces de travail, collections, environnements et l’exécution de requêtes à Claude Code, Cursor ou Windsurf via stdio.
   mcp_server_cli_found: "CLI détectée : %{command}"
   mcp_server_cli_missing: getcat-cli introuvable dans PATH ni à côté de l’application
-  mcp_server_copy_json: Copier le JSON MCP
-  mcp_server_copy_claude: Copier la CLI Claude
-  mcp_server_copied: Copié dans le presse-papiers
+  mcp_server_open: Ouvrir la configuration MCP
   mcp_server_readonly_hint: Lecture seule sur disque · Secrets et en-têtes sensibles masqués · Environnements protégés gardés
   data_dir: Dossier de données
   choose_data_dir: Choisir un dossier
@@ -1187,8 +1185,29 @@ palette:
     cookies: Cookies
     global_headers: En-têtes globaux
     code_gen: Générer du code
+    mcp_server: Serveur MCP (Agents IA)
     open_history: "Ouvrir l'activité"
     clear_history: Vider l’historique…
+mcp_server:
+  title: Serveur MCP (Agents IA)
+  tab_prompt: Prompt IA
+  tab_json: JSON MCP
+  tab_cli: Commande CLI
+  prompt_hint: Collez ce prompt dans Claude Code, Cursor, Windsurf, Codex ou tout agent IA pour configurer et vérifier automatiquement GetCat MCP.
+  json_hint: Configuration JSON mcpServers standard pour Claude Desktop, Cursor, Windsurf et clients compatibles.
+  cli_hint: Exécutez cette commande dans votre terminal pour enregistrer GetCat comme serveur MCP stdio local dans Claude Code.
+  copy_prompt: Copier le prompt IA
+  copy_json: Copier le JSON MCP
+  copy_cli: Copier la commande CLI
+  copied: Copié
+  scope_label: Portée
+  scope_current: "Espace actuel (%{name})"
+  scope_all: Tous les espaces
+  data_dir_note: "Répertoire de données personnalisé : %{path}"
+  capabilities_toggle: Capacités exposées (8 outils · 4 ressources)
+  capabilities_tools: Outils
+  capabilities_resources: Ressources
+  cli_missing_tooltip: getcat-cli introuvable
 runner:
   skipped_non_http: "%{count} requête(s) WebSocket/MCP ne sont pas exécutées par le lanceur"
   title: Exécuter la collection

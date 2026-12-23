@@ -1006,9 +1006,7 @@ settings:
   mcp_server_desc: stdio 経由でワークスペース、コレクション、環境、リクエスト実行を Claude Code、Cursor、Windsurf に公開します。
   mcp_server_cli_found: "CLI 検出済み：%{command}"
   mcp_server_cli_missing: PATH またはアプリと同じディレクトリに getcat-cli が見つかりません
-  mcp_server_copy_json: MCP JSON をコピー
-  mcp_server_copy_claude: Claude CLI をコピー
-  mcp_server_copied: クリップボードにコピーしました
+  mcp_server_open: MCP 設定を開く
   mcp_server_readonly_hint: ディスク読み取り専用 · シークレットと機密ヘッダーを自動マスク · 保護環境をガード
   data_dir: データディレクトリ
   choose_data_dir: ディレクトリを選択
@@ -1187,8 +1185,29 @@ palette:
     cookies: Cookie
     global_headers: グローバルヘッダー
     code_gen: コードを生成
+    mcp_server: MCP サーバー（AI エージェント）
     open_history: アクティビティを開く
     clear_history: 履歴をクリア…
+mcp_server:
+  title: MCP サーバー（AI エージェント）
+  tab_prompt: AI プロンプト
+  tab_json: MCP JSON
+  tab_cli: CLI コマンド
+  prompt_hint: Claude Code、Cursor、Windsurf、Codex などの AI エージェントに貼り付けて、GetCat MCP の設定と接続確認を自動実行できます。
+  json_hint: Claude Desktop、Cursor、Windsurf などの互換クライアント向け標準 mcpServers JSON 設定です。
+  cli_hint: ターミナルでこのコマンドを実行すると、Claude Code にローカル stdio MCP サーバーとして登録できます。
+  copy_prompt: AI プロンプトをコピー
+  copy_json: MCP JSON をコピー
+  copy_cli: CLI コマンドをコピー
+  copied: コピーしました
+  scope_label: スコープ
+  scope_current: "現在のワークスペース（%{name}）"
+  scope_all: すべてのワークスペース
+  data_dir_note: "カスタムデータディレクトリ：%{path}"
+  capabilities_toggle: 公開中の機能（ツール 8 件 · リソース 4 件）
+  capabilities_tools: ツール
+  capabilities_resources: リソース
+  cli_missing_tooltip: getcat-cli が見つかりません
 runner:
   skipped_non_http: WebSocket / MCP リクエスト %{count} 件は実行されません
   title: コレクションを実行

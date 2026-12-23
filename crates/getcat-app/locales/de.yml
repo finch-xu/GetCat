@@ -1006,9 +1006,7 @@ settings:
   mcp_server_desc: Arbeitsbereiche, Sammlungen, Umgebungen und Anfrageausführung über stdio für Claude Code, Cursor oder Windsurf bereitstellen.
   mcp_server_cli_found: "CLI erkannt: %{command}"
   mcp_server_cli_missing: getcat-cli wurde weder im PATH noch neben der App gefunden
-  mcp_server_copy_json: MCP-JSON kopieren
-  mcp_server_copy_claude: Claude-CLI kopieren
-  mcp_server_copied: In die Zwischenablage kopiert
+  mcp_server_open: MCP-Einrichtung öffnen
   mcp_server_readonly_hint: Schreibgeschützt auf Festplatte · Geheimnisse & sensible Header geschwärzt · Geschützte Umgebungen abgesichert
   data_dir: Datenverzeichnis
   choose_data_dir: Verzeichnis auswählen
@@ -1187,8 +1185,29 @@ palette:
     cookies: Cookies
     global_headers: Globale Header
     code_gen: Code generieren
+    mcp_server: MCP-Server (KI-Agenten)
     open_history: Aktivität öffnen
     clear_history: Verlauf löschen…
+mcp_server:
+  title: MCP-Server (KI-Agenten)
+  tab_prompt: KI-Prompt
+  tab_json: MCP-JSON
+  tab_cli: CLI-Befehl
+  prompt_hint: Füge diesen Prompt in Claude Code, Cursor, Windsurf, Codex oder einen KI-Agenten ein, um GetCat MCP automatisch einzurichten und zu prüfen.
+  json_hint: Standard-mcpServers-JSON-Konfiguration für Claude Desktop, Cursor, Windsurf und kompatible Clients.
+  cli_hint: Führe diesen Befehl im Terminal aus, um GetCat als lokalen stdio-MCP-Server in Claude Code zu registrieren.
+  copy_prompt: KI-Prompt kopieren
+  copy_json: MCP-JSON kopieren
+  copy_cli: CLI-Befehl kopieren
+  copied: Kopiert
+  scope_label: Bereich
+  scope_current: "Aktueller Arbeitsbereich (%{name})"
+  scope_all: Alle Arbeitsbereiche
+  data_dir_note: "Benutzerdefiniertes Datenverzeichnis: %{path}"
+  capabilities_toggle: Bereitgestellte Fähigkeiten (8 Tools · 4 Ressourcen)
+  capabilities_tools: Tools
+  capabilities_resources: Ressourcen
+  cli_missing_tooltip: getcat-cli nicht erkannt
 runner:
   skipped_non_http: "%{count} WebSocket-/MCP-Anfrage(n) werden vom Collection-Runner nicht ausgeführt"
   title: Sammlung ausführen

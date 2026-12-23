@@ -14,7 +14,9 @@ use crate::model::{
 use crate::store::codec::encode;
 use crate::store::disk::Layout;
 
-use super::config::{build_server_args, format_server_claude_cli, format_server_mcp_json};
+use super::config::{
+    build_server_args, format_server_agent_prompt, format_server_claude_cli, format_server_mcp_json,
+};
 use super::redact::{REDACTED, build_body_preview, is_pure_template, redact_auth};
 use super::{McpServer, McpServerConfig};
 
@@ -553,4 +555,23 @@ fn redact_and_config_helpers() {
     let claude = format_server_claude_cli("/opt/get cat/getcat-cli", Some("Team API"), None);
     assert!(claude.starts_with("claude mcp add --transport stdio getcat -- "));
     assert!(claude.contains("'Team API'"));
+
+    let default_prompt = format_server_agent_prompt("getcat-cli", None, None);
+    assert!(default_prompt.contains("list_workspaces"));
+    assert!(default_prompt.contains("read-only"));
+    assert!(default_prompt.contains("```json"));
+    assert!(default_prompt.contains(r#"Args: `["mcp"]`"#));
+    assert!(default_prompt.contains(r#""command": "getcat-cli""#));
+    assert!(default_prompt.contains("probe_network"));
+
+    let scoped_prompt = format_server_agent_prompt(
+        "/opt/get cat/getcat-cli",
+        Some("Team API"),
+        Some(Path::new("/tmp/my data")),
+    );
+    assert!(scoped_prompt.contains(r#"Command: `/opt/get cat/getcat-cli`"#));
+    assert!(scoped_prompt.contains("Team API"));
+    assert!(scoped_prompt.contains("--workspace"));
+    assert!(scoped_prompt.contains("--data-dir"));
+    assert!(scoped_prompt.contains("/tmp/my data"));
 }

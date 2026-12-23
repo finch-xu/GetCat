@@ -17715,3 +17715,169 @@ fn ws_opened_then_error_records_single_history_entry(cx: &mut TestAppContext) {
         assert!(history[0].is_success());
     });
 }
+
+#[gpui_kit::test]
+fn mcp_server_drawer_anchors_to_left_rail_and_closes_on_overlay(cx: &mut TestAppContext) {
+    let (ws, cx, _store, _dir) = workspace_in_root_window(cx);
+    draw_window(cx);
+
+    cx.update(|window, cx| {
+        ws.update(cx, |ws, cx| ws.toggle_mcp_server_drawer(window, cx));
+    });
+    draw_window(cx);
+    cx.executor().advance_clock(Duration::from_millis(220));
+    draw_window(cx);
+
+    cx.read(|app| assert!(ws.read(app).is_mcp_server_open()));
+    let rail = cx
+        .debug_bounds("sidebar-rail")
+        .expect("left rail must stay mounted when MCP drawer is open");
+    let drawer = cx
+        .debug_bounds("mcp-server-drawer")
+        .expect("MCP drawer should be mounted");
+    assert!(rail.size.width > px(0.));
+    assert!(drawer.size.width > px(0.));
+    assert!(
+        (drawer.left() - rail.right()).abs() <= px(0.5),
+        "MCP drawer left ({:?}) must touch left rail right ({:?})",
+        drawer.left(),
+        rail.right()
+    );
+
+    // Click scrim overlay to the right of the drawer to close.
+    let overlay_pt = point(drawer.right() + px(40.), drawer.center().y);
+    cx.simulate_click(overlay_pt, Modifiers::none());
+    draw_window(cx);
+    cx.read(|app| assert!(!ws.read(app).is_mcp_server_open()));
+
+    // Wait for exit animation to unmount the drawer.
+    cx.executor().advance_clock(Duration::from_millis(220));
+    draw_window(cx);
+    assert!(cx.debug_bounds("mcp-server-drawer").is_none());
+
+    // Toggle open and closed via toggle_mcp_server_drawer.
+    cx.update(|window, cx| {
+        ws.update(cx, |ws, cx| ws.toggle_mcp_server_drawer(window, cx));
+    });
+    cx.read(|app| assert!(ws.read(app).is_mcp_server_open()));
+    cx.update(|window, cx| {
+        ws.update(cx, |ws, cx| ws.toggle_mcp_server_drawer(window, cx));
+    });
+    cx.read(|app| assert!(!ws.read(app).is_mcp_server_open()));
+}
+
+#[gpui_kit::test]
+fn mcp_server_drawer_and_tool_drawer_are_mutually_exclusive(cx: &mut TestAppContext) {
+    let (ws, cx, _store, _dir) = workspace_in_root_window(cx);
+    draw_window(cx);
+
+    cx.update(|window, cx| {
+        ws.update(cx, |ws, cx| ws.open_mcp_server_drawer(window, cx));
+    });
+    cx.read(|app| {
+        assert!(ws.read(app).is_mcp_server_open());
+        assert_eq!(ws.read(app).open_tool(), None);
+    });
+
+    cx.update(|window, cx| {
+        ws.update(cx, |ws, cx| {
+            ws.open_tool_section(ToolSection::CodeGen, window, cx)
+        });
+    });
+    cx.read(|app| {
+        assert!(!ws.read(app).is_mcp_server_open());
+        assert_eq!(ws.read(app).open_tool(), Some(ToolSection::CodeGen));
+    });
+
+    cx.update(|window, cx| {
+        ws.update(cx, |ws, cx| ws.open_mcp_server_drawer(window, cx));
+    });
+    cx.read(|app| {
+        assert!(ws.read(app).is_mcp_server_open());
+        assert_eq!(ws.read(app).open_tool(), None);
+    });
+}
+
+#[gpui_kit::test]
+fn palette_mcp_server_command_opens_drawer(cx: &mut TestAppContext) {
+    use crate::state::palette::{PaletteCommand, PaletteItem};
+
+    let (ws, cx, _store, _dir) = workspace_in_root_window(cx);
+    draw_window(cx);
+
+    cx.update(|window, cx| {
+        ws.update(cx, |ws, cx| {
+            ws.run_palette_item(PaletteItem::Command(PaletteCommand::McpServer), window, cx)
+        });
+    });
+    cx.read(|app| assert!(ws.read(app).is_mcp_server_open()));
+}
+
+#[gpui_kit::test]
+fn mcp_server_sheet_renders_tabs_scopes_capabilities_and_english_prompt(cx: &mut TestAppContext) {
+    use crate::ui::mcp_server_sheet::{McpServerScope, McpServerSheet, McpServerTab};
+    use gpui_kit::component::ThemeMode;
+
+    let _locale = crate::i18n::locale_test_lock();
+    let previous = rust_i18n::locale().to_string();
+    let cx = init(cx);
+    cx.update(|_, _| rust_i18n::set_locale("zh-CN"));
+
+    let (sheet, cx) = cx.add_window_view(|_, cx| McpServerSheet::new(cx));
+    cx.update(|_, cx| {
+        sheet.update(cx, |s, cx| {
+            s.set_active_workspace_for_test(Some("Team API".to_string()), cx);
+            s.set_scope_for_test(McpServerScope::CurrentWorkspace, cx);
+        });
+    });
+
+    // Default tab is Prompt, stays English even under zh-CN locale, and includes the active workspace.
+    cx.read(|app| {
+        let s = sheet.read(app);
+        assert_eq!(s.tab(), McpServerTab::Prompt);
+        let text = s.active_text();
+        assert!(text.contains("Please add the GetCat local read-only MCP server"));
+        assert!(text.contains("list_workspaces"));
+        assert!(text.contains("Team API"));
+    });
+
+    // Switching scope to AllWorkspaces omits --workspace.
+    cx.update(|_, cx| {
+        sheet.update(cx, |s, cx| {
+            s.set_scope_for_test(McpServerScope::AllWorkspaces, cx);
+        });
+    });
+    cx.read(|app| {
+        let s = sheet.read(app);
+        assert_eq!(s.scope(), McpServerScope::AllWorkspaces);
+        assert!(!s.active_text().contains("--workspace"));
+    });
+
+    // Draw every tab and expanded capabilities in both light and dark themes.
+    for tab in [McpServerTab::Prompt, McpServerTab::Json, McpServerTab::Cli] {
+        cx.update(|_, cx| {
+            sheet.update(cx, |s, cx| s.set_tab_for_test(tab, cx));
+        });
+        for mode in [ThemeMode::Light, ThemeMode::Dark] {
+            cx.update(|_, cx| Theme::change(mode, None, cx));
+            cx.draw(point(px(0.), px(0.)), size(px(480.), px(640.)), |_, _| {
+                sheet.clone().into_any_element()
+            });
+        }
+    }
+
+    cx.update(|_, cx| {
+        sheet.update(cx, |s, cx| {
+            s.set_tab_for_test(McpServerTab::Prompt, cx);
+            s.toggle_capabilities_for_test(cx);
+        });
+    });
+    for mode in [ThemeMode::Light, ThemeMode::Dark] {
+        cx.update(|_, cx| Theme::change(mode, None, cx));
+        cx.draw(point(px(0.), px(0.)), size(px(480.), px(800.)), |_, _| {
+            sheet.clone().into_any_element()
+        });
+    }
+
+    rust_i18n::set_locale(&previous);
+}

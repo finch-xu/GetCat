@@ -1006,9 +1006,7 @@ settings:
   mcp_server_desc: Expón espacios de trabajo, colecciones, entornos y ejecución de solicitudes a Claude Code, Cursor o Windsurf mediante stdio.
   mcp_server_cli_found: "CLI detectada: %{command}"
   mcp_server_cli_missing: No se encontró getcat-cli en PATH ni junto a la aplicación
-  mcp_server_copy_json: Copiar JSON MCP
-  mcp_server_copy_claude: Copiar CLI de Claude
-  mcp_server_copied: Copiado al portapapeles
+  mcp_server_open: Abrir configuración MCP
   mcp_server_readonly_hint: Solo lectura en disco · Secretos y encabezados sensibles ocultos · Entornos protegidos resguardados
   data_dir: Directorio de datos
   choose_data_dir: Elegir directorio
@@ -1187,8 +1185,29 @@ palette:
     cookies: Cookies
     global_headers: Encabezados globales
     code_gen: Generar código
+    mcp_server: Servidor MCP (Agentes de IA)
     open_history: Abrir actividad
     clear_history: Borrar historial…
+mcp_server:
+  title: Servidor MCP (Agentes de IA)
+  tab_prompt: Prompt de IA
+  tab_json: JSON MCP
+  tab_cli: Comando CLI
+  prompt_hint: Pega este prompt en Claude Code, Cursor, Windsurf, Codex o cualquier agente de IA para configurar y verificar GetCat MCP automáticamente.
+  json_hint: Configuración JSON mcpServers estándar para Claude Desktop, Cursor, Windsurf y clientes compatibles.
+  cli_hint: Ejecuta este comando en tu terminal para registrar GetCat como servidor MCP stdio local en Claude Code.
+  copy_prompt: Copiar prompt de IA
+  copy_json: Copiar JSON MCP
+  copy_cli: Copiar comando CLI
+  copied: Copiado
+  scope_label: Alcance
+  scope_current: "Espacio actual (%{name})"
+  scope_all: Todos los espacios
+  data_dir_note: "Directorio de datos personalizado: %{path}"
+  capabilities_toggle: Capacidades expuestas (8 herramientas · 4 recursos)
+  capabilities_tools: Herramientas
+  capabilities_resources: Recursos
+  cli_missing_tooltip: getcat-cli no detectado
 runner:
   skipped_non_http: El ejecutor de colecciones no ejecuta %{count} solicitud(es) WebSocket/MCP
   title: Ejecutar colección
