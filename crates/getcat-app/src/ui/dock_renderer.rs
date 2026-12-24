@@ -336,9 +336,23 @@ fn secondary_tab(
     cx: &mut App,
 ) -> Option<AnyElement> {
     let tab: Entity<RequestTab> = panel.view().downcast().ok()?;
-    let (id, badge, title, dirty): (TabId, RequestBadge, SharedString, bool) = {
+    let (id, badge, title, title_is_url, tooltip, dirty): (
+        TabId,
+        RequestBadge,
+        SharedString,
+        bool,
+        SharedString,
+        bool,
+    ) = {
         let t = tab.read(cx);
-        (t.id, t.badge(cx), t.title(cx), t.dirty)
+        (
+            t.id,
+            t.badge(cx),
+            t.title(cx),
+            t.is_url_derived_title(cx),
+            t.tab_tooltip(cx),
+            t.dirty,
+        )
     };
     let node = group.node();
     let selected = ix == group.active_ix();
@@ -404,7 +418,7 @@ fn secondary_tab(
                 drag.set_drag_offset(offset);
                 drag.set_preview_size(size(px(TAB_WIDTH), px(tab_height(cx))));
                 let title = title.clone();
-                cx.new(|_| TabDragPreview::new(badge, title, dirty))
+                cx.new(|_| TabDragPreview::new(badge, title, title_is_url, dirty))
             })
         })
         .when(droppable, |d| {
@@ -441,7 +455,15 @@ fn secondary_tab(
                 .flex_1()
                 .min_w_0()
                 .text_sm()
-                .truncate()
+                .overflow_hidden()
+                .whitespace_nowrap()
+                .map(|d| {
+                    if title_is_url {
+                        d.text_ellipsis_start()
+                    } else {
+                        d.text_ellipsis()
+                    }
+                })
                 .child(title.clone()),
         )
         .child(
@@ -462,6 +484,9 @@ fn secondary_tab(
                         })
                 }),
         )
+        .tooltip(move |window, cx| {
+            gpui_kit::component::tooltip::Tooltip::new(tooltip.clone()).build(window, cx)
+        })
         .on_click(move |_, window, cx| select_on_click(window, cx))
         // Right-click selects first: the menu's commands talk about "the current tab".
         .on_mouse_down(MouseButton::Right, move |_, window, cx| {

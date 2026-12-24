@@ -150,14 +150,21 @@ pub(crate) struct TabDragState {
 pub(crate) struct TabDragPreview {
     badge: RequestBadge,
     title: SharedString,
+    title_is_url: bool,
     dirty: bool,
 }
 
 impl TabDragPreview {
-    pub(crate) fn new(badge: RequestBadge, title: SharedString, dirty: bool) -> Self {
+    pub(crate) fn new(
+        badge: RequestBadge,
+        title: SharedString,
+        title_is_url: bool,
+        dirty: bool,
+    ) -> Self {
         Self {
             badge,
             title,
+            title_is_url,
             dirty,
         }
     }
@@ -207,7 +214,15 @@ impl Render for TabDragPreview {
                 div()
                     .min_w_0()
                     .text_sm()
-                    .truncate()
+                    .overflow_hidden()
+                    .whitespace_nowrap()
+                    .map(|d| {
+                        if self.title_is_url {
+                            d.text_ellipsis_start()
+                        } else {
+                            d.text_ellipsis()
+                        }
+                    })
                     .child(self.title.clone()),
             )
     }
@@ -467,12 +482,14 @@ impl Workspace {
         let tabs: Vec<TabMeta> = raw_tabs
             .into_iter()
             .enumerate()
-            .map(|(ix, (id, panel_id, badge, title, dirty))| TabMeta {
-                id,
-                panel_id,
-                badge,
-                title,
-                dirty,
+            .map(|(ix, snap)| TabMeta {
+                id: snap.id,
+                panel_id: snap.panel_id,
+                badge: snap.badge,
+                title: snap.title,
+                title_is_url: snap.title_is_url,
+                tooltip: snap.tooltip,
+                dirty: snap.dirty,
                 selected: ix == selected_ix,
                 ix,
                 draggable,
@@ -641,7 +658,13 @@ impl Workspace {
         let layout = self.tab_drag.layout.clone();
         let session = Rc::new(());
         let panel_id = tab.panel_id;
-        let (badge, title, dirty) = (tab.badge, tab.title.clone(), tab.dirty);
+        let (badge, title, title_is_url, tooltip, dirty) = (
+            tab.badge,
+            tab.title.clone(),
+            tab.title_is_url,
+            tab.tooltip.clone(),
+            tab.dirty,
+        );
         let tab_ix = tab.ix;
         let draggable = tab.draggable;
         let primary = self.primary_node();
@@ -684,7 +707,7 @@ impl Workspace {
                             }
                         })
                         .detach();
-                        TabDragPreview::new(badge, title.clone(), dirty)
+                        TabDragPreview::new(badge, title.clone(), title_is_url, dirty)
                     })
                 })
             })
@@ -755,7 +778,15 @@ impl Workspace {
                     .flex_1()
                     .min_w_0()
                     .text_sm()
-                    .truncate()
+                    .overflow_hidden()
+                    .whitespace_nowrap()
+                    .map(|d| {
+                        if tab.title_is_url {
+                            d.text_ellipsis_start()
+                        } else {
+                            d.text_ellipsis()
+                        }
+                    })
                     .child(tab.title.clone()),
             )
             .child(
@@ -777,6 +808,9 @@ impl Workspace {
                             })),
                     ),
             )
+            .tooltip(move |window, cx| {
+                gpui_kit::component::tooltip::Tooltip::new(tooltip.clone()).build(window, cx)
+            })
             .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                 if let Some(ix) = this.tab_index(id, cx) {
                     this.activate(ix, window, cx);
@@ -1209,6 +1243,8 @@ struct TabMeta {
     panel_id: PanelId,
     badge: RequestBadge,
     title: SharedString,
+    title_is_url: bool,
+    tooltip: SharedString,
     dirty: bool,
     selected: bool,
     /// Position within the primary strip (a drop on this tab inserts at it).

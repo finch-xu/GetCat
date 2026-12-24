@@ -388,6 +388,17 @@ pub struct Workspace {
     _subs: Vec<Subscription>,
 }
 
+/// Snapshot of a single primary-strip tab passed from `Workspace` into `tab_strip` rendering.
+pub(crate) struct PrimaryTabSnapshot {
+    pub(crate) id: TabId,
+    pub(crate) panel_id: PanelId,
+    pub(crate) badge: RequestBadge,
+    pub(crate) title: SharedString,
+    pub(crate) title_is_url: bool,
+    pub(crate) tooltip: SharedString,
+    pub(crate) dirty: bool,
+}
+
 impl Workspace {
     /// 空工作区：一个新 Tab。生产路径一律走 `restore(loaded)`（无数据时 `Loaded` 本身就是空的），
     /// 因此只有测试用得到它；不加 `#[cfg(test)]` 会在 bin crate 里触发 dead_code。
@@ -1924,16 +1935,11 @@ impl Workspace {
     }
 
     /// Single-pass snapshot for the primary tab strip: `(tabs, selected_ix, is_split)`, where each
-    /// tab carries its `PanelId` to avoid per-tab lookups during render.
-    #[allow(clippy::type_complexity)]
+    /// tab carries its `PanelId` and URL/tooltip metadata to avoid per-tab lookups during render.
     pub(crate) fn primary_strip_snapshot(
         &self,
         cx: &App,
-    ) -> (
-        Vec<(TabId, PanelId, RequestBadge, SharedString, bool)>,
-        usize,
-        bool,
-    ) {
+    ) -> (Vec<PrimaryTabSnapshot>, usize, bool) {
         let panes = self.center_panes(cx);
         let is_split = panes.len() > 1;
         let Some(pane) = panes.into_iter().find(|p| p.node == self.primary_node) else {
@@ -1951,7 +1957,15 @@ impl Workspace {
             .filter_map(|pid| {
                 let tab = by_panel.get(pid)?;
                 let t = tab.read(cx);
-                Some((t.id, *pid, t.badge(cx), t.title(cx), t.dirty))
+                Some(PrimaryTabSnapshot {
+                    id: t.id,
+                    panel_id: *pid,
+                    badge: t.badge(cx),
+                    title: t.title(cx),
+                    title_is_url: t.is_url_derived_title(cx),
+                    tooltip: t.tab_tooltip(cx),
+                    dirty: t.dirty,
+                })
             })
             .collect();
         (tabs, selected_ix, is_split)
@@ -3389,8 +3403,10 @@ impl Workspace {
                 )
                 .into_any_element();
         }
-        let id = tab.read(cx).id;
-        let title = tab.read(cx).title(cx);
+        let (id, title, title_is_url) = {
+            let t = tab.read(cx);
+            (t.id, t.title(cx), t.is_url_derived_title(cx))
+        };
         let hover_bg = cx.theme().secondary_hover;
         div()
             .id("title-display")
@@ -3406,7 +3422,15 @@ impl Workspace {
             )
             .child(
                 div()
-                    .truncate()
+                    .overflow_hidden()
+                    .whitespace_nowrap()
+                    .map(|d| {
+                        if title_is_url {
+                            d.text_ellipsis_middle()
+                        } else {
+                            d.text_ellipsis()
+                        }
+                    })
                     .text_base()
                     .font_weight(FontWeight::SEMIBOLD)
                     .child(title),
@@ -4623,12 +4647,20 @@ impl Workspace {
         input_for_focus.update(cx, |s, cx| s.focus(window, cx));
     }
 
-    /// 标题栏副标题：在工作区概览页显示工作区名称或概览标题，其余时候显示当前 Tab 的标题。
-    pub(crate) fn title_bar_subtitle(&self, cx: &App) -> SharedString {
+    /// 标题栏副标题及其是否来自 URL（用于长 URL 中间省略）。
+    fn title_bar_subtitle_info(&self, cx: &App) -> (SharedString, bool) {
         if self.main_view == MainViewMode::WorkspaceOverview {
-            return tr!("workspaces.overview_title");
+            return (tr!("workspaces.overview_title"), false);
         }
-        self.active_tab().read(cx).title(cx)
+        let tab = self.active_tab();
+        let t = tab.read(cx);
+        (t.title(cx), t.is_url_derived_title(cx))
+    }
+
+    /// 标题栏副标题：在工作区概览页显示工作区名称或概览标题，其余时候显示当前 Tab 的标题。
+    #[cfg(test)]
+    pub(crate) fn title_bar_subtitle(&self, cx: &App) -> SharedString {
+        self.title_bar_subtitle_info(cx).0
     }
 
     /// Top titlebar workspace switcher cluster (occluded from `WindowControlArea::Drag` so clicks
@@ -4670,7 +4702,9 @@ impl Workspace {
         Some(
             h_flex()
                 .id("titlebar-workspace-controls")
-                .flex_none()
+                .flex_initial()
+                .min_w_0()
+                .max_w_full()
                 .items_center()
                 .gap_1()
                 // BlockMouse stops hit_test before TitleBar's WindowControlArea::Drag hitbox
@@ -4681,18 +4715,27 @@ impl Workspace {
                     cx.stop_propagation();
                 })
                 .child(
-                    Button::new("titlebar-workspace-switcher")
-                        .debug_selector(|| "titlebar-workspace-switcher".into())
-                        .ghost()
-                        .xsmall()
-                        .dropdown_caret(true)
-                        .accessibility_label(tr!("workspaces.switcher_aria"))
-                        .tooltip(tooltip_text)
+                    div()
+                        .flex_initial()
+                        .min_w_0()
+                        .overflow_hidden()
                         .child(
-                            h_flex()
-                                .items_center()
-                                .gap_1p5()
+                            Button::new("titlebar-workspace-switcher")
+                                .debug_selector(|| "titlebar-workspace-switcher".into())
                                 .min_w_0()
+                                .max_w_full()
+                                .ghost()
+                                .xsmall()
+                                .dropdown_caret(true)
+                                .accessibility_label(tr!("workspaces.switcher_aria"))
+                                .tooltip(tooltip_text)
+                                .child(
+                                    h_flex()
+                                        .flex_initial()
+                                        .items_center()
+                                        .gap_1p5()
+                                        .min_w_0()
+                                        .overflow_hidden()
                                 .child(
                                     div()
                                         .flex_none()
@@ -4709,6 +4752,8 @@ impl Workspace {
                                 )
                                 .child(
                                     div()
+                                        .flex_initial()
+                                        .min_w_0()
                                         .max_w(px(140.))
                                         .truncate()
                                         .text_xs()
@@ -4782,10 +4827,12 @@ impl Workspace {
                                     },
                                 ))
                         }),
+                        ),
                 )
                 .when(has_remote_sync, |row| {
                     row.child(
                         Button::new("titlebar-ws-sync")
+                            .flex_none()
                             .ghost()
                             .xsmall()
                             .icon(Icon::new(IconName::Redo2).size_3())
@@ -4813,6 +4860,7 @@ impl Workspace {
                     };
                     row.child(
                         Button::new("titlebar-ws-alert")
+                            .flex_none()
                             .ghost()
                             .xsmall()
                             .icon(Icon::new(IconName::TriangleAlert).size_3().text_color(color))
@@ -4827,6 +4875,91 @@ impl Workspace {
         )
     }
 
+    /// Renders the inner slot placed inside `TitleBar::new().child(...)`.
+    ///
+    /// Uses `flex_1().flex_basis(px(0.)).min_w_0().overflow_hidden()` so Taffy reports a zero
+    /// `min-content` width contribution to `gpui-component`'s `#bar` (which lacks `min_w_0()` and
+    /// `overflow_hidden()`). An explicit absolute `flex_basis(px(0.))` is required because `flex_1()`
+    /// uses `relative(0.)` (`0%`), which is indefinite during Taffy's `MinContent` pass and falls
+    /// back to measuring children, pushing Windows/Linux `#window-controls` off-screen.
+    pub(crate) fn render_title_bar_content(
+        &self,
+        left_cw: Pixels,
+        right_cw: Pixels,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let ws_controls = self.render_titlebar_workspace_controls(cx);
+        let (subtitle, subtitle_is_url) = self.title_bar_subtitle_info(cx);
+        h_flex()
+            .debug_selector(|| "titlebar-inner".into())
+            .flex_1()
+            .flex_basis(px(0.))
+            .min_w_0()
+            .h_full()
+            .overflow_hidden()
+            .items_center()
+            .child(
+                h_flex()
+                    .flex_1()
+                    .min_w_0()
+                    .overflow_hidden()
+                    .items_center()
+                    .children(ws_controls),
+            )
+            .when(left_cw > px(0.), |h| h.child(div().w(left_cw).flex_none()))
+            .child(
+                h_flex()
+                    .debug_selector(|| "titlebar-drag-title".into())
+                    .flex_initial()
+                    .min_w_0()
+                    .max_w(relative(0.42))
+                    .overflow_hidden()
+                    .px_2()
+                    .items_center()
+                    .justify_center()
+                    .gap_1p5()
+                    .text_sm()
+                    .child(
+                        div()
+                            .flex_none()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(cx.theme().foreground)
+                            .child(APP_NAME),
+                    )
+                    .child(
+                        div()
+                            .flex_none()
+                            .text_color(cx.theme().muted_foreground)
+                            .child("·"),
+                    )
+                    .child(
+                        // flex items default to min-width:auto and won't shrink below content width,
+                        // so explicit min_w_0() is required for ellipsis truncation.
+                        div()
+                            .debug_selector(|| "titlebar-subtitle".into())
+                            .flex_initial()
+                            .min_w_0()
+                            .max_w(px(460.))
+                            .overflow_hidden()
+                            .whitespace_nowrap()
+                            .map(|d| {
+                                if subtitle_is_url {
+                                    d.text_ellipsis_middle()
+                                } else {
+                                    d.text_ellipsis()
+                                }
+                            })
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(cx.theme().muted_foreground)
+                            .child(subtitle),
+                    ),
+            )
+            .child(div().flex_1().min_w_0())
+            .when(right_cw > px(0.), |h| {
+                h.child(div().w(right_cw).flex_none())
+            })
+    }
+
     /// Custom titlebar: interactive workspace switcher on the left, draggable `GetCat · subtitle`
     /// centered symmetrically in the window. Interactive controls sit inside an `.occlude()` wrapper
     /// so Windows `WM_NCHITTEST` routes them as `HTCLIENT` while keeping the rest of the bar
@@ -4834,7 +4967,6 @@ impl Workspace {
     /// traffic lights, Windows controls, and Linux CSD/SSD + dynamic button layout) so the title
     /// stays horizontally centered on every platform.
     fn render_title_bar(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let ws_controls = self.render_titlebar_workspace_controls(cx);
         let (left_cw, right_cw) = compute_titlebar_counterweights(
             cfg!(target_os = "macos"),
             cfg!(target_os = "linux"),
@@ -4844,59 +4976,10 @@ impl Workspace {
             window.window_controls(),
             cx.button_layout(),
         );
-        TitleBar::new().bg(cx.theme().title_bar).border_b_0().child(
-            h_flex()
-                .size_full()
-                .items_center()
-                .min_w_0()
-                .child(
-                    h_flex()
-                        .flex_1()
-                        .min_w_0()
-                        .items_center()
-                        .children(ws_controls),
-                )
-                .when(left_cw > px(0.), |h| h.child(div().w(left_cw).flex_none()))
-                .child(
-                    h_flex()
-                        .debug_selector(|| "titlebar-drag-title".into())
-                        .flex_initial()
-                        .min_w_0()
-                        .max_w(relative(0.5))
-                        .px_2()
-                        .items_center()
-                        .justify_center()
-                        .gap_1p5()
-                        .text_sm()
-                        .child(
-                            div()
-                                .flex_none()
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(cx.theme().foreground)
-                                .child(APP_NAME),
-                        )
-                        .child(
-                            div()
-                                .flex_none()
-                                .text_color(cx.theme().muted_foreground)
-                                .child("·"),
-                        )
-                        .child(
-                            // flex 子项默认 min-width:auto，不会收缩到内容宽度以下，truncate 因此失效：
-                            // 必须显式 min_w_0()
-                            div()
-                                .min_w_0()
-                                .font_weight(FontWeight::MEDIUM)
-                                .text_color(cx.theme().muted_foreground)
-                                .truncate()
-                                .child(self.title_bar_subtitle(cx)),
-                        ),
-                )
-                .child(div().flex_1().min_w_0())
-                .when(right_cw > px(0.), |h| {
-                    h.child(div().w(right_cw).flex_none())
-                }),
-        )
+        TitleBar::new()
+            .bg(cx.theme().title_bar)
+            .border_b_0()
+            .child(self.render_title_bar_content(left_cw, right_cw, cx))
     }
 }
 

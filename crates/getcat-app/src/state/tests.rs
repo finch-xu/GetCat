@@ -14900,6 +14900,217 @@ fn titlebar_workspace_switcher_is_clickable_and_center_stays_draggable(cx: &mut 
 }
 
 #[gpui_kit::test]
+fn tab_title_metadata_distinguishes_url_and_named_tabs(cx: &mut TestAppContext) {
+    let _locale = crate::i18n::locale_test_lock();
+    let cx = init(cx);
+    let ws = cx.update(|window, cx| cx.new(|cx| Workspace::new(window, cx)));
+    let tab = cx.read(|app| ws.read(app).active_tab());
+
+    cx.read(|app| {
+        let t = tab.read(app);
+        assert!(!t.is_url_derived_title(app));
+        assert_eq!(t.tab_tooltip(app).as_ref(), "New request");
+    });
+
+    change_url(&tab, "https://", cx);
+    cx.read(|app| {
+        let t = tab.read(app);
+        assert!(!t.is_url_derived_title(app));
+        assert_eq!(t.tab_tooltip(app).as_ref(), "New request");
+    });
+
+    let long_url = "{{API_ENDPOINT}}/v1/projects/{{GOOGLE_CLOUD_PROJECT}}/locations/{{GOOGLE_CLOUD_LOCATION}}/publishers/google/models/{{MODEL_ID}}:generateContent";
+    change_url(&tab, long_url, cx);
+    cx.read(|app| {
+        let t = tab.read(app);
+        assert!(t.is_url_derived_title(app));
+        assert_eq!(t.tab_tooltip(app).as_ref(), long_url);
+    });
+
+    cx.update(|_, cx| {
+        ws.update(cx, |w, cx| w.rename_tab(&tab, "Vertex Generate", cx));
+    });
+    cx.read(|app| {
+        let t = tab.read(app);
+        assert!(!t.is_url_derived_title(app));
+        assert_eq!(t.tab_tooltip(app).as_ref(), "Vertex Generate");
+    });
+}
+
+#[gpui_kit::test]
+fn titlebar_long_url_never_overflows_window_or_overlaps_controls(cx: &mut TestAppContext) {
+    use gpui_kit::component::h_flex;
+    use gpui_kit::{InteractiveElement, ParentElement, Styled, div};
+
+    let long_url = "{{API_ENDPOINT}}/v1/projects/{{GOOGLE_CLOUD_PROJECT}}/locations/{{GOOGLE_CLOUD_LOCATION}}/publishers/google/models/{{MODEL_ID}}:generateContent";
+
+    cx.executor().allow_parking();
+    let dir = tempfile::tempdir().unwrap();
+    let initial = crate::state::workspaces::open_initial(dir.path().to_path_buf(), false);
+    let mut loaded = initial.loaded;
+    let store_res = initial.store;
+    let handle = initial.handle;
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+        crate::theme::install(cx);
+        crate::bridge::init(cx);
+        cx.set_global(handle);
+        crate::state::store::install(cx, store_res);
+        crate::state::settings::install(cx, initial.app_settings);
+        variables::install(cx, loaded.variables.take(), true);
+        collections::install(cx, loaded.collections.take(), true);
+        crate::state::cookies::load(cx, loaded.cookies.take(), true);
+        crate::state::oauth::load(cx, loaded.oauth_tokens.take(), true);
+    });
+
+    let (ws, visual_cx) = cx.add_window_view(|window, cx| Workspace::restore(loaded, window, cx));
+    let tab = visual_cx.read(|app| ws.read(app).active_tab());
+    visual_cx.update(|window, cx| {
+        tab.update(cx, |t, cx| {
+            t.url
+                .update(cx, |input, cx| input.set_value(long_url, window, cx));
+        });
+        window.blur(cx);
+    });
+    visual_cx.run_until_parked();
+
+    // Check default viewport width first (title stays centered and inside bounds).
+    draw_window(visual_cx);
+    let default_w = visual_cx.update(|window, _| window.viewport_size().width);
+    let inner = visual_cx
+        .debug_bounds("titlebar-inner")
+        .expect("titlebar-inner must render");
+    let switcher = visual_cx
+        .debug_bounds("titlebar-workspace-switcher")
+        .expect("titlebar workspace switcher must render");
+    let title = visual_cx
+        .debug_bounds("titlebar-drag-title")
+        .expect("titlebar-drag-title must render");
+    assert!(
+        inner.right() <= default_w + px(1.),
+        "titlebar-inner ({inner:?}) overflowed default viewport width {default_w:?}"
+    );
+    assert!(
+        switcher.right() <= title.left() + px(1.),
+        "switcher ({switcher:?}) overlapped title ({title:?}) at default width {default_w:?}"
+    );
+    assert!(
+        title.size.width <= default_w * 0.5,
+        "title ({:?}) exceeded 50% of default width {default_w:?}",
+        title.size.width
+    );
+    assert!(
+        (title.center().x - default_w / 2.0).abs() <= px(2.),
+        "title ({:?}) drifted from center ({:?}) at default width {default_w:?}",
+        title.center().x,
+        default_w / 2.0
+    );
+
+    // Check narrow 800px window directly inside Workspace via real viewport resize.
+    visual_cx.simulate_resize(size(px(800.), px(600.)));
+    draw_window(visual_cx);
+    let inner_n = visual_cx
+        .debug_bounds("titlebar-inner")
+        .expect("narrow titlebar-inner must render");
+    let switcher_n = visual_cx
+        .debug_bounds("titlebar-workspace-switcher")
+        .expect("narrow titlebar workspace switcher must render");
+    let title_n = visual_cx
+        .debug_bounds("titlebar-drag-title")
+        .expect("narrow titlebar-drag-title must render");
+
+    // Check Windows simulation in a standalone Render view so cx.listener() has a current_view.
+    struct SimWindowsTitleBar(Entity<Workspace>);
+    impl gpui_kit::Render for SimWindowsTitleBar {
+        fn render(
+            &mut self,
+            _: &mut gpui_kit::Window,
+            cx: &mut gpui_kit::Context<Self>,
+        ) -> impl gpui_kit::IntoElement {
+            let content = self.0.update(cx, |w, cx| {
+                w.render_title_bar_content(px(90.), px(0.), cx)
+                    .into_any_element()
+            });
+            h_flex()
+                .w(px(800.))
+                .h(px(34.))
+                .pl(px(12.))
+                .items_center()
+                .child(
+                    // Mirrors gpui-component TitleBar's #bar container (no min_w_0 / overflow_hidden).
+                    h_flex()
+                        .h_full()
+                        .justify_between()
+                        .flex_shrink_0()
+                        .flex_1()
+                        .child(content),
+                )
+                .child(
+                    div()
+                        .debug_selector(|| "sim-window-controls".into())
+                        .flex_shrink_0()
+                        .w(px(102.))
+                        .h_full(),
+                )
+        }
+    }
+    let (_sim, sim_cx) = cx.add_window_view(|_, _| SimWindowsTitleBar(ws.clone()));
+    sim_cx.simulate_resize(size(px(800.), px(34.)));
+    draw_window(sim_cx);
+    let sim_inner = sim_cx
+        .debug_bounds("titlebar-inner")
+        .expect("sim titlebar-inner must render");
+    let sim_switcher = sim_cx
+        .debug_bounds("titlebar-workspace-switcher")
+        .expect("sim titlebar workspace switcher must render");
+    let sim_title = sim_cx
+        .debug_bounds("titlebar-drag-title")
+        .expect("sim titlebar-drag-title must render");
+    let sim_controls = sim_cx
+        .debug_bounds("sim-window-controls")
+        .expect("sim-window-controls must render");
+    assert!(
+        inner_n.right() <= px(800.) + px(1.),
+        "titlebar-inner ({inner_n:?}) overflowed 800px viewport"
+    );
+    assert!(
+        switcher_n.right() <= title_n.left() + px(1.),
+        "switcher ({switcher_n:?}) overlapped title ({title_n:?}) at 800px"
+    );
+    assert!(
+        title_n.size.width <= px(400.),
+        "title ({:?}) exceeded 50% of 800px width",
+        title_n.size.width
+    );
+    assert!(
+        sim_switcher.size.width > px(0.),
+        "sim workspace switcher collapsed to zero width"
+    );
+    assert!(
+        sim_switcher.right() <= sim_title.left() + px(1.),
+        "sim switcher ({sim_switcher:?}) overlapped title ({sim_title:?}) at 800px"
+    );
+    assert!(
+        sim_inner.right() <= px(800.) - px(102.) + px(1.),
+        "sim titlebar-inner ({sim_inner:?}) encroached on 102px window controls"
+    );
+    assert!(
+        (sim_title.center().x - px(400.)).abs() <= px(2.),
+        "sim title ({:?}) drifted from 800px window center (400px)",
+        sim_title.center().x
+    );
+    assert!(
+        sim_controls.size.width >= px(101.),
+        "window controls collapsed: {:?}",
+        sim_controls.size.width
+    );
+    assert!(
+        sim_controls.right() <= px(800.) + px(1.),
+        "Windows controls ({sim_controls:?}) were pushed past 800px window right edge"
+    );
+}
+
+#[gpui_kit::test]
 fn workspace_overview_preserves_tabs_and_renders_across_themes(cx: &mut TestAppContext) {
     use crate::state::workspace::MainViewMode;
     use getcat_core::folders::Folder;

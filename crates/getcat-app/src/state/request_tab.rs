@@ -1880,6 +1880,27 @@ impl RequestTab {
             .unwrap_or_else(|| tab_title(&self.url.read(cx).value()))
     }
 
+    /// Whether the displayed title is derived from the request URL rather than a saved/pending
+    /// name or the untitled placeholder. Used to choose middle/start ellipsis for long URLs.
+    pub fn is_url_derived_title(&self, cx: &App) -> bool {
+        self.saved_name.is_none()
+            && self.pending_name.is_none()
+            && url_title_segment(&self.url.read(cx).value()).is_some()
+    }
+
+    /// Tooltip text for tab strips: shows the full trimmed URL when unnamed so truncated long
+    /// endpoints remain inspectable on hover; otherwise returns the tab title.
+    pub fn tab_tooltip(&self, cx: &App) -> SharedString {
+        if self.saved_name.is_none() && self.pending_name.is_none() {
+            let url = self.url.read(cx).value();
+            let trimmed = url.trim();
+            if !trimmed.is_empty() && url_title_segment(trimmed).is_some() {
+                return trimmed.to_string().into();
+            }
+        }
+        self.title(cx)
+    }
+
     pub fn set_pretty(&mut self, pretty: bool, window: &mut Window, cx: &mut Context<Self>) {
         self.pretty_auto_deferred = false;
         if self.pretty == pretty {
@@ -4104,26 +4125,34 @@ impl Render for RequestTab {
     }
 }
 
-/// Tab 标题：有路径取路径，否则取主机名；空 URL 显示「新请求」。
-pub fn tab_title(url: &str) -> SharedString {
+/// Extracts the display segment of a URL for tab titles (path if present, otherwise host),
+/// returning `None` for empty URLs or bare schemes like `"https://"`.
+pub(crate) fn url_title_segment(url: &str) -> Option<&str> {
     let trimmed = url.trim();
     if trimmed.is_empty() {
-        return tr!("tab.untitled");
+        return None;
     }
-    // 先去 query 再去 scheme：`localhost:8080/cb?to=https://x` 的 `://` 在 query 里
+    // Strip query before scheme so `localhost:8080/cb?to=https://x` does not split on query `://`.
     let without_query = trimmed.split('?').next().unwrap_or(trimmed);
     let without_scheme = without_query
         .split_once("://")
         .map(|(_, rest)| rest)
         .unwrap_or(without_query);
     if without_scheme.is_empty() {
-        return tr!("tab.untitled");
+        return None;
     }
     match without_scheme.find('/') {
-        Some(ix) if ix + 1 < without_scheme.len() => without_scheme[ix..].to_string().into(),
-        Some(ix) => without_scheme[..ix].to_string().into(),
-        None => without_scheme.to_string().into(),
+        Some(ix) if ix + 1 < without_scheme.len() => Some(&without_scheme[ix..]),
+        Some(ix) => Some(&without_scheme[..ix]),
+        None => Some(without_scheme),
     }
+}
+
+/// Tab 标题：有路径取路径，否则取主机名；空 URL 显示「新请求」。
+pub fn tab_title(url: &str) -> SharedString {
+    url_title_segment(url)
+        .map(|segment| SharedString::from(segment.to_string()))
+        .unwrap_or_else(|| tr!("tab.untitled"))
 }
 
 /// 「继承」模式的说明：生效的鉴权来自哪个文件夹、是哪种；没有可继承的就说明会以无鉴权发送。
@@ -4200,5 +4229,24 @@ mod tests {
         // query 里的 "://" 不是 scheme
         assert_eq!(tab_title("localhost:8080/cb?to=https://x").as_ref(), "/cb");
         assert_eq!(tab_title("x.com?a=1").as_ref(), "x.com");
+    }
+
+    #[test]
+    fn url_title_segment_handles_long_vertex_and_empty_urls() {
+        let _locale = crate::i18n::locale_test_lock();
+        let long_url = "{{API_ENDPOINT}}/v1/projects/{{GOOGLE_CLOUD_PROJECT}}/locations/{{GOOGLE_CLOUD_LOCATION}}/publishers/google/models/{{MODEL_ID}}:generateContent";
+        assert_eq!(
+            url_title_segment(long_url),
+            Some(
+                "/v1/projects/{{GOOGLE_CLOUD_PROJECT}}/locations/{{GOOGLE_CLOUD_LOCATION}}/publishers/google/models/{{MODEL_ID}}:generateContent"
+            )
+        );
+        assert_eq!(
+            tab_title(long_url).as_ref(),
+            "/v1/projects/{{GOOGLE_CLOUD_PROJECT}}/locations/{{GOOGLE_CLOUD_LOCATION}}/publishers/google/models/{{MODEL_ID}}:generateContent"
+        );
+        assert_eq!(url_title_segment(""), None);
+        assert_eq!(url_title_segment("   "), None);
+        assert_eq!(url_title_segment("https://"), None);
     }
 }
