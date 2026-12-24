@@ -95,7 +95,7 @@ pub fn tool_definitions() -> Value {
         },
         {
             "name": "generate_code",
-            "description": "Generate sanitized client code (curl, curl_windows, python, mcp_json, claude_cli) for a saved request without exposing secrets.",
+            "description": "Generate sanitized client code (curl, curl_windows, httpie, javascript_fetch, node_axios, python, go, rust, java, swift, powershell, mcp_json, claude_cli) for a saved request without exposing secrets.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -104,7 +104,21 @@ pub fn tool_definitions() -> Value {
                     "path": { "type": "string", "description": "Folder path plus request name or unique request name." },
                     "target": {
                         "type": "string",
-                        "enum": ["curl", "curl_windows", "python", "mcp_json", "claude_cli"],
+                        "enum": [
+                            "curl",
+                            "curl_windows",
+                            "httpie",
+                            "javascript_fetch",
+                            "node_axios",
+                            "python",
+                            "go",
+                            "rust",
+                            "java",
+                            "swift",
+                            "powershell",
+                            "mcp_json",
+                            "claude_cli"
+                        ],
                         "default": "curl"
                     }
                 },
@@ -1240,7 +1254,17 @@ fn parse_code_target(raw: &str) -> Option<CodeTarget> {
     match raw.trim().to_ascii_lowercase().as_str() {
         "curl" => Some(CodeTarget::Curl),
         "curl_windows" => Some(CodeTarget::CurlWindows),
+        "httpie" => Some(CodeTarget::Httpie),
+        "javascript_fetch" | "javascript" | "js_fetch" | "fetch" => {
+            Some(CodeTarget::JavaScriptFetch)
+        }
+        "node_axios" | "axios" => Some(CodeTarget::NodeAxios),
         "python" | "python_requests" => Some(CodeTarget::PythonRequests),
+        "go" | "go_net_http" | "golang" => Some(CodeTarget::GoNetHttp),
+        "rust" | "rust_reqwest" => Some(CodeTarget::RustReqwest),
+        "java" | "java_httpclient" => Some(CodeTarget::JavaHttpClient),
+        "swift" | "swift_urlsession" => Some(CodeTarget::SwiftUrlSession),
+        "powershell" | "ps" | "pwsh" => Some(CodeTarget::PowerShell),
         "mcp_json" => Some(CodeTarget::McpConfigJson),
         "claude_cli" => Some(CodeTarget::ClaudeCli),
         _ => None,

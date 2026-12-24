@@ -11,7 +11,15 @@
 //! 不属于「这条请求是什么」，带进代码只会让命令行变长而不变准。
 
 pub(crate) mod curl;
+mod go;
+mod httpie;
+mod java;
+mod js_fetch;
+mod node_axios;
+mod powershell;
 mod python;
+mod rust_reqwest;
+mod swift;
 
 use crate::http::{RequestError, merge_effective_headers, prepare};
 use crate::model::{RequestDraft, RequestKind};
@@ -26,16 +34,32 @@ pub enum CodeTarget {
     #[default]
     Curl,
     CurlWindows,
+    Httpie,
+    JavaScriptFetch,
+    NodeAxios,
     PythonRequests,
+    GoNetHttp,
+    RustReqwest,
+    JavaHttpClient,
+    SwiftUrlSession,
+    PowerShell,
     McpConfigJson,
     ClaudeCli,
 }
 
 impl CodeTarget {
-    pub const ALL: [CodeTarget; 3] = [
+    pub const ALL: [CodeTarget; 11] = [
         CodeTarget::Curl,
         CodeTarget::CurlWindows,
+        CodeTarget::Httpie,
+        CodeTarget::JavaScriptFetch,
+        CodeTarget::NodeAxios,
         CodeTarget::PythonRequests,
+        CodeTarget::GoNetHttp,
+        CodeTarget::RustReqwest,
+        CodeTarget::JavaHttpClient,
+        CodeTarget::SwiftUrlSession,
+        CodeTarget::PowerShell,
     ];
 
     pub const MCP_TARGETS: [CodeTarget; 4] = [
@@ -67,7 +91,15 @@ impl CodeTarget {
         match self {
             CodeTarget::Curl => "cURL",
             CodeTarget::CurlWindows => "cURL (Windows)",
+            CodeTarget::Httpie => "HTTPie",
+            CodeTarget::JavaScriptFetch => "JavaScript (fetch)",
+            CodeTarget::NodeAxios => "Node.js (axios)",
             CodeTarget::PythonRequests => "Python (requests)",
+            CodeTarget::GoNetHttp => "Go (net/http)",
+            CodeTarget::RustReqwest => "Rust (reqwest)",
+            CodeTarget::JavaHttpClient => "Java (HttpClient)",
+            CodeTarget::SwiftUrlSession => "Swift (URLSession)",
+            CodeTarget::PowerShell => "PowerShell",
             CodeTarget::McpConfigJson => "MCP JSON",
             CodeTarget::ClaudeCli => "Claude Code CLI",
         }
@@ -76,8 +108,17 @@ impl CodeTarget {
     /// 只读编辑器使用的语法高亮 id（与 [`crate::model::RawFormat::editor_language`] 对称）。
     pub fn editor_language(self) -> &'static str {
         match self {
-            CodeTarget::Curl | CodeTarget::CurlWindows | CodeTarget::ClaudeCli => "bash",
+            CodeTarget::Curl
+            | CodeTarget::CurlWindows
+            | CodeTarget::Httpie
+            | CodeTarget::ClaudeCli => "bash",
+            CodeTarget::JavaScriptFetch | CodeTarget::NodeAxios => "javascript",
             CodeTarget::PythonRequests => "python",
+            CodeTarget::GoNetHttp => "go",
+            CodeTarget::RustReqwest => "rust",
+            CodeTarget::JavaHttpClient => "java",
+            CodeTarget::SwiftUrlSession => "swift",
+            CodeTarget::PowerShell => "powershell",
             CodeTarget::McpConfigJson => "json",
         }
     }
@@ -174,9 +215,7 @@ pub fn generate_named(
             CodeTarget::McpConfigJson => crate::mcp::config::format_mcp_json(draft, request_name),
             CodeTarget::ClaudeCli => crate::mcp::config::format_claude_cli(draft, request_name),
             CodeTarget::CurlWindows => crate::mcp::config::format_mcp_curl(draft, true),
-            CodeTarget::Curl | CodeTarget::PythonRequests => {
-                crate::mcp::config::format_mcp_curl(draft, false)
-            }
+            _ => crate::mcp::config::format_mcp_curl(draft, false),
         });
     }
 
@@ -213,7 +252,15 @@ pub fn generate_named(
         CodeTarget::CurlWindows => {
             curl::render(&req, &headers, &draft.options, curl::Shell::WindowsCmd)
         }
+        CodeTarget::Httpie => httpie::render(&req, &headers),
+        CodeTarget::JavaScriptFetch => js_fetch::render(&req, &headers),
+        CodeTarget::NodeAxios => node_axios::render(&req, &headers),
         CodeTarget::PythonRequests => python::render_requests(&req, &headers),
+        CodeTarget::GoNetHttp => go::render(&req, &headers),
+        CodeTarget::RustReqwest => rust_reqwest::render(&req, &headers),
+        CodeTarget::JavaHttpClient => java::render(&req, &headers),
+        CodeTarget::SwiftUrlSession => swift::render(&req, &headers),
+        CodeTarget::PowerShell => powershell::render(&req, &headers),
     })
 }
 
@@ -540,7 +587,15 @@ mod tests {
     fn each_target_names_a_highlighter_language() {
         assert_eq!(CodeTarget::Curl.editor_language(), "bash");
         assert_eq!(CodeTarget::CurlWindows.editor_language(), "bash");
+        assert_eq!(CodeTarget::Httpie.editor_language(), "bash");
+        assert_eq!(CodeTarget::JavaScriptFetch.editor_language(), "javascript");
+        assert_eq!(CodeTarget::NodeAxios.editor_language(), "javascript");
         assert_eq!(CodeTarget::PythonRequests.editor_language(), "python");
+        assert_eq!(CodeTarget::GoNetHttp.editor_language(), "go");
+        assert_eq!(CodeTarget::RustReqwest.editor_language(), "rust");
+        assert_eq!(CodeTarget::JavaHttpClient.editor_language(), "java");
+        assert_eq!(CodeTarget::SwiftUrlSession.editor_language(), "swift");
+        assert_eq!(CodeTarget::PowerShell.editor_language(), "powershell");
         assert_eq!(CodeTarget::McpConfigJson.editor_language(), "json");
         assert_eq!(CodeTarget::ClaudeCli.editor_language(), "bash");
     }
@@ -792,5 +847,575 @@ mod tests {
         assert!(curl.contains("\"id\": 1"), "{curl}");
         let py = generate(&draft, &[], CodeTarget::PythonRequests).unwrap();
         assert!(!py.contains("// note"), "{py}");
+    }
+
+    const NEW_HTTP_TARGETS: [CodeTarget; 8] = [
+        CodeTarget::Httpie,
+        CodeTarget::JavaScriptFetch,
+        CodeTarget::NodeAxios,
+        CodeTarget::GoNetHttp,
+        CodeTarget::RustReqwest,
+        CodeTarget::JavaHttpClient,
+        CodeTarget::SwiftUrlSession,
+        CodeTarget::PowerShell,
+    ];
+
+    fn urlencoded_draft() -> RequestDraft {
+        RequestDraft {
+            method: Method::Post,
+            url: "https://api.example.com/v1/login".into(),
+            headers: vec![KeyValue::new("X-Client", "getcat")],
+            body: BodyKind::FormUrlEncoded {
+                fields: vec![
+                    KeyValue::new("user", "alice"),
+                    KeyValue::new("grant_type", "password"),
+                ],
+            },
+            ..Default::default()
+        }
+    }
+
+    fn multipart_draft() -> RequestDraft {
+        RequestDraft {
+            method: Method::Post,
+            url: "https://api.example.com/v1/upload".into(),
+            headers: vec![
+                KeyValue::new("Authorization", "Bearer sk-test"),
+                KeyValue::new("Content-Type", "multipart/form-data"),
+            ],
+            body: BodyKind::FormData {
+                fields: vec![
+                    FormField::text("note", "hello"),
+                    FormField::file("avatar", PathBuf::from("/tmp/a.png")),
+                ],
+            },
+            ..Default::default()
+        }
+    }
+
+    fn binary_draft(content_type: Option<&str>) -> RequestDraft {
+        RequestDraft {
+            method: Method::Put,
+            url: "https://api.example.com/v1/blob".into(),
+            body: BodyKind::Binary {
+                path: PathBuf::from("/tmp/photo.png"),
+                content_type: content_type.map(str::to_string),
+            },
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn all_eleven_targets_have_expected_labels_and_round_trip_indices() {
+        assert_eq!(CodeTarget::ALL.len(), 11);
+        let labels: Vec<&str> = CodeTarget::ALL.iter().map(|t| t.label()).collect();
+        assert_eq!(
+            labels,
+            vec![
+                "cURL",
+                "cURL (Windows)",
+                "HTTPie",
+                "JavaScript (fetch)",
+                "Node.js (axios)",
+                "Python (requests)",
+                "Go (net/http)",
+                "Rust (reqwest)",
+                "Java (HttpClient)",
+                "Swift (URLSession)",
+                "PowerShell",
+            ]
+        );
+        for (ix, target) in CodeTarget::ALL.iter().enumerate() {
+            assert_eq!(target.index(), ix);
+            assert_eq!(CodeTarget::from_index(ix), *target);
+        }
+    }
+
+    #[test]
+    fn httpie_renders_json_urlencoded_multipart_binary_and_escaping() {
+        let json = generate(&full_draft(), &[], CodeTarget::Httpie).unwrap();
+        assert!(json.starts_with("http --raw '{\n  \"name\": \"cat\"\n}' POST 'https://api.example.com/v1/users/42?page=2'"), "{json}");
+        assert!(json.contains("'Authorization: Bearer sk-test'"), "{json}");
+        assert!(json.contains("'Content-Type: application/json'"), "{json}");
+
+        let form = generate(&urlencoded_draft(), &[], CodeTarget::Httpie).unwrap();
+        assert!(
+            form.contains("--raw 'user=alice&grant_type=password'"),
+            "{form}"
+        );
+        assert!(
+            form.contains("'Content-Type: application/x-www-form-urlencoded'"),
+            "{form}"
+        );
+
+        let mp = generate(&multipart_draft(), &[], CodeTarget::Httpie).unwrap();
+        assert!(
+            mp.starts_with("http --multipart POST 'https://api.example.com/v1/upload'"),
+            "{mp}"
+        );
+        assert!(!mp.contains("Content-Type"), "{mp}");
+        assert!(mp.contains("'note=hello'"), "{mp}");
+        assert!(mp.contains("'avatar@/tmp/a.png;type=image/png'"), "{mp}");
+
+        let bin = generate(&binary_draft(Some("image/png")), &[], CodeTarget::Httpie).unwrap();
+        assert!(bin.contains("< '/tmp/photo.png'"), "{bin}");
+        assert!(bin.contains("'Content-Type: image/png'"), "{bin}");
+
+        let bin_no_ct = generate(&binary_draft(None), &[], CodeTarget::Httpie).unwrap();
+        assert!(!bin_no_ct.contains("Content-Type"), "{bin_no_ct}");
+
+        let mut esc = full_draft();
+        esc.headers = vec![
+            KeyValue::new("X-Quote", "it's ok"),
+            KeyValue::new("X-Empty", ""),
+        ];
+        let esc_out = generate(&esc, &[], CodeTarget::Httpie).unwrap();
+        assert!(esc_out.contains(r"'X-Quote: it'\''s ok'"), "{esc_out}");
+        assert!(esc_out.contains("'X-Empty:;'"), "{esc_out}");
+    }
+
+    #[test]
+    fn js_fetch_renders_json_urlencoded_multipart_binary_and_escaping() {
+        let json = generate(&full_draft(), &[], CodeTarget::JavaScriptFetch).unwrap();
+        assert!(!json.contains("openAsBlob"), "{json}");
+        assert!(
+            json.contains("await fetch(\"https://api.example.com/v1/users/42?page=2\""),
+            "{json}"
+        );
+        assert!(json.contains("method: \"POST\""), "{json}");
+        assert!(
+            json.contains("\"Authorization\": \"Bearer sk-test\""),
+            "{json}"
+        );
+        assert!(
+            json.contains("body: \"{\\n  \\\"name\\\": \\\"cat\\\"\\n}\""),
+            "{json}"
+        );
+
+        let form = generate(&urlencoded_draft(), &[], CodeTarget::JavaScriptFetch).unwrap();
+        assert!(
+            form.contains("body: \"user=alice&grant_type=password\""),
+            "{form}"
+        );
+        assert!(
+            form.contains("\"Content-Type\": \"application/x-www-form-urlencoded\""),
+            "{form}"
+        );
+
+        let mp = generate(&multipart_draft(), &[], CodeTarget::JavaScriptFetch).unwrap();
+        assert!(
+            mp.contains("import { openAsBlob } from \"node:fs\";"),
+            "{mp}"
+        );
+        assert!(mp.contains("formData.append(\"note\", \"hello\");"), "{mp}");
+        assert!(mp.contains("formData.append(\"avatar\", await openAsBlob(\"/tmp/a.png\", { type: \"image/png\" }), \"a.png\");"), "{mp}");
+        assert!(!mp.contains("Content-Type"), "{mp}");
+        assert!(mp.contains("body: formData"), "{mp}");
+
+        let bin = generate(
+            &binary_draft(Some("image/png")),
+            &[],
+            CodeTarget::JavaScriptFetch,
+        )
+        .unwrap();
+        assert!(
+            bin.contains(
+                "const body = await openAsBlob(\"/tmp/photo.png\", { type: \"image/png\" });"
+            ),
+            "{bin}"
+        );
+        assert!(bin.contains("\"Content-Type\": \"image/png\""), "{bin}");
+
+        let bin_no_ct = generate(&binary_draft(None), &[], CodeTarget::JavaScriptFetch).unwrap();
+        assert!(
+            bin_no_ct.contains("const body = await openAsBlob(\"/tmp/photo.png\");"),
+            "{bin_no_ct}"
+        );
+        assert!(!bin_no_ct.contains("Content-Type"), "{bin_no_ct}");
+    }
+
+    #[test]
+    fn node_axios_renders_json_urlencoded_multipart_binary_and_escaping() {
+        let json = generate(&full_draft(), &[], CodeTarget::NodeAxios).unwrap();
+        assert!(json.starts_with("import axios from \"axios\";"), "{json}");
+        assert!(json.contains("method: \"POST\""), "{json}");
+        assert!(
+            json.contains("url: \"https://api.example.com/v1/users/42?page=2\""),
+            "{json}"
+        );
+        assert!(
+            json.contains("\"Authorization\": \"Bearer sk-test\""),
+            "{json}"
+        );
+        assert!(
+            json.contains("data: \"{\\n  \\\"name\\\": \\\"cat\\\"\\n}\""),
+            "{json}"
+        );
+
+        let form = generate(&urlencoded_draft(), &[], CodeTarget::NodeAxios).unwrap();
+        assert!(
+            form.contains("data: \"user=alice&grant_type=password\""),
+            "{form}"
+        );
+
+        let mp = generate(&multipart_draft(), &[], CodeTarget::NodeAxios).unwrap();
+        assert!(mp.contains("import fs from \"node:fs\";"), "{mp}");
+        assert!(mp.contains("import FormData from \"form-data\";"), "{mp}");
+        assert!(mp.contains("data.append(\"note\", \"hello\");"), "{mp}");
+        assert!(mp.contains("fs.createReadStream(\"/tmp/a.png\")"), "{mp}");
+        assert!(mp.contains("contentType: \"image/png\""), "{mp}");
+        assert!(mp.contains("...data.getHeaders()"), "{mp}");
+
+        let bin = generate(&binary_draft(Some("image/png")), &[], CodeTarget::NodeAxios).unwrap();
+        assert!(bin.contains("import fs from \"node:fs\";"), "{bin}");
+        assert!(
+            bin.contains("data: fs.createReadStream(\"/tmp/photo.png\")"),
+            "{bin}"
+        );
+    }
+
+    #[test]
+    fn go_net_http_renders_json_urlencoded_multipart_binary_and_exact_imports() {
+        let json = generate(&full_draft(), &[], CodeTarget::GoNetHttp).unwrap();
+        assert!(json.contains("\t\"strings\"\n"), "{json}");
+        assert!(!json.contains("\t\"os\"\n"), "{json}");
+        assert!(
+            json.contains("payload := strings.NewReader(\"{\\n  \\\"name\\\": \\\"cat\\\"\\n}\")"),
+            "{json}"
+        );
+        assert!(
+            json.contains(
+                "http.NewRequest(\"POST\", \"https://api.example.com/v1/users/42?page=2\", payload)"
+            ),
+            "{json}"
+        );
+        assert!(
+            json.contains("req.Header.Add(\"Authorization\", \"Bearer sk-test\")"),
+            "{json}"
+        );
+
+        let form = generate(&urlencoded_draft(), &[], CodeTarget::GoNetHttp).unwrap();
+        assert!(
+            form.contains("strings.NewReader(\"user=alice&grant_type=password\")"),
+            "{form}"
+        );
+
+        let mp = generate(&multipart_draft(), &[], CodeTarget::GoNetHttp).unwrap();
+        assert!(mp.contains("\t\"bytes\"\n"), "{mp}");
+        assert!(mp.contains("\t\"mime/multipart\"\n"), "{mp}");
+        assert!(mp.contains("\t\"net/textproto\"\n"), "{mp}");
+        assert!(mp.contains("\t\"os\"\n"), "{mp}");
+        assert!(
+            mp.contains("writer.WriteField(\"note\", \"hello\")"),
+            "{mp}"
+        );
+        assert!(mp.contains("os.Open(\"/tmp/a.png\")"), "{mp}");
+        assert!(
+            mp.contains("h.Set(\"Content-Type\", \"image/png\")"),
+            "{mp}"
+        );
+        assert!(
+            mp.contains("req.Header.Set(\"Content-Type\", writer.FormDataContentType())"),
+            "{mp}"
+        );
+
+        // Text-only multipart must not emit unused `os` or `net/textproto` imports.
+        let text_only_mp = RequestDraft {
+            method: Method::Post,
+            url: "https://api.example.com/v1/form".into(),
+            body: BodyKind::FormData {
+                fields: vec![FormField::text("k", "v")],
+            },
+            ..Default::default()
+        };
+        let text_mp_code = generate(&text_only_mp, &[], CodeTarget::GoNetHttp).unwrap();
+        assert!(!text_mp_code.contains("\t\"os\"\n"), "{text_mp_code}");
+        assert!(
+            !text_mp_code.contains("\t\"net/textproto\"\n"),
+            "{text_mp_code}"
+        );
+
+        let bin = generate(&binary_draft(Some("image/png")), &[], CodeTarget::GoNetHttp).unwrap();
+        assert!(bin.contains("\t\"os\"\n"), "{bin}");
+        assert!(!bin.contains("\t\"strings\"\n"), "{bin}");
+        assert!(
+            bin.contains("file, err := os.Open(\"/tmp/photo.png\")"),
+            "{bin}"
+        );
+        assert!(
+            bin.contains("http.NewRequest(\"PUT\", \"https://api.example.com/v1/blob\", file)"),
+            "{bin}"
+        );
+
+        let get_empty = generate(
+            &RequestDraft {
+                url: "https://api.example.com/ping".into(),
+                ..Default::default()
+            },
+            &[],
+            CodeTarget::GoNetHttp,
+        )
+        .unwrap();
+        assert!(
+            get_empty.contains("http.NewRequest(\"GET\", \"https://api.example.com/ping\", nil)"),
+            "{get_empty}"
+        );
+        assert!(!get_empty.contains("\t\"strings\"\n"), "{get_empty}");
+    }
+
+    #[test]
+    fn rust_reqwest_renders_json_urlencoded_multipart_binary() {
+        let json = generate(&full_draft(), &[], CodeTarget::RustReqwest).unwrap();
+        assert!(
+            json.contains(".request(Method::POST, \"https://api.example.com/v1/users/42?page=2\")"),
+            "{json}"
+        );
+        assert!(
+            json.contains(".header(\"Authorization\", \"Bearer sk-test\")"),
+            "{json}"
+        );
+        assert!(
+            json.contains(".body(\"{\\n  \\\"name\\\": \\\"cat\\\"\\n}\")"),
+            "{json}"
+        );
+
+        let form = generate(&urlencoded_draft(), &[], CodeTarget::RustReqwest).unwrap();
+        assert!(
+            form.contains(".body(\"user=alice&grant_type=password\")"),
+            "{form}"
+        );
+
+        let mp = generate(&multipart_draft(), &[], CodeTarget::RustReqwest).unwrap();
+        assert!(mp.contains("reqwest::multipart::Form::new()"), "{mp}");
+        assert!(mp.contains(".text(\"note\", \"hello\")"), "{mp}");
+        assert!(
+            mp.contains("tokio::fs::read(\"/tmp/a.png\").await?"),
+            "{mp}"
+        );
+        assert!(mp.contains(".file_name(\"a.png\")"), "{mp}");
+        assert!(mp.contains(".mime_str(\"image/png\")?"), "{mp}");
+        assert!(mp.contains(".multipart(form)"), "{mp}");
+
+        let bin = generate(
+            &binary_draft(Some("image/png")),
+            &[],
+            CodeTarget::RustReqwest,
+        )
+        .unwrap();
+        assert!(
+            bin.contains("let body = tokio::fs::read(\"/tmp/photo.png\").await?;"),
+            "{bin}"
+        );
+        assert!(bin.contains(".body(body)"), "{bin}");
+    }
+
+    #[test]
+    fn java_httpclient_renders_json_urlencoded_multipart_binary() {
+        let json = generate(&full_draft(), &[], CodeTarget::JavaHttpClient).unwrap();
+        assert!(
+            json.contains(".uri(URI.create(\"https://api.example.com/v1/users/42?page=2\"))"),
+            "{json}"
+        );
+        assert!(
+            json.contains(".header(\"Authorization\", \"Bearer sk-test\")"),
+            "{json}"
+        );
+        assert!(json.contains(".method(\"POST\", HttpRequest.BodyPublishers.ofString(\"{\\n  \\\"name\\\": \\\"cat\\\"\\n}\"))"), "{json}");
+        assert!(!json.contains("java.nio.file.Path"), "{json}");
+
+        let form = generate(&urlencoded_draft(), &[], CodeTarget::JavaHttpClient).unwrap();
+        assert!(
+            form.contains(
+                "HttpRequest.BodyPublishers.ofString(\"user=alice&grant_type=password\")"
+            ),
+            "{form}"
+        );
+
+        let mp = generate(&multipart_draft(), &[], CodeTarget::JavaHttpClient).unwrap();
+        assert!(mp.contains("import java.io.ByteArrayOutputStream;"), "{mp}");
+        assert!(mp.contains("import java.nio.file.Files;"), "{mp}");
+        assert!(
+            mp.contains("Files.readAllBytes(Path.of(\"/tmp/a.png\"))"),
+            "{mp}"
+        );
+        assert!(mp.contains("Content-Type: image/png"), "{mp}");
+        assert!(
+            mp.contains("HttpRequest.BodyPublishers.ofByteArray(body.toByteArray())"),
+            "{mp}"
+        );
+
+        let bin = generate(
+            &binary_draft(Some("image/png")),
+            &[],
+            CodeTarget::JavaHttpClient,
+        )
+        .unwrap();
+        assert!(bin.contains("import java.nio.file.Path;"), "{bin}");
+        assert!(
+            bin.contains("HttpRequest.BodyPublishers.ofFile(Path.of(\"/tmp/photo.png\"))"),
+            "{bin}"
+        );
+    }
+
+    #[test]
+    fn swift_urlsession_renders_json_urlencoded_multipart_binary_and_escapes_interpolation() {
+        let json = generate(&full_draft(), &[], CodeTarget::SwiftUrlSession).unwrap();
+        assert!(
+            json.contains("let url = URL(string: \"https://api.example.com/v1/users/42?page=2\")!"),
+            "{json}"
+        );
+        assert!(json.contains("request.httpMethod = \"POST\""), "{json}");
+        assert!(
+            json.contains(
+                "request.addValue(\"Bearer sk-test\", forHTTPHeaderField: \"Authorization\")"
+            ),
+            "{json}"
+        );
+        assert!(
+            json.contains(
+                "request.httpBody = \"{\\n  \\\"name\\\": \\\"cat\\\"\\n}\".data(using: .utf8)"
+            ),
+            "{json}"
+        );
+
+        let form = generate(&urlencoded_draft(), &[], CodeTarget::SwiftUrlSession).unwrap();
+        assert!(
+            form.contains("\"user=alice&grant_type=password\".data(using: .utf8)"),
+            "{form}"
+        );
+
+        let mp = generate(&multipart_draft(), &[], CodeTarget::SwiftUrlSession).unwrap();
+        assert!(mp.contains("let boundary = \"----GetCatBoundary\""), "{mp}");
+        assert!(mp.contains("URL(fileURLWithPath: \"/tmp/a.png\")"), "{mp}");
+        assert!(mp.contains("Content-Type: image/png"), "{mp}");
+
+        let bin = generate(
+            &binary_draft(Some("image/png")),
+            &[],
+            CodeTarget::SwiftUrlSession,
+        )
+        .unwrap();
+        assert!(
+            bin.contains(
+                "request.httpBody = try Data(contentsOf: URL(fileURLWithPath: \"/tmp/photo.png\"))"
+            ),
+            "{bin}"
+        );
+
+        let mut interp = full_draft();
+        interp.headers = vec![KeyValue::new("X-Expr", r"\(secret)")];
+        let swift = generate(&interp, &[], CodeTarget::SwiftUrlSession).unwrap();
+        assert!(
+            swift.contains(r#"request.addValue("\\(secret)", forHTTPHeaderField: "X-Expr")"#),
+            "{swift}"
+        );
+    }
+
+    #[test]
+    fn powershell_renders_json_urlencoded_multipart_binary_and_escaping() {
+        let json = generate(&full_draft(), &[], CodeTarget::PowerShell).unwrap();
+        assert!(
+            json.contains("'Authorization' = 'Bearer sk-test'"),
+            "{json}"
+        );
+        assert!(
+            json.contains("$body = \"{`n  `\"name`\": `\"cat`\"`n}\""),
+            "{json}"
+        );
+        assert!(json.contains("Invoke-RestMethod -Uri 'https://api.example.com/v1/users/42?page=2' -Method 'POST' -Headers $headers -Body $body"), "{json}");
+
+        let form = generate(&urlencoded_draft(), &[], CodeTarget::PowerShell).unwrap();
+        assert!(
+            form.contains("$body = 'user=alice&grant_type=password'"),
+            "{form}"
+        );
+
+        let mp = generate(&multipart_draft(), &[], CodeTarget::PowerShell).unwrap();
+        assert!(mp.contains("$form = @{"), "{mp}");
+        assert!(mp.contains("'note' = 'hello'"), "{mp}");
+        assert!(
+            mp.contains("'avatar' = Get-Item -Path '/tmp/a.png'"),
+            "{mp}"
+        );
+        assert!(mp.contains("-Form $form"), "{mp}");
+
+        let bin = generate(
+            &binary_draft(Some("image/png")),
+            &[],
+            CodeTarget::PowerShell,
+        )
+        .unwrap();
+        assert!(bin.contains("-InFile '/tmp/photo.png'"), "{bin}");
+
+        // Single-quoted strings preserve `$` literally and double `'`; multiline double-quoted strings escape `$` and `` ` ``.
+        let mut esc = full_draft();
+        esc.headers = vec![KeyValue::new("X-Val", "it's $HOME")];
+        esc.body = BodyKind::Raw {
+            format: RawFormat::Text,
+            text: "line1 $var `tick\"\nline2".into(),
+        };
+        let ps = generate(&esc, &[], CodeTarget::PowerShell).unwrap();
+        assert!(ps.contains("'X-Val' = 'it''s $HOME'"), "{ps}");
+        assert!(
+            ps.contains("$body = \"line1 `$var ``tick`\"`nline2\""),
+            "{ps}"
+        );
+    }
+
+    #[test]
+    fn all_new_targets_support_empty_url_skeleton_graphql_disabled_headers_and_escaping() {
+        let disabled = vec!["user-agent".to_string(), "connection".to_string()];
+        let mut gql = full_draft();
+        gql.headers.clear();
+        gql.body = BodyKind::GraphQl {
+            query: "{ me { id } }".into(),
+            variables: "{\"n\": 1}".into(),
+            operation_name: String::new(),
+        };
+
+        let mut tricky = full_draft();
+        tricky.headers = vec![KeyValue::new("X-Tricky", r#"a'b "c" \d $e"#)];
+        tricky.body = BodyKind::Raw {
+            format: RawFormat::Text,
+            text: "line1\nline2\t\"quoted\" 'single' \\slash $var".into(),
+        };
+
+        for target in NEW_HTTP_TARGETS {
+            let skeleton = generate(&RequestDraft::default(), &[], target).unwrap();
+            assert!(
+                skeleton.contains(PLACEHOLDER_URL),
+                "{target:?} missing placeholder URL: {skeleton}"
+            );
+
+            let filtered = generate(&full_draft(), &disabled, target).unwrap();
+            assert!(
+                !filtered.contains("User-Agent"),
+                "{target:?} should omit disabled User-Agent: {filtered}"
+            );
+            assert!(
+                !filtered.contains("Connection"),
+                "{target:?} should omit disabled Connection: {filtered}"
+            );
+
+            let gql_out = generate(&gql, &[], target).unwrap();
+            assert!(
+                gql_out.contains("me { id }"),
+                "{target:?} missing GraphQL query: {gql_out}"
+            );
+            assert!(
+                gql_out.contains("application/json"),
+                "{target:?} missing GraphQL Content-Type: {gql_out}"
+            );
+
+            let tricky_out = generate(&tricky, &[], target).unwrap();
+            assert!(
+                tricky_out.contains("X-Tricky"),
+                "{target:?} missing tricky header: {tricky_out}"
+            );
+            assert!(
+                tricky_out.contains("line1") && tricky_out.contains("line2"),
+                "{target:?} missing multiline body: {tricky_out}"
+            );
+        }
     }
 }

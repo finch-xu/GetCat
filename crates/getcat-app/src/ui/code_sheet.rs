@@ -21,12 +21,12 @@
 //! 同理，代码只在「装载草稿」与「切换目标」这两个离散事件里生成，绝不在渲染期算。
 
 use gpui_kit::component::{
-    ActiveTheme, Sizable,
+    ActiveTheme, IndexPath, Sizable,
     alert::Alert,
     clipboard::Clipboard,
     h_flex,
     input::{Editor, EditorState},
-    tab::{Tab, TabBar},
+    select::{Select, SelectEvent, SelectState},
     v_flex,
 };
 use gpui_kit::prelude::FluentBuilder as _;
@@ -39,8 +39,18 @@ use getcat_core::model::RequestDraft;
 use crate::i18n::tr;
 use crate::ui::text::prepare_error_line;
 
-/// 生成代码用到的语法高亮语言，每种一个常驻编辑器。
-const CODE_LANGUAGES: [&str; 3] = ["bash", "python", "json"];
+/// Syntax highlighting languages used across all [`CodeTarget`] variants.
+const CODE_LANGUAGES: [&str; 9] = [
+    "bash",
+    "python",
+    "json",
+    "javascript",
+    "go",
+    "rust",
+    "java",
+    "swift",
+    "powershell",
+];
 
 /// 抽屉的起始宽度：`Sheet` 默认的 350 px 装不下一行 curl 命令，用户仍可拖窄 / 拖宽。
 pub const CODE_SHEET_WIDTH: f32 = 560.;
@@ -56,6 +66,8 @@ struct Source {
 
 pub struct CodeSheet {
     target: CodeTarget,
+    available_targets: &'static [CodeTarget],
+    target_select: Entity<SelectState<Vec<SharedString>>>,
     editors: Vec<(&'static str, Entity<EditorState>)>,
     /// 当前代码原文，复制按钮直接取它（省得再从编辑器读一遍）。
     text: SharedString,
@@ -63,12 +75,32 @@ pub struct CodeSheet {
     error: Option<RequestError>,
     has_pre_script: bool,
     source: Option<Source>,
+    _subscriptions: Vec<Subscription>,
 }
 
 impl CodeSheet {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let available_targets: &'static [CodeTarget] = &CodeTarget::ALL;
+        let initial_items: Vec<SharedString> = available_targets
+            .iter()
+            .map(|t| SharedString::from(t.label()))
+            .collect();
+        let target_select =
+            cx.new(|cx| SelectState::new(initial_items, Some(IndexPath::new(0)), window, cx));
+        let sub = cx.subscribe_in(
+            &target_select,
+            window,
+            |this, sel, _: &SelectEvent<Vec<SharedString>>, window, cx| {
+                let ix = sel.read(cx).selected_index(cx).map(|p| p.row);
+                if let Some(&target) = ix.and_then(|ix| this.available_targets.get(ix)) {
+                    this.set_target(target, window, cx);
+                }
+            },
+        );
         Self {
             target: CodeTarget::default(),
+            available_targets,
+            target_select,
             editors: CODE_LANGUAGES
                 .iter()
                 .map(|language| {
@@ -87,6 +119,7 @@ impl CodeSheet {
             error: None,
             has_pre_script: false,
             source: None,
+            _subscriptions: vec![sub],
         }
     }
 
@@ -107,11 +140,21 @@ impl CodeSheet {
             .as_ref()
             .is_some_and(|s| s.draft.resolved_kind() == getcat_core::model::RequestKind::Mcp);
         let targets = CodeTarget::targets_for(draft.resolved_kind());
+        self.available_targets = targets;
         if (self.source.is_none() || !was_mcp) && is_mcp {
             self.target = CodeTarget::McpConfigJson;
         } else if !targets.contains(&self.target) {
             self.target = targets[0];
         }
+        let items: Vec<SharedString> = targets
+            .iter()
+            .map(|t| SharedString::from(t.label()))
+            .collect();
+        let selected_ix = targets.iter().position(|t| *t == self.target).unwrap_or(0);
+        self.target_select.update(cx, |sel, cx| {
+            sel.set_items(items, window, cx);
+            sel.set_selected_index(Some(IndexPath::new(selected_ix)), window, cx);
+        });
         self.source = Some(Source {
             draft,
             request_name,
@@ -151,6 +194,18 @@ impl CodeSheet {
             return;
         }
         self.target = target;
+        if let Some(ix) = self.available_targets.iter().position(|t| *t == target)
+            && self
+                .target_select
+                .read(cx)
+                .selected_index(cx)
+                .map(|p| p.row)
+                != Some(ix)
+        {
+            self.target_select.update(cx, |sel, cx| {
+                sel.set_selected_index(Some(IndexPath::new(ix)), window, cx);
+            });
+        }
         self.regenerate(window, cx);
     }
 
@@ -192,13 +247,6 @@ impl CodeSheet {
 
 impl Render for CodeSheet {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let target = self.target;
-        let targets = self
-            .source
-            .as_ref()
-            .map(|s| CodeTarget::targets_for(s.draft.resolved_kind()))
-            .unwrap_or(&CodeTarget::ALL);
-        let selected_ix = targets.iter().position(|t| *t == target).unwrap_or(0);
         v_flex()
             .size_full()
             .min_h_0()
@@ -209,22 +257,11 @@ impl Render for CodeSheet {
                     .items_center()
                     .gap_2()
                     .child(
-                        TabBar::new("code-targets")
-                            .underline()
-                            .small()
-                            .flex_1()
-                            .min_w_0()
-                            .selected_index(selected_ix)
-                            .on_click(cx.listener(move |this, ix: &usize, window, cx| {
-                                if let Some(&t) = targets.get(*ix) {
-                                    this.set_target(t, window, cx);
-                                }
-                            }))
-                            .children(
-                                targets
-                                    .iter()
-                                    .map(|target| Tab::new().label(target.label())),
-                            ),
+                        div().flex_1().min_w_0().child(
+                            Select::new(&self.target_select)
+                                .small()
+                                .accessibility_label(tr!("tools.code.title")),
+                        ),
                     )
                     .child(
                         Clipboard::new("copy-code")
