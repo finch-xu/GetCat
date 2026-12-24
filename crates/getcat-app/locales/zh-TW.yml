@@ -2475,3 +2475,29 @@ notifications:
   request_done_body: "%{status} · %{duration}"
   request_failed_title: "請求失敗：%{name}"
   request_failed_body: "%{detail} · %{duration}"
+
+var_lsp:
+  inherits_from_label: 繼承自
+  inherits_from_aria: 選擇要繼承變數的基礎環境
+  parent_none: 無（不繼承基礎環境）
+  scope_environment: 環境
+  scope_parent_environment: 父環境
+  scope_folder: 資料夾
+  scope_global: 全域
+  scope_local_override: 本機覆寫
+  scope_dynamic: 動態變數
+  scope_response_chain: 回應鏈結參照
+  pipe_badge: 管線
+  hover_scope_label: 作用域
+  hover_value_label: 值
+  hover_secret_note: 密鑰值已基於安全考量遮蔽。
+  hover_undefined_title: 未定義的變數
+  hover_undefined_body: 在目前環境、父環境、資料夾鏈或全域變數中皆未定義。
+  hover_unknown_pipe: "未知的管線轉換：%{pipe}"
+  hover_unresolved_nested: "包含未解析的巢狀參照：%{names}"
+  hover_response_target_found: "傳送時從已儲存請求「%{name}」（%{selector}）解析。"
+  hover_response_target_missing: "在集合中找不到目標請求「%{name}」。"
+  hover_response_invalid: "$response 運算式語法無效。應為 $response.<request>.body.<jsonpath>、.header.<name> 或 .status。"
+  hover_op_note: 啟用外部密鑰提供者後透過 1Password CLI 解析。
+  hover_op_invalid: "無效的 1Password 參照。應為 $op.<vault/item/field>。"
+  response_chain_doc: "從「%{name}」的回應內容擷取 JSONPath 欄位。"

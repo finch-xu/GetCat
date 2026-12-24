@@ -2475,3 +2475,29 @@ notifications:
   request_done_body: "%{status} · %{duration}"
   request_failed_title: "请求失败：%{name}"
   request_failed_body: "%{detail} · %{duration}"
+
+var_lsp:
+  inherits_from_label: 继承自
+  inherits_from_aria: 选择要继承变量的基础环境
+  parent_none: 无（不继承基础环境）
+  scope_environment: 环境
+  scope_parent_environment: 父环境
+  scope_folder: 文件夹
+  scope_global: 全局
+  scope_local_override: 本地覆盖
+  scope_dynamic: 动态变量
+  scope_response_chain: 响应链式引用
+  pipe_badge: 管道
+  hover_scope_label: 作用域
+  hover_value_label: 值
+  hover_secret_note: 密钥值已出于安全考虑隐藏。
+  hover_undefined_title: 未定义的变量
+  hover_undefined_body: 在当前环境、父环境、文件夹链和全局变量中均未定义。
+  hover_unknown_pipe: "未知的管道转换：%{pipe}"
+  hover_unresolved_nested: "包含未解析的嵌套引用：%{names}"
+  hover_response_target_found: "发送时从已保存请求「%{name}」（%{selector}）解析。"
+  hover_response_target_missing: "在集合中未找到目标请求「%{name}」。"
+  hover_response_invalid: "$response 表达式语法无效。应为 $response.<request>.body.<jsonpath>、.header.<name> 或 .status。"
+  hover_op_note: 启用外部密钥提供方后通过 1Password CLI 解析。
+  hover_op_invalid: "无效的 1Password 引用。应为 $op.<vault/item/field>。"
+  response_chain_doc: "从「%{name}」的响应体中提取 JSONPath 字段。"

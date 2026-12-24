@@ -2475,3 +2475,29 @@ notifications:
   request_done_body: "%{status} · %{duration}"
   request_failed_title: "Request failed: %{name}"
   request_failed_body: "%{detail} · %{duration}"
+
+var_lsp:
+  inherits_from_label: Inherits from
+  inherits_from_aria: Base environment to inherit variables from
+  parent_none: None (no base environment)
+  scope_environment: Environment
+  scope_parent_environment: Parent Environment
+  scope_folder: Folder
+  scope_global: Global
+  scope_local_override: Local Override
+  scope_dynamic: Dynamic
+  scope_response_chain: Response Chain
+  pipe_badge: Pipe
+  hover_scope_label: Scope
+  hover_value_label: Value
+  hover_secret_note: Secret value is masked for security.
+  hover_undefined_title: Undefined variable
+  hover_undefined_body: Not defined in the active environment, parent environments, folder chain, or globals.
+  hover_unknown_pipe: "Unknown pipe transform: %{pipe}"
+  hover_unresolved_nested: "Contains unresolved references: %{names}"
+  hover_response_target_found: "Resolves from saved request \"%{name}\" (%{selector}) when sent."
+  hover_response_target_missing: "Target request \"%{name}\" was not found in collections."
+  hover_response_invalid: "Invalid $response expression syntax. Expected $response.<request>.body.<jsonpath>, .header.<name>, or .status."
+  hover_op_note: Resolved from 1Password CLI when external secret providers are enabled.
+  hover_op_invalid: "Invalid 1Password reference. Expected $op.<vault/item/field>."
+  response_chain_doc: "Extract a JSONPath field from the response body of \"%{name}\"."

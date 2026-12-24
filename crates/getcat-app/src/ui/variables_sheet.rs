@@ -128,11 +128,16 @@ pub struct VariablesSheet {
     folder: Option<Ulid>,
     /// 文件夹候选：`(id, 路径标签)`，按树的先序；随全局文件夹树刷新。
     folders: Vec<(Ulid, String)>,
+    /// Candidate parent environments for the selected environment (`None` at index 0, followed by
+    /// cycle-free environments).
+    parent_candidates: Vec<Option<Ulid>>,
     env_select: Entity<LabelSelect>,
+    parent_select: Entity<LabelSelect>,
     folder_select: Entity<LabelSelect>,
     /// 上一次灌进 `env_select` 的 `(各环境名, 选中下标)`：没变就不重灌，
     /// 免得每次写回（每次按键）都重置下拉的高亮与滚动。
     env_items: (Vec<SharedString>, Option<usize>),
+    parent_items: (Vec<SharedString>, Option<usize>),
     env_name: Entity<InputState>,
     table: Entity<KvTable>,
     notice: Option<Notice>,
@@ -142,6 +147,7 @@ pub struct VariablesSheet {
 impl VariablesSheet {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let env_select = cx.new(|cx| SelectState::new(Vec::new(), None, window, cx));
+        let parent_select = cx.new(|cx| SelectState::new(Vec::new(), None, window, cx));
         let folder_select = cx.new(|cx| SelectState::new(Vec::new(), None, window, cx));
         let env_name = cx
             .new(|cx| InputState::new(window, cx).placeholder(tr!("variables.rename_placeholder")));
@@ -159,6 +165,17 @@ impl VariablesSheet {
                     let id = ix
                         .and_then(|ix| variables::variables(cx).environments.get(ix).map(|e| e.id));
                     this.select_env(id, window, cx);
+                },
+            ),
+            cx.subscribe_in(
+                &parent_select,
+                window,
+                |this, sel, _: &SelectEvent<Vec<SharedString>>, window, cx| {
+                    let ix = sel.read(cx).selected_index(cx).map(|p| p.row);
+                    let parent_id = ix
+                        .and_then(|ix| this.parent_candidates.get(ix).copied())
+                        .flatten();
+                    this.select_env_parent(parent_id, window, cx);
                 },
             ),
             cx.subscribe_in(
@@ -183,6 +200,7 @@ impl VariablesSheet {
                 this.env_name.update(cx, |s, cx| {
                     s.set_placeholder(tr!("variables.rename_placeholder"), window, cx)
                 });
+                this.refresh_parent_items(window, cx);
             }),
         ];
         Self {
@@ -190,9 +208,12 @@ impl VariablesSheet {
             env_id: None,
             folder: None,
             folders: Vec::new(),
+            parent_candidates: Vec::new(),
             env_select,
+            parent_select,
             folder_select,
             env_items: (Vec::new(), None),
+            parent_items: (Vec::new(), None),
             env_name,
             table,
             notice: None,
@@ -208,6 +229,26 @@ impl VariablesSheet {
     #[cfg(test)]
     pub fn env_select(&self) -> &Entity<LabelSelect> {
         &self.env_select
+    }
+
+    #[cfg(test)]
+    pub fn parent_select(&self) -> &Entity<LabelSelect> {
+        &self.parent_select
+    }
+
+    #[cfg(test)]
+    pub fn parent_candidates_for_test(&self) -> &[Option<Ulid>] {
+        &self.parent_candidates
+    }
+
+    #[cfg(test)]
+    pub fn select_parent_for_test(
+        &mut self,
+        parent_id: Option<Ulid>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        self.select_env_parent(parent_id, window, cx)
     }
 
     #[cfg(test)]
@@ -253,6 +294,7 @@ impl VariablesSheet {
             .or_else(|| default_env_id(sets));
         self.notice = None;
         self.refresh_env_items(window, cx);
+        self.refresh_parent_items(window, cx);
         self.refresh_folder_items(window, cx);
         self.fill_table(window, cx);
     }
@@ -269,6 +311,7 @@ impl VariablesSheet {
             self.env_id = default_env_id(sets);
         }
         self.refresh_env_items(window, cx);
+        self.refresh_parent_items(window, cx);
         let current = self.current_vars(cx);
         if current != self.table.read(cx).variables(cx) {
             self.table
@@ -300,6 +343,7 @@ impl VariablesSheet {
             }
         });
         self.refresh_env_items(window, cx);
+        self.refresh_parent_items(window, cx);
     }
 
     fn set_scope(&mut self, scope: SheetScope, window: &mut Window, cx: &mut Context<Self>) {
@@ -313,7 +357,23 @@ impl VariablesSheet {
     fn select_env(&mut self, id: Option<Ulid>, window: &mut Window, cx: &mut Context<Self>) {
         self.env_id = id;
         self.refresh_env_items(window, cx);
+        self.refresh_parent_items(window, cx);
         self.fill_table(window, cx);
+    }
+
+    fn select_env_parent(
+        &mut self,
+        parent_id: Option<Ulid>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(env_id) = self.env_id else {
+            return false;
+        };
+        let applied = variables::set_environment_parent(cx, env_id, parent_id);
+        self.refresh_parent_items(window, cx);
+        cx.notify();
+        applied
     }
 
     /// 当前页对应的变量（从全局句柄现读）；页不可用（没有环境 / 分类）时为空。
@@ -382,6 +442,46 @@ impl VariablesSheet {
         }
         self.env_items = (items.clone(), selected);
         self.env_select.update(cx, |s, cx| {
+            s.set_items(items, window, cx);
+            s.set_selected_index(selected.map(IndexPath::new), window, cx);
+        });
+    }
+
+    /// Rebuilds the "Inherits from (Base Environment)" selector with `None` plus every other
+    /// environment that would not create an inheritance cycle.
+    fn refresh_parent_items(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let sets = variables::variables(cx);
+        let Some(env_id) = self.env_id.filter(|id| sets.env(Some(*id)).is_some()) else {
+            self.parent_candidates.clear();
+            if !self.parent_items.0.is_empty() || self.parent_items.1.is_some() {
+                self.parent_items = (Vec::new(), None);
+                self.parent_select.update(cx, |s, cx| {
+                    s.set_items(Vec::new(), window, cx);
+                    s.set_selected_index(None, window, cx);
+                });
+            }
+            return;
+        };
+
+        let mut candidates: Vec<Option<Ulid>> = vec![None];
+        let mut items: Vec<SharedString> = vec![tr!("var_lsp.parent_none")];
+        for env in &sets.environments {
+            if !sets.would_create_env_cycle(env_id, env.id) {
+                candidates.push(Some(env.id));
+                items.push(SharedString::from(env.name.clone()));
+            }
+        }
+        let current_parent = sets.env(Some(env_id)).and_then(|e| e.parent_id);
+        let selected = current_parent
+            .and_then(|pid| candidates.iter().position(|c| *c == Some(pid)))
+            .or(Some(0));
+
+        self.parent_candidates = candidates;
+        if self.parent_items.0 == items && self.parent_items.1 == selected {
+            return;
+        }
+        self.parent_items = (items.clone(), selected);
+        self.parent_select.update(cx, |s, cx| {
             s.set_items(items, window, cx);
             s.set_selected_index(selected.map(IndexPath::new), window, cx);
         });
@@ -478,6 +578,7 @@ impl VariablesSheet {
         });
         self.env_id = id;
         self.refresh_env_items(window, cx);
+        self.refresh_parent_items(window, cx);
         self.fill_table(window, cx);
         // 新环境的第一件事多半是改名
         self.env_name.update(cx, |s, cx| s.focus(window, cx));
@@ -532,9 +633,15 @@ impl VariablesSheet {
             if s.active_environment == Some(id) {
                 s.active_environment = None;
             }
+            for env in &mut s.environments {
+                if env.parent_id == Some(id) {
+                    env.parent_id = None;
+                }
+            }
         });
         self.env_id = default_env_id(variables::variables(cx));
         self.refresh_env_items(window, cx);
+        self.refresh_parent_items(window, cx);
         self.fill_table(window, cx);
     }
 
@@ -587,6 +694,7 @@ impl VariablesSheet {
                 self.scope = SheetScope::Environment;
                 self.env_id = id;
                 self.refresh_env_items(window, cx);
+                self.refresh_parent_items(window, cx);
             }
             PostmanScope::Globals => {
                 variables::update(cx, |s| {
@@ -949,6 +1057,26 @@ impl VariablesSheet {
                     .gap_2()
                     .items_center()
                     .child(
+                        div()
+                            .flex_none()
+                            .text_xs()
+                            .text_color(cx.theme().muted_foreground)
+                            .child(tr!("var_lsp.inherits_from_label")),
+                    )
+                    .child(
+                        div().w_56().flex_none().child(
+                            Select::new(&self.parent_select)
+                                .small()
+                                .disabled(!has_env)
+                                .accessibility_label(tr!("var_lsp.inherits_from_aria")),
+                        ),
+                    ),
+            )
+            .child(
+                h_flex()
+                    .gap_2()
+                    .items_center()
+                    .child(
                         Button::new("vars-new-env")
                             .outline()
                             .small()
@@ -1030,5 +1158,134 @@ impl VariablesSheet {
             .aria_label(tr!("variables.table_aria"))
             .child(self.table.clone())
             .into_any_element()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::BTreeMap;
+
+    #[gpui_kit::test]
+    fn environment_inheritance_ui_filters_cycles_and_persists_parent(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        let _guard = crate::i18n::locale_test_lock();
+        cx.update(|cx| {
+            crate::i18n::init();
+            gpui_kit::init(cx);
+            crate::theme::install(cx);
+            crate::bridge::init(cx);
+        });
+        let cx = cx.add_empty_window();
+
+        let base = Environment::new("Base");
+        let mut staging = Environment::new("Staging");
+        staging.parent_id = Some(base.id);
+        let local = Environment::new("Local");
+        let (base_id, staging_id, local_id) = (base.id, staging.id, local.id);
+
+        cx.update(|_, app| {
+            variables::install(
+                app,
+                Some(VariableSets {
+                    globals: Vec::new(),
+                    environments: vec![base, staging, local],
+                    active_environment: Some(local_id),
+                    folders: BTreeMap::new(),
+                    groups: BTreeMap::new(),
+                }),
+                false,
+            );
+        });
+
+        let sheet = cx.update(|window, app| app.new(|cx| VariablesSheet::new(window, cx)));
+
+        // Inspecting `Base`: `Base` itself and `Staging` (which already inherits from `Base`)
+        // must be excluded from parent candidates; only `None` and `Local` are valid.
+        cx.update(|window, app| {
+            sheet.update(app, |s, cx| {
+                s.load_with_env(SheetScope::Environment, Some(base_id), None, window, cx);
+            });
+        });
+        cx.read(|app| {
+            let candidates = sheet.read(app).parent_candidates_for_test();
+            assert_eq!(candidates, &[None, Some(local_id)]);
+        });
+
+        // Attempting to force a cycle (`Base` -> `Staging`) is rejected cleanly.
+        let rejected = cx.update(|window, app| {
+            sheet.update(app, |s, cx| {
+                s.select_parent_for_test(Some(staging_id), window, cx)
+            })
+        });
+        assert!(!rejected);
+        cx.read(|app| {
+            assert_eq!(
+                variables::variables(app)
+                    .env(Some(base_id))
+                    .unwrap()
+                    .parent_id,
+                None
+            );
+        });
+
+        // Inspecting `Local`: both `Base` and `Staging` are cycle-free candidates; selecting
+        // `Staging` updates `Local.parent_id`.
+        cx.update(|window, app| {
+            sheet.update(app, |s, cx| {
+                s.load_with_env(SheetScope::Environment, Some(local_id), None, window, cx);
+            });
+        });
+        cx.read(|app| {
+            let candidates = sheet.read(app).parent_candidates_for_test();
+            assert_eq!(candidates, &[None, Some(base_id), Some(staging_id)]);
+        });
+        let applied = cx.update(|window, app| {
+            sheet.update(app, |s, cx| {
+                s.select_parent_for_test(Some(staging_id), window, cx)
+            })
+        });
+        assert!(applied);
+        cx.read(|app| {
+            assert_eq!(
+                variables::variables(app)
+                    .env(Some(local_id))
+                    .unwrap()
+                    .parent_id,
+                Some(staging_id)
+            );
+            assert_eq!(
+                sheet
+                    .read(app)
+                    .parent_select()
+                    .read(app)
+                    .selected_index(app),
+                Some(IndexPath::new(2))
+            );
+        });
+
+        // Clearing back to `None` removes inheritance and resets the dropdown to index 0.
+        let cleared = cx.update(|window, app| {
+            sheet.update(app, |s, cx| s.select_parent_for_test(None, window, cx))
+        });
+        assert!(cleared);
+        cx.read(|app| {
+            assert_eq!(
+                variables::variables(app)
+                    .env(Some(local_id))
+                    .unwrap()
+                    .parent_id,
+                None
+            );
+            assert_eq!(
+                sheet
+                    .read(app)
+                    .parent_select()
+                    .read(app)
+                    .selected_index(app),
+                Some(IndexPath::new(0))
+            );
+        });
     }
 }

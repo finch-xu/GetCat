@@ -104,6 +104,29 @@ pub fn set_active_environment(cx: &mut App, id: Option<Ulid>) {
     update(cx, |s| s.active_environment = id);
 }
 
+/// Sets the inherited base environment (`parent_id`) for `env_id`, rejecting assignments that
+/// would introduce a self, direct, or transitive inheritance cycle.
+///
+/// Returns `true` when `env_id` exists and `parent_id` is cycle-free (persisting via [`update`]),
+/// or `false` when rejected.
+pub fn set_environment_parent(cx: &mut App, env_id: Ulid, parent_id: Option<Ulid>) -> bool {
+    let sets = variables(cx);
+    if sets.env(Some(env_id)).is_none() {
+        return false;
+    }
+    if let Some(pid) = parent_id
+        && (sets.env(Some(pid)).is_none() || sets.would_create_env_cycle(env_id, pid))
+    {
+        return false;
+    }
+    update(cx, |s| {
+        if let Some(env) = s.env_mut(Some(env_id)) {
+            env.parent_id = parent_id;
+        }
+    });
+    true
+}
+
 /// 按当前变量表替换一份草稿；`chain` 是请求所在文件夹的祖先链（根 → 叶，未归类为空），
 /// 见 [`crate::state::collections::chain`]。
 /// 按值接收：调用方手里都是刚取出、用完即丢的草稿，省掉一次多 MB body 的克隆。

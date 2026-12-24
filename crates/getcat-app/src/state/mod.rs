@@ -23,6 +23,7 @@ pub mod storage;
 pub mod store;
 pub mod stun_turn;
 pub mod update;
+pub mod var_lsp;
 pub mod variables;
 pub mod webrtc;
 pub mod websocket;

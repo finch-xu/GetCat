@@ -2475,3 +2475,29 @@ notifications:
   request_done_body: "%{status} · %{duration}"
   request_failed_title: "Solicitud fallida: %{name}"
   request_failed_body: "%{detail} · %{duration}"
+
+var_lsp:
+  inherits_from_label: Hereda de
+  inherits_from_aria: Entorno base del que heredar variables
+  parent_none: Ninguno (sin entorno base)
+  scope_environment: Entorno
+  scope_parent_environment: Entorno padre
+  scope_folder: Carpeta
+  scope_global: Global
+  scope_local_override: Anulación local
+  scope_dynamic: Dinámica
+  scope_response_chain: Cadena de respuesta
+  pipe_badge: Filtro
+  hover_scope_label: Ámbito
+  hover_value_label: Valor
+  hover_secret_note: El valor secreto está oculto por seguridad.
+  hover_undefined_title: Variable no definida
+  hover_undefined_body: No definida en el entorno activo, entornos padre, cadena de carpetas o variables globales.
+  hover_unknown_pipe: "Transformación de filtro desconocida: %{pipe}"
+  hover_unresolved_nested: "Contiene referencias sin resolver: %{names}"
+  hover_response_target_found: "Se resuelve al enviar desde la solicitud guardada «%{name}» (%{selector})."
+  hover_response_target_missing: "No se encontró la solicitud de destino «%{name}» en las colecciones."
+  hover_response_invalid: "Sintaxis de expresión $response no válida. Se esperaba $response.<request>.body.<jsonpath>, .header.<name> o .status."
+  hover_op_note: Se resuelve mediante 1Password CLI cuando los proveedores externos de secretos están habilitados.
+  hover_op_invalid: "Referencia de 1Password no válida. Se esperaba $op.<vault/item/field>."
+  response_chain_doc: "Extraer un campo JSONPath del cuerpo de respuesta de «%{name}»."

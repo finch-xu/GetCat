@@ -2475,3 +2475,29 @@ notifications:
   request_done_body: "%{status} · %{duration}"
   request_failed_title: "リクエスト失敗: %{name}"
   request_failed_body: "%{detail} · %{duration}"
+
+var_lsp:
+  inherits_from_label: 継承元
+  inherits_from_aria: 変数を継承するベース環境
+  parent_none: なし（ベース環境なし）
+  scope_environment: 環境
+  scope_parent_environment: 親環境
+  scope_folder: フォルダ
+  scope_global: グローバル
+  scope_local_override: ローカル上書き
+  scope_dynamic: 動的変数
+  scope_response_chain: レスポンス参照
+  pipe_badge: パイプ
+  hover_scope_label: スコープ
+  hover_value_label: 値
+  hover_secret_note: セキュリティのためシークレット値はマスクされています。
+  hover_undefined_title: 未定義の変数
+  hover_undefined_body: 現在の環境、親環境、フォルダ階層、グローバルのいずれにも定義されていません。
+  hover_unknown_pipe: "不明なパイプ変換: %{pipe}"
+  hover_unresolved_nested: "未解決の参照が含まれています: %{names}"
+  hover_response_target_found: "送信時に保存済みリクエスト「%{name}」(%{selector}) から解決されます。"
+  hover_response_target_missing: "対象リクエスト「%{name}」がコレクション内に見つかりません。"
+  hover_response_invalid: "$response 式の構文が無効です。$response.<request>.body.<jsonpath>、.header.<name>、または .status を指定してください。"
+  hover_op_note: 外部シークレットプロバイダーが有効な場合、1Password CLI から解決されます。
+  hover_op_invalid: "無効な 1Password 参照です。$op.<vault/item/field> を指定してください。"
+  response_chain_doc: "「%{name}」のレスポンスボディから JSONPath フィールドを抽出します。"

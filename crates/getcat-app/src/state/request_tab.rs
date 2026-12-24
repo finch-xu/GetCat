@@ -64,6 +64,7 @@ use crate::state::socketio::SocketIoState;
 use crate::state::storage::StorageState;
 use crate::state::store::store;
 use crate::state::stun_turn::StunTurnSession;
+use crate::state::var_lsp::{GraphQlWithVarsCompletions, VariableLspProvider};
 use crate::state::variables;
 use crate::state::webrtc::WebRtcSession;
 use crate::state::websocket::WsConn;
@@ -1286,6 +1287,17 @@ impl RequestTab {
         self.method
     }
 
+    fn attach_variable_lsp(&self, editor: &Entity<EditorState>, cx: &mut Context<Self>) {
+        let provider = Rc::new(VariableLspProvider::new(cx.entity().downgrade()));
+        editor.update(cx, |e, _| {
+            let lsp = e.lsp_mut();
+            lsp.completion_provider = Some(provider.clone());
+            lsp.hover_provider = Some(provider);
+            lsp.completion_menu.max_width = px(440.);
+            lsp.set_completion_highlighter(Rc::new(gpui_kit::component::input::highlight_contains));
+        });
+    }
+
     #[cfg(test)]
     pub fn body_editor(&self) -> Option<&Entity<EditorState>> {
         self.body_editor.as_ref()
@@ -1313,6 +1325,7 @@ impl RequestTab {
                 .line_number(true)
                 .soft_wrap(wrap)
         });
+        self.attach_variable_lsp(&editor, cx);
         self.body_editor_sub = Some(cx.subscribe_in(&editor, window, Self::on_body_editor_event));
         self.body_editor_language = lang;
         self.body_editor = Some(editor.clone());
@@ -1383,6 +1396,7 @@ impl RequestTab {
                 .line_number(true)
                 .soft_wrap(wrap)
         });
+        self.attach_variable_lsp(&editor, cx);
         self.pre_script_sub =
             Some(
                 cx.subscribe_in(&editor, window, |this, _, ev: &InputEvent, _, cx| {
@@ -1410,6 +1424,7 @@ impl RequestTab {
                 .line_number(true)
                 .soft_wrap(wrap)
         });
+        self.attach_variable_lsp(&editor, cx);
         self.post_script_sub =
             Some(
                 cx.subscribe_in(&editor, window, |this, _, ev: &InputEvent, _, cx| {
@@ -1438,8 +1453,15 @@ impl RequestTab {
                 .soft_wrap(wrap)
         });
         let schema = self.gql_slot.clone();
+        let tab = cx.entity().downgrade();
         editor.update(cx, |e, _| {
-            e.lsp_mut().completion_provider = Some(Rc::new(GraphQlCompletions { schema }));
+            let lsp = e.lsp_mut();
+            lsp.completion_provider = Some(Rc::new(GraphQlWithVarsCompletions {
+                graphql: GraphQlCompletions { schema },
+                vars: VariableLspProvider::new(tab.clone()),
+            }));
+            lsp.hover_provider = Some(Rc::new(VariableLspProvider::new(tab)));
+            lsp.completion_menu.max_width = px(440.);
         });
         self.gql_query_sub =
             Some(
@@ -1468,6 +1490,7 @@ impl RequestTab {
                 .line_number(true)
                 .soft_wrap(wrap)
         });
+        self.attach_variable_lsp(&editor, cx);
         self.gql_variables_sub =
             Some(
                 cx.subscribe_in(&editor, window, |this, _, ev: &InputEvent, _, cx| {
@@ -1496,6 +1519,7 @@ impl RequestTab {
                 .line_number(true)
                 .soft_wrap(false)
         });
+        self.attach_variable_lsp(&editor, cx);
         // Composer text is session-only (templates are persisted), so edits do not mark the tab
         // dirty, but they clear any stale invalid-JSON formatting hint.
         self.ws_composer_sub =

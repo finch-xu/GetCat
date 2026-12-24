@@ -2475,3 +2475,29 @@ notifications:
   request_done_body: "%{status} · %{duration}"
   request_failed_title: "Anfrage fehlgeschlagen: %{name}"
   request_failed_body: "%{detail} · %{duration}"
+
+var_lsp:
+  inherits_from_label: Erbt von
+  inherits_from_aria: Basisumgebung, von der Variablen geerbt werden
+  parent_none: Keine (keine Basisumgebung)
+  scope_environment: Umgebung
+  scope_parent_environment: Übergeordnete Umgebung
+  scope_folder: Ordner
+  scope_global: Global
+  scope_local_override: Lokale Überschreibung
+  scope_dynamic: Dynamisch
+  scope_response_chain: Antwortkette
+  pipe_badge: Pipe
+  hover_scope_label: Geltungsbereich
+  hover_value_label: Wert
+  hover_secret_note: Geheimer Wert ist aus Sicherheitsgründen maskiert.
+  hover_undefined_title: Undefinierte Variable
+  hover_undefined_body: Nicht in der aktiven Umgebung, übergeordneten Umgebungen, der Ordnerkette oder den globalen Variablen definiert.
+  hover_unknown_pipe: "Unbekannte Pipe-Transformation: %{pipe}"
+  hover_unresolved_nested: "Enthält nicht aufgelöste Referenzen: %{names}"
+  hover_response_target_found: "Wird beim Senden aus der gespeicherten Anfrage „%{name}“ (%{selector}) aufgelöst."
+  hover_response_target_missing: "Zielanfrage „%{name}“ wurde in den Sammlungen nicht gefunden."
+  hover_response_invalid: "Ungültige $response-Ausdruckssyntax. Erwartet: $response.<request>.body.<jsonpath>, .header.<name> oder .status."
+  hover_op_note: Wird über die 1Password CLI aufgelöst, wenn externe Secret-Provider aktiviert sind.
+  hover_op_invalid: "Ungültige 1Password-Referenz. Erwartet: $op.<vault/item/field>."
+  response_chain_doc: "Ein JSONPath-Feld aus dem Antworttext von „%{name}“ extrahieren."

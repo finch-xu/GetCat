@@ -2475,3 +2475,29 @@ notifications:
   request_done_body: "%{status} · %{duration}"
   request_failed_title: "Requête échouée : %{name}"
   request_failed_body: "%{detail} · %{duration}"
+
+var_lsp:
+  inherits_from_label: Hérite de
+  inherits_from_aria: Environnement de base dont hériter les variables
+  parent_none: Aucun (pas d'environnement de base)
+  scope_environment: Environnement
+  scope_parent_environment: Environnement parent
+  scope_folder: Dossier
+  scope_global: Global
+  scope_local_override: Surcharge locale
+  scope_dynamic: Dynamique
+  scope_response_chain: Chaîne de réponse
+  pipe_badge: Filtre
+  hover_scope_label: Portée
+  hover_value_label: Valeur
+  hover_secret_note: La valeur secrète est masquée pour des raisons de sécurité.
+  hover_undefined_title: Variable non définie
+  hover_undefined_body: Non définie dans l'environnement actif, les environnements parents, la hiérarchie de dossiers ou les variables globales.
+  hover_unknown_pipe: "Transformation de filtre inconnue : %{pipe}"
+  hover_unresolved_nested: "Contient des références non résolues : %{names}"
+  hover_response_target_found: "Résolu lors de l'envoi depuis la requête enregistrée « %{name} » (%{selector})."
+  hover_response_target_missing: "La requête cible « %{name} » est introuvable dans les collections."
+  hover_response_invalid: "Syntaxe d'expression $response invalide. Attendu : $response.<request>.body.<jsonpath>, .header.<name> ou .status."
+  hover_op_note: Résolu via 1Password CLI lorsque les fournisseurs de secrets externes sont activés.
+  hover_op_invalid: "Référence 1Password invalide. Attendu : $op.<vault/item/field>."
+  response_chain_doc: "Extraire un champ JSONPath du corps de réponse de « %{name} »."
