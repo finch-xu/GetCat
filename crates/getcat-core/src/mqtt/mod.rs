@@ -3,11 +3,15 @@
 #[cfg(test)]
 mod tests;
 
+use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use tokio::sync::mpsc;
 
-use crate::model::{MqttQos, MqttSettings, MqttSubscription, MqttVersion, RequestDraft};
+use crate::http::tls_config;
+use crate::model::{
+    ClientCert, MqttQos, MqttSettings, MqttSubscription, MqttVersion, RequestDraft, RequestSettings,
+};
 
 const CHANNEL_CAP: usize = 256;
 const EVENTLOOP_CAP: usize = 64;
@@ -99,6 +103,8 @@ pub struct MqttRequest {
     pub settings: MqttSettings,
     pub verify_tls: bool,
     pub timeout: Duration,
+    pub custom_ca_certs: Vec<PathBuf>,
+    pub client_certs: Vec<ClientCert>,
 }
 
 /// Returns `true` if the URL uses an explicit `mqtt://` or `mqtts://` scheme.
@@ -118,6 +124,26 @@ pub fn request_from_draft(
         settings: draft.mqtt.clone(),
         verify_tls,
         timeout,
+        custom_ca_certs: Vec::new(),
+        client_certs: Vec::new(),
+    }
+}
+
+/// Builds an [`MqttRequest`] from a resolved draft and workspace [`RequestSettings`], carrying
+/// custom Root CA PEMs and host-matched mTLS client certificates.
+pub fn request_from_draft_with_settings(
+    draft: &RequestDraft,
+    settings: &RequestSettings,
+    timeout: Duration,
+) -> MqttRequest {
+    let verify_tls = draft.options.verify_tls.unwrap_or(settings.verify_tls);
+    MqttRequest {
+        url: draft.url.clone(),
+        settings: draft.mqtt.clone(),
+        verify_tls,
+        timeout,
+        custom_ca_certs: settings.custom_ca_certs.clone(),
+        client_certs: settings.client_certs.clone(),
     }
 }
 
@@ -192,20 +218,39 @@ fn from_v5_qos(q: rumqttc::v5::mqttbytes::QoS) -> MqttQos {
     }
 }
 
-fn build_transport(ep: &MqttEndpoint, verify_tls: bool) -> Result<rumqttc::Transport, MqttError> {
+fn build_transport(
+    ep: &MqttEndpoint,
+    verify_tls: bool,
+    custom_ca_certs: &[PathBuf],
+    client_certs: &[ClientCert],
+) -> Result<rumqttc::Transport, MqttError> {
     match ep.transport {
         MqttTransportKind::Tcp => Ok(rumqttc::Transport::Tcp),
         MqttTransportKind::Ws => Ok(rumqttc::Transport::Ws),
         MqttTransportKind::Tls => {
-            let cfg = crate::http::tls_config::plain_rustls_config(verify_tls, &[])
+            let identity = tls_config::select_client_identity(&ep.host, client_certs)
                 .map_err(MqttError::Connect)?;
+            let cfg = tls_config::plain_rustls_config_with(
+                verify_tls,
+                &[],
+                custom_ca_certs,
+                identity.as_deref(),
+            )
+            .map_err(MqttError::Connect)?;
             Ok(rumqttc::Transport::Tls(rumqttc::TlsConfiguration::Rustls(
                 cfg,
             )))
         }
         MqttTransportKind::Wss => {
-            let cfg = crate::http::tls_config::plain_rustls_config(verify_tls, &[])
+            let identity = tls_config::select_client_identity(&ep.host, client_certs)
                 .map_err(MqttError::Connect)?;
+            let cfg = tls_config::plain_rustls_config_with(
+                verify_tls,
+                &[],
+                custom_ca_certs,
+                identity.as_deref(),
+            )
+            .map_err(MqttError::Connect)?;
             Ok(rumqttc::Transport::Wss(rumqttc::TlsConfiguration::Rustls(
                 cfg,
             )))
@@ -216,7 +261,7 @@ fn build_transport(ep: &MqttEndpoint, verify_tls: bool) -> Result<rumqttc::Trans
 /// Connects to an MQTT 3.1.1 or 5.0 broker and spawns the event-loop driver task.
 pub async fn connect(req: MqttRequest) -> Result<MqttSession, MqttError> {
     let ep = parse_mqtt_endpoint(&req.url)?;
-    let transport = build_transport(&ep, req.verify_tls)?;
+    let transport = build_transport(&ep, req.verify_tls, &req.custom_ca_certs, &req.client_certs)?;
     let client_id = if req.settings.client_id.trim().is_empty() {
         let id = ulid::Ulid::generate().to_string();
         format!("getcat-{}", &id[..8.min(id.len())])

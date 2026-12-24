@@ -423,6 +423,7 @@ fn auth_json(auth: &AuthConfig) -> Option<Value> {
                     match location {
                         ApiKeyLocation::Header => "header",
                         ApiKeyLocation::Query => "query",
+                        ApiKeyLocation::Cookie => "cookie",
                     }
                     .to_string(),
                 ),
@@ -460,6 +461,8 @@ fn auth_json(auth: &AuthConfig) -> Option<Value> {
                     match grant {
                         OAuth2Grant::ClientCredentials => "client_credentials",
                         OAuth2Grant::AuthorizationCode => "authorization_code_with_pkce",
+                        OAuth2Grant::Password => "password_credentials",
+                        OAuth2Grant::DeviceCode => "device_code",
                     }
                     .to_string(),
                 ),
@@ -468,6 +471,22 @@ fn auth_json(auth: &AuthConfig) -> Option<Value> {
                 ("clientId", client_id.clone()),
                 ("clientSecret", client_secret.clone()),
                 ("scope", scope.clone()),
+            ],
+        ),
+        AuthConfig::JwtBearer {
+            algorithm,
+            secret,
+            secret_base64,
+            payload,
+            header_prefix,
+        } => (
+            "jwt",
+            vec![
+                ("algorithm", algorithm.as_str().to_string()),
+                ("secret", secret.clone()),
+                ("isSecretBase64Encoded", secret_base64.to_string()),
+                ("payload", payload.clone()),
+                ("headerPrefix", header_prefix.clone()),
             ],
         ),
     };

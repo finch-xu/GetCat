@@ -551,6 +551,7 @@ request:
   aws_service_placeholder: execute-api, s3, …
   aws_sigv4_hint: "The request is signed right before sending: host, x-amz-* headers, Content-Type, your headers and the body hash are covered. Multipart bodies are sent as UNSIGNED-PAYLOAD."
   auth_oauth2: OAuth 2.0
+  auth_jwt_bearer: JWT Bearer
   oauth_grant: Grant type
   oauth_grant_client_credentials: Client Credentials
   oauth_grant_authorization_code: Authorization Code (PKCE)
@@ -597,6 +598,7 @@ request:
   auth_add_to_label: Add to
   auth_location_header: Header
   auth_location_query: Query Params
+  auth_location_cookie: Cookie
   auth_show_secret: Show secret
   auth_hide_secret: Hide secret
   auth_overridden_hint: Headers already defines "%{header}"; that header takes precedence over Auth

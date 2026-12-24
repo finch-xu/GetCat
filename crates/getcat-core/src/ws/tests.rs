@@ -53,6 +53,9 @@ fn request(url: &str) -> WsRequest {
         headers: Vec::new(),
         verify_tls: true,
         timeout: Duration::from_secs(5),
+        proxy: crate::model::ProxySettings::default(),
+        custom_ca_certs: Vec::new(),
+        client_certs: Vec::new(),
     }
 }
 
@@ -339,4 +342,259 @@ async fn ws_close_gives_up_on_silent_server() {
         .await
         .unwrap()
         .unwrap();
+}
+
+#[tokio::test]
+async fn wss_custom_ca_and_mtls_succeed() {
+    use crate::model::{ClientCert, ClientCertKind};
+    use rcgen::{
+        BasicConstraints, CertificateParams, DnType, ExtendedKeyUsagePurpose, IsCa, Issuer, KeyPair,
+    };
+
+    let ca_key = KeyPair::generate().unwrap();
+    let mut ca_params = CertificateParams::new(Vec::<String>::new()).unwrap();
+    ca_params.is_ca = IsCa::Ca(BasicConstraints::Unconstrained);
+    ca_params
+        .distinguished_name
+        .push(DnType::CommonName, "WS Test CA");
+    let ca_cert = ca_params.self_signed(&ca_key).unwrap();
+    let issuer = Issuer::new(ca_params, ca_key);
+
+    let srv_key = KeyPair::generate().unwrap();
+    let srv_cert = CertificateParams::new(vec!["localhost".to_string()])
+        .unwrap()
+        .signed_by(&srv_key, &issuer)
+        .unwrap();
+
+    let cli_key = KeyPair::generate().unwrap();
+    let mut cli_params = CertificateParams::new(Vec::<String>::new()).unwrap();
+    cli_params.extended_key_usages = vec![ExtendedKeyUsagePurpose::ClientAuth];
+    let cli_cert = cli_params.signed_by(&cli_key, &issuer).unwrap();
+
+    let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
+    let mut roots = rustls::RootCertStore::empty();
+    roots.add(ca_cert.der().clone()).unwrap();
+    let verifier = rustls::server::WebPkiClientVerifier::builder_with_provider(
+        Arc::new(roots),
+        provider.clone(),
+    )
+    .build()
+    .unwrap();
+    let srv_cfg = rustls::ServerConfig::builder_with_provider(provider)
+        .with_safe_default_protocol_versions()
+        .unwrap()
+        .with_client_cert_verifier(verifier)
+        .with_single_cert(
+            vec![srv_cert.der().clone()],
+            rustls::pki_types::PrivateKeyDer::Pkcs8(srv_key.serialize_der().into()),
+        )
+        .unwrap();
+    let acceptor = tokio_rustls::TlsAcceptor::from(Arc::new(srv_cfg));
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    tokio::spawn(async move {
+        while let Ok((tcp, _)) = listener.accept().await {
+            let acceptor = acceptor.clone();
+            tokio::spawn(async move {
+                let Ok(tls) = acceptor.accept(tcp).await else {
+                    return;
+                };
+                let Ok(mut ws) = tokio_tungstenite::accept_async(tls).await else {
+                    return;
+                };
+                if let Some(Ok(msg)) = ws.next().await {
+                    let _ = ws.send(msg).await;
+                }
+            });
+        }
+    });
+
+    let dir = tempfile::tempdir().unwrap();
+    let ca_path = dir.path().join("ca.pem");
+    let cert_path = dir.path().join("client.crt");
+    let key_path = dir.path().join("client.key");
+    std::fs::write(&ca_path, ca_cert.pem()).unwrap();
+    std::fs::write(&cert_path, cli_cert.pem()).unwrap();
+    std::fs::write(&key_path, cli_key.serialize_pem()).unwrap();
+
+    let url = format!("wss://localhost:{port}/");
+    // Missing CA & client cert fails.
+    assert!(connect(request(&url)).await.is_err());
+
+    // With custom CA + matching mTLS cert succeeds with verify_tls = true.
+    let mut req = request(&url);
+    req.verify_tls = true;
+    req.custom_ca_certs = vec![ca_path];
+    req.client_certs = vec![ClientCert {
+        host: "localhost".into(),
+        kind: ClientCertKind::Pem {
+            cert: cert_path,
+            key: key_path,
+        },
+    }];
+    let mut session = connect(req).await.unwrap();
+    assert!(matches!(next(&mut session).await, WsEvent::Opened { .. }));
+    session
+        .outgoing
+        .send(WsOutgoing::Text("mtls-ok".into()))
+        .await
+        .unwrap();
+    let _sent = next(&mut session).await;
+    let WsEvent::Message(m) = next(&mut session).await else {
+        panic!("expected echoed message");
+    };
+    assert_eq!(m.data, b"mtls-ok");
+}
+
+#[tokio::test]
+async fn ws_connects_through_http_connect_proxy_and_respects_no_proxy() {
+    use crate::model::{ProxyMode, ProxySettings};
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    let (ws_url, _) = echo_server().await;
+    let proxy_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let proxy_addr = proxy_listener.local_addr().unwrap();
+    let proxy_hits = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let proxy_hits_srv = proxy_hits.clone();
+
+    tokio::spawn(async move {
+        while let Ok((mut client, _)) = proxy_listener.accept().await {
+            let hits = proxy_hits_srv.clone();
+            tokio::spawn(async move {
+                let mut buf = Vec::new();
+                let mut byte = [0u8; 1];
+                while !buf.ends_with(b"\r\n\r\n") {
+                    if client.read(&mut byte).await.unwrap_or(0) == 0 {
+                        return;
+                    }
+                    buf.push(byte[0]);
+                }
+                let head = String::from_utf8_lossy(&buf);
+                assert!(
+                    head.contains("Proxy-Authorization: Basic dXNlcjpwYXNz"),
+                    "{head}"
+                );
+                let target = head
+                    .lines()
+                    .next()
+                    .unwrap()
+                    .split_whitespace()
+                    .nth(1)
+                    .unwrap();
+                hits.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                let mut upstream = tokio::net::TcpStream::connect(target).await.unwrap();
+                client
+                    .write_all(b"HTTP/1.1 200 Connection Established\r\n\r\n")
+                    .await
+                    .unwrap();
+                let _ = tokio::io::copy_bidirectional(&mut client, &mut upstream).await;
+            });
+        }
+    });
+
+    let mut req = request(&ws_url);
+    req.proxy = ProxySettings {
+        mode: ProxyMode::Manual,
+        url: format!("http://user:pass@{proxy_addr}"),
+        no_proxy: String::new(),
+    };
+    let mut session = connect(req).await.unwrap();
+    assert!(matches!(next(&mut session).await, WsEvent::Opened { .. }));
+    session
+        .outgoing
+        .send(WsOutgoing::Text("via-http-proxy".into()))
+        .await
+        .unwrap();
+    let _sent = next(&mut session).await;
+    let WsEvent::Message(m) = next(&mut session).await else {
+        panic!("expected message");
+    };
+    assert_eq!(m.data, b"via-http-proxy");
+    assert_eq!(proxy_hits.load(std::sync::atomic::Ordering::SeqCst), 1);
+
+    // With no_proxy matching 127.0.0.1, proxy is bypassed.
+    let mut bypassed = request(&ws_url);
+    bypassed.proxy = ProxySettings {
+        mode: ProxyMode::Manual,
+        url: format!("http://user:pass@{proxy_addr}"),
+        no_proxy: "127.0.0.1".into(),
+    };
+    let mut session2 = connect(bypassed).await.unwrap();
+    assert!(matches!(next(&mut session2).await, WsEvent::Opened { .. }));
+    assert_eq!(proxy_hits.load(std::sync::atomic::Ordering::SeqCst), 1);
+}
+
+#[tokio::test]
+async fn ws_connects_through_socks5_proxy_with_auth() {
+    use crate::model::{ProxyMode, ProxySettings};
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    let (ws_url, _) = echo_server().await;
+    let proxy_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let proxy_addr = proxy_listener.local_addr().unwrap();
+
+    tokio::spawn(async move {
+        if let Ok((mut client, _)) = proxy_listener.accept().await {
+            // Greeting: VER, NMETHODS, METHODS...
+            let mut hdr = [0u8; 2];
+            client.read_exact(&mut hdr).await.unwrap();
+            assert_eq!(hdr[0], 0x05);
+            let mut methods = vec![0u8; usize::from(hdr[1])];
+            client.read_exact(&mut methods).await.unwrap();
+            assert!(methods.contains(&0x02));
+            client.write_all(&[0x05, 0x02]).await.unwrap();
+
+            // RFC 1929 username/password subnegotiation
+            let mut ver_ulen = [0u8; 2];
+            client.read_exact(&mut ver_ulen).await.unwrap();
+            let mut user = vec![0u8; usize::from(ver_ulen[1])];
+            client.read_exact(&mut user).await.unwrap();
+            let mut plen = [0u8; 1];
+            client.read_exact(&mut plen).await.unwrap();
+            let mut pass = vec![0u8; usize::from(plen[0])];
+            client.read_exact(&mut pass).await.unwrap();
+            assert_eq!(user, b"socksuser");
+            assert_eq!(pass, b"sockspass");
+            client.write_all(&[0x01, 0x00]).await.unwrap();
+
+            // CONNECT request
+            let mut req_hdr = [0u8; 4];
+            client.read_exact(&mut req_hdr).await.unwrap();
+            assert_eq!(req_hdr[0], 0x05);
+            assert_eq!(req_hdr[1], 0x01);
+            assert_eq!(req_hdr[3], 0x01); // IPv4 127.0.0.1
+            let mut ip = [0u8; 4];
+            client.read_exact(&mut ip).await.unwrap();
+            let mut port_bytes = [0u8; 2];
+            client.read_exact(&mut port_bytes).await.unwrap();
+            let port = u16::from_be_bytes(port_bytes);
+            let target = std::net::SocketAddrV4::new(std::net::Ipv4Addr::from(ip), port);
+
+            let mut upstream = tokio::net::TcpStream::connect(target).await.unwrap();
+            client
+                .write_all(&[0x05, 0x00, 0x00, 0x01, 127, 0, 0, 1, 0, 0])
+                .await
+                .unwrap();
+            let _ = tokio::io::copy_bidirectional(&mut client, &mut upstream).await;
+        }
+    });
+
+    let mut req = request(&ws_url);
+    req.proxy = ProxySettings {
+        mode: ProxyMode::Manual,
+        url: format!("socks5h://socksuser:sockspass@{proxy_addr}"),
+        no_proxy: String::new(),
+    };
+    let mut session = connect(req).await.unwrap();
+    assert!(matches!(next(&mut session).await, WsEvent::Opened { .. }));
+    session
+        .outgoing
+        .send(WsOutgoing::Text("via-socks5".into()))
+        .await
+        .unwrap();
+    let _sent = next(&mut session).await;
+    let WsEvent::Message(m) = next(&mut session).await else {
+        panic!("expected message");
+    };
+    assert_eq!(m.data, b"via-socks5");
 }

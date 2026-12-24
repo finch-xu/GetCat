@@ -551,6 +551,7 @@ request:
   aws_service_placeholder: execute-api、s3 等
   aws_sigv4_hint: 在傳送前一刻簽章：涵蓋 host、x-amz-* 標頭、Content-Type、你填寫的請求標頭以及請求本文雜湊。multipart 請求本文以 UNSIGNED-PAYLOAD 傳送。
   auth_oauth2: OAuth 2.0
+  auth_jwt_bearer: JWT Bearer
   oauth_grant: 授權方式
   oauth_grant_client_credentials: 用戶端憑證
   oauth_grant_authorization_code: 授權碼（PKCE）
@@ -597,6 +598,7 @@ request:
   auth_add_to_label: 加入位置
   auth_location_header: 請求標頭（Header）
   auth_location_query: 查詢參數（Query）
+  auth_location_cookie: Cookie
   auth_show_secret: 顯示明文
   auth_hide_secret: 隱藏明文
   auth_overridden_hint: Headers 中已設定 "%{header}"，傳送時以 Headers 中的值為準

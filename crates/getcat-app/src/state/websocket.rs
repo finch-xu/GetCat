@@ -278,30 +278,32 @@ impl RequestTab {
         }
         let history_ctx = self.snapshot_history_context(cx);
         let (resolved_draft, _) = self.resolve_effective_draft(self.draft(cx), cx);
-        let request = &settings::current(cx).request;
-        let timeout = match request.timeout_secs {
+        let mut req_settings = settings::current(cx).request.clone();
+        req_settings.proxy = crate::bridge::resolved_proxy(cx);
+        let timeout = match req_settings.timeout_secs {
             0 => DEFAULT_HANDSHAKE_TIMEOUT,
             s => Duration::from_secs(s),
         };
-        let req = match ws::request_from_draft(&resolved_draft, request.verify_tls, timeout) {
-            Ok(req) => req,
-            Err(e) => {
-                let msg = crate::ui::text::error_detail(&e);
-                push_protocol_history(
-                    history_ctx,
-                    None,
-                    None,
-                    Some("connect".into()),
-                    0,
-                    None,
-                    Some(msg.to_string()),
-                    cx,
-                );
-                self.ws.phase = WsPhase::Failed(msg);
-                cx.notify();
-                return;
-            }
-        };
+        let req =
+            match ws::request_from_draft_with_settings(&resolved_draft, &req_settings, timeout) {
+                Ok(req) => req,
+                Err(e) => {
+                    let msg = crate::ui::text::error_detail(&e);
+                    push_protocol_history(
+                        history_ctx,
+                        None,
+                        None,
+                        Some("connect".into()),
+                        0,
+                        None,
+                        Some(msg.to_string()),
+                        cx,
+                    );
+                    self.ws.phase = WsPhase::Failed(msg);
+                    cx.notify();
+                    return;
+                }
+            };
         self.ws.generation += 1;
         let generation = self.ws.generation;
         self.ws.clear_messages();

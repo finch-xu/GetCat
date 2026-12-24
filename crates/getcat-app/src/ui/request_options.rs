@@ -39,7 +39,7 @@ fn tls_label(pref: TlsVersionPref) -> SharedString {
 fn has_extra(options: &RequestOptions) -> bool {
     RequestOptions {
         http_version: HttpVersionPref::Auto,
-        ..*options
+        ..options.clone()
     } != RequestOptions::default()
 }
 
@@ -48,7 +48,7 @@ fn update(tab: &WeakEntity<RequestTab>, cx: &mut App, f: impl FnOnce(&mut Reques
         return;
     };
     tab.update(cx, |t, cx| {
-        let mut options = t.options;
+        let mut options = t.options.clone();
         f(&mut options);
         t.set_options(options, cx);
     });
@@ -74,7 +74,7 @@ fn render_content(tab: &WeakEntity<RequestTab>, cx: &App) -> AnyElement {
     let Some(entity) = tab.upgrade() else {
         return div().into_any_element();
     };
-    let options = entity.read(cx).options;
+    let options = entity.read(cx).options.clone();
 
     let protocol = {
         let tab = tab.clone();

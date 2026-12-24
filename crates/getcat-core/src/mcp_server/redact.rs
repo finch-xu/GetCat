@@ -107,6 +107,12 @@ pub fn redact_auth(auth: &AuthConfig) -> Value {
             client_secret,
             scope,
             redirect_port,
+            username,
+            password,
+            device_auth_url,
+            audience,
+            client_auth_in_body,
+            use_id_token,
         } => json!({
             "kind": "o_auth2",
             "grant": grant,
@@ -116,6 +122,26 @@ pub fn redact_auth(auth: &AuthConfig) -> Value {
             "client_secret": redact_secret_field(client_secret),
             "scope": scope,
             "redirect_port": redirect_port,
+            "username": username,
+            "password": redact_secret_field(password),
+            "device_auth_url": device_auth_url,
+            "audience": audience,
+            "client_auth_in_body": client_auth_in_body,
+            "use_id_token": use_id_token,
+        }),
+        AuthConfig::JwtBearer {
+            algorithm,
+            secret,
+            secret_base64,
+            payload,
+            header_prefix,
+        } => json!({
+            "kind": "jwt_bearer",
+            "algorithm": algorithm,
+            "secret": redact_secret_field(secret),
+            "secret_base64": secret_base64,
+            "payload": payload,
+            "header_prefix": header_prefix,
         }),
     }
 }
@@ -138,8 +164,16 @@ pub fn sanitize_auth_for_codegen(auth: &mut AuthConfig) {
             *secret_key = redact_secret_field(secret_key);
             *session_token = redact_secret_field(session_token);
         }
-        AuthConfig::OAuth2 { client_secret, .. } => {
+        AuthConfig::OAuth2 {
+            client_secret,
+            password,
+            ..
+        } => {
             *client_secret = redact_secret_field(client_secret);
+            *password = redact_secret_field(password);
+        }
+        AuthConfig::JwtBearer { secret, .. } => {
+            *secret = redact_secret_field(secret);
         }
     }
 }

@@ -551,6 +551,7 @@ request:
   aws_service_placeholder: execute-api、s3 など
   aws_sigv4_hint: 送信直前に署名します。host、x-amz-* ヘッダー、Content-Type、入力したヘッダーとボディのハッシュが対象です。multipart ボディは UNSIGNED-PAYLOAD として送信されます。
   auth_oauth2: OAuth 2.0
+  auth_jwt_bearer: JWT Bearer
   oauth_grant: グラントタイプ
   oauth_grant_client_credentials: クライアント資格情報
   oauth_grant_authorization_code: 認可コード（PKCE）
@@ -597,6 +598,7 @@ request:
   auth_add_to_label: 追加先
   auth_location_header: ヘッダー
   auth_location_query: クエリパラメータ
+  auth_location_cookie: Cookie
   auth_show_secret: 値を表示
   auth_hide_secret: 値を隠す
   auth_overridden_hint: Headers に「%{header}」が定義されているため、そちらが優先されます

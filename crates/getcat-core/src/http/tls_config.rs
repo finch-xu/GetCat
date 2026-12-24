@@ -9,8 +9,10 @@
 //! 其余行为与 reqwest 自己构建时保持一致：校验开启时用平台根证书校验器，关闭时接受任何证书
 //! （签名格式仍按算法校验）；ALPN 按 HTTP 版本偏好；客户端证书（mTLS）挂在配置上。
 
+use std::path::PathBuf;
 use std::sync::{Arc, OnceLock};
 
+use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
 use rustls::crypto::cipher::{
     AeadKey, Iv, KeyBlockShape, MessageDecrypter, MessageEncrypter, Tls12AeadAlgorithm,
     Tls13AeadAlgorithm, UnsupportedOperationError,
@@ -19,13 +21,17 @@ use rustls::crypto::{
     ActiveKeyExchange, CompletedKeyExchange, CryptoProvider, GetRandomFailed, SecureRandom,
     SharedSecret, SupportedKxGroup,
 };
+use rustls::pki_types::pem::PemObject;
+use rustls::pki_types::{CertificateDer, PrivateKeyDer, ServerName, UnixTime};
 use rustls::{
-    CipherSuite, CipherSuiteCommon, ConnectionTrafficSecrets, NamedGroup, ProtocolVersion,
-    SupportedCipherSuite, SupportedProtocolVersion, Tls12CipherSuite, Tls13CipherSuite,
+    CipherSuite, CipherSuiteCommon, ConnectionTrafficSecrets, DigitallySignedStruct, NamedGroup,
+    ProtocolVersion, RootCertStore, SignatureScheme, SupportedCipherSuite,
+    SupportedProtocolVersion, Tls12CipherSuite, Tls13CipherSuite,
 };
 
 use super::trace;
-use crate::model::{HttpVersionPref, TlsVersionPref};
+use crate::client_cert;
+use crate::model::{ClientCert, HttpVersionPref, TlsVersionPref};
 
 /// 构建一份 rustls 客户端配置所需的全部选项。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -35,6 +41,8 @@ pub struct TlsOptions {
     /// 是否提供后量子（ML-KEM 混合）密钥交换组
     pub post_quantum: bool,
     pub http: HttpVersionPref,
+    /// Custom Root CA PEM certificate files trusted in addition to OS roots.
+    pub custom_ca_certs: Vec<PathBuf>,
 }
 
 /// 带追踪包装的 CryptoProvider。`post_quantum = false` 时去掉所有 ML-KEM 组。
@@ -164,17 +172,10 @@ pub fn client_config(
     let builder = rustls::ClientConfig::builder_with_provider(provider.clone())
         .with_protocol_versions(versions)
         .map_err(|e| e.to_string())?;
-    let builder = if opts.verify {
-        let verifier =
-            rustls_platform_verifier::Verifier::new(provider).map_err(|e| e.to_string())?;
-        builder
-            .dangerous()
-            .with_custom_certificate_verifier(Arc::new(verifier))
-    } else {
-        builder
-            .dangerous()
-            .with_custom_certificate_verifier(Arc::new(NoVerify(provider)))
-    };
+    let verifier = build_verifier(opts.verify, &opts.custom_ca_certs, provider)?;
+    let builder = builder
+        .dangerous()
+        .with_custom_certificate_verifier(verifier);
     let mut config = match identity_pem {
         Some(pem) => {
             let (chain, key) = parse_identity(pem)?;
@@ -199,40 +200,196 @@ pub(crate) fn plain_rustls_config(
     verify: bool,
     alpn: &[&[u8]],
 ) -> Result<Arc<rustls::ClientConfig>, String> {
+    plain_rustls_config_with(verify, alpn, &[], None)
+}
+
+/// Builds a non-traced `rustls::ClientConfig` supporting custom Root CA PEMs and optional mTLS
+/// client identity PEM. Shared across WebSocket, GraphQL subscriptions, gRPC, and MQTT.
+pub(crate) fn plain_rustls_config_with(
+    verify: bool,
+    alpn: &[&[u8]],
+    custom_ca_certs: &[PathBuf],
+    identity_pem: Option<&[u8]>,
+) -> Result<Arc<rustls::ClientConfig>, String> {
     let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
     let builder = rustls::ClientConfig::builder_with_provider(provider.clone())
         .with_safe_default_protocol_versions()
         .map_err(|e| e.to_string())?;
-    let builder = if verify {
-        let verifier =
-            rustls_platform_verifier::Verifier::new(provider).map_err(|e| e.to_string())?;
-        builder
-            .dangerous()
-            .with_custom_certificate_verifier(Arc::new(verifier))
-    } else {
-        builder
-            .dangerous()
-            .with_custom_certificate_verifier(Arc::new(super::NoVerify(provider)))
+    let verifier = build_verifier(verify, custom_ca_certs, provider)?;
+    let builder = builder
+        .dangerous()
+        .with_custom_certificate_verifier(verifier);
+    let mut config = match identity_pem {
+        Some(pem) => {
+            let (chain, key) = parse_identity(pem)?;
+            builder
+                .with_client_auth_cert(chain, key)
+                .map_err(|e| e.to_string())?
+        }
+        None => builder.with_no_client_auth(),
     };
-    let mut config = builder.with_no_client_auth();
     if !alpn.is_empty() {
         config.alpn_protocols = alpn.iter().map(|p| p.to_vec()).collect();
     }
     Ok(Arc::new(config))
 }
 
+/// Selects and loads the host-matched mTLS client certificate (exact host match wins over wildcard).
+pub(crate) fn select_client_identity(
+    host: &str,
+    client_certs: &[ClientCert],
+) -> Result<Option<Vec<u8>>, String> {
+    let host = host.trim().trim_start_matches('[').trim_end_matches(']');
+    if host.is_empty() || client_certs.is_empty() {
+        return Ok(None);
+    }
+    let exact = client_certs.iter().find(|c| {
+        let pattern = c.host.trim();
+        !pattern.is_empty()
+            && !pattern.starts_with("*.")
+            && client_cert::host_matches(pattern, host)
+    });
+    let chosen = exact.or_else(|| {
+        client_certs
+            .iter()
+            .find(|c| !c.host.trim().is_empty() && client_cert::host_matches(&c.host, host))
+    });
+    match chosen {
+        None => Ok(None),
+        Some(cert) => client_cert::load_identity_pem(cert)
+            .map(Some)
+            .map_err(|e| format!("client certificate ({}) — {e}", cert.host.trim())),
+    }
+}
+
+/// Loads one or more PEM files into a `RootCertStore`. Fails with a descriptive error if any
+/// configured file cannot be read, contains invalid PEM, or has zero certificates.
+pub(crate) fn load_custom_root_store(paths: &[PathBuf]) -> Result<Option<RootCertStore>, String> {
+    if paths.is_empty() {
+        return Ok(None);
+    }
+    let mut store = RootCertStore::empty();
+    for path in paths {
+        if path.as_os_str().is_empty() {
+            return Err("custom CA certificate path is empty".to_string());
+        }
+        let bytes = std::fs::read(path)
+            .map_err(|e| format!("failed to read custom CA '{}': {e}", path.display()))?;
+        let certs = CertificateDer::pem_slice_iter(&bytes)
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|e| format!("failed to parse custom CA PEM '{}': {e}", path.display()))?;
+        if certs.is_empty() {
+            return Err(format!(
+                "custom CA '{}' contains no PEM certificates",
+                path.display()
+            ));
+        }
+        for cert in certs {
+            store.add(cert).map_err(|e| {
+                format!("invalid certificate in custom CA '{}': {e}", path.display())
+            })?;
+        }
+    }
+    Ok(Some(store))
+}
+
+fn build_verifier(
+    verify: bool,
+    custom_ca_certs: &[PathBuf],
+    provider: Arc<CryptoProvider>,
+) -> Result<Arc<dyn ServerCertVerifier>, String> {
+    if !verify {
+        return Ok(Arc::new(NoVerify(provider)));
+    }
+    let platform = Arc::new(
+        rustls_platform_verifier::Verifier::new(provider.clone()).map_err(|e| e.to_string())?,
+    );
+    let Some(custom_store) = load_custom_root_store(custom_ca_certs)? else {
+        return Ok(platform);
+    };
+    let custom = rustls::client::WebPkiServerVerifier::builder_with_provider(
+        Arc::new(custom_store),
+        provider,
+    )
+    .build()
+    .map_err(|e| format!("failed to build custom CA verifier: {e}"))?;
+    Ok(Arc::new(CompositeCertVerifier { custom, platform }))
+}
+
+/// Trusts both user-supplied custom Root CA PEMs (via `WebPkiServerVerifier`) and the OS trust
+/// store (via `rustls-platform-verifier`).
+#[derive(Debug)]
+struct CompositeCertVerifier {
+    custom: Arc<dyn ServerCertVerifier>,
+    platform: Arc<rustls_platform_verifier::Verifier>,
+}
+
+impl ServerCertVerifier for CompositeCertVerifier {
+    fn verify_server_cert(
+        &self,
+        end_entity: &CertificateDer<'_>,
+        intermediates: &[CertificateDer<'_>],
+        server_name: &ServerName<'_>,
+        ocsp_response: &[u8],
+        now: UnixTime,
+    ) -> Result<ServerCertVerified, rustls::Error> {
+        match self.custom.verify_server_cert(
+            end_entity,
+            intermediates,
+            server_name,
+            ocsp_response,
+            now,
+        ) {
+            Ok(verified) => Ok(verified),
+            Err(custom_err) => match self.platform.verify_server_cert(
+                end_entity,
+                intermediates,
+                server_name,
+                ocsp_response,
+                now,
+            ) {
+                Ok(verified) => Ok(verified),
+                Err(platform_err) => {
+                    if matches!(
+                        custom_err,
+                        rustls::Error::InvalidCertificate(rustls::CertificateError::UnknownIssuer)
+                    ) {
+                        Err(platform_err)
+                    } else {
+                        Err(custom_err)
+                    }
+                }
+            },
+        }
+    }
+
+    fn verify_tls12_signature(
+        &self,
+        message: &[u8],
+        cert: &CertificateDer<'_>,
+        dss: &DigitallySignedStruct,
+    ) -> Result<HandshakeSignatureValid, rustls::Error> {
+        self.custom.verify_tls12_signature(message, cert, dss)
+    }
+
+    fn verify_tls13_signature(
+        &self,
+        message: &[u8],
+        cert: &CertificateDer<'_>,
+        dss: &DigitallySignedStruct,
+    ) -> Result<HandshakeSignatureValid, rustls::Error> {
+        self.custom.verify_tls13_signature(message, cert, dss)
+    }
+
+    fn supported_verify_schemes(&self) -> Vec<SignatureScheme> {
+        self.custom.supported_verify_schemes()
+    }
+}
+
 /// PEM（证书链 + 私钥，顺序不限）拆成 rustls 要的形状。
 pub fn parse_identity(
     pem: &[u8],
-) -> Result<
-    (
-        Vec<rustls::pki_types::CertificateDer<'static>>,
-        rustls::pki_types::PrivateKeyDer<'static>,
-    ),
-    String,
-> {
-    use rustls::pki_types::pem::PemObject;
-    use rustls::pki_types::{CertificateDer, PrivateKeyDer};
+) -> Result<(Vec<CertificateDer<'static>>, PrivateKeyDer<'static>), String> {
     let chain = CertificateDer::pem_slice_iter(pem)
         .collect::<Result<Vec<_>, _>>()
         .map_err(|e| format!("invalid certificate PEM: {e}"))?;

@@ -8477,6 +8477,12 @@ fn auth_section_round_trips_masks_and_renders_all_modes(cx: &mut TestAppContext)
             client_secret: "sec".into(),
             scope: "read".into(),
             redirect_port: 8899,
+            username: String::new(),
+            password: String::new(),
+            device_auth_url: String::new(),
+            audience: String::new(),
+            client_auth_in_body: false,
+            use_id_token: false,
         },
         AuthConfig::ApiKey {
             key: "X-API-Key".into(),
@@ -8904,6 +8910,12 @@ fn oauth_draft(base: &str, grant: getcat_core::model::OAuth2Grant) -> RequestDra
             client_secret: "sec".into(),
             scope: String::new(),
             redirect_port: 0,
+            username: String::new(),
+            password: String::new(),
+            device_auth_url: String::new(),
+            audience: String::new(),
+            client_auth_in_body: false,
+            use_id_token: false,
         },
         ..Default::default()
     }
@@ -10729,6 +10741,7 @@ fn runner_persists_oauth_tokens_obtained_during_the_run(cx: &mut TestAppContext)
             getcat_core::auth::oauth2::StoredToken {
                 access_token: "fresh-token".into(),
                 refresh_token: None,
+                id_token: None,
                 expires_at_ms: None,
                 token_type: "Bearer".into(),
                 scope: String::new(),

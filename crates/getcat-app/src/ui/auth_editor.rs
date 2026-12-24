@@ -410,6 +410,12 @@ impl AuthEditor {
                     .as_ref()
                     .and_then(|o| value(&o.redirect_port).trim().parse().ok())
                     .unwrap_or(0),
+                username: String::new(),
+                password: String::new(),
+                device_auth_url: String::new(),
+                audience: String::new(),
+                client_auth_in_body: false,
+                use_id_token: false,
             },
         }
     }
@@ -492,6 +498,7 @@ impl AuthEditor {
                 client_secret,
                 scope,
                 redirect_port,
+                ..
             } => {
                 self.mode = AuthMode::OAuth2;
                 self.oauth_grant = *grant;
@@ -519,6 +526,9 @@ impl AuthEditor {
                 inputs
                     .redirect_port
                     .update(cx, |s, cx| s.set_value(port, window, cx));
+            }
+            AuthConfig::JwtBearer { .. } => {
+                self.mode = AuthMode::Bearer;
             }
         }
         cx.notify();
@@ -664,7 +674,7 @@ impl AuthEditor {
         self.oauth_message = None;
         self.oauth_task = Some(cx.spawn(async move |this, cx| {
             let result = match config.grant {
-                OAuth2Grant::ClientCredentials => {
+                OAuth2Grant::ClientCredentials | OAuth2Grant::Password => {
                     Tokio::spawn_result(cx, async move {
                         Ok(oauth2_flow::fetch_now(&client, &config, &store).await)
                     })
@@ -683,6 +693,19 @@ impl AuthEditor {
                         .await)
                     });
                     if let Ok(url) = rx.await {
+                        cx.update(|cx| cx.open_url(&url));
+                    }
+                    job.await
+                }
+                OAuth2Grant::DeviceCode => {
+                    let (tx, rx) = tokio::sync::oneshot::channel();
+                    let job = Tokio::spawn_result(cx, async move {
+                        Ok(oauth2_flow::authorize_device(&client, &config, &store, tx).await)
+                    });
+                    if let Ok(device) = rx.await {
+                        let url = device
+                            .verification_uri_complete
+                            .unwrap_or(device.verification_uri);
                         cx.update(|cx| cx.open_url(&url));
                     }
                     job.await
@@ -1054,7 +1077,8 @@ impl Render for AuthEditor {
                                                 }
                                             }))
                                             .child(tr!("request.auth_location_header"))
-                                            .child(tr!("request.auth_location_query")),
+                                            .child(tr!("request.auth_location_query"))
+                                            .child(tr!("request.auth_location_cookie")),
                                     ),
                                 ),
                         )
@@ -1242,6 +1266,12 @@ mod tests {
             client_secret: "csec".into(),
             scope: "read".into(),
             redirect_port: 8787,
+            username: String::new(),
+            password: String::new(),
+            device_auth_url: String::new(),
+            audience: String::new(),
+            client_auth_in_body: false,
+            use_id_token: false,
         };
         visual_cx.update(|window, cx| {
             auth.update(cx, |a, cx| {

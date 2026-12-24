@@ -1419,4 +1419,29 @@ mod tests {
             );
         }
     }
+
+    #[test]
+    fn api_key_cookie_merges_into_cookie_header_in_codegen() {
+        let mut d = RequestDraft {
+            method: Method::Get,
+            url: "https://api.example.com/items".into(),
+            headers: vec![KeyValue::new("Cookie", "theme=dark")],
+            auth: crate::model::AuthConfig::ApiKey {
+                key: "api_session".into(),
+                value: "secret-123".into(),
+                location: crate::model::ApiKeyLocation::Cookie,
+            },
+            ..Default::default()
+        };
+        let curl = generate(&d, &[], CodeTarget::Curl).unwrap();
+        assert!(
+            curl.contains("Cookie: theme=dark; api_session=secret-123"),
+            "{curl}"
+        );
+
+        // When no Cookie header exists, creates one cleanly.
+        d.headers.clear();
+        let curl2 = generate(&d, &[], CodeTarget::Curl).unwrap();
+        assert!(curl2.contains("Cookie: api_session=secret-123"), "{curl2}");
+    }
 }

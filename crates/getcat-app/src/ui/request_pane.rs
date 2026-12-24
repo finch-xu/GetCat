@@ -1399,7 +1399,7 @@ impl RequestTab {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let options = self.options;
+        let options = self.options.clone();
         let global = settings::current(cx).request.clone();
         let muted = cx.theme().muted_foreground;
         let border = cx.theme().border;
@@ -1438,7 +1438,7 @@ impl RequestTab {
                         .then(|| raw.parse::<u32>().ok().map(|v| v.clamp(1, 50)))
                         .flatten();
                     tab.update(cx, |t, cx| {
-                        let mut next = t.options;
+                        let mut next = t.options.clone();
                         next.max_redirects = parsed;
                         t.set_options(next, cx);
                     });
@@ -1457,7 +1457,7 @@ impl RequestTab {
                             .then(|| raw.parse::<u64>().ok().map(|v| v.min(3600)))
                             .flatten();
                         tab.update(cx, |t, cx| {
-                            let mut next = t.options;
+                            let mut next = t.options.clone();
                             next.timeout_secs = parsed;
                             t.set_options(next, cx);
                         });
@@ -1507,7 +1507,7 @@ impl RequestTab {
                                 2 => Some(false),
                                 _ => None,
                             };
-                            let mut next = this.options;
+                            let mut next = this.options.clone();
                             on_change(&mut next, next_val);
                             this.set_options(next, cx);
                         }))
@@ -1533,7 +1533,7 @@ impl RequestTab {
                     .accessibility_label(label)
                     .on_click(cx.listener(move |this, val: &bool, _, cx| {
                         let val = *val;
-                        let mut next = this.options;
+                        let mut next = this.options.clone();
                         on_change(&mut next, val);
                         this.set_options(next, cx);
                     }))
@@ -1571,7 +1571,7 @@ impl RequestTab {
             )
             .on_click(cx.listener(|this, ix: &usize, _, cx| {
                 if let Some(pref) = HttpVersionPref::ALL.get(*ix).copied() {
-                    let mut next = this.options;
+                    let mut next = this.options.clone();
                     next.http_version = pref;
                     this.set_options(next, cx);
                 }
@@ -1595,7 +1595,7 @@ impl RequestTab {
             )
             .on_click(cx.listener(|this, ix: &usize, _, cx| {
                 if let Some(pref) = TlsVersionPref::ALL.get(*ix).copied() {
-                    let mut next = this.options;
+                    let mut next = this.options.clone();
                     next.tls_version = pref;
                     this.set_options(next, cx);
                 }
@@ -1788,6 +1788,7 @@ pub(crate) fn auth_kind_label(auth: &AuthConfig) -> SharedString {
         AuthConfig::Digest { .. } => tr!("request.auth_digest"),
         AuthConfig::AwsSigV4 { .. } => tr!("request.auth_aws_sigv4"),
         AuthConfig::OAuth2 { .. } => tr!("request.auth_oauth2"),
+        AuthConfig::JwtBearer { .. } => tr!("request.auth_jwt_bearer"),
         AuthConfig::ApiKey { .. } => tr!("request.auth_api_key"),
     }
 }

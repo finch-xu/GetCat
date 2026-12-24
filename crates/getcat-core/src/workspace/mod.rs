@@ -888,6 +888,10 @@ pub struct WorkspaceOverrides {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub client_certs: Option<Vec<ClientCert>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub custom_ca_certs: Option<Vec<PathBuf>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resolve_overrides: Option<Vec<KeyValue>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub timeout_secs: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub follow_redirects: Option<bool>,
@@ -926,6 +930,12 @@ impl WorkspaceOverrides {
         }
         if let Some(ref certs) = self.client_certs {
             out.client_certs = certs.clone();
+        }
+        if let Some(ref cas) = self.custom_ca_certs {
+            out.custom_ca_certs = cas.clone();
+        }
+        if let Some(ref overrides) = self.resolve_overrides {
+            out.resolve_overrides = overrides.clone();
         }
         if let Some(v) = self.timeout_secs {
             out.timeout_secs = v;

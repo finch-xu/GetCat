@@ -31,6 +31,18 @@ pub struct OAuth2Config {
     pub scope: String,
     /// 授权码模式回调监听的端口；0 表示随机。
     pub redirect_port: u16,
+    /// Username for Resource Owner Password Credentials (ROPC) grant.
+    pub username: String,
+    /// Password for Resource Owner Password Credentials (ROPC) grant.
+    pub password: String,
+    /// Device authorization endpoint URL for RFC 8628 Device Code grant.
+    pub device_auth_url: String,
+    /// Optional OAuth 2.0 `audience` parameter.
+    pub audience: String,
+    /// Send `client_id` & `client_secret` in the form body instead of HTTP Basic Auth.
+    pub client_auth_in_body: bool,
+    /// Prefer `id_token` over `access_token` in the `Authorization` header when present.
+    pub use_id_token: bool,
 }
 
 impl std::fmt::Debug for OAuth2Config {
@@ -55,6 +67,12 @@ impl OAuth2Config {
             client_secret,
             scope,
             redirect_port,
+            username,
+            password,
+            device_auth_url,
+            audience,
+            client_auth_in_body,
+            use_id_token,
         } = auth
         else {
             return None;
@@ -70,21 +88,37 @@ impl OAuth2Config {
             client_secret: client_secret.trim().to_string(),
             scope: scope.trim().to_string(),
             redirect_port: *redirect_port,
+            username: username.trim().to_string(),
+            password: password.clone(),
+            device_auth_url: device_auth_url.trim().to_string(),
+            audience: audience.trim().to_string(),
+            client_auth_in_body: *client_auth_in_body,
+            use_id_token: *use_id_token,
         })
     }
 
-    /// 缓存键：同一授权服务器、同一客户端、同一 scope 共用令牌。
+    /// 缓存键：同一授权服务器、同一客户端、同一 scope（及 audience / ROPC 用户名）共用令牌。
     pub fn fingerprint(&self) -> String {
         let grant = match self.grant {
             OAuth2Grant::ClientCredentials => "client_credentials",
             OAuth2Grant::AuthorizationCode => "authorization_code",
+            OAuth2Grant::Password => "password",
+            OAuth2Grant::DeviceCode => "device_code",
         };
-        let raw = format!(
+        let mut raw = format!(
             "{grant}\n{}\n{}\n{}",
             self.token_url.trim(),
             self.client_id.trim(),
             self.scope.trim()
         );
+        if !self.audience.trim().is_empty() {
+            raw.push('\n');
+            raw.push_str(self.audience.trim());
+        }
+        if self.grant == OAuth2Grant::Password && !self.username.trim().is_empty() {
+            raw.push('\n');
+            raw.push_str(self.username.trim());
+        }
         let digest = Sha256::digest(raw.as_bytes());
         crate::encode_hex(&digest[..16])
     }
@@ -119,6 +153,9 @@ pub struct StoredToken {
     pub access_token: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub refresh_token: Option<String>,
+    /// Optional OIDC `id_token` returned alongside `access_token`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub id_token: Option<String>,
     /// 过期时间（Unix 毫秒）；None 表示服务端没说（视为一直有效，直到被拒）。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub expires_at_ms: Option<i64>,
@@ -267,9 +304,10 @@ pub async fn ensure_token(
     };
     let token = match (refreshed, config.grant) {
         (Some(Ok(token)), _) => token,
-        // 客户端凭证随时可以重新获取，刷新失败也不必打扰用户
+        // 客户端凭证与密码模式随时可以重新获取，刷新失败也不必打扰用户
         (_, OAuth2Grant::ClientCredentials) => fetch_client_credentials(client, config).await?,
-        (Some(Err(failure)), OAuth2Grant::AuthorizationCode) => {
+        (_, OAuth2Grant::Password) => fetch_password(client, config).await?,
+        (Some(Err(failure)), OAuth2Grant::AuthorizationCode | OAuth2Grant::DeviceCode) => {
             // 只有服务端明确拒绝（invalid_grant）才丢掉 refresh_token；网络错误、5xx 等
             // 暂时性失败保留它，下次发送再试
             if failure.rejected
@@ -282,7 +320,9 @@ pub async fn ensure_token(
                 other => other,
             });
         }
-        (None, OAuth2Grant::AuthorizationCode) => return Err(OAuthError::NeedsAuthorization),
+        (None, OAuth2Grant::AuthorizationCode | OAuth2Grant::DeviceCode) => {
+            return Err(OAuthError::NeedsAuthorization);
+        }
     };
     store.put(&fingerprint, token.clone());
     Ok(token)
@@ -307,6 +347,33 @@ pub async fn fetch_client_credentials(
     let mut form = vec![("grant_type", "client_credentials".to_string())];
     if !config.scope.trim().is_empty() {
         form.push(("scope", config.scope.trim().to_string()));
+    }
+    if !config.audience.trim().is_empty() {
+        form.push(("audience", config.audience.trim().to_string()));
+    }
+    token_request(client, config, form, None)
+        .await
+        .map_err(|f| f.error)
+}
+
+/// Resource Owner Password Credentials grant (RFC 6749 §4.3).
+pub async fn fetch_password(
+    client: &Client,
+    config: &OAuth2Config,
+) -> Result<StoredToken, OAuthError> {
+    if config.username.trim().is_empty() {
+        return Err(OAuthError::Config("username is empty".into()));
+    }
+    let mut form = vec![
+        ("grant_type", "password".to_string()),
+        ("username", config.username.trim().to_string()),
+        ("password", config.password.clone()),
+    ];
+    if !config.scope.trim().is_empty() {
+        form.push(("scope", config.scope.trim().to_string()));
+    }
+    if !config.audience.trim().is_empty() {
+        form.push(("audience", config.audience.trim().to_string()));
     }
     token_request(client, config, form, None)
         .await
@@ -369,8 +436,8 @@ impl From<OAuthError> for TokenFailure {
     }
 }
 
-/// 向令牌端点发表单请求。有 client secret 时用 HTTP Basic 认证客户端（RFC 6749 §2.3.1 推荐），
-/// 没有（公共客户端）时把 client_id 放进表单。
+/// 向令牌端点发表单请求。有 client secret 时默认用 HTTP Basic 认证客户端（RFC 6749 §2.3.1），
+/// 若勾选 `client_auth_in_body` 或无 secret（公共客户端）则将凭据放入表单体。
 async fn token_request(
     client: &Client,
     config: &OAuth2Config,
@@ -384,6 +451,9 @@ async fn token_request(
         .header(reqwest::header::ACCEPT, "application/json");
     if secret.is_empty() {
         form.push(("client_id", config.client_id.trim().to_string()));
+    } else if config.client_auth_in_body {
+        form.push(("client_id", config.client_id.trim().to_string()));
+        form.push(("client_secret", secret.to_string()));
     } else {
         builder = builder.basic_auth(
             form_encode(config.client_id.trim()),
@@ -433,10 +503,64 @@ async fn token_request(
         access_token: get("access_token").unwrap_or_default(),
         // 刷新响应可以不带新的 refresh_token，此时沿用旧的（RFC 6749 §6）
         refresh_token: get("refresh_token").or_else(|| previous_refresh.map(str::to_string)),
+        id_token: get("id_token"),
         expires_at_ms,
         token_type: get("token_type").unwrap_or_else(|| "Bearer".into()),
         scope: get("scope").unwrap_or_else(|| config.scope.trim().to_string()),
     })
+}
+
+/// Helper shared with `oauth2_flow` for posting a form with configured client authentication
+/// (Basic Auth or body credentials) and parsing response fields.
+pub(crate) async fn post_oauth_form(
+    client: &Client,
+    url: &str,
+    config: &OAuth2Config,
+    mut form: Vec<(&'static str, String)>,
+) -> Result<(reqwest::StatusCode, BTreeMap<String, String>, String), OAuthError> {
+    let secret = config.client_secret.trim();
+    let mut builder = client
+        .post(url)
+        .header(reqwest::header::ACCEPT, "application/json");
+    if secret.is_empty() {
+        form.push(("client_id", config.client_id.trim().to_string()));
+    } else if config.client_auth_in_body {
+        form.push(("client_id", config.client_id.trim().to_string()));
+        form.push(("client_secret", secret.to_string()));
+    } else {
+        builder = builder.basic_auth(
+            form_encode(config.client_id.trim()),
+            Some(form_encode(secret)),
+        );
+    }
+    let body = url::form_urlencoded::Serializer::new(String::new())
+        .extend_pairs(form.iter().map(|(k, v)| (*k, v.as_str())))
+        .finish();
+    let resp = builder
+        .header(
+            reqwest::header::CONTENT_TYPE,
+            "application/x-www-form-urlencoded",
+        )
+        .body(body)
+        .send()
+        .await
+        .map_err(|e| OAuthError::TokenRequest(e.to_string()))?;
+    let status = resp.status();
+    let is_form = resp
+        .headers()
+        .get(reqwest::header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|ct| ct.contains("x-www-form-urlencoded"));
+    let text = resp
+        .text()
+        .await
+        .map_err(|e| OAuthError::TokenRequest(e.to_string()))?;
+    let fields = parse_fields(&text, is_form);
+    Ok((status, fields, text))
+}
+
+pub(crate) fn truncate_err(s: &str, max: usize) -> String {
+    truncate(s, max)
 }
 
 /// RFC 6749 §2.3.1：Basic 认证里的 client id / secret 先做表单编码。
@@ -471,6 +595,17 @@ fn parse_fields(text: &str, is_form: bool) -> BTreeMap<String, String> {
 
 /// 请求头里用的值：`Bearer <token>`（token_type 大小写各家不一，统一写 Bearer）。
 pub fn authorization_value(token: &StoredToken) -> String {
+    authorization_value_for(token, false)
+}
+
+/// Formats `Bearer <token>`, preferring `id_token` when `use_id_token` is true and present.
+pub fn authorization_value_for(token: &StoredToken, use_id_token: bool) -> String {
+    if use_id_token
+        && let Some(id_token) = token.id_token.as_deref()
+        && !id_token.is_empty()
+    {
+        return format!("Bearer {id_token}");
+    }
     format!("Bearer {}", token.access_token)
 }
 
@@ -489,6 +624,12 @@ mod tests {
             client_secret: "sec".into(),
             scope: "read".into(),
             redirect_port: 0,
+            username: String::new(),
+            password: String::new(),
+            device_auth_url: String::new(),
+            audience: String::new(),
+            client_auth_in_body: false,
+            use_id_token: false,
         }
     }
 
@@ -541,6 +682,7 @@ mod tests {
             StoredToken {
                 access_token: "OLD".into(),
                 refresh_token: Some("RT".into()),
+                id_token: None,
                 expires_at_ms: Some(now_ms() - 1),
                 token_type: "Bearer".into(),
                 scope: "read".into(),
@@ -568,6 +710,7 @@ mod tests {
             StoredToken {
                 access_token: "OLD".into(),
                 refresh_token: Some("RT".into()),
+                id_token: None,
                 expires_at_ms: Some(now_ms() - 1),
                 token_type: "Bearer".into(),
                 scope: String::new(),
@@ -588,6 +731,7 @@ mod tests {
         StoredToken {
             access_token: "OLD".into(),
             refresh_token: Some(rt.into()),
+            id_token: None,
             expires_at_ms: Some(now_ms() - 1),
             token_type: "Bearer".into(),
             scope: String::new(),
@@ -679,6 +823,7 @@ mod tests {
             StoredToken {
                 access_token: "OLD".into(),
                 refresh_token: Some("RT".into()),
+                id_token: None,
                 expires_at_ms: Some(now_ms() - 1),
                 token_type: "Bearer".into(),
                 scope: String::new(),
@@ -719,6 +864,12 @@ mod tests {
             client_secret: "s".into(),
             scope: "x".into(),
             redirect_port: 0,
+            username: String::new(),
+            password: String::new(),
+            device_auth_url: String::new(),
+            audience: String::new(),
+            client_auth_in_body: false,
+            use_id_token: false,
         };
         let mut other_secret = base.clone();
         other_secret.client_secret = "t".into();
@@ -729,5 +880,45 @@ mod tests {
         let mut other_grant = base.clone();
         other_grant.grant = OAuth2Grant::AuthorizationCode;
         assert_ne!(base.fingerprint(), other_grant.fingerprint());
+        let mut other_audience = base.clone();
+        other_audience.audience = "https://api.example.com".into();
+        assert_ne!(base.fingerprint(), other_audience.fingerprint());
+    }
+
+    #[tokio::test]
+    async fn password_grant_sends_credentials_audience_body_auth_and_id_token() {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/token"))
+            .and(body_string_contains("grant_type=password"))
+            .and(body_string_contains("username=alice"))
+            .and(body_string_contains("password=s3cr3t"))
+            .and(body_string_contains("audience=https%3A%2F%2Fapi.example"))
+            .and(body_string_contains("client_id=cid"))
+            .and(body_string_contains("client_secret=sec"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "access_token": "AT-PW",
+                "id_token": "ID-JWT-123",
+                "token_type": "Bearer",
+                "expires_in": 3600
+            })))
+            .expect(1)
+            .mount(&server)
+            .await;
+
+        let mut cfg = config(&server, OAuth2Grant::Password);
+        cfg.username = "alice".into();
+        cfg.password = "s3cr3t".into();
+        cfg.audience = "https://api.example".into();
+        cfg.client_auth_in_body = true;
+        cfg.use_id_token = true;
+
+        let store = TokenStore::default();
+        let token = ensure_token(&client(), &cfg, &store).await.unwrap();
+        assert_eq!(token.access_token, "AT-PW");
+        assert_eq!(token.id_token.as_deref(), Some("ID-JWT-123"));
+        assert_eq!(authorization_value(&token), "Bearer AT-PW");
+        assert_eq!(authorization_value_for(&token, true), "Bearer ID-JWT-123");
+        assert_eq!(authorization_value_for(&token, false), "Bearer AT-PW");
     }
 }

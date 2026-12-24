@@ -509,6 +509,7 @@ mod tests {
             crate::auth::oauth2::StoredToken {
                 access_token: "AT".into(),
                 refresh_token: Some("RT".into()),
+                id_token: None,
                 expires_at_ms: Some(1),
                 token_type: "Bearer".into(),
                 scope: String::new(),

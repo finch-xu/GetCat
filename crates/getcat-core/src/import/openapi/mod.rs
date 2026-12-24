@@ -645,6 +645,12 @@ impl<'a> Cx<'a> {
                         client_secret: String::new(),
                         scope,
                         redirect_port: 0,
+                        username: String::new(),
+                        password: String::new(),
+                        device_auth_url: String::new(),
+                        audience: String::new(),
+                        client_auth_in_body: false,
+                        use_id_token: false,
                     }
                 } else if let Some(flow) = flows.get("authorizationCode") {
                     AuthConfig::OAuth2 {
@@ -655,6 +661,12 @@ impl<'a> Cx<'a> {
                         client_secret: String::new(),
                         scope,
                         redirect_port: 0,
+                        username: String::new(),
+                        password: String::new(),
+                        device_auth_url: String::new(),
+                        audience: String::new(),
+                        client_auth_in_body: false,
+                        use_id_token: false,
                     }
                 } else {
                     self.warn(
@@ -915,7 +927,13 @@ mod tests {
                 client_id: String::new(),
                 client_secret: String::new(),
                 scope: "read write".into(),
-                redirect_port: 0
+                redirect_port: 0,
+                username: String::new(),
+                password: String::new(),
+                device_auth_url: String::new(),
+                audience: String::new(),
+                client_auth_in_body: false,
+                use_id_token: false,
             }
         );
         d["paths"]["/x"]["get"]["security"] = json!([{"oidc": []}]);

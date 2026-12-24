@@ -1800,7 +1800,7 @@ impl RequestTab {
             s3: self.s3_settings.clone(),
             webdav: self.webdav_settings.clone(),
             ws_messages: self.ws_templates.clone(),
-            options: self.options,
+            options: self.options.clone(),
             description: self.description.clone(),
         }
     }
@@ -2118,7 +2118,7 @@ impl RequestTab {
         self.set_options(
             RequestOptions {
                 security_probe: true,
-                ..self.options
+                ..self.options.clone()
             },
             cx,
         );
@@ -2333,7 +2333,7 @@ impl RequestTab {
             });
         }
         self.ws_templates = draft.ws_messages.clone();
-        self.options = draft.options;
+        self.options = draft.options.clone();
         self.prepare_error = None;
         self.unresolved_vars.clear();
         self.refresh_body_hint(cx);
@@ -2414,7 +2414,7 @@ impl RequestTab {
                 return;
             }
         };
-        let request = bridge::send_with_env(cx, req, self.options, env_id, None);
+        let request = bridge::send_with_env(cx, req, self.options.clone(), env_id, None);
         self.gql_schema = SchemaStatus::Loading;
         self.gql_task = Some(cx.spawn(async move |this, cx| {
             let outcome = request.await;
@@ -2761,7 +2761,7 @@ impl RequestTab {
             .then(|| variables::effective_sets(cx, Some(req.url.as_str())));
         let (tx, mut rx) = mpsc::channel::<http::StreamEvent>(64);
         let request_task =
-            bridge::send_since_with_env(cx, req, self.options, env_id, Some(tx), origin);
+            bridge::send_since_with_env(cx, req, self.options.clone(), env_id, Some(tx), origin);
 
         // Shared timestamp of the last `RequestTab` notify emitted by `progress_task` so
         // `tick_task` skips redundant full-tab redraws within the same tick window.

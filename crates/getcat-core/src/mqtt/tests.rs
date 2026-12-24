@@ -170,6 +170,8 @@ async fn mqtt_v311_and_v5_pubsub_roundtrip() {
             },
             verify_tls: false,
             timeout: Duration::from_secs(5),
+            custom_ca_certs: Vec::new(),
+            client_certs: Vec::new(),
         })
         .await
         .unwrap();

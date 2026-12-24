@@ -551,6 +551,7 @@ request:
   aws_service_placeholder: execute-api, s3, …
   aws_sigv4_hint: "La solicitud se firma justo antes de enviarse: se incluyen host, encabezados x-amz-*, Content-Type, tus encabezados y el hash del cuerpo. Los cuerpos multipart se envían como UNSIGNED-PAYLOAD."
   auth_oauth2: OAuth 2.0
+  auth_jwt_bearer: JWT Bearer
   oauth_grant: Tipo de concesión
   oauth_grant_client_credentials: Credenciales de cliente
   oauth_grant_authorization_code: Código de autorización (PKCE)
@@ -597,6 +598,7 @@ request:
   auth_add_to_label: Añadir a
   auth_location_header: Encabezado
   auth_location_query: Parámetros de consulta
+  auth_location_cookie: Cookie
   auth_show_secret: Mostrar secreto
   auth_hide_secret: Ocultar secreto
   auth_overridden_hint: Los encabezados ya definen "%{header}"; ese encabezado tiene prioridad sobre Autenticación

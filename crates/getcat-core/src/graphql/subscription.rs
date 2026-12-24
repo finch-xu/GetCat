@@ -1,5 +1,6 @@
 //! GraphQL Subscriptions client over WebSocket (`graphql-transport-ws` and legacy `graphql-ws`).
 
+use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use futures::{SinkExt, StreamExt};
@@ -8,6 +9,8 @@ use tokio::sync::mpsc;
 use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use tokio_tungstenite::tungstenite::http::{HeaderName, HeaderValue};
+
+use crate::model::{ClientCert, ProxySettings};
 
 /// GraphQL-over-WebSocket subprotocol dialect.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
@@ -38,6 +41,9 @@ pub struct GqlSubRequest {
     pub protocol: GqlSubProtocol,
     pub verify_tls: bool,
     pub timeout: Duration,
+    pub proxy: ProxySettings,
+    pub custom_ca_certs: Vec<PathBuf>,
+    pub client_certs: Vec<ClientCert>,
 }
 
 /// Events emitted from a live GraphQL subscription session.
@@ -109,20 +115,22 @@ pub async fn subscribe(req: GqlSubRequest) -> Result<GqlSubSession, GqlSubError>
         .headers_mut()
         .insert(HeaderName::from_static("sec-websocket-protocol"), proto_val);
 
-    let tls = crate::http::tls_config::plain_rustls_config(req.verify_tls, &[])
-        .map_err(GqlSubError::Connect)?;
     let started = Instant::now();
-    let fut = tokio_tungstenite::connect_async_tls_with_config(
+    let (mut stream, _) = crate::ws::connect_raw_ws(
         http_req,
-        None,
-        true,
-        Some(tokio_tungstenite::Connector::Rustls(tls)),
-    );
-    let (mut stream, _) = match tokio::time::timeout(req.timeout, fut).await {
-        Err(_) => return Err(GqlSubError::Timeout),
-        Ok(Err(e)) => return Err(GqlSubError::Connect(e.to_string())),
-        Ok(Ok(pair)) => pair,
-    };
+        req.verify_tls,
+        &req.proxy,
+        &req.custom_ca_certs,
+        &req.client_certs,
+        req.timeout,
+    )
+    .await
+    .map_err(|e| match e {
+        crate::ws::WsError::Timeout => GqlSubError::Timeout,
+        crate::ws::WsError::InvalidUrl(u) => GqlSubError::InvalidUrl(u),
+        crate::ws::WsError::InvalidHeader(h) => GqlSubError::InvalidHeader(h),
+        other => GqlSubError::Connect(other.to_string()),
+    })?;
 
     let init_msg = match &req.connection_init_payload {
         Some(payload) => json!({ "type": "connection_init", "payload": payload }),
@@ -371,6 +379,9 @@ mod tests {
             protocol: GqlSubProtocol::GraphqlTransportWs,
             verify_tls: false,
             timeout: Duration::from_secs(5),
+            proxy: ProxySettings::default(),
+            custom_ca_certs: Vec::new(),
+            client_certs: Vec::new(),
         })
         .await
         .unwrap();

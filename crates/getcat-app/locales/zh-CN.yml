@@ -551,6 +551,7 @@ request:
   aws_service_placeholder: execute-api、s3 等
   aws_sigv4_hint: 在发送前一刻签名：覆盖 host、x-amz-* 头、Content-Type、你填写的请求头以及请求体哈希。multipart 请求体按 UNSIGNED-PAYLOAD 发送。
   auth_oauth2: OAuth 2.0
+  auth_jwt_bearer: JWT Bearer
   oauth_grant: 授权方式
   oauth_grant_client_credentials: 客户端凭证
   oauth_grant_authorization_code: 授权码（PKCE）
@@ -597,6 +598,7 @@ request:
   auth_add_to_label: 添加位置
   auth_location_header: 请求头（Header）
   auth_location_query: 查询参数（Query）
+  auth_location_cookie: Cookie
   auth_show_secret: 显示明文
   auth_hide_secret: 隐藏明文
   auth_overridden_hint: Headers 中已设置 "%{header}"，发送时以 Headers 中的值为准

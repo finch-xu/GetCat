@@ -1,6 +1,7 @@
 //! gRPC HTTP/2 transport over `h2` + `tokio-rustls` (`aws-lc-rs`), supporting Unary and all
 //! streaming patterns (Server, Client, Bidirectional) plus trailers-only error responses.
 
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -8,12 +9,14 @@ use bytes::Bytes;
 use h2::client::SendRequest;
 use http::{HeaderMap, HeaderName, HeaderValue, Method, Request, Uri};
 use percent_encoding::percent_decode_str;
-use tokio::net::TcpStream;
 use tokio::sync::mpsc;
 use tokio_rustls::TlsConnector;
 
 use super::GrpcError;
 use super::codec::{GrpcFrameDecoder, GrpcMethodKind, GrpcSchema, encode_grpc_frame};
+use crate::http::connect::connect_stream_via_proxy;
+use crate::http::tls_config;
+use crate::model::{ClientCert, ProxySettings};
 
 const CHANNEL_CAP: usize = 256;
 
@@ -172,6 +175,9 @@ pub struct GrpcCallRequest {
     pub verify_tls: bool,
     pub gzip: bool,
     pub timeout: Duration,
+    pub proxy: ProxySettings,
+    pub custom_ca_certs: Vec<PathBuf>,
+    pub client_certs: Vec<ClientCert>,
 }
 
 /// Result of a unary gRPC call (raw or decoded).
@@ -227,25 +233,37 @@ pub struct GrpcStreamSession {
 
 async fn connect_h2(
     endpoint: &GrpcEndpoint,
-    verify_tls: bool,
-    timeout: Duration,
+    req: &GrpcCallRequest,
 ) -> Result<SendRequest<Bytes>, GrpcError> {
-    let connect_fut = TcpStream::connect((endpoint.host.as_str(), endpoint.port));
-    let tcp = match tokio::time::timeout(timeout, connect_fut).await {
+    let connect_fut = connect_stream_via_proxy(
+        &endpoint.host,
+        endpoint.port,
+        endpoint.use_tls,
+        &req.proxy,
+        req.verify_tls,
+        &req.custom_ca_certs,
+    );
+    let stream = match tokio::time::timeout(req.timeout, connect_fut).await {
         Err(_) => return Err(GrpcError::Timeout),
-        Ok(Err(e)) => return Err(GrpcError::Transport(e.to_string())),
+        Ok(Err(e)) => return Err(GrpcError::Transport(e)),
         Ok(Ok(stream)) => stream,
     };
-    let _ = tcp.set_nodelay(true);
 
     if endpoint.use_tls {
-        let cfg = crate::http::tls_config::plain_rustls_config(verify_tls, &[b"h2"])
+        let identity = tls_config::select_client_identity(&endpoint.host, &req.client_certs)
             .map_err(GrpcError::Transport)?;
+        let cfg = tls_config::plain_rustls_config_with(
+            req.verify_tls,
+            &[b"h2"],
+            &req.custom_ca_certs,
+            identity.as_deref(),
+        )
+        .map_err(GrpcError::Transport)?;
         let connector = TlsConnector::from(cfg);
         let server_name = rustls::pki_types::ServerName::try_from(endpoint.host.clone())
             .map_err(|e| GrpcError::InvalidUrl(e.to_string()))?;
-        let tls_fut = connector.connect(server_name, tcp);
-        let tls = match tokio::time::timeout(timeout, tls_fut).await {
+        let tls_fut = connector.connect(server_name, stream);
+        let tls = match tokio::time::timeout(req.timeout, tls_fut).await {
             Err(_) => return Err(GrpcError::Timeout),
             Ok(Err(e)) => return Err(GrpcError::Transport(format!("TLS handshake failed: {e}"))),
             Ok(Ok(s)) => s,
@@ -258,7 +276,7 @@ async fn connect_h2(
         });
         Ok(send_request)
     } else {
-        let (send_request, conn) = h2::client::handshake(tcp)
+        let (send_request, conn) = h2::client::handshake(stream)
             .await
             .map_err(|e| GrpcError::Transport(format!("HTTP/2 handshake failed: {e}")))?;
         tokio::spawn(async move {
@@ -374,7 +392,7 @@ pub async fn invoke_unary_raw(
     let started = Instant::now();
 
     let fut = async {
-        let client = connect_h2(&endpoint, req.verify_tls, req.timeout).await?;
+        let client = connect_h2(&endpoint, req).await?;
         let mut ready = client
             .ready()
             .await
@@ -525,7 +543,7 @@ async fn start_stream_inner(
         req.timeout,
     )?;
     let started = Instant::now();
-    let client = connect_h2(&endpoint, req.verify_tls, req.timeout).await?;
+    let client = connect_h2(&endpoint, &req).await?;
     let keep_client = client.clone();
     let mut ready = client
         .ready()

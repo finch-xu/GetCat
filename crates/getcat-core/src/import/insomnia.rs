@@ -539,6 +539,12 @@ impl Cx {
                     client_secret: field("clientSecret"),
                     scope: field("scope"),
                     redirect_port: 0,
+                    username: String::new(),
+                    password: String::new(),
+                    device_auth_url: String::new(),
+                    audience: String::new(),
+                    client_auth_in_body: false,
+                    use_id_token: false,
                 }
             }
             other => {

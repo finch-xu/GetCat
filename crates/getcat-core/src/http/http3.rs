@@ -44,6 +44,8 @@ pub(crate) struct H3Settings {
     pub proxy: ProxySettings,
     /// 不复用连接
     pub fresh_connection: bool,
+    /// Host DNS resolve overrides.
+    pub resolve_overrides: std::sync::Arc<super::connect::ResolveOverrides>,
 }
 
 type SendRequest = h3::client::SendRequest<h3_quinn::OpenStreams, Bytes>;
@@ -270,14 +272,23 @@ impl H3Client {
         let port = url.port_or_known_default().unwrap_or(443);
 
         trace::dns_start();
-        let resolved = tokio::net::lookup_host((host.as_str(), port)).await;
-        trace::dns_end();
-        // IPv4 优先：TCP 有 happy eyeballs 兜底，QUIC 这里只试一个地址，
-        // 客户端 IPv6 不通时（很常见）会一直等到超时
-        let addr = resolved
-            .map_err(|e| RequestError::Dns(e.to_string()))?
-            .min_by_key(|a| a.is_ipv6())
-            .ok_or_else(|| RequestError::Dns(format!("no address for {host}")))?;
+        let addr =
+            if let Some(overridden) = self.settings.resolve_overrides.lookup(&host, Some(port)) {
+                trace::dns_end();
+                overridden
+                    .into_iter()
+                    .min_by_key(|a| a.is_ipv6())
+                    .ok_or_else(|| RequestError::Dns(format!("no address for {host}")))?
+            } else {
+                let resolved = tokio::net::lookup_host((host.as_str(), port)).await;
+                trace::dns_end();
+                // IPv4 优先：TCP 有 happy eyeballs 兜底，QUIC 这里只试一个地址，
+                // 客户端 IPv6 不通时（很常见）会一直等到超时
+                resolved
+                    .map_err(|e| RequestError::Dns(e.to_string()))?
+                    .min_by_key(|a| a.is_ipv6())
+                    .ok_or_else(|| RequestError::Dns(format!("no address for {host}")))?
+            };
         let endpoint = self.endpoint(addr).await?;
         let config = self.config.clone().map_err(RequestError::Tls)?;
 

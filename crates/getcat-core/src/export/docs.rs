@@ -415,6 +415,7 @@ fn summarize_auth(auth: &AuthConfig) -> Option<String> {
             let loc = match location {
                 ApiKeyLocation::Header => "header",
                 ApiKeyLocation::Query => "query",
+                ApiKeyLocation::Cookie => "cookie",
             };
             Some(format!(
                 "API Key (`{key_name}` in {loc}, value: `{}`)",
@@ -455,6 +456,8 @@ fn summarize_auth(auth: &AuthConfig) -> Option<String> {
             let grant_name = match grant {
                 OAuth2Grant::ClientCredentials => "client_credentials",
                 OAuth2Grant::AuthorizationCode => "authorization_code (PKCE)",
+                OAuth2Grant::Password => "password",
+                OAuth2Grant::DeviceCode => "device_code",
             };
             let mut parts = vec![format!("grant: `{grant_name}`")];
             if !token_url.trim().is_empty() {
@@ -470,6 +473,23 @@ fn summarize_auth(auth: &AuthConfig) -> Option<String> {
                 parts.push(format!("scope: `{}`", scope.trim()));
             }
             Some(format!("OAuth 2.0 ({})", parts.join(", ")))
+        }
+        AuthConfig::JwtBearer {
+            algorithm,
+            secret,
+            header_prefix,
+            ..
+        } => {
+            let prefix = if header_prefix.trim().is_empty() {
+                "Bearer"
+            } else {
+                header_prefix.trim()
+            };
+            Some(format!(
+                "JWT Bearer (alg: `{}`, prefix: `{prefix}`, key: `{}`)",
+                algorithm.as_str(),
+                redact_or_var(secret)
+            ))
         }
     }
 }

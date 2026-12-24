@@ -283,7 +283,7 @@ impl RequestTab {
             0 => DEFAULT_TIMEOUT,
             s => Duration::from_secs(s),
         };
-        let req = mqtt::request_from_draft(&resolved, req_settings.verify_tls, timeout);
+        let req = mqtt::request_from_draft_with_settings(&resolved, req_settings, timeout);
 
         self.mqtt_state.generation = self.mqtt_state.generation.wrapping_add(1);
         let generation = self.mqtt_state.generation;

@@ -231,6 +231,9 @@ pub fn auth_header_name(auth: &AuthConfig) -> Option<String> {
         AuthConfig::OAuth2 { token_url, .. } => {
             (!token_url.trim().is_empty()).then(|| "Authorization".to_string())
         }
+        AuthConfig::JwtBearer { secret, .. } => {
+            (!secret.trim().is_empty()).then(|| "Authorization".to_string())
+        }
     }
 }
 

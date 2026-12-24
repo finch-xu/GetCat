@@ -446,6 +446,9 @@ async fn grpc_unary_gzip_and_error_status_work() {
             verify_tls: false,
             gzip: true,
             timeout: Duration::from_secs(5),
+            proxy: crate::model::ProxySettings::default(),
+            custom_ca_certs: Vec::new(),
+            client_certs: Vec::new(),
         },
     )
     .await
@@ -468,6 +471,9 @@ async fn grpc_unary_gzip_and_error_status_work() {
             verify_tls: false,
             gzip: false,
             timeout: Duration::from_secs(5),
+            proxy: crate::model::ProxySettings::default(),
+            custom_ca_certs: Vec::new(),
+            client_certs: Vec::new(),
         },
     )
     .await
@@ -495,6 +501,9 @@ async fn grpc_streaming_patterns_and_reflection_work() {
             verify_tls: false,
             gzip: false,
             timeout: Duration::from_secs(5),
+            proxy: crate::model::ProxySettings::default(),
+            custom_ca_certs: Vec::new(),
+            client_certs: Vec::new(),
         },
     )
     .await
@@ -526,6 +535,9 @@ async fn grpc_streaming_patterns_and_reflection_work() {
             verify_tls: false,
             gzip: false,
             timeout: Duration::from_secs(5),
+            proxy: crate::model::ProxySettings::default(),
+            custom_ca_certs: Vec::new(),
+            client_certs: Vec::new(),
         },
     )
     .await

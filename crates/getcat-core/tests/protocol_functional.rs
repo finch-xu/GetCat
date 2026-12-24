@@ -114,6 +114,9 @@ async fn functional_grpc_unary_streaming_and_reflection() {
             verify_tls: false,
             gzip: true,
             timeout: Duration::from_secs(5),
+            proxy: getcat_core::model::ProxySettings::default(),
+            custom_ca_certs: Vec::new(),
+            client_certs: Vec::new(),
         },
     )
     .await
@@ -136,6 +139,9 @@ async fn functional_grpc_unary_streaming_and_reflection() {
             verify_tls: false,
             gzip: false,
             timeout: Duration::from_secs(5),
+            proxy: getcat_core::model::ProxySettings::default(),
+            custom_ca_certs: Vec::new(),
+            client_certs: Vec::new(),
         },
     )
     .await
@@ -167,6 +173,9 @@ async fn functional_grpc_unary_streaming_and_reflection() {
             verify_tls: false,
             gzip: false,
             timeout: Duration::from_secs(5),
+            proxy: getcat_core::model::ProxySettings::default(),
+            custom_ca_certs: Vec::new(),
+            client_certs: Vec::new(),
         },
     )
     .await
@@ -214,6 +223,9 @@ async fn functional_grpc_unary_streaming_and_reflection() {
             verify_tls: false,
             gzip: false,
             timeout: Duration::from_secs(5),
+            proxy: getcat_core::model::ProxySettings::default(),
+            custom_ca_certs: Vec::new(),
+            client_certs: Vec::new(),
         },
     )
     .await
@@ -424,6 +436,9 @@ async fn functional_graphql_query_introspection_and_subscription() {
         protocol: GqlSubProtocol::GraphqlTransportWs,
         verify_tls: false,
         timeout: Duration::from_secs(5),
+        proxy: getcat_core::model::ProxySettings::default(),
+        custom_ca_certs: Vec::new(),
+        client_certs: Vec::new(),
     })
     .await
     .unwrap();
@@ -615,6 +630,8 @@ async fn functional_mqtt_v311_and_v5_pubsub() {
             },
             verify_tls: false,
             timeout: Duration::from_secs(5),
+            custom_ca_certs: Vec::new(),
+            client_certs: Vec::new(),
         })
         .await
         .unwrap();
@@ -669,6 +686,8 @@ async fn functional_mqtt_v311_and_v5_pubsub() {
             },
             verify_tls: false,
             timeout: Duration::from_secs(10),
+            custom_ca_certs: Vec::new(),
+            client_certs: Vec::new(),
         })
         .await
         .unwrap();

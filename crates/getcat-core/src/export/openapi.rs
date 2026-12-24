@@ -757,7 +757,7 @@ fn register_security(
 ) -> Option<(String, Vec<String>)> {
     let (base_name, scheme_def, scopes) = match auth {
         AuthConfig::Inherit | AuthConfig::None | AuthConfig::AwsSigV4 { .. } => return None,
-        AuthConfig::Bearer { .. } => (
+        AuthConfig::Bearer { .. } | AuthConfig::JwtBearer { .. } => (
             "bearerAuth".to_string(),
             json!({ "type": "http", "scheme": "bearer" }),
             Vec::new(),
@@ -781,6 +781,7 @@ fn register_security(
             let in_str = match location {
                 ApiKeyLocation::Header => "header",
                 ApiKeyLocation::Query => "query",
+                ApiKeyLocation::Cookie => "cookie",
             };
             (
                 "apiKeyAuth".to_string(),
@@ -809,8 +810,14 @@ fn register_security(
                 scopes_map.insert(s.clone(), json!(""));
             }
             let flow = match grant {
-                OAuth2Grant::ClientCredentials => json!({
+                OAuth2Grant::ClientCredentials | OAuth2Grant::DeviceCode => json!({
                     "clientCredentials": {
+                        "tokenUrl": token_url,
+                        "scopes": Value::Object(scopes_map),
+                    }
+                }),
+                OAuth2Grant::Password => json!({
+                    "password": {
                         "tokenUrl": token_url,
                         "scopes": Value::Object(scopes_map),
                     }
@@ -987,6 +994,12 @@ mod tests {
                     client_secret: "sec".into(),
                     scope: "orders:read orders:write".into(),
                     redirect_port: 0,
+                    username: String::new(),
+                    password: String::new(),
+                    device_auth_url: String::new(),
+                    audience: String::new(),
+                    client_auth_in_body: false,
+                    use_id_token: false,
                 },
                 ..Default::default()
             },

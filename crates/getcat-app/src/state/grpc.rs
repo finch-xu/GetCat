@@ -441,6 +441,7 @@ impl RequestTab {
         if let Ok(http_req) = getcat_core::http::prepare(&resolved) {
             metadata = http_req.headers;
         }
+        let proxy = crate::bridge::resolved_proxy(cx);
         let call_req = GrpcCallRequest {
             url: resolved.url,
             service: resolved.grpc.service.clone(),
@@ -448,9 +449,15 @@ impl RequestTab {
             message_json: resolved.grpc.message.clone(),
             metadata,
             use_tls: resolved.grpc.use_tls,
-            verify_tls: req_settings.verify_tls,
+            verify_tls: resolved
+                .options
+                .verify_tls
+                .unwrap_or(req_settings.verify_tls),
             gzip: resolved.grpc.compression_gzip,
             timeout,
+            proxy,
+            custom_ca_certs: req_settings.custom_ca_certs,
+            client_certs: req_settings.client_certs,
         };
         let kind = self
             .grpc_state

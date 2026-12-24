@@ -1,6 +1,6 @@
 //! HTTP 引擎：把 RequestDraft 变成 reqwest 请求，流式接收响应并上报进度。
 
-mod connect;
+pub(crate) mod connect;
 mod diagnostics;
 #[cfg(test)]
 mod diagnostics_tests;
@@ -38,9 +38,10 @@ pub(crate) use tls_config::NoVerify;
 pub use tls_config::{TlsOptions, client_config, traced_provider};
 pub use trace::{ConnTrace, Hop, Phase, PhaseKind, Timeline, TlsDetails, is_post_quantum_group};
 
-use connect::{TracingLayer, TracingResolver};
+use connect::{ResolveOverrides, TracingLayer, TracingResolver};
 
 use crate::auth::digest;
+use crate::auth::jwt::{self, JwtConfig};
 use crate::auth::oauth2::{self, OAuth2Config, TokenStore};
 use crate::auth::sigv4::{self, SigV4Config};
 use crate::body::spill::{HEAD_BYTES, SpillFile};
@@ -133,6 +134,8 @@ pub struct HttpRequest {
     pub sigv4: Option<SigV4Config>,
     /// OAuth 2.0：发送前取令牌（见 [`oauth2::ensure_token`]）。
     pub oauth2: Option<OAuth2Config>,
+    /// Dynamic JWT Bearer: signed at send time (see [`jwt::sign_jwt`]).
+    pub jwt: Option<JwtConfig>,
     /// 令牌缓存；app 在发送前挂上全局的那份，None 时用一次性的空缓存（每次都重新获取）。
     pub tokens: Option<TokenStore>,
     /// Per-request execution overrides (timeout, redirects, URL encoding, etc.).
@@ -381,6 +384,8 @@ pub struct Client {
     handshakes: Arc<Mutex<HashMap<String, TlsDetails>>>,
     /// 选了 HTTP/3 的 client：请求改由 quinn + h3 发出（reqwest client 仍留给取令牌等旁路请求）
     h3: Option<Arc<http3::H3Client>>,
+    /// Deferred configuration error (e.g. unreadable custom CA PEM or Unix socket on non-Unix).
+    init_error: Option<RequestError>,
 }
 
 impl Client {
@@ -390,6 +395,7 @@ impl Client {
         follow_redirects: bool,
         max_redirects: u32,
         timeout_secs: u64,
+        init_error: Option<RequestError>,
     ) -> Client {
         Client {
             inner,
@@ -399,6 +405,7 @@ impl Client {
             timeout_secs,
             handshakes: Arc::default(),
             h3: None,
+            init_error,
         }
     }
 
@@ -468,6 +475,9 @@ fn build_one(
     // 自动补上。要真的拿到原始压缩字节，得连自动解压一起关。
     let decompress = default_header_enabled(disabled, ACCEPT_ENCODING_KEY);
 
+    let resolve_overrides = Arc::new(ResolveOverrides::from_settings(&settings.resolve_overrides));
+    let mut init_error: Option<RequestError> = None;
+
     let mut builder = reqwest::Client::builder()
         .connect_timeout(CONNECT_TIMEOUT)
         .default_headers(defaults.clone())
@@ -475,7 +485,7 @@ fn build_one(
         .brotli(decompress)
         .zstd(decompress)
         .redirect(redirect)
-        .dns_resolver(TracingResolver)
+        .dns_resolver(TracingResolver::new(resolve_overrides.clone()))
         .connector_layer(TracingLayer)
         // 把对端证书塞进响应的 extensions；不开的话 TlsInfo 根本不会被记录，
         // 「证书」页签也就无从谈起
@@ -490,14 +500,21 @@ fn build_one(
         versions: key.tls_version,
         post_quantum: key.post_quantum,
         http: reqwest_http,
+        custom_ca_certs: settings.custom_ca_certs.clone(),
     };
     match tls_config::client_config(&tls, identity) {
         Ok(config) => builder = builder.tls_backend_preconfigured(config),
         Err(err) => {
-            tracing::warn!(%err, "custom TLS config unavailable; falling back to reqwest defaults");
-            builder = builder.danger_accept_invalid_certs(!effective_verify_tls);
-            if let Some(identity) = identity.and_then(|pem| reqwest::Identity::from_pem(pem).ok()) {
-                builder = builder.identity(identity);
+            if !settings.custom_ca_certs.is_empty() {
+                init_error = Some(RequestError::Tls(err));
+            } else {
+                tracing::warn!(%err, "custom TLS config unavailable; falling back to reqwest defaults");
+                builder = builder.danger_accept_invalid_certs(!effective_verify_tls);
+                if let Some(identity) =
+                    identity.and_then(|pem| reqwest::Identity::from_pem(pem).ok())
+                {
+                    builder = builder.identity(identity);
+                }
             }
         }
     }
@@ -512,7 +529,33 @@ fn build_one(
         // 用完即关：每次请求都新建连接，时间轴能看到完整的 DNS / TCP / TLS
         builder = builder.pool_max_idle_per_host(0);
     }
-    builder = apply_proxy(builder, &settings.proxy);
+    let unix_socket = key.unix_socket.trim();
+    if !unix_socket.is_empty() {
+        if effective_http == HttpVersionPref::Http3 {
+            init_error.get_or_insert_with(|| {
+                RequestError::Unsupported(
+                    "HTTP/3 is not supported over Unix domain sockets".to_string(),
+                )
+            });
+            builder = apply_proxy(builder, &settings.proxy);
+        } else {
+            #[cfg(unix)]
+            {
+                builder = builder.unix_socket(unix_socket).no_proxy();
+            }
+            #[cfg(not(unix))]
+            {
+                init_error.get_or_insert_with(|| {
+                    RequestError::Unsupported(
+                        "Unix domain sockets are not supported on this platform".to_string(),
+                    )
+                });
+                builder = apply_proxy(builder, &settings.proxy);
+            }
+        }
+    } else {
+        builder = apply_proxy(builder, &settings.proxy);
+    }
     let effective_jar = if key.disable_cookies { None } else { jar };
     if let Some(jar) = effective_jar {
         // 开关在罐上而不是这里：关掉 cookie 时 client 照样挂着罐，由罐自己不存不发，
@@ -526,6 +569,7 @@ fn build_one(
         settings.follow_redirects,
         settings.max_redirects,
         settings.timeout_secs,
+        init_error,
     );
     if effective_http == HttpVersionPref::Http3 {
         let tls = TlsOptions {
@@ -540,6 +584,7 @@ fn build_one(
             defaults: defaults.clone(),
             proxy: settings.proxy.clone(),
             fresh_connection: key.fresh_connection,
+            resolve_overrides,
         };
         client.h3 = Some(Arc::new(http3::H3Client::new(
             tls_config::client_config(&tls, identity),
@@ -610,7 +655,7 @@ impl HttpClients {
         let key = key.into();
         let mut built = self.inner.built.lock().unwrap_or_else(|e| e.into_inner());
         built
-            .entry(key)
+            .entry(key.clone())
             .or_insert_with(|| {
                 build_one(
                     &self.inner.settings,
@@ -644,6 +689,7 @@ pub fn check_identity_pem(pem: &[u8]) -> Result<(), String> {
         versions: TlsVersionPref::Auto,
         post_quantum: true,
         http: HttpVersionPref::Auto,
+        custom_ca_certs: Vec::new(),
     };
     tls_config::client_config(&opts, Some(pem)).map(|_| ())
 }
@@ -706,6 +752,7 @@ pub fn prepare(draft: &RequestDraft) -> Result<HttpRequest, RequestError> {
     let mut digest = None;
     let mut sigv4 = None;
     let mut oauth = None;
+    let mut jwt = None;
     match &draft.auth {
         // 继承应在合成有效请求时解析掉；漏到这里就按无鉴权处理
         AuthConfig::Inherit | AuthConfig::None => {}
@@ -759,6 +806,23 @@ pub fn prepare(draft: &RequestDraft) -> Result<HttpRequest, RequestError> {
                 oauth = OAuth2Config::from_auth(&draft.auth);
             }
         }
+        AuthConfig::JwtBearer {
+            algorithm,
+            secret,
+            secret_base64,
+            payload,
+            header_prefix,
+        } => {
+            if !secret.trim().is_empty() && !has_header(&headers, "authorization") {
+                jwt = Some(JwtConfig {
+                    algorithm: *algorithm,
+                    secret: secret.clone(),
+                    secret_base64: *secret_base64,
+                    payload: payload.clone(),
+                    header_prefix: header_prefix.clone(),
+                });
+            }
+        }
         AuthConfig::ApiKey {
             key,
             value,
@@ -779,6 +843,36 @@ pub fn prepare(draft: &RequestDraft) -> Result<HttpRequest, RequestError> {
                     }
                     ApiKeyLocation::Query => {
                         url.query_pairs_mut().append_pair(key, value);
+                    }
+                    ApiKeyLocation::Cookie => {
+                        let value = value.trim();
+                        let pair = format!("{key}={value}");
+                        HeaderValue::from_str(&pair)
+                            .map_err(|_| RequestError::InvalidHeader("Cookie".to_string()))?;
+                        if let Some((_, existing)) = headers
+                            .iter_mut()
+                            .find(|(k, _)| k.eq_ignore_ascii_case("cookie"))
+                        {
+                            let already_present = existing.split(';').any(|part| {
+                                part.trim()
+                                    .split_once('=')
+                                    .is_some_and(|(name, _)| name.trim() == key)
+                            });
+                            if !already_present {
+                                let trimmed = existing.trim_end_matches(';').trim_end();
+                                let merged = if trimmed.is_empty() {
+                                    pair
+                                } else {
+                                    format!("{trimmed}; {pair}")
+                                };
+                                HeaderValue::from_str(&merged).map_err(|_| {
+                                    RequestError::InvalidHeader("Cookie".to_string())
+                                })?;
+                                *existing = merged;
+                            }
+                        } else {
+                            headers.push(("Cookie".to_string(), pair));
+                        }
                     }
                 }
             }
@@ -862,8 +956,9 @@ pub fn prepare(draft: &RequestDraft) -> Result<HttpRequest, RequestError> {
         digest,
         sigv4,
         oauth2: oauth,
+        jwt,
         tokens: None,
-        options: draft.options,
+        options: draft.options.clone(),
     })
 }
 
@@ -1248,15 +1343,22 @@ impl Incoming {
     }
 }
 
-/// 发送前的鉴权准备：OAuth 2.0 取令牌、AWS SigV4 签名。
+/// 发送前的鉴权准备：OAuth 2.0 取令牌、动态 JWT 签名、AWS SigV4 签名。
 async fn authorize(client: &Client, req: &mut HttpRequest) -> Result<(), RequestError> {
     if let Some(config) = req.oauth2.take() {
         let store = req.tokens.take().unwrap_or_default();
         let token = oauth2::ensure_token(client, &config, &store).await?;
         req.headers.push((
             "Authorization".to_string(),
-            oauth2::authorization_value(&token),
+            oauth2::authorization_value_for(&token, config.use_id_token),
         ));
+    }
+    if let Some(config) = req.jwt.take() {
+        let token = jwt::sign_jwt(&config).map_err(|e| RequestError::Other(e.to_string()))?;
+        let value = jwt::authorization_header_value(&config.header_prefix, &token);
+        HeaderValue::from_str(&value)
+            .map_err(|_| RequestError::InvalidHeader("Authorization".to_string()))?;
+        req.headers.push(("Authorization".to_string(), value));
     }
     if let Some(config) = req.sigv4.take() {
         sign_sigv4(req, &config).await?;
@@ -1396,6 +1498,10 @@ fn expects_sse(req: &HttpRequest) -> bool {
 /// 把 `HttpRequest` 变成 reqwest 请求并发出，只等到响应头。选了 HTTP/3 的 client
 /// 同样用 reqwest 的 builder 组装请求（头、multipart、文件流），最后一步交给 quinn + h3。
 async fn send_once(client: &Client, req: HttpRequest) -> Result<Incoming, RequestError> {
+    if let Some(err) = &client.init_error {
+        return Err(err.clone());
+    }
+    let target_port = req.url.port_or_known_default();
     let mut builder = client.request(to_reqwest_method(req.method), req.url.clone());
 
     // multipart 的 Content-Type 含 boundary，只能由 reqwest 生成；reqwest 的 header() 是 append 语义，
@@ -1492,7 +1598,9 @@ async fn send_once(client: &Client, req: HttpRequest) -> Result<Incoming, Reques
     trace::begin_hop(req.url.as_str());
     let resp = match &client.h3 {
         Some(h3) => Box::pin(h3.send(builder.build()?)).await?,
-        None => Incoming::from_reqwest(builder.send().await?),
+        None => {
+            Incoming::from_reqwest(connect::scope_target_port(target_port, builder.send()).await?)
+        }
     };
     trace::response_headers(resp.status.as_u16());
     Ok(resp)
@@ -2759,6 +2867,12 @@ mod tests {
             client_secret: "s".into(),
             scope: String::new(),
             redirect_port: 0,
+            username: String::new(),
+            password: String::new(),
+            device_auth_url: String::new(),
+            audience: String::new(),
+            client_auth_in_body: false,
+            use_id_token: false,
         };
         let store = TokenStore::default();
         for _ in 0..2 {
@@ -2783,6 +2897,12 @@ mod tests {
             client_secret: String::new(),
             scope: String::new(),
             redirect_port: 0,
+            username: String::new(),
+            password: String::new(),
+            device_auth_url: String::new(),
+            audience: String::new(),
+            client_auth_in_body: false,
+            use_id_token: false,
         };
         let err = run(&d).await.unwrap_err();
         assert_eq!(
@@ -3480,5 +3600,276 @@ mod tests {
             .await
             .unwrap_err();
         assert!(err.to_string().contains("too many redirects"), "{err}");
+    }
+
+    #[test]
+    fn api_key_cookie_merges_and_respects_manual_override() {
+        let mut d = draft(Method::Get, "https://example.com/api".into());
+        d.auth = AuthConfig::ApiKey {
+            key: "sid".into(),
+            value: "abc".into(),
+            location: ApiKeyLocation::Cookie,
+        };
+        let req = prepare(&d).unwrap();
+        assert!(req.headers.contains(&("Cookie".into(), "sid=abc".into())));
+
+        // Merges cleanly into existing Cookie header.
+        d.headers = vec![KeyValue::new("Cookie", "lang=en")];
+        let req2 = prepare(&d).unwrap();
+        assert!(
+            req2.headers
+                .contains(&("Cookie".into(), "lang=en; sid=abc".into())),
+            "{:?}",
+            req2.headers
+        );
+
+        // Does not duplicate when user already set the same cookie name manually.
+        d.headers = vec![KeyValue::new("Cookie", "sid=manual; lang=en")];
+        let req3 = prepare(&d).unwrap();
+        assert!(
+            req3.headers
+                .contains(&("Cookie".into(), "sid=manual; lang=en".into())),
+            "{:?}",
+            req3.headers
+        );
+    }
+
+    #[tokio::test]
+    async fn jwt_bearer_signs_dynamically_at_send_time() {
+        use base64::Engine as _;
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/protected"))
+            .respond_with(ResponseTemplate::new(200))
+            .mount(&server)
+            .await;
+
+        let mut d = draft(Method::Get, format!("{}/protected", server.uri()));
+        d.auth = AuthConfig::JwtBearer {
+            algorithm: crate::model::JwtAlgorithm::Hs256,
+            secret: "my-hmac-secret".into(),
+            secret_base64: false,
+            payload: r#"{"sub":"cat-1"}"#.into(),
+            header_prefix: "Bearer".into(),
+        };
+        let resp = run(&d).await.unwrap();
+        assert_eq!(resp.meta.status, 200);
+
+        let received = &server.received_requests().await.unwrap()[0];
+        let auth = received.headers["authorization"].to_str().unwrap();
+        let token = auth.strip_prefix("Bearer ").expect("Bearer prefix");
+        let parts: Vec<&str> = token.split('.').collect();
+        assert_eq!(parts.len(), 3);
+        let sig = base64::engine::general_purpose::URL_SAFE_NO_PAD
+            .decode(parts[2])
+            .unwrap();
+        let key = aws_lc_rs::hmac::Key::new(aws_lc_rs::hmac::HMAC_SHA256, b"my-hmac-secret");
+        aws_lc_rs::hmac::verify(&key, format!("{}.{}", parts[0], parts[1]).as_bytes(), &sig)
+            .unwrap();
+    }
+
+    #[tokio::test]
+    async fn oauth2_use_id_token_sends_id_token_in_authorization_header() {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/token"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "access_token": "AT-VAL",
+                "id_token": "ID-TOKEN-VAL",
+                "expires_in": 3600
+            })))
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/api"))
+            .and(header("authorization", "Bearer ID-TOKEN-VAL"))
+            .respond_with(ResponseTemplate::new(200))
+            .expect(1)
+            .mount(&server)
+            .await;
+
+        let mut d = draft(Method::Get, format!("{}/api", server.uri()));
+        d.auth = AuthConfig::OAuth2 {
+            grant: crate::model::OAuth2Grant::Password,
+            token_url: format!("{}/token", server.uri()),
+            auth_url: String::new(),
+            client_id: "cid".into(),
+            client_secret: "sec".into(),
+            scope: "openid".into(),
+            redirect_port: 0,
+            username: "bob".into(),
+            password: "pw".into(),
+            device_auth_url: String::new(),
+            audience: "https://api.test".into(),
+            client_auth_in_body: true,
+            use_id_token: true,
+        };
+        let resp = run(&d).await.unwrap();
+        assert_eq!(resp.meta.status, 200);
+    }
+
+    #[tokio::test]
+    async fn custom_root_ca_trusts_local_https_server_and_rejects_bad_ca_file() {
+        use rcgen::{BasicConstraints, CertificateParams, DnType, IsCa, Issuer, KeyPair};
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let ca_key = KeyPair::generate().unwrap();
+        let mut ca_params = CertificateParams::new(Vec::<String>::new()).unwrap();
+        ca_params.is_ca = IsCa::Ca(BasicConstraints::Unconstrained);
+        ca_params
+            .distinguished_name
+            .push(DnType::CommonName, "GetCat Custom CA");
+        let ca_cert = ca_params.self_signed(&ca_key).unwrap();
+        let issuer = Issuer::new(ca_params, ca_key);
+
+        let srv_key = KeyPair::generate().unwrap();
+        let srv_cert = CertificateParams::new(vec!["localhost".to_string()])
+            .unwrap()
+            .signed_by(&srv_key, &issuer)
+            .unwrap();
+
+        let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
+        let srv_cfg = rustls::ServerConfig::builder_with_provider(provider)
+            .with_safe_default_protocol_versions()
+            .unwrap()
+            .with_no_client_auth()
+            .with_single_cert(
+                vec![srv_cert.der().clone()],
+                rustls::pki_types::PrivateKeyDer::Pkcs8(srv_key.serialize_der().into()),
+            )
+            .unwrap();
+        let acceptor = tokio_rustls::TlsAcceptor::from(Arc::new(srv_cfg));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        tokio::spawn(async move {
+            while let Ok((tcp, _)) = listener.accept().await {
+                let acceptor = acceptor.clone();
+                tokio::spawn(async move {
+                    let Ok(mut tls) = acceptor.accept(tcp).await else {
+                        return;
+                    };
+                    let mut buf = [0u8; 4096];
+                    let _ = tls.read(&mut buf).await;
+                    let _ = tls
+                        .write_all(
+                            b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok",
+                        )
+                        .await;
+                    let _ = tls.shutdown().await;
+                });
+            }
+        });
+
+        let dir = tempfile::tempdir().unwrap();
+        let ca_path = dir.path().join("custom-ca.pem");
+        std::fs::write(&ca_path, ca_cert.pem()).unwrap();
+
+        let d = draft(Method::Get, format!("https://localhost:{port}/"));
+
+        // Without custom CA: verification fails.
+        let default_settings = RequestSettings {
+            verify_tls: true,
+            proxy: ProxySettings {
+                mode: ProxyMode::None,
+                ..Default::default()
+            },
+            ..RequestSettings::default()
+        };
+        let err = execute(
+            &build_client_with(&default_settings),
+            prepare(&d).unwrap(),
+            None,
+        )
+        .await
+        .unwrap_err();
+        assert!(matches!(err, RequestError::Tls(_)), "{err:?}");
+
+        // With custom CA: verification succeeds!
+        let with_ca = RequestSettings {
+            custom_ca_certs: vec![ca_path],
+            ..default_settings.clone()
+        };
+        let resp = execute(&build_client_with(&with_ca), prepare(&d).unwrap(), None)
+            .await
+            .unwrap();
+        assert_eq!(resp.meta.status, 200);
+        assert_eq!(resp.body.memory().unwrap(), b"ok");
+
+        // Unreadable custom CA path returns a clear TLS error.
+        let bad_ca = RequestSettings {
+            custom_ca_certs: vec![dir.path().join("missing-ca.pem")],
+            ..default_settings
+        };
+        let err = execute(&build_client_with(&bad_ca), prepare(&d).unwrap(), None)
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(err, RequestError::Tls(ref msg) if msg.contains("missing-ca.pem")),
+            "{err:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn host_resolve_override_routes_unresolvable_domain_to_local_server() {
+        let server = MockServer::start().await;
+        let port = server.address().port();
+        Mock::given(method("GET"))
+            .and(path("/resolved"))
+            .respond_with(ResponseTemplate::new(200).set_body_string("routed"))
+            .mount(&server)
+            .await;
+
+        let settings = RequestSettings {
+            proxy: ProxySettings {
+                mode: ProxyMode::None,
+                ..Default::default()
+            },
+            resolve_overrides: vec![KeyValue::new(
+                format!("getcat-override.invalid:{port}"),
+                "127.0.0.1",
+            )],
+            ..RequestSettings::default()
+        };
+        let client = build_client_with(&settings);
+        let d = draft(
+            Method::Get,
+            format!("http://getcat-override.invalid:{port}/resolved"),
+        );
+        let resp = execute(&client, prepare(&d).unwrap(), None).await.unwrap();
+        assert_eq!(resp.meta.status, 200);
+        assert_eq!(resp.body.memory().unwrap(), b"routed");
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn unix_domain_socket_transport_sends_http_request() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let dir = tempfile::tempdir().unwrap();
+        let sock_path = dir.path().join("getcat-test.sock");
+        let listener = tokio::net::UnixListener::bind(&sock_path).unwrap();
+
+        tokio::spawn(async move {
+            if let Ok((mut stream, _)) = listener.accept().await {
+                let mut buf = [0u8; 4096];
+                let n = stream.read(&mut buf).await.unwrap_or(0);
+                let req_text = String::from_utf8_lossy(&buf[..n]);
+                assert!(req_text.starts_with("GET /unix-ping "), "{req_text}");
+                let _ = stream
+                    .write_all(
+                        b"HTTP/1.1 200 OK\r\nContent-Length: 9\r\nConnection: close\r\n\r\nunix-pong",
+                    )
+                    .await;
+                let _ = stream.shutdown().await;
+            }
+        });
+
+        let mut d = draft(Method::Get, "http://localhost/unix-ping".into());
+        d.options.unix_socket = sock_path.to_string_lossy().into_owned();
+        let clients = build_clients();
+        let client = clients.get(d.options.client_key());
+        let resp = execute(&client, prepare(&d).unwrap(), None).await.unwrap();
+        assert_eq!(resp.meta.status, 200);
+        assert_eq!(resp.body.memory().unwrap(), b"unix-pong");
     }
 }

@@ -1138,13 +1138,38 @@ pub fn resolve_draft_with_config(
             client_id,
             client_secret,
             scope,
+            username,
+            password,
+            device_auth_url,
+            audience,
             ..
         } => {
-            for field in [token_url, auth_url, client_id, client_secret, scope] {
+            for field in [
+                token_url,
+                auth_url,
+                client_id,
+                client_secret,
+                scope,
+                username,
+                password,
+                device_auth_url,
+                audience,
+            ] {
                 r.resolve_in(field);
             }
         }
+        AuthConfig::JwtBearer {
+            secret,
+            payload,
+            header_prefix,
+            ..
+        } => {
+            r.resolve_in(secret);
+            r.resolve_json_with_comments(payload);
+            r.resolve_in(header_prefix);
+        }
     }
+    r.resolve_in(&mut out.options.unix_socket);
     match &mut out.body {
         BodyKind::None => {}
         BodyKind::Raw {
@@ -1387,13 +1412,38 @@ pub fn collect_draft_response_tokens(
             client_id,
             client_secret,
             scope,
+            username,
+            password,
+            device_auth_url,
+            audience,
             ..
         } => {
-            for field in [token_url, auth_url, client_id, client_secret, scope] {
+            for field in [
+                token_url,
+                auth_url,
+                client_id,
+                client_secret,
+                scope,
+                username,
+                password,
+                device_auth_url,
+                audience,
+            ] {
                 scan!(field);
             }
         }
+        AuthConfig::JwtBearer {
+            secret,
+            payload,
+            header_prefix,
+            ..
+        } => {
+            scan!(secret);
+            scan_json!(payload);
+            scan!(header_prefix);
+        }
     }
+    scan!(&draft.options.unix_socket);
     match &draft.body {
         BodyKind::None => {}
         BodyKind::Raw {
@@ -2669,5 +2719,86 @@ mod tests {
         );
         // PARENT_KEY is still missing (inherited from parent), while SHARED_KEY is satisfied by child.
         assert_eq!(eff.missing_secrets, vec!["PARENT_KEY"]);
+    }
+
+    #[test]
+    fn jwt_oauth2_and_unix_socket_fields_resolve_variables() {
+        let globals = vars(&[
+            ("sec", "my-secret"),
+            ("sub", "u-1"),
+            ("pref", "JWT"),
+            ("sock", "/tmp/api.sock"),
+            ("user", "alice"),
+            ("pass", "pw"),
+            ("dev_url", "https://auth.test/device"),
+            ("aud", "https://api.test"),
+        ]);
+        let ctx = VarContext::new(&globals, &[], &[]);
+
+        let jwt_draft = RequestDraft {
+            url: "https://api.test/v1".into(),
+            auth: AuthConfig::JwtBearer {
+                algorithm: crate::model::JwtAlgorithm::Hs256,
+                secret: "{{sec}}".into(),
+                secret_base64: false,
+                payload: r#"{"sub":"{{sub}}"}"#.into(),
+                header_prefix: "{{pref}}".into(),
+            },
+            options: crate::model::RequestOptions {
+                unix_socket: "{{sock}}".into(),
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let resolved = resolve_draft(jwt_draft, &ctx);
+        assert!(resolved.unresolved.is_empty());
+        assert_eq!(resolved.draft.options.unix_socket, "/tmp/api.sock");
+        assert_eq!(
+            resolved.draft.auth,
+            AuthConfig::JwtBearer {
+                algorithm: crate::model::JwtAlgorithm::Hs256,
+                secret: "my-secret".into(),
+                secret_base64: false,
+                payload: r#"{"sub":"u-1"}"#.into(),
+                header_prefix: "JWT".into(),
+            }
+        );
+
+        let oauth_draft = RequestDraft {
+            url: "https://api.test/v1".into(),
+            auth: AuthConfig::OAuth2 {
+                grant: crate::model::OAuth2Grant::DeviceCode,
+                token_url: "https://auth.test/token".into(),
+                auth_url: String::new(),
+                client_id: "cid".into(),
+                client_secret: String::new(),
+                scope: String::new(),
+                redirect_port: 0,
+                username: "{{user}}".into(),
+                password: "{{pass}}".into(),
+                device_auth_url: "{{dev_url}}".into(),
+                audience: "{{aud}}".into(),
+                client_auth_in_body: true,
+                use_id_token: true,
+            },
+            ..Default::default()
+        };
+        let resolved_oauth = resolve_draft(oauth_draft, &ctx);
+        assert!(resolved_oauth.unresolved.is_empty());
+        match resolved_oauth.draft.auth {
+            AuthConfig::OAuth2 {
+                username,
+                password,
+                device_auth_url,
+                audience,
+                ..
+            } => {
+                assert_eq!(username, "alice");
+                assert_eq!(password, "pw");
+                assert_eq!(device_auth_url, "https://auth.test/device");
+                assert_eq!(audience, "https://api.test");
+            }
+            other => panic!("unexpected: {other:?}"),
+        }
     }
 }

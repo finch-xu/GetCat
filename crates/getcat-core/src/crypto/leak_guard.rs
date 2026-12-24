@@ -97,13 +97,26 @@ pub fn scan_request_draft(draft: &RequestDraft) -> Vec<LeakFinding> {
                 &mut findings,
             );
         }
-        AuthConfig::OAuth2 { client_secret, .. } => {
+        AuthConfig::OAuth2 {
+            client_secret,
+            password,
+            ..
+        } => {
             check_auth_field(
                 "Auth: OAuth2 Client Secret",
                 client_secret,
                 "OAUTH_CLIENT_SECRET",
                 &mut findings,
             );
+            check_auth_field(
+                "Auth: OAuth2 Password",
+                password,
+                "OAUTH_PASSWORD",
+                &mut findings,
+            );
+        }
+        AuthConfig::JwtBearer { secret, .. } => {
+            check_auth_field("Auth: JWT Secret", secret, "JWT_SECRET", &mut findings);
         }
     }
 

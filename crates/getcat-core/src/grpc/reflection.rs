@@ -211,6 +211,9 @@ async fn fetch_with_service(
         verify_tls,
         gzip: false,
         timeout,
+        proxy: crate::model::ProxySettings::default(),
+        custom_ca_certs: Vec::new(),
+        client_certs: Vec::new(),
     };
 
     let mut session = start_stream_raw(req, None, false).await?;

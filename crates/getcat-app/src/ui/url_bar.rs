@@ -102,7 +102,7 @@ impl RequestTab {
     pub fn render_url_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let this = cx.entity().downgrade();
         let options_owner = this.clone();
-        let options = self.options;
+        let options = self.options.clone();
         // 取消请求不是破坏性提交：按设计指南用 outline，danger 只留给删除类动作
         //
         // 发送中按钮原位换成「转圈 + 取消 · 实时耗时」：一眼看出还在等、等了多久，点一下就停。

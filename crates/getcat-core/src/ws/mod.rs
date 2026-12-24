@@ -1,9 +1,15 @@
 //! WebSocket 连接（会话内，不落盘）。
 
+use std::path::PathBuf;
 use std::time::Duration;
 
 use tokio::sync::mpsc;
 use tokio_tungstenite::tungstenite::Message;
+use tokio_tungstenite::tungstenite::handshake::client::Response as WsResponse;
+
+use crate::http::connect::{TransportStream, connect_stream_via_proxy};
+use crate::http::tls_config;
+use crate::model::{ClientCert, ProxySettings, RequestSettings};
 
 /// 一次连接的参数；`headers` 已是合成好的握手头（含鉴权注入的头）。
 #[derive(Debug, Clone)]
@@ -12,6 +18,9 @@ pub struct WsRequest {
     pub headers: Vec<(String, String)>,
     pub verify_tls: bool,
     pub timeout: Duration,
+    pub proxy: ProxySettings,
+    pub custom_ca_certs: Vec<PathBuf>,
+    pub client_certs: Vec<ClientCert>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -110,7 +119,25 @@ pub fn request_from_draft(
         headers: prepared.headers,
         verify_tls,
         timeout,
+        proxy: ProxySettings::default(),
+        custom_ca_certs: Vec::new(),
+        client_certs: Vec::new(),
     })
+}
+
+/// Builds a [`WsRequest`] from a resolved draft and workspace [`RequestSettings`], carrying proxy,
+/// custom Root CA PEMs, and host-matched mTLS client certificates.
+pub fn request_from_draft_with_settings(
+    draft: &crate::model::RequestDraft,
+    settings: &RequestSettings,
+    timeout: Duration,
+) -> Result<WsRequest, crate::http::RequestError> {
+    let verify_tls = draft.options.verify_tls.unwrap_or(settings.verify_tls);
+    let mut req = request_from_draft(draft, verify_tls, timeout)?;
+    req.proxy = settings.proxy.clone();
+    req.custom_ca_certs = settings.custom_ca_certs.clone();
+    req.client_certs = settings.client_certs.clone();
+    Ok(req)
 }
 
 /// 发出 Close 后等对端回应的宽限期；对端不回就直接断开 TCP
@@ -140,19 +167,16 @@ pub async fn connect(req: WsRequest) -> Result<WsSession, WsError> {
         // 用户头追加而非覆盖：握手必需的 Sec-WebSocket-* 由 tungstenite 生成，用户不该改它们
         request.headers_mut().append(name, value);
     }
-    let connector = tls_connector(req.verify_tls)?;
     let started = std::time::Instant::now();
-    let fut = tokio_tungstenite::connect_async_tls_with_config(
+    let (stream, response) = connect_raw_ws(
         request,
-        None,
-        true,
-        Some(tokio_tungstenite::Connector::Rustls(connector)),
-    );
-    let (stream, response) = match tokio::time::timeout(req.timeout, fut).await {
-        Err(_) => return Err(WsError::Timeout),
-        Ok(Err(e)) => return Err(map_error(e)),
-        Ok(Ok(v)) => v,
-    };
+        req.verify_tls,
+        &req.proxy,
+        &req.custom_ca_certs,
+        &req.client_certs,
+        req.timeout,
+    )
+    .await?;
     let headers = response
         .headers()
         .iter()
@@ -289,36 +313,63 @@ async fn pump<S>(
     let _ = tokio::time::timeout(CLOSE_GRACE, stream.close(None)).await;
 }
 
-/// 与 reqwest 同一套 rustls（aws-lc-rs）；校验开启时用平台根证书（与 reqwest 行为一致）
-fn tls_connector(verify: bool) -> Result<std::sync::Arc<rustls::ClientConfig>, WsError> {
-    use rustls_platform_verifier::BuilderVerifierExt;
-    use std::sync::{Arc, OnceLock};
-
-    static VERIFIED: OnceLock<Arc<rustls::ClientConfig>> = OnceLock::new();
-    static UNVERIFIED: OnceLock<Arc<rustls::ClientConfig>> = OnceLock::new();
-    let cache = if verify { &VERIFIED } else { &UNVERIFIED };
-    if let Some(config) = cache.get() {
-        return Ok(config.clone());
-    }
-
-    let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
-    let builder = rustls::ClientConfig::builder_with_provider(provider.clone())
-        .with_safe_default_protocol_versions()
-        .map_err(|e| WsError::Connect(e.to_string()))?;
-    let config = if verify {
-        builder
-            .with_platform_verifier()
-            .map_err(|e| WsError::Connect(e.to_string()))?
-            .with_no_client_auth()
-    } else {
-        builder
-            .dangerous()
-            .with_custom_certificate_verifier(Arc::new(crate::http::NoVerify(provider)))
-            .with_no_client_auth()
+/// Shared proxy-aware, custom-CA, and mTLS WebSocket connector used by both raw WebSocket
+/// sessions and GraphQL subscriptions.
+pub(crate) async fn connect_raw_ws(
+    request: tokio_tungstenite::tungstenite::handshake::client::Request,
+    verify_tls: bool,
+    proxy: &ProxySettings,
+    custom_ca_certs: &[PathBuf],
+    client_certs: &[ClientCert],
+    timeout: Duration,
+) -> Result<
+    (
+        tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<TransportStream>>,
+        WsResponse,
+    ),
+    WsError,
+> {
+    let uri = request.uri();
+    let is_tls = match uri.scheme_str() {
+        Some(s) if s.eq_ignore_ascii_case("wss") => true,
+        Some(s) if s.eq_ignore_ascii_case("ws") => false,
+        _ => return Err(WsError::InvalidUrl(uri.to_string())),
     };
-    let config = Arc::new(config);
-    let _ = cache.set(config.clone());
-    Ok(config)
+    let host = uri
+        .host()
+        .map(|h| h.trim_start_matches('[').trim_end_matches(']').to_string())
+        .filter(|h| !h.is_empty())
+        .ok_or_else(|| WsError::InvalidUrl(uri.to_string()))?;
+    let port = uri.port_u16().unwrap_or(if is_tls { 443 } else { 80 });
+
+    let connector = if is_tls {
+        let identity =
+            tls_config::select_client_identity(&host, client_certs).map_err(WsError::Connect)?;
+        let cfg = tls_config::plain_rustls_config_with(
+            verify_tls,
+            &[],
+            custom_ca_certs,
+            identity.as_deref(),
+        )
+        .map_err(WsError::Connect)?;
+        tokio_tungstenite::Connector::Rustls(cfg)
+    } else {
+        tokio_tungstenite::Connector::Plain
+    };
+
+    let handshake = async {
+        let stream =
+            connect_stream_via_proxy(&host, port, is_tls, proxy, verify_tls, custom_ca_certs)
+                .await
+                .map_err(WsError::Connect)?;
+        tokio_tungstenite::client_async_tls_with_config(request, stream, None, Some(connector))
+            .await
+            .map_err(map_error)
+    };
+    match tokio::time::timeout(timeout, handshake).await {
+        Err(_) => Err(WsError::Timeout),
+        Ok(res) => res,
+    }
 }
 
 #[cfg(test)]

@@ -63,6 +63,10 @@ pub fn authorization_url(
             q.append_pair("scope", config.scope.trim());
         }
     }
+    if !config.audience.trim().is_empty() && !url.query_pairs().any(|(k, _)| k == "audience") {
+        url.query_pairs_mut()
+            .append_pair("audience", config.audience.trim());
+    }
     Ok(url)
 }
 
@@ -106,15 +110,202 @@ pub async fn authorize(
     Ok(token)
 }
 
-/// 客户端凭证模式的「获取新令牌」：直接取一次并覆盖缓存。
+/// 客户端凭证 / 密码模式的「获取新令牌」：直接取一次并覆盖缓存。
 pub async fn fetch_now(
     client: &Client,
     config: &OAuth2Config,
     store: &TokenStore,
 ) -> Result<StoredToken, OAuthError> {
-    let token = oauth2::fetch_client_credentials(client, config).await?;
+    let token = match config.grant {
+        crate::model::OAuth2Grant::Password => oauth2::fetch_password(client, config).await?,
+        _ => oauth2::fetch_client_credentials(client, config).await?,
+    };
     store.put(&config.fingerprint(), token.clone());
     Ok(token)
+}
+
+/// Response from an RFC 8628 device authorization endpoint.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct DeviceAuthorization {
+    pub device_code: String,
+    pub user_code: String,
+    pub verification_uri: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub verification_uri_complete: Option<String>,
+    pub expires_in: u64,
+    pub interval: u64,
+}
+
+/// Initiates an RFC 8628 Device Authorization flow by posting to `config.device_auth_url`.
+pub async fn request_device_code(
+    client: &Client,
+    config: &OAuth2Config,
+) -> Result<DeviceAuthorization, OAuthError> {
+    let device_url = config.device_auth_url.trim();
+    if device_url.is_empty() {
+        return Err(OAuthError::Config(
+            "device authorization URL is empty".into(),
+        ));
+    }
+    Url::parse(device_url)
+        .map_err(|e| OAuthError::Config(format!("device authorization URL: {e}")))?;
+    if config.client_id.trim().is_empty() {
+        return Err(OAuthError::Config("client ID is empty".into()));
+    }
+    let mut form: Vec<(&'static str, String)> = Vec::new();
+    if !config.scope.trim().is_empty() {
+        form.push(("scope", config.scope.trim().to_string()));
+    }
+    if !config.audience.trim().is_empty() {
+        form.push(("audience", config.audience.trim().to_string()));
+    }
+    let (status, fields, text) = oauth2::post_oauth_form(client, device_url, config, form).await?;
+    let get = |k: &str| fields.get(k).cloned().filter(|v| !v.is_empty());
+    if !status.is_success() {
+        let detail = match (get("error"), get("error_description")) {
+            (Some(code), Some(desc)) => format!("{code}: {desc}"),
+            (Some(code), None) => code,
+            _ => format!(
+                "HTTP {} {}",
+                status.as_u16(),
+                oauth2::truncate_err(&text, 200)
+            ),
+        };
+        return Err(OAuthError::TokenRequest(detail));
+    }
+    let device_code = get("device_code")
+        .ok_or_else(|| OAuthError::TokenRequest("missing device_code in response".into()))?;
+    let user_code = get("user_code")
+        .ok_or_else(|| OAuthError::TokenRequest("missing user_code in response".into()))?;
+    let verification_uri = get("verification_uri")
+        .or_else(|| get("verification_url"))
+        .ok_or_else(|| OAuthError::TokenRequest("missing verification_uri in response".into()))?;
+    let expires_in = get("expires_in")
+        .and_then(|v| v.parse::<u64>().ok())
+        .filter(|&v| v > 0)
+        .unwrap_or(600);
+    let interval = get("interval")
+        .and_then(|v| v.parse::<u64>().ok())
+        .filter(|&v| v > 0)
+        .unwrap_or(5);
+    Ok(DeviceAuthorization {
+        device_code,
+        user_code,
+        verification_uri,
+        verification_uri_complete: get("verification_uri_complete"),
+        expires_in,
+        interval,
+    })
+}
+
+/// Polls the token endpoint per RFC 8628 §3.5 until the user authorizes, denies, or the device
+/// code expires. Pass `poll_interval_override` in tests to avoid waiting full RFC 5-second delays.
+pub async fn poll_device_token(
+    client: &Client,
+    config: &OAuth2Config,
+    device: &DeviceAuthorization,
+    store: &TokenStore,
+    poll_interval_override: Option<Duration>,
+) -> Result<StoredToken, OAuthError> {
+    let token_url = config.token_url.trim();
+    if token_url.is_empty() {
+        return Err(OAuthError::Config("token URL is empty".into()));
+    }
+    Url::parse(token_url).map_err(|e| OAuthError::Config(format!("token URL: {e}")))?;
+
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(device.expires_in.max(1));
+    let mut interval =
+        poll_interval_override.unwrap_or_else(|| Duration::from_secs(device.interval.max(1)));
+    let slow_down_step = poll_interval_override.unwrap_or(Duration::from_secs(5));
+
+    loop {
+        let now = tokio::time::Instant::now();
+        if now >= deadline {
+            return Err(OAuthError::Authorization(
+                "expired_token: device code expired".into(),
+            ));
+        }
+        let sleep_for = interval.min(deadline.saturating_duration_since(now));
+        tokio::time::sleep(sleep_for).await;
+
+        let form = vec![
+            (
+                "grant_type",
+                "urn:ietf:params:oauth:grant-type:device_code".to_string(),
+            ),
+            ("device_code", device.device_code.clone()),
+        ];
+        let (status, fields, text) =
+            oauth2::post_oauth_form(client, token_url, config, form).await?;
+        let get = |k: &str| fields.get(k).cloned().filter(|v| !v.is_empty());
+        if status.is_success()
+            && let Some(access_token) = get("access_token")
+        {
+            let expires_at_ms = get("expires_in")
+                .and_then(|v| v.parse::<i64>().ok())
+                .map(|secs| crate::model::now_ms() + secs.saturating_mul(1000));
+            let token = StoredToken {
+                access_token,
+                refresh_token: get("refresh_token"),
+                id_token: get("id_token"),
+                expires_at_ms,
+                token_type: get("token_type").unwrap_or_else(|| "Bearer".into()),
+                scope: get("scope").unwrap_or_else(|| config.scope.trim().to_string()),
+            };
+            store.put(&config.fingerprint(), token.clone());
+            return Ok(token);
+        }
+        match get("error").as_deref() {
+            Some("authorization_pending") => continue,
+            Some("slow_down") => {
+                interval = interval.saturating_add(slow_down_step);
+                continue;
+            }
+            Some("access_denied") => {
+                let desc = get("error_description");
+                return Err(OAuthError::Authorization(match desc {
+                    Some(d) => format!("access_denied: {d}"),
+                    None => "access_denied".into(),
+                }));
+            }
+            Some("expired_token") => {
+                let desc = get("error_description");
+                return Err(OAuthError::Authorization(match desc {
+                    Some(d) => format!("expired_token: {d}"),
+                    None => "expired_token".into(),
+                }));
+            }
+            Some(code) => {
+                let detail = match get("error_description") {
+                    Some(d) => format!("{code}: {d}"),
+                    None => code.to_string(),
+                };
+                return Err(OAuthError::TokenRequest(detail));
+            }
+            None => {
+                return Err(OAuthError::TokenRequest(format!(
+                    "HTTP {} {}",
+                    status.as_u16(),
+                    oauth2::truncate_err(&text, 200)
+                )));
+            }
+        }
+    }
+}
+
+/// Runs the full RFC 8628 Device Authorization flow, emitting the [`DeviceAuthorization`]
+/// prompt details over `on_prompt` and polling until a token is granted.
+pub async fn authorize_device(
+    client: &Client,
+    config: &OAuth2Config,
+    store: &TokenStore,
+    on_prompt: oneshot::Sender<DeviceAuthorization>,
+) -> Result<StoredToken, OAuthError> {
+    let device = request_device_code(client, config).await?;
+    on_prompt
+        .send(device.clone())
+        .map_err(|_| OAuthError::Authorization("cancelled".into()))?;
+    poll_device_token(client, config, &device, store, None).await
 }
 
 enum Callback {
@@ -239,6 +430,12 @@ mod tests {
             client_secret: String::new(),
             scope: "openid profile".into(),
             redirect_port: 0,
+            username: String::new(),
+            password: String::new(),
+            device_auth_url: String::new(),
+            audience: String::new(),
+            client_auth_in_body: false,
+            use_id_token: false,
         }
     }
 
@@ -396,5 +593,80 @@ mod tests {
             Callback::Ignore
         ));
         assert!(matches!(classify("/favicon.ico", "s"), Callback::Ignore));
+    }
+
+    #[tokio::test]
+    async fn device_code_flow_requests_code_polls_pending_and_caches_token() {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/device/code"))
+            .and(body_string_contains("client_id=cid"))
+            .and(body_string_contains("scope=openid"))
+            .and(body_string_contains("audience=https%3A%2F%2Fapi.dev"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "device_code": "DEV-CODE-1",
+                "user_code": "ABCD-1234",
+                "verification_uri": "https://example.com/device",
+                "verification_uri_complete": "https://example.com/device?user_code=ABCD-1234",
+                "expires_in": 300,
+                "interval": 5
+            })))
+            .expect(1)
+            .mount(&server)
+            .await;
+
+        let poll_count = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let poll_count_clone = poll_count.clone();
+        Mock::given(method("POST"))
+            .and(path("/token"))
+            .and(body_string_contains("device_code=DEV-CODE-1"))
+            .respond_with(move |_req: &wiremock::Request| {
+                let n = poll_count_clone.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                match n {
+                    0 => ResponseTemplate::new(400).set_body_json(serde_json::json!({
+                        "error": "authorization_pending"
+                    })),
+                    1 => ResponseTemplate::new(400).set_body_json(serde_json::json!({
+                        "error": "slow_down"
+                    })),
+                    _ => ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                        "access_token": "DEV-AT",
+                        "id_token": "DEV-ID",
+                        "refresh_token": "DEV-RT",
+                        "expires_in": 3600
+                    })),
+                }
+            })
+            .mount(&server)
+            .await;
+
+        let mut cfg = config(&server);
+        cfg.grant = OAuth2Grant::DeviceCode;
+        cfg.device_auth_url = format!("{}/device/code", server.uri());
+        cfg.scope = "openid".into();
+        cfg.audience = "https://api.dev".into();
+
+        let device = request_device_code(&client(), &cfg).await.unwrap();
+        assert_eq!(device.device_code, "DEV-CODE-1");
+        assert_eq!(device.user_code, "ABCD-1234");
+        assert_eq!(device.verification_uri, "https://example.com/device");
+
+        let store = TokenStore::default();
+        let token = poll_device_token(
+            &client(),
+            &cfg,
+            &device,
+            &store,
+            Some(Duration::from_millis(10)),
+        )
+        .await
+        .unwrap();
+        assert_eq!(token.access_token, "DEV-AT");
+        assert_eq!(token.id_token.as_deref(), Some("DEV-ID"));
+        assert_eq!(
+            store.get(&cfg.fingerprint()).unwrap().access_token,
+            "DEV-AT"
+        );
+        assert_eq!(poll_count.load(std::sync::atomic::Ordering::SeqCst), 3);
     }
 }

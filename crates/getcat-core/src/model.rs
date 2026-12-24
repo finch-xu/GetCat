@@ -733,17 +733,22 @@ pub struct PostOp {
     pub kind: PostOpKind,
 }
 
-/// API Key 注入位置：请求头或查询参数。
+/// API Key 注入位置：请求头、查询参数或 Cookie。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ApiKeyLocation {
     #[default]
     Header,
     Query,
+    Cookie,
 }
 
 impl ApiKeyLocation {
-    pub const ALL: [ApiKeyLocation; 2] = [ApiKeyLocation::Header, ApiKeyLocation::Query];
+    pub const ALL: [ApiKeyLocation; 3] = [
+        ApiKeyLocation::Header,
+        ApiKeyLocation::Query,
+        ApiKeyLocation::Cookie,
+    ];
 
     pub fn index(self) -> usize {
         Self::ALL.iter().position(|l| *l == self).unwrap_or(0)
@@ -752,6 +757,57 @@ impl ApiKeyLocation {
     pub fn from_index(ix: usize) -> Self {
         Self::ALL.get(ix).copied().unwrap_or(ApiKeyLocation::Header)
     }
+}
+
+/// Signing algorithm for dynamic JWT Bearer authentication.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+pub enum JwtAlgorithm {
+    #[default]
+    #[serde(rename = "HS256")]
+    Hs256,
+    #[serde(rename = "HS384")]
+    Hs384,
+    #[serde(rename = "HS512")]
+    Hs512,
+    #[serde(rename = "RS256")]
+    Rs256,
+    #[serde(rename = "ES256")]
+    Es256,
+    #[serde(rename = "EdDSA")]
+    EdDsa,
+}
+
+impl JwtAlgorithm {
+    pub const ALL: [JwtAlgorithm; 6] = [
+        JwtAlgorithm::Hs256,
+        JwtAlgorithm::Hs384,
+        JwtAlgorithm::Hs512,
+        JwtAlgorithm::Rs256,
+        JwtAlgorithm::Es256,
+        JwtAlgorithm::EdDsa,
+    ];
+
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            JwtAlgorithm::Hs256 => "HS256",
+            JwtAlgorithm::Hs384 => "HS384",
+            JwtAlgorithm::Hs512 => "HS512",
+            JwtAlgorithm::Rs256 => "RS256",
+            JwtAlgorithm::Es256 => "ES256",
+            JwtAlgorithm::EdDsa => "EdDSA",
+        }
+    }
+
+    pub const fn is_asymmetric(self) -> bool {
+        matches!(
+            self,
+            JwtAlgorithm::Rs256 | JwtAlgorithm::Es256 | JwtAlgorithm::EdDsa
+        )
+    }
+}
+
+fn default_jwt_header_prefix() -> String {
+    "Bearer".to_string()
 }
 
 /// 请求级鉴权配置：独立于手写 Headers，发送与代码生成时统一由 `http::prepare` 注入
@@ -820,6 +876,37 @@ pub enum AuthConfig {
         /// 授权码模式回调监听端口；0 表示随机。
         #[serde(default)]
         redirect_port: u16,
+        /// Username for Resource Owner Password Credentials (ROPC) grant.
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        username: String,
+        /// Password for Resource Owner Password Credentials (ROPC) grant.
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        password: String,
+        /// Device authorization endpoint URL for RFC 8628 Device Code grant.
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        device_auth_url: String,
+        /// Optional OAuth 2.0 `audience` parameter (e.g. Auth0).
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        audience: String,
+        /// Send `client_id` & `client_secret` in the form body instead of HTTP Basic Auth.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        client_auth_in_body: bool,
+        /// Use `id_token` (OIDC) instead of `access_token` in the Authorization header when available.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        use_id_token: bool,
+    },
+    /// Dynamic JWT Bearer: signs a JSON claims payload at send time.
+    JwtBearer {
+        #[serde(default)]
+        algorithm: JwtAlgorithm,
+        #[serde(default)]
+        secret: String,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        secret_base64: bool,
+        #[serde(default)]
+        payload: String,
+        #[serde(default = "default_jwt_header_prefix")]
+        header_prefix: String,
     },
 }
 
@@ -831,6 +918,10 @@ pub enum OAuth2Grant {
     ClientCredentials,
     /// 授权码 + PKCE（S256），在系统浏览器里完成授权。
     AuthorizationCode,
+    /// Resource Owner Password Credentials (RFC 6749 §4.3).
+    Password,
+    /// Device Authorization Grant (RFC 8628).
+    DeviceCode,
 }
 
 impl AuthConfig {
@@ -2326,7 +2417,7 @@ impl TlsVersionPref {
 
 /// 针对单个请求的高级 / 实验性选项（URL 栏「请求选项」面板与请求设置页）。随请求保存；
 /// 全是默认值时不写进 JSON。集合运行器与 CLI 同样遵守。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct RequestOptions {
     #[serde(default)]
     pub http_version: HttpVersionPref,
@@ -2368,6 +2459,9 @@ pub struct RequestOptions {
     /// Strip `Referer` header when following redirects.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub remove_referer_on_redirect: bool,
+    /// Optional Unix domain socket path (Unix platforms only); routes HTTP requests over the socket.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub unix_socket: String,
 }
 
 fn is_true(v: &bool) -> bool {
@@ -2391,6 +2485,7 @@ impl Default for RequestOptions {
             follow_original_method: false,
             follow_auth_header: false,
             remove_referer_on_redirect: false,
+            unix_socket: String::new(),
         }
     }
 }
@@ -2417,6 +2512,7 @@ impl RequestOptions {
             + usize::from(self.follow_original_method)
             + usize::from(self.follow_auth_header)
             + usize::from(self.remove_referer_on_redirect)
+            + usize::from(!self.unix_socket.trim().is_empty())
     }
 
     /// Options that select which pre-built client instance is used.
@@ -2428,12 +2524,13 @@ impl RequestOptions {
             post_quantum: !self.disable_post_quantum,
             verify_tls: self.verify_tls,
             disable_cookies: self.disable_cookies,
+            unix_socket: self.unix_socket.trim().to_string(),
         }
     }
 }
 
 /// 一组 client 里按这个键挑具体的 client：这些选项都只能在 client 构建时定死。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct ClientKey {
     pub http_version: HttpVersionPref,
     pub tls_version: TlsVersionPref,
@@ -2441,6 +2538,7 @@ pub struct ClientKey {
     pub post_quantum: bool,
     pub verify_tls: Option<bool>,
     pub disable_cookies: bool,
+    pub unix_socket: String,
 }
 
 impl Default for ClientKey {
@@ -2495,6 +2593,12 @@ pub struct RequestSettings {
     /// mTLS 客户端证书，按主机匹配（见 [`crate::client_cert`]）。
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub client_certs: Vec<ClientCert>,
+    /// Custom Root CA PEM certificate files trusted in addition to OS roots.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub custom_ca_certs: Vec<PathBuf>,
+    /// Host DNS resolution overrides (`host` or `host:port` -> IP address).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub resolve_overrides: Vec<KeyValue>,
 }
 
 /// 一条客户端证书配置。
@@ -2633,6 +2737,8 @@ impl Default for RequestSettings {
             proxy: ProxySettings::default(),
             cookies_enabled: true,
             client_certs: Vec::new(),
+            custom_ca_certs: Vec::new(),
+            resolve_overrides: Vec::new(),
         }
     }
 }
@@ -4386,5 +4492,75 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(orphan_sets.env_chain(Some(orphan.id)).len(), 1);
+    }
+
+    #[test]
+    fn auth_net_new_fields_serde_roundtrip_and_backwards_compat() {
+        // Legacy OAuth2 JSON without new fields still deserializes cleanly.
+        let legacy_oauth: AuthConfig = serde_json::from_str(
+            r#"{"kind":"o_auth2","grant":"client_credentials","token_url":"https://auth/t","client_id":"c"}"#,
+        )
+        .unwrap();
+        match legacy_oauth {
+            AuthConfig::OAuth2 {
+                grant,
+                username,
+                password,
+                device_auth_url,
+                audience,
+                client_auth_in_body,
+                use_id_token,
+                ..
+            } => {
+                assert_eq!(grant, OAuth2Grant::ClientCredentials);
+                assert!(username.is_empty() && password.is_empty());
+                assert!(device_auth_url.is_empty() && audience.is_empty());
+                assert!(!client_auth_in_body && !use_id_token);
+            }
+            other => panic!("unexpected: {other:?}"),
+        }
+
+        // JwtBearer defaults header_prefix to "Bearer" and round-trips.
+        let jwt: AuthConfig = serde_json::from_str(
+            r#"{"kind":"jwt_bearer","algorithm":"EdDSA","secret":"k","payload":"{\"sub\":\"1\"}"}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            jwt,
+            AuthConfig::JwtBearer {
+                algorithm: JwtAlgorithm::EdDsa,
+                secret: "k".into(),
+                secret_base64: false,
+                payload: r#"{"sub":"1"}"#.into(),
+                header_prefix: "Bearer".into(),
+            }
+        );
+
+        // ApiKeyLocation::Cookie + RequestOptions.unix_socket + RequestSettings custom_ca_certs & resolve_overrides.
+        let cookie_key = AuthConfig::ApiKey {
+            key: "sid".into(),
+            value: "v1".into(),
+            location: ApiKeyLocation::Cookie,
+        };
+        let back: AuthConfig =
+            serde_json::from_str(&serde_json::to_string(&cookie_key).unwrap()).unwrap();
+        assert_eq!(back, cookie_key);
+
+        let mut opts = RequestOptions::default();
+        assert_eq!(opts.override_count(), 0);
+        opts.unix_socket = "/var/run/docker.sock".into();
+        assert_eq!(opts.override_count(), 1);
+        let opts_back: RequestOptions =
+            serde_json::from_str(&serde_json::to_string(&opts).unwrap()).unwrap();
+        assert_eq!(opts_back, opts);
+
+        let settings = RequestSettings {
+            custom_ca_certs: vec![PathBuf::from("/etc/ssl/custom-ca.pem")],
+            resolve_overrides: vec![KeyValue::new("api.local:8443", "127.0.0.1")],
+            ..RequestSettings::default()
+        };
+        let s_back: RequestSettings =
+            serde_json::from_str(&serde_json::to_string(&settings).unwrap()).unwrap();
+        assert_eq!(s_back, settings);
     }
 }

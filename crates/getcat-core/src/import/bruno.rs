@@ -536,6 +536,12 @@ fn parse_bru_auth(
                 client_secret: dict_get(&d, "client_secret").unwrap_or_default(),
                 scope: dict_get(&d, "scope").unwrap_or_default(),
                 redirect_port: 0,
+                username: String::new(),
+                password: String::new(),
+                device_auth_url: String::new(),
+                audience: String::new(),
+                client_auth_in_body: false,
+                use_id_token: false,
             }
         }
         other => {
@@ -969,6 +975,12 @@ impl JsonCx {
                     client_secret: str_field(sub, "clientSecret"),
                     scope: str_field(sub, "scope"),
                     redirect_port: 0,
+                    username: String::new(),
+                    password: String::new(),
+                    device_auth_url: String::new(),
+                    audience: String::new(),
+                    client_auth_in_body: false,
+                    use_id_token: false,
                 }
             }
             other => {

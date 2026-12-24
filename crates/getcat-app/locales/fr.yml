@@ -551,6 +551,7 @@ request:
   aws_service_placeholder: execute-api, s3, …
   aws_sigv4_hint: "La requête est signée juste avant l’envoi : host, en-têtes x-amz-*, Content-Type, vos en-têtes et le hachage du corps. Les corps multipart sont envoyés en UNSIGNED-PAYLOAD."
   auth_oauth2: OAuth 2.0
+  auth_jwt_bearer: JWT Bearer
   oauth_grant: Type d’autorisation
   oauth_grant_client_credentials: Identifiants client
   oauth_grant_authorization_code: Code d’autorisation (PKCE)
@@ -597,6 +598,7 @@ request:
   auth_add_to_label: Ajouter à
   auth_location_header: En-tête
   auth_location_query: Paramètres de requête
+  auth_location_cookie: Cookie
   auth_show_secret: Afficher le secret
   auth_hide_secret: Masquer le secret
   auth_overridden_hint: L’en-tête « %{header} » est déjà défini dans Headers et sera prioritaire

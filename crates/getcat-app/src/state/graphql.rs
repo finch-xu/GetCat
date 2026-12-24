@@ -251,7 +251,8 @@ impl RequestTab {
                     .map(|h| (h.key.clone(), h.value.clone()))
                     .collect()
             });
-        let req_settings = &settings::current(cx).request;
+        let req_settings = settings::current(cx).request.clone();
+        let proxy = crate::bridge::resolved_proxy(cx);
         let timeout = match req_settings.timeout_secs {
             0 => Duration::from_secs(30),
             s => Duration::from_secs(s),
@@ -264,8 +265,14 @@ impl RequestTab {
             operation_name: (!operation_name.trim().is_empty()).then_some(operation_name.clone()),
             connection_init_payload: None,
             protocol: GqlSubProtocol::GraphqlTransportWs,
-            verify_tls: req_settings.verify_tls,
+            verify_tls: resolved
+                .options
+                .verify_tls
+                .unwrap_or(req_settings.verify_tls),
             timeout,
+            proxy,
+            custom_ca_certs: req_settings.custom_ca_certs,
+            client_certs: req_settings.client_certs,
         };
 
         let detail = if operation_name.trim().is_empty() {
