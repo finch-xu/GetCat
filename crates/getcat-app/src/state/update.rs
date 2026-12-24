@@ -23,7 +23,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use getcat_core::model::{AppSettings, UpdateSourcePref};
 use gpui_kit::{App, AppContext, Context, Entity, Global, SharedString, Task};
@@ -90,10 +90,20 @@ impl Updater {
                         let version = release.version.clone();
                         this.available = Some(release);
                         this.set_status(UpdateStatus::Available(version), cx);
+                        if settings::is_installed(cx) {
+                            settings::update(cx, |s| {
+                                s.last_update_check_at = Some(now_unix_secs());
+                            });
+                        }
                     }
                     Ok(None) => {
                         this.available = None;
                         this.set_status(UpdateStatus::UpToDate, cx);
+                        if settings::is_installed(cx) {
+                            settings::update(cx, |s| {
+                                s.last_update_check_at = Some(now_unix_secs());
+                            });
+                        }
                     }
                     Err(e) => this.set_status(UpdateStatus::Errored(UpdateError::from(e)), cx),
                 }
@@ -587,10 +597,46 @@ pub fn periodic_check_due(status: &UpdateStatus) -> bool {
     )
 }
 
+fn now_unix_secs() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs()
+}
+
+/// Whether the automatic launch check should run now given the last successful check timestamp.
+pub fn launch_check_due(last_checked_secs: Option<u64>, now_secs: u64, force: bool) -> bool {
+    if force {
+        return true;
+    }
+    let Some(last) = last_checked_secs else {
+        return true;
+    };
+    // Treat clock rollback as due so a backwards jump never suppresses update checks indefinitely.
+    if now_secs < last {
+        return true;
+    }
+    now_secs - last >= PERIODIC_CHECK_INTERVAL.as_secs()
+}
+
+/// Delay until the next periodic update check when the launch check was throttled.
+pub fn next_periodic_delay(last_checked_secs: Option<u64>, now_secs: u64) -> Duration {
+    let interval_secs = PERIODIC_CHECK_INTERVAL.as_secs();
+    if let Some(last) = last_checked_secs
+        && now_secs >= last
+        && now_secs - last < interval_secs
+    {
+        return Duration::from_secs(interval_secs - (now_secs - last)).max(LAUNCH_CHECK_DELAY);
+    }
+    PERIODIC_CHECK_INTERVAL
+}
+
 /// 启动后延迟 [`LAUNCH_CHECK_DELAY`] 检查一次，之后每 [`PERIODIC_CHECK_INTERVAL`] 再查。
 ///
 /// 开关在每次到点时读取（而不是只在启动时读一次）：运行中关掉立即停、打开立即恢复。
 /// 安装形态在启动时就确定，开发构建（未设 `GETCAT_UPDATE_CHECK`）根本不起这个循环。
+/// 如果距离上次成功检查不足 [`PERIODIC_CHECK_INTERVAL`]，跳过启动检查以避免每次冷启动
+/// 初始化 TLS / 系统证书库（`crypt32.dll`）。
 pub fn schedule_launch_check(cx: &mut App) {
     if !supported(cx) {
         return;
@@ -603,14 +649,22 @@ pub fn schedule_launch_check(cx: &mut App) {
     let enabled = move |cx: &App| launch_check_enabled(settings::current(cx), kind, force);
     cx.spawn(async move |cx| {
         cx.background_executor().timer(LAUNCH_CHECK_DELAY).await;
-        if cx.update(|cx| enabled(cx)) {
-            cx.update(check);
+        let (is_enabled, last_checked) =
+            cx.update(|cx| (enabled(cx), settings::current(cx).last_update_check_at));
+        let mut first_loop_delay = PERIODIC_CHECK_INTERVAL;
+        if is_enabled {
+            let now = now_unix_secs();
+            if launch_check_due(last_checked, now, force) {
+                cx.update(check);
+            } else {
+                first_loop_delay = next_periodic_delay(last_checked, now);
+            }
         }
+        let mut next_delay = first_loop_delay;
         // 不设退出条件：应用退出时执行器连同这个任务一起丢弃
         loop {
-            cx.background_executor()
-                .timer(PERIODIC_CHECK_INTERVAL)
-                .await;
+            cx.background_executor().timer(next_delay).await;
+            next_delay = PERIODIC_CHECK_INTERVAL;
             if cx.update(|cx| enabled(cx) && periodic_check_due(&status(cx))) {
                 cx.update(check);
             }
@@ -1030,6 +1084,48 @@ mod tests {
         assert!(!periodic_check_due(&UpdateStatus::Staged(Version::new(
             9, 0, 0
         ))));
+    }
+
+    #[test]
+    fn launch_check_due_throttles_within_periodic_interval() {
+        let interval = PERIODIC_CHECK_INTERVAL.as_secs();
+        let now = 2_000_000_000;
+
+        assert!(launch_check_due(None, now, false));
+        assert!(!launch_check_due(Some(now), now, false));
+        assert!(!launch_check_due(Some(now - 60), now, false));
+        assert!(!launch_check_due(Some(now - interval + 1), now, false));
+        assert!(launch_check_due(Some(now - interval), now, false));
+        assert!(launch_check_due(Some(now - interval - 10), now, false));
+        // Clock moved backwards -> treat as due.
+        assert!(launch_check_due(Some(now + 60), now, false));
+        // Explicit force overrides throttling.
+        assert!(launch_check_due(Some(now), now, true));
+    }
+
+    #[test]
+    fn next_periodic_delay_returns_remaining_interval() {
+        let interval = PERIODIC_CHECK_INTERVAL.as_secs();
+        let now = 2_000_000_000;
+
+        assert_eq!(next_periodic_delay(None, now), PERIODIC_CHECK_INTERVAL);
+        assert_eq!(
+            next_periodic_delay(Some(now - 3600), now),
+            Duration::from_secs(interval - 3600)
+        );
+        // Very small remaining window is clamped up to LAUNCH_CHECK_DELAY.
+        assert_eq!(
+            next_periodic_delay(Some(now - interval + 1), now),
+            LAUNCH_CHECK_DELAY
+        );
+        assert_eq!(
+            next_periodic_delay(Some(now - interval), now),
+            PERIODIC_CHECK_INTERVAL
+        );
+        assert_eq!(
+            next_periodic_delay(Some(now + 60), now),
+            PERIODIC_CHECK_INTERVAL
+        );
     }
 
     #[test]

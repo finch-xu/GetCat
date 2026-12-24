@@ -57,6 +57,11 @@ pub fn install_client(cx: &mut App) {
     .detach();
 }
 
+/// Whether [`SettingsHandle`] is installed in `cx` (false in isolated unit tests).
+pub fn is_installed(cx: &App) -> bool {
+    cx.try_global::<SettingsHandle>().is_some()
+}
+
 /// Borrowed view of the current settings; falls back to defaults when uninstalled (tests).
 pub fn current(cx: &App) -> &AppSettings {
     cx.try_global::<SettingsHandle>()

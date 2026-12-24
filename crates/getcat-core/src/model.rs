@@ -2529,6 +2529,10 @@ pub struct AppSettings {
     /// 启动后自动向 GitHub Releases 查询一次新版本（只检查，不下载）。
     #[serde(default = "default_true")]
     pub check_updates_on_launch: bool,
+    /// Unix timestamp (seconds) of the last completed update check, used to skip redundant
+    /// launch checks within `PERIODIC_CHECK_INTERVAL`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_update_check_at: Option<u64>,
     /// 界面语言；旧版 settings.json 没有这个字段时按跟随系统处理。
     #[serde(default)]
     pub language: LanguagePref,
@@ -2596,6 +2600,7 @@ impl Default for AppSettings {
             editor_font_size: default_editor_font_size(),
             editor_font_family: None,
             check_updates_on_launch: true,
+            last_update_check_at: None,
             language: LanguagePref::System,
             color_scheme: ColorScheme::Ink,
             render_mode: RenderMode::Default,
@@ -4028,5 +4033,26 @@ mod tests {
             serde_json::from_str(&serde_json::to_string(&custom).unwrap()).unwrap();
         assert!(back.system_notifications);
         assert!(!back.follow_system_high_contrast);
+    }
+
+    #[test]
+    fn app_settings_last_update_check_at_defaults_and_roundtrips() {
+        let defaults = AppSettings::default();
+        assert_eq!(defaults.last_update_check_at, None);
+
+        // Legacy settings.json without last_update_check_at must deserialize as None.
+        let legacy: AppSettings = serde_json::from_str(r#"{"editor_font_size":14}"#).unwrap();
+        assert_eq!(legacy.last_update_check_at, None);
+
+        let encoded_default = serde_json::to_string(&defaults).unwrap();
+        assert!(!encoded_default.contains("last_update_check_at"));
+
+        let checked = AppSettings {
+            last_update_check_at: Some(1_766_570_000),
+            ..AppSettings::default()
+        };
+        let back: AppSettings =
+            serde_json::from_str(&serde_json::to_string(&checked).unwrap()).unwrap();
+        assert_eq!(back.last_update_check_at, Some(1_766_570_000));
     }
 }

@@ -67,6 +67,13 @@ objc2 = "0.6"
 objc2-app-kit = { version = "0.3.2", default-features = false, features = ["NSAccessibility", "NSAppearance", "NSApplication", "NSWorkspace"] }
 objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "NSArray", "NSNotification", "NSOperation", "NSString", "block2"] }
 
+[target.'cfg(target_os = "windows")'.dependencies]
+# Query DirectWrite's monospace metadata before resolving fonts through GPUI so
+# proportional and non-Latin faces are not instantiated just to open Settings.
+windows = { version = "0.62", default-features = false, features = ["Win32_Graphics_DirectWrite"] }
+# Compact the Windows process heap after dropping large responses or closing tabs.
+windows-sys = { version = "0.101.0", features = ["Win32_System_Memory"] }
+
 [target.'cfg(target_os = "windows")'.build-dependencies]
 # build.rs 把生成的 .rc（图标 + VERSIONINFO）编进 exe 资源段；Zed 用的也是它
 embed-resource = "3"

@@ -473,7 +473,64 @@ fn platform_monospace_families() -> Option<&'static HashSet<String>> {
                     .collect::<HashSet<String>>();
                 Some(families)
             }
-            #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+            #[cfg(target_os = "windows")]
+            {
+                use windows::Win32::Graphics::DirectWrite::{
+                    DWRITE_FACTORY_TYPE_SHARED, DWRITE_FONT_STRETCH_NORMAL,
+                    DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_WEIGHT_NORMAL, DWriteCreateFactory,
+                    IDWriteFactory, IDWriteFont1, IDWriteFontCollection,
+                };
+                use windows::core::Interface as _;
+
+                let factory: IDWriteFactory =
+                    unsafe { DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED) }.ok()?;
+                let mut collection: Option<IDWriteFontCollection> = None;
+                unsafe { factory.GetSystemFontCollection(&mut collection, false) }.ok()?;
+                let collection = collection?;
+
+                let mut families = HashSet::new();
+                let family_count = unsafe { collection.GetFontFamilyCount() };
+                for index in 0..family_count {
+                    let Ok(family) = (unsafe { collection.GetFontFamily(index) }) else {
+                        continue;
+                    };
+                    let Ok(font) = (unsafe {
+                        family
+                            .GetFirstMatchingFont(
+                                DWRITE_FONT_WEIGHT_NORMAL,
+                                DWRITE_FONT_STRETCH_NORMAL,
+                                DWRITE_FONT_STYLE_NORMAL,
+                            )
+                            .or_else(|_| family.GetFont(0))
+                    }) else {
+                        continue;
+                    };
+                    let Ok(font1) = font.cast::<IDWriteFont1>() else {
+                        continue;
+                    };
+                    if !unsafe { font1.IsMonospacedFont() }.as_bool() {
+                        continue;
+                    }
+                    let Ok(names) = (unsafe { family.GetFamilyNames() }) else {
+                        continue;
+                    };
+                    let name_count = unsafe { names.GetCount() };
+                    for name_index in 0..name_count {
+                        let Ok(len) = (unsafe { names.GetStringLength(name_index) }) else {
+                            continue;
+                        };
+                        let mut buf = vec![0u16; len as usize + 1];
+                        if (unsafe { names.GetString(name_index, &mut buf) }).is_ok()
+                            && let Ok(name) = String::from_utf16(&buf[..len as usize])
+                            && !name.is_empty()
+                        {
+                            families.insert(name);
+                        }
+                    }
+                }
+                (!families.is_empty()).then_some(families)
+            }
+            #[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
             {
                 None
             }

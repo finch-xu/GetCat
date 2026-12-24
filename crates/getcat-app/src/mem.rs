@@ -3,10 +3,12 @@
 
 /// Whether this platform has an explicit allocator purge hook.
 ///
-/// Windows UCRT already returns freed large allocations via `VirtualFree` and decommits
-/// small-object heap segments on drop, so scheduling a debounced trim timer is unnecessary there.
+/// macOS uses `malloc_zone_pressure_relief`, glibc Linux uses `malloc_trim`, and Windows uses
+/// `HeapCompact(GetProcessHeap(), 0)` to coalesce free blocks and decommit eligible empty
+/// segments after dropping large responses or closing tabs.
 pub const HAS_HEAP_TRIM: bool = cfg!(any(
     target_os = "macos",
+    target_os = "windows",
     all(target_os = "linux", target_env = "gnu")
 ));
 
@@ -24,6 +26,20 @@ pub fn trim_heap() {
         // purgeable zones; a goal of 0 asks it to release as many unused pages as possible.
         unsafe {
             malloc_zone_pressure_relief(std::ptr::null_mut(), 0);
+        }
+    }
+
+    #[cfg(target_os = "windows")]
+    {
+        use windows_sys::Win32::System::Memory::{GetProcessHeap, HeapCompact};
+        // SAFETY: `GetProcessHeap` returns the process's serialized default heap (or null on
+        // failure). `HeapCompact` is thread-safe on serialized heaps and coalesces free blocks
+        // while decommitting eligible empty segments.
+        unsafe {
+            let heap = GetProcessHeap();
+            if !heap.is_null() {
+                HeapCompact(heap, 0);
+            }
         }
     }
 

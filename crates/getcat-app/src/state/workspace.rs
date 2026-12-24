@@ -81,7 +81,7 @@ use crate::ui::dock_renderer::GetCatDockRenderer;
 use crate::ui::folder_settings_sheet::FolderSettingsSheet;
 use crate::ui::global_headers_sheet::GlobalHeadersSheet;
 use crate::ui::import_sheet::ImportSheet;
-use crate::ui::mcp_server_sheet::{self, McpServerSheet};
+use crate::ui::mcp_server_sheet::McpServerSheet;
 use crate::ui::model_compare_sheet::ModelCompareSheet;
 use crate::ui::runner_sheet::{RunnerSheet, RunnerSheetEvent};
 use crate::ui::schedules_sheet::{SchedulesSheet, SchedulesSheetEvent, trigger_summary};
@@ -378,8 +378,9 @@ pub struct Workspace {
     pub(crate) mcp_server_sheet: Option<Entity<McpServerSheet>>,
     pub(crate) mcp_server_drawer_focus: FocusHandle,
     mcp_server_drawer_prev_focus: Option<WeakFocusHandle>,
-    /// Cached result of `getcat-cli` detection so `render_sidebar_rail` never does disk I/O.
-    mcp_cli_detected: bool,
+    /// Cached result of `getcat-cli` detection, populated lazily when opening the MCP drawer
+    /// so startup and `render_sidebar_rail` never do disk I/O.
+    mcp_cli_detected: Option<bool>,
     /// 标题行原地改名用的输入框（窗口里同时只会编辑一个标题，全局一份）。
     pub(crate) title_editor: Entity<InputState>,
     /// 正在改名的是哪个 Tab；None = 标题行在展示状态。提交 / 取消都先清掉它，
@@ -607,7 +608,7 @@ impl Workspace {
             mcp_server_sheet: None,
             mcp_server_drawer_focus: cx.focus_handle(),
             mcp_server_drawer_prev_focus: None,
-            mcp_cli_detected: mcp_server_sheet::detect_cli_command().1,
+            mcp_cli_detected: None,
             title_editor: cx.new(|cx| InputState::new(window, cx)),
             editing_title: None,
             _subs: Vec::new(),
@@ -6101,7 +6102,7 @@ impl Workspace {
     }
 
     pub fn mcp_cli_detected(&self) -> bool {
-        self.mcp_cli_detected
+        self.mcp_cli_detected.unwrap_or(true)
     }
 
     pub fn toggle_mcp_server_drawer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -6124,10 +6125,10 @@ impl Workspace {
         }
         if let Some(sheet) = &self.mcp_server_sheet {
             let found = sheet.update(cx, |s, cx| s.refresh(cx));
-            self.mcp_cli_detected = found;
+            self.mcp_cli_detected = Some(found);
         } else {
             let sheet = cx.new(McpServerSheet::new);
-            self.mcp_cli_detected = sheet.read(cx).cli_found_status();
+            self.mcp_cli_detected = Some(sheet.read(cx).cli_found_status());
             self.mcp_server_sheet = Some(sheet);
         }
         if !self.mcp_server_open {
