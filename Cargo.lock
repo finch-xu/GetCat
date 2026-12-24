@@ -2692,6 +2692,7 @@ dependencies = [
  "h3-quinn",
  "http",
  "http-body-util",
+ "hyper",
  "hyper-util",
  "jiff 1.1.1",
  "libc",

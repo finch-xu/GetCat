@@ -44,6 +44,7 @@ rustls-platform-verifier.workspace = true
 tower-layer.workspace = true
 tower-service.workspace = true
 tokio-rustls.workspace = true
+hyper.workspace = true
 hyper-util.workspace = true
 http.workspace = true
 quinn.workspace = true

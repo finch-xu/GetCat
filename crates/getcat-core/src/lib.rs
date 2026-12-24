@@ -2,6 +2,7 @@
 
 pub mod auth;
 pub mod body;
+pub mod capture_proxy;
 pub mod client_cert;
 pub mod codegen;
 pub mod cookies;
@@ -23,6 +24,7 @@ pub mod jsonpath;
 pub mod llm;
 pub mod mcp;
 pub mod mcp_server;
+pub mod mock_server;
 pub mod model;
 pub mod mqtt;
 pub mod ops;

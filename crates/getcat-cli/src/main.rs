@@ -15,6 +15,7 @@ use getcat_core::crypto::{HybridKemKeyPair, decode_b64, vault::TeamSecrets};
 use getcat_core::folders::migrate::migrate_groups;
 use getcat_core::http;
 use getcat_core::mcp_server::{DEFAULT_MAX_BODY_BYTES, McpServer, McpServerConfig};
+use getcat_core::mock_server::{DEFAULT_MOCK_PORT, MockRouter, MockServer, MockServerConfig};
 use getcat_core::model::{
     IceServerEntry, KeyValue, StunTurnAuthMode, StunTurnSettings, StunTurnTransport, Variable,
     WebRtcMode, WebRtcSettings,
@@ -52,6 +53,8 @@ enum Command {
     Webrtc(WebRtcArgs),
     /// Run a local read-only MCP server over stdio for AI coding agents.
     Mcp(McpArgs),
+    /// Run a local read-only HTTP mock server backed by saved requests and examples.
+    Mock(MockArgs),
 }
 
 #[derive(clap::Args)]
@@ -260,6 +263,28 @@ struct McpArgs {
     max_body_bytes: usize,
 }
 
+#[derive(clap::Args)]
+struct MockArgs {
+    /// Optional folder path as shown in the sidebar, e.g. "API/Users" (case-insensitive).
+    /// When omitted, all saved HTTP requests in the workspace are served.
+    folder: Option<String>,
+    /// Local port to bind on 127.0.0.1 (0 picks an OS-assigned ephemeral port).
+    #[arg(long, default_value_t = DEFAULT_MOCK_PORT)]
+    port: u16,
+    /// Environment to use (by name, case-insensitive). Defaults to the one active in the app.
+    #[arg(long = "env", value_name = "NAME")]
+    environment: Option<String>,
+    /// GetCat data directory. Defaults to the one the app uses.
+    #[arg(long, value_name = "DIR")]
+    data_dir: Option<PathBuf>,
+    /// Workspace name (from workspaces.json) or direct path to an external workspace directory.
+    #[arg(long, value_name = "NAME|PATH")]
+    workspace: Option<String>,
+    /// Disable automatic CORS headers and OPTIONS preflight responses.
+    #[arg(long)]
+    no_cors: bool,
+}
+
 /// 参数或数据问题：退出码 2。
 struct UsageError(String);
 
@@ -276,6 +301,7 @@ fn main() -> ExitCode {
         Command::Stun(args) => run_stun(args),
         Command::Webrtc(args) => run_webrtc(args),
         Command::Mcp(args) => run_mcp(args),
+        Command::Mock(args) => run_mock(args),
     };
     match res {
         Ok(code) => code,
@@ -808,4 +834,164 @@ fn run_mcp(args: McpArgs) -> Result<ExitCode, UsageError> {
         }
     }
     Ok(ExitCode::SUCCESS)
+}
+
+fn run_mock(args: MockArgs) -> Result<ExitCode, UsageError> {
+    let layout = resolve_workspace_layout(args.data_dir, args.workspace.as_deref())?;
+    let mut loaded = load_all_readonly(&layout);
+    for err in &loaded.errors {
+        eprintln!("warning: skipped {}: {}", err.path.display(), err.message);
+    }
+    let mut collections = loaded.collections.take().unwrap_or_default();
+    let mut sets = loaded.variables.take().unwrap_or_default();
+    migrate_groups(&mut collections, &mut loaded.requests, &mut sets);
+
+    let local_overrides = loaded.local_overrides.take().unwrap_or_default();
+    let local_secrets = getcat_core::crypto::vault::LocalSecrets::default();
+    let team_secrets = TeamSecrets::default();
+    sets =
+        compose_effective_variables(&sets, &local_overrides, &local_secrets, &team_secrets, None)
+            .sets;
+
+    let folder_id = match &args.folder {
+        Some(folder_path) => {
+            let id = runner::find_folder_by_path(&collections, folder_path)
+                .ok_or_else(|| UsageError(format!("folder \"{folder_path}\" not found")))?;
+            Some(id)
+        }
+        None => None,
+    };
+
+    if let Some(name) = &args.environment {
+        let env = sets
+            .environments
+            .iter()
+            .find(|e| e.name.trim().eq_ignore_ascii_case(name.trim()))
+            .ok_or_else(|| UsageError(format!("environment \"{name}\" not found")))?;
+        sets.active_environment = Some(env.id);
+    }
+
+    let router = MockRouter::compile(
+        &collections,
+        &loaded.requests,
+        &sets,
+        folder_id,
+        sets.active_environment,
+    );
+    let route_count = router.routes().len();
+    if route_count == 0 {
+        eprintln!("warning: no HTTP mock routes compiled");
+    }
+
+    let config = MockServerConfig {
+        port: args.port,
+        cors: !args.no_cors,
+        delay_ms: 0,
+    };
+
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()?;
+
+    runtime.block_on(async move {
+        let (handle, mut hits) = MockServer::start(config, router).await?;
+        println!(
+            "Mock server listening on {} ({route_count} route(s))",
+            handle.url()
+        );
+        let _ = std::io::Write::flush(&mut std::io::stdout());
+
+        let ctrl_c = tokio::signal::ctrl_c();
+        tokio::pin!(ctrl_c);
+
+        loop {
+            tokio::select! {
+                _ = &mut ctrl_c => {
+                    eprintln!("Shutting down mock server...");
+                    handle.shutdown().await;
+                    break;
+                }
+                maybe_hit = hits.recv() => {
+                    let Some(hit) = maybe_hit else {
+                        break;
+                    };
+                    let matched = hit
+                        .matched_request_name
+                        .as_deref()
+                        .unwrap_or("unmatched");
+                    println!(
+                        "{} {} -> {} ({matched}) [{} ms]",
+                        hit.method, hit.path, hit.status, hit.duration_ms
+                    );
+                    let _ = std::io::Write::flush(&mut std::io::stdout());
+                }
+            }
+        }
+        Ok(ExitCode::SUCCESS)
+    })
+}
+
+#[cfg(test)]
+mod mock_cli_tests {
+    use super::*;
+
+    #[test]
+    fn mock_subcommand_parses_all_flags_and_defaults() {
+        let cli = Cli::try_parse_from([
+            "getcat-cli",
+            "mock",
+            "API/Users",
+            "--port",
+            "9090",
+            "--env",
+            "Staging",
+            "--data-dir",
+            "/tmp/getcat-data",
+            "--workspace",
+            "Main",
+            "--no-cors",
+        ])
+        .expect("should parse mock args");
+
+        match cli.command {
+            Command::Mock(args) => {
+                assert_eq!(args.folder.as_deref(), Some("API/Users"));
+                assert_eq!(args.port, 9090);
+                assert_eq!(args.environment.as_deref(), Some("Staging"));
+                assert_eq!(args.data_dir, Some(PathBuf::from("/tmp/getcat-data")));
+                assert_eq!(args.workspace.as_deref(), Some("Main"));
+                assert!(args.no_cors);
+            }
+            _ => panic!("expected Command::Mock"),
+        }
+
+        let defaults = Cli::try_parse_from(["getcat-cli", "mock"]).expect("defaults");
+        match defaults.command {
+            Command::Mock(args) => {
+                assert!(args.folder.is_none());
+                assert_eq!(args.port, DEFAULT_MOCK_PORT);
+                assert!(args.environment.is_none());
+                assert!(!args.no_cors);
+            }
+            _ => panic!("expected Command::Mock"),
+        }
+    }
+
+    #[test]
+    fn mock_subcommand_rejects_unknown_folder_without_writing_to_disk() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let args = MockArgs {
+            folder: Some("DoesNotExist".to_string()),
+            port: 0,
+            environment: None,
+            data_dir: Some(dir.path().to_path_buf()),
+            workspace: None,
+            no_cors: false,
+        };
+        let err = run_mock(args).expect_err("unknown folder should fail");
+        assert!(err.0.contains("not found"), "unexpected error: {}", err.0);
+        // Strictly read-only: temp dir must remain completely empty.
+        let entries: Vec<_> = std::fs::read_dir(dir.path()).unwrap().collect();
+        assert!(entries.is_empty(), "mock command must never write to disk");
+    }
 }
