@@ -9,10 +9,13 @@
 //!    cookies, OAuth tokens, encrypted local secrets, local variable overrides, sync ledger,
 //!    drafts, UI state, and history. Never stored inside external shared directories.
 
+pub mod catalog;
 pub mod git;
 pub mod migrate;
 pub mod snapshot;
 pub mod watcher;
+
+pub use catalog::{CATALOG_FILE, render_catalog_markdown, write_catalog_if_git_workspace};
 
 pub use migrate::{
     InitialRecipient, MigrationMode, MigrationOptions, MigrationPreflight, MigrationReport,

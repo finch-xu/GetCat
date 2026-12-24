@@ -16,7 +16,7 @@ use crate::folders::effective::compose;
 use crate::import::postman::colon_to_brace;
 use crate::model::{
     ApiKeyLocation, AuthConfig, BodyKind, FormValue, KeyValue, OAuth2Grant, RawFormat, RequestKind,
-    SavedRequest, Ulid,
+    ResponseExample, SavedRequest, Ulid,
 };
 
 /// Exports `root` folder and its descendant HTTP requests as pretty-printed OpenAPI 3.1.0 JSON.
@@ -50,7 +50,7 @@ pub fn build_openapi_value(
     let root_folder = tree.get(root)?;
 
     let mut entries: Vec<CollectedRequest> = Vec::new();
-    let mut tags: Vec<String> = Vec::new();
+    let mut tags: Vec<(String, String)> = Vec::new();
     collect_folder(tree, root, None, requests, &mut tags, &mut entries);
 
     // Determine primary server from root folder (or ancestor) base_url, or common origin across requests.
@@ -86,6 +86,9 @@ pub fn build_openapi_value(
 
         let mut op = Map::new();
         op.insert("summary".into(), json!(item.name));
+        if !item.draft.description.is_empty() {
+            op.insert("description".into(), json!(item.draft.description));
+        }
         let op_id = unique_operation_id(&item.name, &method_key, &path, &mut used_op_ids);
         op.insert("operationId".into(), json!(op_id));
 
@@ -119,14 +122,7 @@ pub fn build_openapi_value(
             );
         }
 
-        op.insert(
-            "responses".into(),
-            json!({
-                "200": {
-                    "description": "Successful response"
-                }
-            }),
-        );
+        op.insert("responses".into(), build_responses(&item.examples));
 
         paths
             .entry(path)
@@ -136,13 +132,13 @@ pub fn build_openapi_value(
 
     let mut doc = Map::new();
     doc.insert("openapi".into(), json!("3.1.0"));
-    doc.insert(
-        "info".into(),
-        json!({
-            "title": root_folder.name,
-            "version": "1.0.0",
-        }),
-    );
+    let mut info = Map::new();
+    info.insert("title".into(), json!(root_folder.name));
+    info.insert("version".into(), json!("1.0.0"));
+    if !root_folder.config.description.is_empty() {
+        info.insert("description".into(), json!(root_folder.config.description));
+    }
+    doc.insert("info".into(), Value::Object(info));
 
     if !server_urls.is_empty() {
         let servers: Vec<Value> = server_urls
@@ -153,7 +149,17 @@ pub fn build_openapi_value(
     }
 
     if !tags.is_empty() {
-        let tag_objs: Vec<Value> = tags.into_iter().map(|t| json!({ "name": t })).collect();
+        let tag_objs: Vec<Value> = tags
+            .into_iter()
+            .map(|(name, desc)| {
+                let mut obj = Map::new();
+                obj.insert("name".into(), json!(name));
+                if !desc.is_empty() {
+                    obj.insert("description".into(), json!(desc));
+                }
+                Value::Object(obj)
+            })
+            .collect();
         doc.insert("tags".into(), Value::Array(tag_objs));
     }
 
@@ -184,6 +190,7 @@ struct CollectedRequest {
     tag: Option<String>,
     effective_url: String,
     draft: crate::model::RequestDraft,
+    examples: Vec<ResponseExample>,
 }
 
 fn collect_folder(
@@ -191,7 +198,7 @@ fn collect_folder(
     folder_id: Ulid,
     tag_prefix: Option<&str>,
     requests: &[SavedRequest],
-    tags: &mut Vec<String>,
+    tags: &mut Vec<(String, String)>,
     out: &mut Vec<CollectedRequest>,
 ) {
     let mut own: Vec<&SavedRequest> = requests
@@ -209,6 +216,7 @@ fn collect_folder(
             tag: tag_prefix.map(str::to_string),
             effective_url,
             draft: effective,
+            examples: req.examples.clone(),
         });
     }
 
@@ -217,8 +225,8 @@ fn collect_folder(
             Some(parent) => format!("{parent} / {}", child.name),
             None => child.name.clone(),
         };
-        if !tags.contains(&child_tag) {
-            tags.push(child_tag.clone());
+        if !tags.iter().any(|(name, _)| name == &child_tag) {
+            tags.push((child_tag.clone(), child.config.description.clone()));
         }
         collect_folder(tree, child.id, Some(&child_tag), requests, tags, out);
     }
@@ -402,6 +410,133 @@ fn build_parameters(
     }
 
     out
+}
+
+fn build_responses(examples: &[ResponseExample]) -> Value {
+    if examples.is_empty() {
+        return json!({
+            "200": {
+                "description": "Successful response"
+            }
+        });
+    }
+    let mut by_status: BTreeMap<String, Vec<&ResponseExample>> = BTreeMap::new();
+    for ex in examples {
+        let code = if ex.status == 0 { 200 } else { ex.status };
+        by_status.entry(code.to_string()).or_default().push(ex);
+    }
+    let mut responses = Map::new();
+    for (status_key, group) in by_status {
+        let desc = group
+            .iter()
+            .find(|ex| !ex.status_text.trim().is_empty())
+            .map(|ex| ex.status_text.clone())
+            .unwrap_or_else(|| format!("HTTP {status_key} response"));
+
+        let mut resp_headers = Map::new();
+        let mut by_mime: BTreeMap<String, Vec<&ResponseExample>> = BTreeMap::new();
+        for ex in &group {
+            let mut mime: Option<String> = None;
+            for (hk, hv) in &ex.headers {
+                if hk.trim().eq_ignore_ascii_case("content-type") {
+                    if let Some(essence) = hv.split(';').next().map(str::trim)
+                        && !essence.is_empty()
+                    {
+                        mime = Some(essence.to_string());
+                    }
+                } else if !hk.trim().is_empty() && !resp_headers.contains_key(hk.trim()) {
+                    let mut h_obj = json!({ "schema": { "type": "string" } });
+                    if !hv.is_empty() {
+                        h_obj["example"] = json!(hv);
+                    }
+                    resp_headers.insert(hk.trim().to_string(), h_obj);
+                }
+            }
+            let resolved_mime = mime.unwrap_or_else(|| {
+                if !ex.body.trim().is_empty() && serde_json::from_str::<Value>(&ex.body).is_ok() {
+                    "application/json".to_string()
+                } else {
+                    "text/plain".to_string()
+                }
+            });
+            by_mime.entry(resolved_mime).or_default().push(ex);
+        }
+
+        let mut content = Map::new();
+        for (mime, mime_examples) in by_mime {
+            let is_json_mime = {
+                let low = mime.to_ascii_lowercase();
+                low == "application/json" || low.ends_with("+json") || low == "text/json"
+            };
+            let mut used_keys: HashSet<String> = HashSet::new();
+            let mut examples_map = Map::new();
+            let mut inferred_schema: Option<Value> = None;
+
+            for ex in mime_examples {
+                let key = unique_example_key(&ex.name, &status_key, &mut used_keys);
+                let value = if is_json_mime {
+                    match serde_json::from_str::<Value>(&ex.body) {
+                        Ok(parsed) => {
+                            if inferred_schema.is_none() {
+                                inferred_schema = Some(infer_json_schema(&parsed));
+                            }
+                            parsed
+                        }
+                        Err(_) => json!(ex.body),
+                    }
+                } else {
+                    json!(ex.body)
+                };
+                let mut ex_obj = Map::new();
+                if !ex.name.trim().is_empty() {
+                    ex_obj.insert("summary".into(), json!(ex.name));
+                }
+                ex_obj.insert("value".into(), value);
+                examples_map.insert(key, Value::Object(ex_obj));
+            }
+
+            let mut media = Map::new();
+            media.insert(
+                "schema".into(),
+                inferred_schema.unwrap_or_else(|| json!({ "type": "string" })),
+            );
+            media.insert("examples".into(), Value::Object(examples_map));
+            content.insert(mime, Value::Object(media));
+        }
+
+        let mut resp_obj = Map::new();
+        resp_obj.insert("description".into(), json!(desc));
+        if !resp_headers.is_empty() {
+            resp_obj.insert("headers".into(), Value::Object(resp_headers));
+        }
+        resp_obj.insert("content".into(), Value::Object(content));
+        responses.insert(status_key, Value::Object(resp_obj));
+    }
+    Value::Object(responses)
+}
+
+fn unique_example_key(name: &str, status_key: &str, used: &mut HashSet<String>) -> String {
+    let base: String = name
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
+        .collect();
+    let base = base.trim_matches('_').to_string();
+    let base = if base.is_empty() {
+        format!("example_{status_key}")
+    } else {
+        base
+    };
+    if used.insert(base.clone()) {
+        return base;
+    }
+    let mut n = 2usize;
+    loop {
+        let candidate = format!("{base}_{n}");
+        if used.insert(candidate.clone()) {
+            return candidate;
+        }
+        n += 1;
+    }
 }
 
 fn build_request_body(body: &BodyKind, headers: &[KeyValue]) -> Option<Value> {
@@ -984,5 +1119,111 @@ mod tests {
             doc["paths"]["/v2/items"]["get"]["parameters"][0]["name"],
             "limit"
         );
+    }
+
+    #[test]
+    fn openapi_description_and_response_examples_round_trip() {
+        let mut root = Folder::new("Billing API", None);
+        root.config.base_url = "https://billing.example.com/v1".into();
+        root.config.description = "Billing and invoice endpoints.".into();
+
+        let mut invoices = Folder::new("Invoices", Some(root.id));
+        invoices.config.description = "Manage customer invoices.".into();
+
+        let mut get_invoice = SavedRequest::new(
+            "Get Invoice",
+            RequestDraft {
+                method: Method::Get,
+                url: "/invoices/{invoiceId}".into(),
+                path_params: vec![KeyValue::new("invoiceId", "inv_123")],
+                description: "Returns full invoice details including line items.".into(),
+                ..Default::default()
+            },
+        );
+        get_invoice.folder = Some(invoices.id);
+        get_invoice.examples = vec![
+            ResponseExample {
+                id: Ulid::generate(),
+                name: "Paid Invoice".into(),
+                status: 200,
+                status_text: "OK".into(),
+                headers: vec![
+                    ("Content-Type".into(), "application/json".into()),
+                    ("X-RateLimit-Remaining".into(), "99".into()),
+                ],
+                body: r#"{"id":"inv_123","paid":true}"#.into(),
+                created_at: 0,
+            },
+            ResponseExample {
+                id: Ulid::generate(),
+                name: "Invoice Missing".into(),
+                status: 404,
+                status_text: "Not Found".into(),
+                headers: vec![("Content-Type".into(), "application/json".into())],
+                body: r#"{"error":"invoice_not_found"}"#.into(),
+                created_at: 0,
+            },
+        ];
+
+        let tree = Collections {
+            folders: vec![root.clone(), invoices.clone()],
+        };
+
+        let json_str = export_openapi_json(&tree, root.id, &[get_invoice]).unwrap();
+        let doc: Value = serde_json::from_str(&json_str).unwrap();
+        assert_eq!(doc["info"]["description"], "Billing and invoice endpoints.");
+        assert_eq!(doc["tags"][0]["description"], "Manage customer invoices.");
+        let op = &doc["paths"]["/invoices/{invoiceId}"]["get"];
+        assert_eq!(op["summary"], "Get Invoice");
+        assert_eq!(
+            op["description"],
+            "Returns full invoice details including line items."
+        );
+        let ok_ex =
+            &op["responses"]["200"]["content"]["application/json"]["examples"]["Paid_Invoice"];
+        assert_eq!(ok_ex["summary"], "Paid Invoice");
+        assert_eq!(ok_ex["value"], json!({"id": "inv_123", "paid": true}));
+        assert_eq!(
+            op["responses"]["404"]["content"]["application/json"]["examples"]["Invoice_Missing"]["value"],
+            json!({"error": "invoice_not_found"})
+        );
+
+        // Round-trip through YAML export -> OpenAPI importer
+        let yaml_str = export_openapi_yaml(&tree, root.id, &[]).unwrap();
+        assert!(yaml_str.contains("Billing and invoice endpoints."));
+
+        let (fmt, imported) = import_collection(&json_str, None).unwrap();
+        assert_eq!(fmt, ImportFormat::OpenApi3);
+        assert_eq!(
+            imported.folders[0].config.description,
+            "Billing and invoice endpoints."
+        );
+        assert_eq!(
+            imported.folders[1].config.description,
+            "Manage customer invoices."
+        );
+        let back = &imported.requests[0];
+        assert_eq!(back.name, "Get Invoice");
+        assert_eq!(
+            back.draft.description,
+            "Returns full invoice details including line items."
+        );
+        assert_eq!(back.examples.len(), 2);
+        let ex_200 = back.examples.iter().find(|e| e.status == 200).unwrap();
+        assert_eq!(ex_200.name, "Paid Invoice");
+        assert_eq!(ex_200.status_text, "OK");
+        let parsed_200: Value = serde_json::from_str(&ex_200.body).unwrap();
+        assert_eq!(parsed_200, json!({"id": "inv_123", "paid": true}));
+        assert!(
+            ex_200
+                .headers
+                .iter()
+                .any(|(k, v)| k == "X-RateLimit-Remaining" && v == "99")
+        );
+        let ex_404 = back.examples.iter().find(|e| e.status == 404).unwrap();
+        assert_eq!(ex_404.name, "Invoice Missing");
+        assert_eq!(ex_404.status_text, "Not Found");
+        let parsed_404: Value = serde_json::from_str(&ex_404.body).unwrap();
+        assert_eq!(parsed_404, json!({"error": "invoice_not_found"}));
     }
 }

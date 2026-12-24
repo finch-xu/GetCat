@@ -292,6 +292,7 @@ impl Collected {
                 webdav: crate::model::WebDavSettings::default(),
                 ws_messages: Vec::new(),
                 options: self.options,
+                description: String::new(),
             },
             warnings: self.warnings,
         })

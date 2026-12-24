@@ -567,6 +567,8 @@ pub struct RequestTab {
     pub headers: Entity<KvTable>,
     /// Workspace global header names (lowercased) disabled for this specific request.
     pub disabled_global_headers: Vec<String>,
+    /// Optional Markdown documentation preserved across draft edits.
+    pub description: String,
     /// 常用 HTTP 请求头浮层面板开关与检索状态（会话态，不落盘）。
     pub header_presets_open: bool,
     pub header_preset_category: Option<HeaderCategory>,
@@ -848,6 +850,7 @@ impl RequestTab {
             params,
             headers,
             disabled_global_headers: Vec::new(),
+            description: String::new(),
             header_presets_open: false,
             header_preset_category: None,
             header_preset_search: None,
@@ -1798,6 +1801,7 @@ impl RequestTab {
             webdav: self.webdav_settings.clone(),
             ws_messages: self.ws_templates.clone(),
             options: self.options,
+            description: self.description.clone(),
         }
     }
 
@@ -2258,6 +2262,7 @@ impl RequestTab {
         self.headers
             .update(cx, |t, cx| t.set_values(&draft.headers, window, cx));
         self.disabled_global_headers = draft.disabled_global_headers.clone();
+        self.description = draft.description.clone();
         self.auth
             .update(cx, |a, cx| a.set_config(&draft.auth, window, cx));
         self.file_path = None;

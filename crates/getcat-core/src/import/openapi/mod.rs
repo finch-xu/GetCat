@@ -17,7 +17,7 @@ use super::bundle::{ImportBundle, ImportError, ImportWarning, WarningKind};
 use crate::folders::Folder;
 use crate::model::{
     ApiKeyLocation, AuthConfig, BodyKind, FormField, KeyValue, Method, OAuth2Grant, RawFormat,
-    RequestDraft, SavedRequest, Source, SourceKind, Ulid, Variable,
+    RequestDraft, ResponseExample, SavedRequest, Source, SourceKind, Ulid, Variable,
 };
 
 const METHODS: [&str; 8] = [
@@ -39,6 +39,13 @@ pub fn import(doc: &Value, spec_path: Option<&str>) -> Result<ImportBundle, Impo
     let spec = spec_path.unwrap_or_default().to_string();
     let mut root = Folder::new(title, None);
     root.config.base_url = server_url(doc);
+    if let Some(desc) = doc
+        .pointer("/info/description")
+        .and_then(Value::as_str)
+        .filter(|s| !s.trim().is_empty())
+    {
+        root.config.description = desc.to_string();
+    }
     root.source = Some(Source {
         kind: SourceKind::OpenApi,
         spec: spec.clone(),
@@ -64,9 +71,19 @@ pub fn import(doc: &Value, spec_path: Option<&str>) -> Result<ImportBundle, Impo
         .and_then(Value::as_array)
         .into_iter()
         .flatten()
-        .filter_map(|t| t.get("name").and_then(Value::as_str))
     {
-        cx.tag_folder(tag);
+        let Some(name) = tag.get("name").and_then(Value::as_str) else {
+            continue;
+        };
+        let id = cx.tag_folder(name);
+        if let Some(desc) = tag
+            .get("description")
+            .and_then(Value::as_str)
+            .filter(|s| !s.trim().is_empty())
+            && let Some(folder) = cx.bundle.folders.iter_mut().find(|f| f.id == id)
+        {
+            folder.config.description = desc.to_string();
+        }
     }
     for (path, item) in paths {
         let item = match item.get("$ref").and_then(Value::as_str) {
@@ -211,6 +228,11 @@ impl<'a> Cx<'a> {
         let mut draft = RequestDraft {
             method,
             url: path.to_string(),
+            description: op
+                .get("description")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_string(),
             ..Default::default()
         };
         self.parameters(&mut draft, shared, op.get("parameters"), &location);
@@ -230,6 +252,7 @@ impl<'a> Cx<'a> {
         }
         let mut saved = SavedRequest::new(name, draft);
         saved.folder = Some(folder);
+        saved.examples = self.response_examples(op.get("responses"));
         saved.source = Some(Source {
             kind: SourceKind::OpenApi,
             spec: self.spec.clone(),
@@ -308,6 +331,97 @@ impl<'a> Cx<'a> {
             .and_then(literal_example)
             .map(|v| text_of(&v))
             .unwrap_or_default()
+    }
+
+    /// Extracts saved response examples from OpenAPI `responses.<status>.content.<mime>.examples`
+    /// (and singular `.example`).
+    fn response_examples(&self, responses: Option<&Value>) -> Vec<ResponseExample> {
+        let Some(map) = responses.and_then(Value::as_object) else {
+            return Vec::new();
+        };
+        let mut out = Vec::new();
+        for (status_str, resp_val) in map {
+            let Ok(status) = status_str.trim().parse::<u16>() else {
+                continue;
+            };
+            let Some(resp) = self.deref(resp_val) else {
+                continue;
+            };
+            let resp_desc = resp
+                .get("description")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_string();
+            let extra_headers: Vec<(String, String)> = resp
+                .get("headers")
+                .and_then(Value::as_object)
+                .into_iter()
+                .flatten()
+                .filter_map(|(k, v)| {
+                    let h = self.deref(v)?;
+                    let val = h
+                        .get("example")
+                        .or_else(|| h.pointer("/schema/example"))
+                        .map(text_of)
+                        .unwrap_or_default();
+                    Some((k.clone(), val))
+                })
+                .collect();
+            let Some(content) = resp.get("content").and_then(Value::as_object) else {
+                continue;
+            };
+            for (mime, media) in content {
+                let mut headers = Vec::with_capacity(extra_headers.len() + 1);
+                headers.push(("Content-Type".to_string(), mime.clone()));
+                for (hk, hv) in &extra_headers {
+                    if !hk.eq_ignore_ascii_case("content-type") {
+                        headers.push((hk.clone(), hv.clone()));
+                    }
+                }
+                if let Some(examples) = media.get("examples").and_then(Value::as_object) {
+                    for (ex_key, ex_val) in examples {
+                        let Some(ex) = self.deref(ex_val) else {
+                            continue;
+                        };
+                        let Some(val) = ex.get("value") else {
+                            continue;
+                        };
+                        let name = ex
+                            .get("summary")
+                            .and_then(Value::as_str)
+                            .map(str::trim)
+                            .filter(|s| !s.is_empty())
+                            .unwrap_or(ex_key)
+                            .to_string();
+                        out.push(ResponseExample {
+                            id: Ulid::generate(),
+                            name,
+                            status,
+                            status_text: resp_desc.clone(),
+                            headers: headers.clone(),
+                            body: format_example_body(val),
+                            created_at: 0,
+                        });
+                    }
+                } else if let Some(val) = media.get("example") {
+                    let name = if !resp_desc.trim().is_empty() {
+                        resp_desc.clone()
+                    } else {
+                        format!("{status} {mime}")
+                    };
+                    out.push(ResponseExample {
+                        id: Ulid::generate(),
+                        name,
+                        status,
+                        status_text: resp_desc.clone(),
+                        headers,
+                        body: format_example_body(val),
+                        created_at: 0,
+                    });
+                }
+            }
+        }
+        out
     }
 
     /// 媒体类型上写好的 example / examples 首项。
@@ -590,6 +704,14 @@ fn pick_media(content: &serde_json::Map<String, Value>) -> Option<(String, &Valu
         .iter()
         .min_by_key(|(mt, _)| rank(mt))
         .map(|(mt, v)| (mt.clone(), v))
+}
+
+fn format_example_body(v: &Value) -> String {
+    match v {
+        Value::String(s) => s.clone(),
+        Value::Null => String::new(),
+        other => serde_json::to_string_pretty(other).unwrap_or_else(|_| other.to_string()),
+    }
 }
 
 fn text_of(v: &Value) -> String {

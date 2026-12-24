@@ -1671,6 +1671,7 @@ fn load_draft_restores_every_body_kind_without_dirtying(cx: &mut TestAppContext)
                 fresh_connection: true,
                 ..Default::default()
             },
+            description: String::new(),
         },
         RequestDraft {
             method: Method::Put,

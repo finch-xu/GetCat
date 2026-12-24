@@ -10,7 +10,8 @@ use super::bundle::{ImportBundle, ImportError, ImportWarning, WarningKind};
 use crate::folders::Folder;
 use crate::model::{
     ApiKeyLocation, AuthConfig, BodyKind, FormField, FormValue, KeyValue, Method, OAuth2Grant,
-    RawFormat, RequestDraft, SavedRequest, ScriptSlot, Source, SourceKind, Ulid, Variable,
+    RawFormat, RequestDraft, ResponseExample, SavedRequest, ScriptSlot, Source, SourceKind, Ulid,
+    Variable,
 };
 
 /// 把已识别为 Postman 集合的 JSON 值转成导入结果。
@@ -29,7 +30,10 @@ pub fn import(value: &Value, spec_path: Option<&str>) -> Result<ImportBundle, Im
         bundle: ImportBundle::default(),
         spec: spec_path.unwrap_or_default().to_string(),
     };
-    let root = Folder::new(name, None);
+    let mut root = Folder::new(name, None);
+    if let Some(info_val) = value.get("info") {
+        root.config.description = description(info_val);
+    }
     let root_id = root.id;
     cx.bundle.folders.push(root);
     cx.group(value, root_id, name);
@@ -87,6 +91,7 @@ impl Cx {
                 };
                 let mut child = Folder::new(name.clone(), Some(folder));
                 child.order = order as i64;
+                child.config.description = description(item);
                 let id = child.id;
                 self.bundle.folders.push(child);
                 self.group(item, id, &format!("{location} / {name}"));
@@ -131,8 +136,15 @@ impl Cx {
         let (pre_script, post_script) = extract_scripts(item.get("event"));
         draft.pre_script = pre_script;
         draft.post_script = post_script;
+        let req_desc = description(&req);
+        draft.description = if !req_desc.is_empty() {
+            req_desc
+        } else {
+            description(item)
+        };
         let mut saved = SavedRequest::new(name, draft);
         saved.folder = Some(folder);
+        saved.examples = response_examples(item.get("response"));
         saved.source = Some(Source {
             kind: SourceKind::Postman,
             spec: self.spec.clone(),
@@ -409,6 +421,61 @@ fn description(row: &Value) -> String {
             .to_string(),
         _ => String::new(),
     }
+}
+
+/// Extracts saved response examples from Postman v2.1 item `response` arrays.
+fn response_examples(v: Option<&Value>) -> Vec<ResponseExample> {
+    let Some(arr) = v.and_then(Value::as_array) else {
+        return Vec::new();
+    };
+    arr.iter()
+        .filter(|r| r.is_object())
+        .map(|r| {
+            let status = r
+                .get("code")
+                .and_then(|c| {
+                    c.as_u64()
+                        .and_then(|n| u16::try_from(n).ok())
+                        .or_else(|| c.as_str().and_then(|s| s.trim().parse::<u16>().ok()))
+                })
+                .unwrap_or(0);
+            let status_text = str_field(r, "status");
+            let raw_name = str_field(r, "name");
+            let name = if !raw_name.trim().is_empty() {
+                raw_name
+            } else if status > 0 && !status_text.is_empty() {
+                format!("{status} {status_text}")
+            } else if status > 0 {
+                status.to_string()
+            } else {
+                "Example".to_string()
+            };
+            let headers = r
+                .get("header")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .filter_map(|h| {
+                    let k = str_field(h, "key");
+                    (!k.is_empty()).then(|| (k, str_field(h, "value")))
+                })
+                .collect();
+            let body = match r.get("body") {
+                Some(Value::String(s)) => s.clone(),
+                Some(Value::Null) | None => String::new(),
+                Some(other) => serde_json::to_string_pretty(other).unwrap_or_default(),
+            };
+            ResponseExample {
+                id: Ulid::generate(),
+                name,
+                status,
+                status_text,
+                headers,
+                body,
+                created_at: 0,
+            }
+        })
+        .collect()
 }
 
 /// header / query / urlencoded 这类 `[{key, value, disabled, description}]` 行。

@@ -842,6 +842,9 @@ pub struct RequestDraft {
     /// 请求选项（协议 / TLS / 连接安全 / 实验性）；全默认时不写进 JSON。
     #[serde(default, skip_serializing_if = "RequestOptions::is_default")]
     pub options: RequestOptions,
+    /// Optional Markdown documentation for this request; omitted from JSON when empty.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub description: String,
 }
 
 /// What kind of session a request opens. HTTP methods live in [`Method`]; WebSocket and MCP
@@ -1890,6 +1893,26 @@ pub struct Source {
     pub server: Option<String>,
 }
 
+/// A saved response snapshot attached to a [`SavedRequest`] as an example for documentation
+/// and Postman/OpenAPI import/export.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct ResponseExample {
+    #[serde(default = "Ulid::generate")]
+    pub id: Ulid,
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub status: u16,
+    #[serde(default)]
+    pub status_text: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub headers: Vec<(String, String)>,
+    #[serde(default)]
+    pub body: String,
+    #[serde(default)]
+    pub created_at: i64,
+}
+
 /// 一条已保存请求：一个文件一条（`requests/<ulid>.json`）。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SavedRequest {
@@ -1905,6 +1928,9 @@ pub struct SavedRequest {
     /// v2 导入溯源；v1 只保留字段。
     #[serde(default)]
     pub source: Option<Source>,
+    /// Saved response examples for API documentation and round-trip export; omitted when empty.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub examples: Vec<ResponseExample>,
     /// Unix 毫秒。
     pub created_at: i64,
     pub updated_at: i64,
@@ -1920,6 +1946,7 @@ impl SavedRequest {
             folder: None,
             group: None,
             source: None,
+            examples: Vec::new(),
             created_at: now,
             updated_at: now,
         }
@@ -2894,6 +2921,7 @@ mod tests {
                 disable_post_quantum: true,
                 ..Default::default()
             },
+            description: String::new(),
         };
         let json = serde_json::to_string(&d).unwrap();
         assert!(json.contains(r#""http_version":"http2""#), "{json}");
@@ -4087,5 +4115,59 @@ mod tests {
         let back: AppSettings =
             serde_json::from_str(&serde_json::to_string(&checked).unwrap()).unwrap();
         assert_eq!(back.last_update_check_at, Some(1_766_570_000));
+    }
+
+    #[test]
+    fn request_description_and_response_examples_are_backwards_compatible() {
+        // Legacy request JSON without `description` or `examples` must deserialize cleanly.
+        let legacy_json = r#"{
+            "id": "01J00000000000000000000001",
+            "name": "Legacy",
+            "draft": { "method": "GET", "url": "https://example.test/legacy" },
+            "created_at": 100,
+            "updated_at": 200
+        }"#;
+        let legacy: SavedRequest = serde_json::from_str(legacy_json).unwrap();
+        assert!(legacy.draft.description.is_empty());
+        assert!(legacy.examples.is_empty());
+
+        // Empty description and empty examples must be omitted on serialization.
+        let encoded_empty = serde_json::to_string(&legacy).unwrap();
+        assert!(
+            !encoded_empty.contains("\"description\""),
+            "{encoded_empty}"
+        );
+        assert!(!encoded_empty.contains("\"examples\""), "{encoded_empty}");
+
+        // Populated description and ResponseExample round-trip losslessly.
+        let mut req = SavedRequest::new(
+            "Get User",
+            RequestDraft {
+                method: Method::Get,
+                url: "https://example.test/users/1".into(),
+                description: "## Overview\nReturns a user profile.".into(),
+                ..Default::default()
+            },
+        );
+        req.examples.push(ResponseExample {
+            id: Ulid::generate(),
+            name: "200 OK".into(),
+            status: 200,
+            status_text: "OK".into(),
+            headers: vec![("Content-Type".into(), "application/json".into())],
+            body: r#"{"id":1}"#.into(),
+            created_at: 1_700_000_000_000,
+        });
+        let json = serde_json::to_string(&req).unwrap();
+        let back: SavedRequest = serde_json::from_str(&json).unwrap();
+        assert_eq!(back, req);
+
+        // ResponseExample missing id/headers deserializes with generated ULID and defaults.
+        let minimal_ex: ResponseExample = serde_json::from_str(r#"{"name":"Empty"}"#).unwrap();
+        assert_eq!(minimal_ex.name, "Empty");
+        assert_ne!(minimal_ex.id, Ulid::default());
+        assert!(minimal_ex.headers.is_empty());
+        let ex_json = serde_json::to_string(&minimal_ex).unwrap();
+        assert!(!ex_json.contains("\"headers\""), "{ex_json}");
     }
 }

@@ -53,6 +53,9 @@ pub struct FolderConfig {
     pub pre_script: ScriptSlot,
     #[serde(default, skip_serializing_if = "ScriptSlot::is_empty")]
     pub post_script: ScriptSlot,
+    /// Optional Markdown documentation for this folder; omitted from JSON when empty.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub description: String,
 }
 
 impl FolderConfig {
@@ -515,5 +518,23 @@ mod tests {
         let json = String::from_utf8(codec::encode(&r).unwrap()).unwrap();
         assert!(!json.contains("\"folder\""), "{json}");
         assert!(!json.contains("\"group\""), "{json}");
+    }
+
+    #[test]
+    fn folder_description_is_omitted_when_empty_and_round_trips() {
+        let plain = Folder::new("Plain", None);
+        let json = serde_json::to_string(&plain).unwrap();
+        assert!(!json.contains("description"), "{json}");
+
+        let legacy: Folder =
+            serde_json::from_str(&format!(r#"{{"id":"{}","name":"Old"}}"#, plain.id)).unwrap();
+        assert!(legacy.config.description.is_empty());
+
+        let mut documented = Folder::new("Orders", None);
+        documented.config.description = "# Orders\nHandles order placement.".into();
+        assert!(!documented.config.is_empty());
+        let json = serde_json::to_string(&documented).unwrap();
+        let back: Folder = serde_json::from_str(&json).unwrap();
+        assert_eq!(back, documented);
     }
 }

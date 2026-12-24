@@ -37,6 +37,7 @@ pub struct FolderSettingsSheet {
     pub post_script_enabled: bool,
     pub pre_script_editor: Entity<EditorState>,
     pub post_script_editor: Entity<EditorState>,
+    description: String,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -136,6 +137,7 @@ impl FolderSettingsSheet {
             post_script_enabled: true,
             pre_script_editor,
             post_script_editor,
+            description: String::new(),
             _subscriptions: subs,
         }
     }
@@ -169,6 +171,7 @@ impl FolderSettingsSheet {
         self.post_script_editor.update(cx, |e, cx| {
             e.set_value(config.post_script.code.clone(), window, cx)
         });
+        self.description = config.description;
         cx.notify();
     }
 
@@ -188,6 +191,7 @@ impl FolderSettingsSheet {
                 enabled: self.post_script_enabled,
                 code: self.post_script_editor.read(cx).text().to_string(),
             },
+            description: self.description.clone(),
         }
     }
 

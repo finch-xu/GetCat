@@ -301,6 +301,7 @@ mod tests {
             webdav: crate::model::WebDavSettings::default(),
             ws_messages: Vec::new(),
             options: Default::default(),
+            description: String::new(),
         }
     }
 

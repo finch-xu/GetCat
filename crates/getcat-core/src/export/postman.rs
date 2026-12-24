@@ -12,7 +12,7 @@ use crate::folders::{Collections, FolderConfig};
 use crate::import::postman::brace_to_colon;
 use crate::model::{
     ApiKeyLocation, AuthConfig, BodyKind, FormValue, KeyValue, OAuth2Grant, RawFormat,
-    SavedRequest, ScriptSlot, Ulid, Variable, VariableSets,
+    ResponseExample, SavedRequest, ScriptSlot, Ulid, Variable, VariableSets,
 };
 
 pub const SCHEMA_V21: &str = "https://schema.getpostman.com/json/collection/v2.1.0/collection.json";
@@ -58,12 +58,16 @@ pub fn render(
     if ancestors_have_ops {
         cx.ops_skipped.push(tree.path_label(root));
     }
+    let mut info = json!({
+        "_postman_id": uuid::Uuid::new_v4().to_string(),
+        "name": folder.name,
+        "schema": SCHEMA_V21,
+    });
+    if !folder.config.description.is_empty() {
+        info["description"] = json!(folder.config.description);
+    }
     let mut out = json!({
-        "info": {
-            "_postman_id": uuid::Uuid::new_v4().to_string(),
-            "name": folder.name,
-            "schema": SCHEMA_V21,
-        },
+        "info": info,
         "item": cx.items(root, &folder.name),
     });
     if let Some(auth) = auth_json(&auth) {
@@ -102,6 +106,9 @@ impl Cx<'_> {
                 "name": child.name,
                 "item": self.items(child.id, &location),
             });
+            if !child.config.description.is_empty() {
+                item["description"] = json!(child.config.description);
+            }
             if let Some(auth) = auth_json(&child.config.auth) {
                 item["auth"] = auth;
             }
@@ -141,6 +148,9 @@ impl Cx<'_> {
             "header": rows_json(&draft.headers),
             "url": url_json(&draft.url, &draft.params, &draft.path_params),
         });
+        if !draft.description.is_empty() {
+            req["description"] = json!(draft.description);
+        }
         if let Some(body) = body_json(&draft.body) {
             req["body"] = body;
         }
@@ -150,6 +160,9 @@ impl Cx<'_> {
         let mut item = json!({ "name": request.name, "request": req });
         if let Some(events) = events_json(&request.draft.pre_script, &request.draft.post_script) {
             item["event"] = events;
+        }
+        if let Some(responses) = responses_json(&request.examples) {
+            item["response"] = responses;
         }
         item
     }
@@ -204,6 +217,33 @@ fn events_json(pre: &ScriptSlot, post: &ScriptSlot) -> Option<Value> {
         events.push(ev);
     }
     (!events.is_empty()).then_some(Value::Array(events))
+}
+
+fn responses_json(examples: &[ResponseExample]) -> Option<Value> {
+    if examples.is_empty() {
+        return None;
+    }
+    let arr: Vec<Value> = examples
+        .iter()
+        .map(|ex| {
+            let mut obj = json!({
+                "name": ex.name,
+                "status": ex.status_text,
+                "code": ex.status,
+                "body": ex.body,
+            });
+            if !ex.headers.is_empty() {
+                obj["header"] = Value::Array(
+                    ex.headers
+                        .iter()
+                        .map(|(k, v)| json!({ "key": k, "value": v }))
+                        .collect(),
+                );
+            }
+            obj
+        })
+        .collect();
+    Some(Value::Array(arr))
 }
 
 fn rows_json(rows: &[KeyValue]) -> Value {
@@ -628,5 +668,90 @@ mod tests {
         let out = render(&tree, root.id, &[req], &VariableSets::default()).unwrap();
         assert_eq!(out.ops_skipped, ["API", "API / Child / r"]);
         assert!(render(&tree, Ulid::generate(), &[], &VariableSets::default()).is_none());
+    }
+
+    #[test]
+    fn postman_description_and_response_examples_round_trip() {
+        let mut root = Folder::new("Store API", None);
+        root.config.description = "Root collection **Markdown** docs.".into();
+        let mut sub = Folder::new("Items", Some(root.id));
+        sub.config.description = "Item catalog operations.".into();
+
+        let mut req = SavedRequest::new(
+            "Get Item",
+            RequestDraft {
+                method: Method::Get,
+                url: "https://store.test/items/{id}".into(),
+                path_params: vec![KeyValue::new("id", "9")],
+                description: "Fetches one item by ID.".into(),
+                ..Default::default()
+            },
+        );
+        req.folder = Some(sub.id);
+        req.examples = vec![
+            ResponseExample {
+                id: Ulid::generate(),
+                name: "Item Found".into(),
+                status: 200,
+                status_text: "OK".into(),
+                headers: vec![
+                    ("Content-Type".into(), "application/json".into()),
+                    ("X-Cache".into(), "HIT".into()),
+                ],
+                body: r#"{"id":9,"name":"Mug"}"#.into(),
+                created_at: 0,
+            },
+            ResponseExample {
+                id: Ulid::generate(),
+                name: "Missing Item".into(),
+                status: 404,
+                status_text: "Not Found".into(),
+                headers: vec![("Content-Type".into(), "application/json".into())],
+                body: r#"{"error":"not_found"}"#.into(),
+                created_at: 0,
+            },
+        ];
+
+        let tree = Collections {
+            folders: vec![root.clone(), sub.clone()],
+        };
+        let exported = render(&tree, root.id, &[req.clone()], &VariableSets::default()).unwrap();
+        let v: Value = serde_json::from_str(&exported.json).unwrap();
+        assert_eq!(
+            v["info"]["description"],
+            "Root collection **Markdown** docs."
+        );
+        assert_eq!(v["item"][0]["description"], "Item catalog operations.");
+        assert_eq!(
+            v["item"][0]["item"][0]["request"]["description"],
+            "Fetches one item by ID."
+        );
+        assert_eq!(
+            v["item"][0]["item"][0]["response"]
+                .as_array()
+                .unwrap()
+                .len(),
+            2
+        );
+
+        let reimported = import_text(&exported.json);
+        assert_eq!(
+            reimported.folders[0].config.description,
+            "Root collection **Markdown** docs."
+        );
+        assert_eq!(
+            reimported.folders[1].config.description,
+            "Item catalog operations."
+        );
+        let back = &reimported.requests[0];
+        assert_eq!(back.draft.description, "Fetches one item by ID.");
+        assert_eq!(back.examples.len(), 2);
+        assert_eq!(back.examples[0].name, "Item Found");
+        assert_eq!(back.examples[0].status, 200);
+        assert_eq!(back.examples[0].status_text, "OK");
+        assert_eq!(back.examples[0].headers, req.examples[0].headers);
+        assert_eq!(back.examples[0].body, req.examples[0].body);
+        assert_eq!(back.examples[1].status, 404);
+        assert_eq!(back.examples[1].body, req.examples[1].body);
     }
 }
