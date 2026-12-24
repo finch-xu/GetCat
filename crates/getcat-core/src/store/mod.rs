@@ -168,6 +168,7 @@ impl Store {
                 variables: sanitize(&env.variables),
                 color: env.color.clone(),
                 protected: env.protected,
+                parent_id: env.parent_id,
             };
             let env_path = self.layout.environment_path(env.id);
             self.write_shared(env_path, move || codec::encode(&sanitized_env));

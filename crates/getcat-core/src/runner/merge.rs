@@ -62,6 +62,7 @@ mod tests {
                 variables: vec![Variable::new("x", "1")],
                 color: None,
                 protected: false,
+                parent_id: None,
             }],
             active_environment: Some(env_id),
             ..Default::default()

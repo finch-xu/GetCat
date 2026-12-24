@@ -224,6 +224,7 @@ impl NormalizedWorkspaceSnapshot {
                 variables: sanitize_vars(&env.variables, strip_secret_values),
                 color: env.color.clone(),
                 protected: env.protected,
+                parent_id: env.parent_id,
             };
             files.insert(
                 Path::new(ENVIRONMENTS_DIR).join(format!("{}.json", env.id)),

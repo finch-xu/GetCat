@@ -299,6 +299,9 @@ impl Variable {
     }
 }
 
+/// Maximum depth when walking environment inheritance chains (`parent_id` links).
+pub const MAX_ENV_INHERIT_DEPTH: usize = 8;
+
 /// 一个环境（开发 / 测试 / 生产 …）；同一时间只有一个激活。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Environment {
@@ -315,6 +318,9 @@ pub struct Environment {
     /// Production guard: prompts before sending mutating HTTP methods when active.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub protected: bool,
+    /// Optional parent environment whose variables are inherited (child overrides parent).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parent_id: Option<Ulid>,
 }
 
 impl Environment {
@@ -325,6 +331,7 @@ impl Environment {
             variables: Vec::new(),
             color: None,
             protected: false,
+            parent_id: None,
         }
     }
 }
@@ -397,20 +404,81 @@ impl VariableSets {
         self.folders.get(&id).map(Vec::as_slice).unwrap_or(&[])
     }
 
-    /// 替换用的分层上下文：全局 + `chain`（根 → 叶）上每个文件夹 + 激活环境。
+    /// Walks ancestor environments from root parent down to `env_id` (inclusive),
+    /// guarding against cycles and capping the chain at [`MAX_ENV_INHERIT_DEPTH`].
+    ///
+    /// Dangling `parent_id` pointers terminate the walk cleanly. Returns an empty vector
+    /// when `env_id` is `None` or not present in `self.environments`.
+    pub fn env_chain(&self, env_id: Option<Ulid>) -> Vec<&Environment> {
+        let mut chain = Vec::new();
+        let mut visited = Vec::new();
+        let mut cur = env_id;
+        while let Some(id) = cur {
+            if chain.len() >= MAX_ENV_INHERIT_DEPTH || visited.contains(&id) {
+                break;
+            }
+            let Some(env) = self.env(Some(id)) else {
+                break;
+            };
+            visited.push(id);
+            chain.push(env);
+            cur = env.parent_id;
+        }
+        chain.reverse();
+        chain
+    }
+
+    /// Returns `true` if setting `child_id.parent_id = Some(parent_id)` would introduce a cycle.
+    pub fn would_create_env_cycle(&self, child_id: Ulid, parent_id: Ulid) -> bool {
+        if child_id == parent_id {
+            return true;
+        }
+        let mut visited = Vec::new();
+        let mut cur = Some(parent_id);
+        while let Some(id) = cur {
+            if id == child_id {
+                return true;
+            }
+            if visited.contains(&id) {
+                break;
+            }
+            visited.push(id);
+            cur = self.env(Some(id)).and_then(|e| e.parent_id);
+        }
+        false
+    }
+
+    /// Returns the name of the first protected environment in `env_id`'s inheritance chain
+    /// (checking child first, then ancestors), if any.
+    pub fn protected_env_name(&self, env_id: Option<Ulid>) -> Option<&str> {
+        self.env_chain(env_id)
+            .into_iter()
+            .rev()
+            .find(|e| e.protected)
+            .map(|e| e.name.as_str())
+    }
+
+    /// Returns `true` if `env_id` or any of its inherited parent environments is protected.
+    pub fn is_env_protected(&self, env_id: Option<Ulid>) -> bool {
+        self.protected_env_name(env_id).is_some()
+    }
+
+    /// 替换用的分层上下文：全局 + `chain`（根 → 叶）上每个文件夹 + 激活环境（根父环境 → 子环境）。
     pub fn context(&self, chain: &[Ulid]) -> VarContext<'_> {
         self.context_for_env(chain, self.active_environment)
     }
 
     /// Same as [`Self::context`], but the environment is chosen by the caller (each tab may pin
-    /// its own environment).
+    /// its own environment). Ancestor environments are layered root-parent -> child so child
+    /// environment variables override parent ones, and both override folders and globals.
     pub fn context_for_env(&self, chain: &[Ulid], env_id: Option<Ulid>) -> VarContext<'_> {
-        let env = self
-            .env(env_id)
+        let envs: Vec<&[Variable]> = self
+            .env_chain(env_id)
+            .into_iter()
             .map(|e| e.variables.as_slice())
-            .unwrap_or(&[]);
+            .collect();
         let folders: Vec<&[Variable]> = chain.iter().map(|id| self.folder_vars(*id)).collect();
-        VarContext::new(&self.globals, &folders, env)
+        VarContext::new_with_envs(&self.globals, &folders, &envs)
     }
 
     /// 某个作用域的可写变量表；作用域不可用（没激活环境 / 请求未归类）时为 None。
@@ -2637,6 +2705,10 @@ pub struct AppSettings {
     /// Missing keys fall back to platform defaults; an empty string explicitly unbinds the action.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub shortcuts: BTreeMap<String, String>,
+    /// Opt-in external secret provider CLI integration (e.g. 1Password `{{$op.<vault/item/field>}}`).
+    /// Disabled by default so GetCat never spawns external CLI subprocesses unless explicitly enabled.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub allow_external_secret_providers: bool,
 }
 
 pub const UI_FONT_SIZE_RANGE: std::ops::RangeInclusive<u32> = 13..=20;
@@ -2673,6 +2745,7 @@ impl Default for AppSettings {
             system_notifications: false,
             follow_system_high_contrast: true,
             shortcuts: BTreeMap::new(),
+            allow_external_secret_providers: false,
         }
     }
 }
@@ -4169,5 +4242,149 @@ mod tests {
         assert!(minimal_ex.headers.is_empty());
         let ex_json = serde_json::to_string(&minimal_ex).unwrap();
         assert!(!ex_json.contains("\"headers\""), "{ex_json}");
+    }
+
+    #[test]
+    fn app_settings_allow_external_secret_providers_defaults_false_and_roundtrips() {
+        let defaults = AppSettings::default();
+        assert!(!defaults.allow_external_secret_providers);
+        let encoded = serde_json::to_string(&defaults).unwrap();
+        assert!(!encoded.contains("allow_external_secret_providers"));
+
+        let legacy: AppSettings = serde_json::from_str(r#"{"editor_font_size":14}"#).unwrap();
+        assert!(!legacy.allow_external_secret_providers);
+
+        let enabled = AppSettings {
+            allow_external_secret_providers: true,
+            ..AppSettings::default()
+        };
+        let back: AppSettings =
+            serde_json::from_str(&serde_json::to_string(&enabled).unwrap()).unwrap();
+        assert!(back.allow_external_secret_providers);
+    }
+
+    #[test]
+    fn environment_parent_id_serde_and_inheritance_precedence() {
+        let mut base = Environment::new("Base");
+        base.variables = vec![
+            Variable::new("host", "base.example"),
+            Variable::new("shared", "from-base"),
+            Variable::new("folder_beat", "from-base"),
+        ];
+        let mut staging = Environment::new("Staging");
+        staging.parent_id = Some(base.id);
+        staging.variables = vec![
+            Variable::new("host", "staging.example"),
+            Variable::new("stage_only", "s1"),
+        ];
+        let mut local = Environment::new("Local");
+        local.parent_id = Some(staging.id);
+        local.variables = vec![Variable::new("host", "localhost")];
+
+        // parent_id is omitted when None and round-trips when Some.
+        assert!(!serde_json::to_string(&base).unwrap().contains("parent_id"));
+        let local_back: Environment =
+            serde_json::from_str(&serde_json::to_string(&local).unwrap()).unwrap();
+        assert_eq!(local_back.parent_id, Some(staging.id));
+
+        let folder = Ulid::generate();
+        let sets = VariableSets {
+            globals: vec![
+                Variable::new("host", "global.example"),
+                Variable::new("global_only", "g1"),
+                Variable::new("folder_beat", "from-global"),
+            ],
+            environments: vec![base.clone(), staging.clone(), local.clone()],
+            active_environment: Some(local.id),
+            folders: BTreeMap::from([(
+                folder,
+                vec![
+                    Variable::new("folder_beat", "from-folder"),
+                    Variable::new("folder_only", "f1"),
+                ],
+            )]),
+            groups: BTreeMap::new(),
+        };
+
+        let chain_names: Vec<&str> = sets
+            .env_chain(Some(local.id))
+            .into_iter()
+            .map(|e| e.name.as_str())
+            .collect();
+        assert_eq!(chain_names, vec!["Base", "Staging", "Local"]);
+
+        let ctx = sets.context_for_env(&[folder], Some(local.id));
+        let mut r = crate::vars::Resolver::new(&ctx);
+        // Child env beats parent env, parent beats grandparent, all envs beat folders & globals.
+        assert_eq!(r.resolve("{{host}}"), "localhost");
+        assert_eq!(r.resolve("{{stage_only}}"), "s1");
+        assert_eq!(r.resolve("{{shared}}"), "from-base");
+        assert_eq!(r.resolve("{{folder_beat}}"), "from-base");
+        assert_eq!(r.resolve("{{folder_only}}"), "f1");
+        assert_eq!(r.resolve("{{global_only}}"), "g1");
+    }
+
+    #[test]
+    fn env_chain_guards_cycles_dangling_parents_and_max_depth() {
+        // Direct 2-node cycle A <-> B
+        let mut a = Environment::new("A");
+        let mut b = Environment::new("B");
+        a.parent_id = Some(b.id);
+        b.parent_id = Some(a.id);
+
+        let sets = VariableSets {
+            environments: vec![a.clone(), b.clone()],
+            ..Default::default()
+        };
+        let chain_ids: Vec<Ulid> = sets
+            .env_chain(Some(a.id))
+            .into_iter()
+            .map(|e| e.id)
+            .collect();
+        assert_eq!(chain_ids, vec![b.id, a.id]);
+
+        // would_create_env_cycle checks self, direct, and transitive cycles
+        let mut root = Environment::new("root");
+        let mut mid = Environment::new("mid");
+        let mut leaf = Environment::new("leaf");
+        mid.parent_id = Some(root.id);
+        leaf.parent_id = Some(mid.id);
+        root.protected = true;
+        let tree = VariableSets {
+            environments: vec![root.clone(), mid.clone(), leaf.clone()],
+            ..Default::default()
+        };
+        assert!(tree.would_create_env_cycle(root.id, root.id));
+        assert!(tree.would_create_env_cycle(root.id, mid.id));
+        assert!(tree.would_create_env_cycle(root.id, leaf.id));
+        assert!(tree.would_create_env_cycle(mid.id, leaf.id));
+        assert!(!tree.would_create_env_cycle(leaf.id, root.id));
+        assert!(tree.is_env_protected(Some(leaf.id)));
+        assert_eq!(tree.protected_env_name(Some(leaf.id)), Some("root"));
+
+        // Max depth cap (12 linked environments -> capped at MAX_ENV_INHERIT_DEPTH = 8)
+        let mut deep_envs: Vec<Environment> =
+            (0..12).map(|i| Environment::new(format!("e{i}"))).collect();
+        for i in 1..deep_envs.len() {
+            deep_envs[i].parent_id = Some(deep_envs[i - 1].id);
+        }
+        let leaf_id = deep_envs.last().unwrap().id;
+        let deep_sets = VariableSets {
+            environments: deep_envs,
+            ..Default::default()
+        };
+        let capped = deep_sets.env_chain(Some(leaf_id));
+        assert_eq!(capped.len(), MAX_ENV_INHERIT_DEPTH);
+        assert_eq!(capped.last().unwrap().name, "e11");
+        assert_eq!(capped.first().unwrap().name, "e4");
+
+        // Dangling parent_id stops cleanly without panicking.
+        let mut orphan = Environment::new("orphan");
+        orphan.parent_id = Some(Ulid::generate());
+        let orphan_sets = VariableSets {
+            environments: vec![orphan.clone()],
+            ..Default::default()
+        };
+        assert_eq!(orphan_sets.env_chain(Some(orphan.id)).len(), 1);
     }
 }

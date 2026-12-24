@@ -64,6 +64,7 @@ impl Fixture {
             variables: vec![Variable::new("base", base)],
             color: None,
             protected: false,
+            parent_id: None,
         };
         let sets = VariableSets {
             environments: vec![env],

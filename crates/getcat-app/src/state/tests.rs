@@ -9976,6 +9976,7 @@ fn palette_switches_environment(cx: &mut TestAppContext) {
         variables: Vec::new(),
         color: None,
         protected: false,
+        parent_id: None,
     };
     let id = env.id;
     cx.update(|_, cx| variables::update(cx, |s| s.environments.push(env)));
@@ -10660,6 +10661,7 @@ fn runner_cookies_stay_in_the_starting_environment_and_persist(cx: &mut TestAppC
         variables: vec![],
         color: None,
         protected: false,
+        parent_id: None,
     };
     let prod = Environment {
         id: Ulid::generate(),
@@ -10667,6 +10669,7 @@ fn runner_cookies_stay_in_the_starting_environment_and_persist(cx: &mut TestAppC
         variables: vec![],
         color: None,
         protected: false,
+        parent_id: None,
     };
     let (dev_id, prod_id) = (dev.id, prod.id);
     cx.update(|_, cx| {
@@ -13522,6 +13525,7 @@ fn tabs_pinned_to_different_environments_stay_isolated(cx: &mut TestAppContext) 
         variables: vec![Variable::new("base", base)],
         color: None,
         protected: false,
+        parent_id: None,
     };
     let (dev, prod, staging) = (
         env("dev", &dev_base),
