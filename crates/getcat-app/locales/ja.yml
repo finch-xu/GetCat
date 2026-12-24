@@ -2605,3 +2605,98 @@ collab_tools_ui:
     open_in_tab: タブで開く
     save_to_collection: コレクションに保存
     saved: 保存済み
+docs_auth_ui:
+  docs_tab: ドキュメント
+  docs_edit: 編集
+  docs_preview: プレビュー
+  docs_hint: このリクエストの Markdown ドキュメントを記述します（OpenAPI 3.1・HTML・Markdown 出力に含まれます）。
+  docs_editor_aria: リクエストドキュメント Markdown エディター
+  docs_preview_aria: リクエストドキュメント Markdown プレビュー
+  docs_mode_aria: ドキュメント表示モード
+  docs_placeholder: "# エンドポイント概要\n\n用途・パラメーター・メモを Markdown で記述…"
+  docs_empty: ドキュメントはまだありません。「編集」に切り替えて Markdown で記述してください。
+  folder_docs_title: ドキュメント
+  folder_docs_hint: このフォルダーの Markdown 概要（OpenAPI 3.1・API ドキュメント出力に含まれます）。
+  folder_docs_editor_aria: フォルダー ドキュメント Markdown エディター
+  folder_docs_preview_aria: フォルダー ドキュメント Markdown プレビュー
+  folder_docs_placeholder: "# フォルダー概要\n\nこのコレクションやサービスの概要を Markdown で記述…"
+  save_as_example: 例として保存
+  save_example_title: レスポンスを例として保存
+  save_example_name_label: 例の名前
+  save_example_name_placeholder: "例: 200 OK — 成功"
+  save_example_confirm: 例を保存
+  examples_button: "例 (%{count})"
+  examples_aria: 保存済みのレスポンス例
+  examples_title: 保存済みの例
+  examples_empty: 保存済みのレスポンス例はまだありません。
+  example_view: 表示
+  example_compare: 現在と比較
+  example_delete: 削除
+  example_viewer_title: "例: %{name}"
+  example_headers: "ヘッダー (%{count})"
+  example_body: ボディ
+  example_body_empty: (空のボディ)
+  example_compare_title: "例 · %{name} (%{status})"
+  import_hint: "Postman (v2.0 / v2.1)、OpenAPI 3.x / Swagger 2.0、Insomnia v4、HAR 1.2、Bruno (.bru / JSON) に対応。対象ファイル: .json, .yaml, .yml, .har, .bru。"
+  import_choose_prompt: "コレクションファイルを選択 (.json, .yaml, .yml, .har, .bru)"
+  import_formats_label: "対応: Postman · OpenAPI / Swagger · Insomnia v4 · HAR 1.2 · Bruno (.bru)"
+  import_error_unknown: 形式を認識できませんでした。Postman・OpenAPI / Swagger・Insomnia v4・HAR 1.2・Bruno (.bru / JSON) のファイルを指定してください。
+  menu_export_openapi_json: OpenAPI 3.1 (JSON) で書き出す…
+  menu_export_openapi_yaml: OpenAPI 3.1 (YAML) で書き出す…
+  menu_export_docs_md: API ドキュメント (Markdown) で書き出す…
+  menu_export_docs_html: API ドキュメント (HTML) で書き出す…
+  jwt_algorithm: アルゴリズム
+  jwt_algorithm_aria: "JWT 署名アルゴリズム: %{algorithm}"
+  jwt_secret: シークレット / 秘密鍵
+  jwt_secret_placeholder: "HMAC シークレットまたは PEM 秘密鍵 ({{var}} 対応)"
+  jwt_secret_asymmetric_hint: 非対称署名 (RS256 / ES256 / EdDSA) には PKCS#8 PEM 秘密鍵を貼り付けてください。
+  jwt_secret_base64: シークレットは Base64 エンコード済み
+  jwt_header_prefix: ヘッダー接頭辞
+  jwt_header_prefix_placeholder: Bearer
+  jwt_payload: ペイロード (JSON Claims)
+  jwt_payload_aria: JWT Claims JSON ペイロードエディター
+  jwt_payload_hint: "送信時に署名される JSON オブジェクト (例: {\"sub\":\"123\"})。{{var}} 対応。"
+  oauth_grant_aria: "OAuth 2.0 グラントタイプ: %{grant}"
+  oauth_grant_password: リソースオーナーパスワード
+  oauth_grant_device_code: デバイスコード (RFC 8628)
+  oauth_username: ユーザー名
+  oauth_username_placeholder: リソースオーナーのユーザー名
+  oauth_password: パスワード
+  oauth_password_placeholder: リソースオーナーのパスワード
+  oauth_device_auth_url: デバイス認可 URL
+  oauth_device_auth_url_placeholder: "https://auth.example.com/oauth/device/code"
+  oauth_audience: Audience（任意）
+  oauth_audience_placeholder: "https://api.example.com"
+  oauth_client_auth_in_body: クライアント資格情報をリクエストボディで送信
+  oauth_use_id_token: access_token の代わりに OIDC id_token を使用
+  oauth_waiting_device: ブラウザーでのデバイス認可を待機中…
+  apikey_location_aria: API キーの挿入先
+  apikey_cookie_hint: API キーを Cookie ヘッダー (name=value) として送信します。
+  unix_socket: Unix ドメインソケット
+  unix_socket_placeholder: /var/run/docker.sock
+  unix_socket_hint: TCP の代わりにローカル Unix ソケット経由で HTTP を送信します (macOS / Linux)。
+  unix_socket_windows_hint: Unix / macOS / Linux 専用 — Windows ではサポートされていません。
+  custom_ca_title: カスタムルート CA 証明書
+  custom_ca_desc: HTTPS・HTTP/3・WebSocket 接続で追加信頼する PEM ルート CA 証明書を指定します。
+  custom_ca_add: PEM 証明書を追加…
+  custom_ca_empty: カスタムルート CA 証明書は設定されていません。
+  custom_ca_remove_aria: "カスタム CA 証明書 %{name} を削除"
+  custom_ca_error_read: "PEM ファイルを読み込めませんでした: %{error}"
+  custom_ca_error_invalid: ファイルに有効な PEM 証明書ブロックが含まれていません。
+  custom_ca_error_duplicate: この証明書ファイルは既に追加されています。
+  resolve_overrides_title: ホスト DNS 解決オーバーライド
+  resolve_overrides_desc: "/etc/hosts を編集せずにホスト名 (host または host:port) を特定の IP アドレスに割り当てます。"
+  resolve_overrides_empty: DNS 解決オーバーライドは設定されていません。
+  resolve_override_host: "ホストまたは host:port"
+  resolve_override_host_placeholder: "api.local:8443"
+  resolve_override_ip: IP アドレス
+  resolve_override_ip_placeholder: 127.0.0.1
+  resolve_override_add: オーバーライドを追加
+  resolve_override_toggle_aria: "%{host} の解決オーバーライドを切り替え"
+  resolve_override_remove_aria: "%{host} の解決オーバーライドを削除"
+  resolve_override_error_host: "ホスト名を入力してください (例: api.local または api.local:8443)。"
+  resolve_override_error_ip: "有効な IPv4 または IPv6 アドレスを入力してください (例: 127.0.0.1 または ::1)。"
+  external_secrets_title: 外部シークレットプロバイダー
+  external_secrets_desc: 変数解決時に呼び出す外部シークレットマネージャー連携（オプトイン）。
+  allow_1password: "1Password ($op.) 外部シークレットプロバイダーを許可"
+  allow_1password_desc: "{{$op.vault.item.field}} 変数の解決時にローカルの 1Password CLI (`op`) の実行を許可します。セキュリティのため既定では無効です。"

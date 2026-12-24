@@ -18,6 +18,7 @@ use gpui_kit::component::{
     switch::Switch,
     tab::{Tab, TabBar},
     tag::Tag,
+    text::TextView,
     v_flex,
 };
 use gpui_kit::prelude::FluentBuilder as _;
@@ -88,8 +89,10 @@ impl RequestTab {
                 .child(self.post_ops.clone())
                 .into_any_element(),
             RequestSection::Scripts => self.render_scripts_section(window, cx),
+            RequestSection::Docs => self.render_docs_section(window, cx),
             RequestSection::Settings => self.render_settings_section(window, cx),
         };
+        let docs_count = usize::from(!self.description.trim().is_empty());
 
         v_flex()
             .size_full()
@@ -122,6 +125,7 @@ impl RequestTab {
                         self.pre_ops.read(cx).count(cx) + self.post_ops.read(cx).count(cx),
                     )))
                     .child(Tab::new().label(label(&tr!("request.section_scripts"), scripts_count)))
+                    .child(Tab::new().label(label(&tr!("docs_auth_ui.docs_tab"), docs_count)))
                     .child(Tab::new().label({
                         let count = self.options.override_count();
                         if count > 0 {
@@ -139,7 +143,9 @@ impl RequestTab {
                     .px_3()
                     .py_3()
                     .when(
-                        section != RequestSection::Body && section != RequestSection::Scripts,
+                        section != RequestSection::Body
+                            && section != RequestSection::Scripts
+                            && section != RequestSection::Docs,
                         |d| d.overflow_y_scroll(),
                     )
                     .child(section_content),
@@ -206,6 +212,7 @@ impl RequestTab {
             RequestSection::Body
             | RequestSection::Ops
             | RequestSection::Scripts
+            | RequestSection::Docs
             | RequestSection::Settings => div().into_any_element(),
         }
     }
@@ -1394,6 +1401,111 @@ impl RequestTab {
             .child(surface)
     }
 
+    fn render_docs_section(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let editor = self.ensure_docs_editor(window, cx);
+        let preview = self.docs_preview;
+        if preview && self.docs_preview_view.is_none() {
+            self.refresh_docs_preview(cx);
+        }
+        let empty = self.description.trim().is_empty();
+        let muted = cx.theme().muted_foreground;
+        let border = cx.theme().border;
+        let radius = cx.theme().radius;
+
+        v_flex()
+            .id("request-docs-section")
+            .size_full()
+            .min_h_0()
+            .gap_2()
+            .child(
+                h_flex()
+                    .flex_none()
+                    .items_center()
+                    .justify_between()
+                    .gap_2()
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .text_xs()
+                            .text_color(muted)
+                            .child(tr!("docs_auth_ui.docs_hint")),
+                    )
+                    .child(
+                        div()
+                            .id("request-docs-mode-group")
+                            .flex_none()
+                            .role(Role::Group)
+                            .aria_label(tr!("docs_auth_ui.docs_mode_aria"))
+                            .child(
+                                TabBar::new("request-docs-mode")
+                                    .segmented()
+                                    .xsmall()
+                                    .selected_index(usize::from(preview))
+                                    .on_click(cx.listener(|this, ix: &usize, _, cx| {
+                                        this.set_docs_preview(*ix == 1, cx);
+                                    }))
+                                    .child(Tab::new().label(tr!("docs_auth_ui.docs_edit")))
+                                    .child(Tab::new().label(tr!("docs_auth_ui.docs_preview"))),
+                            ),
+                    ),
+            )
+            .child(if preview {
+                div()
+                    .id("request-docs-preview-frame")
+                    .relative()
+                    .flex_1()
+                    .min_h_0()
+                    .w_full()
+                    .rounded(radius)
+                    .border_1()
+                    .border_color(border)
+                    .bg(cx.theme().background)
+                    .child(
+                        div()
+                            .id("request-docs-preview")
+                            .size_full()
+                            .min_w_0()
+                            .overflow_y_scroll()
+                            .track_scroll(&self.docs_preview_scroll)
+                            .p_3()
+                            .role(Role::Group)
+                            .aria_label(tr!("docs_auth_ui.docs_preview_aria"))
+                            .text_sm()
+                            .when(empty, |d| {
+                                d.text_color(muted).child(tr!("docs_auth_ui.docs_empty"))
+                            })
+                            .when(!empty, |d| {
+                                if let Some(tv) = &self.docs_preview_view {
+                                    d.child(TextView::new(tv).selectable(true))
+                                } else {
+                                    d
+                                }
+                            }),
+                    )
+                    .child(Scrollbar::vertical(&self.docs_preview_scroll))
+                    .into_any_element()
+            } else {
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .w_full()
+                    .rounded(radius)
+                    .border_1()
+                    .border_color(border)
+                    .overflow_hidden()
+                    .child(
+                        Editor::new(&editor)
+                            .aria_label(tr!("docs_auth_ui.docs_editor_aria"))
+                            .font_family(cx.theme().mono_font_family.clone())
+                            .text_size(cx.theme().mono_font_size)
+                            .size_full(),
+                    )
+                    .into_any_element()
+            })
+            .into_any_element()
+    }
+
     fn render_settings_section(
         &mut self,
         window: &mut Window,
@@ -1427,6 +1539,19 @@ impl RequestTab {
                 }
                 s
             });
+        let unix_socket_input =
+            window.use_keyed_state(("req-settings-unix-socket", entity_id), cx, |window, cx| {
+                let mut s = InputState::new(window, cx)
+                    .placeholder(tr!("docs_auth_ui.unix_socket_placeholder"));
+                if !options.unix_socket.is_empty() {
+                    s.set_value(options.unix_socket.clone(), window, cx);
+                }
+                s
+            });
+        if unix_socket_input.read(cx).value().as_ref() != options.unix_socket.as_str() {
+            let value = options.unix_socket.clone();
+            unix_socket_input.update(cx, |s, cx| s.set_value(value, window, cx));
+        }
         let weak_tab_r = cx.entity().downgrade();
         let _max_sub = window.use_keyed_state(("req-settings-max-sub", entity_id), cx, |_, cx| {
             cx.subscribe(&max_redir_input, move |_, input, ev: &InputEvent, cx| {
@@ -1460,6 +1585,25 @@ impl RequestTab {
                             let mut next = t.options.clone();
                             next.timeout_secs = parsed;
                             t.set_options(next, cx);
+                        });
+                    }
+                })
+            });
+
+        let weak_tab_u = cx.entity().downgrade();
+        let _unix_socket_sub =
+            window.use_keyed_state(("req-settings-unix-socket-sub", entity_id), cx, |_, cx| {
+                cx.subscribe(&unix_socket_input, move |_, input, ev: &InputEvent, cx| {
+                    if matches!(ev, InputEvent::Change)
+                        && let Some(tab) = weak_tab_u.upgrade()
+                    {
+                        let raw = input.read(cx).value().to_string();
+                        tab.update(cx, |t, cx| {
+                            if t.options.unix_socket != raw {
+                                let mut next = t.options.clone();
+                                next.unix_socket = raw;
+                                t.set_options(next, cx);
+                            }
                         });
                     }
                 })
@@ -1610,6 +1754,13 @@ impl RequestTab {
 
         let max_redir_reset = max_redir_input.clone();
         let timeout_reset = timeout_input.clone();
+        let unix_socket_reset = unix_socket_input.clone();
+        let unix_socket_disabled = cfg!(windows);
+        let unix_socket_desc = if unix_socket_disabled {
+            tr!("docs_auth_ui.unix_socket_windows_hint")
+        } else {
+            tr!("docs_auth_ui.unix_socket_hint")
+        };
 
         v_flex()
             .gap_3()
@@ -1634,6 +1785,7 @@ impl RequestTab {
                                 this.set_options(RequestOptions::default(), cx);
                                 max_redir_reset.update(cx, |s, cx| s.set_value("", window, cx));
                                 timeout_reset.update(cx, |s, cx| s.set_value("", window, cx));
+                                unix_socket_reset.update(cx, |s, cx| s.set_value("", window, cx));
                             })),
                     ),
             )
@@ -1770,6 +1922,20 @@ impl RequestTab {
                         tr!("request_settings.disable_cookies_desc"),
                         options.disable_cookies,
                         |o, v| o.disable_cookies = v,
+                    )
+                    .into_any_element(),
+                    row(
+                        tr!("docs_auth_ui.unix_socket"),
+                        unix_socket_desc,
+                        div()
+                            .w(px(220.))
+                            .child(
+                                Input::new(&unix_socket_input)
+                                    .small()
+                                    .disabled(unix_socket_disabled)
+                                    .aria_label(tr!("docs_auth_ui.unix_socket")),
+                            )
+                            .into_any_element(),
                     )
                     .into_any_element(),
                 ],

@@ -11,8 +11,12 @@ use gpui_kit::component::{
     checkbox::Checkbox,
     h_flex,
     input::{Editor, EditorState, Input, InputEvent, InputState},
+    scroll::Scrollbar,
+    tab::{Tab, TabBar},
+    text::{TextView, TextViewState},
     v_flex,
 };
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use crate::i18n::{Locale, tr};
@@ -37,7 +41,10 @@ pub struct FolderSettingsSheet {
     pub post_script_enabled: bool,
     pub pre_script_editor: Entity<EditorState>,
     pub post_script_editor: Entity<EditorState>,
-    description: String,
+    pub docs_editor: Entity<EditorState>,
+    pub docs_preview: bool,
+    docs_preview_view: Option<Entity<TextViewState>>,
+    docs_preview_scroll: ScrollHandle,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -82,6 +89,13 @@ impl FolderSettingsSheet {
                 .line_number(true)
                 .soft_wrap(true)
         });
+        let docs_editor = cx.new(|cx| {
+            EditorState::new(window, cx)
+                .language("markdown")
+                .line_number(true)
+                .soft_wrap(true)
+                .placeholder(tr!("docs_auth_ui.folder_docs_placeholder"))
+        });
         let subs = vec![
             cx.subscribe_in(&base_url, window, |this, _, ev: &InputEvent, _, cx| {
                 if matches!(ev, InputEvent::Change) {
@@ -118,11 +132,22 @@ impl FolderSettingsSheet {
                     }
                 },
             ),
+            cx.subscribe_in(&docs_editor, window, |this, _, ev: &InputEvent, _, cx| {
+                if matches!(ev, InputEvent::Change) {
+                    if this.docs_preview {
+                        this.refresh_docs_preview(cx);
+                    }
+                    this.write_back(cx);
+                }
+            }),
             // 文件夹被删 / 改名：标题与「已不存在」提示跟上（配置本身只有这里会改，不必回填）
             cx.observe_global_in::<CollectionsHandle>(window, |_, _, cx| cx.notify()),
             cx.observe_global_in::<Locale>(window, |this, window, cx| {
                 this.base_url.update(cx, |s, cx| {
                     s.set_placeholder(tr!("folder_settings.base_url_placeholder"), window, cx)
+                });
+                this.docs_editor.update(cx, |s, cx| {
+                    s.set_placeholder(tr!("docs_auth_ui.folder_docs_placeholder"), window, cx)
                 });
             }),
         ];
@@ -137,7 +162,10 @@ impl FolderSettingsSheet {
             post_script_enabled: true,
             pre_script_editor,
             post_script_editor,
-            description: String::new(),
+            docs_editor,
+            docs_preview: false,
+            docs_preview_view: None,
+            docs_preview_scroll: ScrollHandle::new(),
             _subscriptions: subs,
         }
     }
@@ -171,8 +199,51 @@ impl FolderSettingsSheet {
         self.post_script_editor.update(cx, |e, cx| {
             e.set_value(config.post_script.code.clone(), window, cx)
         });
-        self.description = config.description;
+        self.docs_editor.update(cx, |e, cx| {
+            e.set_value(config.description.clone(), window, cx)
+        });
+        if self.docs_preview || self.docs_preview_view.is_some() {
+            self.refresh_docs_preview(cx);
+        }
         cx.notify();
+    }
+
+    /// Switches the Folder Docs section between raw Markdown editing and rendered preview.
+    pub fn set_docs_preview(&mut self, preview: bool, cx: &mut Context<Self>) {
+        if self.docs_preview != preview || (preview && self.docs_preview_view.is_none()) {
+            self.docs_preview = preview;
+            if preview {
+                self.refresh_docs_preview(cx);
+            }
+            cx.notify();
+        }
+    }
+
+    fn refresh_docs_preview(&mut self, cx: &mut Context<Self>) {
+        let text = self.docs_editor.read(cx).text().to_string();
+        if let Some(tv) = &self.docs_preview_view {
+            tv.update(cx, |s, cx| s.set_text(&text, cx));
+        } else {
+            self.docs_preview_view =
+                Some(cx.new(|cx| TextViewState::markdown(&text, cx).selectable(true)));
+        }
+    }
+
+    /// Programmatically updates folder Markdown documentation and persists to the folder tree.
+    #[cfg(test)]
+    pub fn set_description(
+        &mut self,
+        text: impl Into<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let text = text.into();
+        self.docs_editor
+            .update(cx, |e, cx| e.set_value(text, window, cx));
+        if self.docs_preview || self.docs_preview_view.is_some() {
+            self.refresh_docs_preview(cx);
+        }
+        self.write_back(cx);
     }
 
     /// 编辑器里的当前配置。
@@ -191,7 +262,7 @@ impl FolderSettingsSheet {
                 enabled: self.post_script_enabled,
                 code: self.post_script_editor.read(cx).text().to_string(),
             },
-            description: self.description.clone(),
+            description: self.docs_editor.read(cx).text().to_string(),
         }
     }
 
@@ -307,6 +378,100 @@ impl Render for FolderSettingsSheet {
                             .child(tr!("folder_settings.base_url_hint")),
                     ),
             )
+            .child({
+                let docs_empty = self
+                    .docs_editor
+                    .read(cx)
+                    .text()
+                    .chars()
+                    .all(char::is_whitespace);
+                if self.docs_preview && self.docs_preview_view.is_none() {
+                    self.refresh_docs_preview(cx);
+                }
+                v_flex()
+                    .gap_1p5()
+                    .child(
+                        h_flex()
+                            .items_center()
+                            .justify_between()
+                            .gap_2()
+                            .child(section_label(tr!("docs_auth_ui.folder_docs_title"), cx))
+                            .child(
+                                div()
+                                    .id("folder-docs-mode-group")
+                                    .role(Role::Group)
+                                    .aria_label(tr!("docs_auth_ui.docs_mode_aria"))
+                                    .child(
+                                        TabBar::new("folder-docs-mode")
+                                            .segmented()
+                                            .xsmall()
+                                            .selected_index(usize::from(self.docs_preview))
+                                            .on_click(cx.listener(|this, ix: &usize, _, cx| {
+                                                this.set_docs_preview(*ix == 1, cx);
+                                            }))
+                                            .child(Tab::new().label(tr!("docs_auth_ui.docs_edit")))
+                                            .child(
+                                                Tab::new().label(tr!("docs_auth_ui.docs_preview")),
+                                            ),
+                                    ),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(muted)
+                            .child(tr!("docs_auth_ui.folder_docs_hint")),
+                    )
+                    .child(if self.docs_preview {
+                        div()
+                            .id("folder-docs-preview-frame")
+                            .relative()
+                            .h(px(160.))
+                            .rounded(cx.theme().radius)
+                            .border_1()
+                            .border_color(cx.theme().border)
+                            .bg(cx.theme().background)
+                            .child(
+                                div()
+                                    .id("folder-docs-preview")
+                                    .size_full()
+                                    .min_w_0()
+                                    .overflow_y_scroll()
+                                    .track_scroll(&self.docs_preview_scroll)
+                                    .p_2p5()
+                                    .role(Role::Group)
+                                    .aria_label(tr!("docs_auth_ui.folder_docs_preview_aria"))
+                                    .text_sm()
+                                    .when(docs_empty, |d| {
+                                        d.text_color(muted).child(tr!("docs_auth_ui.docs_empty"))
+                                    })
+                                    .when(!docs_empty, |d| {
+                                        if let Some(tv) = &self.docs_preview_view {
+                                            d.child(TextView::new(tv).selectable(true))
+                                        } else {
+                                            d
+                                        }
+                                    }),
+                            )
+                            .child(Scrollbar::vertical(&self.docs_preview_scroll))
+                            .into_any_element()
+                    } else {
+                        div()
+                            .h(px(160.))
+                            .rounded(cx.theme().radius)
+                            .border_1()
+                            .border_color(cx.theme().border)
+                            .overflow_hidden()
+                            .child(
+                                Editor::new(&self.docs_editor)
+                                    .aria_label(tr!("docs_auth_ui.folder_docs_editor_aria"))
+                                    .font_family(cx.theme().mono_font_family.clone())
+                                    .text_size(cx.theme().mono_font_size)
+                                    .size_full(),
+                            )
+                            .into_any_element()
+                    })
+            })
             .child(
                 v_flex()
                     .gap_1p5()
@@ -421,5 +586,59 @@ impl Render for FolderSettingsSheet {
             )
             .child(h_flex().h_2())
             .into_any_element()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::FolderSettingsSheet;
+    use crate::state::collections;
+    use getcat_core::folders::{Collections, Folder};
+    use gpui_kit::component::{Theme, ThemeMode};
+    use gpui_kit::{IntoElement as _, TestAppContext, point, px, size};
+
+    #[gpui_kit::test]
+    fn folder_docs_description_persists_and_toggles_preview(cx: &mut TestAppContext) {
+        let _locale = crate::i18n::locale_test_lock();
+        cx.update(|cx| {
+            crate::i18n::init();
+            gpui_kit::init(cx);
+            crate::theme::install(cx);
+            collections::install(cx, Some(Collections::default()), false);
+        });
+        let folder_id = cx.update(|cx| {
+            let folder = Folder::new("API v1", None);
+            let id = folder.id;
+            collections::update(cx, |tree| {
+                tree.folders.push(folder);
+            });
+            id
+        });
+
+        let (sheet, visual_cx) = cx.add_window_view(FolderSettingsSheet::new);
+        visual_cx.update(|window, cx| {
+            sheet.update(cx, |s, cx| {
+                s.load(folder_id, window, cx);
+                s.set_description("# API v1\n\nPrimary endpoints.", window, cx);
+                assert_eq!(s.config(cx).description, "# API v1\n\nPrimary endpoints.");
+            });
+        });
+
+        visual_cx.read(|app| {
+            let saved = &collections::collections(app).get(folder_id).unwrap().config;
+            assert_eq!(saved.description, "# API v1\n\nPrimary endpoints.");
+        });
+
+        for preview in [false, true] {
+            visual_cx.update(|_, cx| {
+                sheet.update(cx, |s, cx| s.set_docs_preview(preview, cx));
+            });
+            for mode in [ThemeMode::Light, ThemeMode::Dark] {
+                visual_cx.update(|_, cx| Theme::change(mode, None, cx));
+                visual_cx.draw(point(px(0.), px(0.)), size(px(720.), px(640.)), |_, _| {
+                    sheet.clone().into_any_element()
+                });
+            }
+        }
     }
 }

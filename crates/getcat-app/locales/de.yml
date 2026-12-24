@@ -2605,3 +2605,98 @@ collab_tools_ui:
     open_in_tab: In Tab öffnen
     save_to_collection: In Sammlung speichern
     saved: Gespeichert
+docs_auth_ui:
+  docs_tab: Doku
+  docs_edit: Bearbeiten
+  docs_preview: Vorschau
+  docs_hint: Markdown-Dokumentation für diese Anfrage (wird in OpenAPI 3.1-, HTML- und Markdown-Exporte übernommen).
+  docs_editor_aria: Markdown-Editor für Anfragedokumentation
+  docs_preview_aria: Markdown-Vorschau für Anfragedokumentation
+  docs_mode_aria: Dokumentationsansicht
+  docs_placeholder: "# Endpunkt-Übersicht\n\nZweck, Parameter und Hinweise in Markdown beschreiben…"
+  docs_empty: Noch keine Dokumentation. Wechseln Sie zu „Bearbeiten“, um Markdown-Notizen zu schreiben.
+  folder_docs_title: Dokumentation
+  folder_docs_hint: Markdown-Übersicht für diesen Ordner, enthalten in OpenAPI 3.1- und API-Doku-Exporten.
+  folder_docs_editor_aria: Markdown-Editor für Ordnerdokumentation
+  folder_docs_preview_aria: Markdown-Vorschau für Ordnerdokumentation
+  folder_docs_placeholder: "# Ordner-Übersicht\n\nDiese Sammlung oder diesen Dienst in Markdown beschreiben…"
+  save_as_example: Als Beispiel speichern
+  save_example_title: Antwort als Beispiel speichern
+  save_example_name_label: Beispielname
+  save_example_name_placeholder: "z. B. 200 OK — Erfolg"
+  save_example_confirm: Beispiel speichern
+  examples_button: "Beispiele (%{count})"
+  examples_aria: Gespeicherte Antwortbeispiele
+  examples_title: Gespeicherte Beispiele
+  examples_empty: Noch keine gespeicherten Antwortbeispiele.
+  example_view: Anzeigen
+  example_compare: Mit aktueller vergleichen
+  example_delete: Löschen
+  example_viewer_title: "Beispiel: %{name}"
+  example_headers: "Header (%{count})"
+  example_body: Body
+  example_body_empty: (Leerer Body)
+  example_compare_title: "Beispiel · %{name} (%{status})"
+  import_hint: "Postman (v2.0 / v2.1), OpenAPI 3.x / Swagger 2.0, Insomnia v4, HAR 1.2 oder Bruno (.bru / JSON). Dateien: .json, .yaml, .yml, .har, .bru."
+  import_choose_prompt: "Sammlungsdatei auswählen (.json, .yaml, .yml, .har, .bru)"
+  import_formats_label: "Unterstützt: Postman · OpenAPI / Swagger · Insomnia v4 · HAR 1.2 · Bruno (.bru)"
+  import_error_unknown: "Format nicht erkannt. Erwartet: Postman, OpenAPI / Swagger, Insomnia v4, HAR 1.2 oder Bruno (.bru / JSON)."
+  menu_export_openapi_json: OpenAPI 3.1 (JSON) exportieren…
+  menu_export_openapi_yaml: OpenAPI 3.1 (YAML) exportieren…
+  menu_export_docs_md: API-Doku (Markdown) exportieren…
+  menu_export_docs_html: API-Doku (HTML) exportieren…
+  jwt_algorithm: Algorithmus
+  jwt_algorithm_aria: "JWT-Signaturalgorithmus: %{algorithm}"
+  jwt_secret: Secret / Privater Schlüssel
+  jwt_secret_placeholder: "HMAC-Secret oder PEM-Privatschlüssel (unterstützt {{var}})"
+  jwt_secret_asymmetric_hint: Für asymmetrische Signaturen (RS256 / ES256 / EdDSA) einen PKCS#8-PEM-Privatschlüssel einfügen.
+  jwt_secret_base64: Secret ist Base64-kodiert
+  jwt_header_prefix: Header-Präfix
+  jwt_header_prefix_placeholder: Bearer
+  jwt_payload: Payload (JSON-Claims)
+  jwt_payload_aria: JWT-Claims-JSON-Editor
+  jwt_payload_hint: "JSON-Objekt, das beim Senden signiert wird (z. B. {\"sub\":\"123\"}). Unterstützt {{var}}."
+  oauth_grant_aria: "OAuth-2.0-Grant-Typ: %{grant}"
+  oauth_grant_password: Resource-Owner-Passwort
+  oauth_grant_device_code: Gerätecode (RFC 8628)
+  oauth_username: Benutzername
+  oauth_username_placeholder: Benutzername des Resource Owners
+  oauth_password: Passwort
+  oauth_password_placeholder: Passwort des Resource Owners
+  oauth_device_auth_url: Geräteautorisierungs-URL
+  oauth_device_auth_url_placeholder: "https://auth.example.com/oauth/device/code"
+  oauth_audience: Audience (optional)
+  oauth_audience_placeholder: "https://api.example.com"
+  oauth_client_auth_in_body: Client-Anmeldedaten im Request-Body senden
+  oauth_use_id_token: OIDC id_token statt access_token verwenden
+  oauth_waiting_device: Warte auf Geräteautorisierung im Browser…
+  apikey_location_aria: Position des API-Schlüssels
+  apikey_cookie_hint: Sendet den API-Schlüssel als Cookie-Header-Paar (name=value).
+  unix_socket: Unix-Domain-Socket
+  unix_socket_placeholder: /var/run/docker.sock
+  unix_socket_hint: HTTP-Verkehr statt über TCP über einen lokalen Unix-Socket leiten (macOS / Linux).
+  unix_socket_windows_hint: Nur Unix / macOS / Linux — unter Windows nicht unterstützt.
+  custom_ca_title: Benutzerdefinierte Root-CA-Zertifikate
+  custom_ca_desc: Zusätzlichen PEM-Root-CA-Zertifikaten für HTTPS-, HTTP/3- und WebSocket-Verbindungen vertrauen.
+  custom_ca_add: PEM-Zertifikat hinzufügen…
+  custom_ca_empty: Keine benutzerdefinierten Root-CA-Zertifikate konfiguriert.
+  custom_ca_remove_aria: "Benutzerdefiniertes CA-Zertifikat %{name} entfernen"
+  custom_ca_error_read: "PEM-Datei konnte nicht gelesen werden: %{error}"
+  custom_ca_error_invalid: Die Datei enthält keinen gültigen PEM-Zertifikatsblock.
+  custom_ca_error_duplicate: Diese Zertifikatsdatei wurde bereits hinzugefügt.
+  resolve_overrides_title: Host-DNS-Auflösungs-Überschreibungen
+  resolve_overrides_desc: "Hostnamen (host oder host:port) bestimmten IP-Adressen zuordnen, ohne /etc/hosts zu bearbeiten."
+  resolve_overrides_empty: Keine DNS-Überschreibungen konfiguriert.
+  resolve_override_host: "Host oder host:port"
+  resolve_override_host_placeholder: "api.local:8443"
+  resolve_override_ip: IP-Adresse
+  resolve_override_ip_placeholder: 127.0.0.1
+  resolve_override_add: Hinzufügen
+  resolve_override_toggle_aria: "DNS-Überschreibung für %{host} umschalten"
+  resolve_override_remove_aria: "DNS-Überschreibung für %{host} entfernen"
+  resolve_override_error_host: "Geben Sie einen Hostnamen ein (z. B. api.local oder api.local:8443)."
+  resolve_override_error_ip: "Geben Sie eine gültige IPv4- oder IPv6-Adresse ein (z. B. 127.0.0.1 oder ::1)."
+  external_secrets_title: Externe Secret-Anbieter
+  external_secrets_desc: Optionale Integration mit externen Secret-Managern bei der Variablenauflösung.
+  allow_1password: "1Password ($op.) als externen Secret-Anbieter erlauben"
+  allow_1password_desc: "Erlaubt das Auflösen von {{$op.vault.item.field}}-Variablen über die lokale 1Password-CLI (`op`). Aus Sicherheitsgründen standardmäßig deaktiviert."

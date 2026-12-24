@@ -18,8 +18,9 @@ use getcat_core::http::{self, BodyStore, HttpResponse, RequestError, guess_conte
 use getcat_core::model::{
     BodyKind, DiagSettings, GrpcSettings, HistoryEntry, HistoryResponse, KeyValue, McpSettings,
     Method, MqttSettings, PostOp, PreOp, RawFormat, RequestBadge, RequestDraft, RequestKind,
-    RequestOptions, S3Settings, ScriptSlot, SocketIoSettings, SplitDirection, StunTurnSettings,
-    TabDraft, TabEnvironment, TabId, Ulid, WebDavSettings, WebRtcSettings, WsTemplate, now_ms,
+    RequestOptions, ResponseExample, S3Settings, ScriptSlot, SocketIoSettings, SplitDirection,
+    StunTurnSettings, TabDraft, TabEnvironment, TabId, Ulid, WebDavSettings, WebRtcSettings,
+    WsTemplate, now_ms,
 };
 use getcat_core::ops::{self, OpOutcome};
 use getcat_core::pipeline;
@@ -34,6 +35,7 @@ use gpui_kit::component::dock::{BasePanel, Panel, PanelControl, PanelEvent, Pane
 use gpui_kit::component::input::{EditorState, InputEvent, InputState, Search};
 use gpui_kit::component::resizable::resizable_panel;
 use gpui_kit::component::scroll::ScrollbarHandle as _;
+use gpui_kit::component::text::TextViewState;
 use gpui_kit::component::v_flex;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
@@ -107,17 +109,19 @@ pub enum RequestSection {
     Body,
     Ops,
     Scripts,
+    Docs,
     Settings,
 }
 
 impl RequestSection {
-    pub const ALL: [RequestSection; 7] = [
+    pub const ALL: [RequestSection; 8] = [
         RequestSection::Params,
         RequestSection::Auth,
         RequestSection::Headers,
         RequestSection::Body,
         RequestSection::Ops,
         RequestSection::Scripts,
+        RequestSection::Docs,
         RequestSection::Settings,
     ];
     pub fn index(self) -> usize {
@@ -160,10 +164,11 @@ pub enum AuthMode {
     ApiKey,
     AwsSigV4,
     OAuth2,
+    JwtBearer,
 }
 
 impl AuthMode {
-    pub const ALL: [AuthMode; 8] = [
+    pub const ALL: [AuthMode; 9] = [
         AuthMode::Inherit,
         AuthMode::None,
         AuthMode::Bearer,
@@ -172,6 +177,7 @@ impl AuthMode {
         AuthMode::ApiKey,
         AuthMode::AwsSigV4,
         AuthMode::OAuth2,
+        AuthMode::JwtBearer,
     ];
 }
 
@@ -419,6 +425,29 @@ pub struct CompletedRequest(pub std::cell::RefCell<Vec<HistoryEntry>>);
 
 impl Global for CompletedRequest {}
 
+/// Cross-entity queue for saved response example mutations and example-vs-current diffs,
+/// drained by `Workspace` using the same `try_global` + `RefCell::borrow_mut` pattern as
+/// [`CompletedRequest`].
+#[derive(Debug, Clone)]
+pub enum ExampleAction {
+    Save {
+        saved_id: Ulid,
+        example: ResponseExample,
+    },
+    Delete {
+        saved_id: Ulid,
+        example_id: Ulid,
+    },
+    CompareWithCurrent {
+        example: ResponseExample,
+    },
+}
+
+#[derive(Default)]
+pub struct ExampleActionQueue(pub std::cell::RefCell<Vec<ExampleAction>>);
+
+impl Global for ExampleActionQueue {}
+
 /// Snapshot of raw (unresolved) request metadata captured before sending a non-HTTP operation,
 /// so history entries always preserve `{{var}}` templates and never leak secret values.
 #[derive(Clone)]
@@ -570,6 +599,17 @@ pub struct RequestTab {
     pub disabled_global_headers: Vec<String>,
     /// Optional Markdown documentation preserved across draft edits.
     pub description: String,
+    /// Lazy Markdown documentation editor synced with `description`.
+    pub docs_editor: Option<Entity<EditorState>>,
+    docs_editor_sub: Option<Subscription>,
+    /// Whether the Docs tab shows rendered Markdown preview instead of the raw editor.
+    pub docs_preview: bool,
+    /// Cached Markdown preview state for the Docs tab.
+    pub docs_preview_view: Option<Entity<TextViewState>>,
+    /// Scroll handle for the Docs Markdown preview.
+    pub docs_preview_scroll: ScrollHandle,
+    /// Saved response examples attached to the linked `SavedRequest` (empty when unsaved).
+    pub saved_examples: Vec<ResponseExample>,
     /// 常用 HTTP 请求头浮层面板开关与检索状态（会话态，不落盘）。
     pub header_presets_open: bool,
     pub header_preset_category: Option<HeaderCategory>,
@@ -795,6 +835,11 @@ impl RequestTab {
                         state.set_placeholder(tr!("mcp.cwd_placeholder"), window, cx)
                     });
                 }
+                if let Some(editor) = &this.docs_editor {
+                    editor.update(cx, |state, cx| {
+                        state.set_placeholder(tr!("docs_auth_ui.docs_placeholder"), window, cx)
+                    });
+                }
                 this.sync_stun_turn_placeholders(window, cx);
                 this.sync_webrtc_placeholders(window, cx);
             }),
@@ -852,6 +897,12 @@ impl RequestTab {
             headers,
             disabled_global_headers: Vec::new(),
             description: String::new(),
+            docs_editor: None,
+            docs_editor_sub: None,
+            docs_preview: false,
+            docs_preview_view: None,
+            docs_preview_scroll: ScrollHandle::new(),
+            saved_examples: Vec::new(),
             header_presets_open: false,
             header_preset_category: None,
             header_preset_search: None,
@@ -1157,7 +1208,10 @@ impl RequestTab {
         if kind != RequestKind::Http
             && matches!(
                 self.request_section,
-                RequestSection::Body | RequestSection::Ops | RequestSection::Scripts
+                RequestSection::Body
+                    | RequestSection::Ops
+                    | RequestSection::Scripts
+                    | RequestSection::Docs
             )
         {
             self.request_section = RequestSection::Headers;
@@ -1435,6 +1489,171 @@ impl RequestTab {
             );
         self.post_script_editor = Some(editor.clone());
         editor
+    }
+
+    /// Lazily materializes the Markdown documentation editor synced with `self.description`.
+    pub fn ensure_docs_editor(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Entity<EditorState> {
+        if let Some(editor) = &self.docs_editor {
+            return editor.clone();
+        }
+        let initial = self.description.clone();
+        let editor = cx.new(|cx| {
+            let mut state = EditorState::new(window, cx)
+                .language("markdown")
+                .line_number(true)
+                .soft_wrap(true)
+                .placeholder(tr!("docs_auth_ui.docs_placeholder"));
+            if !initial.is_empty() {
+                state.set_value(initial, window, cx);
+            }
+            state
+        });
+        self.docs_editor_sub =
+            Some(
+                cx.subscribe_in(&editor, window, |this, editor, ev: &InputEvent, _, cx| {
+                    if matches!(ev, InputEvent::Change) {
+                        this.description = editor.read(cx).text().to_string();
+                        if this.docs_preview {
+                            this.refresh_docs_preview(cx);
+                        }
+                        this.mark_dirty(cx);
+                    }
+                }),
+            );
+        self.docs_editor = Some(editor.clone());
+        editor
+    }
+
+    /// Switches the Docs tab between raw Markdown editing and live rendered preview.
+    pub fn set_docs_preview(&mut self, preview: bool, cx: &mut Context<Self>) {
+        if self.docs_preview != preview || (preview && self.docs_preview_view.is_none()) {
+            self.docs_preview = preview;
+            if preview {
+                self.refresh_docs_preview(cx);
+            }
+            cx.notify();
+        }
+    }
+
+    pub(crate) fn refresh_docs_preview(&mut self, cx: &mut Context<Self>) {
+        let text = self
+            .docs_editor
+            .as_ref()
+            .map(|e| e.read(cx).text().to_string())
+            .unwrap_or_else(|| self.description.clone());
+        self.description = text.clone();
+        if let Some(tv) = &self.docs_preview_view {
+            tv.update(cx, |state, cx| state.set_text(&text, cx));
+        } else {
+            self.docs_preview_view =
+                Some(cx.new(|cx| TextViewState::markdown(&text, cx).selectable(true)));
+        }
+    }
+
+    /// Updates the request Markdown documentation, keeping editor, preview, and dirty flag synced.
+    #[cfg(test)]
+    pub fn set_description(
+        &mut self,
+        text: impl Into<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let text = text.into();
+        self.description = text.clone();
+        if let Some(editor) = &self.docs_editor {
+            editor.update(cx, |e, cx| e.set_value(text, window, cx));
+        }
+        if self.docs_preview || self.docs_preview_view.is_some() {
+            self.refresh_docs_preview(cx);
+        }
+        self.mark_dirty(cx);
+    }
+
+    /// Builds a [`ResponseExample`] snapshot from the current completed response, if any.
+    pub fn build_response_example(&self, name: Option<String>) -> Option<ResponseExample> {
+        let ResponseState::Done { body, view, .. } = &self.response else {
+            return None;
+        };
+        let body_text = match body.memory() {
+            Some(bytes) => String::from_utf8_lossy(bytes).into_owned(),
+            None => String::new(),
+        };
+        let default_name = if view.meta.status_text.is_empty() {
+            view.meta.status.to_string()
+        } else {
+            format!("{} {}", view.meta.status, view.meta.status_text)
+        };
+        let clean_name = name
+            .map(|n| n.trim().to_string())
+            .filter(|n| !n.is_empty())
+            .unwrap_or(default_name);
+        Some(ResponseExample {
+            id: Ulid::generate(),
+            name: clean_name,
+            status: view.meta.status,
+            status_text: view.meta.status_text.clone(),
+            headers: view.meta.headers.clone(),
+            body: body_text,
+            created_at: now_ms(),
+        })
+    }
+
+    /// Appends the current completed response as a [`ResponseExample`] on the linked saved request.
+    pub fn save_current_as_example(
+        &mut self,
+        name: Option<String>,
+        cx: &mut Context<Self>,
+    ) -> Option<ResponseExample> {
+        let saved_id = self.saved_id?;
+        let example = self.build_response_example(name)?;
+        self.saved_examples.push(example.clone());
+        cx.default_global::<ExampleActionQueue>()
+            .0
+            .borrow_mut()
+            .push(ExampleAction::Save {
+                saved_id,
+                example: example.clone(),
+            });
+        cx.notify();
+        Some(example)
+    }
+
+    /// Removes a saved response example from the linked saved request.
+    pub fn delete_saved_example(&mut self, example_id: Ulid, cx: &mut Context<Self>) -> bool {
+        let Some(saved_id) = self.saved_id else {
+            return false;
+        };
+        let before = self.saved_examples.len();
+        self.saved_examples.retain(|e| e.id != example_id);
+        if self.saved_examples.len() == before {
+            return false;
+        }
+        cx.default_global::<ExampleActionQueue>()
+            .0
+            .borrow_mut()
+            .push(ExampleAction::Delete {
+                saved_id,
+                example_id,
+            });
+        cx.notify();
+        true
+    }
+
+    /// Queues a diff comparing a saved [`ResponseExample`] against the current tab's response.
+    pub fn compare_example_with_current(
+        &mut self,
+        example: ResponseExample,
+        cx: &mut Context<Self>,
+    ) {
+        cx.default_global::<ExampleActionQueue>()
+            .0
+            .borrow_mut()
+            .push(ExampleAction::CompareWithCurrent { example });
+        cx.notify();
     }
 
     pub fn ensure_gql_query(
@@ -1825,7 +2044,11 @@ impl RequestTab {
             webdav: self.webdav_settings.clone(),
             ws_messages: self.ws_templates.clone(),
             options: self.options.clone(),
-            description: self.description.clone(),
+            description: self
+                .docs_editor
+                .as_ref()
+                .map(|e| e.read(cx).text().to_string())
+                .unwrap_or_else(|| self.description.clone()),
         }
     }
 
@@ -2287,6 +2510,14 @@ impl RequestTab {
             .update(cx, |t, cx| t.set_values(&draft.headers, window, cx));
         self.disabled_global_headers = draft.disabled_global_headers.clone();
         self.description = draft.description.clone();
+        if let Some(editor) = &self.docs_editor {
+            editor.update(cx, |e, cx| {
+                e.set_value(draft.description.clone(), window, cx)
+            });
+        }
+        if let Some(tv) = &self.docs_preview_view {
+            tv.update(cx, |s, cx| s.set_text(&draft.description, cx));
+        }
         self.auth
             .update(cx, |a, cx| a.set_config(&draft.auth, window, cx));
         self.file_path = None;
@@ -4277,5 +4508,199 @@ mod tests {
         assert_eq!(url_title_segment(""), None);
         assert_eq!(url_title_segment("   "), None);
         assert_eq!(url_title_segment("https://"), None);
+    }
+
+    #[gpui_kit::test]
+    fn docs_section_description_round_trip_and_preview(cx: &mut gpui_kit::TestAppContext) {
+        let _locale = crate::i18n::locale_test_lock();
+        cx.update(|cx| {
+            crate::i18n::init();
+            gpui_kit::init(cx);
+            crate::theme::install(cx);
+            crate::bridge::init(cx);
+            crate::state::settings::install(cx, None);
+            crate::state::collections::install(
+                cx,
+                Some(getcat_core::folders::Collections::default()),
+                false,
+            );
+            crate::state::variables::install(
+                cx,
+                Some(getcat_core::model::VariableSets::default()),
+                false,
+            );
+        });
+        let (tab, visual_cx) =
+            cx.add_window_view(|window, cx| RequestTab::new(Ulid::generate(), window, cx));
+
+        visual_cx.update(|window, cx| {
+            tab.update(cx, |t, cx| {
+                t.request_section = RequestSection::Docs;
+                let _ = t.ensure_docs_editor(window, cx);
+                t.set_description("# Users Endpoint\n\nReturns active users.", window, cx);
+                assert_eq!(
+                    t.draft(cx).description,
+                    "# Users Endpoint\n\nReturns active users."
+                );
+                assert!(t.dirty);
+            });
+        });
+
+        // Render both Edit and Preview modes in Light & Dark themes.
+        for preview in [false, true] {
+            visual_cx.update(|_, cx| {
+                tab.update(cx, |t, cx| t.set_docs_preview(preview, cx));
+            });
+            for mode in [
+                gpui_kit::component::ThemeMode::Light,
+                gpui_kit::component::ThemeMode::Dark,
+            ] {
+                visual_cx.update(|_, cx| gpui_kit::component::Theme::change(mode, None, cx));
+                visual_cx.draw(
+                    point(px(0.), px(0.)),
+                    gpui_kit::size(px(900.), px(600.)),
+                    |_, _| tab.clone().into_any_element(),
+                );
+            }
+        }
+
+        // Loading a new draft replaces the Docs editor and draft description.
+        let loaded = RequestDraft {
+            description: "## Updated Docs".into(),
+            ..RequestDraft::default()
+        };
+        visual_cx.update(|window, cx| {
+            tab.update(cx, |t, cx| {
+                t.load_draft(&loaded, window, cx);
+                assert_eq!(t.draft(cx).description, "## Updated Docs");
+                assert_eq!(
+                    t.docs_editor.as_ref().unwrap().read(cx).text().to_string(),
+                    "## Updated Docs"
+                );
+            });
+        });
+    }
+
+    #[gpui_kit::test]
+    fn save_response_as_example_persists_to_saved_request_and_compares(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        let _locale = crate::i18n::locale_test_lock();
+        cx.executor().allow_parking();
+        let dir = tempfile::tempdir().unwrap();
+        let store_handle = getcat_core::store::Store::open(dir.path().to_path_buf()).unwrap();
+        let saved_req = getcat_core::model::SavedRequest::new(
+            "Get Health",
+            RequestDraft {
+                method: Method::Get,
+                url: "https://api.example.com/health".into(),
+                ..RequestDraft::default()
+            },
+        );
+        let saved_id = saved_req.id;
+        store_handle.write_request(saved_req.clone());
+        let mut loaded = getcat_core::store::Loaded::default();
+        loaded.requests.push(saved_req);
+
+        cx.update(|cx| {
+            crate::i18n::init();
+            gpui_kit::init(cx);
+            crate::theme::install(cx);
+            crate::bridge::init(cx);
+            crate::state::store::install(cx, Ok(store_handle));
+            crate::state::settings::install(cx, None);
+            crate::state::collections::install(cx, loaded.collections.clone(), false);
+            crate::state::variables::install(cx, loaded.variables.clone(), false);
+        });
+
+        let (ws, visual_cx) = cx.add_window_view(|window, cx| {
+            crate::state::workspace::Workspace::restore(loaded, window, cx)
+        });
+
+        visual_cx.update(|window, cx| {
+            ws.update(cx, |ws, cx| ws.open_saved(saved_id, window, cx));
+        });
+
+        // Attach a completed HTTP response to the active tab and save it as an example.
+        let body_bytes = br#"{"status":"ok","version":1}"#.to_vec();
+        let meta = getcat_core::model::ResponseMeta {
+            status: 200,
+            status_text: "OK".into(),
+            headers: vec![("content-type".into(), "application/json".into())],
+            body_len: body_bytes.len() as u64,
+            content_type: Some("application/json".into()),
+            ..getcat_core::model::ResponseMeta::default()
+        };
+        let body_store = BodyStore::Memory(body_bytes.into());
+        let view = crate::state::response::ResponseView::prepare(meta, &body_store);
+        let example_id = visual_cx.update(|_, cx| {
+            let tab = ws.read(cx).active_tab();
+            tab.update(cx, |t, cx| {
+                t.response = ResponseState::Done {
+                    body: body_store,
+                    view,
+                    ops: None,
+                };
+                t.save_current_as_example(Some("200 Healthy".into()), cx)
+                    .expect("saved example")
+                    .id
+            })
+        });
+        visual_cx.run_until_parked();
+
+        // Verify Workspace saved list and open tab both have the persisted example.
+        visual_cx.read(|app| {
+            let req = ws
+                .read(app)
+                .saved()
+                .iter()
+                .find(|r| r.id == saved_id)
+                .expect("saved request present");
+            assert_eq!(req.examples.len(), 1);
+            assert_eq!(req.examples[0].id, example_id);
+            assert_eq!(req.examples[0].name, "200 Healthy");
+            assert_eq!(req.examples[0].status, 200);
+            assert_eq!(req.examples[0].body, r#"{"status":"ok","version":1}"#);
+        });
+
+        // Trigger example-vs-current diff via CompareSheet.
+        let example =
+            visual_cx.read(|app| ws.read(app).active_tab().read(app).saved_examples[0].clone());
+        visual_cx.update(|_, cx| {
+            let tab = ws.read(cx).active_tab();
+            tab.update(cx, |t, cx| t.compare_example_with_current(example, cx));
+        });
+        visual_cx.run_until_parked();
+        visual_cx.read(|app| {
+            let sheet = ws
+                .read(app)
+                .compare_sheet
+                .as_ref()
+                .expect("compare sheet opened");
+            assert!(sheet.read(app).has_content());
+        });
+
+        // Delete the example and verify removal from both tab and Workspace.
+        visual_cx.update(|_, cx| {
+            let tab = ws.read(cx).active_tab();
+            assert!(tab.update(cx, |t, cx| t.delete_saved_example(example_id, cx)));
+        });
+        visual_cx.run_until_parked();
+        visual_cx.read(|app| {
+            let req = ws
+                .read(app)
+                .saved()
+                .iter()
+                .find(|r| r.id == saved_id)
+                .expect("saved request present");
+            assert!(req.examples.is_empty());
+            assert!(
+                ws.read(app)
+                    .active_tab()
+                    .read(app)
+                    .saved_examples
+                    .is_empty()
+            );
+        });
     }
 }

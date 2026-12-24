@@ -2605,3 +2605,98 @@ collab_tools_ui:
     open_in_tab: Abrir en pestaña
     save_to_collection: Guardar en colección
     saved: Guardado
+docs_auth_ui:
+  docs_tab: Docs
+  docs_edit: Editar
+  docs_preview: Vista previa
+  docs_hint: Escribe documentación en Markdown para esta solicitud (incluida en exportaciones OpenAPI 3.1, HTML y Markdown).
+  docs_editor_aria: Editor Markdown de documentación de la solicitud
+  docs_preview_aria: Vista previa Markdown de documentación de la solicitud
+  docs_mode_aria: Modo de vista de documentación
+  docs_placeholder: "# Resumen del endpoint\n\nDescribe propósito, parámetros y notas en Markdown…"
+  docs_empty: Aún no hay documentación. Cambia a Editar para escribir notas en Markdown.
+  folder_docs_title: Documentación
+  folder_docs_hint: Resumen en Markdown para esta carpeta, incluido en exportaciones OpenAPI 3.1 y documentación de API.
+  folder_docs_editor_aria: Editor Markdown de documentación de carpeta
+  folder_docs_preview_aria: Vista previa Markdown de documentación de carpeta
+  folder_docs_placeholder: "# Resumen de la carpeta\n\nDescribe esta colección o servicio en Markdown…"
+  save_as_example: Guardar como ejemplo
+  save_example_title: Guardar respuesta como ejemplo
+  save_example_name_label: Nombre del ejemplo
+  save_example_name_placeholder: "ej. 200 OK — Éxito"
+  save_example_confirm: Guardar ejemplo
+  examples_button: "Ejemplos (%{count})"
+  examples_aria: Ejemplos de respuesta guardados
+  examples_title: Ejemplos guardados
+  examples_empty: Aún no hay ejemplos de respuesta guardados.
+  example_view: Ver
+  example_compare: Comparar con actual
+  example_delete: Eliminar
+  example_viewer_title: "Ejemplo: %{name}"
+  example_headers: "Cabeceras (%{count})"
+  example_body: Cuerpo
+  example_body_empty: (Cuerpo vacío)
+  example_compare_title: "Ejemplo · %{name} (%{status})"
+  import_hint: "Postman (v2.0 / v2.1), OpenAPI 3.x / Swagger 2.0, Insomnia v4, HAR 1.2 o Bruno (.bru / JSON). Archivos: .json, .yaml, .yml, .har, .bru."
+  import_choose_prompt: "Elegir archivo de colección (.json, .yaml, .yml, .har, .bru)"
+  import_formats_label: "Compatible: Postman · OpenAPI / Swagger · Insomnia v4 · HAR 1.2 · Bruno (.bru)"
+  import_error_unknown: Formato no reconocido. Se esperaba Postman, OpenAPI / Swagger, Insomnia v4, HAR 1.2 o Bruno (.bru / JSON).
+  menu_export_openapi_json: Exportar OpenAPI 3.1 (JSON)…
+  menu_export_openapi_yaml: Exportar OpenAPI 3.1 (YAML)…
+  menu_export_docs_md: Exportar documentación API (Markdown)…
+  menu_export_docs_html: Exportar documentación API (HTML)…
+  jwt_algorithm: Algoritmo
+  jwt_algorithm_aria: "Algoritmo de firma JWT: %{algorithm}"
+  jwt_secret: Secreto / Clave privada
+  jwt_secret_placeholder: "Secreto HMAC o clave privada PEM (admite {{var}})"
+  jwt_secret_asymmetric_hint: Pega una clave privada PEM PKCS#8 para firma asimétrica (RS256 / ES256 / EdDSA).
+  jwt_secret_base64: El secreto está codificado en Base64
+  jwt_header_prefix: Prefijo de cabecera
+  jwt_header_prefix_placeholder: Bearer
+  jwt_payload: Carga útil (JSON Claims)
+  jwt_payload_aria: Editor JSON de claims JWT
+  jwt_payload_hint: "Objeto JSON firmado al enviar (ej. {\"sub\":\"123\"}). Admite {{var}}."
+  oauth_grant_aria: "Tipo de concesión OAuth 2.0: %{grant}"
+  oauth_grant_password: Contraseña del propietario
+  oauth_grant_device_code: Código de dispositivo (RFC 8628)
+  oauth_username: Usuario
+  oauth_username_placeholder: Nombre de usuario del propietario
+  oauth_password: Contraseña
+  oauth_password_placeholder: Contraseña del propietario
+  oauth_device_auth_url: URL de autorización de dispositivo
+  oauth_device_auth_url_placeholder: "https://auth.example.com/oauth/device/code"
+  oauth_audience: Audiencia (opcional)
+  oauth_audience_placeholder: "https://api.example.com"
+  oauth_client_auth_in_body: Enviar credenciales de cliente en el cuerpo
+  oauth_use_id_token: Usar id_token OIDC en lugar de access_token
+  oauth_waiting_device: Esperando autorización de dispositivo en el navegador…
+  apikey_location_aria: Ubicación de la clave API
+  apikey_cookie_hint: Envía la clave API como un par en la cabecera Cookie (name=value).
+  unix_socket: Socket de dominio Unix
+  unix_socket_placeholder: /var/run/docker.sock
+  unix_socket_hint: Enrutar tráfico HTTP por un socket Unix local en lugar de TCP (macOS / Linux).
+  unix_socket_windows_hint: Solo Unix / macOS / Linux — no compatible con Windows.
+  custom_ca_title: Certificados CA raíz personalizados
+  custom_ca_desc: Confiar en certificados CA raíz PEM adicionales para conexiones HTTPS, HTTP/3 y WebSocket.
+  custom_ca_add: Añadir certificado PEM…
+  custom_ca_empty: No hay certificados CA raíz personalizados configurados.
+  custom_ca_remove_aria: "Eliminar certificado CA personalizado %{name}"
+  custom_ca_error_read: "No se pudo leer el archivo PEM: %{error}"
+  custom_ca_error_invalid: El archivo no contiene un bloque de certificado PEM válido.
+  custom_ca_error_duplicate: Este archivo de certificado ya está añadido.
+  resolve_overrides_title: Anulaciones de resolución DNS de host
+  resolve_overrides_desc: "Asociar nombres de host (host o host:port) a direcciones IP específicas sin editar /etc/hosts."
+  resolve_overrides_empty: No hay anulaciones de resolución DNS configuradas.
+  resolve_override_host: "Host o host:port"
+  resolve_override_host_placeholder: "api.local:8443"
+  resolve_override_ip: Dirección IP
+  resolve_override_ip_placeholder: 127.0.0.1
+  resolve_override_add: Añadir anulación
+  resolve_override_toggle_aria: "Alternar anulación DNS para %{host}"
+  resolve_override_remove_aria: "Eliminar anulación DNS para %{host}"
+  resolve_override_error_host: "Introduce un nombre de host (ej. api.local o api.local:8443)."
+  resolve_override_error_ip: "Introduce una dirección IPv4 o IPv6 válida (ej. 127.0.0.1 o ::1)."
+  external_secrets_title: Proveedores de secretos externos
+  external_secrets_desc: Integración opcional con gestores de secretos externos durante la resolución de variables.
+  allow_1password: "Permitir proveedor externo 1Password ($op.)"
+  allow_1password_desc: "Permitir resolver variables {{$op.vault.item.field}} invocando la CLI local de 1Password (`op`). Desactivado por defecto por seguridad."

@@ -18,8 +18,9 @@ use getcat_core::history::{
 use getcat_core::import::bundle::{ImportBundle, ImportFormat};
 use getcat_core::import::openapi::sync::{self as spec_sync, DiffLine, ParamPlace, SyncPlan};
 use getcat_core::model::{
-    HistoryEntry, MAX_TAB_ROWS, RequestBadge, RequestDraft, SavedDockNode, SavedRequest,
-    SplitDirection, TabDraft, TabEnvironment, TabId, ThemePref, Ulid, WorkspaceState, now_ms,
+    HistoryEntry, MAX_TAB_ROWS, RequestBadge, RequestDraft, ResponseExample, SavedDockNode,
+    SavedRequest, SplitDirection, TabDraft, TabEnvironment, TabId, ThemePref, Ulid, WorkspaceState,
+    now_ms,
 };
 use getcat_core::store::Loaded;
 use getcat_core::workspace::WorkspaceStorage;
@@ -66,7 +67,9 @@ use crate::state::folder_tree::{self, TreeRow};
 use crate::state::mcp::{CallState, McpPhase};
 use crate::state::oauth;
 use crate::state::palette::{Candidate, PaletteCommand, PaletteGroup, PaletteItem};
-use crate::state::request_tab::{ActivityPulse, CompletedRequest, RequestTab, SendPulse};
+use crate::state::request_tab::{
+    ActivityPulse, CompletedRequest, ExampleAction, ExampleActionQueue, RequestTab, SendPulse,
+};
 use crate::state::response::ResponseState;
 use crate::state::runner::RunPhase;
 use crate::state::schedules::{SchedulesEvent, SchedulesState};
@@ -495,6 +498,9 @@ impl Workspace {
                     Some(r) => r.folder,
                     None => d.folder,
                 };
+                let saved_examples = saved_request
+                    .map(|r| r.examples.clone())
+                    .unwrap_or_default();
                 let still_saved = saved_name.is_some();
                 cx.new(|cx| {
                     let mut tab = RequestTab::new(d.id, window, cx);
@@ -504,6 +510,7 @@ impl Workspace {
                     tab.saved_id = d.saved_id.filter(|_| still_saved);
                     tab.saved_name = saved_name;
                     tab.saved_folder = saved_folder;
+                    tab.saved_examples = saved_examples;
                     tab.dirty = d.dirty || (d.saved_id.is_some() && !still_saved);
                     tab.environment = d.environment;
                     tab.auth
@@ -912,6 +919,31 @@ impl Workspace {
                 // 响应里的 Set-Cookie 已在 tokio 线程上进了罐，这里顺手落盘
                 cookies::persist_if_changed(cx);
                 oauth::persist_if_changed(cx);
+            }),
+        );
+        // Saved response example mutations & example-vs-current diffs queued by RequestTab.
+        ws._subs.push(
+            cx.observe_global_in::<ExampleActionQueue>(window, |this, window, cx| {
+                let actions: Vec<ExampleAction> = cx
+                    .try_global::<ExampleActionQueue>()
+                    .map(|queue| queue.0.borrow_mut().drain(..).collect())
+                    .unwrap_or_default();
+                for action in actions {
+                    match action {
+                        ExampleAction::Save { saved_id, example } => {
+                            this.save_response_example(saved_id, example, cx);
+                        }
+                        ExampleAction::Delete {
+                            saved_id,
+                            example_id,
+                        } => {
+                            this.delete_response_example(saved_id, example_id, cx);
+                        }
+                        ExampleAction::CompareWithCurrent { example } => {
+                            this.compare_example_with_current(example, window, cx);
+                        }
+                    }
+                }
             }),
         );
         // 更新器状态变化 → 刷新状态栏提示；设置对话框层在本实体的 render 里，同一次 notify 也刷新「关于」页
@@ -2752,6 +2784,109 @@ impl Workspace {
         self.open_compare_sheet(window, cx);
     }
 
+    /// Compares a saved [`ResponseExample`] (left) against the active tab's current response (right)
+    /// using the shared [`CompareSheet`].
+    pub fn compare_example_with_current(
+        &mut self,
+        example: ResponseExample,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let sheet = self.ensure_compare_sheet(cx);
+        let right = match self.compare_side(CompareSource::Current, cx) {
+            Ok(side) => side,
+            Err(err) => {
+                sheet.update(cx, |s, cx| s.fail(err, cx));
+                self.open_compare_sheet(window, cx);
+                return;
+            }
+        };
+        let status_label = if example.status_text.is_empty() {
+            example.status.to_string()
+        } else {
+            format!("{} {}", example.status, example.status_text)
+        };
+        let left_title = tr!(
+            "docs_auth_ui.example_compare_title",
+            name = example.name,
+            status = status_label
+        );
+        let generation = sheet.update(cx, |s, cx| {
+            s.begin((left_title, None), (right.0, right.1), cx)
+        });
+        let left_body = example.body;
+        let right_text = match right.2 {
+            SideText::Ready(text) => text,
+            SideText::History(_) => String::new(),
+        };
+        let task = cx
+            .background_spawn(async move { compare_sheet::compute(Ok(left_body), Ok(right_text)) });
+        cx.spawn(async move |_, cx| {
+            let result = task.await;
+            sheet.update(cx, |s, cx| s.finish(generation, result, cx));
+        })
+        .detach();
+        self.open_compare_sheet(window, cx);
+    }
+
+    /// Appends a [`ResponseExample`] to a saved request, persists via Store, and syncs open tabs.
+    pub fn save_response_example(
+        &mut self,
+        saved_id: Ulid,
+        example: ResponseExample,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(mut request) = self.saved.iter().find(|r| r.id == saved_id).cloned() else {
+            return;
+        };
+        if !request.examples.iter().any(|e| e.id == example.id) {
+            request.examples.push(example);
+        }
+        request.updated_at = now_ms();
+        let examples = request.examples.clone();
+        self.upsert_saved(request, cx);
+        for tab in &self.tabs {
+            if tab.read(cx).saved_id == Some(saved_id) {
+                let synced = examples.clone();
+                tab.update(cx, |t, cx| {
+                    t.saved_examples = synced;
+                    cx.notify();
+                });
+            }
+        }
+        cx.notify();
+    }
+
+    /// Removes a [`ResponseExample`] from a saved request, persists via Store, and syncs open tabs.
+    pub fn delete_response_example(
+        &mut self,
+        saved_id: Ulid,
+        example_id: Ulid,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(mut request) = self.saved.iter().find(|r| r.id == saved_id).cloned() else {
+            return;
+        };
+        let before = request.examples.len();
+        request.examples.retain(|e| e.id != example_id);
+        if request.examples.len() == before {
+            return;
+        }
+        request.updated_at = now_ms();
+        let examples = request.examples.clone();
+        self.upsert_saved(request, cx);
+        for tab in &self.tabs {
+            if tab.read(cx).saved_id == Some(saved_id) {
+                let synced = examples.clone();
+                tab.update(cx, |t, cx| {
+                    t.saved_examples = synced;
+                    cx.notify();
+                });
+            }
+        }
+        cx.notify();
+    }
+
     /// 两侧取正文（历史正文在后台读）→ 后台 diff → 结果交给抽屉。不碰窗口，测试直接调。
     pub(crate) fn start_compare(
         &mut self,
@@ -3840,12 +3975,14 @@ impl Workspace {
         };
         let saved_name: SharedString = request.name.clone().into();
         let saved_folder = request.folder;
+        let saved_examples = request.examples.clone();
         self.open_tab_with_draft(
             &request.draft,
             |t, _, _| {
                 t.saved_id = Some(id);
                 t.saved_name = Some(saved_name);
                 t.saved_folder = saved_folder;
+                t.saved_examples = saved_examples;
                 t.dirty = false;
             },
             window,
@@ -3929,6 +4066,9 @@ impl Workspace {
                     Some(r) => r.folder,
                     None => d.folder,
                 };
+                let saved_examples = saved_request
+                    .map(|r| r.examples.clone())
+                    .unwrap_or_default();
                 let still_saved = saved_name.is_some();
                 cx.new(|cx| {
                     let mut tab = RequestTab::new(d.id, window, cx);
@@ -3937,6 +4077,7 @@ impl Workspace {
                     tab.saved_id = d.saved_id.filter(|_| still_saved);
                     tab.saved_name = saved_name;
                     tab.saved_folder = saved_folder;
+                    tab.saved_examples = saved_examples;
                     tab.dirty = d.dirty || (d.saved_id.is_some() && !still_saved);
                     tab.environment = d.environment;
                     tab.auth
@@ -4037,6 +4178,7 @@ impl Workspace {
                 continue;
             };
             if let Some(req) = saved.iter().find(|r| r.id == id) {
+                let examples = req.examples.clone();
                 if !dirty {
                     let draft = req.draft.clone();
                     let name: SharedString = req.name.clone().into();
@@ -4045,7 +4187,13 @@ impl Workspace {
                         t.load_draft(&draft, window, cx);
                         t.saved_name = Some(name);
                         t.saved_folder = folder;
+                        t.saved_examples = examples;
                         t.mark_clean(cx);
+                    });
+                } else {
+                    tab.update(cx, |t, cx| {
+                        t.saved_examples = examples;
+                        cx.notify();
                     });
                 }
             } else {
@@ -4054,6 +4202,7 @@ impl Workspace {
                     t.saved_id = None;
                     t.saved_name = None;
                     t.saved_folder = None;
+                    t.saved_examples.clear();
                     t.dirty = true;
                     cx.notify();
                 });
@@ -4242,6 +4391,7 @@ impl Workspace {
                     t.saved_id = None;
                     t.saved_name = None;
                     t.saved_folder = None;
+                    t.saved_examples.clear();
                     t.dirty = true;
                     t.save_draft_now(cx);
                     cx.notify();

@@ -3,18 +3,20 @@
 //! App preferences are read and written through [`crate::state::settings`].
 //! 主题偏好仍记在 [`Workspace`]（它属于布局状态，写进 `workspace.json`）。
 
+use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
 
 use getcat_core::model::{
     AppSettings, ColorScheme, EDITOR_FONT_SIZE_RANGE, HISTORY_BODY_KB_RANGE, HISTORY_ENTRIES_RANGE,
-    HttpVersionPref, LanguagePref, ProxyMode, RenderMode, ThemePref, UI_FONT_SIZE_RANGE,
+    HttpVersionPref, KeyValue, LanguagePref, ProxyMode, RenderMode, ThemePref, UI_FONT_SIZE_RANGE,
     UpdateSourcePref,
 };
 use gpui_kit::base::SelectableText;
 use gpui_kit::component::{
     ActiveTheme, Disableable, Icon, IconName, IndexPath, Sizable, ThemeStyled as _, WindowExt,
     button::{Button, ButtonVariants},
+    checkbox::Checkbox,
     dialog::DialogFooter,
     h_flex,
     input::{Escape, Input, InputEvent, InputState, NumberInput},
@@ -33,9 +35,9 @@ use gpui_kit::component::{
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     Anchor, AnyElement, App, AppContext as _, ClipboardItem, Context, Entity, FontWeight, Global,
-    InteractiveElement, IntoElement, Keystroke, ParentElement, Render, Role, ScrollHandle,
-    ScrollStrategy, SharedString, StatefulInteractiveElement as _, Styled, Subscription,
-    UniformListScrollHandle, WeakEntity, Window, WindowId, div, img, point, px, rems,
+    InteractiveElement, IntoElement, Keystroke, ParentElement, PathPromptOptions, Render, Role,
+    ScrollHandle, ScrollStrategy, SharedString, StatefulInteractiveElement as _, Styled,
+    Subscription, UniformListScrollHandle, WeakEntity, Window, WindowId, div, img, point, px, rems,
 };
 use gpui_updater_core::UpdateStatus;
 
@@ -1730,7 +1732,387 @@ fn request_groups() -> Vec<GroupSpec> {
                         .into_any_element()
                 },
             )),
+        GroupSpec::new()
+            .title(tr!("docs_auth_ui.custom_ca_title"))
+            .description(tr!("docs_auth_ui.custom_ca_desc"))
+            .item(ItemSpec::custom(
+                format!(
+                    "{} {} pem ca root tls certificate",
+                    tr!("docs_auth_ui.custom_ca_title"),
+                    tr!("docs_auth_ui.custom_ca_desc")
+                ),
+                |window, cx| {
+                    div()
+                        .w_full()
+                        .p_3p5()
+                        .child(
+                            window.use_keyed_state("custom-ca-certs-editor", cx, |_, _| {
+                                CustomCaCertsEditor::new()
+                            }),
+                        )
+                        .into_any_element()
+                },
+            )),
+        GroupSpec::new()
+            .title(tr!("docs_auth_ui.resolve_overrides_title"))
+            .description(tr!("docs_auth_ui.resolve_overrides_desc"))
+            .item(ItemSpec::custom(
+                format!(
+                    "{} {} dns host ip resolve override",
+                    tr!("docs_auth_ui.resolve_overrides_title"),
+                    tr!("docs_auth_ui.resolve_overrides_desc")
+                ),
+                |window, cx| {
+                    div()
+                        .w_full()
+                        .p_3p5()
+                        .child(window.use_keyed_state(
+                            "resolve-overrides-editor",
+                            cx,
+                            ResolveOverridesEditor::new,
+                        ))
+                        .into_any_element()
+                },
+            )),
     ]
+}
+
+struct CustomCaCertsEditor {
+    error: Option<SharedString>,
+}
+
+impl CustomCaCertsEditor {
+    fn new() -> Self {
+        Self { error: None }
+    }
+
+    fn choose(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let rx = cx.prompt_for_paths(PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: true,
+            prompt: Some(tr!("docs_auth_ui.custom_ca_add")),
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let Ok(Ok(Some(paths))) = rx.await else {
+                return;
+            };
+            let _ = this.update(cx, |this, cx| {
+                for path in paths {
+                    this.add_path(path, cx);
+                }
+            });
+        })
+        .detach();
+    }
+
+    fn add_path(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+        if settings::current(cx)
+            .request
+            .custom_ca_certs
+            .iter()
+            .any(|p| p == &path)
+        {
+            self.error = Some(tr!("docs_auth_ui.custom_ca_error_duplicate"));
+            cx.notify();
+            return;
+        }
+        let bytes = match std::fs::read(&path) {
+            Ok(bytes) => bytes,
+            Err(err) => {
+                self.error = Some(tr!(
+                    "docs_auth_ui.custom_ca_error_read",
+                    error = err.to_string()
+                ));
+                cx.notify();
+                return;
+            }
+        };
+        let text = String::from_utf8_lossy(&bytes);
+        if !text.contains("-----BEGIN CERTIFICATE-----") {
+            self.error = Some(tr!("docs_auth_ui.custom_ca_error_invalid"));
+            cx.notify();
+            return;
+        }
+        settings::update(cx, |s| s.request.custom_ca_certs.push(path));
+        self.error = None;
+        cx.notify();
+    }
+
+    fn remove(&mut self, index: usize, cx: &mut Context<Self>) {
+        settings::update(cx, |s| {
+            if index < s.request.custom_ca_certs.len() {
+                s.request.custom_ca_certs.remove(index);
+            }
+        });
+        self.error = None;
+        cx.notify();
+    }
+}
+
+impl Render for CustomCaCertsEditor {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let muted = cx.theme().muted_foreground;
+        let certs = settings::current(cx).request.custom_ca_certs.clone();
+        v_flex()
+            .id("custom-ca-certs")
+            .w_full()
+            .gap_2()
+            .when(certs.is_empty(), |el| {
+                el.child(
+                    div()
+                        .text_xs()
+                        .text_color(muted)
+                        .child(tr!("docs_auth_ui.custom_ca_empty")),
+                )
+            })
+            .children(certs.iter().enumerate().map(|(ix, path)| {
+                let name = path
+                    .file_name()
+                    .map(|n| n.to_string_lossy().into_owned())
+                    .unwrap_or_else(|| path.to_string_lossy().into_owned());
+                let full_path = path.to_string_lossy().into_owned();
+                h_flex()
+                    .id(("custom-ca-row", ix))
+                    .gap_2()
+                    .items_center()
+                    .child(
+                        v_flex()
+                            .flex_1()
+                            .min_w_0()
+                            .child(
+                                div()
+                                    .text_sm()
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .child(name.clone()),
+                            )
+                            .child(
+                                div()
+                                    .truncate()
+                                    .text_xs()
+                                    .text_color(muted)
+                                    .child(full_path),
+                            ),
+                    )
+                    .child(
+                        Button::new(("custom-ca-remove", ix))
+                            .ghost()
+                            .xsmall()
+                            .label(tr!("cookies.delete"))
+                            .accessibility_label(tr!(
+                                "docs_auth_ui.custom_ca_remove_aria",
+                                name = name
+                            ))
+                            .on_click(cx.listener(move |this, _, _, cx| this.remove(ix, cx))),
+                    )
+            }))
+            .when_some(self.error.clone(), |el, error| {
+                el.child(div().text_xs().text_color(cx.theme().danger).child(error))
+            })
+            .child(
+                h_flex().justify_start().child(
+                    Button::new("custom-ca-add")
+                        .outline()
+                        .small()
+                        .label(tr!("docs_auth_ui.custom_ca_add"))
+                        .accessibility_label(tr!("docs_auth_ui.custom_ca_add"))
+                        .on_click(cx.listener(|this, _, window, cx| this.choose(window, cx))),
+                ),
+            )
+    }
+}
+
+struct ResolveOverridesEditor {
+    host: Entity<InputState>,
+    ip: Entity<InputState>,
+    error: Option<SharedString>,
+    _subscriptions: Vec<Subscription>,
+}
+
+impl ResolveOverridesEditor {
+    fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let host = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder(tr!("docs_auth_ui.resolve_override_host_placeholder"))
+        });
+        let ip = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder(tr!("docs_auth_ui.resolve_override_ip_placeholder"))
+        });
+        let subs = vec![cx.observe_global_in::<Locale>(window, |this, window, cx| {
+            this.host.update(cx, |s, cx| {
+                s.set_placeholder(
+                    tr!("docs_auth_ui.resolve_override_host_placeholder"),
+                    window,
+                    cx,
+                )
+            });
+            this.ip.update(cx, |s, cx| {
+                s.set_placeholder(
+                    tr!("docs_auth_ui.resolve_override_ip_placeholder"),
+                    window,
+                    cx,
+                )
+            });
+        })];
+        Self {
+            host,
+            ip,
+            error: None,
+            _subscriptions: subs,
+        }
+    }
+
+    fn add_entry(&mut self, host: String, ip: String, cx: &mut Context<Self>) -> bool {
+        let host = host.trim().to_string();
+        let ip = ip.trim().to_string();
+        if host.is_empty() {
+            self.error = Some(tr!("docs_auth_ui.resolve_override_error_host"));
+            cx.notify();
+            return false;
+        }
+        if ip.parse::<std::net::IpAddr>().is_err() {
+            self.error = Some(tr!("docs_auth_ui.resolve_override_error_ip"));
+            cx.notify();
+            return false;
+        }
+        settings::update(cx, |s| {
+            s.request.resolve_overrides.push(KeyValue::new(host, ip));
+        });
+        self.error = None;
+        cx.notify();
+        true
+    }
+
+    fn add_from_inputs(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let host = self.host.read(cx).value().to_string();
+        let ip = self.ip.read(cx).value().to_string();
+        if self.add_entry(host, ip, cx) {
+            self.host.update(cx, |s, cx| s.set_value("", window, cx));
+            self.ip.update(cx, |s, cx| s.set_value("", window, cx));
+        }
+    }
+
+    fn toggle(&mut self, index: usize, enabled: bool, cx: &mut Context<Self>) {
+        settings::update(cx, |s| {
+            if let Some(row) = s.request.resolve_overrides.get_mut(index) {
+                row.enabled = enabled;
+            }
+        });
+        cx.notify();
+    }
+
+    fn remove(&mut self, index: usize, cx: &mut Context<Self>) {
+        settings::update(cx, |s| {
+            if index < s.request.resolve_overrides.len() {
+                s.request.resolve_overrides.remove(index);
+            }
+        });
+        cx.notify();
+    }
+}
+
+impl Render for ResolveOverridesEditor {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let muted = cx.theme().muted_foreground;
+        let mono = cx.theme().mono_font_family.clone();
+        let rows = settings::current(cx).request.resolve_overrides.clone();
+
+        v_flex()
+            .id("resolve-overrides")
+            .w_full()
+            .gap_2p5()
+            .when(rows.is_empty(), |el| {
+                el.child(
+                    div()
+                        .text_xs()
+                        .text_color(muted)
+                        .child(tr!("docs_auth_ui.resolve_overrides_empty")),
+                )
+            })
+            .children(rows.iter().enumerate().map(|(ix, row)| {
+                let host = row.key.clone();
+                let ip = row.value.clone();
+                let enabled = row.enabled;
+                h_flex()
+                    .id(("resolve-override-row", ix))
+                    .gap_2()
+                    .items_center()
+                    .child(
+                        Checkbox::new(("resolve-override-enabled", ix))
+                            .small()
+                            .checked(enabled)
+                            .accessibility_label(tr!(
+                                "docs_auth_ui.resolve_override_toggle_aria",
+                                host = host.clone()
+                            ))
+                            .on_click(cx.listener(move |this, val: &bool, _, cx| {
+                                this.toggle(ix, *val, cx);
+                            })),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .font_family(mono.clone())
+                            .text_xs()
+                            .when(!enabled, |d| d.text_color(muted))
+                            .child(format!("{host} → {ip}")),
+                    )
+                    .child(
+                        Button::new(("resolve-override-remove", ix))
+                            .ghost()
+                            .xsmall()
+                            .label(tr!("cookies.delete"))
+                            .accessibility_label(tr!(
+                                "docs_auth_ui.resolve_override_remove_aria",
+                                host = host
+                            ))
+                            .on_click(cx.listener(move |this, _, _, cx| this.remove(ix, cx))),
+                    )
+            }))
+            .child(
+                v_flex()
+                    .gap_2()
+                    .p_2()
+                    .rounded(cx.theme().radius)
+                    .border_1()
+                    .border_color(cx.theme().border)
+                    .child(
+                        h_flex()
+                            .gap_2()
+                            .items_center()
+                            .child(
+                                div().flex_1().child(
+                                    Input::new(&self.host)
+                                        .small()
+                                        .aria_label(tr!("docs_auth_ui.resolve_override_host")),
+                                ),
+                            )
+                            .child(
+                                div().w(px(150.)).child(
+                                    Input::new(&self.ip)
+                                        .small()
+                                        .aria_label(tr!("docs_auth_ui.resolve_override_ip")),
+                                ),
+                            )
+                            .child(
+                                Button::new("resolve-override-add")
+                                    .outline()
+                                    .small()
+                                    .label(tr!("docs_auth_ui.resolve_override_add"))
+                                    .accessibility_label(tr!("docs_auth_ui.resolve_override_add"))
+                                    .on_click(cx.listener(|this, _, window, cx| {
+                                        this.add_from_inputs(window, cx)
+                                    })),
+                            ),
+                    )
+                    .when_some(self.error.clone(), |el, error| {
+                        el.child(div().text_xs().text_color(cx.theme().danger).child(error))
+                    }),
+            )
+    }
 }
 
 fn http_version_key(v: HttpVersionPref) -> SharedString {
@@ -1850,6 +2232,7 @@ fn data_groups(workspace: WeakEntity<Workspace>) -> Vec<GroupSpec> {
                 },
             )),
         key_storage_group(),
+        external_secrets_group(),
         personal_identity_group(),
         mcp_server_group(workspace.clone()),
         history_group(workspace),
@@ -1933,6 +2316,26 @@ fn mcp_server_group(workspace: WeakEntity<Workspace>) -> GroupSpec {
                             }),
                     )
                     .into_any_element()
+            },
+        ))
+}
+
+fn external_secrets_group() -> GroupSpec {
+    GroupSpec::new()
+        .title(tr!("docs_auth_ui.external_secrets_title"))
+        .description(tr!("docs_auth_ui.external_secrets_desc"))
+        .item(ItemSpec::labeled(
+            tr!("docs_auth_ui.allow_1password"),
+            Some(tr!("docs_auth_ui.allow_1password_desc")),
+            |_, cx| {
+                setting_switch(
+                    "settings-allow-external-secrets",
+                    tr!("docs_auth_ui.allow_1password"),
+                    settings::current(cx).allow_external_secret_providers,
+                    |value, cx| {
+                        settings::update(cx, |s| s.allow_external_secret_providers = value);
+                    },
+                )
             },
         ))
 }
@@ -3464,6 +3867,114 @@ mod tests {
                         view.clone().into_any_element()
                     });
                 }
+            }
+        }
+    }
+
+    #[gpui_kit::test]
+    fn settings_custom_ca_resolve_overrides_and_external_secrets_persist_and_render(
+        cx: &mut TestAppContext,
+    ) {
+        let _locale = crate::i18n::locale_test_lock();
+        cx.update(|cx| {
+            crate::i18n::init();
+            gpui_kit::init(cx);
+            crate::theme::install(cx);
+            crate::bridge::init(cx);
+            settings::install(cx, None);
+        });
+
+        let tmp = tempfile::tempdir().unwrap();
+        let valid_pem = tmp.path().join("custom-root.pem");
+        std::fs::write(
+            &valid_pem,
+            "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n",
+        )
+        .unwrap();
+        let invalid_pem = tmp.path().join("not-a-cert.txt");
+        std::fs::write(&invalid_pem, "hello world").unwrap();
+
+        let (_, visual_cx) = cx.add_window_view(|_, _| gpui_kit::EmptyView);
+        let ca_editor = visual_cx.update(|_, cx| cx.new(|_| CustomCaCertsEditor::new()));
+        let resolve_editor =
+            visual_cx.update(|window, cx| cx.new(|cx| ResolveOverridesEditor::new(window, cx)));
+
+        // Custom CA: reject invalid PEM, accept valid PEM, reject duplicate, then remove.
+        visual_cx.update(|_, cx| {
+            ca_editor.update(cx, |ed, cx| {
+                ed.add_path(invalid_pem.clone(), cx);
+                assert!(ed.error.is_some());
+                assert!(settings::current(cx).request.custom_ca_certs.is_empty());
+
+                ed.add_path(valid_pem.clone(), cx);
+                assert!(ed.error.is_none());
+                assert_eq!(
+                    settings::current(cx).request.custom_ca_certs,
+                    vec![valid_pem.clone()]
+                );
+
+                ed.add_path(valid_pem.clone(), cx);
+                assert!(ed.error.is_some());
+                assert_eq!(settings::current(cx).request.custom_ca_certs.len(), 1);
+            });
+        });
+
+        // Host DNS Resolve Overrides: validate host & IP, add, toggle, remove.
+        visual_cx.update(|_, cx| {
+            resolve_editor.update(cx, |ed, cx| {
+                assert!(!ed.add_entry("".into(), "127.0.0.1".into(), cx));
+                assert!(!ed.add_entry("api.local".into(), "not-an-ip".into(), cx));
+                assert!(ed.add_entry("api.local:8443".into(), "127.0.0.1".into(), cx));
+                assert!(ed.add_entry("ipv6.local".into(), "::1".into(), cx));
+                assert_eq!(settings::current(cx).request.resolve_overrides.len(), 2);
+
+                ed.toggle(0, false, cx);
+                assert!(!settings::current(cx).request.resolve_overrides[0].enabled);
+
+                ed.remove(1, cx);
+                assert_eq!(settings::current(cx).request.resolve_overrides.len(), 1);
+                assert_eq!(
+                    settings::current(cx).request.resolve_overrides[0].key,
+                    "api.local:8443"
+                );
+            });
+        });
+
+        // External secret providers (1Password $op.) defaults false, toggles cleanly, and matches search.
+        visual_cx.update(|_, cx| {
+            assert!(!settings::current(cx).allow_external_secret_providers);
+            settings::update(cx, |s| s.allow_external_secret_providers = true);
+            assert!(settings::current(cx).allow_external_secret_providers);
+            ca_editor.update(cx, |ed, cx| ed.remove(0, cx));
+            assert!(settings::current(cx).request.custom_ca_certs.is_empty());
+        });
+
+        // Render Request & Data pages in both Light and Dark themes.
+        let (view, vcx) = cx.add_window_view(|window, cx| {
+            SettingsDialogView::new(WeakEntity::new_invalid(), SettingsPage::Request, window, cx)
+        });
+        vcx.read(|app| {
+            let v = view.read(app);
+            assert!(
+                !v.visible_groups(SettingsPage::Request, "pem", app)
+                    .is_empty()
+            );
+            assert!(
+                !v.visible_groups(SettingsPage::Request, "dns", app)
+                    .is_empty()
+            );
+            assert!(
+                !v.visible_groups(SettingsPage::Data, "1password", app)
+                    .is_empty()
+            );
+        });
+        for page in [SettingsPage::Request, SettingsPage::Data] {
+            vcx.update(|_, cx| view.update(cx, |v, cx| v.set_page(page, cx)));
+            for mode in [ThemeMode::Light, ThemeMode::Dark] {
+                vcx.update(|_, cx| Theme::change(mode, None, cx));
+                vcx.draw(point(px(0.), px(0.)), size(px(840.), px(600.)), |_, _| {
+                    view.clone().into_any_element()
+                });
             }
         }
     }

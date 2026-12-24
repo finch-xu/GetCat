@@ -9,6 +9,7 @@ use gpui_kit::component::{
     button::{Button, ButtonVariants},
     checkbox::Checkbox,
     h_flex,
+    input::{Input, InputEvent, InputState},
     popover::Popover,
     switch::Switch,
     tab::{Tab, TabBar},
@@ -70,11 +71,46 @@ fn field_hint(text: SharedString, cx: &App) -> Div {
 }
 
 /// 面板正文。每次渲染都从 tab 读最新的选项（Popover 的 content 闭包会被反复调用）。
-fn render_content(tab: &WeakEntity<RequestTab>, cx: &App) -> AnyElement {
+fn render_content(tab: &WeakEntity<RequestTab>, window: &mut Window, cx: &mut App) -> AnyElement {
     let Some(entity) = tab.upgrade() else {
         return div().into_any_element();
     };
+    let entity_id = entity.entity_id();
     let options = entity.read(cx).options.clone();
+
+    let unix_socket_input = window.use_keyed_state(
+        ("request-options-unix-socket", entity_id),
+        cx,
+        |window, cx| {
+            let mut s = InputState::new(window, cx)
+                .placeholder(tr!("docs_auth_ui.unix_socket_placeholder"));
+            if !options.unix_socket.is_empty() {
+                s.set_value(options.unix_socket.clone(), window, cx);
+            }
+            s
+        },
+    );
+    if unix_socket_input.read(cx).value().as_ref() != options.unix_socket.as_str() {
+        let value = options.unix_socket.clone();
+        unix_socket_input.update(cx, |s, cx| s.set_value(value, window, cx));
+    }
+    let tab_for_socket = tab.clone();
+    let _unix_socket_sub = window.use_keyed_state(
+        ("request-options-unix-socket-sub", entity_id),
+        cx,
+        |_, cx| {
+            cx.subscribe(&unix_socket_input, move |_, input, ev: &InputEvent, cx| {
+                if matches!(ev, InputEvent::Change) {
+                    let raw = input.read(cx).value().to_string();
+                    update(&tab_for_socket, cx, |o| {
+                        if o.unix_socket != raw {
+                            o.unix_socket = raw;
+                        }
+                    });
+                }
+            })
+        },
+    );
 
     let protocol = {
         let tab = tab.clone();
@@ -214,14 +250,37 @@ fn render_content(tab: &WeakEntity<RequestTab>, cx: &App) -> AnyElement {
             })
     };
 
+    let unix_socket_disabled = cfg!(windows);
+    let unix_socket = v_flex()
+        .gap_1()
+        .child(field_label(tr!("docs_auth_ui.unix_socket"), cx))
+        .child(
+            Input::new(&unix_socket_input)
+                .small()
+                .disabled(unix_socket_disabled)
+                .aria_label(tr!("docs_auth_ui.unix_socket")),
+        )
+        .child(field_hint(
+            if unix_socket_disabled {
+                tr!("docs_auth_ui.unix_socket_windows_hint")
+            } else {
+                tr!("docs_auth_ui.unix_socket_hint")
+            },
+            cx,
+        ));
+
     let reset = {
         let tab = tab.clone();
+        let unix_socket_reset = unix_socket_input.clone();
         Button::new("request-options-reset")
             .ghost()
             .xsmall()
             .label(tr!("request_options.reset"))
             .disabled(options.is_default())
-            .on_click(move |_, _, cx| update(&tab, cx, |o| *o = RequestOptions::default()))
+            .on_click(move |_, window, cx| {
+                update(&tab, cx, |o| *o = RequestOptions::default());
+                unix_socket_reset.update(cx, |s, cx| s.set_value("", window, cx));
+            })
     };
 
     v_flex()
@@ -283,7 +342,8 @@ fn render_content(tab: &WeakEntity<RequestTab>, cx: &App) -> AnyElement {
                         .child(tr!("request_options.experimental")),
                 )
                 .child(fresh)
-                .child(no_pq),
+                .child(no_pq)
+                .child(unix_socket),
         )
         .child(h_flex().justify_between().child(all_settings).child(reset))
         .into_any_element()
@@ -311,7 +371,7 @@ pub fn render_request_options(
                     b.child(div().size(px(6.)).rounded_full().bg(primary))
                 }),
         )
-        .content(move |_, _, cx| render_content(&tab, cx))
+        .content(move |_, window, cx| render_content(&tab, window, cx))
 }
 
 #[cfg(test)]
@@ -325,6 +385,16 @@ mod tests {
         o.http_version = HttpVersionPref::Http2;
         assert!(!has_extra(&o), "协议已写在按钮上");
         o.fresh_connection = true;
+        assert!(has_extra(&o));
+    }
+
+    #[test]
+    fn unix_socket_triggers_extra_dot_and_non_default() {
+        let mut o = RequestOptions::default();
+        assert!(o.is_default());
+        assert!(!has_extra(&o));
+        o.unix_socket = "/var/run/docker.sock".into();
+        assert!(!o.is_default());
         assert!(has_extra(&o));
     }
 }

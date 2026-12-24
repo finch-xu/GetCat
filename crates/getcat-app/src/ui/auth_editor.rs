@@ -5,14 +5,16 @@
 
 use getcat_core::auth::oauth2::OAuth2Config;
 use getcat_core::model::{
-    ApiKeyLocation, AuthConfig, OAuth2Grant, RequestDraft, TabEnvironment, now_ms, utc_minute_label,
+    ApiKeyLocation, AuthConfig, JwtAlgorithm, OAuth2Grant, RequestDraft, TabEnvironment, now_ms,
+    utc_minute_label,
 };
 use gpui_kit::component::{
     ActiveTheme, Disableable, IconName, Sizable,
     alert::Alert,
     button::{Button, ButtonVariants},
+    checkbox::Checkbox,
     h_flex,
-    input::{Input, InputEvent, InputState},
+    input::{Editor, EditorState, Input, InputEvent, InputState},
     menu::{DropdownMenu as _, PopupMenuItem},
     tab::TabBar,
     v_flex,
@@ -20,7 +22,8 @@ use gpui_kit::component::{
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyElement, App, AppContext as _, Context, Entity, EventEmitter, InteractiveElement,
-    IntoElement, ParentElement, Render, SharedString, Styled, Subscription, Task, Window, div, px,
+    IntoElement, ParentElement, Render, Role, SharedString, StatefulInteractiveElement as _,
+    Styled, Subscription, Task, Window, div, px,
 };
 
 use crate::bridge;
@@ -66,6 +69,17 @@ struct OAuth2Inputs {
     client_secret: Entity<InputState>,
     scope: Entity<InputState>,
     redirect_port: Entity<InputState>,
+    username: Entity<InputState>,
+    password: Entity<InputState>,
+    device_auth_url: Entity<InputState>,
+    audience: Entity<InputState>,
+}
+
+struct JwtBearerInputs {
+    secret: Entity<InputState>,
+    private_key: Entity<EditorState>,
+    payload: Entity<EditorState>,
+    header_prefix: Entity<InputState>,
 }
 
 pub struct AuthEditor {
@@ -76,7 +90,12 @@ pub struct AuthEditor {
     pub apikey_location: ApiKeyLocation,
     aws: Option<AwsSigV4Inputs>,
     pub oauth_grant: OAuth2Grant,
+    pub oauth_client_auth_in_body: bool,
+    pub oauth_use_id_token: bool,
     oauth2: Option<OAuth2Inputs>,
+    pub jwt_algorithm: JwtAlgorithm,
+    pub jwt_secret_base64: bool,
+    jwt: Option<JwtBearerInputs>,
     /// 敏感字段（Token / Password / API Key Value）是否明文显示。
     pub reveal_secret: bool,
     /// Environment override of the owning tab (always `Inherit` for the folder settings panel);
@@ -108,7 +127,12 @@ impl AuthEditor {
             apikey_location: ApiKeyLocation::Header,
             aws: None,
             oauth_grant: OAuth2Grant::ClientCredentials,
+            oauth_client_auth_in_body: false,
+            oauth_use_id_token: false,
             oauth2: None,
+            jwt_algorithm: JwtAlgorithm::Hs256,
+            jwt_secret_base64: false,
+            jwt: None,
             reveal_secret: false,
             environment: TabEnvironment::Inherit,
             inherit_note: Box::new(|_| tr!("request.auth_inherit_none")),
@@ -229,6 +253,30 @@ impl AuthEditor {
                 window,
                 cx,
             );
+            let username = self.new_input(
+                tr!("docs_auth_ui.oauth_username_placeholder"),
+                false,
+                window,
+                cx,
+            );
+            let password = self.new_input(
+                tr!("docs_auth_ui.oauth_password_placeholder"),
+                true,
+                window,
+                cx,
+            );
+            let device_auth_url = self.new_input(
+                tr!("docs_auth_ui.oauth_device_auth_url_placeholder"),
+                false,
+                window,
+                cx,
+            );
+            let audience = self.new_input(
+                tr!("docs_auth_ui.oauth_audience_placeholder"),
+                false,
+                window,
+                cx,
+            );
             self.oauth2 = Some(OAuth2Inputs {
                 token_url,
                 auth_url,
@@ -236,9 +284,65 @@ impl AuthEditor {
                 client_secret,
                 scope,
                 redirect_port,
+                username,
+                password,
+                device_auth_url,
+                audience,
             });
         }
         self.oauth2.as_ref().expect("initialized above")
+    }
+
+    fn ensure_jwt(&mut self, window: &mut Window, cx: &mut Context<Self>) -> &JwtBearerInputs {
+        if self.jwt.is_none() {
+            let secret =
+                self.new_input(tr!("docs_auth_ui.jwt_secret_placeholder"), true, window, cx);
+            let private_key = cx.new(|cx| {
+                EditorState::new(window, cx)
+                    .language("text")
+                    .line_number(true)
+                    .soft_wrap(true)
+                    .placeholder(tr!("docs_auth_ui.jwt_secret_asymmetric_hint"))
+            });
+            self._subscriptions.push(cx.subscribe_in(
+                &private_key,
+                window,
+                |_, _, ev: &InputEvent, _, cx| {
+                    if matches!(ev, InputEvent::Change) {
+                        cx.emit(AuthEditorEvent::Changed);
+                    }
+                },
+            ));
+            let header_prefix = self.new_input(
+                tr!("docs_auth_ui.jwt_header_prefix_placeholder"),
+                false,
+                window,
+                cx,
+            );
+            header_prefix.update(cx, |s, cx| s.set_value("Bearer", window, cx));
+            let payload = cx.new(|cx| {
+                EditorState::new(window, cx)
+                    .language("json")
+                    .line_number(true)
+                    .soft_wrap(true)
+            });
+            self._subscriptions.push(cx.subscribe_in(
+                &payload,
+                window,
+                |_, _, ev: &InputEvent, _, cx| {
+                    if matches!(ev, InputEvent::Change) {
+                        cx.emit(AuthEditorEvent::Changed);
+                    }
+                },
+            ));
+            self.jwt = Some(JwtBearerInputs {
+                secret,
+                private_key,
+                payload,
+                header_prefix,
+            });
+        }
+        self.jwt.as_ref().expect("initialized above")
     }
 
     fn refresh_placeholders(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -276,17 +380,35 @@ impl AuthEditor {
                 &oauth.redirect_port,
                 "request.oauth_redirect_port_placeholder",
             );
+            update(&oauth.username, "docs_auth_ui.oauth_username_placeholder");
+            update(&oauth.password, "docs_auth_ui.oauth_password_placeholder");
+            update(
+                &oauth.device_auth_url,
+                "docs_auth_ui.oauth_device_auth_url_placeholder",
+            );
+            update(&oauth.audience, "docs_auth_ui.oauth_audience_placeholder");
+        }
+        if let Some(jwt) = &self.jwt {
+            update(&jwt.secret, "docs_auth_ui.jwt_secret_placeholder");
+            update(
+                &jwt.header_prefix,
+                "docs_auth_ui.jwt_header_prefix_placeholder",
+            );
+            jwt.private_key.update(cx, |s, cx| {
+                s.set_placeholder(tr!("docs_auth_ui.jwt_secret_asymmetric_hint"), window, cx)
+            });
         }
     }
 
-    /// Number of materialized `InputState` entities currently owned by this editor.
+    /// Number of materialized `InputState` / `EditorState` entities currently owned by this editor.
     #[cfg(test)]
     pub fn materialized_input_count(&self) -> usize {
         usize::from(self.bearer.is_some())
             + usize::from(self.basic.is_some()) * 2
             + usize::from(self.apikey.is_some()) * 2
             + usize::from(self.aws.is_some()) * 5
-            + usize::from(self.oauth2.is_some()) * 6
+            + usize::from(self.oauth2.is_some()) * 10
+            + usize::from(self.jwt.is_some()) * 4
     }
 
     /// 「继承」模式下的说明文字（来源文件夹、生效的鉴权类型）。
@@ -410,12 +532,53 @@ impl AuthEditor {
                     .as_ref()
                     .and_then(|o| value(&o.redirect_port).trim().parse().ok())
                     .unwrap_or(0),
-                username: String::new(),
-                password: String::new(),
-                device_auth_url: String::new(),
-                audience: String::new(),
-                client_auth_in_body: false,
-                use_id_token: false,
+                username: self
+                    .oauth2
+                    .as_ref()
+                    .map(|o| value(&o.username))
+                    .unwrap_or_default(),
+                password: self
+                    .oauth2
+                    .as_ref()
+                    .map(|o| value(&o.password))
+                    .unwrap_or_default(),
+                device_auth_url: self
+                    .oauth2
+                    .as_ref()
+                    .map(|o| value(&o.device_auth_url))
+                    .unwrap_or_default(),
+                audience: self
+                    .oauth2
+                    .as_ref()
+                    .map(|o| value(&o.audience))
+                    .unwrap_or_default(),
+                client_auth_in_body: self.oauth_client_auth_in_body,
+                use_id_token: self.oauth_use_id_token,
+            },
+            AuthMode::JwtBearer => AuthConfig::JwtBearer {
+                algorithm: self.jwt_algorithm,
+                secret: self
+                    .jwt
+                    .as_ref()
+                    .map(|j| {
+                        if self.jwt_algorithm.is_asymmetric() {
+                            j.private_key.read(cx).text().to_string()
+                        } else {
+                            value(&j.secret)
+                        }
+                    })
+                    .unwrap_or_default(),
+                secret_base64: self.jwt_secret_base64,
+                payload: self
+                    .jwt
+                    .as_ref()
+                    .map(|j| j.payload.read(cx).text().to_string())
+                    .unwrap_or_default(),
+                header_prefix: self
+                    .jwt
+                    .as_ref()
+                    .map(|j| value(&j.header_prefix))
+                    .unwrap_or_else(|| "Bearer".to_string()),
             },
         }
     }
@@ -498,10 +661,17 @@ impl AuthEditor {
                 client_secret,
                 scope,
                 redirect_port,
-                ..
+                username,
+                password,
+                device_auth_url,
+                audience,
+                client_auth_in_body,
+                use_id_token,
             } => {
                 self.mode = AuthMode::OAuth2;
                 self.oauth_grant = *grant;
+                self.oauth_client_auth_in_body = *client_auth_in_body;
+                self.oauth_use_id_token = *use_id_token;
                 let port = if *redirect_port == 0 {
                     String::new()
                 } else {
@@ -526,9 +696,45 @@ impl AuthEditor {
                 inputs
                     .redirect_port
                     .update(cx, |s, cx| s.set_value(port, window, cx));
+                inputs
+                    .username
+                    .update(cx, |s, cx| s.set_value(username.clone(), window, cx));
+                inputs
+                    .password
+                    .update(cx, |s, cx| s.set_value(password.clone(), window, cx));
+                inputs
+                    .device_auth_url
+                    .update(cx, |s, cx| s.set_value(device_auth_url.clone(), window, cx));
+                inputs
+                    .audience
+                    .update(cx, |s, cx| s.set_value(audience.clone(), window, cx));
             }
-            AuthConfig::JwtBearer { .. } => {
-                self.mode = AuthMode::Bearer;
+            AuthConfig::JwtBearer {
+                algorithm,
+                secret,
+                secret_base64,
+                payload,
+                header_prefix,
+            } => {
+                self.mode = AuthMode::JwtBearer;
+                self.jwt_algorithm = *algorithm;
+                self.jwt_secret_base64 = *secret_base64;
+                let inputs = self.ensure_jwt(window, cx);
+                if algorithm.is_asymmetric() {
+                    inputs
+                        .private_key
+                        .update(cx, |e, cx| e.set_value(secret.clone(), window, cx));
+                } else {
+                    inputs
+                        .secret
+                        .update(cx, |s, cx| s.set_value(secret.clone(), window, cx));
+                }
+                inputs
+                    .payload
+                    .update(cx, |e, cx| e.set_value(payload.clone(), window, cx));
+                inputs
+                    .header_prefix
+                    .update(cx, |s, cx| s.set_value(header_prefix.clone(), window, cx));
             }
         }
         cx.notify();
@@ -568,6 +774,13 @@ impl AuthEditor {
             oauth
                 .client_secret
                 .update(cx, |s, cx| s.set_masked(masked, window, cx));
+            oauth
+                .password
+                .update(cx, |s, cx| s.set_masked(masked, window, cx));
+        }
+        if let Some(jwt) = &self.jwt {
+            jwt.secret
+                .update(cx, |s, cx| s.set_masked(masked, window, cx));
         }
         cx.notify();
     }
@@ -580,7 +793,8 @@ impl AuthEditor {
             | AuthMode::Basic
             | AuthMode::Digest
             | AuthMode::AwsSigV4
-            | AuthMode::OAuth2 => Some("Authorization".to_string()),
+            | AuthMode::OAuth2
+            | AuthMode::JwtBearer => Some("Authorization".to_string()),
             AuthMode::ApiKey => {
                 let key = self
                     .apikey
@@ -615,6 +829,7 @@ impl AuthMode {
             AuthMode::ApiKey => tr!("request.auth_api_key"),
             AuthMode::AwsSigV4 => tr!("request.auth_aws_sigv4"),
             AuthMode::OAuth2 => tr!("request.auth_oauth2"),
+            AuthMode::JwtBearer => tr!("request.auth_jwt_bearer"),
         }
     }
 }
@@ -732,7 +947,22 @@ impl AuthEditor {
         cx.notify();
     }
 
+    fn oauth_grant_label(grant: OAuth2Grant) -> SharedString {
+        match grant {
+            OAuth2Grant::ClientCredentials => tr!("request.oauth_grant_client_credentials"),
+            OAuth2Grant::AuthorizationCode => tr!("request.oauth_grant_authorization_code"),
+            OAuth2Grant::Password => tr!("docs_auth_ui.oauth_grant_password"),
+            OAuth2Grant::DeviceCode => tr!("docs_auth_ui.oauth_grant_device_code"),
+        }
+    }
+
     fn render_oauth2(&self, inputs: &OAuth2Inputs, cx: &mut Context<Self>) -> impl IntoElement {
+        const ALL_GRANTS: [OAuth2Grant; 4] = [
+            OAuth2Grant::ClientCredentials,
+            OAuth2Grant::AuthorizationCode,
+            OAuth2Grant::Password,
+            OAuth2Grant::DeviceCode,
+        ];
         let muted = cx.theme().muted_foreground;
         let field = |label: SharedString, input: Input, cx: &App| {
             v_flex()
@@ -747,7 +977,12 @@ impl AuthEditor {
         } else {
             tr!("request.auth_show_secret")
         };
-        let code = self.oauth_grant == OAuth2Grant::AuthorizationCode;
+        let grant = self.oauth_grant;
+        let is_code = grant == OAuth2Grant::AuthorizationCode;
+        let is_password = grant == OAuth2Grant::Password;
+        let is_device = grant == OAuth2Grant::DeviceCode;
+        let grant_label = Self::oauth_grant_label(grant);
+        let me = cx.entity().downgrade();
         let config = self.oauth_config(cx);
         let token = config.as_ref().and_then(|c| oauth::cached(cx, c));
         let status = match &token {
@@ -776,27 +1011,46 @@ impl AuthEditor {
                     .child(section_label(tr!("request.oauth_grant"), cx))
                     .child(
                         h_flex().child(
-                            TabBar::new("auth-oauth-grant")
-                                .segmented()
+                            Button::new("auth-oauth-grant")
+                                .outline()
                                 .small()
-                                .selected_index(usize::from(code))
-                                .on_click(cx.listener(|this, ix: &usize, _, cx| {
-                                    let grant = if *ix == 1 {
-                                        OAuth2Grant::AuthorizationCode
-                                    } else {
-                                        OAuth2Grant::ClientCredentials
-                                    };
-                                    this.set_oauth_grant(grant, cx);
-                                }))
-                                .child(tr!("request.oauth_grant_client_credentials"))
-                                .child(tr!("request.oauth_grant_authorization_code")),
+                                .label(grant_label.clone())
+                                .dropdown_caret(true)
+                                .accessibility_label(tr!(
+                                    "docs_auth_ui.oauth_grant_aria",
+                                    grant = grant_label
+                                ))
+                                .dropdown_menu(move |mut menu, _, _| {
+                                    for candidate in ALL_GRANTS {
+                                        let me = me.clone();
+                                        menu = menu.item(
+                                            PopupMenuItem::new(Self::oauth_grant_label(candidate))
+                                                .checked(candidate == grant)
+                                                .on_click(move |_, _, cx| {
+                                                    if let Some(me) = me.upgrade() {
+                                                        me.update(cx, |this, cx| {
+                                                            this.set_oauth_grant(candidate, cx)
+                                                        });
+                                                    }
+                                                }),
+                                        );
+                                    }
+                                    menu
+                                }),
                         ),
                     ),
             )
-            .when(code, |el| {
+            .when(is_code, |el| {
                 el.child(field(
                     tr!("request.oauth_auth_url"),
                     Input::new(&inputs.auth_url),
+                    cx,
+                ))
+            })
+            .when(is_device, |el| {
+                el.child(field(
+                    tr!("docs_auth_ui.oauth_device_auth_url"),
+                    Input::new(&inputs.device_auth_url),
                     cx,
                 ))
             })
@@ -805,6 +1059,36 @@ impl AuthEditor {
                 Input::new(&inputs.token_url),
                 cx,
             ))
+            .when(is_password, |el| {
+                el.child(
+                    h_flex()
+                        .gap_3()
+                        .child(field(
+                            tr!("docs_auth_ui.oauth_username"),
+                            Input::new(&inputs.username),
+                            cx,
+                        ))
+                        .child(field(
+                            tr!("docs_auth_ui.oauth_password"),
+                            Input::new(&inputs.password).suffix(
+                                Button::new("auth-reveal-oauth-password")
+                                    .ghost()
+                                    .xsmall()
+                                    .icon(if reveal {
+                                        IconName::EyeOff
+                                    } else {
+                                        IconName::Eye
+                                    })
+                                    .accessibility_label(secret_label.clone())
+                                    .tooltip(secret_label.clone())
+                                    .on_click(cx.listener(|this, _, window, cx| {
+                                        this.toggle_secret(window, cx)
+                                    })),
+                            ),
+                            cx,
+                        )),
+                )
+            })
             .child(
                 h_flex()
                     .gap_3()
@@ -841,13 +1125,46 @@ impl AuthEditor {
                         Input::new(&inputs.scope),
                         cx,
                     ))
-                    .when(code, |el| {
+                    .when(is_code, |el| {
                         el.child(div().w(px(140.)).child(field(
                             tr!("request.oauth_redirect_port"),
                             Input::new(&inputs.redirect_port),
                             cx,
                         )))
                     }),
+            )
+            .child(field(
+                tr!("docs_auth_ui.oauth_audience"),
+                Input::new(&inputs.audience),
+                cx,
+            ))
+            .child(
+                v_flex()
+                    .gap_1p5()
+                    .child(
+                        Checkbox::new("auth-oauth-client-auth-in-body")
+                            .small()
+                            .checked(self.oauth_client_auth_in_body)
+                            .label(tr!("docs_auth_ui.oauth_client_auth_in_body"))
+                            .accessibility_label(tr!("docs_auth_ui.oauth_client_auth_in_body"))
+                            .on_click(cx.listener(|this, checked: &bool, _, cx| {
+                                this.oauth_client_auth_in_body = *checked;
+                                cx.emit(AuthEditorEvent::Changed);
+                                cx.notify();
+                            })),
+                    )
+                    .child(
+                        Checkbox::new("auth-oauth-use-id-token")
+                            .small()
+                            .checked(self.oauth_use_id_token)
+                            .label(tr!("docs_auth_ui.oauth_use_id_token"))
+                            .accessibility_label(tr!("docs_auth_ui.oauth_use_id_token"))
+                            .on_click(cx.listener(|this, checked: &bool, _, cx| {
+                                this.oauth_use_id_token = *checked;
+                                cx.emit(AuthEditorEvent::Changed);
+                                cx.notify();
+                            })),
+                    ),
             )
             .child(
                 h_flex()
@@ -857,13 +1174,12 @@ impl AuthEditor {
                     .child(div().flex_1().text_xs().text_color(muted).child(status))
                     .children(self.render_oauth_actions(token.is_some(), cx)),
             )
-            .when(self.oauth_busy() && code, |el| {
-                el.child(
-                    div()
-                        .text_xs()
-                        .text_color(muted)
-                        .child(tr!("request.oauth_waiting_browser")),
-                )
+            .when(self.oauth_busy() && (is_code || is_device), |el| {
+                el.child(div().text_xs().text_color(muted).child(if is_device {
+                    tr!("docs_auth_ui.oauth_waiting_device")
+                } else {
+                    tr!("request.oauth_waiting_browser")
+                }))
             })
             .when_some(self.oauth_message.clone(), |el, (ok, message)| {
                 el.child(
@@ -878,6 +1194,165 @@ impl AuthEditor {
                         .child(message),
                 )
             })
+    }
+
+    fn render_jwt(&self, inputs: &JwtBearerInputs, cx: &mut Context<Self>) -> impl IntoElement {
+        let muted = cx.theme().muted_foreground;
+        let reveal = self.reveal_secret;
+        let secret_label = if reveal {
+            tr!("request.auth_hide_secret")
+        } else {
+            tr!("request.auth_show_secret")
+        };
+        let current_alg = self.jwt_algorithm;
+        let alg_str: SharedString = current_alg.as_str().into();
+        let me = cx.entity().downgrade();
+
+        v_flex()
+            .gap_3()
+            .max_w(px(560.))
+            .child(
+                h_flex()
+                    .gap_3()
+                    .items_end()
+                    .child(
+                        v_flex()
+                            .gap_1p5()
+                            .child(section_label(tr!("docs_auth_ui.jwt_algorithm"), cx))
+                            .child(
+                                Button::new("auth-jwt-algorithm")
+                                    .outline()
+                                    .small()
+                                    .label(alg_str.clone())
+                                    .dropdown_caret(true)
+                                    .accessibility_label(tr!(
+                                        "docs_auth_ui.jwt_algorithm_aria",
+                                        algorithm = alg_str
+                                    ))
+                                    .dropdown_menu(move |mut menu, _, _| {
+                                        for alg in JwtAlgorithm::ALL {
+                                            let me = me.clone();
+                                            menu = menu.item(
+                                                PopupMenuItem::new(alg.as_str())
+                                                    .checked(alg == current_alg)
+                                                    .on_click(move |_, _, cx| {
+                                                        if let Some(me) = me.upgrade() {
+                                                            me.update(cx, |this, cx| {
+                                                                if this.jwt_algorithm != alg {
+                                                                    this.jwt_algorithm = alg;
+                                                                    cx.emit(
+                                                                        AuthEditorEvent::Changed,
+                                                                    );
+                                                                    cx.notify();
+                                                                }
+                                                            });
+                                                        }
+                                                    }),
+                                            );
+                                        }
+                                        menu
+                                    }),
+                            ),
+                    )
+                    .child(
+                        v_flex()
+                            .flex_1()
+                            .gap_1p5()
+                            .child(section_label(tr!("docs_auth_ui.jwt_header_prefix"), cx))
+                            .child(
+                                Input::new(&inputs.header_prefix)
+                                    .small()
+                                    .aria_label(tr!("docs_auth_ui.jwt_header_prefix")),
+                            ),
+                    ),
+            )
+            .child(
+                v_flex()
+                    .gap_1p5()
+                    .child(section_label(tr!("docs_auth_ui.jwt_secret"), cx))
+                    .child(if current_alg.is_asymmetric() {
+                        div()
+                            .h(px(110.))
+                            .rounded(cx.theme().radius)
+                            .border_1()
+                            .border_color(cx.theme().border)
+                            .overflow_hidden()
+                            .child(
+                                Editor::new(&inputs.private_key)
+                                    .aria_label(tr!("docs_auth_ui.jwt_secret"))
+                                    .font_family(cx.theme().mono_font_family.clone())
+                                    .text_size(cx.theme().mono_font_size)
+                                    .size_full(),
+                            )
+                            .into_any_element()
+                    } else {
+                        Input::new(&inputs.secret)
+                            .small()
+                            .aria_label(tr!("docs_auth_ui.jwt_secret"))
+                            .suffix(
+                                Button::new("auth-reveal-jwt-secret")
+                                    .ghost()
+                                    .xsmall()
+                                    .icon(if reveal {
+                                        IconName::EyeOff
+                                    } else {
+                                        IconName::Eye
+                                    })
+                                    .accessibility_label(secret_label.clone())
+                                    .tooltip(secret_label)
+                                    .on_click(cx.listener(|this, _, window, cx| {
+                                        this.toggle_secret(window, cx)
+                                    })),
+                            )
+                            .into_any_element()
+                    })
+                    .when(current_alg.is_asymmetric(), |v| {
+                        v.child(
+                            div()
+                                .text_xs()
+                                .text_color(muted)
+                                .child(tr!("docs_auth_ui.jwt_secret_asymmetric_hint")),
+                        )
+                    }),
+            )
+            .child(
+                Checkbox::new("auth-jwt-secret-base64")
+                    .small()
+                    .checked(self.jwt_secret_base64)
+                    .label(tr!("docs_auth_ui.jwt_secret_base64"))
+                    .accessibility_label(tr!("docs_auth_ui.jwt_secret_base64"))
+                    .on_click(cx.listener(|this, checked: &bool, _, cx| {
+                        this.jwt_secret_base64 = *checked;
+                        cx.emit(AuthEditorEvent::Changed);
+                        cx.notify();
+                    })),
+            )
+            .child(
+                v_flex()
+                    .gap_1p5()
+                    .child(section_label(tr!("docs_auth_ui.jwt_payload"), cx))
+                    .child(
+                        div()
+                            .h(px(130.))
+                            .rounded(cx.theme().radius)
+                            .border_1()
+                            .border_color(cx.theme().border)
+                            .overflow_hidden()
+                            .child(
+                                Editor::new(&inputs.payload)
+                                    .aria_label(tr!("docs_auth_ui.jwt_payload_aria"))
+                                    .font_family(cx.theme().mono_font_family.clone())
+                                    .text_size(cx.theme().mono_font_size)
+                                    .size_full(),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(muted)
+                            .child(tr!("docs_auth_ui.jwt_payload_hint")),
+                    ),
+            )
     }
 
     /// 令牌状态行右侧的按钮。
@@ -957,6 +1432,9 @@ impl Render for AuthEditor {
             }
             AuthMode::OAuth2 => {
                 self.ensure_oauth2(window, cx);
+            }
+            AuthMode::JwtBearer => {
+                self.ensure_jwt(window, cx);
             }
         }
         let reveal = self.reveal_secret;
@@ -1064,29 +1542,50 @@ impl Render for AuthEditor {
                                 .child(section_label(tr!("request.auth_add_to_label"), cx))
                                 .child(
                                     h_flex().child(
-                                        TabBar::new("auth-apikey-location")
-                                            .segmented()
-                                            .small()
-                                            .selected_index(self.apikey_location.index())
-                                            .on_click(cx.listener(|this, ix: &usize, _, cx| {
-                                                let next = ApiKeyLocation::from_index(*ix);
-                                                if this.apikey_location != next {
-                                                    this.apikey_location = next;
-                                                    cx.emit(AuthEditorEvent::Changed);
-                                                    cx.notify();
-                                                }
-                                            }))
-                                            .child(tr!("request.auth_location_header"))
-                                            .child(tr!("request.auth_location_query"))
-                                            .child(tr!("request.auth_location_cookie")),
+                                        div()
+                                            .id("auth-apikey-location-group")
+                                            .role(Role::Group)
+                                            .aria_label(tr!("docs_auth_ui.apikey_location_aria"))
+                                            .child(
+                                                TabBar::new("auth-apikey-location")
+                                                    .segmented()
+                                                    .small()
+                                                    .selected_index(self.apikey_location.index())
+                                                    .on_click(cx.listener(
+                                                        |this, ix: &usize, _, cx| {
+                                                            let next =
+                                                                ApiKeyLocation::from_index(*ix);
+                                                            if this.apikey_location != next {
+                                                                this.apikey_location = next;
+                                                                cx.emit(AuthEditorEvent::Changed);
+                                                                cx.notify();
+                                                            }
+                                                        },
+                                                    ))
+                                                    .child(tr!("request.auth_location_header"))
+                                                    .child(tr!("request.auth_location_query"))
+                                                    .child(tr!("request.auth_location_cookie")),
+                                            ),
                                     ),
-                                ),
+                                )
+                                .when(self.apikey_location == ApiKeyLocation::Cookie, |v| {
+                                    v.child(
+                                        div()
+                                            .text_xs()
+                                            .text_color(muted)
+                                            .child(tr!("docs_auth_ui.apikey_cookie_hint")),
+                                    )
+                                }),
                         )
                         .into_any_element()
                 }
                 AuthMode::OAuth2 => {
                     let inputs = self.oauth2.as_ref().expect("materialized above");
                     self.render_oauth2(inputs, cx).into_any_element()
+                }
+                AuthMode::JwtBearer => {
+                    let inputs = self.jwt.as_ref().expect("materialized above");
+                    self.render_jwt(inputs, cx).into_any_element()
                 }
                 AuthMode::AwsSigV4 => {
                     let inputs = self.aws.as_ref().expect("materialized above");
@@ -1276,7 +1775,7 @@ mod tests {
         visual_cx.update(|window, cx| {
             auth.update(cx, |a, cx| {
                 a.set_config(&oauth, window, cx);
-                assert_eq!(a.materialized_input_count(), 16);
+                assert_eq!(a.materialized_input_count(), 20);
                 assert_eq!(a.config(cx), oauth);
             });
         });
@@ -1375,5 +1874,147 @@ mod tests {
             );
         });
         visual_cx.update(|_, cx| crate::i18n::apply(LanguagePref::English, cx));
+    }
+
+    #[gpui_kit::test]
+    fn jwt_oauth2_extended_and_cookie_apikey_round_trip(cx: &mut TestAppContext) {
+        let _locale = crate::i18n::locale_test_lock();
+        cx.update(|cx| {
+            crate::i18n::init();
+            gpui_kit::init(cx);
+            crate::theme::install(cx);
+        });
+        let (_, visual_cx) = cx.add_window_view(|_, _| EmptyView);
+        let auth = visual_cx.update(|window, cx| cx.new(|cx| AuthEditor::new(window, cx)));
+
+        // JWT Bearer (HS256 symmetric) round-trip + secret masking + render.
+        let jwt_hs = AuthConfig::JwtBearer {
+            algorithm: JwtAlgorithm::Hs256,
+            secret: "c3VwZXItc2VjcmV0".into(),
+            secret_base64: true,
+            payload: r#"{"sub":"user-42","role":"admin"}"#.into(),
+            header_prefix: "JWT".into(),
+        };
+        visual_cx.update(|window, cx| {
+            auth.update(cx, |a, cx| {
+                a.set_config(&jwt_hs, window, cx);
+                assert_eq!(a.mode, AuthMode::JwtBearer);
+                assert_eq!(a.config(cx), jwt_hs);
+                assert_eq!(a.target_header(cx).as_deref(), Some("Authorization"));
+                assert!(
+                    a.jwt
+                        .as_ref()
+                        .unwrap()
+                        .secret
+                        .read(cx)
+                        .presentation()
+                        .is_masked()
+                );
+                a.toggle_secret(window, cx);
+                assert!(
+                    !a.jwt
+                        .as_ref()
+                        .unwrap()
+                        .secret
+                        .read(cx)
+                        .presentation()
+                        .is_masked()
+                );
+            });
+        });
+        visual_cx.draw(point(px(0.), px(0.)), size(px(640.), px(480.)), |_, _| {
+            auth.clone().into_any_element()
+        });
+
+        // JWT Bearer (RS256 asymmetric) preserves multiline PEM newlines verbatim.
+        let jwt_rs = AuthConfig::JwtBearer {
+            algorithm: JwtAlgorithm::Rs256,
+            secret: "-----BEGIN PRIVATE KEY-----\nabc\n-----END PRIVATE KEY-----".into(),
+            secret_base64: false,
+            payload: r#"{"sub":"svc-1"}"#.into(),
+            header_prefix: "Bearer".into(),
+        };
+        visual_cx.update(|window, cx| {
+            auth.update(cx, |a, cx| {
+                a.set_config(&jwt_rs, window, cx);
+                assert_eq!(a.mode, AuthMode::JwtBearer);
+                assert_eq!(a.config(cx), jwt_rs);
+            });
+        });
+        visual_cx.draw(point(px(0.), px(0.)), size(px(640.), px(480.)), |_, _| {
+            auth.clone().into_any_element()
+        });
+
+        // OAuth2 Password grant with audience + client_auth_in_body + use_id_token.
+        let oauth_password = AuthConfig::OAuth2 {
+            grant: OAuth2Grant::Password,
+            token_url: "https://auth.example/oauth/token".into(),
+            auth_url: String::new(),
+            client_id: "client-1".into(),
+            client_secret: "secret-1".into(),
+            scope: "openid profile".into(),
+            redirect_port: 0,
+            username: "alice@example.com".into(),
+            password: "hunter2".into(),
+            device_auth_url: String::new(),
+            audience: "https://api.example.com".into(),
+            client_auth_in_body: true,
+            use_id_token: true,
+        };
+        visual_cx.update(|window, cx| {
+            auth.update(cx, |a, cx| {
+                a.set_config(&oauth_password, window, cx);
+                assert_eq!(a.oauth_grant, OAuth2Grant::Password);
+                assert_eq!(a.config(cx), oauth_password);
+            });
+        });
+        visual_cx.draw(point(px(0.), px(0.)), size(px(640.), px(480.)), |_, _| {
+            auth.clone().into_any_element()
+        });
+
+        // OAuth2 Device Code grant.
+        let oauth_device = AuthConfig::OAuth2 {
+            grant: OAuth2Grant::DeviceCode,
+            token_url: "https://auth.example/oauth/token".into(),
+            auth_url: String::new(),
+            client_id: "cli-client".into(),
+            client_secret: String::new(),
+            scope: "read:all".into(),
+            redirect_port: 0,
+            username: String::new(),
+            password: String::new(),
+            device_auth_url: "https://auth.example/oauth/device/code".into(),
+            audience: "https://api.example.com".into(),
+            client_auth_in_body: false,
+            use_id_token: false,
+        };
+        visual_cx.update(|window, cx| {
+            auth.update(cx, |a, cx| {
+                a.set_config(&oauth_device, window, cx);
+                assert_eq!(a.oauth_grant, OAuth2Grant::DeviceCode);
+                assert_eq!(a.config(cx), oauth_device);
+            });
+        });
+        visual_cx.draw(point(px(0.), px(0.)), size(px(640.), px(480.)), |_, _| {
+            auth.clone().into_any_element()
+        });
+
+        // API Key in Cookie location.
+        let cookie_key = AuthConfig::ApiKey {
+            key: "session_token".into(),
+            value: "xyz789".into(),
+            location: ApiKeyLocation::Cookie,
+        };
+        visual_cx.update(|window, cx| {
+            auth.update(cx, |a, cx| {
+                a.set_config(&cookie_key, window, cx);
+                assert_eq!(a.apikey_location, ApiKeyLocation::Cookie);
+                assert_eq!(a.config(cx), cookie_key);
+                assert_eq!(a.target_header(cx), None);
+            });
+        });
+        visual_cx.draw(point(px(0.), px(0.)), size(px(640.), px(480.)), |_, _| {
+            auth.clone().into_any_element()
+        });
     }
 }

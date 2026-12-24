@@ -13,8 +13,9 @@ use std::rc::Rc;
 
 use gpui_kit::base::actions::Cancel;
 use gpui_kit::component::{
-    ActiveTheme, Icon, IconName, Selectable, Sizable, ThemeStyled as _,
+    ActiveTheme, Icon, IconName, Selectable, Sizable, ThemeStyled as _, WindowExt,
     button::{Button, ButtonVariants},
+    dialog::DialogFooter,
     h_flex,
     input::{Escape, Input},
     kbd::Kbd,
@@ -25,6 +26,7 @@ use gpui_kit::component::{
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
+use getcat_core::export::{docs as docs_export, openapi as openapi_export};
 use getcat_core::history::{HistoryEnvFilter, HistoryProtocol, HistorySource, HistoryStatusGroup};
 use getcat_core::model::{SavedRequest, ThemePref, Ulid};
 
@@ -2445,6 +2447,10 @@ fn render_folder_row(
                     let can_resync = Workspace::resync_spec_path(id, cx).is_some();
                     let new_ws = menu_ws.clone();
                     let export_ws = menu_ws.clone();
+                    let openapi_json_ws = menu_ws.clone();
+                    let openapi_yaml_ws = menu_ws.clone();
+                    let docs_md_ws = menu_ws.clone();
+                    let docs_html_ws = menu_ws.clone();
                     let resync_ws = menu_ws.clone();
                     let rename_ws = menu_ws.clone();
                     let move_ws = menu_ws.clone();
@@ -2544,6 +2550,74 @@ fn render_folder_row(
                                 if let Some(ws) = export_ws.upgrade() {
                                     ws.update(cx, |ws, cx| {
                                         ws.export_folder_postman(id, window, cx)
+                                    });
+                                }
+                            },
+                        ),
+                    )
+                    .item(
+                        PopupMenuItem::new(tr!("docs_auth_ui.menu_export_openapi_json")).on_click(
+                            move |_, window, cx| {
+                                if let Some(ws) = openapi_json_ws.upgrade() {
+                                    ws.update(cx, |ws, cx| {
+                                        export_folder_document(
+                                            ws,
+                                            id,
+                                            FolderExportFormat::OpenApiJson,
+                                            window,
+                                            cx,
+                                        );
+                                    });
+                                }
+                            },
+                        ),
+                    )
+                    .item(
+                        PopupMenuItem::new(tr!("docs_auth_ui.menu_export_openapi_yaml")).on_click(
+                            move |_, window, cx| {
+                                if let Some(ws) = openapi_yaml_ws.upgrade() {
+                                    ws.update(cx, |ws, cx| {
+                                        export_folder_document(
+                                            ws,
+                                            id,
+                                            FolderExportFormat::OpenApiYaml,
+                                            window,
+                                            cx,
+                                        );
+                                    });
+                                }
+                            },
+                        ),
+                    )
+                    .item(
+                        PopupMenuItem::new(tr!("docs_auth_ui.menu_export_docs_md")).on_click(
+                            move |_, window, cx| {
+                                if let Some(ws) = docs_md_ws.upgrade() {
+                                    ws.update(cx, |ws, cx| {
+                                        export_folder_document(
+                                            ws,
+                                            id,
+                                            FolderExportFormat::DocsMarkdown,
+                                            window,
+                                            cx,
+                                        );
+                                    });
+                                }
+                            },
+                        ),
+                    )
+                    .item(
+                        PopupMenuItem::new(tr!("docs_auth_ui.menu_export_docs_html")).on_click(
+                            move |_, window, cx| {
+                                if let Some(ws) = docs_html_ws.upgrade() {
+                                    ws.update(cx, |ws, cx| {
+                                        export_folder_document(
+                                            ws,
+                                            id,
+                                            FolderExportFormat::DocsHtml,
+                                            window,
+                                            cx,
+                                        );
                                     });
                                 }
                             },
@@ -2816,4 +2890,176 @@ fn render_request_row(
                 }),
         )
         .into_any_element()
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum FolderExportFormat {
+    OpenApiJson,
+    OpenApiYaml,
+    DocsMarkdown,
+    DocsHtml,
+}
+
+fn safe_export_stem(name: &str) -> String {
+    let cleaned: String = name
+        .chars()
+        .map(|c| match c {
+            '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|' => '_',
+            c if c.is_control() => '_',
+            c => c,
+        })
+        .collect();
+    let trimmed = cleaned.trim().trim_matches('.');
+    if trimmed.is_empty() {
+        "collection".to_string()
+    } else {
+        trimmed.to_string()
+    }
+}
+
+/// Renders a folder export document and suggested filename without touching the filesystem.
+pub(crate) fn render_folder_export(
+    format: FolderExportFormat,
+    tree: &getcat_core::folders::Collections,
+    id: Ulid,
+    saved: &[SavedRequest],
+) -> Option<(String, String)> {
+    let folder = tree.get(id)?;
+    let stem = safe_export_stem(&folder.name);
+    match format {
+        FolderExportFormat::OpenApiJson => {
+            let content = openapi_export::export_openapi_json(tree, id, saved)?;
+            Some((format!("{stem}.openapi.json"), content))
+        }
+        FolderExportFormat::OpenApiYaml => {
+            let content = openapi_export::export_openapi_yaml(tree, id, saved)?;
+            Some((format!("{stem}.openapi.yaml"), content))
+        }
+        FolderExportFormat::DocsMarkdown => {
+            let content = docs_export::export_markdown(&folder.name, tree, saved, Some(id));
+            Some((format!("{stem}.docs.md"), content))
+        }
+        FolderExportFormat::DocsHtml => {
+            let content = docs_export::export_html(&folder.name, tree, saved, Some(id));
+            Some((format!("{stem}.docs.html"), content))
+        }
+    }
+}
+
+fn export_folder_document(
+    ws: &mut Workspace,
+    id: Ulid,
+    format: FolderExportFormat,
+    window: &mut Window,
+    cx: &mut Context<Workspace>,
+) {
+    let Some((suggested, content)) =
+        render_folder_export(format, collections::collections(cx), id, ws.saved())
+    else {
+        return;
+    };
+    let dir = std::env::home_dir().unwrap_or_default();
+    let rx = cx.prompt_for_new_path(&dir, Some(suggested.as_str()));
+    cx.spawn_in(window, async move |this, cx| {
+        let Ok(Ok(Some(dest))) = rx.await else {
+            return;
+        };
+        let written = cx
+            .background_spawn(async move { std::fs::write(&dest, content) })
+            .await;
+        if let Err(err) = written {
+            let _ = this.update_in(cx, |_, window, cx| {
+                let message = tr!("dialog.export.failed", error = err.to_string());
+                window.open_dialog(cx, move |dialog, _, _| {
+                    dialog
+                        .title(tr!("dialog.export.failed_title"))
+                        .child(div().text_sm().child(message.clone()))
+                        .footer(
+                            DialogFooter::new().w_full().justify_end().child(
+                                Button::new("export-error-ok")
+                                    .primary()
+                                    .small()
+                                    .label(tr!("common.ok"))
+                                    .accessibility_label(tr!("common.ok"))
+                                    .on_click(|_, window, cx| window.close_dialog(cx)),
+                            ),
+                        )
+                });
+            });
+        }
+    })
+    .detach();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{FolderExportFormat, render_folder_export};
+    use getcat_core::folders::{Collections, Folder};
+    use getcat_core::model::{Method, RequestDraft, ResponseExample, SavedRequest, Ulid};
+
+    #[test]
+    fn folder_export_formats_render_openapi_and_docs_with_examples() {
+        let mut tree = Collections::default();
+        let mut folder = Folder::new("Orders API", None);
+        let folder_id = folder.id;
+        folder.config.description = "Manage customer orders.".to_string();
+        tree.folders.push(folder);
+
+        let mut draft = RequestDraft {
+            method: Method::Get,
+            url: "https://api.example.com/orders".to_string(),
+            description: "Returns a list of orders.".to_string(),
+            ..RequestDraft::default()
+        };
+        draft.url = "https://api.example.com/orders".to_string();
+        let mut req = SavedRequest::new("List Orders", draft);
+        req.folder = Some(folder_id);
+        req.examples.push(ResponseExample {
+            id: Ulid::generate(),
+            name: "200 OK".into(),
+            status: 200,
+            status_text: "OK".into(),
+            headers: vec![("content-type".into(), "application/json".into())],
+            body: r#"[{"id":1}]"#.into(),
+            created_at: 1_700_000_000_000,
+        });
+
+        let (name_json, json) = render_folder_export(
+            FolderExportFormat::OpenApiJson,
+            &tree,
+            folder_id,
+            &[req.clone()],
+        )
+        .unwrap();
+        assert_eq!(name_json, "Orders API.openapi.json");
+        assert!(json.contains("\"openapi\": \"3.1.0\""));
+        assert!(json.contains("/orders"));
+
+        let (name_yaml, yaml) = render_folder_export(
+            FolderExportFormat::OpenApiYaml,
+            &tree,
+            folder_id,
+            &[req.clone()],
+        )
+        .unwrap();
+        assert_eq!(name_yaml, "Orders API.openapi.yaml");
+        assert!(yaml.contains("openapi: 3.1.0"));
+
+        let (name_md, md) = render_folder_export(
+            FolderExportFormat::DocsMarkdown,
+            &tree,
+            folder_id,
+            &[req.clone()],
+        )
+        .unwrap();
+        assert_eq!(name_md, "Orders API.docs.md");
+        assert!(md.contains("Manage customer orders."));
+        assert!(md.contains("Returns a list of orders."));
+
+        let (name_html, html) =
+            render_folder_export(FolderExportFormat::DocsHtml, &tree, folder_id, &[req]).unwrap();
+        assert_eq!(name_html, "Orders API.docs.html");
+        assert!(html.contains("<!DOCTYPE html>"));
+        assert!(html.contains("Orders API"));
+    }
 }

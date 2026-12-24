@@ -20,6 +20,22 @@ use crate::i18n::tr;
 
 pub const IMPORT_SHEET_WIDTH: f32 = 560.;
 
+/// File extensions recognized by collection import (Postman, OpenAPI/Swagger, Insomnia v4,
+/// HAR 1.2, and Bruno `.bru`/JSON).
+pub const SUPPORTED_IMPORT_EXTENSIONS: &[&str] = &["json", "yaml", "yml", "har", "bru"];
+
+/// Returns `true` when `path` carries one of [`SUPPORTED_IMPORT_EXTENSIONS`] (case-insensitive).
+#[cfg(test)]
+pub fn is_supported_import_extension(path: &std::path::Path) -> bool {
+    path.extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|ext| {
+            SUPPORTED_IMPORT_EXTENSIONS
+                .iter()
+                .any(|allowed| ext.eq_ignore_ascii_case(allowed))
+        })
+}
+
 enum Status {
     Idle,
     Loading,
@@ -84,7 +100,7 @@ impl ImportSheet {
             files: true,
             directories: false,
             multiple: false,
-            prompt: Some(tr!("common.choose")),
+            prompt: Some(tr!("docs_auth_ui.import_choose_prompt")),
         });
         cx.spawn_in(window, async move |this, cx| {
             let Ok(Ok(Some(paths))) = rx.await else {
@@ -141,7 +157,7 @@ impl Default for ImportSheet {
 
 fn error_text(error: &ImportError) -> SharedString {
     match error {
-        ImportError::UnknownFormat => tr!("tools.import_collection.error_unknown"),
+        ImportError::UnknownFormat => tr!("docs_auth_ui.import_error_unknown"),
         other => tr!(
             "tools.import_collection.error_parse",
             error = other.to_string()
@@ -199,11 +215,35 @@ impl Render for ImportSheet {
             .min_h_0()
             .gap_3()
             .child(
-                div()
+                v_flex()
+                    .gap_1()
                     .px_1()
-                    .text_xs()
-                    .text_color(muted)
-                    .child(tr!("tools.import_collection.hint")),
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(muted)
+                            .child(tr!("docs_auth_ui.import_hint")),
+                    )
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(muted)
+                            .child(tr!("docs_auth_ui.import_formats_label")),
+                    )
+                    .child(h_flex().gap_1().flex_wrap().children(
+                        SUPPORTED_IMPORT_EXTENSIONS.iter().map(|ext| {
+                            div()
+                                .px_1p5()
+                                .py_0p5()
+                                .rounded(cx.theme().radius)
+                                .border_1()
+                                .border_color(cx.theme().border)
+                                .font_family(cx.theme().mono_font_family.clone())
+                                .text_size(px(11.))
+                                .text_color(muted)
+                                .child(format!(".{ext}"))
+                        }),
+                    )),
             )
             .child(
                 h_flex()
@@ -328,4 +368,39 @@ pub fn collection_import_button(
             .disabled(!enabled)
             .on_click(on_click),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{ImportSheet, is_supported_import_extension};
+    use gpui_kit::TestAppContext;
+    use std::path::Path;
+
+    #[test]
+    fn supported_extensions_cover_postman_openapi_insomnia_har_and_bruno() {
+        for ext in ["json", "yaml", "yml", "har", "bru", "JSON", "BRU"] {
+            let p = format!("collection.{ext}");
+            assert!(is_supported_import_extension(Path::new(&p)), "expected {p}");
+        }
+        assert!(!is_supported_import_extension(Path::new("notes.txt")));
+    }
+
+    #[gpui_kit::test]
+    fn bruno_file_imports_cleanly_in_sheet(cx: &mut TestAppContext) {
+        let _locale = crate::i18n::locale_test_lock();
+        cx.update(|cx| {
+            crate::i18n::init();
+            gpui_kit::init(cx);
+        });
+        let (sheet, visual_cx) = cx.add_window_view(|_, _| ImportSheet::new());
+        let bru = "meta {\n  name: List Users\n  type: http\n}\n\nget {\n  url: https://api.example.com/users\n}\n";
+        visual_cx.update(|_, cx| {
+            sheet.update(cx, |s, cx| s.load_text_for_test(bru, "list-users.bru", cx));
+        });
+        visual_cx.read(|app| {
+            let bundle = sheet.read(app).bundle().expect("bruno bundle");
+            assert_eq!(bundle.requests.len(), 1);
+            assert_eq!(bundle.requests[0].name, "List Users");
+        });
+    }
 }

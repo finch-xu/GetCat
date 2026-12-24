@@ -4,13 +4,15 @@ use getcat_core::body::tier::ViewTier;
 use getcat_core::http::{BodyStore, RequestError};
 use getcat_core::model::HttpVersionPref;
 use gpui_kit::component::{
-    ActiveTheme, Disableable, Icon, IconName, Selectable, Sizable,
+    ActiveTheme, Disableable, Icon, IconName, Selectable, Sizable, WindowExt,
     alert::Alert,
     button::{Button, ButtonVariants},
     clipboard::Clipboard,
+    dialog::DialogFooter,
     h_flex,
-    input::{Editor, SelectAll},
+    input::{Editor, Input, InputState, SelectAll},
     kbd::Kbd,
+    popover::Popover,
     scroll::{Scrollbar, ScrollbarAxis},
     tab::{Tab, TabBar},
     tag::Tag,
@@ -23,10 +25,11 @@ use gpui_kit::prelude::FluentBuilder as _;
 // `#[test]` 属性宏并与标准库同名冲突。编译器报"找不到 X"时把 X 加进这里，不要改回通配符。
 use gpui_kit::base::{Presence, Transition};
 use gpui_kit::{
-    Animation, AnimationExt as _, AnyElement, App, AppContext as _, Context, DefiniteLength, Div,
-    ElementId, Entity, FontWeight, InteractiveElement, IntoElement, ObjectFit, ParentElement,
-    Render, Role, ScrollHandle, ScrollStrategy, SharedString, StatefulInteractiveElement, Styled,
-    StyledImage as _, WeakEntity, Window, bounce, div, ease_in_out, img, point, px, relative, rems,
+    Anchor, Animation, AnimationExt as _, AnyElement, App, AppContext as _, Context,
+    DefiniteLength, Div, ElementId, Entity, FontWeight, InteractiveElement, IntoElement, ObjectFit,
+    ParentElement, Render, Role, ScrollHandle, ScrollStrategy, SharedString,
+    StatefulInteractiveElement, Styled, StyledImage as _, WeakEntity, Window, bounce, div,
+    ease_in_out, img, point, px, relative, rems,
 };
 
 use crate::assets::ICON_WRAP_TEXT;
@@ -52,7 +55,7 @@ use crate::ui::text::{
 };
 use crate::ui::{format_bytes, format_duration, format_live_elapsed_for, status_color};
 use crate::{DiagnoseActiveTab, FindInResponse, SendRequest, ToggleResponseWrap};
-use getcat_core::model::{PreOpKind, RenderMode, Ulid, VarScope, VariableSets};
+use getcat_core::model::{PreOpKind, RenderMode, ResponseExample, Ulid, VarScope, VariableSets};
 use getcat_core::ops::OpOutcome;
 use getcat_core::script::ConsoleLevel;
 
@@ -885,7 +888,32 @@ impl RequestTab {
                                             this.save_body(window, cx)
                                         })),
                                 )
+                                .when(
+                                    self.saved_id.is_some(),
+                                    |h| {
+                                        h.child(
+                                            Button::new("save-as-example")
+                                                .ghost()
+                                                .xsmall()
+                                                .icon(Icon::new(
+                                                    gpui_kit::assets::IconName::Bookmark,
+                                                ))
+                                                .label(tr!("docs_auth_ui.save_as_example"))
+                                                .accessibility_label(tr!(
+                                                    "docs_auth_ui.save_as_example"
+                                                ))
+                                                .tooltip(tr!("docs_auth_ui.save_as_example"))
+                                                .on_click(cx.listener(|this, _, window, cx| {
+                                                    this.prompt_save_example(window, cx);
+                                                })),
+                                        )
+                                    },
+                                )
                             })
+                            .when(
+                                self.saved_id.is_some() && !self.saved_examples.is_empty(),
+                                |h| h.child(self.render_examples_popover(is_done, cx)),
+                            )
                             .when(can_clear, |h| {
                                 h.child(
                                     Button::new("clear-response")
@@ -1716,6 +1744,411 @@ impl RequestTab {
                 )
             })
             .into_any_element()
+    }
+
+    fn prompt_save_example(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(default_name) = self.build_response_example(None).map(|e| e.name) else {
+            return;
+        };
+        let input = cx.new(|cx| {
+            let mut state = InputState::new(window, cx)
+                .placeholder(tr!("docs_auth_ui.save_example_name_placeholder"));
+            state.set_value(default_name, window, cx);
+            state
+        });
+        let tab = cx.entity().downgrade();
+        window.open_dialog(cx, move |dialog, _, _| {
+            let input_submit = input.clone();
+            let tab_submit = tab.clone();
+            dialog
+                .title(tr!("docs_auth_ui.save_example_title"))
+                .child(
+                    v_flex()
+                        .gap_2()
+                        .child(
+                            div()
+                                .text_xs()
+                                .font_weight(FontWeight::MEDIUM)
+                                .child(tr!("docs_auth_ui.save_example_name_label")),
+                        )
+                        .child(
+                            Input::new(&input)
+                                .small()
+                                .aria_label(tr!("docs_auth_ui.save_example_name_label")),
+                        ),
+                )
+                .footer(
+                    DialogFooter::new()
+                        .w_full()
+                        .justify_end()
+                        .gap_2()
+                        .child(
+                            Button::new("save-example-cancel")
+                                .ghost()
+                                .small()
+                                .label(tr!("common.cancel"))
+                                .accessibility_label(tr!("common.cancel"))
+                                .on_click(|_, window, cx| window.close_dialog(cx)),
+                        )
+                        .child(
+                            Button::new("save-example-confirm")
+                                .primary()
+                                .small()
+                                .label(tr!("docs_auth_ui.save_example_confirm"))
+                                .accessibility_label(tr!("docs_auth_ui.save_example_confirm"))
+                                .on_click(move |_, window, cx| {
+                                    let name = input_submit.read(cx).value().to_string();
+                                    if let Some(tab) = tab_submit.upgrade() {
+                                        tab.update(cx, |this, cx| {
+                                            this.save_current_as_example(Some(name), cx);
+                                        });
+                                    }
+                                    window.close_dialog(cx);
+                                }),
+                        ),
+                )
+        });
+    }
+
+    fn open_example_viewer(
+        tab: WeakEntity<RequestTab>,
+        example: ResponseExample,
+        can_compare: bool,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        let title = tr!(
+            "docs_auth_ui.example_viewer_title",
+            name = example.name.clone()
+        );
+        let status_label = if example.status_text.is_empty() {
+            example.status.to_string()
+        } else {
+            format!("{} {}", example.status, example.status_text)
+        };
+        window.open_dialog(cx, move |dialog, _, cx| {
+            let color = status_color(example.status, cx);
+            let muted = cx.theme().muted_foreground;
+            let border = cx.theme().border;
+            let radius = cx.theme().radius;
+            let mono = cx.theme().mono_font_family.clone();
+            let mono_size = cx.theme().mono_font_size;
+            let body_empty = example.body.is_empty();
+            let body_copy = example.body.clone();
+            let compare_example = example.clone();
+            let compare_tab = tab.clone();
+            let headers = example.headers.clone();
+            let body_text = example.body.clone();
+            let status_text = status_label.clone();
+
+            dialog
+                .w(px(640.))
+                .title(title.clone())
+                .child(
+                    v_flex()
+                        .gap_3()
+                        .child(
+                            h_flex()
+                                .items_center()
+                                .justify_between()
+                                .gap_2()
+                                .child(
+                                    h_flex()
+                                        .gap_2()
+                                        .items_center()
+                                        .child(
+                                            Tag::custom(color, color, color)
+                                                .outline()
+                                                .xsmall()
+                                                .child(status_text),
+                                        )
+                                        .child(
+                                            div()
+                                                .text_xs()
+                                                .text_color(muted)
+                                                .child(format_bytes(example.body.len() as u64)),
+                                        ),
+                                )
+                                .child(
+                                    h_flex()
+                                        .gap_1()
+                                        .items_center()
+                                        .child(
+                                            Clipboard::new("copy-example-body")
+                                                .value(body_copy)
+                                                .tooltip(tr!("common.copy")),
+                                        )
+                                        .when(can_compare, |h| {
+                                            h.child(
+                                                Button::new("viewer-compare-example")
+                                                    .outline()
+                                                    .xsmall()
+                                                    .label(tr!("docs_auth_ui.example_compare"))
+                                                    .accessibility_label(tr!(
+                                                        "docs_auth_ui.example_compare"
+                                                    ))
+                                                    .on_click(move |_, window, cx| {
+                                                        if let Some(t) = compare_tab.upgrade() {
+                                                            let ex = compare_example.clone();
+                                                            t.update(cx, |this, cx| {
+                                                                this.compare_example_with_current(
+                                                                    ex, cx,
+                                                                );
+                                                            });
+                                                        }
+                                                        window.close_dialog(cx);
+                                                    }),
+                                            )
+                                        }),
+                                ),
+                        )
+                        .when(!headers.is_empty(), |v| {
+                            v.child(
+                                v_flex()
+                                    .gap_1()
+                                    .child(
+                                        div()
+                                            .text_xs()
+                                            .font_weight(FontWeight::MEDIUM)
+                                            .text_color(muted)
+                                            .child(tr!(
+                                                "docs_auth_ui.example_headers",
+                                                count = headers.len()
+                                            )),
+                                    )
+                                    .child(
+                                        v_flex()
+                                            .id("example-viewer-headers")
+                                            .max_h(px(120.))
+                                            .overflow_y_scroll()
+                                            .p_2()
+                                            .gap_0p5()
+                                            .rounded(radius)
+                                            .border_1()
+                                            .border_color(border)
+                                            .font_family(mono.clone())
+                                            .text_size(mono_size)
+                                            .children(headers.iter().map(|(k, v)| {
+                                                h_flex()
+                                                    .gap_2()
+                                                    .child(
+                                                        div()
+                                                            .font_weight(FontWeight::SEMIBOLD)
+                                                            .child(format!("{k}:")),
+                                                    )
+                                                    .child(
+                                                        div()
+                                                            .flex_1()
+                                                            .min_w_0()
+                                                            .text_color(muted)
+                                                            .child(v.clone()),
+                                                    )
+                                            })),
+                                    ),
+                            )
+                        })
+                        .child(
+                            v_flex()
+                                .gap_1()
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .font_weight(FontWeight::MEDIUM)
+                                        .text_color(muted)
+                                        .child(tr!("docs_auth_ui.example_body")),
+                                )
+                                .child(
+                                    div()
+                                        .id("example-viewer-body")
+                                        .max_h(px(300.))
+                                        .overflow_y_scroll()
+                                        .p_2p5()
+                                        .rounded(radius)
+                                        .border_1()
+                                        .border_color(border)
+                                        .bg(cx.theme().background)
+                                        .font_family(mono)
+                                        .text_size(mono_size)
+                                        .when(body_empty, |d| {
+                                            d.text_color(muted)
+                                                .child(tr!("docs_auth_ui.example_body_empty"))
+                                        })
+                                        .when(!body_empty, |d| d.child(body_text)),
+                                ),
+                        ),
+                )
+                .footer(
+                    DialogFooter::new().w_full().justify_end().child(
+                        Button::new("example-viewer-close")
+                            .outline()
+                            .small()
+                            .label(tr!("common.close"))
+                            .accessibility_label(tr!("common.close"))
+                            .on_click(|_, window, cx| window.close_dialog(cx)),
+                    ),
+                )
+        });
+    }
+
+    fn render_examples_popover(
+        &self,
+        can_compare: bool,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let count = self.saved_examples.len();
+        let tab = cx.entity().downgrade();
+        Popover::new("response-examples")
+            .anchor(Anchor::TopRight)
+            .trigger(
+                Button::new("response-examples-trigger")
+                    .outline()
+                    .xsmall()
+                    .label(tr!("docs_auth_ui.examples_button", count = count))
+                    .dropdown_caret(true)
+                    .accessibility_label(tr!("docs_auth_ui.examples_aria"))
+                    .tooltip(tr!("docs_auth_ui.examples_aria")),
+            )
+            .content(move |_, _, cx| {
+                let Some(entity) = tab.upgrade() else {
+                    return div().into_any_element();
+                };
+                let examples = entity.read(cx).saved_examples.clone();
+                let muted = cx.theme().muted_foreground;
+                let border = cx.theme().border;
+
+                v_flex()
+                    .w(rems(24.))
+                    .gap_2()
+                    .child(
+                        div()
+                            .text_xs()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(muted)
+                            .child(tr!("docs_auth_ui.examples_title")),
+                    )
+                    .when(examples.is_empty(), |v| {
+                        v.child(
+                            div()
+                                .text_xs()
+                                .text_color(muted)
+                                .child(tr!("docs_auth_ui.examples_empty")),
+                        )
+                    })
+                    .child(
+                        v_flex()
+                            .id("response-examples-list")
+                            .max_h(px(280.))
+                            .overflow_y_scroll()
+                            .gap_1p5()
+                            .children(examples.into_iter().enumerate().map(|(ix, ex)| {
+                                let color = status_color(ex.status, cx);
+                                let status_str = ex.status.to_string();
+                                let size_str = format_bytes(ex.body.len() as u64);
+                                let view_tab = tab.clone();
+                                let view_ex = ex.clone();
+                                let cmp_tab = tab.clone();
+                                let cmp_ex = ex.clone();
+                                let del_tab = tab.clone();
+                                let del_id = ex.id;
+                                v_flex()
+                                    .id(("response-example-row", ix))
+                                    .gap_1()
+                                    .p_2()
+                                    .rounded(cx.theme().radius)
+                                    .border_1()
+                                    .border_color(border.opacity(0.7))
+                                    .child(
+                                        h_flex()
+                                            .gap_2()
+                                            .items_center()
+                                            .child(
+                                                Tag::custom(color, color, color)
+                                                    .outline()
+                                                    .xsmall()
+                                                    .child(status_str),
+                                            )
+                                            .child(
+                                                div()
+                                                    .flex_1()
+                                                    .min_w_0()
+                                                    .truncate()
+                                                    .text_xs()
+                                                    .font_weight(FontWeight::MEDIUM)
+                                                    .child(ex.name.clone()),
+                                            )
+                                            .child(
+                                                div()
+                                                    .flex_none()
+                                                    .text_xs()
+                                                    .text_color(muted)
+                                                    .child(size_str),
+                                            ),
+                                    )
+                                    .child(
+                                        h_flex()
+                                            .gap_1()
+                                            .justify_end()
+                                            .child(
+                                                Button::new(("example-view", ix))
+                                                    .ghost()
+                                                    .xsmall()
+                                                    .label(tr!("docs_auth_ui.example_view"))
+                                                    .accessibility_label(tr!(
+                                                        "docs_auth_ui.example_view"
+                                                    ))
+                                                    .on_click(move |_, window, cx| {
+                                                        RequestTab::open_example_viewer(
+                                                            view_tab.clone(),
+                                                            view_ex.clone(),
+                                                            can_compare,
+                                                            window,
+                                                            cx,
+                                                        );
+                                                    }),
+                                            )
+                                            .child(
+                                                Button::new(("example-compare", ix))
+                                                    .ghost()
+                                                    .xsmall()
+                                                    .disabled(!can_compare)
+                                                    .label(tr!("docs_auth_ui.example_compare"))
+                                                    .accessibility_label(tr!(
+                                                        "docs_auth_ui.example_compare"
+                                                    ))
+                                                    .on_click(move |_, _, cx| {
+                                                        if let Some(t) = cmp_tab.upgrade() {
+                                                            let ex = cmp_ex.clone();
+                                                            t.update(cx, |this, cx| {
+                                                                this.compare_example_with_current(
+                                                                    ex, cx,
+                                                                );
+                                                            });
+                                                        }
+                                                    }),
+                                            )
+                                            .child(
+                                                Button::new(("example-delete", ix))
+                                                    .ghost()
+                                                    .xsmall()
+                                                    .label(tr!("docs_auth_ui.example_delete"))
+                                                    .accessibility_label(tr!(
+                                                        "docs_auth_ui.example_delete"
+                                                    ))
+                                                    .on_click(move |_, _, cx| {
+                                                        if let Some(t) = del_tab.upgrade() {
+                                                            t.update(cx, |this, cx| {
+                                                                this.delete_saved_example(
+                                                                    del_id, cx,
+                                                                );
+                                                            });
+                                                        }
+                                                    }),
+                                            ),
+                                    )
+                            })),
+                    )
+                    .into_any_element()
+            })
     }
 
     pub fn render_status_line(
