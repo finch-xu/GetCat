@@ -11,7 +11,7 @@ use gpui_kit::component::{
     h_flex,
     input::{Editor, SelectAll},
     kbd::Kbd,
-    scroll::Scrollbar,
+    scroll::{Scrollbar, ScrollbarAxis},
     tab::{Tab, TabBar},
     tag::Tag,
     text::{TextView, TextViewState},
@@ -24,20 +24,23 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::base::{Presence, Transition};
 use gpui_kit::{
     Animation, AnimationExt as _, AnyElement, App, AppContext as _, Context, DefiniteLength, Div,
-    ElementId, Entity, FontWeight, InteractiveElement, IntoElement, ParentElement, Render, Role,
-    ScrollHandle, SharedString, StatefulInteractiveElement, Styled, WeakEntity, Window, bounce,
-    div, ease_in_out, relative, rems,
+    ElementId, Entity, FontWeight, InteractiveElement, IntoElement, ObjectFit, ParentElement,
+    Render, Role, ScrollHandle, ScrollStrategy, SharedString, StatefulInteractiveElement, Styled,
+    StyledImage as _, WeakEntity, Window, bounce, div, ease_in_out, img, point, px, relative, rems,
 };
 
 use crate::assets::ICON_WRAP_TEXT;
 use crate::i18n::tr;
 use crate::state::request_tab::{RequestTab, ResponseSection, SseBodyMode};
 use crate::state::response::{
-    OpsReport, PreparedDoc, ResponseState, ResponseView, SseLive, SseView,
+    ImageView, JsonBodyMode, MediaViewMode, OpsReport, PreparedDoc, ResponseState, ResponseView,
+    SseLive, SseView,
 };
 use crate::state::settings;
 use crate::state::variables;
-use crate::ui::body_view::{render_sse_events, render_text_lines};
+use crate::ui::body_view::{
+    HexData, render_hex_lines, render_json_table, render_sse_events, render_text_lines,
+};
 use crate::ui::ops_table::{PostRowKind, row_texts, scope_label};
 use crate::ui::response_info::{SelectableOrder, kv_row};
 use crate::ui::result_viewer::{
@@ -706,30 +709,62 @@ impl RequestTab {
         self.rehydrate_response(window, cx);
         // 只取用得上的两样（一个 bool、一个 Copy 枚举），不整份 clone 证书——
         // 那是八个 String，每帧重绘都要重新分配一遍
-        let (is_done, has_pretty, is_markdown, sse_done, sse_text_mode, banner, is_json) =
-            match &self.response {
-                ResponseState::Done { view, .. } => {
-                    let cert = view.meta.certificate.as_deref();
-                    let sse_text = view
-                        .sse
-                        .as_ref()
-                        .is_some_and(|sse| self.effective_sse_mode(sse) == SseBodyMode::Text);
-                    (
-                        true,
-                        view.has_pretty(),
-                        view.sse.is_none()
-                            && !view.has_pretty()
-                            && is_markdown_content_type(view.meta.content_type.as_deref()),
-                        view.sse.is_some(),
-                        sse_text,
-                        // 证书没问题时不打扰，只有体检出结果才挂横幅
-                        cert.filter(|info| !info.is_trustworthy())
-                            .and_then(|info| info.warnings.first().copied()),
-                        view.kind == getcat_core::detect::ContentKind::Json && view.sse.is_none(),
-                    )
-                }
-                _ => (false, false, false, false, false, None, false),
-            };
+        let (
+            is_done,
+            has_pretty,
+            is_markdown,
+            sse_done,
+            sse_text_mode,
+            banner,
+            is_json,
+            has_image,
+            is_svg_image,
+            media_mode,
+            has_json_table,
+            json_mode,
+        ) = match &self.response {
+            ResponseState::Done { view, .. } => {
+                let cert = view.meta.certificate.as_deref();
+                let sse_text = view
+                    .sse
+                    .as_ref()
+                    .is_some_and(|sse| self.effective_sse_mode(sse) == SseBodyMode::Text);
+                let is_svg = view.image.as_ref().is_some_and(|img| img.format.is_svg());
+                (
+                    true,
+                    view.has_pretty(),
+                    view.sse.is_none()
+                        && !view.has_pretty()
+                        && view.image.is_none()
+                        && is_markdown_content_type(view.meta.content_type.as_deref()),
+                    view.sse.is_some(),
+                    sse_text,
+                    // 证书没问题时不打扰，只有体检出结果才挂横幅
+                    cert.filter(|info| !info.is_trustworthy())
+                        .and_then(|info| info.warnings.first().copied()),
+                    view.kind == getcat_core::detect::ContentKind::Json && view.sse.is_none(),
+                    view.image.is_some(),
+                    is_svg,
+                    view.media_mode,
+                    view.json_table.is_some(),
+                    view.json_mode,
+                )
+            }
+            _ => (
+                false,
+                false,
+                false,
+                false,
+                false,
+                None,
+                false,
+                false,
+                false,
+                MediaViewMode::Preview,
+                false,
+                JsonBodyMode::Text,
+            ),
+        };
         let section = self.response_section;
         let filter_bar = (is_json && section == ResponseSection::Body)
             .then(|| self.render_filter_bar(window, cx));
@@ -905,10 +940,103 @@ impl RequestTab {
                                 }),
                             })),
                     )
-                    // 只有存在美化文本时才提供 Pretty/Raw 切换（SSE 响应没有 Pretty，
-                    // 段控换成 文本 / 事件流 / 原始 三视图）
-                    .when(has_pretty, |h| {
+                    // Image / SVG responses: Preview | Hex (raster) or Preview | Pretty | Raw (SVG)
+                    .when(has_image && !sse_done, |h| {
+                        if is_svg_image {
+                            let selected = if media_mode == MediaViewMode::Preview {
+                                0
+                            } else if self.pretty {
+                                1
+                            } else {
+                                2
+                            };
+                            h.child(
+                                TabBar::new("svg-media-mode")
+                                    .segmented()
+                                    .xsmall()
+                                    .selected_index(selected)
+                                    .on_click(cx.listener(|this, ix: &usize, window, cx| {
+                                        if let ResponseState::Done { view, .. } = &mut this.response
+                                        {
+                                            if *ix == 0 {
+                                                view.media_mode = MediaViewMode::Preview;
+                                                this.md_scroll.set_offset(point(px(0.), px(0.)));
+                                                cx.notify();
+                                            } else {
+                                                view.media_mode = MediaViewMode::Source;
+                                                this.set_pretty(*ix == 1, window, cx);
+                                                cx.notify();
+                                            }
+                                        }
+                                    }))
+                                    .child(tr!("media_view.preview_mode"))
+                                    .child(tr!("media_view.pretty_mode"))
+                                    .child(tr!("media_view.raw_mode")),
+                            )
+                        } else {
+                            let selected = if media_mode == MediaViewMode::Preview {
+                                0
+                            } else {
+                                1
+                            };
+                            h.child(
+                                TabBar::new("image-media-mode")
+                                    .segmented()
+                                    .xsmall()
+                                    .selected_index(selected)
+                                    .on_click(cx.listener(|this, ix: &usize, _, cx| {
+                                        if let ResponseState::Done { view, .. } = &mut this.response
+                                        {
+                                            view.media_mode = if *ix == 0 {
+                                                MediaViewMode::Preview
+                                            } else {
+                                                MediaViewMode::Source
+                                            };
+                                            this.body_scroll.scroll_to_item(0, ScrollStrategy::Top);
+                                            this.md_scroll.set_offset(point(px(0.), px(0.)));
+                                            cx.notify();
+                                        }
+                                    }))
+                                    .child(tr!("media_view.preview_mode"))
+                                    .child(tr!("media_view.hex_mode")),
+                            )
+                        }
+                    })
+                    // 只有存在美化文本时才提供 Pretty/Raw(/Table) 切换（SSE 与 SVG 有独立段控）
+                    .when(has_pretty && !has_image && !sse_done, |h| {
                         let formatting = self.is_pretty_formatting();
+                        let selected = if has_json_table && json_mode == JsonBodyMode::Table {
+                            2
+                        } else if self.pretty {
+                            0
+                        } else {
+                            1
+                        };
+                        let mut bar = TabBar::new("pretty-raw")
+                            .segmented()
+                            .xsmall()
+                            .selected_index(selected)
+                            .on_click(cx.listener(|this, ix: &usize, window, cx| {
+                                if *ix == 2 {
+                                    if let ResponseState::Done { view, .. } = &mut this.response {
+                                        view.json_mode = JsonBodyMode::Table;
+                                        this.body_scroll.scroll_to_item(0, ScrollStrategy::Top);
+                                        this.md_scroll.set_offset(point(px(0.), px(0.)));
+                                        cx.notify();
+                                    }
+                                } else {
+                                    if let ResponseState::Done { view, .. } = &mut this.response {
+                                        view.json_mode = JsonBodyMode::Text;
+                                    }
+                                    this.set_pretty(*ix == 0, window, cx);
+                                    cx.notify();
+                                }
+                            }))
+                            .child(tr!("media_view.pretty_mode"))
+                            .child(tr!("media_view.raw_mode"));
+                        if has_json_table {
+                            bar = bar.child(tr!("media_view.table_mode"));
+                        }
                         h.child(
                             h_flex()
                                 .gap_1p5()
@@ -924,17 +1052,7 @@ impl RequestTab {
                                             .child(tr!("response.formatting_pretty")),
                                     )
                                 })
-                                .child(
-                                    TabBar::new("pretty-raw")
-                                        .segmented()
-                                        .xsmall()
-                                        .selected_index(if self.pretty { 0 } else { 1 })
-                                        .on_click(cx.listener(|this, ix: &usize, window, cx| {
-                                            this.set_pretty(*ix == 0, window, cx)
-                                        }))
-                                        .child("Pretty")
-                                        .child("Raw"),
-                                ),
+                                .child(bar),
                         )
                     })
                     .when(is_markdown, |h| {
@@ -1292,7 +1410,8 @@ impl RequestTab {
             .into_any_element()
     }
 
-    /// 按档位分派：A 档只读 Editor；B 档 uniform_list 行视图；C 档摘要 + 前 1 MiB 行视图；二进制只有摘要。
+    /// 按档位分派：图片/SVG 原生 GPU 预览、JSON 表格视图、A 档只读 Editor、B 档 uniform_list 行视图、
+    /// C 档摘要 + 前 1 MiB 行视图、二进制摘要 + 虚拟化 Hex 视图。
     fn render_body_view(
         &self,
         body: &BodyStore,
@@ -1307,11 +1426,62 @@ impl RequestTab {
         if let Some(output) = filter_output {
             return output;
         }
+        // Native GPU Image / SVG preview
+        if let Some(img_view) = &view.image {
+            if view.media_mode == MediaViewMode::Preview {
+                return self.render_image_preview(img_view, cx);
+            }
+            if !img_view.format.is_svg() {
+                let (hex_data, truncated) = HexData::from_body_store(body);
+                let hex_shown = hex_data.len() as u64;
+                return v_flex()
+                    .size_full()
+                    .min_h_0()
+                    .child(self.render_image_metadata_bar(img_view, true, cx))
+                    .when(truncated, |v| {
+                        v.child(notice_bar(tr!(
+                            "media_view.hex_truncated_notice",
+                            shown = format_bytes(hex_shown),
+                            total = format_bytes(view.meta.body_len)
+                        )))
+                    })
+                    .child(div().flex_1().min_h_0().child(render_hex_lines(
+                        "response-image-hex",
+                        hex_data,
+                        &self.body_scroll,
+                        cx,
+                    )))
+                    .into_any_element();
+            }
+        }
+        // Virtualized JSON array-of-objects Table view
+        if view.json_mode == JsonBodyMode::Table
+            && let Some(table) = &view.json_table
+        {
+            return render_json_table(table, &self.body_scroll, &self.md_scroll, cx)
+                .into_any_element();
+        }
         let Some(doc) = view.doc(self.pretty) else {
+            let (hex_data, truncated) = HexData::from_body_store(body);
+            let hex_shown = hex_data.len() as u64;
+            let content = if hex_data.is_empty() {
+                empty_state(tr!("response.empty_body"), cx)
+            } else {
+                render_hex_lines("response-binary-hex", hex_data, &self.body_scroll, cx)
+                    .into_any_element()
+            };
             return v_flex()
                 .size_full()
+                .min_h_0()
                 .child(self.render_preview_summary(body, view, cx))
-                .child(empty_state(tr!("response.binary_no_preview"), cx))
+                .when(truncated, |v| {
+                    v.child(notice_bar(tr!(
+                        "media_view.hex_truncated_notice",
+                        shown = format_bytes(hex_shown),
+                        total = format_bytes(view.meta.body_len)
+                    )))
+                })
+                .child(div().flex_1().min_h_0().child(content))
                 .into_any_element();
         };
         let lines = self.render_prepared_doc(doc, "http-md", cx);
@@ -1322,6 +1492,153 @@ impl RequestTab {
                 v.child(self.render_preview_summary(body, view, cx))
             })
             .child(div().flex_1().min_h_0().child(lines))
+            .into_any_element()
+    }
+
+    /// Metadata header bar for image and SVG previews: format badge, pixel dimensions, byte size,
+    /// and a quick toggle between Preview and Hex / Raw.
+    fn render_image_metadata_bar(
+        &self,
+        img_view: &ImageView,
+        showing_hex: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let muted = cx.theme().muted_foreground;
+        let accent = crate::theme::accent_foreground(cx);
+        let is_svg = img_view.format.is_svg();
+        let (toggle_id, toggle_label): (&'static str, SharedString) = if showing_hex {
+            ("image-toggle-preview", tr!("media_view.switch_to_preview"))
+        } else if is_svg {
+            ("image-toggle-raw", tr!("media_view.switch_to_raw"))
+        } else {
+            ("image-toggle-hex", tr!("media_view.switch_to_hex"))
+        };
+        h_flex()
+            .flex_none()
+            .px_3()
+            .py_1p5()
+            .gap_3()
+            .items_center()
+            .justify_between()
+            .border_b_1()
+            .border_color(cx.theme().border)
+            .bg(cx.theme().secondary.opacity(0.25))
+            .text_xs()
+            .child(
+                h_flex()
+                    .gap_2()
+                    .items_center()
+                    .child(
+                        Tag::custom(accent, accent, accent)
+                            .outline()
+                            .xsmall()
+                            .child(img_view.format.label()),
+                    )
+                    .when_some(img_view.dimensions, |h, (w, h_px)| {
+                        h.child(div().text_color(muted).child(tr!(
+                            "media_view.dimensions",
+                            width = w,
+                            height = h_px
+                        )))
+                    })
+                    .child(
+                        div()
+                            .text_color(muted)
+                            .child(format_bytes(img_view.byte_len as u64)),
+                    ),
+            )
+            .child(
+                Button::new(toggle_id)
+                    .outline()
+                    .xsmall()
+                    .label(toggle_label.clone())
+                    .accessibility_label(toggle_label)
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        if let ResponseState::Done { view, .. } = &mut this.response {
+                            if showing_hex {
+                                view.media_mode = MediaViewMode::Preview;
+                                this.md_scroll.set_offset(point(px(0.), px(0.)));
+                                cx.notify();
+                            } else if is_svg {
+                                view.media_mode = MediaViewMode::Source;
+                                this.set_pretty(false, window, cx);
+                                cx.notify();
+                            } else {
+                                view.media_mode = MediaViewMode::Source;
+                                this.body_scroll.scroll_to_item(0, ScrollStrategy::Top);
+                                cx.notify();
+                            }
+                        }
+                    })),
+            )
+            .into_any_element()
+    }
+
+    /// Native GPU image / SVG preview centered inside a responsive scrollable container with a
+    /// subtle theme-aware frame.
+    fn render_image_preview(&self, img_view: &ImageView, cx: &mut Context<Self>) -> AnyElement {
+        let fallback_text = tr!("media_view.image_load_failed");
+        let fallback_color = cx.theme().muted_foreground;
+        let radius = cx.theme().radius;
+        let border = cx.theme().border;
+        let frame_bg = cx.theme().secondary.opacity(0.35);
+
+        let image_el = img(img_view.image.clone())
+            .object_fit(ObjectFit::Contain)
+            .max_w_full()
+            .with_fallback(move || {
+                div()
+                    .p_4()
+                    .text_sm()
+                    .text_color(fallback_color)
+                    .child(fallback_text.clone())
+                    .into_any_element()
+            });
+
+        v_flex()
+            .size_full()
+            .min_h_0()
+            .child(self.render_image_metadata_bar(img_view, false, cx))
+            .child(
+                div()
+                    .relative()
+                    .flex_1()
+                    .min_h_0()
+                    .w_full()
+                    .overflow_hidden()
+                    .child(
+                        div()
+                            .id("response-image-preview")
+                            .role(Role::Group)
+                            .aria_label(tr!("media_view.image_preview_aria"))
+                            .size_full()
+                            .overflow_scroll()
+                            .track_scroll(&self.md_scroll)
+                            .child(
+                                div()
+                                    .min_w_full()
+                                    .min_h_full()
+                                    .p_4()
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .child(
+                                        div()
+                                            .p_3()
+                                            .max_w_full()
+                                            .rounded(radius)
+                                            .border_1()
+                                            .border_color(border)
+                                            .bg(frame_bg)
+                                            .flex()
+                                            .items_center()
+                                            .justify_center()
+                                            .child(image_el),
+                                    ),
+                            ),
+                    )
+                    .child(Scrollbar::new(&self.md_scroll).axis(ScrollbarAxis::Both)),
+            )
             .into_any_element()
     }
 

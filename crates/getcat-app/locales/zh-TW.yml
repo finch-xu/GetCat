@@ -2501,3 +2501,23 @@ var_lsp:
   hover_op_note: 啟用外部密鑰提供者後透過 1Password CLI 解析。
   hover_op_invalid: "無效的 1Password 參照。應為 $op.<vault/item/field>。"
   response_chain_doc: "從「%{name}」的回應內容擷取 JSONPath 欄位。"
+
+media_view:
+  preview_mode: 預覽
+  hex_mode: Hex
+  raw_mode: 原始
+  pretty_mode: 美化
+  table_mode: 表格
+  switch_to_hex: 檢視 Hex
+  switch_to_raw: 檢視原始碼
+  switch_to_preview: 返回預覽
+  dimensions: "%{width} × %{height} px"
+  image_preview_aria: 圖片回應預覽
+  image_load_failed: 無法解碼圖片預覽。
+  hex_viewer_aria: 二進位十六進位檢視器
+  hex_truncated_notice: "Hex 檢視僅顯示前 %{shown}（共 %{total}），請另存檔案以檢視完整內容。"
+  table_aria: JSON 表格檢視
+  table_row_count: "%{rows} 列 · %{cols} 欄"
+  table_truncated_rows: "僅顯示前 %{max} 列，更多資料請切換至美化或原始檢視。"
+  table_truncated_cols: "僅顯示前 %{max} 欄，其餘欄位可在美化或原始檢視中查看。"
+  table_truncated_both: "僅顯示前 %{max_rows} 列與前 %{max_cols} 欄，完整資料請切換至美化或原始檢視。"

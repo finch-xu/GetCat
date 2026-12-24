@@ -2501,3 +2501,23 @@ var_lsp:
   hover_op_note: Résolu via 1Password CLI lorsque les fournisseurs de secrets externes sont activés.
   hover_op_invalid: "Référence 1Password invalide. Attendu : $op.<vault/item/field>."
   response_chain_doc: "Extraire un champ JSONPath du corps de réponse de « %{name} »."
+
+media_view:
+  preview_mode: Aperçu
+  hex_mode: Hex
+  raw_mode: Brut
+  pretty_mode: Formaté
+  table_mode: Tableau
+  switch_to_hex: Voir en Hex
+  switch_to_raw: Voir en brut
+  switch_to_preview: Voir l'aperçu
+  dimensions: "%{width} × %{height} px"
+  image_preview_aria: Aperçu de la réponse image
+  image_load_failed: Impossible de décoder l'aperçu de l'image.
+  hex_viewer_aria: Visionneuse hexadécimale binaire
+  hex_truncated_notice: "Affichage des premiers %{shown} sur %{total} en vue Hex. Enregistrez dans un fichier pour inspecter tout le corps."
+  table_aria: Vue tableau JSON
+  table_row_count: "%{rows} lignes · %{cols} colonnes"
+  table_truncated_rows: "Affichage des %{max} premières lignes d'un tableau JSON plus volumineux."
+  table_truncated_cols: "Affichage des %{max} premières colonnes ; les autres clés sont disponibles en vue Formaté ou Brut."
+  table_truncated_both: "Affichage des %{max_rows} premières lignes et %{max_cols} premières colonnes ; passez en vue Formaté ou Brut pour toutes les données."

@@ -2501,3 +2501,23 @@ var_lsp:
   hover_op_note: 外部シークレットプロバイダーが有効な場合、1Password CLI から解決されます。
   hover_op_invalid: "無効な 1Password 参照です。$op.<vault/item/field> を指定してください。"
   response_chain_doc: "「%{name}」のレスポンスボディから JSONPath フィールドを抽出します。"
+
+media_view:
+  preview_mode: プレビュー
+  hex_mode: Hex
+  raw_mode: Raw
+  pretty_mode: 整形
+  table_mode: テーブル
+  switch_to_hex: Hex を表示
+  switch_to_raw: Raw を表示
+  switch_to_preview: プレビューを表示
+  dimensions: "%{width} × %{height} px"
+  image_preview_aria: 画像レスポンスプレビュー
+  image_load_failed: 画像プレビューをデコードできませんでした。
+  hex_viewer_aria: バイナリ 16 進ビューアー
+  hex_truncated_notice: "Hex ビューでは先頭 %{shown} / %{total} を表示しています。全体を確認するにはファイルに保存してください。"
+  table_aria: JSON テーブルビュー
+  table_row_count: "%{rows} 行 · %{cols} 列"
+  table_truncated_rows: "先頭 %{max} 行のみ表示しています。全データは整形または Raw ビューで確認できます。"
+  table_truncated_cols: "先頭 %{max} 列のみ表示しています。残りのキーは整形または Raw ビューで確認できます。"
+  table_truncated_both: "先頭 %{max_rows} 行・%{max_cols} 列のみ表示しています。全データは整形または Raw ビューに切り替えてください。"

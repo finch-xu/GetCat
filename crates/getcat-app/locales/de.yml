@@ -2501,3 +2501,23 @@ var_lsp:
   hover_op_note: Wird über die 1Password CLI aufgelöst, wenn externe Secret-Provider aktiviert sind.
   hover_op_invalid: "Ungültige 1Password-Referenz. Erwartet: $op.<vault/item/field>."
   response_chain_doc: "Ein JSONPath-Feld aus dem Antworttext von „%{name}“ extrahieren."
+
+media_view:
+  preview_mode: Vorschau
+  hex_mode: Hex
+  raw_mode: Roh
+  pretty_mode: Formatiert
+  table_mode: Tabelle
+  switch_to_hex: Hex anzeigen
+  switch_to_raw: Rohdaten anzeigen
+  switch_to_preview: Vorschau anzeigen
+  dimensions: "%{width} × %{height} px"
+  image_preview_aria: Bildvorschau der Antwort
+  image_load_failed: Bildvorschau konnte nicht dekodiert werden.
+  hex_viewer_aria: Binärer Hex-Viewer
+  hex_truncated_notice: "In der Hex-Ansicht werden die ersten %{shown} von %{total} angezeigt. Speichern Sie die Antwort als Datei, um den gesamten Inhalt zu prüfen."
+  table_aria: JSON-Tabellenansicht
+  table_row_count: "%{rows} Zeilen · %{cols} Spalten"
+  table_truncated_rows: "Es werden die ersten %{max} Zeilen eines größeren JSON-Arrays angezeigt."
+  table_truncated_cols: "Es werden die ersten %{max} Spalten angezeigt; weitere Schlüssel sind in der Formatiert- oder Roh-Ansicht verfügbar."
+  table_truncated_both: "Es werden die ersten %{max_rows} Zeilen und %{max_cols} Spalten angezeigt; wechseln Sie für alle Daten zur Formatiert- oder Roh-Ansicht."

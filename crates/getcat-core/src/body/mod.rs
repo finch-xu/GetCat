@@ -5,3 +5,4 @@ pub mod pretty;
 pub mod spill;
 pub mod text;
 pub mod tier;
+pub mod xml_pretty;

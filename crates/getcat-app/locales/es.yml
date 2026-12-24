@@ -2501,3 +2501,23 @@ var_lsp:
   hover_op_note: Se resuelve mediante 1Password CLI cuando los proveedores externos de secretos están habilitados.
   hover_op_invalid: "Referencia de 1Password no válida. Se esperaba $op.<vault/item/field>."
   response_chain_doc: "Extraer un campo JSONPath del cuerpo de respuesta de «%{name}»."
+
+media_view:
+  preview_mode: Vista previa
+  hex_mode: Hex
+  raw_mode: Sin formato
+  pretty_mode: Formateado
+  table_mode: Tabla
+  switch_to_hex: Ver Hex
+  switch_to_raw: Ver sin formato
+  switch_to_preview: Ver vista previa
+  dimensions: "%{width} × %{height} px"
+  image_preview_aria: Vista previa de imagen de respuesta
+  image_load_failed: No se pudo decodificar la vista previa de la imagen.
+  hex_viewer_aria: Visor hexadecimal binario
+  hex_truncated_notice: "Mostrando los primeros %{shown} de %{total} en la vista Hex. Guarde el archivo para inspeccionar todo el cuerpo."
+  table_aria: Vista de tabla JSON
+  table_row_count: "%{rows} filas · %{cols} columnas"
+  table_truncated_rows: "Mostrando las primeras %{max} filas de un arreglo JSON más grande."
+  table_truncated_cols: "Mostrando las primeras %{max} columnas; las claves adicionales están disponibles en la vista Formateado o Sin formato."
+  table_truncated_both: "Mostrando las primeras %{max_rows} filas y %{max_cols} columnas; cambie a Formateado o Sin formato para ver todos los datos."

@@ -2501,3 +2501,23 @@ var_lsp:
   hover_op_note: Resolved from 1Password CLI when external secret providers are enabled.
   hover_op_invalid: "Invalid 1Password reference. Expected $op.<vault/item/field>."
   response_chain_doc: "Extract a JSONPath field from the response body of \"%{name}\"."
+
+media_view:
+  preview_mode: Preview
+  hex_mode: Hex
+  raw_mode: Raw
+  pretty_mode: Pretty
+  table_mode: Table
+  switch_to_hex: View Hex
+  switch_to_raw: View Raw
+  switch_to_preview: View Preview
+  dimensions: "%{width} × %{height} px"
+  image_preview_aria: Image response preview
+  image_load_failed: Unable to decode image preview.
+  hex_viewer_aria: Binary hex viewer
+  hex_truncated_notice: "Showing the first %{shown} of %{total} in Hex view. Save to file to inspect the full body."
+  table_aria: JSON table view
+  table_row_count: "%{rows} rows · %{cols} columns"
+  table_truncated_rows: "Showing the first %{max} rows of a larger JSON array."
+  table_truncated_cols: "Showing the first %{max} columns; additional keys are available in Pretty or Raw view."
+  table_truncated_both: "Showing the first %{max_rows} rows and %{max_cols} columns; switch to Pretty or Raw view for full data."
