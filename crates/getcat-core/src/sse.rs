@@ -1,9 +1,10 @@
-//! SSE（text/event-stream）增量解析与大模型流的 delta 拼装。
+//! Incremental SSE (`text/event-stream`) and NDJSON (`application/x-ndjson`) parsing plus
+//! delta assembly for LLM streams.
 //!
-//! 解析器面向"逐 chunk 到达"的输入：chunk 的切口可能落在行中间甚至
-//! 多字节字符中间，所以内部按字节缓冲，凑齐整行才解码。拼装器识别
-//! 三种主流大模型流格式（OpenAI Chat Completions / OpenAI Responses /
-//! Anthropic Messages），从事件里抽出增量文本与 token 用量。
+//! The parser operates on arbitrarily split byte chunks (splits may fall mid-line or mid-UTF-8
+//! sequence), buffering bytes until a complete line arrives. The assembler extracts text deltas,
+//! reasoning/thinking deltas, and token usage across OpenAI Chat Completions, OpenAI Responses,
+//! Anthropic Messages, Google Gemini, DeepSeek/Qwen reasoning, and Ollama NDJSON formats.
 
 use std::borrow::Cow;
 use std::fmt;
@@ -11,30 +12,48 @@ use std::fmt;
 use serde::Deserialize;
 use serde::de::{Deserializer, IgnoredAny, MapAccess, SeqAccess, Visitor};
 
-/// Content-Type 是否为 SSE。参数是完整的头值（可带 `; charset=utf-8` 参数）。
+/// Returns whether the Content-Type header denotes a newline-delimited JSON stream
+/// (e.g. Ollama's `application/x-ndjson`, `application/ndjson`, or `application/jsonl`).
+pub fn is_ndjson(content_type: Option<&str>) -> bool {
+    content_type
+        .and_then(|ct| ct.split(';').next())
+        .map(str::trim)
+        .is_some_and(|mime| {
+            mime.eq_ignore_ascii_case("application/x-ndjson")
+                || mime.eq_ignore_ascii_case("application/ndjson")
+                || mime.eq_ignore_ascii_case("application/jsonl")
+        })
+}
+
+/// Returns whether the Content-Type header denotes an incremental event or NDJSON stream
+/// (`text/event-stream` or NDJSON formats such as Ollama's `application/x-ndjson`).
+/// Accepts a full header value (including `; charset=utf-8` parameters).
 pub fn is_sse(content_type: Option<&str>) -> bool {
     content_type
         .and_then(|ct| ct.split(';').next())
         .map(str::trim)
         .is_some_and(|mime| mime.eq_ignore_ascii_case("text/event-stream"))
+        || is_ndjson(content_type)
 }
 
-/// 一个已派发的 SSE 事件。`id` / `retry` 字段对展示无用，解析时忽略。
+/// A dispatched stream event. SSE `id` / `retry` fields are ignored because they are not needed
+/// for display or LLM delta assembly.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SseEvent {
-    /// `event:` 字段；未指定时为 None（规范默认 "message"，展示层自行决定怎么标）。
+    /// SSE `event:` field; `None` when omitted (default `"message"` per SSE spec) or for NDJSON.
     pub event: Option<String>,
-    /// `data:` 各行以 `\n` 连接后的结果。
+    /// Joined `data:` lines (separated by `\n`) or a raw JSON object line from an NDJSON stream.
     pub data: String,
 }
 
-/// 增量 SSE 解析器：`push` 喂入任意切分的字节，返回本次凑齐的完整事件。
+/// Incremental SSE / NDJSON parser: feed arbitrarily split byte chunks to `push` and receive
+/// every completed event.
 ///
-/// 行界按 `\n` 切（`\r\n` 会剥掉尾部 `\r`）；纯 `\r` 行尾在真实服务里
-/// 几乎不存在，不支持。非 UTF-8 字节按 lossy 处理，不会让整个流失败。
+/// Lines are delimited by `\n` (with optional preceding `\r` stripped). Invalid UTF-8 bytes are
+/// decoded lossily so malformed chunks never fail the stream.
 #[derive(Debug, Default)]
 pub struct SseParser {
-    /// 尚未凑齐一行的字节余量。
+    /// Trailing bytes that have not yet reached a newline.
     buf: Vec<u8>,
     event: Option<String>,
     data: String,
@@ -70,11 +89,16 @@ impl SseParser {
         out
     }
 
-    /// 流结束：按规范未以空行收尾的事件应当丢弃，但真实服务偶尔漏掉最后
-    /// 一个空行，宽容地把残留 data 也派发出来。
+    /// Flushes any unterminated trailing event when the stream ends. Per the SSE spec an event
+    /// without a trailing blank line would be dropped, but real servers occasionally omit the
+    /// final blank line or newline (and NDJSON streams may omit the trailing newline).
     pub fn finish(&mut self) -> Option<SseEvent> {
         if !self.buf.is_empty() {
-            let line = String::from_utf8_lossy(&self.buf);
+            let mut slice = self.buf.as_slice();
+            if slice.last() == Some(&b'\r') {
+                slice = &slice[..slice.len() - 1];
+            }
+            let line = String::from_utf8_lossy(slice);
             let ev = take_line(&mut self.event, &mut self.data, &mut self.has_data, &line);
             self.buf.clear();
             if let Some(ev) = ev {
@@ -94,7 +118,19 @@ fn take_line(
     if line.is_empty() {
         return dispatch(event, data, has_data);
     }
-    // `:` 开头是注释（常被用作 keep-alive）
+    // Support NDJSON streams (such as Ollama `application/x-ndjson`) where each line is a
+    // standalone JSON object without a `data:` prefix or blank-line separator. Valid SSE field
+    // names never start with `{`, so checking when no SSE event is in progress is unambiguous.
+    if !*has_data && event.is_none() {
+        let trimmed = line.trim();
+        if trimmed.starts_with('{') && trimmed.ends_with('}') {
+            return Some(SseEvent {
+                event: None,
+                data: trimmed.to_string(),
+            });
+        }
+    }
+    // Lines beginning with `:` are SSE comments (commonly used as keep-alives).
     let (field, value) = match line.split_once(':') {
         Some((f, v)) => (f, v.strip_prefix(' ').unwrap_or(v)),
         None => (line, ""),
@@ -109,7 +145,7 @@ fn take_line(
             data.push_str(value);
         }
         "event" => *event = Some(value.to_string()),
-        // id / retry / 注释（field 为空）/ 未知字段：忽略
+        // id / retry / comments (empty field) / unknown fields: ignored.
         _ => {}
     }
     None
@@ -131,7 +167,7 @@ fn dispatch(
     })
 }
 
-/// 一次性解析整份响应体（Done 视图的重放路径）。
+/// Parses an entire SSE or NDJSON body in one pass (used when replaying a completed response).
 pub fn parse_all(body: &[u8]) -> Vec<SseEvent> {
     let mut parser = SseParser::new();
     let mut events = parser.push(body);
@@ -139,27 +175,73 @@ pub fn parse_all(body: &[u8]) -> Vec<SseEvent> {
     events
 }
 
-/// 大模型流的 token 用量。两个字段独立可缺：Anthropic 的 input 在
-/// message_start、output 在 message_delta，OpenAI 全在末块。
+/// Token usage reported by an LLM stream. Fields are independent because providers split them
+/// across events (e.g. Anthropic sends input in `message_start` and output in `message_delta`;
+/// Gemini reports `thoughtsTokenCount` alongside prompt and candidate counts).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Usage {
     pub input_tokens: Option<u64>,
     pub output_tokens: Option<u64>,
+    pub reasoning_tokens: Option<u64>,
 }
 
 impl Usage {
     pub fn is_empty(&self) -> bool {
-        self.input_tokens.is_none() && self.output_tokens.is_none()
+        self.input_tokens.is_none()
+            && self.output_tokens.is_none()
+            && self.reasoning_tokens.is_none()
     }
 }
 
-/// delta 拼装器：把大模型流的增量文本事件拼成完整回复，顺带收集 usage。
+/// Outcome of feeding a single event into [`LlmStream::push_delta`].
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct DeltaKind {
+    pub has_text: bool,
+    pub has_reasoning: bool,
+}
+
+impl DeltaKind {
+    /// Returns `true` when either answer text or reasoning arrived in this event.
+    pub fn any(self) -> bool {
+        self.has_text || self.has_reasoning
+    }
+}
+
+/// Formats optional reasoning/thinking and answer text into Markdown suitable for display.
+/// Returns `text` unchanged when `reasoning` is empty so non-reasoning output is untouched.
+pub(crate) fn format_display_markdown(reasoning: &str, text: &str) -> String {
+    if reasoning.is_empty() {
+        return text.to_string();
+    }
+    let mut out = String::with_capacity(reasoning.len() + text.len() + 32);
+    out.push_str("> **Thinking**\n>\n");
+    for (i, line) in reasoning.lines().enumerate() {
+        if i > 0 {
+            out.push('\n');
+        }
+        if line.is_empty() {
+            out.push('>');
+        } else {
+            out.push_str("> ");
+            out.push_str(line);
+        }
+    }
+    if !text.is_empty() {
+        out.push_str("\n\n");
+        out.push_str(text);
+    }
+    out
+}
+
+/// Delta assembler for LLM streams: concatenates incremental answer text and reasoning blocks
+/// while collecting token usage.
 ///
-/// 识别不了的事件（非 JSON、别家格式）静默跳过——拼不出文本时
-/// `text` 为空，展示层退回事件视图。
+/// Unrecognized events (non-JSON or unrelated schemas) are skipped silently so callers can fall
+/// back to the raw event view when no content was extracted.
 #[derive(Debug, Default)]
 pub struct LlmStream {
     pub text: String,
+    pub reasoning: String,
     pub usage: Usage,
 }
 
@@ -168,17 +250,29 @@ impl LlmStream {
         LlmStream::default()
     }
 
-    /// 喂入一个事件；返回它是否携带了非空的增量文本（TTFT 以此为准）。
-    pub fn push(&mut self, event: &SseEvent) -> bool {
+    /// Feeds one event and reports separately whether non-empty answer text and/or reasoning
+    /// arrived. Used by [`crate::llm::MetricsBuilder`] to track both TTFT and first-answer time.
+    pub fn push_delta(&mut self, event: &SseEvent) -> DeltaKind {
         if event.data == "[DONE]" {
-            return false;
+            return DeltaKind::default();
         }
         let Ok(payload) = serde_json::from_str::<SsePayload<'_>>(&event.data) else {
-            return false;
+            return DeltaKind::default();
         };
-        for u in [payload.usage, payload.response, payload.message]
-            .into_iter()
-            .flatten()
+
+        let response_usage = match &payload.response {
+            TopResponse::Usage(u) => Some(*u),
+            _ => None,
+        };
+        let message_usage = payload.message.as_ref().and_then(|m| m.usage);
+        for u in [
+            payload.usage,
+            payload.usage_metadata,
+            response_usage,
+            message_usage,
+        ]
+        .into_iter()
+        .flatten()
         {
             if let Some(n) = u.prompt_tokens.or(u.input_tokens) {
                 self.usage.input_tokens = Some(n);
@@ -186,50 +280,157 @@ impl LlmStream {
             if let Some(n) = u.completion_tokens.or(u.output_tokens) {
                 self.usage.output_tokens = Some(n);
             }
-        }
-        let delta = payload.choices.or(match payload.kind.as_deref() {
-            Some("response.output_text.delta") => match payload.delta {
-                TopDelta::Text(s) => Some(s),
-                _ => None,
-            },
-            Some("content_block_delta") => match payload.delta {
-                TopDelta::ObjText(s) => Some(s),
-                _ => None,
-            },
-            _ => None,
-        });
-        match delta {
-            Some(d) if !d.is_empty() => {
-                self.text.push_str(&d);
-                true
+            if let Some(n) = u.reasoning_tokens {
+                self.usage.reasoning_tokens = Some(n);
             }
-            _ => false,
         }
+        if let Some(n) = payload.prompt_eval_count {
+            self.usage.input_tokens = Some(n);
+        }
+        if let Some(n) = payload.eval_count {
+            self.usage.output_tokens = Some(n);
+        }
+
+        let mut out = DeltaKind::default();
+
+        let text_delta: Option<&str> = payload
+            .choices
+            .content
+            .as_deref()
+            .filter(|s| !s.is_empty())
+            .or_else(|| {
+                (!payload.candidates.text.is_empty()).then_some(payload.candidates.text.as_str())
+            })
+            .or_else(|| match payload.kind.as_deref() {
+                Some("response.output_text.delta") => match &payload.delta {
+                    TopDelta::Text(s) if !s.is_empty() => Some(s.as_ref()),
+                    _ => None,
+                },
+                Some("content_block_delta") => match &payload.delta {
+                    TopDelta::Obj {
+                        kind,
+                        text: Some(s),
+                        ..
+                    } if !s.is_empty() && matches!(kind.as_deref(), None | Some("text_delta")) => {
+                        Some(s.as_ref())
+                    }
+                    _ => None,
+                },
+                _ => None,
+            })
+            .or_else(|| {
+                payload
+                    .message
+                    .as_ref()
+                    .and_then(|m| m.content.as_deref())
+                    .filter(|s| !s.is_empty())
+            })
+            .or_else(|| match &payload.response {
+                TopResponse::Text(s) if !s.is_empty() => Some(s.as_ref()),
+                _ => None,
+            });
+
+        if let Some(t) = text_delta {
+            self.text.push_str(t);
+            out.has_text = true;
+        }
+
+        let reasoning_delta: Option<&str> = payload
+            .choices
+            .reasoning_text()
+            .or_else(|| {
+                (!payload.candidates.reasoning.is_empty())
+                    .then_some(payload.candidates.reasoning.as_str())
+            })
+            .or_else(|| match payload.kind.as_deref() {
+                Some("response.reasoning_summary_text.delta" | "response.reasoning_text.delta") => {
+                    match &payload.delta {
+                        TopDelta::Text(s) if !s.is_empty() => Some(s.as_ref()),
+                        _ => None,
+                    }
+                }
+                Some("content_block_delta") => match &payload.delta {
+                    TopDelta::Obj {
+                        kind,
+                        thinking: Some(s),
+                        ..
+                    } if !s.is_empty() && kind.as_deref() == Some("thinking_delta") => {
+                        Some(s.as_ref())
+                    }
+                    _ => None,
+                },
+                _ => None,
+            })
+            .or_else(|| {
+                payload
+                    .message
+                    .as_ref()
+                    .and_then(|m| m.thinking.as_deref())
+                    .filter(|s| !s.is_empty())
+            })
+            .or_else(|| payload.thinking.as_deref().filter(|s| !s.is_empty()));
+
+        if let Some(r) = reasoning_delta {
+            self.reasoning.push_str(r);
+            out.has_reasoning = true;
+        }
+
+        out
+    }
+
+    /// Feeds one event; returns `true` when non-empty answer text or reasoning arrived
+    /// (TTFT is anchored to the first returning `true`).
+    pub fn push(&mut self, event: &SseEvent) -> bool {
+        self.push_delta(event).any()
     }
 
     pub fn has_text(&self) -> bool {
         !self.text.is_empty()
     }
+
+    pub fn has_reasoning(&self) -> bool {
+        !self.reasoning.is_empty()
+    }
+
+    pub fn has_content(&self) -> bool {
+        !self.text.is_empty() || !self.reasoning.is_empty()
+    }
+
+    /// Renders accumulated reasoning (if any) followed by answer text as Markdown.
+    /// Returns `self.text` unchanged when no reasoning was received.
+    pub fn display_markdown(&self) -> String {
+        format_display_markdown(&self.reasoning, &self.text)
+    }
 }
 
-/// Minimal zero-DOM representation of supported LLM SSE event payloads.
+/// Minimal zero-DOM representation of supported LLM stream event payloads.
 /// Unknown keys are skipped via `serde`, and mismatched field types are tolerated silently so
 /// non-LLM JSON events never fail parsing of valid sibling fields.
 #[derive(Default, Deserialize)]
 #[serde(default)]
 struct SsePayload<'a> {
-    #[serde(borrow, deserialize_with = "de_first_choice_content")]
-    choices: Option<Cow<'a, str>>,
+    #[serde(borrow, deserialize_with = "de_first_choice")]
+    choices: ChoiceDelta<'a>,
+    #[serde(deserialize_with = "de_first_candidate")]
+    candidates: CandidateParts,
     #[serde(rename = "type", borrow, deserialize_with = "de_opt_str")]
     kind: Option<Cow<'a, str>>,
     #[serde(borrow, deserialize_with = "de_top_delta")]
     delta: TopDelta<'a>,
     #[serde(deserialize_with = "de_opt_usage")]
     usage: Option<UsageFields>,
-    #[serde(deserialize_with = "de_opt_usage_holder")]
-    response: Option<UsageFields>,
-    #[serde(deserialize_with = "de_opt_usage_holder")]
-    message: Option<UsageFields>,
+    #[serde(rename = "usageMetadata", deserialize_with = "de_opt_gemini_usage")]
+    usage_metadata: Option<UsageFields>,
+    #[serde(borrow, deserialize_with = "de_top_response")]
+    response: TopResponse<'a>,
+    #[serde(borrow, deserialize_with = "de_opt_message")]
+    message: Option<MessageFields<'a>>,
+    #[serde(borrow, deserialize_with = "de_opt_str")]
+    thinking: Option<Cow<'a, str>>,
+    #[serde(deserialize_with = "de_opt_u64")]
+    prompt_eval_count: Option<u64>,
+    #[serde(deserialize_with = "de_opt_u64")]
+    eval_count: Option<u64>,
 }
 
 #[derive(Default, Clone, Copy)]
@@ -238,6 +439,31 @@ struct UsageFields {
     input_tokens: Option<u64>,
     completion_tokens: Option<u64>,
     output_tokens: Option<u64>,
+    reasoning_tokens: Option<u64>,
+}
+
+#[derive(Default)]
+struct ChoiceDelta<'a> {
+    content: Option<Cow<'a, str>>,
+    reasoning_content: Option<Cow<'a, str>>,
+    reasoning: Option<Cow<'a, str>>,
+}
+
+impl ChoiceDelta<'_> {
+    /// Prefers `reasoning_content` over `reasoning` so proxies that mirror both keys with
+    /// identical text do not duplicate the reasoning delta.
+    fn reasoning_text(&self) -> Option<&str> {
+        self.reasoning_content
+            .as_deref()
+            .filter(|s| !s.is_empty())
+            .or_else(|| self.reasoning.as_deref().filter(|s| !s.is_empty()))
+    }
+}
+
+#[derive(Default)]
+struct CandidateParts {
+    text: String,
+    reasoning: String,
 }
 
 #[derive(Default)]
@@ -246,8 +472,32 @@ enum TopDelta<'a> {
     None,
     /// OpenAI Responses: `"delta": "text"`
     Text(Cow<'a, str>),
-    /// Anthropic Messages: `"delta": { "text": "..." }`
-    ObjText(Cow<'a, str>),
+    /// Anthropic Messages: `"delta": { "type": "text_delta" | "thinking_delta", ... }`
+    Obj {
+        kind: Option<Cow<'a, str>>,
+        text: Option<Cow<'a, str>>,
+        thinking: Option<Cow<'a, str>>,
+    },
+}
+
+#[derive(Default)]
+enum TopResponse<'a> {
+    #[default]
+    None,
+    /// Ollama `/api/generate`: `"response": "chunk"`
+    Text(Cow<'a, str>),
+    /// OpenAI Responses: `"response": { "usage": { ... } }`
+    Usage(UsageFields),
+}
+
+#[derive(Default)]
+struct MessageFields<'a> {
+    /// Anthropic `message_start`: `"message": { "usage": { ... } }`
+    usage: Option<UsageFields>,
+    /// Ollama `/api/chat`: `"message": { "content": "..." }`
+    content: Option<Cow<'a, str>>,
+    /// Ollama `/api/chat` thinking models: `"message": { "thinking": "..." }`
+    thinking: Option<Cow<'a, str>>,
 }
 
 fn drain_seq<'de, A: SeqAccess<'de>>(mut seq: A) -> Result<(), A::Error> {
@@ -342,11 +592,56 @@ fn de_opt_u64<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<u64>,
     deserializer.deserialize_any(OptU64Visitor)
 }
 
+fn de_tolerant_bool<'de, D: Deserializer<'de>>(deserializer: D) -> Result<bool, D::Error> {
+    struct BoolVisitor;
+    impl<'de> Visitor<'de> for BoolVisitor {
+        type Value = bool;
+        fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+            f.write_str("optional bool")
+        }
+        fn visit_bool<E>(self, v: bool) -> Result<Self::Value, E> {
+            Ok(v)
+        }
+        fn visit_unit<E>(self) -> Result<Self::Value, E> {
+            Ok(false)
+        }
+        fn visit_i64<E>(self, _: i64) -> Result<Self::Value, E> {
+            Ok(false)
+        }
+        fn visit_u64<E>(self, _: u64) -> Result<Self::Value, E> {
+            Ok(false)
+        }
+        fn visit_f64<E>(self, _: f64) -> Result<Self::Value, E> {
+            Ok(false)
+        }
+        fn visit_str<E>(self, _: &str) -> Result<Self::Value, E> {
+            Ok(false)
+        }
+        fn visit_seq<A: SeqAccess<'de>>(self, seq: A) -> Result<Self::Value, A::Error> {
+            drain_seq(seq)?;
+            Ok(false)
+        }
+        fn visit_map<A: MapAccess<'de>>(self, map: A) -> Result<Self::Value, A::Error> {
+            drain_map(map)?;
+            Ok(false)
+        }
+    }
+    deserializer.deserialize_any(BoolVisitor)
+}
+
 struct TolerantU64(Option<u64>);
 
 impl<'de> Deserialize<'de> for TolerantU64 {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         de_opt_u64(deserializer).map(TolerantU64)
+    }
+}
+
+struct TolerantBool(bool);
+
+impl<'de> Deserialize<'de> for TolerantBool {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        de_tolerant_bool(deserializer).map(TolerantBool)
     }
 }
 
@@ -382,6 +677,55 @@ impl<'de> Deserialize<'de> for BorrowedKey<'de> {
     }
 }
 
+/// Reads `reasoning_tokens` from OpenAI `completion_tokens_details` / `output_tokens_details`.
+struct TolerantReasoningDetails(Option<u64>);
+
+impl<'de> Deserialize<'de> for TolerantReasoningDetails {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct DetailsVisitor;
+        impl<'de> Visitor<'de> for DetailsVisitor {
+            type Value = TolerantReasoningDetails;
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("optional token details object")
+            }
+            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+                let mut reasoning = None;
+                while let Some(key) = map.next_key::<BorrowedKey<'de>>()? {
+                    if key.0.as_ref() == "reasoning_tokens" {
+                        reasoning = map.next_value::<TolerantU64>()?.0;
+                    } else {
+                        let _ = map.next_value::<IgnoredAny>()?;
+                    }
+                }
+                Ok(TolerantReasoningDetails(reasoning))
+            }
+            fn visit_unit<E>(self) -> Result<Self::Value, E> {
+                Ok(TolerantReasoningDetails(None))
+            }
+            fn visit_bool<E>(self, _: bool) -> Result<Self::Value, E> {
+                Ok(TolerantReasoningDetails(None))
+            }
+            fn visit_i64<E>(self, _: i64) -> Result<Self::Value, E> {
+                Ok(TolerantReasoningDetails(None))
+            }
+            fn visit_u64<E>(self, _: u64) -> Result<Self::Value, E> {
+                Ok(TolerantReasoningDetails(None))
+            }
+            fn visit_f64<E>(self, _: f64) -> Result<Self::Value, E> {
+                Ok(TolerantReasoningDetails(None))
+            }
+            fn visit_str<E>(self, _: &str) -> Result<Self::Value, E> {
+                Ok(TolerantReasoningDetails(None))
+            }
+            fn visit_seq<A: SeqAccess<'de>>(self, seq: A) -> Result<Self::Value, A::Error> {
+                drain_seq(seq)?;
+                Ok(TolerantReasoningDetails(None))
+            }
+        }
+        deserializer.deserialize_any(DetailsVisitor)
+    }
+}
+
 fn de_opt_usage<'de, D: Deserializer<'de>>(
     deserializer: D,
 ) -> Result<Option<UsageFields>, D::Error> {
@@ -401,6 +745,16 @@ fn de_opt_usage<'de, D: Deserializer<'de>>(
                         usage.completion_tokens = map.next_value::<TolerantU64>()?.0;
                     }
                     "output_tokens" => usage.output_tokens = map.next_value::<TolerantU64>()?.0,
+                    "reasoning_tokens" => {
+                        if let Some(n) = map.next_value::<TolerantU64>()?.0 {
+                            usage.reasoning_tokens = Some(n);
+                        }
+                    }
+                    "completion_tokens_details" | "output_tokens_details" => {
+                        if let Some(n) = map.next_value::<TolerantReasoningDetails>()?.0 {
+                            usage.reasoning_tokens = Some(n);
+                        }
+                    }
                     _ => {
                         let _ = map.next_value::<IgnoredAny>()?;
                     }
@@ -434,33 +788,32 @@ fn de_opt_usage<'de, D: Deserializer<'de>>(
     deserializer.deserialize_any(OptUsageVisitor)
 }
 
-struct TolerantUsage(Option<UsageFields>);
-
-impl<'de> Deserialize<'de> for TolerantUsage {
-    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        de_opt_usage(deserializer).map(TolerantUsage)
-    }
-}
-
-fn de_opt_usage_holder<'de, D: Deserializer<'de>>(
+fn de_opt_gemini_usage<'de, D: Deserializer<'de>>(
     deserializer: D,
 ) -> Result<Option<UsageFields>, D::Error> {
-    struct HolderVisitor;
-    impl<'de> Visitor<'de> for HolderVisitor {
+    struct GeminiUsageVisitor;
+    impl<'de> Visitor<'de> for GeminiUsageVisitor {
         type Value = Option<UsageFields>;
         fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-            f.write_str("optional object containing usage")
+            f.write_str("optional Gemini usageMetadata object")
         }
         fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
-            let mut usage = None;
+            let mut usage = UsageFields::default();
             while let Some(key) = map.next_key::<BorrowedKey<'de>>()? {
-                if key.0.as_ref() == "usage" {
-                    usage = map.next_value::<TolerantUsage>()?.0;
-                } else {
-                    let _ = map.next_value::<IgnoredAny>()?;
+                match key.0.as_ref() {
+                    "promptTokenCount" => usage.input_tokens = map.next_value::<TolerantU64>()?.0,
+                    "candidatesTokenCount" => {
+                        usage.output_tokens = map.next_value::<TolerantU64>()?.0;
+                    }
+                    "thoughtsTokenCount" => {
+                        usage.reasoning_tokens = map.next_value::<TolerantU64>()?.0;
+                    }
+                    _ => {
+                        let _ = map.next_value::<IgnoredAny>()?;
+                    }
                 }
             }
-            Ok(usage)
+            Ok(Some(usage))
         }
         fn visit_unit<E>(self) -> Result<Self::Value, E> {
             Ok(None)
@@ -485,120 +838,94 @@ fn de_opt_usage_holder<'de, D: Deserializer<'de>>(
             Ok(None)
         }
     }
-    deserializer.deserialize_any(HolderVisitor)
+    deserializer.deserialize_any(GeminiUsageVisitor)
 }
 
-struct ChoiceDeltaContent<'a>(Option<Cow<'a, str>>);
+struct TolerantUsage(Option<UsageFields>);
 
-impl<'de> Deserialize<'de> for ChoiceDeltaContent<'de> {
+impl<'de> Deserialize<'de> for TolerantUsage {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        struct DeltaVisitor;
-        impl<'de> Visitor<'de> for DeltaVisitor {
-            type Value = ChoiceDeltaContent<'de>;
-            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-                f.write_str("choice delta object")
-            }
-            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
-                let mut content = None;
-                while let Some(key) = map.next_key::<BorrowedKey<'de>>()? {
-                    if key.0.as_ref() == "content" {
-                        content = map.next_value::<TolerantStr<'de>>()?.0;
-                    } else {
-                        let _ = map.next_value::<IgnoredAny>()?;
-                    }
-                }
-                Ok(ChoiceDeltaContent(content))
-            }
-            fn visit_unit<E>(self) -> Result<Self::Value, E> {
-                Ok(ChoiceDeltaContent(None))
-            }
-            fn visit_bool<E>(self, _: bool) -> Result<Self::Value, E> {
-                Ok(ChoiceDeltaContent(None))
-            }
-            fn visit_i64<E>(self, _: i64) -> Result<Self::Value, E> {
-                Ok(ChoiceDeltaContent(None))
-            }
-            fn visit_u64<E>(self, _: u64) -> Result<Self::Value, E> {
-                Ok(ChoiceDeltaContent(None))
-            }
-            fn visit_f64<E>(self, _: f64) -> Result<Self::Value, E> {
-                Ok(ChoiceDeltaContent(None))
-            }
-            fn visit_str<E>(self, _: &str) -> Result<Self::Value, E> {
-                Ok(ChoiceDeltaContent(None))
-            }
-            fn visit_seq<A: SeqAccess<'de>>(self, seq: A) -> Result<Self::Value, A::Error> {
-                drain_seq(seq)?;
-                Ok(ChoiceDeltaContent(None))
-            }
-        }
-        deserializer.deserialize_any(DeltaVisitor)
+        de_opt_usage(deserializer).map(TolerantUsage)
     }
 }
 
-struct FirstChoice<'a>(Option<Cow<'a, str>>);
-
-impl<'de> Deserialize<'de> for FirstChoice<'de> {
-    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        struct ChoiceVisitor;
-        impl<'de> Visitor<'de> for ChoiceVisitor {
-            type Value = FirstChoice<'de>;
-            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-                f.write_str("choice object")
-            }
-            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
-                let mut content = None;
-                while let Some(key) = map.next_key::<BorrowedKey<'de>>()? {
-                    if key.0.as_ref() == "delta" {
-                        content = map.next_value::<ChoiceDeltaContent<'de>>()?.0;
-                    } else {
-                        let _ = map.next_value::<IgnoredAny>()?;
-                    }
-                }
-                Ok(FirstChoice(content))
-            }
-            fn visit_unit<E>(self) -> Result<Self::Value, E> {
-                Ok(FirstChoice(None))
-            }
-            fn visit_bool<E>(self, _: bool) -> Result<Self::Value, E> {
-                Ok(FirstChoice(None))
-            }
-            fn visit_i64<E>(self, _: i64) -> Result<Self::Value, E> {
-                Ok(FirstChoice(None))
-            }
-            fn visit_u64<E>(self, _: u64) -> Result<Self::Value, E> {
-                Ok(FirstChoice(None))
-            }
-            fn visit_f64<E>(self, _: f64) -> Result<Self::Value, E> {
-                Ok(FirstChoice(None))
-            }
-            fn visit_str<E>(self, _: &str) -> Result<Self::Value, E> {
-                Ok(FirstChoice(None))
-            }
-            fn visit_seq<A: SeqAccess<'de>>(self, seq: A) -> Result<Self::Value, A::Error> {
-                drain_seq(seq)?;
-                Ok(FirstChoice(None))
-            }
-        }
-        deserializer.deserialize_any(ChoiceVisitor)
-    }
-}
-
-fn de_first_choice_content<'de, D: Deserializer<'de>>(
+fn de_top_response<'de, D: Deserializer<'de>>(
     deserializer: D,
-) -> Result<Option<Cow<'de, str>>, D::Error> {
-    struct ChoicesVisitor;
-    impl<'de> Visitor<'de> for ChoicesVisitor {
-        type Value = Option<Cow<'de, str>>;
+) -> Result<TopResponse<'de>, D::Error> {
+    struct TopResponseVisitor;
+    impl<'de> Visitor<'de> for TopResponseVisitor {
+        type Value = TopResponse<'de>;
         fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-            f.write_str("choices array")
+            f.write_str("Ollama response string or OpenAI Responses object")
         }
-        fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
-            let first = seq
-                .next_element::<FirstChoice<'de>>()?
-                .and_then(|choice| choice.0);
+        fn visit_borrowed_str<E>(self, v: &'de str) -> Result<Self::Value, E> {
+            Ok(TopResponse::Text(Cow::Borrowed(v)))
+        }
+        fn visit_str<E>(self, v: &str) -> Result<Self::Value, E> {
+            Ok(TopResponse::Text(Cow::Owned(v.to_owned())))
+        }
+        fn visit_string<E>(self, v: String) -> Result<Self::Value, E> {
+            Ok(TopResponse::Text(Cow::Owned(v)))
+        }
+        fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+            let mut usage = None;
+            while let Some(key) = map.next_key::<BorrowedKey<'de>>()? {
+                if key.0.as_ref() == "usage" {
+                    usage = map.next_value::<TolerantUsage>()?.0;
+                } else {
+                    let _ = map.next_value::<IgnoredAny>()?;
+                }
+            }
+            Ok(match usage {
+                Some(u) => TopResponse::Usage(u),
+                None => TopResponse::None,
+            })
+        }
+        fn visit_unit<E>(self) -> Result<Self::Value, E> {
+            Ok(TopResponse::None)
+        }
+        fn visit_bool<E>(self, _: bool) -> Result<Self::Value, E> {
+            Ok(TopResponse::None)
+        }
+        fn visit_i64<E>(self, _: i64) -> Result<Self::Value, E> {
+            Ok(TopResponse::None)
+        }
+        fn visit_u64<E>(self, _: u64) -> Result<Self::Value, E> {
+            Ok(TopResponse::None)
+        }
+        fn visit_f64<E>(self, _: f64) -> Result<Self::Value, E> {
+            Ok(TopResponse::None)
+        }
+        fn visit_seq<A: SeqAccess<'de>>(self, seq: A) -> Result<Self::Value, A::Error> {
             drain_seq(seq)?;
-            Ok(first)
+            Ok(TopResponse::None)
+        }
+    }
+    deserializer.deserialize_any(TopResponseVisitor)
+}
+
+fn de_opt_message<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<MessageFields<'de>>, D::Error> {
+    struct MessageVisitor;
+    impl<'de> Visitor<'de> for MessageVisitor {
+        type Value = Option<MessageFields<'de>>;
+        fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+            f.write_str("optional message object")
+        }
+        fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+            let mut msg = MessageFields::default();
+            while let Some(key) = map.next_key::<BorrowedKey<'de>>()? {
+                match key.0.as_ref() {
+                    "usage" => msg.usage = map.next_value::<TolerantUsage>()?.0,
+                    "content" => msg.content = map.next_value::<TolerantStr<'de>>()?.0,
+                    "thinking" => msg.thinking = map.next_value::<TolerantStr<'de>>()?.0,
+                    _ => {
+                        let _ = map.next_value::<IgnoredAny>()?;
+                    }
+                }
+            }
+            Ok(Some(msg))
         }
         fn visit_unit<E>(self) -> Result<Self::Value, E> {
             Ok(None)
@@ -618,12 +945,397 @@ fn de_first_choice_content<'de, D: Deserializer<'de>>(
         fn visit_str<E>(self, _: &str) -> Result<Self::Value, E> {
             Ok(None)
         }
-        fn visit_map<A: MapAccess<'de>>(self, map: A) -> Result<Self::Value, A::Error> {
-            drain_map(map)?;
+        fn visit_seq<A: SeqAccess<'de>>(self, seq: A) -> Result<Self::Value, A::Error> {
+            drain_seq(seq)?;
             Ok(None)
         }
     }
+    deserializer.deserialize_any(MessageVisitor)
+}
+
+impl<'de> Deserialize<'de> for ChoiceDelta<'de> {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct DeltaVisitor;
+        impl<'de> Visitor<'de> for DeltaVisitor {
+            type Value = ChoiceDelta<'de>;
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("choice delta object")
+            }
+            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+                let mut delta = ChoiceDelta::default();
+                while let Some(key) = map.next_key::<BorrowedKey<'de>>()? {
+                    match key.0.as_ref() {
+                        "content" => delta.content = map.next_value::<TolerantStr<'de>>()?.0,
+                        "reasoning_content" => {
+                            delta.reasoning_content = map.next_value::<TolerantStr<'de>>()?.0;
+                        }
+                        "reasoning" => delta.reasoning = map.next_value::<TolerantStr<'de>>()?.0,
+                        _ => {
+                            let _ = map.next_value::<IgnoredAny>()?;
+                        }
+                    }
+                }
+                Ok(delta)
+            }
+            fn visit_unit<E>(self) -> Result<Self::Value, E> {
+                Ok(ChoiceDelta::default())
+            }
+            fn visit_bool<E>(self, _: bool) -> Result<Self::Value, E> {
+                Ok(ChoiceDelta::default())
+            }
+            fn visit_i64<E>(self, _: i64) -> Result<Self::Value, E> {
+                Ok(ChoiceDelta::default())
+            }
+            fn visit_u64<E>(self, _: u64) -> Result<Self::Value, E> {
+                Ok(ChoiceDelta::default())
+            }
+            fn visit_f64<E>(self, _: f64) -> Result<Self::Value, E> {
+                Ok(ChoiceDelta::default())
+            }
+            fn visit_str<E>(self, _: &str) -> Result<Self::Value, E> {
+                Ok(ChoiceDelta::default())
+            }
+            fn visit_seq<A: SeqAccess<'de>>(self, seq: A) -> Result<Self::Value, A::Error> {
+                drain_seq(seq)?;
+                Ok(ChoiceDelta::default())
+            }
+        }
+        deserializer.deserialize_any(DeltaVisitor)
+    }
+}
+
+struct FirstChoice<'a>(ChoiceDelta<'a>);
+
+impl<'de> Deserialize<'de> for FirstChoice<'de> {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct ChoiceVisitor;
+        impl<'de> Visitor<'de> for ChoiceVisitor {
+            type Value = FirstChoice<'de>;
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("choice object")
+            }
+            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+                let mut delta = ChoiceDelta::default();
+                while let Some(key) = map.next_key::<BorrowedKey<'de>>()? {
+                    if key.0.as_ref() == "delta" {
+                        delta = map.next_value::<ChoiceDelta<'de>>()?;
+                    } else {
+                        let _ = map.next_value::<IgnoredAny>()?;
+                    }
+                }
+                Ok(FirstChoice(delta))
+            }
+            fn visit_unit<E>(self) -> Result<Self::Value, E> {
+                Ok(FirstChoice(ChoiceDelta::default()))
+            }
+            fn visit_bool<E>(self, _: bool) -> Result<Self::Value, E> {
+                Ok(FirstChoice(ChoiceDelta::default()))
+            }
+            fn visit_i64<E>(self, _: i64) -> Result<Self::Value, E> {
+                Ok(FirstChoice(ChoiceDelta::default()))
+            }
+            fn visit_u64<E>(self, _: u64) -> Result<Self::Value, E> {
+                Ok(FirstChoice(ChoiceDelta::default()))
+            }
+            fn visit_f64<E>(self, _: f64) -> Result<Self::Value, E> {
+                Ok(FirstChoice(ChoiceDelta::default()))
+            }
+            fn visit_str<E>(self, _: &str) -> Result<Self::Value, E> {
+                Ok(FirstChoice(ChoiceDelta::default()))
+            }
+            fn visit_seq<A: SeqAccess<'de>>(self, seq: A) -> Result<Self::Value, A::Error> {
+                drain_seq(seq)?;
+                Ok(FirstChoice(ChoiceDelta::default()))
+            }
+        }
+        deserializer.deserialize_any(ChoiceVisitor)
+    }
+}
+
+fn de_first_choice<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<ChoiceDelta<'de>, D::Error> {
+    struct ChoicesVisitor;
+    impl<'de> Visitor<'de> for ChoicesVisitor {
+        type Value = ChoiceDelta<'de>;
+        fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+            f.write_str("choices array")
+        }
+        fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
+            let first = seq
+                .next_element::<FirstChoice<'de>>()?
+                .map(|choice| choice.0)
+                .unwrap_or_default();
+            drain_seq(seq)?;
+            Ok(first)
+        }
+        fn visit_unit<E>(self) -> Result<Self::Value, E> {
+            Ok(ChoiceDelta::default())
+        }
+        fn visit_bool<E>(self, _: bool) -> Result<Self::Value, E> {
+            Ok(ChoiceDelta::default())
+        }
+        fn visit_i64<E>(self, _: i64) -> Result<Self::Value, E> {
+            Ok(ChoiceDelta::default())
+        }
+        fn visit_u64<E>(self, _: u64) -> Result<Self::Value, E> {
+            Ok(ChoiceDelta::default())
+        }
+        fn visit_f64<E>(self, _: f64) -> Result<Self::Value, E> {
+            Ok(ChoiceDelta::default())
+        }
+        fn visit_str<E>(self, _: &str) -> Result<Self::Value, E> {
+            Ok(ChoiceDelta::default())
+        }
+        fn visit_map<A: MapAccess<'de>>(self, map: A) -> Result<Self::Value, A::Error> {
+            drain_map(map)?;
+            Ok(ChoiceDelta::default())
+        }
+    }
     deserializer.deserialize_any(ChoicesVisitor)
+}
+
+#[derive(Default)]
+struct GeminiPart<'a> {
+    text: Option<Cow<'a, str>>,
+    thought: bool,
+}
+
+impl<'de> Deserialize<'de> for GeminiPart<'de> {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct PartVisitor;
+        impl<'de> Visitor<'de> for PartVisitor {
+            type Value = GeminiPart<'de>;
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("Gemini part object")
+            }
+            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+                let mut part = GeminiPart::default();
+                while let Some(key) = map.next_key::<BorrowedKey<'de>>()? {
+                    match key.0.as_ref() {
+                        "text" => part.text = map.next_value::<TolerantStr<'de>>()?.0,
+                        "thought" => part.thought = map.next_value::<TolerantBool>()?.0,
+                        _ => {
+                            let _ = map.next_value::<IgnoredAny>()?;
+                        }
+                    }
+                }
+                Ok(part)
+            }
+            fn visit_unit<E>(self) -> Result<Self::Value, E> {
+                Ok(GeminiPart::default())
+            }
+            fn visit_bool<E>(self, _: bool) -> Result<Self::Value, E> {
+                Ok(GeminiPart::default())
+            }
+            fn visit_i64<E>(self, _: i64) -> Result<Self::Value, E> {
+                Ok(GeminiPart::default())
+            }
+            fn visit_u64<E>(self, _: u64) -> Result<Self::Value, E> {
+                Ok(GeminiPart::default())
+            }
+            fn visit_f64<E>(self, _: f64) -> Result<Self::Value, E> {
+                Ok(GeminiPart::default())
+            }
+            fn visit_str<E>(self, _: &str) -> Result<Self::Value, E> {
+                Ok(GeminiPart::default())
+            }
+            fn visit_seq<A: SeqAccess<'de>>(self, seq: A) -> Result<Self::Value, A::Error> {
+                drain_seq(seq)?;
+                Ok(GeminiPart::default())
+            }
+        }
+        deserializer.deserialize_any(PartVisitor)
+    }
+}
+
+impl<'de> Deserialize<'de> for CandidateParts {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct PartsVisitor;
+        impl<'de> Visitor<'de> for PartsVisitor {
+            type Value = CandidateParts;
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("Gemini parts array")
+            }
+            fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
+                let mut out = CandidateParts::default();
+                while let Some(part) = seq.next_element::<GeminiPart<'de>>()? {
+                    if let Some(t) = part.text
+                        && !t.is_empty()
+                    {
+                        if part.thought {
+                            out.reasoning.push_str(&t);
+                        } else {
+                            out.text.push_str(&t);
+                        }
+                    }
+                }
+                Ok(out)
+            }
+            fn visit_unit<E>(self) -> Result<Self::Value, E> {
+                Ok(CandidateParts::default())
+            }
+            fn visit_bool<E>(self, _: bool) -> Result<Self::Value, E> {
+                Ok(CandidateParts::default())
+            }
+            fn visit_i64<E>(self, _: i64) -> Result<Self::Value, E> {
+                Ok(CandidateParts::default())
+            }
+            fn visit_u64<E>(self, _: u64) -> Result<Self::Value, E> {
+                Ok(CandidateParts::default())
+            }
+            fn visit_f64<E>(self, _: f64) -> Result<Self::Value, E> {
+                Ok(CandidateParts::default())
+            }
+            fn visit_str<E>(self, _: &str) -> Result<Self::Value, E> {
+                Ok(CandidateParts::default())
+            }
+            fn visit_map<A: MapAccess<'de>>(self, map: A) -> Result<Self::Value, A::Error> {
+                drain_map(map)?;
+                Ok(CandidateParts::default())
+            }
+        }
+        deserializer.deserialize_any(PartsVisitor)
+    }
+}
+
+struct CandidateContent(CandidateParts);
+
+impl<'de> Deserialize<'de> for CandidateContent {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct ContentVisitor;
+        impl<'de> Visitor<'de> for ContentVisitor {
+            type Value = CandidateContent;
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("Gemini content object")
+            }
+            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+                let mut parts = CandidateParts::default();
+                while let Some(key) = map.next_key::<BorrowedKey<'de>>()? {
+                    if key.0.as_ref() == "parts" {
+                        parts = map.next_value::<CandidateParts>()?;
+                    } else {
+                        let _ = map.next_value::<IgnoredAny>()?;
+                    }
+                }
+                Ok(CandidateContent(parts))
+            }
+            fn visit_unit<E>(self) -> Result<Self::Value, E> {
+                Ok(CandidateContent(CandidateParts::default()))
+            }
+            fn visit_bool<E>(self, _: bool) -> Result<Self::Value, E> {
+                Ok(CandidateContent(CandidateParts::default()))
+            }
+            fn visit_i64<E>(self, _: i64) -> Result<Self::Value, E> {
+                Ok(CandidateContent(CandidateParts::default()))
+            }
+            fn visit_u64<E>(self, _: u64) -> Result<Self::Value, E> {
+                Ok(CandidateContent(CandidateParts::default()))
+            }
+            fn visit_f64<E>(self, _: f64) -> Result<Self::Value, E> {
+                Ok(CandidateContent(CandidateParts::default()))
+            }
+            fn visit_str<E>(self, _: &str) -> Result<Self::Value, E> {
+                Ok(CandidateContent(CandidateParts::default()))
+            }
+            fn visit_seq<A: SeqAccess<'de>>(self, seq: A) -> Result<Self::Value, A::Error> {
+                drain_seq(seq)?;
+                Ok(CandidateContent(CandidateParts::default()))
+            }
+        }
+        deserializer.deserialize_any(ContentVisitor)
+    }
+}
+
+struct FirstCandidate(CandidateParts);
+
+impl<'de> Deserialize<'de> for FirstCandidate {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct CandidateVisitor;
+        impl<'de> Visitor<'de> for CandidateVisitor {
+            type Value = FirstCandidate;
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("Gemini candidate object")
+            }
+            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+                let mut parts = CandidateParts::default();
+                while let Some(key) = map.next_key::<BorrowedKey<'de>>()? {
+                    if key.0.as_ref() == "content" {
+                        parts = map.next_value::<CandidateContent>()?.0;
+                    } else {
+                        let _ = map.next_value::<IgnoredAny>()?;
+                    }
+                }
+                Ok(FirstCandidate(parts))
+            }
+            fn visit_unit<E>(self) -> Result<Self::Value, E> {
+                Ok(FirstCandidate(CandidateParts::default()))
+            }
+            fn visit_bool<E>(self, _: bool) -> Result<Self::Value, E> {
+                Ok(FirstCandidate(CandidateParts::default()))
+            }
+            fn visit_i64<E>(self, _: i64) -> Result<Self::Value, E> {
+                Ok(FirstCandidate(CandidateParts::default()))
+            }
+            fn visit_u64<E>(self, _: u64) -> Result<Self::Value, E> {
+                Ok(FirstCandidate(CandidateParts::default()))
+            }
+            fn visit_f64<E>(self, _: f64) -> Result<Self::Value, E> {
+                Ok(FirstCandidate(CandidateParts::default()))
+            }
+            fn visit_str<E>(self, _: &str) -> Result<Self::Value, E> {
+                Ok(FirstCandidate(CandidateParts::default()))
+            }
+            fn visit_seq<A: SeqAccess<'de>>(self, seq: A) -> Result<Self::Value, A::Error> {
+                drain_seq(seq)?;
+                Ok(FirstCandidate(CandidateParts::default()))
+            }
+        }
+        deserializer.deserialize_any(CandidateVisitor)
+    }
+}
+
+fn de_first_candidate<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<CandidateParts, D::Error> {
+    struct CandidatesVisitor;
+    impl<'de> Visitor<'de> for CandidatesVisitor {
+        type Value = CandidateParts;
+        fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+            f.write_str("Gemini candidates array")
+        }
+        fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
+            let first = seq
+                .next_element::<FirstCandidate>()?
+                .map(|c| c.0)
+                .unwrap_or_default();
+            drain_seq(seq)?;
+            Ok(first)
+        }
+        fn visit_unit<E>(self) -> Result<Self::Value, E> {
+            Ok(CandidateParts::default())
+        }
+        fn visit_bool<E>(self, _: bool) -> Result<Self::Value, E> {
+            Ok(CandidateParts::default())
+        }
+        fn visit_i64<E>(self, _: i64) -> Result<Self::Value, E> {
+            Ok(CandidateParts::default())
+        }
+        fn visit_u64<E>(self, _: u64) -> Result<Self::Value, E> {
+            Ok(CandidateParts::default())
+        }
+        fn visit_f64<E>(self, _: f64) -> Result<Self::Value, E> {
+            Ok(CandidateParts::default())
+        }
+        fn visit_str<E>(self, _: &str) -> Result<Self::Value, E> {
+            Ok(CandidateParts::default())
+        }
+        fn visit_map<A: MapAccess<'de>>(self, map: A) -> Result<Self::Value, A::Error> {
+            drain_map(map)?;
+            Ok(CandidateParts::default())
+        }
+    }
+    deserializer.deserialize_any(CandidatesVisitor)
 }
 
 fn de_top_delta<'de, D: Deserializer<'de>>(deserializer: D) -> Result<TopDelta<'de>, D::Error> {
@@ -643,18 +1355,28 @@ fn de_top_delta<'de, D: Deserializer<'de>>(deserializer: D) -> Result<TopDelta<'
             Ok(TopDelta::Text(Cow::Owned(v)))
         }
         fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+            let mut kind = None;
             let mut text = None;
+            let mut thinking = None;
             while let Some(key) = map.next_key::<BorrowedKey<'de>>()? {
-                if key.0.as_ref() == "text" {
-                    text = map.next_value::<TolerantStr<'de>>()?.0;
-                } else {
-                    let _ = map.next_value::<IgnoredAny>()?;
+                match key.0.as_ref() {
+                    "type" => kind = map.next_value::<TolerantStr<'de>>()?.0,
+                    "text" => text = map.next_value::<TolerantStr<'de>>()?.0,
+                    "thinking" => thinking = map.next_value::<TolerantStr<'de>>()?.0,
+                    _ => {
+                        let _ = map.next_value::<IgnoredAny>()?;
+                    }
                 }
             }
-            Ok(match text {
-                Some(t) => TopDelta::ObjText(t),
-                None => TopDelta::None,
-            })
+            if kind.is_none() && text.is_none() && thinking.is_none() {
+                Ok(TopDelta::None)
+            } else {
+                Ok(TopDelta::Obj {
+                    kind,
+                    text,
+                    thinking,
+                })
+            }
         }
         fn visit_unit<E>(self) -> Result<Self::Value, E> {
             Ok(TopDelta::None)
@@ -691,12 +1413,24 @@ mod tests {
     }
 
     #[test]
-    fn detects_sse_content_type() {
+    fn detects_sse_and_ndjson_content_types() {
         assert!(is_sse(Some("text/event-stream")));
         assert!(is_sse(Some("text/event-stream; charset=utf-8")));
         assert!(is_sse(Some("Text/Event-Stream")));
+        assert!(is_sse(Some("application/x-ndjson")));
+        assert!(is_sse(Some("application/x-ndjson; charset=utf-8")));
+        assert!(is_sse(Some("application/ndjson")));
+        assert!(is_sse(Some("application/jsonl")));
         assert!(!is_sse(Some("application/json")));
         assert!(!is_sse(None));
+
+        assert!(is_ndjson(Some("application/x-ndjson")));
+        assert!(is_ndjson(Some("Application/X-NDJSON; charset=utf-8")));
+        assert!(is_ndjson(Some("application/ndjson")));
+        assert!(is_ndjson(Some("application/jsonl")));
+        assert!(!is_ndjson(Some("text/event-stream")));
+        assert!(!is_ndjson(Some("application/json")));
+        assert!(!is_ndjson(None));
     }
 
     #[test]
@@ -711,7 +1445,7 @@ mod tests {
         let mut p = SseParser::new();
         let events = p.push(b"event: message_start\ndata: {\"a\":\ndata: 1}\n\n");
         assert_eq!(events, vec![ev(Some("message_start"), "{\"a\":\n1}")]);
-        // event 字段不跨事件残留
+        // `event` field must not leak into the following event.
         assert_eq!(p.push(b"data: x\n\n"), vec![ev(None, "x")]);
     }
 
@@ -724,8 +1458,7 @@ mod tests {
 
     #[test]
     fn survives_arbitrary_chunk_boundaries() {
-        // 同一份流按每 3 字节一切喂入，结果必须与整体喂入一致；
-        // 切口会落在字段名、UTF-8 多字节字符与空行中间
+        // Feeding 3 bytes at a time splits field names, multi-byte UTF-8 chars, and blank lines.
         let stream = "event: delta\ndata: 你好\n\ndata: 世界\ndata: !\n\n".as_bytes();
         let whole = parse_all(stream);
         let mut p = SseParser::new();
@@ -742,7 +1475,7 @@ mod tests {
     #[test]
     fn data_without_space_and_bare_field_names() {
         let mut p = SseParser::new();
-        // 冒号后无空格；"data" 独行等价于空 data 行
+        // No space after colon; bare `data` line acts as an empty data line.
         let events = p.push(b"data:tight\ndata\n\n");
         assert_eq!(events, vec![ev(None, "tight\n")]);
     }
@@ -752,7 +1485,7 @@ mod tests {
         let mut p = SseParser::new();
         assert!(p.push(b"data: tail").is_empty());
         assert_eq!(p.finish(), Some(ev(None, "tail")));
-        // 再次 finish 不重复派发
+        // Calling `finish` a second time must not re-emit the event.
         assert_eq!(p.finish(), None);
     }
 
@@ -770,40 +1503,99 @@ mod tests {
     }
 
     #[test]
+    fn parses_ndjson_lines_across_chunk_boundaries_and_finish() {
+        let ndjson = concat!(
+            r#"{"model":"llama3","message":{"role":"assistant","content":"你好"},"done":false}"#,
+            "\n",
+            r#"{"model":"llama3","message":{"role":"assistant","content":"!"},"done":true}"#,
+        );
+        let whole = parse_all(ndjson.as_bytes());
+        assert_eq!(whole.len(), 2);
+
+        let mut p = SseParser::new();
+        let mut chunked = Vec::new();
+        for c in ndjson.as_bytes().chunks(5) {
+            chunked.extend(p.push(c));
+        }
+        chunked.extend(p.finish());
+        assert_eq!(whole, chunked);
+        assert_eq!(
+            whole[0],
+            ev(
+                None,
+                r#"{"model":"llama3","message":{"role":"assistant","content":"你好"},"done":false}"#
+            )
+        );
+        assert_eq!(
+            whole[1],
+            ev(
+                None,
+                r#"{"model":"llama3","message":{"role":"assistant","content":"!"},"done":true}"#
+            )
+        );
+    }
+
+    #[test]
     fn assembles_openai_chat_deltas() {
         let mut s = LlmStream::new();
         assert!(s.push(&ev(None, r#"{"choices":[{"delta":{"content":"Hel"}}]}"#)));
         assert!(s.push(&ev(None, r#"{"choices":[{"delta":{"content":"lo"}}]}"#)));
-        // 末块：delta 为空对象、usage 到达
+        // Final chunk: empty choices with usage totals.
         assert!(!s.push(&ev(
             None,
             r#"{"choices":[],"usage":{"prompt_tokens":12,"completion_tokens":34}}"#
         )));
         assert!(!s.push(&ev(None, "[DONE]")));
         assert_eq!(s.text, "Hello");
+        assert!(s.reasoning.is_empty());
+        assert_eq!(s.display_markdown(), "Hello");
         assert_eq!(s.usage.input_tokens, Some(12));
         assert_eq!(s.usage.output_tokens, Some(34));
+        assert_eq!(s.usage.reasoning_tokens, None);
     }
 
     #[test]
     fn assembles_openai_responses_deltas() {
         let mut s = LlmStream::new();
         assert!(s.push(&ev(
+            Some("response.reasoning_summary_text.delta"),
+            r#"{"type":"response.reasoning_summary_text.delta","delta":"Plan\n\nExecute"}"#
+        )));
+        assert!(s.push(&ev(
             Some("response.output_text.delta"),
             r#"{"type":"response.output_text.delta","delta":"Hi"}"#
         )));
         assert!(!s.push(&ev(
             Some("response.completed"),
-            r#"{"type":"response.completed","response":{"usage":{"input_tokens":5,"output_tokens":7}}}"#
+            r#"{"type":"response.completed","response":{"usage":{"input_tokens":5,"output_tokens":7,"output_tokens_details":{"reasoning_tokens":3}}}}"#
         )));
+        assert_eq!(s.reasoning, "Plan\n\nExecute");
         assert_eq!(s.text, "Hi");
+        assert_eq!(
+            s.display_markdown(),
+            "> **Thinking**\n>\n> Plan\n>\n> Execute\n\nHi"
+        );
         assert_eq!(
             s.usage,
             Usage {
                 input_tokens: Some(5),
-                output_tokens: Some(7)
+                output_tokens: Some(7),
+                reasoning_tokens: Some(3),
             }
         );
+    }
+
+    #[test]
+    fn display_markdown_handles_reasoning_only_stream() {
+        let mut s = LlmStream::new();
+        assert!(s.push(&ev(
+            None,
+            r#"{"choices":[{"delta":{"reasoning_content":"Just thinking"}}]}"#
+        )));
+        assert!(!s.has_text());
+        assert!(s.has_reasoning());
+        assert!(s.has_content());
+        assert_eq!(s.display_markdown(), "> **Thinking**\n>\n> Just thinking");
     }
 
     #[test]
@@ -827,12 +1619,146 @@ mod tests {
     }
 
     #[test]
+    fn assembles_anthropic_thinking_and_text_deltas() {
+        let mut s = LlmStream::new();
+        assert!(s.push(&ev(
+            Some("content_block_delta"),
+            r#"{"type":"content_block_delta","delta":{"type":"thinking_delta","thinking":"Step 1\n"}}"#
+        )));
+        assert!(s.push(&ev(
+            Some("content_block_delta"),
+            r#"{"type":"content_block_delta","delta":{"type":"thinking_delta","thinking":"Step 2"}}"#
+        )));
+        // Signature and tool-input deltas must be ignored.
+        assert!(!s.push(&ev(
+            Some("content_block_delta"),
+            r#"{"type":"content_block_delta","delta":{"type":"signature_delta","signature":"abc"}}"#
+        )));
+        assert!(!s.push(&ev(
+            Some("content_block_delta"),
+            r#"{"type":"content_block_delta","delta":{"type":"input_json_delta","partial_json":"{}"}}"#
+        )));
+        assert!(s.push(&ev(
+            Some("content_block_delta"),
+            r#"{"type":"content_block_delta","delta":{"type":"text_delta","text":"Final answer"}}"#
+        )));
+        assert_eq!(s.reasoning, "Step 1\nStep 2");
+        assert_eq!(s.text, "Final answer");
+        assert!(s.has_reasoning());
+        assert!(s.has_text());
+        assert!(s.has_content());
+        assert_eq!(
+            s.display_markdown(),
+            "> **Thinking**\n>\n> Step 1\n> Step 2\n\nFinal answer"
+        );
+    }
+
+    #[test]
+    fn assembles_deepseek_and_openai_reasoning_deltas() {
+        let mut s = LlmStream::new();
+        assert!(s.push(&ev(
+            None,
+            r#"{"choices":[{"delta":{"role":"assistant","reasoning_content":"Let me "}}]}"#
+        )));
+        // OpenRouter-style `reasoning` field.
+        assert!(s.push(&ev(
+            None,
+            r#"{"choices":[{"delta":{"reasoning":"check."}}]}"#
+        )));
+        // When both keys are mirrored in the same chunk, prefer `reasoning_content` without duplicating.
+        assert!(s.push(&ev(
+            None,
+            r#"{"choices":[{"delta":{"reasoning_content":" Done.","reasoning":" Done."}}]}"#
+        )));
+        assert!(s.push(&ev(None, r#"{"choices":[{"delta":{"content":"42"}}]}"#)));
+        assert!(!s.push(&ev(
+            None,
+            r#"{"choices":[],"usage":{"prompt_tokens":10,"completion_tokens":30,"completion_tokens_details":{"reasoning_tokens":20}}}"#
+        )));
+        assert_eq!(s.reasoning, "Let me check. Done.");
+        assert_eq!(s.text, "42");
+        assert_eq!(
+            s.usage,
+            Usage {
+                input_tokens: Some(10),
+                output_tokens: Some(30),
+                reasoning_tokens: Some(20),
+            }
+        );
+    }
+
+    #[test]
+    fn assembles_gemini_sse_with_thoughts_and_usage_metadata() {
+        let mut s = LlmStream::new();
+        // Chunk with a thought part followed by a normal part; second candidate must be ignored.
+        assert!(s.push(&ev(
+            None,
+            r#"{"candidates":[{"content":{"role":"model","parts":[{"text":"Thinking...","thought":true}]},"index":0},{"content":{"parts":[{"text":"ignored"}]},"index":1}],"usageMetadata":{"promptTokenCount":15,"thoughtsTokenCount":40}}"#
+        )));
+        // Mixed chunk containing both thought and answer parts.
+        let mixed = s.push_delta(&ev(
+            None,
+            r#"{"candidates":[{"content":{"role":"model","parts":[{"text":" done.","thought":true},{"text":"Hello "},{"text":"Gemini!","thought":false}]}}],"usageMetadata":{"promptTokenCount":15,"candidatesTokenCount":25,"thoughtsTokenCount":120,"totalTokenCount":160}}"#,
+        ));
+        assert!(mixed.has_reasoning);
+        assert!(mixed.has_text);
+        assert_eq!(s.reasoning, "Thinking... done.");
+        assert_eq!(s.text, "Hello Gemini!");
+        assert_eq!(
+            s.usage,
+            Usage {
+                input_tokens: Some(15),
+                output_tokens: Some(25),
+                reasoning_tokens: Some(120),
+            }
+        );
+    }
+
+    #[test]
+    fn assembles_ollama_chat_and_generate_ndjson() {
+        let chat_ndjson = concat!(
+            r#"{"model":"deepseek-r1","message":{"role":"assistant","content":"","thinking":"Plan: "},"done":false}"#,
+            "\n",
+            r#"{"model":"deepseek-r1","message":{"role":"assistant","content":"Hi ","thinking":"ok"},"done":false}"#,
+            "\n",
+            r#"{"model":"deepseek-r1","message":{"role":"assistant","content":"there"},"done":true,"prompt_eval_count":14,"eval_count":9}"#,
+            "\n",
+        );
+        let mut chat = LlmStream::new();
+        for event in parse_all(chat_ndjson.as_bytes()) {
+            chat.push(&event);
+        }
+        assert_eq!(chat.reasoning, "Plan: ok");
+        assert_eq!(chat.text, "Hi there");
+        assert_eq!(chat.usage.input_tokens, Some(14));
+        assert_eq!(chat.usage.output_tokens, Some(9));
+
+        let gen_ndjson = concat!(
+            r#"{"model":"qwen3","response":"","thinking":"hmm","done":false}"#,
+            "\n",
+            r#"{"model":"qwen3","response":"Hello ","done":false}"#,
+            "\n",
+            r#"{"model":"qwen3","response":"world","done":true,"prompt_eval_count":8,"eval_count":4}"#,
+        );
+        let mut generate = LlmStream::new();
+        for event in parse_all(gen_ndjson.as_bytes()) {
+            generate.push(&event);
+        }
+        assert_eq!(generate.reasoning, "hmm");
+        assert_eq!(generate.text, "Hello world");
+        assert_eq!(generate.usage.input_tokens, Some(8));
+        assert_eq!(generate.usage.output_tokens, Some(4));
+    }
+
+    #[test]
     fn unknown_payloads_are_skipped() {
         let mut s = LlmStream::new();
         assert!(!s.push(&ev(None, "not json")));
         assert!(!s.push(&ev(None, r#"{"jsonrpc":"2.0","result":{}}"#)));
         assert!(!s.push(&ev(None, r#"{"choices":[{"delta":{"content":""}}]}"#)));
         assert!(!s.has_text());
+        assert!(!s.has_reasoning());
+        assert!(!s.has_content());
         assert!(s.usage.is_empty());
     }
 
@@ -844,8 +1770,8 @@ mod tests {
             None,
             r#"{"id":"cmpl-1","choices":[{"index":0,"delta":{"role":"assistant","content":"line1\n\"quoted\"\u0021"}},{"index":1,"delta":{"content":"ignored"}}]}"#
         )));
-        // Anthropic thinking delta must be ignored.
-        assert!(!s.push(&ev(
+        // Anthropic thinking delta is captured in `reasoning` without altering `text`.
+        assert!(s.push(&ev(
             Some("content_block_delta"),
             r#"{"type":"content_block_delta","delta":{"type":"thinking_delta","thinking":"secret"}}"#
         )));
@@ -857,12 +1783,13 @@ mod tests {
         // Mismatched field types on unrelated keys must not break usage extraction.
         assert!(!s.push(&ev(
             None,
-            r#"{"choices":"unexpected","delta":123,"type":456,"usage":{"prompt_tokens":10,"completion_tokens":20,"extra":{"nested":[1,2]}}}"#
+            r#"{"choices":"unexpected","candidates":123,"delta":123,"type":456,"message":"not-obj","usageMetadata":"bad","usage":{"prompt_tokens":10,"completion_tokens":20,"extra":{"nested":[1,2]}}}"#
         )));
         // Non-object JSON values are safely ignored.
         assert!(!s.push(&ev(None, "[1,2,3]")));
         assert!(!s.push(&ev(None, "null")));
         assert_eq!(s.text, "line1\n\"quoted\"! -> \tOK");
+        assert_eq!(s.reasoning, "secret");
         assert_eq!(s.usage.input_tokens, Some(10));
         assert_eq!(s.usage.output_tokens, Some(20));
     }

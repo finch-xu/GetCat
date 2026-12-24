@@ -1,27 +1,37 @@
-//! 大模型响应的指标：输出文本、首 token 时间（TTFT）、耗时、token 用量、吞吐与成本估算。
+//! LLM response metrics: assembled answer and reasoning text, TTFT, first-answer latency,
+//! duration, token usage, output throughput, and cost estimation.
 //!
-//! 流式（SSE）按块喂入并记录到达时间；非流式在结束时解析整份 JSON
-//! （OpenAI Chat Completions / Responses、Anthropic Messages）。
+//! Streaming responses (SSE or NDJSON) are fed chunk-by-chunk with arrival timestamps;
+//! non-streaming responses are parsed on completion from JSON (OpenAI Chat Completions &
+//! Responses, Anthropic Messages, Google Gemini, and Ollama `/api/chat` & `/api/generate`).
 
 use serde_json::Value;
 
-use crate::sse::{LlmStream, SseParser};
+use crate::sse::{LlmStream, SseParser, format_display_markdown};
 
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Metrics {
     pub text: String,
-    /// 第一个非空增量文本到达的时间（距发送）；非流式为 None
+    pub reasoning: String,
+    /// Elapsed ms from send to the first non-empty delta (reasoning or answer text);
+    /// `None` for non-streaming responses.
     pub ttft_ms: Option<u64>,
+    /// Elapsed ms from send to the first non-empty answer text delta;
+    /// `None` for non-streaming or reasoning-only streams.
+    pub first_answer_ms: Option<u64>,
     pub duration_ms: u64,
     pub input_tokens: Option<u64>,
     pub output_tokens: Option<u64>,
+    pub reasoning_tokens: Option<u64>,
 }
 
 impl Metrics {
-    /// 输出吞吐（token/s）：输出 token ÷ 生成阶段时长（首 token 之后）；
-    /// 非流式或生成阶段为 0 时按总耗时算
+    /// Output throughput (tokens/s): output tokens divided by the generation window after the
+    /// first token arrives. Falls back to `reasoning_tokens` for thinking-only streams without
+    /// answer output tokens, and to total duration when non-streaming or when the generation
+    /// window is 0 ms.
     pub fn tokens_per_s(&self) -> Option<f64> {
-        let tokens = self.output_tokens?;
+        let tokens = self.output_tokens.or(self.reasoning_tokens)?;
         let generating = self
             .ttft_ms
             .map(|t| self.duration_ms.saturating_sub(t))
@@ -29,9 +39,16 @@ impl Metrics {
             .unwrap_or(self.duration_ms);
         (generating > 0).then(|| tokens as f64 * 1000.0 / generating as f64)
     }
+
+    /// Renders reasoning (when present) followed by answer text as Markdown.
+    pub fn display_markdown(&self) -> String {
+        format_display_markdown(&self.reasoning, &self.text)
+    }
 }
 
-/// 按百万 token 单价估算一次调用的费用；两项用量都缺时无法估算，缺一项按 0 算
+/// Estimates call cost given per-million-token input and output prices.
+/// Returns `None` when both input and output token counts are absent; a missing single side
+/// defaults to 0.
 pub fn cost(m: &Metrics, price_in_per_m: f64, price_out_per_m: f64) -> Option<f64> {
     if m.input_tokens.is_none() && m.output_tokens.is_none() {
         return None;
@@ -41,11 +58,12 @@ pub fn cost(m: &Metrics, price_in_per_m: f64, price_out_per_m: f64) -> Option<f6
     Some((input * price_in_per_m + output * price_out_per_m) / 1_000_000.0)
 }
 
-/// 模型对比里注入提示用的变量名（请求正文里写 `{{prompt}}`）
+/// Variable name injected for model comparison prompts (`{{prompt}}` inside request bodies).
 pub const PROMPT_VAR: &str = "prompt";
 
-/// 提示的覆盖层变量。JSON / GraphQL 正文里 `{{prompt}}` 处在字符串字面量中，
-/// 值按 JSON 字符串转义（不含两侧引号），带引号、换行的提示也不会把请求体弄坏。
+/// Builds the prompt overlay variable. For JSON and GraphQL bodies where `{{prompt}}` lives
+/// inside a JSON string literal, escapes the prompt (without outer quotes) so quotes and
+/// newlines never break the request payload.
 pub fn prompt_overlay(body: &crate::model::BodyKind, prompt: &str) -> crate::model::Variable {
     use crate::model::{BodyKind, RawFormat};
     let escape = matches!(
@@ -68,12 +86,14 @@ pub fn prompt_overlay(body: &crate::model::BodyKind, prompt: &str) -> crate::mod
     crate::model::Variable::new(PROMPT_VAR, value)
 }
 
-/// 增量收集：流式响应逐块 `push_chunk`，结束时 `finish`（非流式把整份正文交给 `finish`）
+/// Incremental metrics collector: feed streaming chunks via `push_chunk` and finalize with
+/// `finish` (or pass the complete body directly to `finish` for non-streaming responses).
 #[derive(Debug, Default)]
 pub struct MetricsBuilder {
     parser: SseParser,
     stream: LlmStream,
     ttft_ms: Option<u64>,
+    first_answer_ms: Option<u64>,
 }
 
 impl MetricsBuilder {
@@ -81,80 +101,219 @@ impl MetricsBuilder {
         Self::default()
     }
 
-    /// 喂入 SSE 正文的一块；`at_ms` 是这块到达时距发送的毫秒数
+    /// Feeds a chunk of a streaming response (SSE or NDJSON); `at_ms` is the elapsed time in
+    /// milliseconds since the request was sent.
     pub fn push_chunk(&mut self, bytes: &[u8], at_ms: u64) {
         for event in self.parser.push(bytes) {
-            if self.stream.push(&event) && self.ttft_ms.is_none() {
+            let delta = self.stream.push_delta(&event);
+            if delta.any() && self.ttft_ms.is_none() {
                 self.ttft_ms = Some(at_ms);
+            }
+            if delta.has_text && self.first_answer_ms.is_none() {
+                self.first_answer_ms = Some(at_ms);
             }
         }
     }
 
-    /// 当前已拼出的文本（流式时实时展示）
+    /// Answer text assembled so far (for live streaming display).
     pub fn text(&self) -> &str {
         &self.stream.text
     }
 
+    /// Reasoning/thinking text assembled so far (for live streaming display).
+    pub fn reasoning(&self) -> &str {
+        &self.stream.reasoning
+    }
+
+    /// Elapsed ms to the first non-empty token (reasoning or answer text).
     pub fn ttft_ms(&self) -> Option<u64> {
         self.ttft_ms
     }
 
-    /// 结束：`body` 为非流式响应的完整正文（流式传 None）
+    /// Elapsed ms to the first non-empty answer text token.
+    pub fn first_answer_ms(&self) -> Option<u64> {
+        self.first_answer_ms
+    }
+
+    /// Finalizes metrics. Pass `body = Some(bytes)` for non-streaming responses (or `None` when
+    /// chunks were streamed via `push_chunk`).
     pub fn finish(mut self, duration_ms: u64, body: Option<&[u8]>) -> Metrics {
-        if let Some(event) = self.parser.finish()
-            && self.stream.push(&event)
-            && self.ttft_ms.is_none()
-        {
-            self.ttft_ms = Some(duration_ms);
+        if let Some(event) = self.parser.finish() {
+            let delta = self.stream.push_delta(&event);
+            if delta.any() && self.ttft_ms.is_none() {
+                self.ttft_ms = Some(duration_ms);
+            }
+            if delta.has_text && self.first_answer_ms.is_none() {
+                self.first_answer_ms = Some(duration_ms);
+            }
         }
         let mut metrics = Metrics {
             text: std::mem::take(&mut self.stream.text),
+            reasoning: std::mem::take(&mut self.stream.reasoning),
             ttft_ms: self.ttft_ms,
+            first_answer_ms: self.first_answer_ms,
             duration_ms,
             input_tokens: self.stream.usage.input_tokens,
             output_tokens: self.stream.usage.output_tokens,
+            reasoning_tokens: self.stream.usage.reasoning_tokens,
         };
-        if let Some(v) = body.and_then(|b| serde_json::from_slice::<Value>(b).ok()) {
-            metrics.text.push_str(&json_text(&v));
-            let usage = &v["usage"];
-            metrics.input_tokens = usage["prompt_tokens"]
-                .as_u64()
-                .or(usage["input_tokens"].as_u64())
-                .or(metrics.input_tokens);
-            metrics.output_tokens = usage["completion_tokens"]
-                .as_u64()
-                .or(usage["output_tokens"].as_u64())
-                .or(metrics.output_tokens);
+        if let Some(raw) = body {
+            if let Ok(v) = serde_json::from_slice::<Value>(raw) {
+                apply_json_response(&v, &mut metrics);
+            } else {
+                // Multi-line NDJSON (or raw SSE) bodies fail single-document JSON parsing;
+                // replay them through the incremental parser so non-chunked callers still
+                // get assembled text, reasoning, and token counts.
+                let mut stream = LlmStream::new();
+                for event in crate::sse::parse_all(raw) {
+                    stream.push(&event);
+                }
+                metrics.text.push_str(&stream.text);
+                metrics.reasoning.push_str(&stream.reasoning);
+                metrics.input_tokens = stream.usage.input_tokens.or(metrics.input_tokens);
+                metrics.output_tokens = stream.usage.output_tokens.or(metrics.output_tokens);
+                metrics.reasoning_tokens =
+                    stream.usage.reasoning_tokens.or(metrics.reasoning_tokens);
+            }
         }
         metrics
     }
 }
 
-/// 非流式响应的回复文本：OpenAI Chat、Anthropic Messages、OpenAI Responses
-fn json_text(v: &Value) -> String {
-    if let Some(s) = v["choices"][0]["message"]["content"].as_str() {
-        return s.to_string();
+/// Extracts text, reasoning, and token usage from a non-streaming JSON response (or a Gemini
+/// JSON-array streaming response).
+fn apply_json_response(v: &Value, metrics: &mut Metrics) {
+    if let Some(items) = v.as_array() {
+        for item in items {
+            if item.is_object() {
+                apply_json_object(item, metrics);
+            }
+        }
+        return;
     }
-    let mut out = String::new();
-    // Anthropic：content[] 里 type = text 的块（thinking / tool_use 不拼）
-    for block in v["content"].as_array().into_iter().flatten() {
-        if block["type"] == "text"
-            && let Some(t) = block["text"].as_str()
-        {
-            out.push_str(t);
+    apply_json_object(v, metrics);
+}
+
+fn apply_json_object(v: &Value, metrics: &mut Metrics) {
+    // OpenAI Chat Completions / DeepSeek / Qwen
+    if let Some(msg) = v["choices"][0]["message"].as_object() {
+        if let Some(s) = msg.get("content").and_then(Value::as_str) {
+            metrics.text.push_str(s);
+        }
+        let reasoning = msg
+            .get("reasoning_content")
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+            .or_else(|| {
+                msg.get("reasoning")
+                    .and_then(Value::as_str)
+                    .filter(|s| !s.is_empty())
+            });
+        if let Some(r) = reasoning {
+            metrics.reasoning.push_str(r);
         }
     }
-    // Responses：output[].content[] 里 type = output_text 的块
+
+    // Anthropic Messages: `content[]` blocks of type `text` or `thinking`
+    for block in v["content"].as_array().into_iter().flatten() {
+        match block["type"].as_str() {
+            Some("text") => {
+                if let Some(t) = block["text"].as_str() {
+                    metrics.text.push_str(t);
+                }
+            }
+            Some("thinking") => {
+                if let Some(t) = block["thinking"].as_str() {
+                    metrics.reasoning.push_str(t);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    // OpenAI Responses: `output[].content[]` (`output_text` / `reasoning_text`) and
+    // `output[]` reasoning summaries (`summary_text`).
     for item in v["output"].as_array().into_iter().flatten() {
         for block in item["content"].as_array().into_iter().flatten() {
-            if block["type"] == "output_text"
-                && let Some(t) = block["text"].as_str()
-            {
-                out.push_str(t);
+            match block["type"].as_str() {
+                Some("output_text") => {
+                    if let Some(t) = block["text"].as_str() {
+                        metrics.text.push_str(t);
+                    }
+                }
+                Some("reasoning_text") => {
+                    if let Some(t) = block["text"].as_str() {
+                        metrics.reasoning.push_str(t);
+                    }
+                }
+                _ => {}
+            }
+        }
+        if item["type"] == "reasoning" {
+            for block in item["summary"].as_array().into_iter().flatten() {
+                if block["type"] == "summary_text"
+                    && let Some(t) = block["text"].as_str()
+                {
+                    metrics.reasoning.push_str(t);
+                }
             }
         }
     }
-    out
+
+    // Google Gemini: `candidates[0].content.parts[]` with optional `thought: true` flag.
+    for part in v["candidates"][0]["content"]["parts"]
+        .as_array()
+        .into_iter()
+        .flatten()
+    {
+        if let Some(t) = part["text"].as_str() {
+            if part["thought"].as_bool() == Some(true) {
+                metrics.reasoning.push_str(t);
+            } else {
+                metrics.text.push_str(t);
+            }
+        }
+    }
+
+    // Ollama `/api/chat`: top-level `message.{content, thinking}`
+    if let Some(msg) = v["message"].as_object() {
+        if let Some(s) = msg.get("content").and_then(Value::as_str) {
+            metrics.text.push_str(s);
+        }
+        if let Some(r) = msg.get("thinking").and_then(Value::as_str) {
+            metrics.reasoning.push_str(r);
+        }
+    }
+
+    // Ollama `/api/generate`: top-level `response` and optional `thinking`
+    if let Some(s) = v["response"].as_str() {
+        metrics.text.push_str(s);
+    }
+    if let Some(r) = v["thinking"].as_str() {
+        metrics.reasoning.push_str(r);
+    }
+
+    // Usage across OpenAI / Anthropic / Gemini (`usageMetadata`) / Ollama
+    let usage = &v["usage"];
+    let meta = &v["usageMetadata"];
+    metrics.input_tokens = usage["prompt_tokens"]
+        .as_u64()
+        .or(usage["input_tokens"].as_u64())
+        .or(meta["promptTokenCount"].as_u64())
+        .or(v["prompt_eval_count"].as_u64())
+        .or(metrics.input_tokens);
+    metrics.output_tokens = usage["completion_tokens"]
+        .as_u64()
+        .or(usage["output_tokens"].as_u64())
+        .or(meta["candidatesTokenCount"].as_u64())
+        .or(v["eval_count"].as_u64())
+        .or(metrics.output_tokens);
+    metrics.reasoning_tokens = usage["completion_tokens_details"]["reasoning_tokens"]
+        .as_u64()
+        .or(usage["output_tokens_details"]["reasoning_tokens"].as_u64())
+        .or(usage["reasoning_tokens"].as_u64())
+        .or(meta["thoughtsTokenCount"].as_u64())
+        .or(metrics.reasoning_tokens);
 }
 
 #[cfg(test)]
