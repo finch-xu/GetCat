@@ -1,11 +1,15 @@
-//! Read-only local Stdio MCP (Model Context Protocol) server exposing GetCat workspaces,
-//! collections, environments, code generation, and request execution to AI coding agents.
+//! Local Stdio MCP (Model Context Protocol) server exposing GetCat workspaces,
+//! collections, environments, code generation, multi-protocol request execution, and
+//! opt-in workspace authoring to AI coding agents.
 //!
 //! Security guarantees:
-//! - Strictly read-only on disk (never creates directories, quarantines files, or writes state).
+//! - Strictly read-only on disk by default (`allow_write == false`, never creates directories,
+//!   quarantines files, or writes state); opt-in `--allow-write` enables atomic authoring tools
+//!   only on writable workspaces.
 //! - All secrets, team-encrypted values, and sensitive HTTP headers are redacted before leaving
-//!   the engine; only the outbound HTTP/STUN/WebRTC runner sees plaintext values.
-//! - Protected environments block mutating HTTP methods unless explicitly allowed.
+//!   the engine; only the outbound protocol runners see plaintext values.
+//! - Protected environments block mutating operations (HTTP/gRPC/S3/WebDAV and variable writes)
+//!   unless explicitly allowed.
 //! - Only saved workspace requests can be executed (no arbitrary URL proxy).
 
 pub mod config;
@@ -32,7 +36,9 @@ pub const MAX_BODY_BYTES_CAP: usize = 256 * 1024;
 const SUPPORTED_PROTOCOL_VERSIONS: &[&str] =
     &["2026-07-28", "2025-06-18", "2025-03-26", "2024-11-05"];
 
-const SERVER_INSTRUCTIONS: &str = "GetCat local read-only MCP server. Discover workspaces, environments, and saved requests, generate sanitized code, and execute saved HTTP/STUN/WebRTC requests. Disk state is never modified, secrets and sensitive headers are always redacted, and mutating methods are blocked on protected environments by default.";
+const SERVER_INSTRUCTIONS_READONLY: &str = "GetCat local read-only MCP server. Discover workspaces, environments, and saved requests, generate sanitized code, and execute saved HTTP, unary gRPC, Diagnostics, S3, WebDAV, STUN/TURN, and WebRTC requests. Disk state is never modified, secrets and sensitive headers are always redacted, and mutating operations are blocked on protected environments by default.";
+
+const SERVER_INSTRUCTIONS_WRITABLE: &str = "GetCat local MCP server (write mode enabled). Discover and author workspaces, folders, non-secret variables, and saved requests atomically, import collections, generate sanitized code, and execute saved HTTP, unary gRPC, Diagnostics, S3, WebDAV, STUN/TURN, and WebRTC requests. Secrets and sensitive headers are always redacted, secret variables cannot be overwritten via plain MCP, and mutating operations are blocked on protected environments by default.";
 
 /// Configuration for [`McpServer`].
 #[derive(Debug, Clone)]
@@ -42,6 +48,7 @@ pub struct McpServerConfig {
     pub identity_file: Option<PathBuf>,
     pub extra_secrets: Vec<Variable>,
     pub allow_protected: bool,
+    pub allow_write: bool,
     pub insecure: bool,
     pub max_body_bytes: usize,
 }
@@ -54,6 +61,7 @@ impl Default for McpServerConfig {
             identity_file: None,
             extra_secrets: Vec::new(),
             allow_protected: false,
+            allow_write: false,
             insecure: false,
             max_body_bytes: DEFAULT_MAX_BODY_BYTES,
         }
@@ -144,7 +152,10 @@ impl McpServer {
         let response = match method {
             "initialize" => self.handle_initialize(req_id, params),
             "ping" => ok_response(req_id, json!({})),
-            "tools/list" => ok_response(req_id, json!({ "tools": tools::tool_definitions() })),
+            "tools/list" => ok_response(
+                req_id,
+                json!({ "tools": tools::tool_definitions(&self.config) }),
+            ),
             "tools/call" => self.handle_tool_call(req_id, params).await,
             "resources/list" => {
                 ok_response(req_id, json!({ "resources": resources::list_resources() }))
@@ -189,6 +200,12 @@ impl McpServer {
         } else {
             SESSION_VERSION
         };
+        let instructions =
+            if self.config.allow_write && loader::is_workspace_writable(&self.config, None) {
+                SERVER_INSTRUCTIONS_WRITABLE
+            } else {
+                SERVER_INSTRUCTIONS_READONLY
+            };
         ok_response(
             id,
             json!({
@@ -201,7 +218,7 @@ impl McpServer {
                     "name": "getcat",
                     "version": env!("CARGO_PKG_VERSION"),
                 },
-                "instructions": SERVER_INSTRUCTIONS,
+                "instructions": instructions,
             }),
         )
     }
@@ -213,7 +230,19 @@ impl McpServer {
         let Some(name) = obj.get("name").and_then(Value::as_str) else {
             return error_response(id, -32602, "invalid params: missing tool name");
         };
-        if !tools::is_known_tool(name) {
+        if tools::is_write_tool(name) && !self.config.allow_write {
+            return ok_response(
+                id,
+                json!({
+                    "content": [{
+                        "type": "text",
+                        "text": format!("permission denied: tool \"{name}\" requires --allow-write mode (read-only by default)")
+                    }],
+                    "isError": true,
+                }),
+            );
+        }
+        if !tools::is_known_tool(name, self.config.allow_write) {
             return error_response(id, -32602, &format!("unknown tool: {name}"));
         }
         let empty = Map::new();

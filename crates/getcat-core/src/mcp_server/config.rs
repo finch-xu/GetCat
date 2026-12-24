@@ -7,8 +7,13 @@ use serde_json::{Map, Value, json};
 
 use crate::codegen::curl::quote_posix;
 
-/// Builds CLI arguments for `getcat-cli mcp`, appending optional `--workspace` and `--data-dir`.
-pub fn build_server_args(workspace: Option<&str>, data_dir: Option<&Path>) -> Vec<String> {
+/// Builds CLI arguments for `getcat-cli mcp`, appending optional `--workspace`, `--data-dir`,
+/// and `--allow-write`.
+pub fn build_server_args_with_options(
+    workspace: Option<&str>,
+    data_dir: Option<&Path>,
+    allow_write: bool,
+) -> Vec<String> {
     let mut args = vec!["mcp".to_string()];
     if let Some(ws) = workspace.map(str::trim).filter(|s| !s.is_empty()) {
         args.push("--workspace".to_string());
@@ -21,7 +26,15 @@ pub fn build_server_args(workspace: Option<&str>, data_dir: Option<&Path>) -> Ve
             args.push(s.into_owned());
         }
     }
+    if allow_write {
+        args.push("--allow-write".to_string());
+    }
     args
+}
+
+/// Builds CLI arguments for `getcat-cli mcp`, appending optional `--workspace` and `--data-dir`.
+pub fn build_server_args(workspace: Option<&str>, data_dir: Option<&Path>) -> Vec<String> {
+    build_server_args_with_options(workspace, data_dir, false)
 }
 
 /// Renders an `mcp.json` snippet directly usable by Claude Desktop, Cursor, Windsurf, etc.
@@ -30,8 +43,18 @@ pub fn format_server_mcp_json(
     workspace: Option<&str>,
     data_dir: Option<&Path>,
 ) -> String {
+    format_server_mcp_json_with_write(cli_command, workspace, data_dir, false)
+}
+
+/// Renders an `mcp.json` snippet with optional `--allow-write` flag enabled.
+pub fn format_server_mcp_json_with_write(
+    cli_command: &str,
+    workspace: Option<&str>,
+    data_dir: Option<&Path>,
+    allow_write: bool,
+) -> String {
     let command = normalized_command(cli_command);
-    let args = build_server_args(workspace, data_dir);
+    let args = build_server_args_with_options(workspace, data_dir, allow_write);
 
     let mut entry = Map::new();
     entry.insert("command".to_string(), Value::String(command));
@@ -52,8 +75,18 @@ pub fn format_server_claude_cli(
     workspace: Option<&str>,
     data_dir: Option<&Path>,
 ) -> String {
+    format_server_claude_cli_with_write(cli_command, workspace, data_dir, false)
+}
+
+/// Renders a `claude mcp add` command with optional `--allow-write` flag enabled.
+pub fn format_server_claude_cli_with_write(
+    cli_command: &str,
+    workspace: Option<&str>,
+    data_dir: Option<&Path>,
+    allow_write: bool,
+) -> String {
     let command = normalized_command(cli_command);
-    let args = build_server_args(workspace, data_dir);
+    let args = build_server_args_with_options(workspace, data_dir, allow_write);
 
     let mut parts = vec![
         "claude".to_string(),

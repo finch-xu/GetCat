@@ -255,6 +255,9 @@ struct McpArgs {
     /// Allow mutating HTTP methods (POST/PUT/PATCH/DELETE) against protected environments.
     #[arg(long)]
     allow_protected: bool,
+    /// Enable opt-in workspace authoring tools (upsert_request, create_folder, set_variable, import_collection).
+    #[arg(long)]
+    allow_write: bool,
     /// Skip TLS certificate verification.
     #[arg(long)]
     insecure: bool,
@@ -805,6 +808,7 @@ fn run_mcp(args: McpArgs) -> Result<ExitCode, UsageError> {
         identity_file: args.identity_file,
         extra_secrets,
         allow_protected: args.allow_protected,
+        allow_write: args.allow_write,
         insecure: args.insecure,
         max_body_bytes: args.max_body_bytes,
     };

@@ -1,4 +1,4 @@
-//! Strictly read-only workspace and request loading for the local MCP server.
+//! Workspace and request loading (plus opt-in atomic persistence) for the local MCP server.
 
 use std::path::{Path, PathBuf};
 
@@ -7,14 +7,27 @@ use serde::Serialize;
 use crate::crypto::{HybridKemKeyPair, decode_b64, vault::LocalSecrets, vault::TeamSecrets};
 use crate::folders::Collections;
 use crate::folders::migrate::migrate_groups;
-use crate::model::{Method, RequestSettings, SavedRequest, Variable, VariableSets};
+use crate::model::{
+    Environment, Method, RequestSettings, SavedRequest, Ulid, Variable, VariableSets,
+};
 use crate::store::Store;
-use crate::store::disk::{Layout, load_all_readonly};
+use crate::store::codec::encode;
+use crate::store::disk::{
+    FolderFile, GlobalsFile, Layout, load_all_readonly, write_atomic, write_atomic_user,
+};
 use crate::store::location::DataLocation;
 use crate::vars::compose_effective_variables;
 use crate::workspace::{WorkspaceManager, WorkspaceStorage};
 
 use super::McpServerConfig;
+
+/// Resolved workspace identity, disk layout, and mount writability flag.
+#[derive(Debug, Clone)]
+pub struct ResolvedWorkspace {
+    pub name: String,
+    pub layout: Layout,
+    pub read_only: bool,
+}
 
 /// Summary of a workspace visible to MCP clients.
 #[derive(Debug, Clone, Serialize)]
@@ -23,12 +36,14 @@ pub struct WorkspaceInfo {
     pub name: String,
     pub kind: &'static str,
     pub active: bool,
+    pub read_only: bool,
     pub path: String,
 }
 
 /// In-memory read-only snapshot of a workspace reloaded per tool call.
 pub struct WorkspaceSnapshot {
     pub workspace_name: String,
+    pub layout: Layout,
     pub collections: Collections,
     pub requests: Vec<SavedRequest>,
     pub sets: VariableSets,
@@ -37,6 +52,137 @@ pub struct WorkspaceSnapshot {
     pub cookies: crate::cookies::CookieFile,
     pub oauth_tokens: crate::auth::oauth2::TokenFile,
     pub warnings: Vec<String>,
+}
+
+/// Raw on-disk workspace state loaded for opt-in atomic authoring tools.
+///
+/// Unlike [`WorkspaceSnapshot`], `raw_sets` intentionally excludes machine-local overrides,
+/// decrypted team secrets, and `--secret` CLI injections so writes never copy plaintext secrets
+/// back into shared workspace files.
+pub struct WritableWorkspace {
+    pub name: String,
+    pub layout: Layout,
+    pub collections: Collections,
+    pub requests: Vec<SavedRequest>,
+    pub raw_sets: VariableSets,
+    pub use_split: bool,
+    pub strips_shared_secrets: bool,
+}
+
+impl WritableWorkspace {
+    /// Atomically writes a single saved request file under `requests/<id>.json`.
+    pub fn write_request(&self, request: &SavedRequest) -> Result<(), String> {
+        let bytes = encode(request).map_err(|e| format!("failed to encode request: {e}"))?;
+        let path = self.layout.request_path(request.id);
+        write_shared_atomic(&self.layout, &path, &bytes)
+    }
+
+    /// Atomically persists the folder tree (and folder variables when in split layout).
+    pub fn write_collections(&self) -> Result<(), String> {
+        if self.use_split {
+            for folder in &self.collections.folders {
+                let vars = sanitize_shared_vars(
+                    self.raw_sets.folder_vars(folder.id),
+                    self.strips_shared_secrets,
+                );
+                let file = FolderFile {
+                    folder: folder.clone(),
+                    variables: vars,
+                };
+                let bytes = encode(&file).map_err(|e| format!("failed to encode folder: {e}"))?;
+                let path = self.layout.folder_path(folder.id);
+                write_shared_atomic(&self.layout, &path, &bytes)?;
+            }
+            Ok(())
+        } else {
+            let bytes = encode(&self.collections)
+                .map_err(|e| format!("failed to encode collections: {e}"))?;
+            write_shared_atomic(&self.layout, &self.layout.collections_path(), &bytes)
+        }
+    }
+
+    /// Atomically persists globals and environments (plus folder variables in legacy layout).
+    pub fn write_variables(&self) -> Result<(), String> {
+        if self.use_split {
+            let globals = GlobalsFile {
+                globals: sanitize_shared_vars(&self.raw_sets.globals, self.strips_shared_secrets),
+            };
+            let g_bytes = encode(&globals).map_err(|e| format!("failed to encode globals: {e}"))?;
+            write_shared_atomic(&self.layout, &self.layout.globals_path(), &g_bytes)?;
+
+            for env in &self.raw_sets.environments {
+                let sanitized = Environment {
+                    id: env.id,
+                    name: env.name.clone(),
+                    variables: sanitize_shared_vars(&env.variables, self.strips_shared_secrets),
+                    color: env.color.clone(),
+                    protected: env.protected,
+                    parent_id: env.parent_id,
+                };
+                let e_bytes =
+                    encode(&sanitized).map_err(|e| format!("failed to encode environment: {e}"))?;
+                let path = self.layout.environment_path(env.id);
+                write_shared_atomic(&self.layout, &path, &e_bytes)?;
+            }
+            Ok(())
+        } else {
+            let bytes =
+                encode(&self.raw_sets).map_err(|e| format!("failed to encode variables: {e}"))?;
+            write_shared_atomic(&self.layout, &self.layout.variables_path(), &bytes)
+        }
+    }
+
+    /// Atomically persists folder-scoped variables for `folder_id`.
+    pub fn write_folder_variables(&self, folder_id: Ulid) -> Result<(), String> {
+        if self.use_split {
+            let folder = self
+                .collections
+                .get(folder_id)
+                .ok_or_else(|| format!("folder \"{folder_id}\" not found"))?;
+            let vars = sanitize_shared_vars(
+                self.raw_sets.folder_vars(folder_id),
+                self.strips_shared_secrets,
+            );
+            let file = FolderFile {
+                folder: folder.clone(),
+                variables: vars,
+            };
+            let bytes = encode(&file).map_err(|e| format!("failed to encode folder: {e}"))?;
+            let path = self.layout.folder_path(folder_id);
+            write_shared_atomic(&self.layout, &path, &bytes)
+        } else {
+            self.write_variables()
+        }
+    }
+}
+
+fn sanitize_shared_vars(vars: &[Variable], strip_secrets: bool) -> Vec<Variable> {
+    vars.iter()
+        .map(|v| {
+            let mut copy = v.clone();
+            if strip_secrets && copy.secret {
+                copy.value.clear();
+            }
+            copy
+        })
+        .collect()
+}
+
+fn write_shared_atomic(layout: &Layout, path: &Path, bytes: &[u8]) -> Result<(), String> {
+    let res = if layout.is_external() {
+        write_atomic_user(path, bytes)
+    } else {
+        write_atomic(path, bytes)
+    };
+    res.map_err(|e| format!("failed to write {}: {e}", path.display()))
+}
+
+fn dir_has_json(dir: &Path) -> bool {
+    std::fs::read_dir(dir).ok().is_some_and(|entries| {
+        entries
+            .flatten()
+            .any(|e| e.path().extension().is_some_and(|ext| ext == "json") && e.path().is_file())
+    })
 }
 
 /// Resolves the GetCat app root strictly without creating directories or modifying files.
@@ -70,6 +216,7 @@ pub fn list_workspaces(config: &McpServerConfig) -> Result<Vec<WorkspaceInfo>, S
             name: "Default".to_string(),
             kind: "legacy_root",
             active: true,
+            read_only: false,
             path: app_root.display().to_string(),
         }]);
     };
@@ -89,6 +236,7 @@ pub fn list_workspaces(config: &McpServerConfig) -> Result<Vec<WorkspaceInfo>, S
                 name: entry.name.clone(),
                 kind,
                 active: Some(entry.local_state_id) == active_id,
+                read_only: entry.read_only,
                 path: path.display().to_string(),
             }
         })
@@ -96,12 +244,22 @@ pub fn list_workspaces(config: &McpServerConfig) -> Result<Vec<WorkspaceInfo>, S
     Ok(list)
 }
 
-/// Loads a fresh read-only snapshot using precedence:
-/// `workspace_override` -> `config.workspace` -> active workspace in registry -> legacy root.
-pub fn load_workspace_snapshot(
+/// Returns `true` when `config.allow_write` is enabled and the target workspace is not mounted read-only.
+pub fn is_workspace_writable(config: &McpServerConfig, workspace_override: Option<&str>) -> bool {
+    if !config.allow_write {
+        return false;
+    }
+    match resolve_workspace(config, workspace_override) {
+        Ok(ws) => !ws.read_only,
+        Err(_) => true,
+    }
+}
+
+/// Resolves workspace identity, layout, and read-only mount status.
+pub fn resolve_workspace(
     config: &McpServerConfig,
     workspace_override: Option<&str>,
-) -> Result<WorkspaceSnapshot, String> {
+) -> Result<ResolvedWorkspace, String> {
     let spec = workspace_override
         .map(str::trim)
         .filter(|s| !s.is_empty())
@@ -112,7 +270,62 @@ pub fn load_workspace_snapshot(
                 .map(str::trim)
                 .filter(|s| !s.is_empty())
         });
-    let (workspace_name, layout) = resolve_workspace_layout(config.data_dir.as_deref(), spec)?;
+    resolve_workspace_layout(config.data_dir.as_deref(), spec)
+}
+
+/// Loads raw on-disk workspace state for opt-in atomic write tools, enforcing `allow_write` and
+/// workspace `read_only` mount status.
+pub fn load_writable_workspace(
+    config: &McpServerConfig,
+    workspace_override: Option<&str>,
+) -> Result<WritableWorkspace, String> {
+    if !config.allow_write {
+        return Err(
+            "permission denied: write tools require --allow-write mode (read-only by default)"
+                .to_string(),
+        );
+    }
+    let resolved = resolve_workspace(config, workspace_override)?;
+    if resolved.read_only {
+        return Err(format!(
+            "workspace \"{}\" is mounted read-only; write operation refused",
+            resolved.name
+        ));
+    }
+    let mut loaded = load_all_readonly(&resolved.layout);
+    let mut collections = loaded.collections.take().unwrap_or_default();
+    let mut raw_sets = loaded.variables.take().unwrap_or_default();
+    migrate_groups(&mut collections, &mut loaded.requests, &mut raw_sets);
+
+    let use_split = resolved.layout.is_split()
+        || dir_has_json(&resolved.layout.folders_dir())
+        || dir_has_json(&resolved.layout.environments_dir())
+        || resolved.layout.globals_path().is_file();
+    let strips_shared_secrets = loaded
+        .workspace_meta
+        .as_ref()
+        .is_some_and(|m| m.security_policy.strips_shared_secrets());
+
+    Ok(WritableWorkspace {
+        name: resolved.name,
+        layout: resolved.layout,
+        collections,
+        requests: loaded.requests,
+        raw_sets,
+        use_split,
+        strips_shared_secrets,
+    })
+}
+
+/// Loads a fresh read-only snapshot using precedence:
+/// `workspace_override` -> `config.workspace` -> active workspace in registry -> legacy root.
+pub fn load_workspace_snapshot(
+    config: &McpServerConfig,
+    workspace_override: Option<&str>,
+) -> Result<WorkspaceSnapshot, String> {
+    let resolved = resolve_workspace(config, workspace_override)?;
+    let workspace_name = resolved.name;
+    let layout = resolved.layout;
     let mut loaded = load_all_readonly(&layout);
     let mut warnings: Vec<String> = loaded
         .errors
@@ -149,6 +362,7 @@ pub fn load_workspace_snapshot(
 
     Ok(WorkspaceSnapshot {
         workspace_name,
+        layout,
         collections,
         requests: loaded.requests,
         sets,
@@ -163,7 +377,7 @@ pub fn load_workspace_snapshot(
 fn resolve_workspace_layout(
     data_dir: Option<&Path>,
     spec: Option<&str>,
-) -> Result<(String, Layout), String> {
+) -> Result<ResolvedWorkspace, String> {
     if let Some(spec) = spec {
         let candidate = PathBuf::from(spec);
         if candidate.is_dir() {
@@ -171,7 +385,31 @@ fn resolve_workspace_layout(
                 .file_name()
                 .map(|n| n.to_string_lossy().into_owned())
                 .unwrap_or_else(|| spec.to_string());
-            return Ok((name, Layout::split(candidate.clone(), candidate, true)));
+            let read_only = resolve_app_root(data_dir)
+                .ok()
+                .and_then(|app_root| {
+                    WorkspaceManager::new(app_root.clone())
+                        .peek_registry()
+                        .ok()?
+                })
+                .is_some_and(|reg| {
+                    let cand_canon = candidate
+                        .canonicalize()
+                        .unwrap_or_else(|_| candidate.clone());
+                    reg.workspaces.iter().any(|entry| {
+                        let entry_path = match &entry.storage {
+                            WorkspaceStorage::External { path } => path.clone(),
+                            _ => return false,
+                        };
+                        let entry_canon = entry_path.canonicalize().unwrap_or(entry_path);
+                        entry_canon == cand_canon && entry.read_only
+                    })
+                });
+            return Ok(ResolvedWorkspace {
+                name,
+                layout: Layout::split(candidate.clone(), candidate, true),
+                read_only,
+            });
         }
         let app_root = resolve_app_root(data_dir)?;
         let mgr = WorkspaceManager::new(app_root.clone());
@@ -189,7 +427,11 @@ fn resolve_workspace_layout(
                 layout.shared_root().display()
             ));
         }
-        return Ok((entry.name.clone(), layout));
+        return Ok(ResolvedWorkspace {
+            name: entry.name.clone(),
+            layout,
+            read_only: entry.read_only,
+        });
     }
 
     let app_root = resolve_app_root(data_dir)?;
@@ -199,10 +441,18 @@ fn resolve_workspace_layout(
     {
         let layout = active.layout(&app_root);
         if layout.shared_root().is_dir() {
-            return Ok((active.name.clone(), layout));
+            return Ok(ResolvedWorkspace {
+                name: active.name.clone(),
+                layout,
+                read_only: active.read_only,
+            });
         }
     }
-    Ok(("Default".to_string(), Layout::new(app_root)))
+    Ok(ResolvedWorkspace {
+        name: "Default".to_string(),
+        layout: Layout::new(app_root),
+        read_only: false,
+    })
 }
 
 fn load_team_secrets(
