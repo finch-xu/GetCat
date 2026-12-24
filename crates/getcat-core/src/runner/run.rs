@@ -1,6 +1,7 @@
 //! 运行器主循环：逐条「合成 → 前置 → 替换 → 发送 → 后置 → 提取写回」，与 app 单请求发送同一套语义
 //! （前置写入只在请求确定能发出时提交；提取写进运行用的变量表，后续请求立即可用）。
 
+use std::borrow::Cow;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
@@ -8,14 +9,21 @@ use crate::auth::oauth2::TokenStore;
 use crate::client_cert::ClientSet;
 use crate::folders::Collections;
 use crate::folders::effective::compose_with_globals;
+use crate::grpc::{self, GrpcCallRequest, GrpcSchema};
 use crate::http::{self, HttpResponse, RequestError};
 use crate::model::{
-    KeyValue, Method, PostOp, PostOpKind, PreOp, PreOpKind, Ulid, Variable, VariableSets,
+    ApiKeyLocation, AuthConfig, KeyValue, Method, PostOp, PostOpKind, PreOp, PreOpKind,
+    ProxySettings, RequestDraft, RequestKind, ResponseMeta, Ulid, Variable, VariableSets,
 };
 use crate::ops::{self, OpFailure, OpOutcome, PostReport};
 use crate::pipeline;
 use crate::runner::RunItem;
-use crate::script::{self, ScriptRunOutcome};
+use crate::script::{self, NextRequestDirective, ScriptRunOutcome};
+
+/// Hard cap on executed requests per iteration to prevent infinite `runner.setNextRequest` loops.
+pub const MAX_STEPS_PER_ITERATION: usize = 500;
+
+const DEFAULT_GRPC_TIMEOUT: Duration = Duration::from_secs(30);
 
 #[derive(Debug, Clone)]
 pub struct RunOptions {
@@ -51,6 +59,7 @@ impl RunOptions {
 }
 
 /// 运行所需的上下文。`sets` 会被前置操作与提取改写——运行结束后由调用方决定要不要保留。
+#[derive(Clone)]
 pub struct RunEnv {
     pub collections: Collections,
     pub sets: VariableSets,
@@ -143,12 +152,18 @@ pub async fn run(
     };
     let mut first = true;
     'outer: for iteration in 0..iterations {
+        if items.is_empty() {
+            continue;
+        }
         let row: &[Variable] = opts
             .data
             .get(iteration as usize)
             .map(Vec::as_slice)
             .unwrap_or(&[]);
-        for (index, item) in items.iter().enumerate() {
+        let mut index: usize = 0;
+        let mut steps: usize = 0;
+        while index < items.len() {
+            let item = &items[index];
             if !first && !opts.delay.is_zero() {
                 tokio::time::sleep(opts.delay).await;
             }
@@ -158,20 +173,75 @@ pub async fn run(
                 break 'outer;
             }
             on_event(RunEvent::Started { iteration, index });
-            // 发送前后各取一次：前置 / 提取可能改了某个 secret 变量的值
+            // Capture secrets both before and after execution because pre/post ops may update them.
             let mut secrets = secret_values(&env.sets, &env.collections.chain(item.folder));
-            let mut result = run_one(item, iteration, row, env).await;
+            let mut exec = execute_item(
+                item,
+                iteration,
+                row,
+                &env.collections,
+                &env.global_headers,
+                &env.clients,
+                env.tokens.as_ref(),
+                VarsAccess::Mutable(&mut env.sets),
+                None,
+            )
+            .await;
+            steps += 1;
+
+            let mut break_iteration = false;
+            let next_index = match exec.next_request {
+                None => {
+                    let next = index + 1;
+                    if next < items.len() { Some(next) } else { None }
+                }
+                Some(NextRequestDirective::Stop) => {
+                    break_iteration = true;
+                    None
+                }
+                Some(NextRequestDirective::Target(ref target)) => {
+                    match resolve_next_target(items, target) {
+                        Some(target_idx) => Some(target_idx),
+                        None => {
+                            if exec.result.error.is_none() {
+                                exec.result.error = Some(format!(
+                                    "runner.setNextRequest target \"{target}\" not found"
+                                ));
+                            }
+                            break_iteration = true;
+                            None
+                        }
+                    }
+                }
+            };
+
+            if !break_iteration && next_index.is_some() && steps >= MAX_STEPS_PER_ITERATION {
+                if exec.next_request.is_some() && exec.result.error.is_none() {
+                    exec.result.error = Some(format!(
+                        "runner.setNextRequest loop guard reached (max {MAX_STEPS_PER_ITERATION} steps per iteration)"
+                    ));
+                }
+                break_iteration = true;
+            }
+
             secrets.extend(secret_values(
                 &env.sets,
                 &env.collections.chain(item.folder),
             ));
-            mask_result(&mut result, secrets);
-            let failed = !result.passed();
-            summary.results.push(result.clone());
-            on_event(RunEvent::Finished(Box::new(result)));
+            mask_result(&mut exec.result, secrets);
+            let failed = !exec.result.passed();
+            summary.results.push(exec.result.clone());
+            on_event(RunEvent::Finished(Box::new(exec.result)));
             if failed && opts.stop_on_failure {
                 summary.stopped = true;
                 break 'outer;
+            }
+            if break_iteration {
+                break;
+            }
+            match next_index {
+                Some(next) => index = next,
+                None => break,
             }
         }
     }
@@ -179,8 +249,23 @@ pub async fn run(
     summary
 }
 
+fn resolve_next_target(items: &[RunItem], target: &str) -> Option<usize> {
+    let trimmed = target.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    if let Ok(id) = trimmed.parse::<Ulid>()
+        && let Some(pos) = items.iter().position(|item| item.id == id)
+    {
+        return Some(pos);
+    }
+    items
+        .iter()
+        .position(|item| item.name.trim().eq_ignore_ascii_case(trimmed))
+}
+
 /// 当前生效的、标了 secret 的变量值（全局、文件夹链、激活环境）。
-fn secret_values(sets: &VariableSets, chain: &[Ulid]) -> Vec<String> {
+pub(crate) fn secret_values(sets: &VariableSets, chain: &[Ulid]) -> Vec<String> {
     let folders = chain.iter().flat_map(|id| sets.folder_vars(*id));
     let env = sets
         .active_env()
@@ -197,8 +282,8 @@ fn secret_values(sets: &VariableSets, chain: &[Ulid]) -> Vec<String> {
 
 const MASK: &str = "***";
 
-/// 结果会进 CLI 输出、JSON / JUnit 报告（通常是 CI 日志与产物），把 secret 变量的值换成 `***`。
-fn mask_result(result: &mut RequestResult, mut secrets: Vec<String>) {
+/// 结果会进 CLI 输出、JSON / JUnit / HTML 报告（通常是 CI 日志与产物），把 secret 变量的值换成 `***`。
+pub(crate) fn mask_result(result: &mut RequestResult, mut secrets: Vec<String>) {
     if secrets.is_empty() {
         return;
     }
@@ -266,26 +351,90 @@ fn mask_result(result: &mut RequestResult, mut secrets: Vec<String>) {
     }
 }
 
-async fn run_one(
+pub(crate) enum VarsAccess<'a> {
+    Mutable(&'a mut VariableSets),
+    ReadOnly(&'a VariableSets),
+}
+
+impl VarsAccess<'_> {
+    fn as_ref(&self) -> &VariableSets {
+        match self {
+            Self::Mutable(sets) => sets,
+            Self::ReadOnly(sets) => sets,
+        }
+    }
+}
+
+pub(crate) struct ExecutionOutcome {
+    pub result: RequestResult,
+    pub next_request: Option<NextRequestDirective>,
+    pub latency_ms: f64,
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn execute_item(
     item: &RunItem,
     iteration: u32,
     row: &[Variable],
-    env: &mut RunEnv,
-) -> RequestResult {
-    let chain = env.collections.chain(item.folder);
+    collections: &Collections,
+    global_headers: &[KeyValue],
+    clients: &ClientSet,
+    tokens: Option<&TokenStore>,
+    vars: VarsAccess<'_>,
+    precompiled_grpc_schema: Option<&GrpcSchema>,
+) -> ExecutionOutcome {
+    if item.draft.resolved_kind() == RequestKind::Grpc {
+        execute_grpc_item(
+            item,
+            iteration,
+            row,
+            collections,
+            global_headers,
+            vars,
+            precompiled_grpc_schema,
+        )
+        .await
+    } else {
+        execute_http_item(
+            item,
+            iteration,
+            row,
+            collections,
+            global_headers,
+            clients,
+            tokens,
+            vars,
+        )
+        .await
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn execute_http_item(
+    item: &RunItem,
+    iteration: u32,
+    row: &[Variable],
+    collections: &Collections,
+    global_headers: &[KeyValue],
+    clients: &ClientSet,
+    tokens: Option<&TokenStore>,
+    mut vars: VarsAccess<'_>,
+) -> ExecutionOutcome {
+    let chain = collections.chain(item.folder);
     let (effective, sources) = compose_with_globals(
         item.draft.clone(),
-        &env.global_headers,
-        &env.collections.config_chain(item.folder),
+        global_headers,
+        &collections.config_chain(item.folder),
     );
     let pre_scripts = sources.effective_pre_scripts(&effective.pre_script);
     let post_scripts = sources.effective_post_scripts(&effective.post_script);
+    let active_env = vars.as_ref().active_environment;
     let prepared = pipeline::prepare_send_with_scripts(
         effective,
         &pre_scripts,
-        &env.sets,
+        vars.as_ref(),
         &chain,
-        env.sets.active_environment,
+        active_env,
         row,
         None,
     );
@@ -309,34 +458,54 @@ async fn run_one(
     if let Some(err) = prepared.pre_script_error {
         result.error = Some(RequestError::PreScript(err).to_string());
         result.post = ops::skip_all(&post_ops).results;
-        return result;
+        return ExecutionOutcome {
+            result,
+            next_request: None,
+            latency_ms: 0.0,
+        };
     }
     let mut req = match http::prepare(&draft) {
         Ok(req) => req,
         Err(e) => {
-            // 发不出去：前置写入不提交（与 app 一致）
+            // Do not commit pre-op variable writes if the request cannot be built.
             result.error = Some(e.to_string());
             result.post = ops::skip_all(&post_ops).results;
-            return result;
+            return ExecutionOutcome {
+                result,
+                next_request: None,
+                latency_ms: 0.0,
+            };
         }
     };
-    if let Some(next) = prepared.next {
-        env.sets = next;
-    }
+    let local_sets_override = match (&mut vars, prepared.next) {
+        (VarsAccess::Mutable(sets), Some(next)) => {
+            **sets = next;
+            None
+        }
+        (VarsAccess::ReadOnly(_), Some(next)) => Some(next),
+        (_, None) => None,
+    };
     result.url = req.url.to_string();
-    req.tokens = env.tokens.clone();
-    let client = match env.clients.select(&req.url) {
-        // 请求选项（HTTP / TLS 版本等）随请求保存，运行器照样遵守
+    req.tokens = tokens.cloned();
+    let client = match clients.select(&req.url) {
+        // Respect per-request client options (HTTP/TLS version, etc.).
         Ok(clients) => clients.get(draft.options.client_key()),
         Err(e) => {
             result.error = Some(e.to_string());
             result.post = ops::skip_all(&post_ops).results;
-            return result;
+            return ExecutionOutcome {
+                result,
+                next_request: None,
+                latency_ms: 0.0,
+            };
         }
     };
     let sent = Instant::now();
     let outcome = http::execute(&client, req, None).await;
-    result.duration_ms = sent.elapsed().as_millis() as u64;
+    let elapsed = sent.elapsed();
+    let latency_ms = elapsed.as_secs_f64() * 1000.0;
+    result.duration_ms = elapsed.as_millis() as u64;
+    let mut next_request = None;
     match outcome {
         Ok(HttpResponse { meta, body }) => {
             result.status = Some(meta.status);
@@ -347,20 +516,26 @@ async fn run_one(
                 PostReport::default()
             };
             if !post_scripts.is_empty() {
+                let sets_snapshot = local_sets_override
+                    .as_ref()
+                    .unwrap_or_else(|| vars.as_ref());
                 let script_report = script::run_post_scripts(
                     &post_scripts,
                     &meta,
                     body.memory(),
-                    &env.sets,
+                    sets_snapshot,
                     &chain,
-                    env.sets.active_environment,
+                    sets_snapshot.active_environment,
                     row,
                     None,
                 );
                 report.script_outcomes = script_report.outcomes;
                 report.script_mutations = script_report.mutations;
+                next_request = script_report.next_request;
             }
-            ops::apply_extracted(&mut report, &mut env.sets, &chain);
+            if let VarsAccess::Mutable(sets) = &mut vars {
+                ops::apply_extracted(&mut report, sets, &chain);
+            }
             result.post = report.results;
             result.post_scripts = report.script_outcomes;
         }
@@ -369,7 +544,312 @@ async fn run_one(
             result.post = ops::skip_all(&post_ops).results;
         }
     }
-    result
+    ExecutionOutcome {
+        result,
+        next_request,
+        latency_ms,
+    }
+}
+
+fn grpc_display_url(draft: &RequestDraft) -> String {
+    let base = draft.url.trim().trim_end_matches('/');
+    let svc = draft.grpc.service.trim();
+    let method = draft.grpc.method.trim();
+    if !svc.is_empty() && !method.is_empty() {
+        format!("{base}/{svc}/{method}")
+    } else {
+        base.to_string()
+    }
+}
+
+fn grpc_metadata_for_draft(draft: &RequestDraft) -> Vec<(String, String)> {
+    let mut metadata: Vec<(String, String)> = draft
+        .headers
+        .iter()
+        .filter(|h| h.enabled && !h.key.trim().is_empty())
+        .map(|h| (h.key.clone(), h.value.clone()))
+        .collect();
+    let has_header = |list: &[(String, String)], name: &str| {
+        list.iter()
+            .any(|(k, _)| k.trim().eq_ignore_ascii_case(name))
+    };
+    match &draft.auth {
+        AuthConfig::Bearer { token }
+            if !token.trim().is_empty() && !has_header(&metadata, "authorization") =>
+        {
+            metadata.push(("authorization".to_string(), format!("Bearer {token}")));
+        }
+        AuthConfig::Basic { username, password } if !has_header(&metadata, "authorization") => {
+            let encoded =
+                crate::script::crypto::base64_encode(format!("{username}:{password}").as_bytes());
+            metadata.push(("authorization".to_string(), format!("Basic {encoded}")));
+        }
+        AuthConfig::ApiKey {
+            key,
+            value,
+            location: ApiKeyLocation::Header,
+        } if !key.trim().is_empty() && !has_header(&metadata, key.trim()) => {
+            metadata.push((key.trim().to_string(), value.clone()));
+        }
+        _ => {}
+    }
+    metadata
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn execute_grpc_item(
+    item: &RunItem,
+    iteration: u32,
+    row: &[Variable],
+    collections: &Collections,
+    global_headers: &[KeyValue],
+    mut vars: VarsAccess<'_>,
+    precompiled_grpc_schema: Option<&GrpcSchema>,
+) -> ExecutionOutcome {
+    let chain = collections.chain(item.folder);
+    let (effective, sources) = compose_with_globals(
+        item.draft.clone(),
+        global_headers,
+        &collections.config_chain(item.folder),
+    );
+    let pre_scripts = sources.effective_pre_scripts(&effective.pre_script);
+    let post_scripts = sources.effective_post_scripts(&effective.post_script);
+    let active_env = vars.as_ref().active_environment;
+    let prepared = pipeline::prepare_send_with_scripts(
+        effective,
+        &pre_scripts,
+        vars.as_ref(),
+        &chain,
+        active_env,
+        row,
+        None,
+    );
+    let mut draft = prepared.resolved.draft;
+    let mut result = RequestResult {
+        iteration,
+        id: item.id,
+        name: item.name.clone(),
+        method: Method::Post,
+        url: grpc_display_url(&draft),
+        status: None,
+        duration_ms: 0,
+        body_len: None,
+        error: None,
+        pre: prepared.pre_results,
+        post: Vec::new(),
+        pre_scripts: prepared.pre_scripts,
+        post_scripts: Vec::new(),
+    };
+    let post_ops: Vec<PostOp> = std::mem::take(&mut draft.post_ops);
+    if let Some(err) = prepared.pre_script_error {
+        result.error = Some(RequestError::PreScript(err).to_string());
+        result.post = ops::skip_all(&post_ops).results;
+        return ExecutionOutcome {
+            result,
+            next_request: None,
+            latency_ms: 0.0,
+        };
+    }
+    if let Err(e) = grpc::parse_grpc_endpoint(&draft.url, draft.grpc.use_tls) {
+        result.error = Some(e.to_string());
+        result.post = ops::skip_all(&post_ops).results;
+        return ExecutionOutcome {
+            result,
+            next_request: None,
+            latency_ms: 0.0,
+        };
+    }
+    let service = draft.grpc.service.trim().to_string();
+    let method = draft.grpc.method.trim().to_string();
+    if service.is_empty() || method.is_empty() {
+        result.error = Some("gRPC service and method must not be empty".to_string());
+        result.post = ops::skip_all(&post_ops).results;
+        return ExecutionOutcome {
+            result,
+            next_request: None,
+            latency_ms: 0.0,
+        };
+    }
+    let local_sets_override = match (&mut vars, prepared.next) {
+        (VarsAccess::Mutable(sets), Some(next)) => {
+            **sets = next;
+            None
+        }
+        (VarsAccess::ReadOnly(_), Some(next)) => Some(next),
+        (_, None) => None,
+    };
+
+    let metadata = grpc_metadata_for_draft(&draft);
+    let timeout = if draft.grpc.timeout_ms > 0 {
+        Duration::from_millis(draft.grpc.timeout_ms)
+    } else if let Some(secs) = draft.options.timeout_secs.filter(|s| *s > 0) {
+        Duration::from_secs(secs)
+    } else {
+        DEFAULT_GRPC_TIMEOUT
+    };
+    let verify_tls = draft.options.verify_tls.unwrap_or(true);
+
+    let schema: Cow<'_, GrpcSchema> = if let Some(s) = precompiled_grpc_schema {
+        Cow::Borrowed(s)
+    } else if !draft.grpc.proto_files.is_empty() {
+        match GrpcSchema::from_proto_files(&draft.grpc.proto_files, &draft.grpc.import_paths) {
+            Ok(s) => Cow::Owned(s),
+            Err(e) => {
+                result.error = Some(e.to_string());
+                result.post = ops::skip_all(&post_ops).results;
+                return ExecutionOutcome {
+                    result,
+                    next_request: None,
+                    latency_ms: 0.0,
+                };
+            }
+        }
+    } else if draft.grpc.use_reflection {
+        match grpc::fetch_reflection_schema(
+            &draft.url,
+            &metadata,
+            draft.grpc.use_tls,
+            verify_tls,
+            timeout,
+        )
+        .await
+        {
+            Ok(s) => Cow::Owned(s),
+            Err(e) => {
+                result.error = Some(e.to_string());
+                result.post = ops::skip_all(&post_ops).results;
+                return ExecutionOutcome {
+                    result,
+                    next_request: None,
+                    latency_ms: 0.0,
+                };
+            }
+        }
+    } else {
+        result.error =
+            Some("gRPC request has no .proto files and Server Reflection is disabled".to_string());
+        result.post = ops::skip_all(&post_ops).results;
+        return ExecutionOutcome {
+            result,
+            next_request: None,
+            latency_ms: 0.0,
+        };
+    };
+
+    match schema.method(&service, &method) {
+        Ok(desc) => {
+            if desc.is_client_streaming() || desc.is_server_streaming() {
+                result.error = Some(format!(
+                    "streaming gRPC method '{service}/{method}' is not supported by the runner (unary only)"
+                ));
+                result.post = ops::skip_all(&post_ops).results;
+                return ExecutionOutcome {
+                    result,
+                    next_request: None,
+                    latency_ms: 0.0,
+                };
+            }
+        }
+        Err(e) => {
+            result.error = Some(e.to_string());
+            result.post = ops::skip_all(&post_ops).results;
+            return ExecutionOutcome {
+                result,
+                next_request: None,
+                latency_ms: 0.0,
+            };
+        }
+    }
+
+    let call_req = GrpcCallRequest {
+        url: draft.url.clone(),
+        service,
+        method,
+        message_json: draft.grpc.message.clone(),
+        metadata,
+        use_tls: draft.grpc.use_tls,
+        verify_tls,
+        gzip: draft.grpc.compression_gzip,
+        timeout,
+        proxy: ProxySettings::default(),
+        custom_ca_certs: Vec::new(),
+        client_certs: Vec::new(),
+    };
+
+    let sent = Instant::now();
+    let outcome = grpc::invoke_unary(schema.as_ref(), &call_req).await;
+    let elapsed = sent.elapsed();
+    let latency_ms = elapsed.as_secs_f64() * 1000.0;
+    result.duration_ms = elapsed.as_millis() as u64;
+    let mut next_request = None;
+
+    match outcome {
+        Ok(resp) => {
+            result.status = Some(resp.status.0 as u16);
+            let body_bytes = resp.json.as_bytes();
+            result.body_len = Some(body_bytes.len().max(resp.raw_bytes.len()) as u64);
+            let mut all_headers = resp.headers;
+            all_headers.extend(resp.trailers);
+            let meta = ResponseMeta {
+                status: resp.status.0 as u16,
+                status_text: resp.status.name().to_string(),
+                headers: all_headers,
+                duration: elapsed,
+                body_len: body_bytes.len() as u64,
+                ..Default::default()
+            };
+            let mut report = if post_ops.iter().any(|o| o.enabled) {
+                ops::run_post_ops(&post_ops, &meta, Some(body_bytes))
+            } else {
+                PostReport::default()
+            };
+            if !post_scripts.is_empty() {
+                let sets_snapshot = local_sets_override
+                    .as_ref()
+                    .unwrap_or_else(|| vars.as_ref());
+                let script_report = script::run_post_scripts(
+                    &post_scripts,
+                    &meta,
+                    Some(body_bytes),
+                    sets_snapshot,
+                    &chain,
+                    sets_snapshot.active_environment,
+                    row,
+                    None,
+                );
+                report.script_outcomes = script_report.outcomes;
+                report.script_mutations = script_report.mutations;
+                next_request = script_report.next_request;
+            }
+            if let VarsAccess::Mutable(sets) = &mut vars {
+                ops::apply_extracted(&mut report, sets, &chain);
+            }
+            result.post = report.results;
+            result.post_scripts = report.script_outcomes;
+            if !resp.status.is_ok() {
+                result.error = Some(if resp.grpc_message.is_empty() {
+                    format!("gRPC {} ({})", resp.status.name(), resp.status.0)
+                } else {
+                    format!(
+                        "gRPC {} ({}): {}",
+                        resp.status.name(),
+                        resp.status.0,
+                        resp.grpc_message
+                    )
+                });
+            }
+        }
+        Err(e) => {
+            result.error = Some(e.to_string());
+            result.post = ops::skip_all(&post_ops).results;
+        }
+    }
+
+    ExecutionOutcome {
+        result,
+        next_request,
+        latency_ms,
+    }
 }
 
 #[cfg(test)]
@@ -749,5 +1229,293 @@ mod tests {
         )
         .await;
         assert_eq!(summary.failed(), 0, "{:?}", summary.results);
+    }
+
+    #[tokio::test]
+    async fn set_next_request_jumps_by_name_and_ulid_and_stops_iteration() {
+        let server = MockServer::start().await;
+        for p in ["/step-a", "/step-b", "/step-c"] {
+            Mock::given(method("GET"))
+                .and(path(p))
+                .respond_with(ResponseTemplate::new(200).set_body_string(r#"{"ok":true}"#))
+                .mount(&server)
+                .await;
+        }
+
+        let mut step_a = item("Step A", format!("{}/step-a", server.uri()));
+        let mut step_b = item("Step B", format!("{}/step-b", server.uri()));
+        let mut step_c = item("Step C", format!("{}/step-c", server.uri()));
+
+        // A jumps directly to C (by case-insensitive name), skipping B initially.
+        step_a.draft.post_script = crate::model::ScriptSlot {
+            enabled: true,
+            code: "runner.setNextRequest('step c');".into(),
+        };
+        // C jumps back to B by ULID.
+        let b_id = step_b.id;
+        step_c.draft.post_script = crate::model::ScriptSlot {
+            enabled: true,
+            code: format!("runner.setNextRequest('{b_id}');"),
+        };
+        // B stops the current iteration with null so C does not run a second time.
+        step_b.draft.post_script = crate::model::ScriptSlot {
+            enabled: true,
+            code: "runner.setNextRequest(null);".into(),
+        };
+
+        let opts = RunOptions {
+            iterations: 2,
+            ..Default::default()
+        };
+        let summary = run(
+            &[step_a, step_b, step_c],
+            &opts,
+            &mut env(),
+            &AtomicBool::new(false),
+            |_| {},
+        )
+        .await;
+        assert_eq!(summary.failed(), 0, "{:?}", summary.results);
+        let order: Vec<(&str, u32)> = summary
+            .results
+            .iter()
+            .map(|r| (r.name.as_str(), r.iteration))
+            .collect();
+        assert_eq!(
+            order,
+            vec![
+                ("Step A", 0),
+                ("Step C", 0),
+                ("Step B", 0),
+                ("Step A", 1),
+                ("Step C", 1),
+                ("Step B", 1),
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn set_next_request_loop_guard_stops_cycles() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/loop"))
+            .respond_with(ResponseTemplate::new(200))
+            .mount(&server)
+            .await;
+
+        let mut a = item("Loop A", format!("{}/loop", server.uri()));
+        a.draft.post_script = crate::model::ScriptSlot {
+            enabled: true,
+            code: "runner.setNextRequest('Loop B');".into(),
+        };
+        let mut b = item("Loop B", format!("{}/loop", server.uri()));
+        b.draft.post_script = crate::model::ScriptSlot {
+            enabled: true,
+            code: "runner.setNextRequest('Loop A');".into(),
+        };
+
+        let summary = run(
+            &[a, b],
+            &RunOptions::default(),
+            &mut env(),
+            &AtomicBool::new(false),
+            |_| {},
+        )
+        .await;
+        assert_eq!(summary.results.len(), MAX_STEPS_PER_ITERATION);
+        let last = summary.results.last().unwrap();
+        assert!(
+            last.error
+                .as_deref()
+                .is_some_and(|e| e.contains("loop guard")),
+            "{:?}",
+            last.error
+        );
+    }
+
+    #[tokio::test]
+    async fn set_next_request_missing_target_fails_and_halts_iteration() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/start"))
+            .respond_with(ResponseTemplate::new(200))
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/never"))
+            .respond_with(ResponseTemplate::new(200))
+            .expect(0)
+            .mount(&server)
+            .await;
+
+        let mut start = item("Start", format!("{}/start", server.uri()));
+        start.draft.post_script = crate::model::ScriptSlot {
+            enabled: true,
+            code: "runner.setNextRequest('DoesNotExist');".into(),
+        };
+        let never = item("Never", format!("{}/never", server.uri()));
+
+        let summary = run(
+            &[start, never],
+            &RunOptions::default(),
+            &mut env(),
+            &AtomicBool::new(false),
+            |_| {},
+        )
+        .await;
+        assert_eq!(summary.results.len(), 1);
+        assert_eq!(summary.failed(), 1);
+        assert!(
+            summary.results[0]
+                .error
+                .as_deref()
+                .is_some_and(|e| e.contains("DoesNotExist")),
+            "{:?}",
+            summary.results[0].error
+        );
+    }
+
+    #[tokio::test]
+    async fn runner_executes_unary_grpc_and_rejects_streaming() {
+        use ::http::{HeaderMap, HeaderValue, Response};
+        use prost::Message as _;
+        use prost_reflect::DynamicMessage;
+        use tokio::net::TcpListener;
+
+        let dir = tempfile::tempdir().unwrap();
+        let proto = dir.path().join("echo.proto");
+        std::fs::write(
+            &proto,
+            r#"
+            syntax = "proto3";
+            package runner.v1;
+            message EchoReq { string message = 1; }
+            message EchoRep { string reply = 1; }
+            service EchoSvc {
+              rpc Say (EchoReq) returns (EchoRep);
+              rpc Stream (EchoReq) returns (stream EchoRep);
+            }
+            "#,
+        )
+        .unwrap();
+        let schema = GrpcSchema::from_proto_files(std::slice::from_ref(&proto), &[]).unwrap();
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server_schema = schema.clone();
+        tokio::spawn(async move {
+            while let Ok((tcp, _)) = listener.accept().await {
+                let s = server_schema.clone();
+                tokio::spawn(async move {
+                    let Ok(mut conn) = h2::server::handshake(tcp).await else {
+                        return;
+                    };
+                    while let Some(Ok((req, mut respond))) = conn.accept().await {
+                        let s = s.clone();
+                        tokio::spawn(async move {
+                            let mut body = req.into_body();
+                            let mut dec = grpc::GrpcFrameDecoder::new(false);
+                            let mut payload = Vec::new();
+                            while let Some(Ok(chunk)) = body.data().await {
+                                let _ = body.flow_control().release_capacity(chunk.len());
+                                dec.push(&chunk);
+                                if let Ok(Some(f)) = dec.next_frame() {
+                                    payload = f;
+                                }
+                            }
+                            let m = s.method("runner.v1.EchoSvc", "Say").unwrap();
+                            let in_msg = DynamicMessage::decode(m.input(), &payload[..]).unwrap();
+                            let v = serde_json::to_value(&in_msg).unwrap();
+                            let out_json = serde_json::json!({
+                                "reply": format!("hi {}", v["message"].as_str().unwrap_or(""))
+                            })
+                            .to_string();
+                            let mut de = serde_json::Deserializer::from_str(&out_json);
+                            let out_msg = DynamicMessage::deserialize(m.output(), &mut de).unwrap();
+                            let frame =
+                                grpc::encode_grpc_frame(&out_msg.encode_to_vec(), false).unwrap();
+                            let mut resp = Response::new(());
+                            resp.headers_mut().insert(
+                                "content-type",
+                                HeaderValue::from_static("application/grpc"),
+                            );
+                            let mut send = respond.send_response(resp, false).unwrap();
+                            send.send_data(frame, false).unwrap();
+                            let mut trailers = HeaderMap::new();
+                            trailers.insert("grpc-status", HeaderValue::from_static("0"));
+                            send.send_trailers(trailers).unwrap();
+                        });
+                    }
+                });
+            }
+        });
+
+        let mut env = env();
+        env.sets.globals.push(Variable::new("who", "GetCat"));
+
+        let unary = RunItem {
+            id: Ulid::generate(),
+            name: "Say Hello".into(),
+            draft: RequestDraft {
+                kind: RequestKind::Grpc,
+                url: format!("grpc://{addr}"),
+                grpc: crate::model::GrpcSettings {
+                    proto_files: vec![proto.clone()],
+                    service: "runner.v1.EchoSvc".into(),
+                    method: "Say".into(),
+                    message: r#"{"message":"{{who}}"}"#.into(),
+                    ..Default::default()
+                },
+                post_ops: vec![PostOp {
+                    enabled: true,
+                    kind: PostOpKind::Assert {
+                        subject: ResponseSource::JsonPath {
+                            path: "$.reply".into(),
+                        },
+                        op: AssertOp::Equals,
+                        expected: "hi GetCat".into(),
+                    },
+                }],
+                ..Default::default()
+            },
+            folder: None,
+        };
+        let streaming = RunItem {
+            id: Ulid::generate(),
+            name: "Stream Ticks".into(),
+            draft: RequestDraft {
+                kind: RequestKind::Grpc,
+                url: format!("grpc://{addr}"),
+                grpc: crate::model::GrpcSettings {
+                    proto_files: vec![proto],
+                    service: "runner.v1.EchoSvc".into(),
+                    method: "Stream".into(),
+                    ..Default::default()
+                },
+                ..Default::default()
+            },
+            folder: None,
+        };
+
+        let summary = run(
+            &[unary, streaming],
+            &RunOptions::default(),
+            &mut env,
+            &AtomicBool::new(false),
+            |_| {},
+        )
+        .await;
+        assert_eq!(summary.results.len(), 2);
+        assert!(summary.results[0].passed(), "{:?}", summary.results[0]);
+        assert_eq!(summary.results[0].status, Some(0));
+        assert!(!summary.results[1].passed());
+        assert!(
+            summary.results[1]
+                .error
+                .as_deref()
+                .is_some_and(|e| e.contains("streaming")),
+            "{:?}",
+            summary.results[1].error
+        );
     }
 }

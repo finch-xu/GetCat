@@ -524,3 +524,329 @@ async fn cli_runs_single_request_by_name_and_id() {
     );
     assert!(stdout(&out_id).contains("1 passed, 0 failed"));
 }
+
+#[tokio::test]
+async fn cli_html_reporter_writes_self_contained_report_and_stays_readonly() {
+    let server = server(200).await;
+    let f = Fixture::new(&server.uri());
+    let before = snapshot(f.root());
+
+    let report_dir = tempfile::tempdir().unwrap();
+    let html_file = report_dir.path().join("report.html");
+    let out = f.run(&[
+        "API/Users",
+        "--env",
+        "Staging",
+        "--reporter",
+        "html",
+        "--out",
+        html_file.to_str().unwrap(),
+    ]);
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "stdout={}\nstderr={}",
+        stdout(&out),
+        stderr(&out)
+    );
+    let html = std::fs::read_to_string(&html_file).unwrap();
+    assert!(html.starts_with("<!DOCTYPE html>"), "{html}");
+    assert!(html.contains("prefers-color-scheme: dark"));
+    assert!(html.contains("API/Users"));
+    assert!(html.contains("list users"));
+    assert!(!html.contains("src=\"http"));
+    assert!(!html.contains("href=\"http"));
+    assert_eq!(snapshot(f.root()), before);
+
+    // Also verify stdout mode prints pure HTML.
+    let out_stdout = f.run(&["API/Users", "--env", "Staging", "--reporter", "html"]);
+    assert_eq!(out_stdout.status.code(), Some(0));
+    assert!(stdout(&out_stdout).starts_with("<!DOCTYPE html>"));
+}
+
+#[tokio::test]
+async fn cli_load_test_concurrency_and_duration_with_json_and_html_reports() {
+    let server = server(200).await;
+    let f = Fixture::new(&server.uri());
+    let before = snapshot(f.root());
+
+    // Concurrency + explicit iterations -> JSON load test summary.
+    let out = f.run(&[
+        "API/Users",
+        "--env",
+        "Staging",
+        "--concurrency",
+        "4",
+        "--iterations",
+        "12",
+        "--reporter",
+        "json",
+    ]);
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "stdout={}\nstderr={}",
+        stdout(&out),
+        stderr(&out)
+    );
+    let v: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(v["total_requests"], 12);
+    assert_eq!(v["succeeded"], 12);
+    assert_eq!(v["failed"], 0);
+    assert_eq!(v["status_counts"]["200"], 12);
+    assert!(v["rps"].as_f64().unwrap_or(0.0) > 0.0);
+    assert!(v["latency_p50_ms"].as_f64().is_some());
+    assert!(v["latency_p95_ms"].as_f64().is_some());
+    assert!(v["latency_p99_ms"].as_f64().is_some());
+
+    // Duration-based load test with HTML report output.
+    let report_dir = tempfile::tempdir().unwrap();
+    let html_file = report_dir.path().join("loadtest.html");
+    let out_dur = f.run(&[
+        "API/Users",
+        "--env",
+        "Staging",
+        "--concurrency",
+        "2",
+        "--duration",
+        "1",
+        "--reporter",
+        "html",
+        "--out",
+        html_file.to_str().unwrap(),
+    ]);
+    assert_eq!(
+        out_dur.status.code(),
+        Some(0),
+        "stdout={}\nstderr={}",
+        stdout(&out_dur),
+        stderr(&out_dur)
+    );
+    let html = std::fs::read_to_string(&html_file).unwrap();
+    assert!(html.starts_with("<!DOCTYPE html>"));
+    assert!(html.contains("GetCat Load Test Report"));
+    assert!(html.contains("Latency Percentiles"));
+    assert_eq!(snapshot(f.root()), before);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn cli_runs_unary_grpc_and_skips_streaming_grpc_in_folder_and_single_request() {
+    use getcat_core::grpc::encode_grpc_frame;
+    use getcat_core::model::{GrpcSettings, RequestKind};
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::TcpListener;
+
+    let dir = tempfile::tempdir().unwrap();
+    let proto_path = dir.path().join("greet.proto");
+    std::fs::write(
+        &proto_path,
+        r#"
+        syntax = "proto3";
+        package cli.v1;
+        message HelloReq { string name = 1; }
+        message HelloRep { string greeting = 1; }
+        service Greeter {
+          rpc SayHello (HelloReq) returns (HelloRep);
+          rpc Watch (HelloReq) returns (stream HelloRep);
+        }
+        "#,
+    )
+    .unwrap();
+
+    // Minimal pure-tokio HTTP/2 cleartext (h2c) unary gRPC responder (no extra dev-deps).
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        fn h2_frame(ty: u8, flags: u8, stream_id: u32, payload: &[u8]) -> Vec<u8> {
+            let len = payload.len() as u32;
+            let mut out = Vec::with_capacity(9 + payload.len());
+            out.push(((len >> 16) & 0xff) as u8);
+            out.push(((len >> 8) & 0xff) as u8);
+            out.push((len & 0xff) as u8);
+            out.push(ty);
+            out.push(flags);
+            out.extend_from_slice(&(stream_id & 0x7fff_ffff).to_be_bytes());
+            out.extend_from_slice(payload);
+            out
+        }
+        fn hpack_literal(name: &[u8], value: &[u8]) -> Vec<u8> {
+            let mut out = Vec::with_capacity(3 + name.len() + value.len());
+            out.push(0x00); // Literal Header Field without Indexing — New Name
+            out.push(name.len() as u8);
+            out.extend_from_slice(name);
+            out.push(value.len() as u8);
+            out.extend_from_slice(value);
+            out
+        }
+
+        while let Ok((mut tcp, _)) = listener.accept().await {
+            tokio::spawn(async move {
+                let mut preface = [0u8; 24];
+                if tcp.read_exact(&mut preface).await.is_err() {
+                    return;
+                }
+                // Send empty server SETTINGS frame.
+                let _ = tcp.write_all(&h2_frame(0x04, 0x00, 0, &[])).await;
+                let _ = tcp.flush().await;
+
+                loop {
+                    let mut hdr = [0u8; 9];
+                    if tcp.read_exact(&mut hdr).await.is_err() {
+                        return;
+                    }
+                    let len =
+                        ((hdr[0] as usize) << 16) | ((hdr[1] as usize) << 8) | (hdr[2] as usize);
+                    let ty = hdr[3];
+                    let flags = hdr[4];
+                    let stream_id =
+                        u32::from_be_bytes([hdr[5], hdr[6], hdr[7], hdr[8]]) & 0x7fff_ffff;
+                    let mut payload = vec![0u8; len];
+                    if len > 0 && tcp.read_exact(&mut payload).await.is_err() {
+                        return;
+                    }
+                    if ty == 0x04 && (flags & 0x01) == 0 {
+                        // ACK client SETTINGS.
+                        let _ = tcp.write_all(&h2_frame(0x04, 0x01, 0, &[])).await;
+                        let _ = tcp.flush().await;
+                    } else if stream_id > 0 && (ty == 0x00 || ty == 0x01) && (flags & 0x01) != 0 {
+                        // Client finished sending the unary request; reply with HelloRep { greeting: "hello" }.
+                        let mut resp_hdrs = vec![0x88]; // :status: 200 (HPACK static index 8)
+                        resp_hdrs.extend(hpack_literal(b"content-type", b"application/grpc"));
+                        let _ = tcp
+                            .write_all(&h2_frame(0x01, 0x04, stream_id, &resp_hdrs))
+                            .await;
+
+                        let mut reply_pb = vec![0x0a, 5];
+                        reply_pb.extend_from_slice(b"hello");
+                        let grpc_frame = encode_grpc_frame(&reply_pb, false).unwrap();
+                        let _ = tcp
+                            .write_all(&h2_frame(0x00, 0x00, stream_id, &grpc_frame))
+                            .await;
+
+                        let trailers = hpack_literal(b"grpc-status", b"0");
+                        let _ = tcp
+                            .write_all(&h2_frame(0x01, 0x05, stream_id, &trailers))
+                            .await;
+                        let _ = tcp.flush().await;
+                    }
+                }
+            });
+        }
+    });
+
+    let layout = Layout::new(dir.path().to_path_buf());
+    layout.ensure().unwrap();
+    let folder = Folder::new("RPC", None);
+    let folder_id = folder.id;
+    let collections = Collections {
+        folders: vec![folder],
+    };
+
+    let mut unary_req = SavedRequest::new(
+        "SayHello",
+        RequestDraft {
+            kind: RequestKind::Grpc,
+            url: format!("grpc://{addr}"),
+            grpc: GrpcSettings {
+                proto_files: vec![proto_path.clone()],
+                service: "cli.v1.Greeter".into(),
+                method: "SayHello".into(),
+                message: r#"{"name":"world"}"#.into(),
+                ..Default::default()
+            },
+            post_ops: vec![PostOp {
+                enabled: true,
+                kind: PostOpKind::Assert {
+                    subject: ResponseSource::JsonPath {
+                        path: "$.greeting".into(),
+                    },
+                    op: AssertOp::Equals,
+                    expected: "hello".into(),
+                },
+            }],
+            ..Default::default()
+        },
+    );
+    unary_req.folder = Some(folder_id);
+
+    let mut stream_req = SavedRequest::new(
+        "WatchStream",
+        RequestDraft {
+            kind: RequestKind::Grpc,
+            url: format!("grpc://{addr}"),
+            grpc: GrpcSettings {
+                proto_files: vec![proto_path],
+                service: "cli.v1.Greeter".into(),
+                method: "Watch".into(),
+                ..Default::default()
+            },
+            ..Default::default()
+        },
+    );
+    stream_req.folder = Some(folder_id);
+
+    write_atomic(&layout.collections_path(), &encode(&collections).unwrap()).unwrap();
+    write_atomic(
+        &layout.variables_path(),
+        &encode(&VariableSets::default()).unwrap(),
+    )
+    .unwrap();
+    write_atomic(
+        &layout.request_path(unary_req.id),
+        &encode(&unary_req).unwrap(),
+    )
+    .unwrap();
+    write_atomic(
+        &layout.request_path(stream_req.id),
+        &encode(&stream_req).unwrap(),
+    )
+    .unwrap();
+
+    // Folder run executes unary gRPC and skips streaming gRPC with a clear notice.
+    let out_folder = Command::new(env!("CARGO_BIN_EXE_getcat-cli"))
+        .args(["run", "RPC", "--data-dir"])
+        .arg(dir.path())
+        .output()
+        .unwrap();
+    assert_eq!(
+        out_folder.status.code(),
+        Some(0),
+        "stdout={}\nstderr={}",
+        stdout(&out_folder),
+        stderr(&out_folder)
+    );
+    assert!(stdout(&out_folder).contains("1 passed, 0 failed"));
+    assert!(
+        stderr(&out_folder).contains("Skipped 1 streaming gRPC"),
+        "stderr={}",
+        stderr(&out_folder)
+    );
+
+    // Single --request executes unary gRPC.
+    let out_single = Command::new(env!("CARGO_BIN_EXE_getcat-cli"))
+        .args(["run", "--request", "SayHello", "--data-dir"])
+        .arg(dir.path())
+        .output()
+        .unwrap();
+    assert_eq!(
+        out_single.status.code(),
+        Some(0),
+        "stdout={}\nstderr={}",
+        stdout(&out_single),
+        stderr(&out_single)
+    );
+    assert!(stdout(&out_single).contains("1 passed, 0 failed"));
+
+    // Single --request rejects streaming gRPC with exit code 2.
+    let out_stream = Command::new(env!("CARGO_BIN_EXE_getcat-cli"))
+        .args(["run", "--request", "WatchStream", "--data-dir"])
+        .arg(dir.path())
+        .output()
+        .unwrap();
+    assert_eq!(out_stream.status.code(), Some(2));
+    assert!(
+        stderr(&out_stream).contains("streaming"),
+        "stderr={}",
+        stderr(&out_stream)
+    );
+}

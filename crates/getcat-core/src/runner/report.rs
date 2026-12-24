@@ -263,6 +263,258 @@ fn xml_escape(s: &str) -> String {
     out
 }
 
+pub(crate) fn xml_escape_str(s: &str) -> String {
+    xml_escape(s)
+}
+
+/// Escapes special HTML characters (`&`, `<`, `>`, `"`, `'`) for safe embedding in HTML5 text
+/// and attributes.
+pub(crate) fn html_escape(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for c in s.chars() {
+        match c {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            '\'' => out.push_str("&#39;"),
+            c => out.push(c),
+        }
+    }
+    out
+}
+
+/// Renders a self-contained, responsive HTML5 report for a collection runner [`RunSummary`]
+/// with automatic dark/light CSS and zero external assets.
+pub fn to_html(summary: &RunSummary, label: &str) -> String {
+    let escaped_label = html_escape(label);
+    let total = summary.results.len();
+    let passed = summary.passed();
+    let failed = summary.failed();
+    let pass_rate = if total > 0 {
+        (passed as f64 / total as f64) * 100.0
+    } else {
+        100.0
+    };
+    let (badge_class, badge_text) = if summary.cancelled {
+        ("badge-warn", "CANCELLED")
+    } else if failed > 0 {
+        ("badge-fail", "FAILED")
+    } else {
+        ("badge-pass", "PASSED")
+    };
+    let stopped_note = if summary.stopped {
+        " &middot; Stopped on first failure"
+    } else {
+        ""
+    };
+
+    let mut rows = String::new();
+    if summary.results.is_empty() {
+        rows.push_str(
+            "<tr><td colspan=\"6\" class=\"muted\">No requests were executed.</td></tr>\n",
+        );
+    } else {
+        for r in &summary.results {
+            let ok = r.passed();
+            let row_badge = if ok {
+                "<span class=\"pill pill-pass\">PASS</span>"
+            } else {
+                "<span class=\"pill pill-fail\">FAIL</span>"
+            };
+            let status_str = r
+                .status
+                .map(|s| s.to_string())
+                .unwrap_or_else(|| "—".to_string());
+            let body_str = r
+                .body_len
+                .map(|b| format!("{b} B"))
+                .unwrap_or_else(|| "—".to_string());
+            let mut details = String::new();
+            if let Some(err) = &r.error {
+                details.push_str(&format!(
+                    "<div class=\"detail-err\">Error: {}</div>",
+                    html_escape(err)
+                ));
+            }
+            let item_checks = checks(r);
+            if !item_checks.is_empty() {
+                details.push_str("<ul class=\"checks\">");
+                for c in item_checks {
+                    let cls = match c.outcome {
+                        "passed" => "chk-pass",
+                        "failed" => "chk-fail",
+                        _ => "chk-skip",
+                    };
+                    let msg = match c.message {
+                        Some(m) if !m.is_empty() => format!(": {}", html_escape(&m)),
+                        _ => String::new(),
+                    };
+                    details.push_str(&format!(
+                        "<li class=\"{cls}\"><strong>{}</strong>{}</li>",
+                        html_escape(&c.name),
+                        msg
+                    ));
+                }
+                details.push_str("</ul>");
+            }
+            rows.push_str(&format!(
+                "<tr><td class=\"num\">#{}</td><td>{row_badge}</td><td><div class=\"req-name\">{}</div><div class=\"req-url\"><code>{}</code> {}</div>{details}</td><td class=\"num\"><code>{status_str}</code></td><td class=\"num\">{} ms</td><td class=\"num\">{body_str}</td></tr>\n",
+                r.iteration + 1,
+                html_escape(&r.name),
+                html_escape(r.method.as_str()),
+                html_escape(&r.url),
+                r.duration_ms
+            ));
+        }
+    }
+
+    format!(
+        r#"<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>GetCat Test Report — {escaped_label}</title>
+<style>
+:root {{
+  color-scheme: light dark;
+  --bg: #f8fafc;
+  --surface: #ffffff;
+  --border: #e2e8f0;
+  --text: #0f172a;
+  --muted: #64748b;
+  --ok: #16a34a;
+  --ok-bg: #dcfce7;
+  --warn: #d97706;
+  --warn-bg: #fef3c7;
+  --err: #dc2626;
+  --err-bg: #fee2e2;
+}}
+@media (prefers-color-scheme: dark) {{
+  :root {{
+    --bg: #0b1120;
+    --surface: #111827;
+    --border: #1f2937;
+    --text: #f1f5f9;
+    --muted: #94a3b8;
+    --ok: #4ade80;
+    --ok-bg: #052e16;
+    --warn: #fbbf24;
+    --warn-bg: #451a03;
+    --err: #f87171;
+    --err-bg: #450a0a;
+  }}
+}}
+* {{ box-sizing: border-box; }}
+body {{
+  margin: 0;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  background: var(--bg);
+  color: var(--text);
+  line-height: 1.5;
+}}
+.container {{ max-width: 1180px; margin: 0 auto; padding: 24px 16px 48px; }}
+header {{
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 20px;
+}}
+h1 {{ margin: 0; font-size: 1.45rem; }}
+h2 {{ margin: 0 0 12px; font-size: 1.05rem; }}
+.subtitle {{ color: var(--muted); font-size: 0.9rem; margin-top: 2px; }}
+.badge, .pill {{
+  display: inline-block;
+  border-radius: 999px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+}}
+.badge {{ padding: 4px 10px; font-size: 0.78rem; }}
+.pill {{ padding: 2px 8px; font-size: 0.72rem; }}
+.badge-pass, .pill-pass {{ background: var(--ok-bg); color: var(--ok); }}
+.badge-fail, .pill-fail {{ background: var(--err-bg); color: var(--err); }}
+.badge-warn {{ background: var(--warn-bg); color: var(--warn); }}
+.grid {{
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 12px;
+  margin-bottom: 20px;
+}}
+.kpi {{
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 14px 16px;
+}}
+.kpi-label {{ color: var(--muted); font-size: 0.78rem; text-transform: uppercase; letter-spacing: 0.04em; }}
+.kpi-value {{ font-size: 1.35rem; font-weight: 700; margin-top: 4px; }}
+.card {{
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 16px;
+}}
+.table-wrap {{ overflow-x: auto; }}
+table {{ width: 100%; border-collapse: collapse; font-size: 0.9rem; }}
+th, td {{ text-align: left; vertical-align: top; padding: 10px; border-bottom: 1px solid var(--border); }}
+th {{ color: var(--muted); font-size: 0.78rem; text-transform: uppercase; letter-spacing: 0.04em; }}
+tr:last-child td {{ border-bottom: none; }}
+.num {{ font-variant-numeric: tabular-nums; white-space: nowrap; }}
+.muted {{ color: var(--muted); }}
+.req-name {{ font-weight: 600; }}
+.req-url {{ color: var(--muted); font-size: 0.84rem; word-break: break-all; margin-top: 2px; }}
+.detail-err {{ color: var(--err); font-size: 0.85rem; margin-top: 6px; }}
+.checks {{ list-style: none; padding: 0; margin: 6px 0 0; font-size: 0.84rem; }}
+.checks li {{ margin: 2px 0; }}
+.chk-pass {{ color: var(--ok); }}
+.chk-fail {{ color: var(--err); }}
+.chk-skip {{ color: var(--muted); }}
+code {{ font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 0.85em; }}
+footer {{ color: var(--muted); font-size: 0.8rem; text-align: center; margin-top: 24px; }}
+</style>
+</head>
+<body>
+<div class="container">
+  <header>
+    <div>
+      <h1>{escaped_label}</h1>
+      <div class="subtitle">GetCat Collection Run Report &middot; {iterations} iteration(s){stopped_note}</div>
+    </div>
+    <span class="badge {badge_class}">{badge_text}</span>
+  </header>
+
+  <section class="grid">
+    <div class="kpi"><div class="kpi-label">Total</div><div class="kpi-value">{total}</div></div>
+    <div class="kpi"><div class="kpi-label">Passed</div><div class="kpi-value">{passed}</div></div>
+    <div class="kpi"><div class="kpi-label">Failed</div><div class="kpi-value">{failed}</div></div>
+    <div class="kpi"><div class="kpi-label">Pass Rate</div><div class="kpi-value">{pass_rate:.1}%</div></div>
+    <div class="kpi"><div class="kpi-label">Duration</div><div class="kpi-value">{dur_s:.2} s</div></div>
+  </section>
+
+  <section class="card">
+    <h2>Results</h2>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>Iter</th><th>Result</th><th>Request</th><th>Status</th><th>Time</th><th>Size</th></tr></thead>
+        <tbody>
+{rows}        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <footer>Generated by GetCat</footer>
+</div>
+</body>
+</html>
+"#,
+        iterations = summary.iterations,
+        dur_s = summary.duration_ms as f64 / 1000.0,
+    )
+}
+
 fn seconds(ms: u64) -> String {
     format!("{:.3}", ms as f64 / 1000.0)
 }
@@ -424,5 +676,19 @@ mod tests {
         assert_eq!(xml.matches("<testcase ").count(), 3);
         assert!(!xml.contains("\u{1}"));
         assert_eq!(xml_escape("a\u{1}b\tc"), "ab\tc");
+    }
+
+    #[test]
+    fn html_report_escapes_html_supports_dark_light_and_has_zero_external_assets() {
+        let html = to_html(&summary(), "Users <script>alert('x')</script> & API");
+        assert!(html.starts_with("<!DOCTYPE html>"));
+        assert!(html.contains("prefers-color-scheme: dark"));
+        assert!(html.contains("Users &lt;script&gt;alert(&#39;x&#39;)&lt;/script&gt; &amp; API"));
+        assert!(html.contains("bad &amp; ugly"));
+        assert!(html.contains("connect &quot;refused&quot;"));
+        assert!(html.contains("&lt;500&gt;"));
+        assert!(!html.contains("<script>"));
+        assert!(!html.contains("src=\"http"));
+        assert!(!html.contains("href=\"http"));
     }
 }

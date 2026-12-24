@@ -5,6 +5,7 @@
 
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
+use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
@@ -17,10 +18,12 @@ use getcat_core::http;
 use getcat_core::mcp_server::{DEFAULT_MAX_BODY_BYTES, McpServer, McpServerConfig};
 use getcat_core::mock_server::{DEFAULT_MOCK_PORT, MockRouter, MockServer, MockServerConfig};
 use getcat_core::model::{
-    IceServerEntry, KeyValue, StunTurnAuthMode, StunTurnSettings, StunTurnTransport, Variable,
-    WebRtcMode, WebRtcSettings,
+    IceServerEntry, KeyValue, RequestKind, StunTurnAuthMode, StunTurnSettings, StunTurnTransport,
+    Variable, WebRtcMode, WebRtcSettings,
 };
-use getcat_core::runner::{self, RunEnv, RunEvent, RunOptions, RunSummary, report};
+use getcat_core::runner::{
+    self, LoadTestOptions, RunEnv, RunEvent, RunOptions, RunSummary, loadtest, report,
+};
 use getcat_core::store::Layout;
 use getcat_core::store::Store;
 use getcat_core::store::disk::load_all_readonly;
@@ -62,7 +65,7 @@ struct RunArgs {
     /// Folder path as shown in the sidebar, e.g. "API/Users" (case-insensitive).
     #[arg(required_unless_present = "request", conflicts_with = "request")]
     folder: Option<String>,
-    /// Run a single saved HTTP request by ULID or name (case-insensitive).
+    /// Run a single saved HTTP or unary gRPC request by ULID or name (case-insensitive).
     #[arg(long, value_name = "ID|NAME", conflicts_with = "folder")]
     request: Option<String>,
     /// Environment to use (by name, case-insensitive). Defaults to the one active in the app.
@@ -71,9 +74,15 @@ struct RunArgs {
     /// CSV (header row) or JSON (array of objects) file; one iteration per row.
     #[arg(long, value_name = "FILE")]
     data: Option<PathBuf>,
-    /// Number of iterations (ignored when --data is given).
-    #[arg(long, default_value_t = 1, value_parser = clap::value_parser!(u32).range(1..=100_000))]
-    iterations: u32,
+    /// Number of iterations (ignored when --data is given; defaults to 1 in sequential mode).
+    #[arg(long, value_parser = clap::value_parser!(u32).range(1..=100_000))]
+    iterations: Option<u32>,
+    /// Number of concurrent workers (enables load test mode when > 1 or when --duration is set).
+    #[arg(long, default_value_t = 1, value_parser = clap::value_parser!(u32).range(1..=10_000))]
+    concurrency: u32,
+    /// Load test duration in seconds (enables load test mode).
+    #[arg(long, value_name = "SECS", value_parser = clap::value_parser!(u64).range(1..=86_400))]
+    duration: Option<u64>,
     /// Delay between requests in milliseconds.
     #[arg(long, value_name = "MS", default_value_t = 0)]
     delay: u64,
@@ -109,6 +118,7 @@ enum Reporter {
     Cli,
     Json,
     Junit,
+    Html,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, ValueEnum)]
@@ -464,7 +474,7 @@ fn run(args: RunArgs) -> Result<ExitCode, UsageError> {
         compose_effective_variables(&sets, &local_overrides, &local_secrets, &team_secrets, None)
             .sets;
 
-    let (items, label) = if let Some(req_spec) = &args.request {
+    let (mut items, label) = if let Some(req_spec) = &args.request {
         let trimmed = req_spec.trim();
         let req_id = trimmed.parse::<getcat_core::model::Ulid>().ok();
         let found = loaded
@@ -478,10 +488,19 @@ fn run(args: RunArgs) -> Result<ExitCode, UsageError> {
                 }
             })
             .ok_or_else(|| UsageError(format!("request \"{req_spec}\" not found")))?;
-        if found.draft.kind != getcat_core::model::RequestKind::Http {
+        let kind = found.draft.resolved_kind();
+        if !matches!(kind, RequestKind::Http | RequestKind::Grpc) {
             return Err(UsageError(format!(
-                "request \"{}\" is not an HTTP request",
+                "request \"{}\" is not an HTTP or gRPC request",
                 found.name
+            )));
+        }
+        if let Some(stream_kind) = runner::is_grpc_streaming(&found.draft) {
+            return Err(UsageError(format!(
+                "gRPC streaming method \"{}/{}\" ({}) is not supported by the runner (unary only)",
+                found.draft.grpc.service,
+                found.draft.grpc.method,
+                stream_kind.label()
             )));
         }
         let item = runner::RunItem {
@@ -496,12 +515,31 @@ fn run(args: RunArgs) -> Result<ExitCode, UsageError> {
         let folder = runner::find_folder_by_path(&collections, folder_path)
             .ok_or_else(|| UsageError(format!("folder \"{folder_path}\" not found")))?;
         let items = runner::plan_folder(&collections, &loaded.requests, folder);
-        let skipped = runner::skipped_non_http(&collections, &loaded.requests, folder);
-        if skipped > 0 {
-            eprintln!("Skipped {skipped} WebSocket/MCP request(s) (not supported by the runner)");
+        let skipped_total = runner::skipped_non_http(&collections, &loaded.requests, folder);
+        let skipped_streaming =
+            runner::skipped_grpc_streaming(&collections, &loaded.requests, folder);
+        let skipped_other = skipped_total.saturating_sub(skipped_streaming);
+        if skipped_other > 0 {
+            eprintln!(
+                "Skipped {skipped_other} non-HTTP/gRPC request(s) (not supported by the runner)"
+            );
+        }
+        if skipped_streaming > 0 {
+            eprintln!(
+                "Skipped {skipped_streaming} streaming gRPC request(s) (only unary gRPC is supported by the runner)"
+            );
         }
         (items, folder_path.to_string())
     };
+    if args.insecure {
+        for item in &mut items {
+            if item.draft.resolved_kind() == RequestKind::Grpc
+                && item.draft.options.verify_tls.is_none()
+            {
+                item.draft.options.verify_tls = Some(false);
+            }
+        }
+    }
     if let Some(name) = &args.environment {
         let env = sets
             .environments
@@ -542,12 +580,6 @@ fn run(args: RunArgs) -> Result<ExitCode, UsageError> {
     let clients = http::build_client_set(&settings, Some(&jar));
     let tokens = TokenStore::new(loaded.oauth_tokens.take().unwrap_or_default());
 
-    let opts = RunOptions {
-        iterations: args.iterations,
-        delay: Duration::from_millis(args.delay),
-        stop_on_failure: args.bail,
-        data,
-    };
     let mut env = RunEnv {
         collections,
         sets,
@@ -555,12 +587,59 @@ fn run(args: RunArgs) -> Result<ExitCode, UsageError> {
         clients,
         tokens: Some(tokens),
     };
-    // 报告写到标准输出时不再逐条打印，免得混进 JSON / XML
-    let live = args.reporter == Reporter::Cli || args.out.is_some();
-    let multi = opts.iteration_count() > 1;
     if items.is_empty() {
         eprintln!("warning: \"{label}\" has no requests");
     }
+
+    let is_load_test = args.concurrency > 1 || args.duration.is_some();
+    if is_load_test {
+        let item_count = items.len().max(1) as u64;
+        let total_requests = match (args.iterations, args.duration) {
+            (Some(n), _) => Some((n as u64).saturating_mul(item_count)),
+            (None, Some(_)) => None,
+            (None, None) => Some((args.concurrency as u64).saturating_mul(item_count)),
+        };
+        let load_opts = LoadTestOptions {
+            concurrency: args.concurrency,
+            total_requests,
+            duration: args.duration.map(Duration::from_secs),
+        };
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .enable_all()
+            .build()?;
+        let cancel = Arc::new(AtomicBool::new(false));
+        let summary = runtime.block_on(runner::run_load_test(&items, &load_opts, &env, cancel));
+
+        let rendered = match args.reporter {
+            Reporter::Cli => loadtest::format_cli(&summary, &label),
+            Reporter::Json => loadtest::to_json(&summary),
+            Reporter::Junit => loadtest::to_junit(&summary, &label),
+            Reporter::Html => loadtest::to_html(&summary, &label),
+        };
+        if let Some(path) = &args.out {
+            write_report(path, &rendered)?;
+            print!("{}", loadtest::format_cli(&summary, &label));
+        } else if args.reporter == Reporter::Cli {
+            print!("{rendered}");
+        } else {
+            println!("{rendered}");
+        }
+        return Ok(if summary.failed == 0 {
+            ExitCode::SUCCESS
+        } else {
+            ExitCode::from(1)
+        });
+    }
+
+    let opts = RunOptions {
+        iterations: args.iterations.unwrap_or(1),
+        delay: Duration::from_millis(args.delay),
+        stop_on_failure: args.bail,
+        data,
+    };
+    // 报告写到标准输出时不再逐条打印，免得混进 JSON / XML / HTML
+    let live = args.reporter == Reporter::Cli || args.out.is_some();
+    let multi = opts.iteration_count() > 1;
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()?;
@@ -575,6 +654,7 @@ fn run(args: RunArgs) -> Result<ExitCode, UsageError> {
         Reporter::Cli => None,
         Reporter::Json => Some(report::to_json(&summary)),
         Reporter::Junit => Some(report::to_junit(&summary, &label)),
+        Reporter::Html => Some(report::to_html(&summary, &label)),
     };
     match (output, &args.out) {
         (Some(text), Some(path)) => write_report(path, &text)?,

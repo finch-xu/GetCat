@@ -4,7 +4,8 @@
 use std::collections::{HashMap, HashSet};
 
 use crate::folders::Collections;
-use crate::model::{RequestDraft, SavedRequest, Ulid};
+use crate::grpc::{GrpcMethodKind, GrpcSchema};
+use crate::model::{RequestDraft, RequestKind, SavedRequest, Ulid};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RunItem {
@@ -15,12 +16,50 @@ pub struct RunItem {
     pub folder: Option<Ulid>,
 }
 
-/// The HTTP requests to run, in sidebar order. WebSocket and MCP requests are interactive
-/// sessions the runner cannot execute, so they are left out (see [`skipped_non_http`]).
+/// Returns the streaming [`GrpcMethodKind`] when `draft` is a gRPC request whose static `.proto`
+/// schema resolves the configured service/method to a streaming RPC. Returns `None` for HTTP
+/// requests, unary gRPC methods, or gRPC requests whose schema/method can only be resolved at run
+/// time (e.g. Server Reflection or `{{var}}` placeholders).
+pub fn is_grpc_streaming(draft: &RequestDraft) -> Option<GrpcMethodKind> {
+    if draft.resolved_kind() != RequestKind::Grpc {
+        return None;
+    }
+    let service = draft.grpc.service.trim();
+    let method = draft.grpc.method.trim();
+    if draft.grpc.proto_files.is_empty()
+        || service.is_empty()
+        || method.is_empty()
+        || service.contains("{{")
+        || method.contains("{{")
+    {
+        return None;
+    }
+    let schema =
+        GrpcSchema::from_proto_files(&draft.grpc.proto_files, &draft.grpc.import_paths).ok()?;
+    let desc = schema.method(service, method).ok()?;
+    match (desc.is_client_streaming(), desc.is_server_streaming()) {
+        (false, false) => None,
+        (false, true) => Some(GrpcMethodKind::ServerStreaming),
+        (true, false) => Some(GrpcMethodKind::ClientStreaming),
+        (true, true) => Some(GrpcMethodKind::BidiStreaming),
+    }
+}
+
+fn is_runnable(draft: &RequestDraft) -> bool {
+    match draft.resolved_kind() {
+        RequestKind::Http => true,
+        RequestKind::Grpc => is_grpc_streaming(draft).is_none(),
+        _ => false,
+    }
+}
+
+/// The HTTP and unary gRPC requests to run, in sidebar order. Interactive protocols (WebSocket,
+/// MCP, etc.) and streaming gRPC methods are left out (see [`skipped_non_http`] and
+/// [`skipped_grpc_streaming`]).
 pub fn plan_folder(c: &Collections, requests: &[SavedRequest], root: Ulid) -> Vec<RunItem> {
     plan_refs(c, requests, root)
         .into_iter()
-        .filter(|(_, r)| r.draft.resolved_kind().is_http())
+        .filter(|(_, r)| is_runnable(&r.draft))
         .map(|(folder, r)| RunItem {
             id: r.id,
             name: r.name.clone(),
@@ -30,11 +69,20 @@ pub fn plan_folder(c: &Collections, requests: &[SavedRequest], root: Ulid) -> Ve
         .collect()
 }
 
-/// How many requests under `root` [`plan_folder`] leaves out because they are not HTTP.
+/// How many requests under `root` [`plan_folder`] leaves out because they are unsupported
+/// (non-HTTP/gRPC protocols or streaming gRPC methods).
 pub fn skipped_non_http(c: &Collections, requests: &[SavedRequest], root: Ulid) -> usize {
     plan_refs(c, requests, root)
         .into_iter()
-        .filter(|(_, r)| !r.draft.resolved_kind().is_http())
+        .filter(|(_, r)| !is_runnable(&r.draft))
+        .count()
+}
+
+/// How many gRPC requests under `root` [`plan_folder`] leaves out because they are streaming RPCs.
+pub fn skipped_grpc_streaming(c: &Collections, requests: &[SavedRequest], root: Ulid) -> usize {
+    plan_refs(c, requests, root)
+        .into_iter()
+        .filter(|(_, r)| is_grpc_streaming(&r.draft).is_some())
         .count()
 }
 
@@ -170,5 +218,66 @@ mod tests {
             .collect();
         assert_eq!(names, ["a-get"]);
         assert_eq!(skipped_non_http(&c, &reqs, root), 3);
+    }
+
+    #[test]
+    fn plan_folder_includes_unary_grpc_and_skips_streaming_grpc() {
+        use crate::model::GrpcSettings;
+
+        let dir = tempfile::tempdir().unwrap();
+        let proto = dir.path().join("echo.proto");
+        std::fs::write(
+            &proto,
+            r#"
+            syntax = "proto3";
+            package echo.v1;
+            message Req { string msg = 1; }
+            message Rep { string msg = 1; }
+            service Echo {
+              rpc Say (Req) returns (Rep);
+              rpc Ticks (Req) returns (stream Rep);
+              rpc Upload (stream Req) returns (Rep);
+              rpc Chat (stream Req) returns (stream Rep);
+            }
+            "#,
+        )
+        .unwrap();
+
+        let mut c = Collections::default();
+        let root = folder(&mut c, "API", None, 0);
+
+        let make_grpc = |name: &str, method: &str| {
+            let mut r = req(name, Some(root));
+            r.draft.kind = RequestKind::Grpc;
+            r.draft.url = "grpc://127.0.0.1:50051".into();
+            r.draft.grpc = GrpcSettings {
+                proto_files: vec![proto.clone()],
+                service: "echo.v1.Echo".into(),
+                method: method.into(),
+                ..Default::default()
+            };
+            r
+        };
+
+        let mut reflection_grpc = req("e-reflection", Some(root));
+        reflection_grpc.draft.kind = RequestKind::Grpc;
+        reflection_grpc.draft.url = "grpc://127.0.0.1:50051".into();
+        reflection_grpc.draft.grpc.use_reflection = true;
+
+        let reqs = vec![
+            req("a-http", Some(root)),
+            make_grpc("b-unary", "Say"),
+            make_grpc("c-server-stream", "Ticks"),
+            make_grpc("d-bidi-stream", "Chat"),
+            reflection_grpc,
+        ];
+
+        let names: Vec<_> = plan_folder(&c, &reqs, root)
+            .into_iter()
+            .map(|i| i.name)
+            .collect();
+        assert_eq!(names, ["a-http", "b-unary", "e-reflection"]);
+        assert_eq!(skipped_grpc_streaming(&c, &reqs, root), 2);
+        assert_eq!(skipped_non_http(&c, &reqs, root), 2);
     }
 }

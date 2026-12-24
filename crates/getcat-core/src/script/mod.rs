@@ -93,10 +93,20 @@ pub struct PreScriptReport {
     pub failed: Option<String>,
 }
 
+/// Flow-control directive set by `runner.setNextRequest(target)` in a post-response script.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum NextRequestDirective {
+    /// Stop the current runner iteration immediately (`null`, `undefined`, or empty string).
+    Stop,
+    /// Jump to the request in the current run plan matching this name (case-insensitive) or ULID.
+    Target(String),
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct PostScriptReport {
     pub outcomes: Vec<ScriptRunOutcome>,
     pub mutations: Vec<ScriptVarMutation>,
+    pub next_request: Option<NextRequestDirective>,
 }
 
 type InterruptSlot = Arc<Mutex<Option<InterruptReason>>>;
@@ -148,6 +158,7 @@ struct SharedState {
     vars_modified: bool,
     logs: LogBuffer,
     tests: Vec<ScriptTestResult>,
+    next_request: Option<NextRequestDirective>,
 }
 
 impl SharedState {
@@ -924,6 +935,40 @@ fn install_response_and_harness<'js>(
 
     globals.set("response", resp)?;
 
+    let runner_obj = Object::new(ctx.clone())?;
+    let st_next = state.clone();
+    runner_obj.set(
+        "setNextRequest",
+        Function::new(
+            ctx.clone(),
+            move |ctx: Ctx<'js>, target: Opt<Value<'js>>| -> rquickjs::Result<()> {
+                let directive = match target.0 {
+                    None => NextRequestDirective::Stop,
+                    Some(v) if v.is_null() || v.is_undefined() => NextRequestDirective::Stop,
+                    Some(v) => {
+                        let s = if let Some(js_str) = v.as_string() {
+                            js_str.to_string()?
+                        } else {
+                            return Err(Exception::throw_type(
+                                &ctx,
+                                "runner.setNextRequest(target) expects a string, null, or undefined",
+                            ));
+                        };
+                        let trimmed = s.trim();
+                        if trimmed.is_empty() {
+                            NextRequestDirective::Stop
+                        } else {
+                            NextRequestDirective::Target(trimmed.to_string())
+                        }
+                    }
+                };
+                st_next.borrow_mut().next_request = Some(directive);
+                Ok(())
+            },
+        )?,
+    )?;
+    globals.set("runner", runner_obj)?;
+
     install_harness(ctx, state)?;
     Ok(())
 }
@@ -1026,6 +1071,7 @@ pub fn run_pre_scripts_with_timeout(
         vars_modified: false,
         logs: LogBuffer::default(),
         tests: Vec::new(),
+        next_request: None,
     }));
     let draft_rc = Rc::new(RefCell::new(draft.clone()));
 
@@ -1148,6 +1194,7 @@ pub fn run_post_scripts_with_timeout(
         vars_modified: false,
         logs: LogBuffer::default(),
         tests: Vec::new(),
+        next_request: None,
     }));
 
     let setup_err = ctx.with(|ctx| {
@@ -1192,6 +1239,7 @@ pub fn run_post_scripts_with_timeout(
     }
 
     report.mutations = std::mem::take(&mut state.borrow_mut().mutations);
+    report.next_request = state.borrow_mut().next_request.take();
     report
 }
 
@@ -1660,5 +1708,83 @@ mod tests {
                 },
             ]
         );
+    }
+
+    #[test]
+    fn post_script_runner_set_next_request_directives() {
+        let sets = VariableSets::default();
+        let m = meta(200, &[]);
+
+        let target_report = run_post_scripts(
+            &[unit("runner.setNextRequest('  Step B  ');")],
+            &m,
+            Some(b"{}"),
+            &sets,
+            &[],
+            None,
+            &[],
+            None,
+        );
+        assert_eq!(target_report.outcomes[0].error, None);
+        assert_eq!(
+            target_report.next_request,
+            Some(NextRequestDirective::Target("Step B".into()))
+        );
+
+        let null_report = run_post_scripts(
+            &[unit("runner.setNextRequest(null);")],
+            &m,
+            Some(b"{}"),
+            &sets,
+            &[],
+            None,
+            &[],
+            None,
+        );
+        assert_eq!(null_report.outcomes[0].error, None);
+        assert_eq!(null_report.next_request, Some(NextRequestDirective::Stop));
+
+        let empty_report = run_post_scripts(
+            &[unit("runner.setNextRequest('   ');")],
+            &m,
+            Some(b"{}"),
+            &sets,
+            &[],
+            None,
+            &[],
+            None,
+        );
+        assert_eq!(empty_report.outcomes[0].error, None);
+        assert_eq!(empty_report.next_request, Some(NextRequestDirective::Stop));
+
+        let override_report = run_post_scripts(
+            &[unit(
+                "runner.setNextRequest('First'); runner.setNextRequest('Second');",
+            )],
+            &m,
+            Some(b"{}"),
+            &sets,
+            &[],
+            None,
+            &[],
+            None,
+        );
+        assert_eq!(
+            override_report.next_request,
+            Some(NextRequestDirective::Target("Second".into()))
+        );
+
+        let bad_type = run_post_scripts(
+            &[unit("runner.setNextRequest(123);")],
+            &m,
+            Some(b"{}"),
+            &sets,
+            &[],
+            None,
+            &[],
+            None,
+        );
+        assert!(bad_type.outcomes[0].error.is_some());
+        assert_eq!(bad_type.next_request, None);
     }
 }
