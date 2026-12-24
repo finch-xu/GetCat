@@ -6,7 +6,7 @@
 use std::collections::BTreeMap;
 
 use crate::folders::Folder;
-use crate::model::{SavedRequest, Ulid, Variable};
+use crate::model::{Environment, SavedRequest, Ulid, Variable};
 
 /// 一次导入的全部结果。`folders[0]` 是根文件夹，其余都在它的子树里。
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -14,6 +14,7 @@ pub struct ImportBundle {
     pub folders: Vec<Folder>,
     pub requests: Vec<SavedRequest>,
     pub folder_vars: BTreeMap<Ulid, Vec<Variable>>,
+    pub environments: Vec<Environment>,
     pub warnings: Vec<ImportWarning>,
 }
 
@@ -48,6 +49,9 @@ pub enum ImportFormat {
     Postman,
     OpenApi3,
     Swagger2,
+    Insomnia,
+    Har,
+    Bruno,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -64,21 +68,31 @@ pub enum ImportError {
     Invalid(String),
 }
 
-/// 读成 JSON 值并识别格式。先按 JSON 解析，失败再按 YAML（OpenAPI 常用 YAML）。
+/// Detects the import format and parses JSON/YAML (or preserves raw `.bru` text as a string value).
 pub fn detect(text: &str) -> Result<(ImportFormat, serde_json::Value), ImportError> {
-    let value = match serde_json::from_str::<serde_json::Value>(text) {
+    if let Ok(value) = serde_json::from_str::<serde_json::Value>(text) {
+        let format = format_of(&value).ok_or(ImportError::UnknownFormat)?;
+        return Ok((format, value));
+    }
+    if super::bruno::looks_like_bru(text) {
+        return Ok((
+            ImportFormat::Bruno,
+            serde_json::Value::String(text.to_string()),
+        ));
+    }
+    let json_err = serde_json::from_str::<serde_json::Value>(text)
+        .err()
+        .map(|e| e.to_string())
+        .unwrap_or_default();
+    let value = match serde_yaml_ng::from_str::<serde_json::Value>(text) {
         Ok(v) => v,
-        Err(json_err) => match serde_yaml_ng::from_str::<serde_json::Value>(text) {
-            Ok(v) => v,
-            Err(yaml_err) => {
-                // 看起来像 JSON 就报 JSON 的错，行列号对得上
-                return Err(if text.trim_start().starts_with('{') {
-                    ImportError::Json(json_err.to_string())
-                } else {
-                    ImportError::Yaml(yaml_err.to_string())
-                });
-            }
-        },
+        Err(yaml_err) => {
+            return Err(if text.trim_start().starts_with('{') {
+                ImportError::Json(json_err)
+            } else {
+                ImportError::Yaml(yaml_err.to_string())
+            });
+        }
     };
     let format = format_of(&value).ok_or(ImportError::UnknownFormat)?;
     Ok((format, value))
@@ -92,10 +106,34 @@ fn format_of(value: &serde_json::Value) -> Option<ImportFormat> {
     if obj.get("swagger").and_then(|v| v.as_str()).map(str::trim) == Some("2.0") {
         return Some(ImportFormat::Swagger2);
     }
-    let info = obj.get("info")?.as_object()?;
-    let schema = info.get("schema").and_then(|v| v.as_str()).unwrap_or("");
-    let postman = schema.contains("getpostman.com") || info.contains_key("_postman_id");
-    (postman && obj.get("item").is_some_and(|v| v.is_array())).then_some(ImportFormat::Postman)
+    if obj.get("_type").and_then(|v| v.as_str()) == Some("export")
+        && (obj.get("__export_format").and_then(|v| v.as_u64()) == Some(4)
+            || obj
+                .get("__export_format")
+                .and_then(|v| v.as_str())
+                .map(str::trim)
+                == Some("4"))
+    {
+        return Some(ImportFormat::Insomnia);
+    }
+    if obj
+        .get("log")
+        .and_then(|v| v.as_object())
+        .is_some_and(|log| log.get("entries").is_some_and(|e| e.is_array()))
+    {
+        return Some(ImportFormat::Har);
+    }
+    if let Some(info) = obj.get("info").and_then(|v| v.as_object()) {
+        let schema = info.get("schema").and_then(|v| v.as_str()).unwrap_or("");
+        let postman = schema.contains("getpostman.com") || info.contains_key("_postman_id");
+        if postman && obj.get("item").is_some_and(|v| v.is_array()) {
+            return Some(ImportFormat::Postman);
+        }
+    }
+    if obj.get("version").is_some() && obj.get("items").is_some_and(|v| v.is_array()) {
+        return Some(ImportFormat::Bruno);
+    }
+    None
 }
 
 #[cfg(test)]
@@ -125,6 +163,21 @@ mod tests {
     fn detects_swagger2() {
         let yaml = "swagger: '2.0'\ninfo:\n  title: T\npaths: {}\n";
         assert_eq!(detect(yaml).unwrap().0, ImportFormat::Swagger2);
+    }
+
+    #[test]
+    fn detects_insomnia_har_and_bruno_formats() {
+        let insomnia = r#"{"_type":"export","__export_format":4,"resources":[]}"#;
+        assert_eq!(detect(insomnia).unwrap().0, ImportFormat::Insomnia);
+
+        let har = r#"{"log":{"version":"1.2","entries":[]}}"#;
+        assert_eq!(detect(har).unwrap().0, ImportFormat::Har);
+
+        let bruno_json = r#"{"name":"Demo","version":"1","items":[]}"#;
+        assert_eq!(detect(bruno_json).unwrap().0, ImportFormat::Bruno);
+
+        let bru = "meta {\n  name: Ping\n}\n\nget {\n  url: https://example.com\n}\n";
+        assert_eq!(detect(bru).unwrap().0, ImportFormat::Bruno);
     }
 
     #[test]

@@ -4,8 +4,11 @@
 //! 重定向、超时这些是 GetCat 的运行时设置，`codegen` 刻意不生成它们，
 //! 这里也刻意不读它们——读进来只会和用户在设置里的选择打架。
 
+pub mod bruno;
 pub mod bundle;
 pub mod curl;
+pub mod har;
+pub mod insomnia;
 pub mod openapi;
 pub mod postman;
 
@@ -23,6 +26,9 @@ pub fn import_collection(
         ImportFormat::Swagger2 => {
             openapi::import(&openapi::swagger2::to_openapi3(&value), spec_path)?
         }
+        ImportFormat::Insomnia => insomnia::import(&value, spec_path)?,
+        ImportFormat::Har => har::import(&value, spec_path)?,
+        ImportFormat::Bruno => bruno::import(&value, spec_path)?,
     };
     Ok((format, bundle))
 }
@@ -48,6 +54,21 @@ mod tests {
                 include_str!("../../tests/fixtures/petstore_swagger2.yaml"),
                 ImportFormat::Swagger2,
                 4,
+            ),
+            (
+                r#"{"_type":"export","__export_format":4,"resources":[{"_id":"w","name":"W","_type":"workspace"},{"_id":"r","parentId":"w","name":"Ping","_type":"request","method":"GET","url":"https://example.com/ping"}]}"#,
+                ImportFormat::Insomnia,
+                1,
+            ),
+            (
+                r#"{"log":{"version":"1.2","entries":[{"request":{"method":"GET","url":"https://example.com/ping","headers":[]}}]}}"#,
+                ImportFormat::Har,
+                1,
+            ),
+            (
+                "meta {\n  name: Ping\n}\n\nget {\n  url: https://example.com/ping\n}\n",
+                ImportFormat::Bruno,
+                1,
             ),
         ];
         for (text, format, count) in cases {

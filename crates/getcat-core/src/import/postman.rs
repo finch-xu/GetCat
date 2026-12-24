@@ -1,8 +1,8 @@
 //! Postman Collection v2.1（兼容 v2.0）导入。
 //!
 //! 集合 → 根文件夹，item-group → 子文件夹，item → 已保存请求。集合 / 文件夹上的
-//! `auth` 进文件夹继承配置，`variable` 进文件夹变量。脚本（`event`）不执行也不导入，
-//! 只在警告里列出位置。
+//! `auth` 进文件夹继承配置，`variable` 进文件夹变量，`event` 中的 `prerequest` / `test`
+//! 脚本导入到对应的 `pre_script` / `post_script`。
 
 use serde_json::Value;
 
@@ -10,7 +10,7 @@ use super::bundle::{ImportBundle, ImportError, ImportWarning, WarningKind};
 use crate::folders::Folder;
 use crate::model::{
     ApiKeyLocation, AuthConfig, BodyKind, FormField, FormValue, KeyValue, Method, OAuth2Grant,
-    RawFormat, RequestDraft, SavedRequest, Source, SourceKind, Ulid, Variable,
+    RawFormat, RequestDraft, SavedRequest, ScriptSlot, Source, SourceKind, Ulid, Variable,
 };
 
 /// 把已识别为 Postman 集合的 JSON 值转成导入结果。
@@ -67,7 +67,13 @@ impl Cx {
         if !vars.is_empty() {
             self.bundle.folder_vars.insert(folder, vars);
         }
-        self.events(node.get("event"), location);
+        let (pre_script, post_script) = extract_scripts(node.get("event"));
+        if !pre_script.is_empty() {
+            self.folder_mut(folder).config.pre_script = pre_script;
+        }
+        if !post_script.is_empty() {
+            self.folder_mut(folder).config.post_script = post_script;
+        }
         let Some(items) = node.get("item").and_then(Value::as_array) else {
             return;
         };
@@ -122,7 +128,9 @@ impl Cx {
             Some(auth) => self.auth(auth, &location),
             None => AuthConfig::Inherit,
         };
-        self.events(item.get("event"), &location);
+        let (pre_script, post_script) = extract_scripts(item.get("event"));
+        draft.pre_script = pre_script;
+        draft.post_script = post_script;
         let mut saved = SavedRequest::new(name, draft);
         saved.folder = Some(folder);
         saved.source = Some(Source {
@@ -132,25 +140,6 @@ impl Cx {
             server: None,
         });
         self.bundle.requests.push(saved);
-    }
-
-    fn events(&mut self, events: Option<&Value>, location: &str) {
-        let Some(events) = events.and_then(Value::as_array) else {
-            return;
-        };
-        let has_script = events.iter().any(|e| {
-            let exec = e.get("script").and_then(|s| s.get("exec"));
-            match exec {
-                Some(Value::String(s)) => !s.trim().is_empty(),
-                Some(Value::Array(lines)) => lines
-                    .iter()
-                    .any(|l| l.as_str().is_some_and(|l| !l.trim().is_empty())),
-                _ => false,
-            }
-        });
-        if has_script {
-            self.warn(location, WarningKind::ScriptSkipped);
-        }
     }
 
     fn body(&mut self, body: Option<&Value>, headers: &[KeyValue], location: &str) -> BodyKind {
@@ -319,6 +308,68 @@ impl Cx {
     }
 }
 
+/// Extracts `prerequest` and `test` JavaScript scripts from Postman `event` arrays.
+fn extract_scripts(events: Option<&Value>) -> (ScriptSlot, ScriptSlot) {
+    let Some(events) = events.and_then(Value::as_array) else {
+        return (ScriptSlot::default(), ScriptSlot::default());
+    };
+    let mut pre_parts: Vec<String> = Vec::new();
+    let mut pre_enabled = false;
+    let mut post_parts: Vec<String> = Vec::new();
+    let mut post_enabled = false;
+
+    for e in events {
+        let listen = str_field(e, "listen");
+        let exec = e.get("script").and_then(|s| s.get("exec"));
+        let code = match exec {
+            Some(Value::String(s)) => s.clone(),
+            Some(Value::Array(lines)) => lines
+                .iter()
+                .filter_map(Value::as_str)
+                .collect::<Vec<_>>()
+                .join("\n"),
+            _ => continue,
+        };
+        if code.trim().is_empty() {
+            continue;
+        }
+        let disabled = e.get("disabled").and_then(Value::as_bool) == Some(true);
+        match listen.as_str() {
+            "prerequest" => {
+                pre_parts.push(code);
+                if !disabled {
+                    pre_enabled = true;
+                }
+            }
+            "test" => {
+                post_parts.push(code);
+                if !disabled {
+                    post_enabled = true;
+                }
+            }
+            _ => {}
+        }
+    }
+
+    let pre = if pre_parts.is_empty() {
+        ScriptSlot::default()
+    } else {
+        ScriptSlot {
+            enabled: pre_enabled,
+            code: pre_parts.join("\n"),
+        }
+    };
+    let post = if post_parts.is_empty() {
+        ScriptSlot::default()
+    } else {
+        ScriptSlot {
+            enabled: post_enabled,
+            code: post_parts.join("\n"),
+        }
+    };
+    (pre, post)
+}
+
 /// 鉴权参数：v2.1 是 `[{key, value, type}]` 数组，v2.0 是 `{key: value}` 对象。
 fn auth_param(auth: &Value, kind: &str, key: &str) -> String {
     match auth.get(kind) {
@@ -483,8 +534,8 @@ fn compose_raw(url: &Value) -> String {
     out
 }
 
-/// 只换整段的 `:name`（主机段、端口不会以 `:` 开头）。
-fn colon_to_brace(url: &str) -> String {
+/// Replaces whole `:name` path segments with `{name}` (hosts/ports never start a segment with `:`).
+pub(crate) fn colon_to_brace(url: &str) -> String {
     url.split('/')
         .map(|seg| match seg.strip_prefix(':') {
             Some(name)
@@ -864,28 +915,78 @@ mod tests {
     }
 
     #[test]
-    fn postman_scripts_are_listed_not_run() {
-        let script =
-            |exec: Value| serde_json::json!([{"listen": "test", "script": {"exec": exec}}]);
+    fn postman_scripts_are_imported_on_collection_folders_and_requests() {
+        let ev = |listen: &str, exec: Value| serde_json::json!({"listen": listen, "script": {"exec": exec}});
         let text = serde_json::json!({
             "info": {"name": "Demo", "_postman_id": "x"},
-            "event": script(serde_json::json!(["pm.test('ok', () => {});"])),
+            "event": [
+                ev("prerequest", serde_json::json!(["console.log('root pre');"])),
+                ev("test", serde_json::json!(["pm.test('ok', () => {});"]))
+            ],
             "item": [
-                {"name": "F", "event": script(serde_json::json!([""])), "item": [
-                    {"name": "r", "event": script(serde_json::json!("console.log(1)")), "request": {"url": "h/x"}}
-                ]}
+                {
+                    "name": "F",
+                    "event": [
+                        ev("prerequest", serde_json::json!([""])),
+                        ev("test", serde_json::json!(["// folder test", "pm.expect(1).to.equal(1);"]))
+                    ],
+                    "item": [
+                        {
+                            "name": "r",
+                            "event": [
+                                ev("prerequest", serde_json::json!("pm.variables.set('x', '1');")),
+                                ev("test", serde_json::json!(["pm.response.to.have.status(200);"]))
+                            ],
+                            "request": {"url": "h/x"}
+                        }
+                    ]
+                }
             ]
         })
         .to_string();
         let b = import_str(&text);
-        let locations: Vec<&str> = b
-            .warnings
-            .iter()
-            .filter(|w| w.kind == WarningKind::ScriptSkipped)
-            .map(|w| w.location.as_str())
-            .collect();
-        // 空脚本不算
-        assert_eq!(locations, ["Demo", "Demo / F / r"]);
+        assert!(
+            !b.warnings
+                .iter()
+                .any(|w| w.kind == WarningKind::ScriptSkipped)
+        );
+        assert_eq!(
+            b.folders[0].config.pre_script,
+            ScriptSlot {
+                enabled: true,
+                code: "console.log('root pre');".into()
+            }
+        );
+        assert_eq!(
+            b.folders[0].config.post_script,
+            ScriptSlot {
+                enabled: true,
+                code: "pm.test('ok', () => {});".into()
+            }
+        );
+        // Empty prerequest script on folder F stays empty.
+        assert!(b.folders[1].config.pre_script.is_empty());
+        assert_eq!(
+            b.folders[1].config.post_script,
+            ScriptSlot {
+                enabled: true,
+                code: "// folder test\npm.expect(1).to.equal(1);".into()
+            }
+        );
+        assert_eq!(
+            b.requests[0].draft.pre_script,
+            ScriptSlot {
+                enabled: true,
+                code: "pm.variables.set('x', '1');".into()
+            }
+        );
+        assert_eq!(
+            b.requests[0].draft.post_script,
+            ScriptSlot {
+                enabled: true,
+                code: "pm.response.to.have.status(200);".into()
+            }
+        );
     }
 
     #[test]
@@ -896,9 +997,16 @@ mod tests {
         assert_eq!(b.folders.len(), 3);
         assert_eq!(b.requests.len(), 6);
         assert!(
-            b.warnings
+            !b.warnings
                 .iter()
                 .any(|w| w.kind == WarningKind::ScriptSkipped)
+        );
+        assert_eq!(
+            b.folders[0].config.pre_script,
+            ScriptSlot {
+                enabled: true,
+                code: "console.log('collection pre-request');".into(),
+            }
         );
         let login = b.requests.iter().find(|r| r.name == "Login").unwrap();
         assert_eq!(login.draft.method, Method::Post);
@@ -910,6 +1018,13 @@ mod tests {
             }
         ));
         assert_eq!(login.draft.auth, AuthConfig::None);
+        assert_eq!(
+            login.draft.post_script,
+            ScriptSlot {
+                enabled: true,
+                code: "pm.collectionVariables.set('accessToken', pm.response.json().token);".into(),
+            }
+        );
     }
 
     #[test]

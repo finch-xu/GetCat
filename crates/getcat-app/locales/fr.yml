@@ -100,6 +100,9 @@ tools:
     format_postman: Collection Postman
     format_openapi3: OpenAPI 3
     format_swagger2: Swagger 2.0
+    format_insomnia: Insomnia v4
+    format_har: HAR 1.2
+    format_bruno: Bruno
     summary: "%{format} · %{folders} dossiers · %{requests} requêtes"
     warnings: "%{count} élément(s) n'ont pas pu être importés tels quels"
     warn_script: "%{location} : script non importé (GetCat n'exécute pas de scripts)"

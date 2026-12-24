@@ -924,7 +924,12 @@ fn install_response_and_harness<'js>(
 
     globals.set("response", resp)?;
 
-    // Install `test` and `expect` via the embedded harness without polluting `globalThis`.
+    install_harness(ctx, state)?;
+    Ok(())
+}
+
+fn install_harness<'js>(ctx: &Ctx<'js>, state: &Rc<RefCell<SharedState>>) -> rquickjs::Result<()> {
+    // Install `test`, `expect`, and Postman `pm.*` shim without polluting `globalThis`.
     let st_test = state.clone();
     let record_fn = Function::new(
         ctx.clone(),
@@ -1029,6 +1034,9 @@ pub fn run_pre_scripts_with_timeout(
             return Some(extract_eval_error(&ctx, e, &interrupted, timeout));
         }
         if let Err(e) = install_request_global(&ctx, &draft_rc) {
+            return Some(extract_eval_error(&ctx, e, &interrupted, timeout));
+        }
+        if let Err(e) = install_harness(&ctx, &state) {
             return Some(extract_eval_error(&ctx, e, &interrupted, timeout));
         }
         None
@@ -1469,6 +1477,188 @@ mod tests {
                 .as_deref()
                 .unwrap()
                 .contains("spilled to disk")
+        );
+    }
+
+    #[test]
+    fn pm_pre_script_scopes_variables_and_request_access() {
+        let folder_id = Ulid::generate();
+        let mut env = Environment::new("staging");
+        env.variables.push(Variable::new("apiKey", "k-123"));
+        let env_id = env.id;
+        let mut sets = VariableSets {
+            environments: vec![env],
+            active_environment: Some(env_id),
+            globals: vec![Variable::new("g_init", "gv")],
+            ..Default::default()
+        };
+        sets.folders
+            .insert(folder_id, vec![Variable::new("colVar", "cv")]);
+
+        let mut draft = RequestDraft {
+            method: Method::Post,
+            url: "https://api.example.com/v1/orders".into(),
+            headers: vec![KeyValue::new("X-Init", "yes")],
+            ..Default::default()
+        };
+
+        let code = r#"
+            pm.expect(pm.request.method).to.equal("POST");
+            pm.expect(pm.request.url).to.include("/v1/orders");
+            pm.expect(pm.request.headers.get("x-init")).to.equal("yes");
+            pm.expect(pm.request.headers.has("X-Init")).to.be.true;
+
+            pm.expect(pm.environment.has("apiKey")).to.be.true;
+            pm.expect(pm.environment.get("apiKey")).to.equal("k-123");
+            pm.environment.set("preEnv", "from-pre");
+
+            pm.expect(pm.globals.has("g_init")).to.be.true;
+            pm.globals.set("preGlobal", "gg");
+            pm.globals.unset("g_init");
+            pm.expect(pm.globals.has("g_init")).to.be.false;
+
+            pm.expect(pm.collectionVariables.has("colVar")).to.be.true;
+            pm.collectionVariables.set("colVar2", "cv2");
+
+            pm.expect(pm.variables.get("apiKey")).to.equal("k-123");
+            pm.expect(pm.variables.has("apiKey")).to.be.true;
+            pm.variables.set("ephemeral", "temp-val");
+            pm.expect(pm.variables.get("ephemeral")).to.equal("temp-val");
+            pm.expect(pm.variables.has("ephemeral")).to.be.true;
+
+            pm.request.headers.add({ key: "X-Auth", value: pm.environment.get("apiKey") });
+        "#;
+
+        let report = run_pre_scripts(
+            &[unit(code)],
+            &mut draft,
+            &mut sets,
+            &[folder_id],
+            Some(env_id),
+            &[],
+            None,
+        );
+        assert_eq!(report.failed, None, "{report:?}");
+        assert!(report.vars_modified);
+        assert!(
+            draft
+                .headers
+                .iter()
+                .any(|h| h.key == "X-Auth" && h.value == "k-123")
+        );
+        assert_eq!(
+            sets.env(Some(env_id))
+                .unwrap()
+                .variables
+                .iter()
+                .find(|v| v.key == "preEnv")
+                .map(|v| v.value.as_str()),
+            Some("from-pre")
+        );
+        assert_eq!(
+            sets.globals
+                .iter()
+                .find(|v| v.key == "preGlobal")
+                .map(|v| v.value.as_str()),
+            Some("gg")
+        );
+        assert!(
+            sets.folder_vars(folder_id)
+                .iter()
+                .any(|v| v.key == "colVar2" && v.value == "cv2")
+        );
+    }
+
+    #[test]
+    fn pm_post_script_response_assertions_and_chai_matchers() {
+        let folder_id = Ulid::generate();
+        let mut env = Environment::new("dev");
+        let env_id = env.id;
+        env.variables.push(Variable::new("oldKey", "old"));
+        let sets = VariableSets {
+            environments: vec![env],
+            active_environment: Some(env_id),
+            ..Default::default()
+        };
+        let body = br#"{"id":42,"name":"Alice","active":true,"deleted":false,"extra":null,"tags":["admin","user"],"meta":{"score":95}}"#;
+        let m = meta(
+            200,
+            &[("Content-Type", "application/json"), ("X-Trace", "tr-1")],
+        );
+
+        let code = r#"
+            pm.test("response basics", function () {
+                pm.response.to.have.status(200);
+                pm.response.to.have.status("OK");
+                pm.response.to.be.ok;
+                pm.expect(pm.response.code).to.equal(200);
+                pm.expect(pm.response.status).to.be.equal("OK");
+                pm.expect(pm.response.responseTime).to.be.above(0);
+                pm.expect(pm.response.headers.get("x-trace")).to.equal("tr-1");
+                pm.expect(pm.response.text()).to.include("Alice");
+            });
+
+            pm.test("chai matchers", function () {
+                const data = pm.response.json();
+                pm.expect(data.id).to.be.a("number");
+                pm.expect(data.id).to.be.above(40);
+                pm.expect(data.id).to.be.below(50);
+                pm.expect(data.name).to.be.a("string");
+                pm.expect(data.name).to.match(/^Ali/);
+                pm.expect(data.active).to.be.ok;
+                pm.expect(data.active).to.be.true;
+                pm.expect(data.deleted).to.be.false;
+                pm.expect(data.extra).to.be.null;
+                pm.expect(data.missing).to.be.undefined;
+                pm.expect(data.tags).to.be.an("array");
+                pm.expect(data.tags).to.have.lengthOf(2);
+                pm.expect(data.tags).to.include("admin");
+                pm.expect(data.tags).to.contain("user");
+                pm.expect(data.tags).to.not.include("guest");
+                pm.expect(data.meta).to.eql({ score: 95 });
+                pm.expect(data).to.have.property("name", "Alice");
+                pm.expect(data).to.not.have.property("nope");
+                pm.collectionVariables.set("userId", String(data.id));
+                pm.environment.unset("oldKey");
+            });
+
+            pm.test("failing pm assertion", function () {
+                pm.response.to.have.status(201);
+            });
+        "#;
+
+        let report = run_post_scripts(
+            &[unit(code)],
+            &m,
+            Some(body),
+            &sets,
+            &[folder_id],
+            Some(env_id),
+            &[],
+            None,
+        );
+        assert_eq!(report.outcomes.len(), 1);
+        assert_eq!(report.outcomes[0].error, None, "{:?}", report.outcomes[0]);
+        let tests = &report.outcomes[0].tests;
+        assert_eq!(tests.len(), 3, "{tests:?}");
+        assert!(tests[0].passed, "{:?}", tests[0]);
+        assert!(tests[1].passed, "{:?}", tests[1]);
+        assert!(!tests[2].passed, "{:?}", tests[2]);
+        assert!(tests[2].error.as_deref().unwrap().contains("201"));
+        assert_eq!(
+            report.mutations,
+            vec![
+                ScriptVarMutation {
+                    scope: VarScope::Folder,
+                    key: "userId".into(),
+                    value: Some("42".into()),
+                },
+                ScriptVarMutation {
+                    scope: VarScope::Environment,
+                    key: "oldKey".into(),
+                    value: None,
+                },
+            ]
         );
     }
 }

@@ -100,6 +100,9 @@ tools:
     format_postman: Postman コレクション
     format_openapi3: OpenAPI 3
     format_swagger2: Swagger 2.0
+    format_insomnia: Insomnia v4
+    format_har: HAR 1.2
+    format_bruno: Bruno
     summary: "%{format} · フォルダー %{folders} 件 · リクエスト %{requests} 件"
     warnings: "%{count} 件はそのままインポートできませんでした"
     warn_script: "%{location}：スクリプトはインポートされません（GetCat はスクリプトを実行しません）"

@@ -100,6 +100,9 @@ tools:
     format_postman: Postman 集合
     format_openapi3: OpenAPI 3
     format_swagger2: Swagger 2.0
+    format_insomnia: Insomnia v4
+    format_har: HAR 1.2
+    format_bruno: Bruno
     summary: "%{format} · %{folders} 个文件夹 · %{requests} 个请求"
     warnings: "%{count} 处未能原样导入"
     warn_script: "%{location}：脚本未导入（GetCat 不执行脚本）"

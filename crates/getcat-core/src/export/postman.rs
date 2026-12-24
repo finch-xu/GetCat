@@ -12,7 +12,7 @@ use crate::folders::{Collections, FolderConfig};
 use crate::import::postman::brace_to_colon;
 use crate::model::{
     ApiKeyLocation, AuthConfig, BodyKind, FormValue, KeyValue, OAuth2Grant, RawFormat,
-    SavedRequest, Ulid, Variable, VariableSets,
+    SavedRequest, ScriptSlot, Ulid, Variable, VariableSets,
 };
 
 pub const SCHEMA_V21: &str = "https://schema.getpostman.com/json/collection/v2.1.0/collection.json";
@@ -72,6 +72,11 @@ pub fn render(
     if !collection_vars.is_empty() {
         out["variable"] = variables_json(&collection_vars);
     }
+    let root_pre = combine_folder_scripts(&configs, |c| &c.pre_script);
+    let root_post = combine_folder_scripts(&configs, |c| &c.post_script);
+    if let Some(events) = events_json(&root_pre, &root_post) {
+        out["event"] = events;
+    }
     Some(PostmanExport {
         json: serde_json::to_string_pretty(&out).unwrap_or_default(),
         ops_skipped: cx.ops_skipped,
@@ -104,6 +109,9 @@ impl Cx<'_> {
             if !vars.is_empty() {
                 item["variable"] = variables_json(vars);
             }
+            if let Some(events) = events_json(&child.config.pre_script, &child.config.post_script) {
+                item["event"] = events;
+            }
             items.push(item);
         }
         let mut own: Vec<&SavedRequest> = self
@@ -120,11 +128,7 @@ impl Cx<'_> {
     }
 
     fn request(&mut self, request: &SavedRequest, location: &str) -> Value {
-        if !request.draft.pre_ops.is_empty()
-            || !request.draft.post_ops.is_empty()
-            || !request.draft.pre_script.is_empty()
-            || !request.draft.post_script.is_empty()
-        {
+        if !request.draft.pre_ops.is_empty() || !request.draft.post_ops.is_empty() {
             self.ops_skipped.push(location.to_string());
         }
         let configs = self.tree.config_chain(request.folder);
@@ -143,15 +147,63 @@ impl Cx<'_> {
         if let Some(auth) = auth_json(&own_auth) {
             req["auth"] = auth;
         }
-        json!({ "name": request.name, "request": req })
+        let mut item = json!({ "name": request.name, "request": req });
+        if let Some(events) = events_json(&request.draft.pre_script, &request.draft.post_script) {
+            item["event"] = events;
+        }
+        item
     }
 }
 
 fn has_ops(config: &FolderConfig) -> bool {
-    !config.pre_ops.is_empty()
-        || !config.post_ops.is_empty()
-        || !config.pre_script.is_empty()
-        || !config.post_script.is_empty()
+    !config.pre_ops.is_empty() || !config.post_ops.is_empty()
+}
+
+fn combine_folder_scripts(
+    configs: &[(Ulid, &FolderConfig)],
+    pick: impl Fn(&FolderConfig) -> &ScriptSlot,
+) -> ScriptSlot {
+    let mut parts = Vec::new();
+    let mut any_enabled = false;
+    for (_, cfg) in configs {
+        let slot = pick(cfg);
+        if !slot.is_empty() {
+            parts.push(slot.code.as_str());
+            if slot.enabled {
+                any_enabled = true;
+            }
+        }
+    }
+    if parts.is_empty() {
+        ScriptSlot::default()
+    } else {
+        ScriptSlot {
+            enabled: any_enabled,
+            code: parts.join("\n"),
+        }
+    }
+}
+
+fn events_json(pre: &ScriptSlot, post: &ScriptSlot) -> Option<Value> {
+    let mut events = Vec::new();
+    for (listen, slot) in [("prerequest", pre), ("test", post)] {
+        if slot.is_empty() {
+            continue;
+        }
+        let exec: Vec<&str> = slot.code.lines().collect();
+        let mut ev = json!({
+            "listen": listen,
+            "script": {
+                "type": "text/javascript",
+                "exec": exec,
+            },
+        });
+        if !slot.enabled {
+            ev["disabled"] = json!(true);
+        }
+        events.push(ev);
+    }
+    (!events.is_empty()).then_some(Value::Array(events))
 }
 
 fn rows_json(rows: &[KeyValue]) -> Value {

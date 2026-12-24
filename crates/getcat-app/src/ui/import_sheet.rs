@@ -154,6 +154,9 @@ fn format_label(format: ImportFormat) -> SharedString {
         ImportFormat::Postman => tr!("tools.import_collection.format_postman"),
         ImportFormat::OpenApi3 => tr!("tools.import_collection.format_openapi3"),
         ImportFormat::Swagger2 => tr!("tools.import_collection.format_swagger2"),
+        ImportFormat::Insomnia => tr!("tools.import_collection.format_insomnia"),
+        ImportFormat::Har => tr!("tools.import_collection.format_har"),
+        ImportFormat::Bruno => tr!("tools.import_collection.format_bruno"),
     }
 }
 
