@@ -2521,3 +2521,87 @@ media_view:
   table_truncated_rows: "仅显示前 %{max} 行，更多数据请切换到美化或原始视图查看。"
   table_truncated_cols: "仅显示前 %{max} 列，其余字段可在美化或原始视图中查看。"
   table_truncated_both: "仅显示前 %{max_rows} 行与前 %{max_cols} 列，完整数据请切换到美化或原始视图。"
+
+collab_tools_ui:
+  sidebar:
+    menu_duplicate: 复制请求
+    selected_count: "已选 %{count} 项"
+    batch_move: "移动到文件夹…"
+    batch_delete: 删除选中
+    batch_clear: 清除选择
+    batch_move_title: "将已选 %{count} 条请求移动到文件夹"
+    batch_delete_title: "删除已选 %{count} 条请求？"
+    batch_delete_body: 选中的请求将从此工作区永久删除。已打开的标签页将保留为未保存草稿。
+  tab:
+    pin: 固定标签页
+    unpin: 取消固定
+  git:
+    card_title: Git 同步
+    local_to_git_hint: 将此工作区保存到 Git 仓库目录中，便于与团队协作并审查 API 变更。
+    link_migrate_btn: "关联 / 迁移到 Git 目录…"
+    refresh: 刷新 Git 状态
+    clean: 工作区干净，无未提交变更
+    loading: 正在读取 Git 状态…
+    ahead: "领先 %{count}"
+    behind: "落后 %{count}"
+    changes_count: "%{count} 项变更"
+    more_changes: "另有 %{count} 项变更"
+    conflicts_warning: 检测到 Git 合并冲突，请先解决冲突后再提交。
+    commit_placeholder: 输入提交说明…
+    commit: 提交
+    pull: 拉取
+    push: 推送
+    empty_commit_message: 提交说明不能为空。
+    committed: "已提交 %{sha}"
+    dismiss: 关闭
+  runner:
+    mode_functional: 功能测试
+    mode_load_test: 压测模式
+    concurrency: 并发数 (1–256)
+    stop_by: 停止条件
+    duration_secs: 持续时长 (秒)
+    total_requests: 总请求数
+    run_load_test: 开始压测
+    load_running: 正在执行压测…
+    export_html: 导出 HTML
+    load_totals: "共 %{total} 次 · 成功 %{succeeded} · 失败 %{failed} · %{duration} · %{bytes}"
+    kpi_rps: 吞吐量 (RPS)
+    kpi_success: 成功率
+    kpi_avg: 平均延迟
+    kpi_p50: P50 延迟
+    kpi_p95: P95 延迟
+    kpi_p99: P99 延迟
+    status_breakdown: 状态码分布
+    error_breakdown: 错误分布
+  mcp:
+    allow_write_label: "允许 AI Agent 写入工作区 (--allow-write)"
+    allow_write_hint: "注意：开启后将提供 MCP 写入工具（新增/更新请求、创建文件夹、设置非敏感变量、导入集合）。敏感密钥仍受保护。"
+  mock:
+    drawer_title: "Mock 与抓包代理"
+    tab_server: Mock 服务
+    server_desc: 在本地 127.0.0.1 上依据已保存 HTTP 请求与响应示例启动 Mock 服务。
+    all_folders: 全部文件夹
+    folder_label: 文件夹
+    port_label: 端口
+    invalid_port: 请输入有效端口号 (0–65535)。
+    start: 启动
+    stop: 停止
+    copy_url: 复制 Mock 服务地址
+    running_routes: "运行中 · %{count} 条路由"
+    hit_log_title: "命中日志 (%{count})"
+    hit_log_aria: Mock 服务命中日志
+    hit_log_empty: 尚未收到请求，请向上述 Mock 地址发送 HTTP 请求。
+    unmatched: 未匹配 (404)
+    clear: 清空
+  proxy:
+    tab_capture: 抓包代理
+    desc: 在本地 127.0.0.1 上捕获出站 HTTP 流量与 HTTPS CONNECT 隧道。
+    listening: 代理监听中
+    copy_url: 复制抓包代理地址
+    captured_title: "已捕获请求 (%{count})"
+    list_aria: 已捕获 HTTP 请求列表
+    empty: 尚未捕获流量，请将 HTTP_PROXY 指向上述地址以记录请求。
+    tunnel_badge: 隧道
+    open_in_tab: 在标签页打开
+    save_to_collection: 保存到集合
+    saved: 已保存

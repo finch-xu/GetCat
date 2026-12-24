@@ -2521,3 +2521,87 @@ media_view:
   table_truncated_rows: "Mostrando las primeras %{max} filas de un arreglo JSON más grande."
   table_truncated_cols: "Mostrando las primeras %{max} columnas; las claves adicionales están disponibles en la vista Formateado o Sin formato."
   table_truncated_both: "Mostrando las primeras %{max_rows} filas y %{max_cols} columnas; cambie a Formateado o Sin formato para ver todos los datos."
+
+collab_tools_ui:
+  sidebar:
+    menu_duplicate: Duplicar solicitud
+    selected_count: "%{count} seleccionada(s)"
+    batch_move: "Mover a carpeta…"
+    batch_delete: Eliminar selección
+    batch_clear: Limpiar
+    batch_move_title: "Mover %{count} solicitudes seleccionadas a carpeta"
+    batch_delete_title: "¿Eliminar %{count} solicitudes seleccionadas?"
+    batch_delete_body: Las solicitudes seleccionadas se eliminarán permanentemente de este espacio de trabajo. Las pestañas abiertas permanecerán como borradores sin guardar.
+  tab:
+    pin: Fijar pestaña
+    unpin: Desfijar pestaña
+  git:
+    card_title: Sincronización Git
+    local_to_git_hint: Guarda este espacio de trabajo en una carpeta Git para colaborar y revisar cambios de API con tu equipo.
+    link_migrate_btn: "Vincular / Migrar a carpeta Git…"
+    refresh: Actualizar estado de Git
+    clean: El árbol de trabajo está limpio
+    loading: Cargando estado de Git…
+    ahead: "Adelante %{count}"
+    behind: "Atrás %{count}"
+    changes_count: "%{count} cambiado(s)"
+    more_changes: "+%{count} cambios más"
+    conflicts_warning: Se detectaron conflictos de fusión en Git. Resuélvelos antes de hacer commit.
+    commit_placeholder: Mensaje del commit…
+    commit: Commit
+    pull: Pull
+    push: Push
+    empty_commit_message: El mensaje del commit no puede estar vacío.
+    committed: "Commit %{sha} creado"
+    dismiss: Cerrar
+  runner:
+    mode_functional: Funcional
+    mode_load_test: Prueba de carga
+    concurrency: Concurrencia (1–256)
+    stop_by: Detener tras
+    duration_secs: Duración (s)
+    total_requests: Solicitudes totales
+    run_load_test: Ejecutar prueba de carga
+    load_running: Ejecutando prueba de carga…
+    export_html: Exportar HTML
+    load_totals: "%{total} total · %{succeeded} correctas · %{failed} fallidas · %{duration} · %{bytes}"
+    kpi_rps: Rendimiento (RPS)
+    kpi_success: Tasa de éxito
+    kpi_avg: Latencia prom.
+    kpi_p50: Latencia P50
+    kpi_p95: Latencia P95
+    kpi_p99: Latencia P99
+    status_breakdown: Desglose de estados
+    error_breakdown: Errores
+  mcp:
+    allow_write_label: "Permitir que agentes de IA escriban en el espacio de trabajo (--allow-write)"
+    allow_write_hint: "Precaución: habilita herramientas MCP de escritura (crear/actualizar solicitudes, carpetas, variables no secretas e importar colecciones). Los secretos siguen protegidos."
+  mock:
+    drawer_title: "Mock y Captura"
+    tab_server: Servidor Mock
+    server_desc: Sirve localmente solicitudes HTTP guardadas y ejemplos de respuesta en 127.0.0.1.
+    all_folders: Todas las carpetas
+    folder_label: Carpeta
+    port_label: Puerto
+    invalid_port: Introduce un puerto válido (0–65535).
+    start: Iniciar
+    stop: Detener
+    copy_url: Copiar URL del servidor mock
+    running_routes: "Activo · %{count} rutas"
+    hit_log_title: "Registro de accesos (%{count})"
+    hit_log_aria: Registro de accesos del servidor mock
+    hit_log_empty: Aún no se han recibido solicitudes. Envía solicitudes HTTP a la URL mock superior.
+    unmatched: Sin coincidencia (404)
+    clear: Limpiar
+  proxy:
+    tab_capture: Proxy de captura
+    desc: Captura tráfico HTTP saliente y túneles HTTPS CONNECT localmente en 127.0.0.1.
+    listening: Proxy escuchando
+    copy_url: Copiar URL del proxy de captura
+    captured_title: "Solicitudes capturadas (%{count})"
+    list_aria: Intercambios HTTP capturados
+    empty: Aún no se ha capturado tráfico. Configura HTTP_PROXY con la dirección superior para registrar solicitudes.
+    tunnel_badge: Túnel
+    open_in_tab: Abrir en pestaña
+    save_to_collection: Guardar en colección
+    saved: Guardado

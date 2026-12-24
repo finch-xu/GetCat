@@ -490,6 +490,7 @@ impl Workspace {
                 title_is_url: snap.title_is_url,
                 tooltip: snap.tooltip,
                 dirty: snap.dirty,
+                pinned: snap.pinned,
                 selected: ix == selected_ix,
                 ix,
                 draggable,
@@ -647,6 +648,7 @@ impl Workspace {
     ) -> AnyElement {
         let id = tab.id;
         let selected = tab.selected;
+        let pinned = tab.pinned;
         let aria = if tab.dirty {
             tr!("tab.aria_dirty", title = tab.title.clone())
         } else {
@@ -750,6 +752,14 @@ impl Workspace {
                         .hover(move |s| s.bg(hover_bg))
                 }
             })
+            .when(pinned, |d| {
+                d.child(
+                    Icon::new(gpui_kit::assets::IconName::Bookmark)
+                        .size_3()
+                        .flex_none()
+                        .text_color(cx.theme().primary),
+                )
+            })
             .child(
                 // 定宽让各行的标题左边缘对齐。44 而不是 40：`PATCH` 是 `Method::short()`
                 // 允许的最长缩写（5 个字符），40 px 下会折成两行、把整行撑高。
@@ -794,19 +804,35 @@ impl Workspace {
                     .flex_none()
                     // Button 自己先收到按下，随后在包装层截断，标签不会启动拖动。
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                    .child(
+                    .child(if pinned {
+                        Button::new(format!("unpin-tab-{id}"))
+                            .ghost()
+                            .xsmall()
+                            .icon(
+                                Icon::new(gpui_kit::assets::IconName::Bookmark)
+                                    .size_3()
+                                    .text_color(cx.theme().primary),
+                            )
+                            .accessibility_label(tr!("collab_tools_ui.tab.unpin"))
+                            .tooltip(tr!("collab_tools_ui.tab.unpin"))
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                cx.stop_propagation();
+                                this.unpin_tab(id, cx);
+                            }))
+                    } else {
                         Button::new(format!("close-tab-{id}"))
                             .ghost()
                             .xsmall()
                             .icon(IconName::Close)
+                            .accessibility_label(tr!("tab.close"))
                             .tooltip(tr!("tab.close"))
                             .on_click(cx.listener(move |this, _, window, cx| {
                                 cx.stop_propagation();
                                 if let Some(ix) = this.tab_index(id, cx) {
                                     this.close_tab(ix, window, cx);
                                 }
-                            })),
-                    ),
+                            }))
+                    }),
             )
             .tooltip(move |window, cx| {
                 gpui_kit::component::tooltip::Tooltip::new(tooltip.clone()).build(window, cx)
@@ -826,10 +852,14 @@ impl Workspace {
                 }),
             )
             .context_menu(move |menu, _, cx| {
-                let can_split = owner
+                let (can_split, is_pinned) = owner
                     .upgrade()
-                    .is_some_and(|ws| ws.read(cx).can_split_tab(id, cx));
-                tab_menu(menu, id, can_split, owner.clone())
+                    .map(|ws| {
+                        let r = ws.read(cx);
+                        (r.can_split_tab(id, cx), r.is_tab_pinned(id))
+                    })
+                    .unwrap_or((false, false));
+                tab_menu_with_pin(menu, id, can_split, is_pinned, owner.clone())
             })
             .child(measure_drag_bounds(move |bounds| {
                 layout.borrow_mut().tabs.push((id, bounds))
@@ -1172,12 +1202,34 @@ pub(crate) fn tab_menu(
     can_split: bool,
     owner: WeakEntity<Workspace>,
 ) -> PopupMenu {
+    tab_menu_with_pin(menu, id, can_split, false, owner)
+}
+
+pub(crate) fn tab_menu_with_pin(
+    menu: PopupMenu,
+    id: TabId,
+    can_split: bool,
+    is_pinned: bool,
+    owner: WeakEntity<Workspace>,
+) -> PopupMenu {
+    let pin = owner.clone();
     let duplicate = owner.clone();
     let duplicate_split = owner.clone();
     let split_right = owner.clone();
     let split_down = owner.clone();
     let others = owner.clone();
-    menu.item(
+    let pin_label = if is_pinned {
+        tr!("collab_tools_ui.tab.unpin")
+    } else {
+        tr!("collab_tools_ui.tab.pin")
+    };
+    menu.item(PopupMenuItem::new(pin_label).on_click(move |_, _, cx| {
+        if let Some(ws) = pin.upgrade() {
+            ws.update(cx, |ws, cx| ws.toggle_pin_tab(id, cx));
+        }
+    }))
+    .separator()
+    .item(
         PopupMenuItem::new(tr!("tab.menu_duplicate")).on_click(move |_, window, cx| {
             if let Some(ws) = duplicate.upgrade() {
                 ws.update(cx, |ws, cx| {
@@ -1246,6 +1298,7 @@ struct TabMeta {
     title_is_url: bool,
     tooltip: SharedString,
     dirty: bool,
+    pinned: bool,
     selected: bool,
     /// Position within the primary strip (a drop on this tab inserts at it).
     ix: usize,

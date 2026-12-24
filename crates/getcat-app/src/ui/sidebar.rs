@@ -1645,6 +1645,9 @@ impl Workspace {
         // 渲染闭包只持有 Rc 与弱引用：每帧 O(可见行)，不复制列表内容。
         let saved = self.saved_rc();
         let active_saved = self.active_tab().read(cx).saved_id;
+        let selected_set: Rc<std::collections::BTreeSet<Ulid>> =
+            Rc::new(self.selected_requests().clone());
+        let selected_count = selected_set.len();
         let weak = cx.entity().downgrade();
         let list = uniform_list("saved-requests", rows.len(), move |range, _window, cx| {
             let tree = collections::collections(cx);
@@ -1666,8 +1669,18 @@ impl Workspace {
                     TreeRow::Request { index, depth } => {
                         let request = &saved[index];
                         let selected = active_saved == Some(request.id);
+                        let multi_selected = selected_set.contains(&request.id);
                         let parent = folder_tree::effective_folder(tree, request);
-                        render_request_row(ix, request, parent, depth, selected, &weak, cx)
+                        render_request_row(
+                            ix,
+                            request,
+                            parent,
+                            depth,
+                            selected,
+                            multi_selected,
+                            &weak,
+                            cx,
+                        )
                     }
                 })
                 .collect::<Vec<_>>()
@@ -1675,11 +1688,87 @@ impl Workspace {
         .track_scroll(self.saved_scroll())
         .size_full();
 
+        let batch_bar = (selected_count > 0).then(|| {
+            let primary = cx.theme().primary;
+            v_flex()
+                .id("saved-batch-bar")
+                .role(Role::Group)
+                .aria_label(tr!(
+                    "collab_tools_ui.sidebar.selected_count",
+                    count = selected_count
+                ))
+                .flex_none()
+                .mx_2()
+                .mb_1p5()
+                .p_2()
+                .gap_1p5()
+                .rounded(cx.theme().radius)
+                .border_1()
+                .border_color(primary.opacity(0.4))
+                .bg(crate::ui::tint_bg(primary, 0.08, cx.theme().background, cx))
+                .child(
+                    h_flex()
+                        .w_full()
+                        .items_center()
+                        .justify_between()
+                        .gap_1()
+                        .child(
+                            div()
+                                .text_xs()
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(cx.theme().foreground)
+                                .child(tr!(
+                                    "collab_tools_ui.sidebar.selected_count",
+                                    count = selected_count
+                                )),
+                        )
+                        .child(
+                            Button::new("saved-batch-clear")
+                                .ghost()
+                                .xsmall()
+                                .label(tr!("collab_tools_ui.sidebar.batch_clear"))
+                                .accessibility_label(tr!("collab_tools_ui.sidebar.batch_clear"))
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.clear_selected_requests(cx);
+                                })),
+                        ),
+                )
+                .child(
+                    h_flex()
+                        .w_full()
+                        .flex_wrap()
+                        .gap_1()
+                        .child(
+                            Button::new("saved-batch-move")
+                                .outline()
+                                .xsmall()
+                                .icon(Icon::new(IconName::Folder).size_3())
+                                .label(tr!("collab_tools_ui.sidebar.batch_move"))
+                                .accessibility_label(tr!("collab_tools_ui.sidebar.batch_move"))
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    this.prompt_move_selected_saved(window, cx);
+                                })),
+                        )
+                        .child(
+                            Button::new("saved-batch-delete")
+                                .danger()
+                                .xsmall()
+                                .icon(Icon::new(IconName::Delete).size_3())
+                                .label(tr!("collab_tools_ui.sidebar.batch_delete"))
+                                .accessibility_label(tr!("collab_tools_ui.sidebar.batch_delete"))
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    this.confirm_delete_selected_saved(window, cx);
+                                })),
+                        ),
+                )
+        });
+
         let root_drop = cx.entity().downgrade();
         v_flex()
             .flex_1()
             .min_h_0()
             .child(search)
+            .children(batch_bar)
             .child(
                 div()
                     .id("saved-tree")
@@ -2488,12 +2577,14 @@ fn render_folder_row(
         .into_any_element()
 }
 
+#[allow(clippy::too_many_arguments)]
 fn render_request_row(
     ix: usize,
     request: &SavedRequest,
     parent: Option<Ulid>,
     depth: usize,
     selected: bool,
+    multi_selected: bool,
     weak: &WeakEntity<Workspace>,
     cx: &App,
 ) -> AnyElement {
@@ -2501,6 +2592,7 @@ fn render_request_row(
     let hover_bg = cx.theme().list_hover;
     let muted = cx.theme().muted_foreground;
     let primary = cx.theme().primary;
+    let multi_bg = crate::ui::tint_bg(primary, 0.14, cx.theme().background, cx);
     let radius = cx.theme().radius;
     let drop_bg = cx.theme().list_active;
     let id = request.id;
@@ -2539,9 +2631,14 @@ fn render_request_row(
                 .items_center()
                 .rounded(radius)
                 .border_1()
-                .border_color(transparent_black())
+                .border_color(if multi_selected {
+                    primary.opacity(0.45)
+                } else {
+                    transparent_black()
+                })
                 .cursor_pointer()
-                .when(selected, |row| row.bg(active_bg))
+                .when(multi_selected, |row| row.bg(multi_bg))
+                .when(!multi_selected && selected, |row| row.bg(active_bg))
                 .hover(move |style| style.bg(hover_bg))
                 .drag_over::<TreeDrag>(move |style, drag, _, cx| {
                     if drag.can_drop_into(parent, cx) {
@@ -2550,7 +2647,7 @@ fn render_request_row(
                         style
                     }
                 })
-                .aria_selected(selected)
+                .aria_selected(selected || multi_selected)
                 .aria_label(tr!("sidebar.saved.row_aria", name = name.clone()))
                 .on_drag(drag, |drag, _, _, cx| {
                     let label = drag.label();
@@ -2563,12 +2660,17 @@ fn render_request_row(
                         drop_into(&drop_ws, drag, parent, cx);
                     }
                 })
-                .on_click(move |_, window, cx| {
+                .on_click(move |event: &ClickEvent, window, cx| {
                     if let Some(ws) = open.upgrade() {
-                        ws.update(cx, |ws, cx| ws.open_saved(id, window, cx));
+                        let mods = event.modifiers();
+                        if mods.platform || mods.control {
+                            ws.update(cx, |ws, cx| ws.toggle_select_saved(id, cx));
+                        } else {
+                            ws.update(cx, |ws, cx| ws.open_saved(id, window, cx));
+                        }
                     }
                 })
-                .when(selected, |row| {
+                .when(selected || multi_selected, |row| {
                     row.child(
                         div()
                             .absolute()
@@ -2578,6 +2680,14 @@ fn render_request_row(
                             .w(px(2.5))
                             .rounded_full()
                             .bg(primary),
+                    )
+                })
+                .when(multi_selected, |row| {
+                    row.child(
+                        Icon::new(IconName::Check)
+                            .size_3p5()
+                            .flex_none()
+                            .text_color(primary),
                     )
                 })
                 .child(
@@ -2643,6 +2753,7 @@ fn render_request_row(
                 // 键盘与辅助技术用户多一条可达路径
                 .context_menu(move |menu, _, _| {
                     let open = menu_ws.clone();
+                    let dup = menu_ws.clone();
                     let rename = menu_ws.clone();
                     let move_ws = menu_ws.clone();
                     let sched_ws = menu_ws.clone();
@@ -2654,6 +2765,17 @@ fn render_request_row(
                             }
                         },
                     ))
+                    .item(
+                        PopupMenuItem::new(tr!("collab_tools_ui.sidebar.menu_duplicate")).on_click(
+                            move |_, window, cx| {
+                                if let Some(ws) = dup.upgrade() {
+                                    ws.update(cx, |ws, cx| {
+                                        ws.duplicate_saved(id, window, cx);
+                                    });
+                                }
+                            },
+                        ),
+                    )
                     .item(PopupMenuItem::new(tr!("schedules.menu_create")).on_click(
                         move |_, window, cx| {
                             if let Some(ws) = sched_ws.upgrade() {

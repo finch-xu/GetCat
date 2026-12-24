@@ -19,6 +19,7 @@ pub mod kind_menu;
 pub mod kv_table;
 pub mod mcp_server_sheet;
 pub mod mcp_view;
+pub mod mock_proxy_sheet;
 pub mod model_compare_sheet;
 pub mod mqtt_view;
 pub mod ops_table;

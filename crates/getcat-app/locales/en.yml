@@ -2521,3 +2521,87 @@ media_view:
   table_truncated_rows: "Showing the first %{max} rows of a larger JSON array."
   table_truncated_cols: "Showing the first %{max} columns; additional keys are available in Pretty or Raw view."
   table_truncated_both: "Showing the first %{max_rows} rows and %{max_cols} columns; switch to Pretty or Raw view for full data."
+
+collab_tools_ui:
+  sidebar:
+    menu_duplicate: Duplicate Request
+    selected_count: "%{count} selected"
+    batch_move: "Move to Folder…"
+    batch_delete: Delete Selected
+    batch_clear: Clear
+    batch_move_title: "Move %{count} selected requests to folder"
+    batch_delete_title: "Delete %{count} selected requests?"
+    batch_delete_body: Selected requests will be permanently removed from this workspace. Open tabs will stay open as unsaved drafts.
+  tab:
+    pin: Pin Tab
+    unpin: Unpin Tab
+  git:
+    card_title: Git Sync
+    local_to_git_hint: Store this workspace in a Git repository folder to collaborate and review API changes with your team.
+    link_migrate_btn: "Link / Migrate to Git Folder…"
+    refresh: Refresh Git status
+    clean: Working tree is clean
+    loading: Loading Git status…
+    ahead: "Ahead %{count}"
+    behind: "Behind %{count}"
+    changes_count: "%{count} changed"
+    more_changes: "+%{count} more changes"
+    conflicts_warning: Git merge conflicts detected. Resolve conflicts before committing.
+    commit_placeholder: Commit message…
+    commit: Commit
+    pull: Pull
+    push: Push
+    empty_commit_message: Commit message cannot be empty.
+    committed: "Committed %{sha}"
+    dismiss: Dismiss
+  runner:
+    mode_functional: Functional
+    mode_load_test: Load Test
+    concurrency: Concurrency (1–256)
+    stop_by: Stop after
+    duration_secs: Duration (s)
+    total_requests: Total Requests
+    run_load_test: Run Load Test
+    load_running: Running load test…
+    export_html: Export HTML
+    load_totals: "%{total} total · %{succeeded} ok · %{failed} failed · %{duration} · %{bytes}"
+    kpi_rps: Throughput (RPS)
+    kpi_success: Success Rate
+    kpi_avg: Avg Latency
+    kpi_p50: P50 Latency
+    kpi_p95: P95 Latency
+    kpi_p99: P99 Latency
+    status_breakdown: Status Breakdown
+    error_breakdown: Errors
+  mcp:
+    allow_write_label: "Allow AI agents to write workspace (--allow-write)"
+    allow_write_hint: "Caution: Grants MCP write tools (upsert requests, create folders, set non-secret variables, import collections). Secrets remain protected."
+  mock:
+    drawer_title: "Mock & Capture"
+    tab_server: Mock Server
+    server_desc: Serve saved HTTP requests and response examples locally on 127.0.0.1.
+    all_folders: All folders
+    folder_label: Folder
+    port_label: Port
+    invalid_port: Enter a valid port number (0–65535).
+    start: Start
+    stop: Stop
+    copy_url: Copy mock server URL
+    running_routes: "Running · %{count} routes"
+    hit_log_title: "Hit Log (%{count})"
+    hit_log_aria: Mock server hit log
+    hit_log_empty: No requests received yet. Send HTTP requests to the mock URL above.
+    unmatched: Unmatched (404)
+    clear: Clear
+  proxy:
+    tab_capture: Capture Proxy
+    desc: Capture outbound HTTP traffic and HTTPS CONNECT tunnels locally on 127.0.0.1.
+    listening: Proxy listening
+    copy_url: Copy capture proxy URL
+    captured_title: "Captured Requests (%{count})"
+    list_aria: Captured HTTP exchanges
+    empty: No traffic captured yet. Point HTTP_PROXY to the address above to record requests.
+    tunnel_badge: Tunnel
+    open_in_tab: Open in Tab
+    save_to_collection: Save to Collection
+    saved: Saved

@@ -38,6 +38,7 @@ use crate::ui::curl_sheet::{CURL_SHEET_WIDTH, import_button};
 use crate::ui::folder_settings_sheet::FOLDER_SETTINGS_SHEET_WIDTH;
 use crate::ui::global_headers_sheet::GLOBAL_HEADERS_SHEET_WIDTH;
 use crate::ui::import_sheet::{IMPORT_SHEET_WIDTH, collection_import_button};
+use crate::ui::mock_proxy_sheet::MOCK_PROXY_SHEET_WIDTH;
 use crate::ui::model_compare_sheet::MODEL_COMPARE_SHEET_WIDTH;
 use crate::ui::runner_sheet::RUNNER_SHEET_WIDTH;
 use crate::ui::schedules_sheet::SCHEDULES_SHEET_WIDTH;
@@ -55,6 +56,7 @@ impl ToolSection {
             ToolSection::Runner => tr!("runner.title"),
             ToolSection::Schedules => tr!("schedules.title"),
             ToolSection::ModelCompare => tr!("model_compare.title"),
+            ToolSection::MockProxy => tr!("collab_tools_ui.mock.drawer_title"),
             ToolSection::FolderSettings => tr!("folder_settings.title"),
             ToolSection::Compare => tr!("compare.title"),
             ToolSection::GlobalHeaders => tr!("tools.global_headers.title"),
@@ -71,6 +73,7 @@ impl ToolSection {
             ToolSection::Runner => RUNNER_SHEET_WIDTH,
             ToolSection::Schedules => SCHEDULES_SHEET_WIDTH,
             ToolSection::ModelCompare => MODEL_COMPARE_SHEET_WIDTH,
+            ToolSection::MockProxy => MOCK_PROXY_SHEET_WIDTH,
             ToolSection::FolderSettings => FOLDER_SETTINGS_SHEET_WIDTH,
             ToolSection::Compare => COMPARE_SHEET_WIDTH,
             ToolSection::GlobalHeaders => GLOBAL_HEADERS_SHEET_WIDTH,
@@ -88,6 +91,7 @@ impl ToolSection {
             ToolSection::Runner => Icon::new(IconName::Play),
             ToolSection::Schedules => Icon::new(gpui_kit::assets::IconName::Clock),
             ToolSection::ModelCompare => Icon::empty().path(ICON_COLUMNS),
+            ToolSection::MockProxy => Icon::new(IconName::Network),
             ToolSection::FolderSettings => Icon::new(IconName::Settings),
             ToolSection::Compare => Icon::new(IconName::Copy),
             ToolSection::GlobalHeaders => Icon::new(IconName::Globe),
@@ -118,7 +122,7 @@ impl Workspace {
             .bg(cx.theme().sidebar)
             .children(ToolSection::ALL.iter().map(|section| {
                 let section = *section;
-                let sched_dot = if section == ToolSection::Schedules {
+                let status_dot = if section == ToolSection::Schedules {
                     let s = self.schedules.read(cx);
                     if s.has_recent_failure() {
                         Some(cx.theme().danger)
@@ -127,6 +131,11 @@ impl Workspace {
                     } else {
                         None
                     }
+                } else if section == ToolSection::MockProxy {
+                    self.mock_proxy_sheet
+                        .as_ref()
+                        .is_some_and(|s| s.read(cx).is_any_running())
+                        .then_some(cx.theme().success)
                 } else {
                     None
                 };
@@ -144,7 +153,7 @@ impl Workspace {
                 div()
                     .relative()
                     .child(btn)
-                    .when_some(sched_dot, |d, color| {
+                    .when_some(status_dot, |d, color| {
                         d.child(
                             div()
                                 .absolute()
@@ -207,6 +216,10 @@ impl Workspace {
                 .map_or_else(|| div().into_any_element(), |s| s.into_any_element()),
             ToolSection::ModelCompare => self
                 .model_compare_sheet
+                .clone()
+                .map_or_else(|| div().into_any_element(), |s| s.into_any_element()),
+            ToolSection::MockProxy => self
+                .mock_proxy_sheet
                 .clone()
                 .map_or_else(|| div().into_any_element(), |s| s.into_any_element()),
             ToolSection::FolderSettings => self

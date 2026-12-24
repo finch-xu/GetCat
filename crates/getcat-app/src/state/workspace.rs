@@ -4,7 +4,8 @@
 // gpui 重导出的 `#[proc_macro_attribute] test`，与标准库 `#[test]` 同名冲突，
 // 导致该属性宏对自身生成的 `#[test]` 反复展开直至递归上限溢出。
 use std::cell::{Cell, RefCell};
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
+use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
@@ -21,6 +22,10 @@ use getcat_core::model::{
     SplitDirection, TabDraft, TabEnvironment, TabId, ThemePref, Ulid, WorkspaceState, now_ms,
 };
 use getcat_core::store::Loaded;
+use getcat_core::workspace::WorkspaceStorage;
+use getcat_core::workspace::git::{
+    GitWorkspaceStatus, git_commit_workspace, git_pull_rebase, git_push, git_status_detailed,
+};
 use gpui_kit::component::{
     ActiveTheme, Disableable, Icon, IconName, IndexPath, Placement, Sizable, TITLE_BAR_HEIGHT,
     Theme, ThemeMode, TitleBar, WindowExt,
@@ -47,6 +52,7 @@ use gpui_kit::{
     Task, UniformListScrollHandle, WeakEntity, WeakFocusHandle, Window, WindowButton,
     WindowButtonLayout, WindowControls, div, point, px, relative,
 };
+use gpui_tokio::Tokio;
 
 use gpui_updater_core::UpdateStatus;
 
@@ -82,6 +88,7 @@ use crate::ui::folder_settings_sheet::FolderSettingsSheet;
 use crate::ui::global_headers_sheet::GlobalHeadersSheet;
 use crate::ui::import_sheet::ImportSheet;
 use crate::ui::mcp_server_sheet::McpServerSheet;
+use crate::ui::mock_proxy_sheet::{MockProxySheet, MockProxySheetEvent};
 use crate::ui::model_compare_sheet::ModelCompareSheet;
 use crate::ui::runner_sheet::{RunnerSheet, RunnerSheetEvent};
 use crate::ui::schedules_sheet::{SchedulesSheet, SchedulesSheetEvent, trigger_summary};
@@ -157,6 +164,8 @@ pub enum ToolSection {
     Schedules,
     /// 模型对比抽屉：同一提示并行发给多个已保存的大模型请求。
     ModelCompare,
+    /// Local Mock Server & Capture Proxy drawer.
+    MockProxy,
     /// 文件夹设置抽屉：从侧栏右键打开，不在图标栏上（不在 `ALL` 里）。
     FolderSettings,
     /// 对比响应抽屉：从历史行右键打开，同样不在图标栏上。
@@ -166,7 +175,7 @@ pub enum ToolSection {
 }
 
 impl ToolSection {
-    pub const ALL: [ToolSection; 8] = [
+    pub const ALL: [ToolSection; 9] = [
         ToolSection::CodeGen,
         ToolSection::ImportCurl,
         ToolSection::ImportCollection,
@@ -175,7 +184,26 @@ impl ToolSection {
         ToolSection::Runner,
         ToolSection::Schedules,
         ToolSection::ModelCompare,
+        ToolSection::MockProxy,
     ];
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum GitBusyOp {
+    Refreshing,
+    Committing,
+    Pulling,
+    Pushing,
+}
+
+/// Async Git status & commit/pull/push state displayed in Workspace Overview.
+pub(crate) struct OverviewGitState {
+    pub(crate) workspace_dir: Option<PathBuf>,
+    pub(crate) status: Option<GitWorkspaceStatus>,
+    pub(crate) busy: Option<GitBusyOp>,
+    pub(crate) feedback: Option<Result<SharedString, SharedString>>,
+    pub(crate) commit_input: Entity<InputState>,
+    task: Option<Task<()>>,
 }
 
 /// What the History panel shows: running items and history together, or either alone.
@@ -263,6 +291,8 @@ pub struct Workspace {
     main_view: MainViewMode,
     /// Vertical scroll state for the Workspace Overview page.
     pub(crate) overview_scroll: ScrollHandle,
+    /// Async Git Sync card state in Workspace Overview.
+    pub(crate) overview_git: OverviewGitState,
     /// Incremented whenever the user opens Workspace Overview (drives Quality entrance animation).
     pub(crate) overview_open_seq: u64,
     /// 用户拖出来的侧栏宽度；None 用默认值。
@@ -287,6 +317,10 @@ pub struct Workspace {
     pub(crate) saved_search: Entity<InputState>,
     /// 侧栏「已保存」树里展开着的文件夹；写入 workspace.json。
     expanded_folders: HashSet<Ulid>,
+    /// Multi-selected saved request IDs for batch move/delete in the sidebar (session-only).
+    selected_requests: BTreeSet<Ulid>,
+    /// Tabs pinned by the user (persisted in workspace.json; skipped by Cmd/Ctrl+W).
+    pinned_tabs: HashSet<TabId>,
     /// Cached flattened rows of the saved-request tree; invalidated whenever `saved`,
     /// `expanded_folders`, or `CollectionsHandle` changes.
     visible_tree_rows: Rc<Vec<TreeRow>>,
@@ -359,6 +393,7 @@ pub struct Workspace {
     pub(crate) schedules_sheet: Option<Entity<SchedulesSheet>>,
     pub(crate) last_paused_schedules: Vec<Ulid>,
     pub(crate) model_compare_sheet: Option<Entity<ModelCompareSheet>>,
+    pub(crate) mock_proxy_sheet: Option<Entity<MockProxySheet>>,
     pub(crate) palette: Option<Entity<CommandPalette>>,
     /// 命令面板是否开着（对话框没法从测试窗口里查询，自己记）。
     palette_open: bool,
@@ -398,6 +433,7 @@ pub(crate) struct PrimaryTabSnapshot {
     pub(crate) title_is_url: bool,
     pub(crate) tooltip: SharedString,
     pub(crate) dirty: bool,
+    pub(crate) pinned: bool,
 }
 
 impl Workspace {
@@ -530,6 +566,25 @@ impl Workspace {
             unreachable!("dock layout without panes");
         };
 
+        let valid_set: HashSet<TabId> = valid.iter().copied().collect();
+        let pinned_tabs: HashSet<TabId> = state
+            .pinned_tabs
+            .iter()
+            .copied()
+            .filter(|id| valid_set.contains(id))
+            .collect();
+        let overview_git = OverviewGitState {
+            workspace_dir: None,
+            status: None,
+            busy: None,
+            feedback: None,
+            commit_input: cx.new(|cx| {
+                InputState::new(window, cx)
+                    .placeholder(tr!("collab_tools_ui.git.commit_placeholder"))
+            }),
+            task: None,
+        };
+
         let mut ws = Self {
             tabs: tab_list,
             active: 0,
@@ -540,6 +595,7 @@ impl Workspace {
             sidebar_section: SidebarSection::default(),
             main_view: MainViewMode::Requests,
             overview_scroll: ScrollHandle::new(),
+            overview_git,
             overview_open_seq: 0,
             sidebar_width: state.sidebar_width,
             sidebar_state: cx.new(|_| ResizableState::default()),
@@ -552,6 +608,8 @@ impl Workspace {
                 InputState::new(window, cx).placeholder(tr!("sidebar.saved.search_placeholder"))
             }),
             expanded_folders: state.expanded_folders.iter().copied().collect(),
+            selected_requests: BTreeSet::new(),
+            pinned_tabs,
             visible_tree_rows: Rc::new(Vec::new()),
             visible_history: Rc::new(Vec::new()),
             last_persisted_workspace: RefCell::new(None),
@@ -597,6 +655,7 @@ impl Workspace {
             schedules_sheet: None,
             last_paused_schedules: Vec::new(),
             model_compare_sheet: None,
+            mock_proxy_sheet: None,
             palette: None,
             palette_open: false,
             compare_mark: None,
@@ -761,6 +820,9 @@ impl Workspace {
                 });
                 this.saved_search.update(cx, |s, cx| {
                     s.set_placeholder(tr!("sidebar.saved.search_placeholder"), window, cx)
+                });
+                this.overview_git.commit_input.update(cx, |s, cx| {
+                    s.set_placeholder(tr!("collab_tools_ui.git.commit_placeholder"), window, cx)
                 });
             }));
 
@@ -1008,6 +1070,9 @@ impl Workspace {
             self.main_view = MainViewMode::WorkspaceOverview;
             self.overview_open_seq = self.overview_open_seq.wrapping_add(1);
             self.overview_scroll.set_offset(point(px(0.), px(0.)));
+            if self.active_git_workspace_dir(cx).is_some() {
+                self.refresh_overview_git_status(cx);
+            }
             cx.notify();
         }
     }
@@ -1258,8 +1323,10 @@ impl Workspace {
         let closed_any = !by_panel.is_empty();
         // Tabs the dock no longer holds were closed: closing a tab deletes its draft.
         for (_, gone) in by_panel {
+            let gone_id = gone.read(cx).id;
+            self.pinned_tabs.remove(&gone_id);
             if let Some(store) = store(cx) {
-                store.delete_draft(gone.read(cx).id);
+                store.delete_draft(gone_id);
             }
         }
         if closed_any {
@@ -1595,6 +1662,48 @@ impl Workspace {
         cx.notify();
     }
 
+    pub fn is_tab_pinned(&self, id: TabId) -> bool {
+        self.pinned_tabs.contains(&id)
+    }
+
+    pub fn pin_tab(&mut self, id: TabId, cx: &mut Context<Self>) {
+        if self.tab_index(id, cx).is_none() {
+            return;
+        }
+        if self.pinned_tabs.insert(id) {
+            self.persist_workspace(cx);
+            cx.notify();
+        }
+    }
+
+    pub fn unpin_tab(&mut self, id: TabId, cx: &mut Context<Self>) {
+        if self.pinned_tabs.remove(&id) {
+            self.persist_workspace(cx);
+            cx.notify();
+        }
+    }
+
+    pub fn toggle_pin_tab(&mut self, id: TabId, cx: &mut Context<Self>) {
+        if self.is_tab_pinned(id) {
+            self.unpin_tab(id, cx);
+        } else {
+            self.pin_tab(id, cx);
+        }
+    }
+
+    /// Closes the active tab (⌘W / Ctrl+W), skipping pinned tabs until they are unpinned.
+    pub fn close_active_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let ix = self.active;
+        let Some(tab) = self.tabs.get(ix) else {
+            return;
+        };
+        let id = tab.read(cx).id;
+        if self.is_tab_pinned(id) {
+            return;
+        }
+        self.close_tab(ix, window, cx);
+    }
+
     pub fn close_tab(&mut self, ix: usize, window: &mut Window, cx: &mut Context<Self>) {
         let Some(tab) = self.tabs.get(ix).cloned() else {
             return;
@@ -1635,7 +1744,7 @@ impl Workspace {
         let others: Vec<Entity<RequestTab>> = self
             .tabs
             .iter()
-            .filter(|t| **t != keeper)
+            .filter(|t| **t != keeper && !self.pinned_tabs.contains(&t.read(cx).id))
             .cloned()
             .collect();
         self.dock_area.update(cx, |area, cx| {
@@ -1649,6 +1758,7 @@ impl Workspace {
 
     /// 关闭所有 Tab。工作区不留空窗——照 [`Self::close_tab`] 关最后一个时的做法补一个新的。
     pub fn close_all_tabs(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.pinned_tabs.clear();
         for tab in std::mem::take(&mut self.tabs) {
             if let Some(store) = store(cx) {
                 store.delete_draft(tab.read(cx).id);
@@ -1966,6 +2076,7 @@ impl Workspace {
                     title_is_url: t.is_url_derived_title(cx),
                     tooltip: t.tab_tooltip(cx),
                     dirty: t.dirty,
+                    pinned: self.pinned_tabs.contains(&t.id),
                 })
             })
             .collect();
@@ -1997,6 +2108,12 @@ impl Workspace {
             },
             dock_layout,
             active_environment: variables::variables(cx).active_environment,
+            pinned_tabs: self
+                .tabs
+                .iter()
+                .map(|t| t.read(cx).id)
+                .filter(|id| self.pinned_tabs.contains(id))
+                .collect(),
         }
     }
 
@@ -3878,6 +3995,19 @@ impl Workspace {
         self.schedules
             .update(cx, |s, cx| s.reload(loaded_schedules, saved, cx));
         self.history = Rc::new(history);
+        let valid_set: HashSet<TabId> = valid.iter().copied().collect();
+        self.pinned_tabs = state
+            .pinned_tabs
+            .iter()
+            .copied()
+            .filter(|id| valid_set.contains(id))
+            .collect();
+        self.selected_requests.clear();
+        self.overview_git.workspace_dir = None;
+        self.overview_git.status = None;
+        self.overview_git.busy = None;
+        self.overview_git.feedback = None;
+        self.overview_git.task = None;
         self.expanded_folders = state.expanded_folders.iter().copied().collect();
         self.split = split;
         self.tab_rows = state.tab_rows.clamp(1, MAX_TAB_ROWS);
@@ -3930,9 +4060,164 @@ impl Workspace {
             }
         }
         self.saved = saved.clone();
+        self.selected_requests
+            .retain(|id| saved.iter().any(|r| r.id == *id));
         self.schedules.update(cx, |s, _| s.set_saved(saved));
         self.rebuild_tree_rows(cx);
         cx.notify();
+    }
+
+    /// Duplicates a saved request in the same folder with `"<name> (Copy)"` and returns the new ID.
+    pub fn duplicate_saved_request(&mut self, id: Ulid, cx: &mut Context<Self>) -> Option<Ulid> {
+        if crate::state::workspaces::is_read_only(cx) {
+            return None;
+        }
+        let orig = self.saved.iter().find(|r| r.id == id)?.clone();
+        let now = now_ms();
+        let new_id = Ulid::generate();
+        let dup = SavedRequest {
+            id: new_id,
+            name: format!("{} (Copy)", orig.name),
+            folder: orig.folder,
+            group: orig.group,
+            source: None,
+            draft: orig.draft,
+            examples: orig.examples,
+            created_at: now,
+            updated_at: now,
+        };
+        self.upsert_saved(dup, cx);
+        self.reveal_saved(new_id, cx);
+        cx.notify();
+        Some(new_id)
+    }
+
+    /// Duplicates a saved request in the same folder and opens it in a tab.
+    pub fn duplicate_saved(
+        &mut self,
+        id: Ulid,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<Ulid> {
+        let new_id = self.duplicate_saved_request(id, cx)?;
+        self.open_saved(new_id, window, cx);
+        Some(new_id)
+    }
+
+    pub fn selected_requests(&self) -> &BTreeSet<Ulid> {
+        &self.selected_requests
+    }
+
+    pub fn toggle_select_saved(&mut self, id: Ulid, cx: &mut Context<Self>) {
+        if !self.saved.iter().any(|r| r.id == id) {
+            return;
+        }
+        if !self.selected_requests.remove(&id) {
+            self.selected_requests.insert(id);
+        }
+        cx.notify();
+    }
+
+    pub fn clear_selected_requests(&mut self, cx: &mut Context<Self>) {
+        if !self.selected_requests.is_empty() {
+            self.selected_requests.clear();
+            cx.notify();
+        }
+    }
+
+    /// Moves all multi-selected saved requests into `folder` (`None` = uncategorized) and clears selection.
+    pub fn move_selected_saved_to_folder(&mut self, folder: Option<Ulid>, cx: &mut Context<Self>) {
+        if crate::state::workspaces::is_read_only(cx) || self.selected_requests.is_empty() {
+            return;
+        }
+        let folder = folder.filter(|f| collections::collections(cx).get(*f).is_some());
+        let selected = std::mem::take(&mut self.selected_requests);
+        self.retag_saved(|r| selected.contains(&r.id).then_some(folder), cx);
+        if let Some(fid) = folder {
+            self.expanded_folders.insert(fid);
+            self.rebuild_tree_rows(cx);
+            self.persist_workspace(cx);
+        }
+        cx.notify();
+    }
+
+    /// Deletes all multi-selected saved requests and clears selection.
+    pub fn delete_selected_saved(&mut self, cx: &mut Context<Self>) {
+        if crate::state::workspaces::is_read_only(cx) || self.selected_requests.is_empty() {
+            return;
+        }
+        let ids: Vec<Ulid> = std::mem::take(&mut self.selected_requests)
+            .into_iter()
+            .collect();
+        for id in ids {
+            self.delete_saved(id, cx);
+        }
+    }
+
+    /// Opens the folder picker to batch-move all selected saved requests.
+    pub(crate) fn prompt_move_selected_saved(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if window.has_active_dialog(cx) || self.selected_requests.is_empty() {
+            return;
+        }
+        let mut targets: Vec<Option<Ulid>> = vec![None];
+        let mut labels = vec![tr!("dialog.folder.uncategorized").to_string()];
+        for (fid, label) in folder_tree::folder_options(collections::collections(cx)) {
+            targets.push(Some(fid));
+            labels.push(label);
+        }
+        self.open_folder_picker(
+            tr!(
+                "collab_tools_ui.sidebar.batch_move_title",
+                count = self.selected_requests.len()
+            ),
+            labels,
+            0,
+            move |ws, row, cx| {
+                ws.move_selected_saved_to_folder(targets[row], cx);
+                Ok(())
+            },
+            window,
+            cx,
+        );
+    }
+
+    /// Confirms and deletes all multi-selected saved requests.
+    pub(crate) fn confirm_delete_selected_saved(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if window.has_active_dialog(cx) || self.selected_requests.is_empty() {
+            return;
+        }
+        let count = self.selected_requests.len();
+        let weak = cx.entity().downgrade();
+        window.open_alert_dialog(cx, move |alert, _, _| {
+            let weak = weak.clone();
+            alert
+                .title(tr!(
+                    "collab_tools_ui.sidebar.batch_delete_title",
+                    count = count
+                ))
+                .description(tr!("collab_tools_ui.sidebar.batch_delete_body"))
+                .button_props(
+                    DialogButtonProps::default()
+                        .ok_text(tr!("common.delete"))
+                        .ok_variant(ButtonVariant::Danger)
+                        .cancel_text(tr!("common.cancel"))
+                        .show_cancel(true),
+                )
+                .on_ok(move |_, _, cx| {
+                    if let Some(ws) = weak.upgrade() {
+                        ws.update(cx, |ws, cx| ws.delete_selected_saved(cx));
+                    }
+                    true
+                })
+        });
     }
 
     /// 删除已保存请求：移出列表、删文件；正打开着它的 Tab 退化为未保存、有改动。
@@ -3946,6 +4231,7 @@ impl Workspace {
         if list.len() == before {
             return;
         }
+        self.selected_requests.remove(&id);
         crate::state::workspaces::suppress_watcher(cx);
         if let Some(store) = store(cx) {
             store.delete_request(id);
@@ -5465,6 +5751,300 @@ impl Workspace {
             .clone()
     }
 
+    pub(crate) fn ensure_mock_proxy_sheet(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Entity<MockProxySheet> {
+        if let Some(sheet) = &self.mock_proxy_sheet {
+            return sheet.clone();
+        }
+        let sheet = cx.new(|cx| MockProxySheet::new(window, cx));
+        self._subs.push(cx.subscribe_in(
+            &sheet,
+            window,
+            |this, sheet, event: &MockProxySheetEvent, window, cx| match event {
+                MockProxySheetEvent::StartMock => {
+                    let saved = this.saved.clone();
+                    sheet.update(cx, |s, cx| s.start_mock(&saved, cx));
+                }
+                MockProxySheetEvent::OpenCapturedDraft(draft) => {
+                    this.open_captured_draft(draft.clone(), window, cx);
+                }
+                MockProxySheetEvent::SaveCapturedDraft { name, draft } => {
+                    this.save_captured_draft(name.clone(), draft.clone(), cx);
+                }
+            },
+        ));
+        self._subs.push(cx.observe(&sheet, |_, _, cx| cx.notify()));
+        self.mock_proxy_sheet = Some(sheet.clone());
+        sheet
+    }
+
+    pub fn open_mock_proxy_sheet(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let sheet = self.ensure_mock_proxy_sheet(window, cx);
+        sheet.update(cx, |s, cx| s.refresh_folders(window, cx));
+        self.show_tool_drawer(ToolSection::MockProxy, window, cx);
+    }
+
+    /// Opens a captured proxy HTTP request in a new unsaved tab.
+    pub fn open_captured_draft(
+        &mut self,
+        draft: RequestDraft,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.main_view = MainViewMode::Requests;
+        self.open_tab_with_draft(
+            &draft,
+            |t, _, _| {
+                t.saved_id = None;
+                t.dirty = true;
+            },
+            window,
+            cx,
+        );
+    }
+
+    /// Saves a captured proxy HTTP request directly into the workspace's saved collection.
+    pub fn save_captured_draft(
+        &mut self,
+        name: String,
+        draft: RequestDraft,
+        cx: &mut Context<Self>,
+    ) -> Option<Ulid> {
+        if crate::state::workspaces::is_read_only(cx) {
+            return None;
+        }
+        let now = now_ms();
+        let id = Ulid::generate();
+        let req = SavedRequest {
+            id,
+            name,
+            folder: None,
+            group: None,
+            source: None,
+            draft,
+            examples: Vec::new(),
+            created_at: now,
+            updated_at: now,
+        };
+        self.upsert_saved(req, cx);
+        self.reveal_saved(id, cx);
+        cx.notify();
+        Some(id)
+    }
+
+    /// Returns the shared workspace directory if the active workspace is an external Git-backed folder.
+    pub(crate) fn active_git_workspace_dir(&self, cx: &App) -> Option<PathBuf> {
+        let h = workspaces::handle(cx)?;
+        let active = h.registry.active()?;
+        if !matches!(active.storage, WorkspaceStorage::External { .. }) {
+            return None;
+        }
+        h.git_branch.as_ref()?;
+        Some(active.layout(&h.app_root).shared_root().to_path_buf())
+    }
+
+    pub(crate) fn clear_overview_git_feedback(&mut self, cx: &mut Context<Self>) {
+        if self.overview_git.feedback.take().is_some() {
+            cx.notify();
+        }
+    }
+
+    /// Asynchronously fetches `git_status_detailed` for the active Git-backed workspace.
+    pub(crate) fn refresh_overview_git_status(&mut self, cx: &mut Context<Self>) {
+        let Some(dir) = self.active_git_workspace_dir(cx) else {
+            self.overview_git.workspace_dir = None;
+            self.overview_git.status = None;
+            self.overview_git.busy = None;
+            cx.notify();
+            return;
+        };
+        if self.overview_git.busy.is_some() {
+            return;
+        }
+        let cols = collections::collections(cx).clone();
+        let saved = (*self.saved).clone();
+        let sets = variables::variables(cx).clone();
+        self.overview_git.workspace_dir = Some(dir.clone());
+        self.overview_git.busy = Some(GitBusyOp::Refreshing);
+        cx.notify();
+
+        let dir_for_task = dir.clone();
+        let fut = Tokio::spawn_result(cx, async move {
+            tokio::task::spawn_blocking(move || {
+                git_status_detailed(&dir_for_task, &cols, &saved, &sets)
+            })
+            .await
+            .map_err(|e| anyhow::anyhow!("{e}"))?
+            .map_err(anyhow::Error::from)
+        });
+        self.overview_git.task = Some(cx.spawn(async move |this, cx| {
+            let outcome = fut.await;
+            let _ = this.update(cx, |ws, cx| {
+                ws.overview_git.busy = None;
+                ws.overview_git.task = None;
+                if ws.overview_git.workspace_dir.as_ref() != Some(&dir) {
+                    return;
+                }
+                match outcome {
+                    Ok(status) => {
+                        ws.overview_git.status = Some(status);
+                    }
+                    Err(err) => {
+                        ws.overview_git.feedback = Some(Err(err.to_string().into()));
+                    }
+                }
+                cx.notify();
+            });
+        }));
+    }
+
+    /// Stages workspace changes, refreshes `CATALOG.md`, and commits them asynchronously.
+    pub(crate) fn git_commit_overview(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(dir) = self.active_git_workspace_dir(cx) else {
+            return;
+        };
+        if self.overview_git.busy.is_some() || workspaces::is_read_only(cx) {
+            return;
+        }
+        let msg = self.overview_git.commit_input.read(cx).value().to_string();
+        if msg.trim().is_empty() {
+            self.overview_git.feedback = Some(Err(tr!("collab_tools_ui.git.empty_commit_message")));
+            cx.notify();
+            return;
+        }
+        let ws_name = workspaces::active_workspace_name(cx)
+            .unwrap_or("Workspace")
+            .to_string();
+        let cols = collections::collections(cx).clone();
+        let saved = (*self.saved).clone();
+        self.overview_git.busy = Some(GitBusyOp::Committing);
+        self.overview_git.feedback = None;
+        cx.notify();
+
+        let dir_for_task = dir.clone();
+        let fut = Tokio::spawn_result(cx, async move {
+            tokio::task::spawn_blocking(move || {
+                git_commit_workspace(&dir_for_task, &ws_name, &cols, &saved, &msg)
+            })
+            .await
+            .map_err(|e| anyhow::anyhow!("{e}"))?
+            .map_err(anyhow::Error::from)
+        });
+        self.overview_git.task = Some(cx.spawn_in(window, async move |this, cx| {
+            let outcome = fut.await;
+            let _ = this.update_in(cx, |ws, window, cx| {
+                ws.overview_git.busy = None;
+                ws.overview_git.task = None;
+                match outcome {
+                    Ok(sha) => {
+                        ws.overview_git
+                            .commit_input
+                            .update(cx, |input, cx| input.set_value("", window, cx));
+                        ws.overview_git.feedback =
+                            Some(Ok(tr!("collab_tools_ui.git.committed", sha = sha)));
+                        ws.refresh_overview_git_status(cx);
+                    }
+                    Err(err) => {
+                        ws.overview_git.feedback = Some(Err(err.to_string().into()));
+                        cx.notify();
+                    }
+                }
+            });
+        }));
+    }
+
+    /// Runs `git pull --rebase --autostash` asynchronously and refreshes Git status & workspace files.
+    pub(crate) fn git_pull_overview(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(dir) = self.active_git_workspace_dir(cx) else {
+            return;
+        };
+        if self.overview_git.busy.is_some() || workspaces::is_read_only(cx) {
+            return;
+        }
+        self.overview_git.busy = Some(GitBusyOp::Pulling);
+        self.overview_git.feedback = None;
+        cx.notify();
+
+        let dir_for_task = dir.clone();
+        let fut = Tokio::spawn_result(cx, async move {
+            tokio::task::spawn_blocking(move || git_pull_rebase(&dir_for_task))
+                .await
+                .map_err(|e| anyhow::anyhow!("{e}"))?
+                .map_err(anyhow::Error::from)
+        });
+        self.overview_git.task = Some(cx.spawn_in(window, async move |this, cx| {
+            let outcome = fut.await;
+            let _ = this.update_in(cx, |ws, window, cx| {
+                ws.overview_git.busy = None;
+                ws.overview_git.task = None;
+                match outcome {
+                    Ok(output) => {
+                        let summary = output.lines().next().unwrap_or("Up to date.").to_string();
+                        ws.overview_git.feedback = Some(Ok(summary.into()));
+                        if let Some(layout) = workspaces::active_layout(cx) {
+                            let loaded = getcat_core::store::disk::load_all_readonly(&layout);
+                            if let Some(tree) = loaded.collections {
+                                collections::install(cx, Some(tree), true);
+                            }
+                            ws.refresh_shared_from_disk(loaded.requests, window, cx);
+                        }
+                        ws.refresh_overview_git_status(cx);
+                    }
+                    Err(err) => {
+                        ws.overview_git.feedback = Some(Err(err.to_string().into()));
+                        ws.refresh_overview_git_status(cx);
+                    }
+                }
+            });
+        }));
+    }
+
+    /// Runs `git push` asynchronously and refreshes Git status.
+    pub(crate) fn git_push_overview(&mut self, cx: &mut Context<Self>) {
+        let Some(dir) = self.active_git_workspace_dir(cx) else {
+            return;
+        };
+        if self.overview_git.busy.is_some() || workspaces::is_read_only(cx) {
+            return;
+        }
+        self.overview_git.busy = Some(GitBusyOp::Pushing);
+        self.overview_git.feedback = None;
+        cx.notify();
+
+        let dir_for_task = dir.clone();
+        let fut = Tokio::spawn_result(cx, async move {
+            tokio::task::spawn_blocking(move || git_push(&dir_for_task))
+                .await
+                .map_err(|e| anyhow::anyhow!("{e}"))?
+                .map_err(anyhow::Error::from)
+        });
+        self.overview_git.task = Some(cx.spawn(async move |this, cx| {
+            let outcome = fut.await;
+            let _ = this.update(cx, |ws, cx| {
+                ws.overview_git.busy = None;
+                ws.overview_git.task = None;
+                match outcome {
+                    Ok(output) => {
+                        let summary = output
+                            .lines()
+                            .next()
+                            .unwrap_or("Pushed successfully.")
+                            .to_string();
+                        ws.overview_git.feedback = Some(Ok(summary.into()));
+                        ws.refresh_overview_git_status(cx);
+                    }
+                    Err(err) => {
+                        ws.overview_git.feedback = Some(Err(err.to_string().into()));
+                        cx.notify();
+                    }
+                }
+            });
+        }));
+    }
+
     pub(crate) fn ensure_palette(
         &mut self,
         window: &mut Window,
@@ -5518,6 +6098,7 @@ impl Workspace {
             ToolSection::Runner => self.open_runner(None, window, cx),
             ToolSection::Schedules => self.open_schedules(None, window, cx),
             ToolSection::ModelCompare => self.open_model_compare(window, cx),
+            ToolSection::MockProxy => self.open_mock_proxy_sheet(window, cx),
             // 不在图标栏上，只从侧栏右键带着文件夹 id 打开
             ToolSection::FolderSettings => {
                 if let Some(id) = self
@@ -6327,10 +6908,9 @@ impl Render for Workspace {
             .bg(cx.theme().title_bar)
             .text_color(cx.theme().foreground)
             .on_action(cx.listener(|this, _: &NewTab, window, cx| this.new_tab(window, cx)))
-            .on_action(cx.listener(|this, _: &CloseTab, window, cx| {
-                let ix = this.active;
-                this.close_tab(ix, window, cx)
-            }))
+            .on_action(
+                cx.listener(|this, _: &CloseTab, window, cx| this.close_active_tab(window, cx)),
+            )
             .on_action(cx.listener(|this, _: &ToggleSidebar, _, cx| this.toggle_sidebar(cx)))
             .on_action(cx.listener(|this, _: &OpenHistory, _, cx| this.open_history_panel(cx)))
             .on_action(cx.listener(|this, _: &OpenClearHistory, window, cx| {
@@ -6586,9 +7166,9 @@ fn clear_history_options(
 
 #[cfg(test)]
 mod tests {
-    use getcat_core::model::{RequestDraft, TabDraft, Ulid, WorkspaceState};
+    use getcat_core::model::{RequestDraft, SavedRequest, TabDraft, Ulid, WorkspaceState};
 
-    use super::order_drafts;
+    use super::{Workspace, order_drafts};
 
     fn draft(id: Ulid) -> TabDraft {
         TabDraft {
@@ -6713,5 +7293,186 @@ mod tests {
             compute_titlebar_counterweights(false, true, false, px(16.), true, close_only, None),
             (px(22.), px(0.))
         );
+    }
+
+    #[gpui_kit::test]
+    fn duplicate_saved_creates_copy_in_same_folder_and_opens_tab(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            crate::state::collections::install(cx, None, false);
+            crate::state::variables::install(cx, None, false);
+            crate::state::settings::install(cx, None);
+        });
+        let (ws, cx) = cx.add_window_view(Workspace::new);
+        let folder_id = cx.update(|_, cx| {
+            ws.update(cx, |ws, cx| {
+                ws.create_folder(None, "Users API", cx).unwrap()
+            })
+        });
+        let orig_id = Ulid::generate();
+        let orig = SavedRequest {
+            id: orig_id,
+            name: "Create User".into(),
+            folder: Some(folder_id),
+            group: None,
+            source: None,
+            draft: RequestDraft {
+                url: "https://api.example.com/users".into(),
+                ..RequestDraft::default()
+            },
+            examples: Vec::new(),
+            created_at: 1000,
+            updated_at: 1000,
+        };
+        cx.update(|_, cx| {
+            ws.update(cx, |ws, cx| {
+                ws.upsert_saved(orig, cx);
+            });
+        });
+
+        let dup_id = cx
+            .update(|window, cx| ws.update(cx, |ws, cx| ws.duplicate_saved(orig_id, window, cx)))
+            .expect("duplicate_saved must return new id");
+        assert_ne!(dup_id, orig_id);
+
+        cx.read(|app| {
+            let ws_ref = ws.read(app);
+            assert_eq!(ws_ref.saved().len(), 2);
+            let dup = ws_ref
+                .saved()
+                .iter()
+                .find(|r| r.id == dup_id)
+                .expect("duplicated request must exist");
+            assert_eq!(dup.name, "Create User (Copy)");
+            assert_eq!(dup.folder, Some(folder_id));
+            assert_eq!(dup.draft.url, "https://api.example.com/users");
+            assert_eq!(ws_ref.active_tab().read(app).saved_id, Some(dup_id));
+        });
+    }
+
+    #[gpui_kit::test]
+    fn multi_select_batch_move_and_delete(cx: &mut gpui_kit::TestAppContext) {
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            crate::state::collections::install(cx, None, false);
+            crate::state::variables::install(cx, None, false);
+            crate::state::settings::install(cx, None);
+        });
+        let (ws, cx) = cx.add_window_view(Workspace::new);
+        let target_folder = cx
+            .update(|_, cx| ws.update(cx, |ws, cx| ws.create_folder(None, "Target", cx).unwrap()));
+        let id1 = Ulid::generate();
+        let id2 = Ulid::generate();
+        let id3 = Ulid::generate();
+        cx.update(|_, cx| {
+            ws.update(cx, |ws, cx| {
+                for (id, name) in [(id1, "Req 1"), (id2, "Req 2"), (id3, "Req 3")] {
+                    ws.upsert_saved(
+                        SavedRequest {
+                            id,
+                            name: name.into(),
+                            folder: None,
+                            group: None,
+                            source: None,
+                            draft: RequestDraft::default(),
+                            examples: Vec::new(),
+                            created_at: 1000,
+                            updated_at: 1000,
+                        },
+                        cx,
+                    );
+                }
+                ws.toggle_select_saved(id1, cx);
+                ws.toggle_select_saved(id2, cx);
+                assert_eq!(ws.selected_requests().len(), 2);
+                // Toggling again removes and re-adds cleanly.
+                ws.toggle_select_saved(id2, cx);
+                assert_eq!(ws.selected_requests().len(), 1);
+                ws.toggle_select_saved(id2, cx);
+                assert_eq!(ws.selected_requests().len(), 2);
+
+                ws.move_selected_saved_to_folder(Some(target_folder), cx);
+                assert!(ws.selected_requests().is_empty());
+            });
+        });
+
+        cx.read(|app| {
+            let ws_ref = ws.read(app);
+            assert_eq!(
+                ws_ref.saved().iter().find(|r| r.id == id1).unwrap().folder,
+                Some(target_folder)
+            );
+            assert_eq!(
+                ws_ref.saved().iter().find(|r| r.id == id2).unwrap().folder,
+                Some(target_folder)
+            );
+            assert_eq!(
+                ws_ref.saved().iter().find(|r| r.id == id3).unwrap().folder,
+                None
+            );
+        });
+
+        cx.update(|_, cx| {
+            ws.update(cx, |ws, cx| {
+                ws.toggle_select_saved(id1, cx);
+                ws.toggle_select_saved(id3, cx);
+                ws.delete_selected_saved(cx);
+                assert!(ws.selected_requests().is_empty());
+            });
+        });
+
+        cx.read(|app| {
+            let ws_ref = ws.read(app);
+            let remaining: Vec<Ulid> = ws_ref.saved().iter().map(|r| r.id).collect();
+            assert_eq!(remaining, vec![id2]);
+        });
+    }
+
+    #[gpui_kit::test]
+    fn pinned_tab_skips_close_active_tab_until_unpinned_and_persists(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            crate::state::collections::install(cx, None, false);
+            crate::state::variables::install(cx, None, false);
+            crate::state::settings::install(cx, None);
+        });
+        let (ws, cx) = cx.add_window_view(Workspace::new);
+        cx.update(|window, cx| {
+            ws.update(cx, |ws, cx| ws.new_tab(window, cx));
+        });
+
+        let (first_id, second_id) = cx.read(|app| {
+            let w = ws.read(app);
+            assert_eq!(w.tab_count(), 2);
+            (w.tab_at(0).read(app).id, w.tab_at(1).read(app).id)
+        });
+
+        cx.update(|window, cx| {
+            ws.update(cx, |ws, cx| {
+                ws.pin_tab(second_id, cx);
+                assert!(ws.is_tab_pinned(second_id));
+                assert_eq!(ws.workspace_state(cx).pinned_tabs, vec![second_id]);
+                // Active tab is second_id (pinned): close_active_tab must skip it.
+                ws.close_active_tab(window, cx);
+                assert_eq!(ws.tab_count(), 2);
+                assert!(ws.tab_index(second_id, cx).is_some());
+
+                // Unpin first, then close_active_tab closes it.
+                ws.unpin_tab(second_id, cx);
+                assert!(!ws.is_tab_pinned(second_id));
+                assert!(ws.workspace_state(cx).pinned_tabs.is_empty());
+                ws.close_active_tab(window, cx);
+            });
+        });
+
+        cx.read(|app| {
+            let w = ws.read(app);
+            assert_eq!(w.tab_count(), 1);
+            assert_eq!(w.tab_at(0).read(app).id, first_id);
+        });
     }
 }

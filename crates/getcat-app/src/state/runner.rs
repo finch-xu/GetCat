@@ -8,6 +8,7 @@ use std::time::{Duration, Instant};
 
 use getcat_core::cookies::{self as core_cookies, CookieRecord, GLOBAL_SCOPE, SharedJar};
 use getcat_core::model::{SavedRequest, Ulid, Variable, VariableSets};
+use getcat_core::runner::loadtest::{self, LoadTestOptions, LoadTestSummary};
 use getcat_core::runner::{
     self, RequestResult, RunEnv, RunEvent, RunItem, RunOptions, RunSummary, merge_variable_changes,
 };
@@ -24,6 +25,28 @@ pub const DATA_FILE_MAX_BYTES: u64 = 10 * 1024 * 1024;
 pub const MAX_ITERATIONS: u32 = 10_000;
 /// 请求间隔上限（毫秒）。
 pub const MAX_DELAY_MS: u64 = 600_000;
+/// Max concurrent workers allowed in Load Test mode.
+pub const MAX_LOAD_CONCURRENCY: u32 = 256;
+/// Max duration in seconds allowed in Load Test mode.
+pub const MAX_LOAD_DURATION_SECS: u64 = 3600;
+/// Max total requests allowed in Load Test mode.
+pub const MAX_LOAD_TOTAL_REQUESTS: u64 = 1_000_000;
+
+/// Execution mode of the collection runner drawer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum RunnerMode {
+    #[default]
+    Functional,
+    LoadTest,
+}
+
+/// Stop condition for Load Test mode.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum LoadStopMode {
+    #[default]
+    Duration,
+    TotalRequests,
+}
 
 #[derive(Debug, Clone)]
 pub struct RunnerRow {
@@ -67,6 +90,7 @@ struct RunCookies {
 pub struct RunFinished;
 
 pub struct RunnerState {
+    pub mode: RunnerMode,
     pub folder: Option<Ulid>,
     pub rows: Vec<RunnerRow>,
     /// WebSocket / MCP requests in the folder that the runner leaves out.
@@ -78,9 +102,18 @@ pub struct RunnerState {
     pub keep_variables: bool,
     pub data: Option<DataFile>,
     pub data_error: Option<String>,
+    /// Load test concurrency (`1..=MAX_LOAD_CONCURRENCY`).
+    pub load_concurrency: u32,
+    /// Load test stop condition (`Duration` vs `TotalRequests`).
+    pub load_stop_mode: LoadStopMode,
+    /// Load test wall-clock duration in seconds (when `load_stop_mode == Duration`).
+    pub load_duration_secs: u64,
+    /// Load test total request count (when `load_stop_mode == TotalRequests`).
+    pub load_total_requests: u64,
     pub phase: RunPhase,
     results: Vec<RequestResult>,
     pub summary: Option<RunSummary>,
+    pub load_summary: Option<LoadTestSummary>,
     /// 后台运行本身出错（tokio 任务 panic 等）。
     pub error: Option<String>,
     /// Name of the request being sent right now (live progress for the sidebar).
@@ -99,6 +132,7 @@ impl EventEmitter<RunFinished> for RunnerState {}
 impl Default for RunnerState {
     fn default() -> Self {
         Self {
+            mode: RunnerMode::default(),
             folder: None,
             rows: Vec::new(),
             skipped_non_http: 0,
@@ -108,9 +142,14 @@ impl Default for RunnerState {
             keep_variables: false,
             data: None,
             data_error: None,
+            load_concurrency: 10,
+            load_stop_mode: LoadStopMode::default(),
+            load_duration_secs: 10,
+            load_total_requests: 100,
             phase: RunPhase::Idle,
             results: Vec::new(),
             summary: None,
+            load_summary: None,
             error: None,
             current_item: None,
             current_iteration: 0,
@@ -151,6 +190,50 @@ impl RunnerState {
         self.results().len() - self.passed_count()
     }
 
+    pub fn set_mode(&mut self, mode: RunnerMode, cx: &mut Context<Self>) {
+        if self.is_running() || self.mode == mode {
+            return;
+        }
+        self.mode = mode;
+        cx.notify();
+    }
+
+    pub fn set_load_stop_mode(&mut self, stop_mode: LoadStopMode, cx: &mut Context<Self>) {
+        if self.is_running() || self.load_stop_mode == stop_mode {
+            return;
+        }
+        self.load_stop_mode = stop_mode;
+        cx.notify();
+    }
+
+    pub fn load_test_options(&self) -> LoadTestOptions {
+        let concurrency = self.load_concurrency.clamp(1, MAX_LOAD_CONCURRENCY);
+        match self.load_stop_mode {
+            LoadStopMode::Duration => LoadTestOptions {
+                concurrency,
+                total_requests: None,
+                duration: Some(Duration::from_secs(
+                    self.load_duration_secs.clamp(1, MAX_LOAD_DURATION_SECS),
+                )),
+            },
+            LoadStopMode::TotalRequests => LoadTestOptions {
+                concurrency,
+                total_requests: Some(self.load_total_requests.clamp(1, MAX_LOAD_TOTAL_REQUESTS)),
+                duration: None,
+            },
+        }
+    }
+
+    pub fn has_exportable_report(&self) -> bool {
+        if self.is_running() {
+            return false;
+        }
+        match self.mode {
+            RunnerMode::Functional => self.summary.is_some(),
+            RunnerMode::LoadTest => self.load_summary.is_some(),
+        }
+    }
+
     /// 换文件夹：按侧栏顺序重建列表（全部勾选），清掉上次的结果。运行中不允许换。
     pub fn select_folder(&mut self, folder: Ulid, saved: &[SavedRequest], cx: &mut Context<Self>) {
         if self.is_running() {
@@ -160,6 +243,7 @@ impl RunnerState {
             self.rows.clear();
             self.results.clear();
             self.summary = None;
+            self.load_summary = None;
             self.error = None;
             self.phase = RunPhase::Idle;
         }
@@ -295,6 +379,10 @@ impl RunnerState {
         if items.is_empty() {
             return;
         }
+        if self.mode == RunnerMode::LoadTest {
+            self.start_load_test(items, cx);
+            return;
+        }
         let item_names: Vec<String> = items.iter().map(|i| i.name.clone()).collect();
         let opts = self.options();
         let base = variables::variables(cx).clone();
@@ -327,6 +415,7 @@ impl RunnerState {
         };
         self.results.clear();
         self.summary = None;
+        self.load_summary = None;
         self.error = None;
         self.started = Some(Instant::now());
         self.current_item = None;
@@ -374,6 +463,59 @@ impl RunnerState {
             }
             let outcome = run.await;
             let _ = this.update(cx, |s, cx| s.finish(outcome, &base, cx));
+        }));
+        cx.notify();
+    }
+
+    fn start_load_test(&mut self, items: Vec<RunItem>, cx: &mut Context<Self>) {
+        let opts = self.load_test_options();
+        let base = variables::variables(cx).clone();
+        let scope = base
+            .active_environment
+            .map(|id| id.to_string())
+            .unwrap_or_else(|| GLOBAL_SCOPE.to_string());
+        let jar = SharedJar::new(cookies::jar(cx).map(|j| j.snapshot()).unwrap_or_default());
+        jar.set_scope(&scope);
+        let clients = bridge::build_clients(&settings::current(cx).request, &base, Some(&jar));
+        let env = RunEnv {
+            collections: collections::collections(cx).clone(),
+            sets: base,
+            global_headers: workspaces::global_headers(cx).to_vec(),
+            clients,
+            tokens: oauth::tokens(cx),
+        };
+        let cancel = Arc::new(AtomicBool::new(false));
+        self.cancel = cancel.clone();
+        self.cookies = None;
+        self.iteration_count = 1;
+        self.phase = RunPhase::Running {
+            done: 0,
+            total: opts.total_requests.unwrap_or(0) as usize,
+        };
+        self.results.clear();
+        self.summary = None;
+        self.load_summary = None;
+        self.error = None;
+        self.started = Some(Instant::now());
+        self.current_item = None;
+        self.current_iteration = 0;
+
+        let run = Tokio::spawn_result(cx, async move {
+            Ok(loadtest::run_load_test(&items, &opts, &env, cancel).await)
+        });
+        self.task = Some(cx.spawn(async move |this, cx| {
+            let outcome = run.await;
+            let _ = this.update(cx, |s, cx| {
+                match outcome {
+                    Ok(summary) => s.load_summary = Some(summary),
+                    Err(e) => s.error = Some(e.to_string()),
+                }
+                s.phase = RunPhase::Done;
+                s.current_item = None;
+                s.task = None;
+                cx.emit(RunFinished);
+                cx.notify();
+            });
         }));
         cx.notify();
     }
@@ -446,6 +588,11 @@ impl RunnerState {
             return;
         }
         self.cancel.store(true, Ordering::Relaxed);
+        if self.mode == RunnerMode::LoadTest {
+            // Let workers observe the cancel flag and finish cleanly with partial metrics.
+            cx.notify();
+            return;
+        }
         self.task = None;
         // cookie / 令牌是服务端给的真实状态，停下也要保留（变量不写回）
         self.sync_session_state(cx);

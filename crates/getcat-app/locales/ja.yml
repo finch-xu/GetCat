@@ -2521,3 +2521,87 @@ media_view:
   table_truncated_rows: "先頭 %{max} 行のみ表示しています。全データは整形または Raw ビューで確認できます。"
   table_truncated_cols: "先頭 %{max} 列のみ表示しています。残りのキーは整形または Raw ビューで確認できます。"
   table_truncated_both: "先頭 %{max_rows} 行・%{max_cols} 列のみ表示しています。全データは整形または Raw ビューに切り替えてください。"
+
+collab_tools_ui:
+  sidebar:
+    menu_duplicate: リクエストを複製
+    selected_count: "%{count} 件選択中"
+    batch_move: "フォルダに移動…"
+    batch_delete: 選択項目を削除
+    batch_clear: 選択解除
+    batch_move_title: "選択した %{count} 件のリクエストをフォルダに移動"
+    batch_delete_title: "選択した %{count} 件のリクエストを削除しますか？"
+    batch_delete_body: 選択したリクエストはこのワークスペースから完全に削除されます。開いているタブは未保存の下書きとして残ります。
+  tab:
+    pin: タブを固定
+    unpin: タブの固定を解除
+  git:
+    card_title: Git 同期
+    local_to_git_hint: このワークスペースを Git リポジトリフォルダに保存すると、チームでの共同作業や API 変更レビューが可能になります。
+    link_migrate_btn: "Git フォルダにリンク / 移行…"
+    refresh: Git ステータスを更新
+    clean: 作業ツリーはクリーンです
+    loading: Git ステータスを読み込み中…
+    ahead: "先行 %{count}"
+    behind: "遅延 %{count}"
+    changes_count: "%{count} 件の変更"
+    more_changes: "他 %{count} 件の変更"
+    conflicts_warning: Git マージ競合が検出されました。コミット前に競合を解消してください。
+    commit_placeholder: コミットメッセージ…
+    commit: コミット
+    pull: プル
+    push: プッシュ
+    empty_commit_message: コミットメッセージを入力してください。
+    committed: "コミット完了 %{sha}"
+    dismiss: 閉じる
+  runner:
+    mode_functional: 機能テスト
+    mode_load_test: 負荷テスト
+    concurrency: 同時実行数 (1–256)
+    stop_by: 停止条件
+    duration_secs: 実行時間 (秒)
+    total_requests: 総リクエスト数
+    run_load_test: 負荷テスト実行
+    load_running: 負荷テストを実行中…
+    export_html: HTML をエクスポート
+    load_totals: "計 %{total} 件 · 成功 %{succeeded} · 失敗 %{failed} · %{duration} · %{bytes}"
+    kpi_rps: スループット (RPS)
+    kpi_success: 成功率
+    kpi_avg: 平均レイテンシ
+    kpi_p50: P50 レイテンシ
+    kpi_p95: P95 レイテンシ
+    kpi_p99: P99 レイテンシ
+    status_breakdown: ステータス内訳
+    error_breakdown: エラー内訳
+  mcp:
+    allow_write_label: "AI エージェントのワークスペース書き込みを許可 (--allow-write)"
+    allow_write_hint: "注意: MCP 書き込みツール（リクエスト作成・更新、フォルダ作成、非シークレット変数設定、コレクションインポート）を有効にします。シークレットは引き続き保護されます。"
+  mock:
+    drawer_title: "モック＆キャプチャ"
+    tab_server: モックサーバー
+    server_desc: 保存済み HTTP リクエストとレスポンス例を 127.0.0.1 でローカル配信します。
+    all_folders: すべてのフォルダ
+    folder_label: フォルダ
+    port_label: ポート
+    invalid_port: 有効なポート番号 (0–65535) を入力してください。
+    start: 開始
+    stop: 停止
+    copy_url: モックサーバー URL をコピー
+    running_routes: "実行中 · %{count} ルート"
+    hit_log_title: "ヒットログ (%{count})"
+    hit_log_aria: モックサーバーヒットログ
+    hit_log_empty: まだリクエストを受信していません。上記のモック URL に HTTP リクエストを送信してください。
+    unmatched: 一致なし (404)
+    clear: クリア
+  proxy:
+    tab_capture: キャプチャプロキシ
+    desc: 127.0.0.1 でローカルの HTTP 通信と HTTPS CONNECT トンネルを記録します。
+    listening: プロキシ待機中
+    copy_url: キャプチャプロキシ URL をコピー
+    captured_title: "キャプチャ済みリクエスト (%{count})"
+    list_aria: キャプチャ済み HTTP 通信一覧
+    empty: まだ通信が記録されていません。上記のアドレスを HTTP_PROXY に設定してください。
+    tunnel_badge: トンネル
+    open_in_tab: タブで開く
+    save_to_collection: コレクションに保存
+    saved: 保存済み

@@ -7,7 +7,7 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use getcat_core::model::Ulid;
-use getcat_core::runner::report;
+use getcat_core::runner::{loadtest, report};
 use gpui_kit::component::{
     ActiveTheme, Disableable, Icon, IconName, IndexPath, Sizable,
     button::{Button, ButtonVariants},
@@ -15,6 +15,8 @@ use gpui_kit::component::{
     h_flex,
     input::{Input, InputEvent, InputState},
     select::{Select, SelectEvent, SelectState},
+    tab::{Tab, TabBar},
+    tag::Tag,
     v_flex,
 };
 use gpui_kit::prelude::FluentBuilder as _;
@@ -23,8 +25,11 @@ use gpui_kit::*;
 use crate::i18n::tr;
 use crate::state::collections::{self, CollectionsHandle};
 use crate::state::folder_tree;
-use crate::state::runner::{MAX_DELAY_MS, MAX_ITERATIONS, RunFinished, RunPhase, RunnerState};
-use crate::ui::{badge_color, format_duration, status_color};
+use crate::state::runner::{
+    LoadStopMode, MAX_DELAY_MS, MAX_ITERATIONS, MAX_LOAD_CONCURRENCY, MAX_LOAD_DURATION_SECS,
+    MAX_LOAD_TOTAL_REQUESTS, RunFinished, RunPhase, RunnerMode, RunnerState,
+};
+use crate::ui::{badge_color, format_bytes, format_duration, status_color};
 
 pub const RUNNER_SHEET_WIDTH: f32 = 620.;
 /// 结果列表一次最多画这么多行；再多的看导出报告。
@@ -32,6 +37,7 @@ pub const RESULTS_RENDER_LIMIT: usize = 1000;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ReportFormat {
+    Html,
     Json,
     Junit,
 }
@@ -49,6 +55,9 @@ pub struct RunnerSheet {
     folders: Vec<(Ulid, String)>,
     iterations: Entity<InputState>,
     delay: Entity<InputState>,
+    load_concurrency: Entity<InputState>,
+    load_duration: Entity<InputState>,
+    load_total_requests: Entity<InputState>,
     /// 导出结果（成功路径或错误），显示在导出按钮旁。
     notice: Option<Result<PathBuf, String>>,
     _subscriptions: Vec<Subscription>,
@@ -62,6 +71,9 @@ impl RunnerSheet {
         let folder_select = cx.new(|cx| SelectState::new(Vec::new(), None, window, cx));
         let iterations = cx.new(|cx| InputState::new(window, cx).default_value("1"));
         let delay = cx.new(|cx| InputState::new(window, cx).default_value("0"));
+        let load_concurrency = cx.new(|cx| InputState::new(window, cx).default_value("10"));
+        let load_duration = cx.new(|cx| InputState::new(window, cx).default_value("10"));
+        let load_total_requests = cx.new(|cx| InputState::new(window, cx).default_value("100"));
         let subs = vec![
             cx.observe(&state, |_, _, cx| cx.notify()),
             cx.subscribe(&state, |this, _, _: &RunFinished, cx| {
@@ -94,6 +106,38 @@ impl RunnerSheet {
                     this.state.update(cx, |s, _| s.delay_ms = ms);
                 }
             }),
+            cx.subscribe_in(
+                &load_concurrency,
+                window,
+                |this, input, ev: &InputEvent, _, cx| {
+                    if matches!(ev, InputEvent::Change) {
+                        let n =
+                            parse_clamped(&input.read(cx).value(), 1, MAX_LOAD_CONCURRENCY as u64);
+                        this.state.update(cx, |s, _| s.load_concurrency = n as u32);
+                    }
+                },
+            ),
+            cx.subscribe_in(
+                &load_duration,
+                window,
+                |this, input, ev: &InputEvent, _, cx| {
+                    if matches!(ev, InputEvent::Change) {
+                        let secs =
+                            parse_clamped(&input.read(cx).value(), 1, MAX_LOAD_DURATION_SECS);
+                        this.state.update(cx, |s, _| s.load_duration_secs = secs);
+                    }
+                },
+            ),
+            cx.subscribe_in(
+                &load_total_requests,
+                window,
+                |this, input, ev: &InputEvent, _, cx| {
+                    if matches!(ev, InputEvent::Change) {
+                        let n = parse_clamped(&input.read(cx).value(), 1, MAX_LOAD_TOTAL_REQUESTS);
+                        this.state.update(cx, |s, _| s.load_total_requests = n);
+                    }
+                },
+            ),
             cx.observe_global_in::<CollectionsHandle>(window, |this, window, cx| {
                 this.refresh_folders(window, cx);
             }),
@@ -104,6 +148,9 @@ impl RunnerSheet {
             folders: Vec::new(),
             iterations,
             delay,
+            load_concurrency,
+            load_duration,
+            load_total_requests,
             notice: None,
             _subscriptions: subs,
         };
@@ -154,26 +201,42 @@ impl RunnerSheet {
 
     pub fn report_text(&self, format: ReportFormat, cx: &App) -> Option<String> {
         let state = self.state.read(cx);
-        let summary = state.summary.as_ref()?;
-        Some(match format {
-            ReportFormat::Json => report::to_json(summary),
-            ReportFormat::Junit => {
-                let suite = state
-                    .folder
-                    .map(|id| collections::collections(cx).path_label(id))
-                    .unwrap_or_else(|| "GetCat".into());
-                report::to_junit(summary, &suite)
+        let suite = state
+            .folder
+            .map(|id| collections::collections(cx).path_label(id))
+            .unwrap_or_else(|| "GetCat".into());
+        match state.mode {
+            RunnerMode::Functional => {
+                let summary = state.summary.as_ref()?;
+                Some(match format {
+                    ReportFormat::Html => report::to_html(summary, &suite),
+                    ReportFormat::Json => report::to_json(summary),
+                    ReportFormat::Junit => report::to_junit(summary, &suite),
+                })
             }
-        })
+            RunnerMode::LoadTest => {
+                let summary = state.load_summary.as_ref()?;
+                Some(match format {
+                    ReportFormat::Html => loadtest::to_html(summary, &suite),
+                    ReportFormat::Json => loadtest::to_json(summary),
+                    ReportFormat::Junit => loadtest::to_junit(summary, &suite),
+                })
+            }
+        }
     }
 
     fn export(&mut self, format: ReportFormat, window: &mut Window, cx: &mut Context<Self>) {
         let Some(text) = self.report_text(format, cx) else {
             return;
         };
-        let name = match format {
-            ReportFormat::Json => "getcat-report.json",
-            ReportFormat::Junit => "getcat-report.xml",
+        let is_load = self.state.read(cx).mode == RunnerMode::LoadTest;
+        let name = match (format, is_load) {
+            (ReportFormat::Html, false) => "getcat-report.html",
+            (ReportFormat::Html, true) => "getcat-loadtest-report.html",
+            (ReportFormat::Json, false) => "getcat-report.json",
+            (ReportFormat::Json, true) => "getcat-loadtest-report.json",
+            (ReportFormat::Junit, false) => "getcat-report.xml",
+            (ReportFormat::Junit, true) => "getcat-loadtest-report.xml",
         };
         let dir = dirs_home();
         let rx = cx.prompt_for_new_path(&dir, Some(name));
@@ -400,6 +463,238 @@ impl RunnerSheet {
             })
     }
 
+    fn render_load_options(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let state = self.state.read(cx);
+        let running = state.is_running();
+        let stop_mode = state.load_stop_mode;
+        let muted = cx.theme().muted_foreground;
+        let field = |label: SharedString, input: &Entity<InputState>, disabled: bool| {
+            v_flex()
+                .flex_1()
+                .gap_1()
+                .child(div().text_xs().child(label.clone()))
+                .child(
+                    Input::new(input)
+                        .small()
+                        .disabled(disabled)
+                        .aria_label(label),
+                )
+        };
+        v_flex()
+            .gap_2()
+            .child(
+                h_flex()
+                    .gap_2()
+                    .items_center()
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(muted)
+                            .child(tr!("collab_tools_ui.runner.stop_by")),
+                    )
+                    .child(
+                        Button::new("runner-load-by-duration")
+                            .xsmall()
+                            .disabled(running)
+                            .when(stop_mode == LoadStopMode::Duration, |b| b.primary())
+                            .when(stop_mode != LoadStopMode::Duration, |b| b.outline())
+                            .label(tr!("collab_tools_ui.runner.duration_secs"))
+                            .accessibility_label(tr!("collab_tools_ui.runner.duration_secs"))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.state.update(cx, |s, cx| {
+                                    s.set_load_stop_mode(LoadStopMode::Duration, cx)
+                                });
+                            })),
+                    )
+                    .child(
+                        Button::new("runner-load-by-requests")
+                            .xsmall()
+                            .disabled(running)
+                            .when(stop_mode == LoadStopMode::TotalRequests, |b| b.primary())
+                            .when(stop_mode != LoadStopMode::TotalRequests, |b| b.outline())
+                            .label(tr!("collab_tools_ui.runner.total_requests"))
+                            .accessibility_label(tr!("collab_tools_ui.runner.total_requests"))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.state.update(cx, |s, cx| {
+                                    s.set_load_stop_mode(LoadStopMode::TotalRequests, cx)
+                                });
+                            })),
+                    ),
+            )
+            .child(
+                h_flex()
+                    .gap_2()
+                    .child(field(
+                        tr!("collab_tools_ui.runner.concurrency"),
+                        &self.load_concurrency,
+                        running,
+                    ))
+                    .child(match stop_mode {
+                        LoadStopMode::Duration => field(
+                            tr!("collab_tools_ui.runner.duration_secs"),
+                            &self.load_duration,
+                            running,
+                        ),
+                        LoadStopMode::TotalRequests => field(
+                            tr!("collab_tools_ui.runner.total_requests"),
+                            &self.load_total_requests,
+                            running,
+                        ),
+                    }),
+            )
+    }
+
+    fn render_load_results(&self, cx: &mut Context<Self>) -> AnyElement {
+        let state = self.state.read(cx);
+        let Some(summary) = &state.load_summary else {
+            return div().into_any_element();
+        };
+        let muted = cx.theme().muted_foreground;
+        let border = cx.theme().border;
+        let card_bg = cx.theme().group_box;
+        let radius = cx.theme().radius;
+        let success_pct = if summary.total_requests > 0 {
+            (summary.succeeded as f64 / summary.total_requests as f64) * 100.0
+        } else {
+            0.0
+        };
+        let kpi = |id: &'static str, label: SharedString, value: String| {
+            v_flex()
+                .id(id)
+                .flex_1()
+                .min_w(px(120.))
+                .p_2p5()
+                .gap_0p5()
+                .rounded(radius)
+                .border_1()
+                .border_color(border)
+                .bg(card_bg)
+                .child(div().text_xs().text_color(muted).child(label))
+                .child(div().text_base().font_weight(FontWeight::BOLD).child(value))
+        };
+        v_flex()
+            .id("runner-load-results")
+            .w_full()
+            .gap_3()
+            .child(div().text_xs().text_color(muted).child(tr!(
+                "collab_tools_ui.runner.load_totals",
+                total = summary.total_requests.to_string(),
+                succeeded = summary.succeeded.to_string(),
+                failed = summary.failed.to_string(),
+                duration = format_duration(Duration::from_millis(summary.duration_ms)),
+                bytes = format_bytes(summary.bytes_received)
+            )))
+            .child(
+                h_flex()
+                    .w_full()
+                    .flex_wrap()
+                    .gap_2()
+                    .child(kpi(
+                        "load-kpi-rps",
+                        tr!("collab_tools_ui.runner.kpi_rps"),
+                        format!("{:.1}", summary.rps),
+                    ))
+                    .child(kpi(
+                        "load-kpi-success",
+                        tr!("collab_tools_ui.runner.kpi_success"),
+                        format!("{success_pct:.1}%"),
+                    ))
+                    .child(kpi(
+                        "load-kpi-avg",
+                        tr!("collab_tools_ui.runner.kpi_avg"),
+                        format!("{:.1} ms", summary.latency_avg_ms),
+                    ))
+                    .child(kpi(
+                        "load-kpi-p50",
+                        tr!("collab_tools_ui.runner.kpi_p50"),
+                        format!("{:.1} ms", summary.latency_p50_ms),
+                    ))
+                    .child(kpi(
+                        "load-kpi-p95",
+                        tr!("collab_tools_ui.runner.kpi_p95"),
+                        format!("{:.1} ms", summary.latency_p95_ms),
+                    ))
+                    .child(kpi(
+                        "load-kpi-p99",
+                        tr!("collab_tools_ui.runner.kpi_p99"),
+                        format!("{:.1} ms", summary.latency_p99_ms),
+                    )),
+            )
+            .when(!summary.status_counts.is_empty(), |col| {
+                let total_f = summary.total_requests.max(1) as f64;
+                col.child(
+                    v_flex()
+                        .w_full()
+                        .gap_1p5()
+                        .child(
+                            div()
+                                .text_xs()
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(muted)
+                                .child(tr!("collab_tools_ui.runner.status_breakdown")),
+                        )
+                        .child(h_flex().w_full().flex_wrap().gap_1p5().children(
+                            summary.status_counts.iter().map(|(code, count)| {
+                                let pct = (*count as f64 / total_f) * 100.0;
+                                let color = status_color(*code, cx);
+                                h_flex()
+                                    .gap_1()
+                                    .items_center()
+                                    .px_2()
+                                    .py_0p5()
+                                    .rounded(radius)
+                                    .border_1()
+                                    .border_color(color.opacity(0.35))
+                                    .bg(crate::ui::tint_bg(color, 0.10, cx.theme().background, cx))
+                                    .text_xs()
+                                    .child(
+                                        div()
+                                            .font_weight(FontWeight::SEMIBOLD)
+                                            .text_color(color)
+                                            .child(code.to_string()),
+                                    )
+                                    .child(
+                                        div()
+                                            .text_color(cx.theme().foreground)
+                                            .child(format!("{count} ({pct:.0}%)")),
+                                    )
+                            }),
+                        )),
+                )
+            })
+            .when(!summary.error_counts.is_empty(), |col| {
+                col.child(
+                    v_flex()
+                        .w_full()
+                        .gap_1()
+                        .child(
+                            div()
+                                .text_xs()
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(cx.theme().danger)
+                                .child(tr!("collab_tools_ui.runner.error_breakdown")),
+                        )
+                        .children(summary.error_counts.iter().take(10).map(|(err, count)| {
+                            h_flex()
+                                .w_full()
+                                .gap_2()
+                                .items_center()
+                                .text_xs()
+                                .child(Tag::danger().xsmall().child(format!("{count}x")))
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .truncate()
+                                        .text_color(cx.theme().danger)
+                                        .child(err.clone()),
+                                )
+                        })),
+                )
+            })
+            .into_any_element()
+    }
+
     fn render_results(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let state = self.state.read(cx);
         let muted = cx.theme().muted_foreground;
@@ -504,11 +799,19 @@ impl RunnerSheet {
         match &state.phase {
             RunPhase::Idle => {}
             RunPhase::Running { done, total } => {
-                el = el.child(div().text_color(muted).child(tr!(
-                    "runner.progress",
-                    done = done.to_string(),
-                    total = total.to_string()
-                )));
+                if state.mode == RunnerMode::LoadTest {
+                    el = el.child(
+                        div()
+                            .text_color(muted)
+                            .child(tr!("collab_tools_ui.runner.load_running")),
+                    );
+                } else {
+                    el = el.child(div().text_color(muted).child(tr!(
+                        "runner.progress",
+                        done = done.to_string(),
+                        total = total.to_string()
+                    )));
+                }
             }
             RunPhase::Done => {
                 if let Some(s) = &state.summary {
@@ -563,16 +866,39 @@ fn parse_clamped(text: &str, min: u64, max: u64) -> u64 {
 impl Render for RunnerSheet {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let state = self.state.read(cx);
+        let mode = state.mode;
         let running = state.is_running();
         let has_folder = state.folder.is_some();
         let has_rows = !state.rows.is_empty();
         let enabled = state.enabled_count();
         let total_rows = state.rows.len();
-        let has_summary = state.summary.is_some() && !running;
+        let has_summary = state.has_exportable_report();
         let muted = cx.theme().muted_foreground;
+        let mode_ix = match mode {
+            RunnerMode::Functional => 0,
+            RunnerMode::LoadTest => 1,
+        };
 
         let body = v_flex()
             .gap_3()
+            .child(
+                TabBar::new("runner-mode-tabs")
+                    .underline()
+                    .small()
+                    .w_full()
+                    .selected_index(mode_ix)
+                    .on_click(cx.listener(|this, ix: &usize, _, cx| {
+                        let next = if *ix == 1 {
+                            RunnerMode::LoadTest
+                        } else {
+                            RunnerMode::Functional
+                        };
+                        this.notice = None;
+                        this.state.update(cx, |s, cx| s.set_mode(next, cx));
+                    }))
+                    .child(Tab::new().label(tr!("collab_tools_ui.runner.mode_functional")))
+                    .child(Tab::new().label(tr!("collab_tools_ui.runner.mode_load_test"))),
+            )
             .child(
                 v_flex()
                     .gap_1()
@@ -634,36 +960,58 @@ impl Render for RunnerSheet {
                         ),
                 )
                 .child(self.render_rows(cx))
-                .child(self.render_options(cx))
+                .child(match mode {
+                    RunnerMode::Functional => self.render_options(cx).into_any_element(),
+                    RunnerMode::LoadTest => self.render_load_options(cx).into_any_element(),
+                })
             })
             .child(
                 h_flex()
                     .gap_2()
+                    .flex_wrap()
                     .items_center()
                     .child(if running {
                         Button::new("runner-stop")
                             .danger()
                             .small()
                             .label(tr!("runner.stop"))
+                            .accessibility_label(tr!("runner.stop"))
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.state.update(cx, |s, cx| s.stop(cx))
                             }))
                     } else {
+                        let label = match mode {
+                            RunnerMode::Functional => tr!("runner.run"),
+                            RunnerMode::LoadTest => tr!("collab_tools_ui.runner.run_load_test"),
+                        };
                         Button::new("runner-run")
                             .primary()
                             .small()
                             .icon(Icon::new(IconName::Play))
-                            .label(tr!("runner.run"))
+                            .label(label.clone())
+                            .accessibility_label(label)
                             .disabled(enabled == 0)
                             .on_click(cx.listener(|_, _, _, cx| cx.emit(RunnerSheetEvent::Start)))
                     })
                     .child(div().flex_1())
                     .when(has_summary, |el| {
                         el.child(
+                            Button::new("runner-export-html")
+                                .outline()
+                                .small()
+                                .icon(Icon::new(IconName::FileText).size_3p5())
+                                .label(tr!("collab_tools_ui.runner.export_html"))
+                                .accessibility_label(tr!("collab_tools_ui.runner.export_html"))
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    this.export(ReportFormat::Html, window, cx)
+                                })),
+                        )
+                        .child(
                             Button::new("runner-export-json")
                                 .ghost()
                                 .small()
                                 .label(tr!("runner.export_json"))
+                                .accessibility_label(tr!("runner.export_json"))
                                 .on_click(cx.listener(|this, _, window, cx| {
                                     this.export(ReportFormat::Json, window, cx)
                                 })),
@@ -673,6 +1021,7 @@ impl Render for RunnerSheet {
                                 .ghost()
                                 .small()
                                 .label(tr!("runner.export_junit"))
+                                .accessibility_label(tr!("runner.export_junit"))
                                 .on_click(cx.listener(|this, _, window, cx| {
                                     this.export(ReportFormat::Junit, window, cx)
                                 })),
@@ -692,7 +1041,10 @@ impl Render for RunnerSheet {
                 })
             })
             .child(self.render_status(cx))
-            .child(self.render_results(cx));
+            .child(match mode {
+                RunnerMode::Functional => self.render_results(cx).into_any_element(),
+                RunnerMode::LoadTest => self.render_load_results(cx),
+            });
 
         div()
             .id("runner-sheet")

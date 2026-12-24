@@ -2899,6 +2899,9 @@ pub struct WorkspaceState {
     /// environments never dirties shared Git environment files).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub active_environment: Option<Ulid>,
+    /// Tabs pinned by the user (skipped by close-active-tab until unpinned).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub pinned_tabs: Vec<TabId>,
 }
 
 /// 标签栏多行模式的行数上限。再多行标签栏就该自己占半屏了。
@@ -2925,6 +2928,7 @@ impl Default for WorkspaceState {
             expanded_folders: Vec::new(),
             dock_layout: None,
             active_environment: None,
+            pinned_tabs: Vec::new(),
         }
     }
 }

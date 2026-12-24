@@ -8,17 +8,22 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use getcat_core::mcp_server::config::{
-    format_server_agent_prompt, format_server_claude_cli, format_server_mcp_json,
+    build_server_args_with_options, format_server_agent_prompt,
+    format_server_claude_cli_with_write, format_server_mcp_json_with_write,
 };
 use gpui_kit::component::{
     ActiveTheme, Icon, IconName, Sizable, ThemeStyled as _,
     button::{Button, ButtonVariants},
+    checkbox::Checkbox,
     h_flex,
     tab::{Tab, TabBar},
     v_flex,
 };
 use gpui_kit::prelude::FluentBuilder as _;
-use gpui_kit::*;
+use gpui_kit::{
+    App, ClipboardItem, Context, FontWeight, InteractiveElement, IntoElement, ParentElement,
+    Render, SharedString, Styled, Window, div,
+};
 
 use crate::i18n::tr;
 use crate::state::workspaces;
@@ -37,6 +42,13 @@ const EXPOSED_TOOLS: &[&str] = &[
     "run_request",
     "run_folder",
     "probe_network",
+];
+
+const WRITE_TOOLS: &[&str] = &[
+    "upsert_request",
+    "create_folder",
+    "set_variable",
+    "import_collection",
 ];
 
 const EXPOSED_RESOURCES: &[&str] = &[
@@ -114,6 +126,7 @@ pub(crate) fn active_workspace_arg(cx: &App) -> Option<String> {
 pub struct McpServerSheet {
     tab: McpServerTab,
     scope: McpServerScope,
+    allow_write: bool,
     cli_cmd: String,
     cli_found: bool,
     active_workspace: Option<String>,
@@ -131,6 +144,7 @@ impl McpServerSheet {
         let mut sheet = Self {
             tab: McpServerTab::default(),
             scope: McpServerScope::default(),
+            allow_write: false,
             cli_cmd: String::new(),
             cli_found: false,
             active_workspace: None,
@@ -182,12 +196,42 @@ impl McpServerSheet {
     fn regenerate(&mut self) {
         let ws = self.effective_workspace().map(str::to_owned);
         let data_dir = self.custom_data_dir.clone();
-        self.prompt_text =
-            format_server_agent_prompt(&self.cli_cmd, ws.as_deref(), data_dir.as_deref()).into();
-        self.json_text =
-            format_server_mcp_json(&self.cli_cmd, ws.as_deref(), data_dir.as_deref()).into();
-        self.cli_text =
-            format_server_claude_cli(&self.cli_cmd, ws.as_deref(), data_dir.as_deref()).into();
+        self.json_text = format_server_mcp_json_with_write(
+            &self.cli_cmd,
+            ws.as_deref(),
+            data_dir.as_deref(),
+            self.allow_write,
+        )
+        .into();
+        self.cli_text = format_server_claude_cli_with_write(
+            &self.cli_cmd,
+            ws.as_deref(),
+            data_dir.as_deref(),
+            self.allow_write,
+        )
+        .into();
+        self.prompt_text = if self.allow_write {
+            format_agent_prompt_with_write(
+                &self.cli_cmd,
+                ws.as_deref(),
+                data_dir.as_deref(),
+                &self.json_text,
+            )
+            .into()
+        } else {
+            format_server_agent_prompt(&self.cli_cmd, ws.as_deref(), data_dir.as_deref()).into()
+        };
+    }
+
+    fn set_allow_write(&mut self, allow_write: bool, cx: &mut Context<Self>) {
+        if self.allow_write == allow_write {
+            return;
+        }
+        self.allow_write = allow_write;
+        self.regenerate();
+        self.copied = false;
+        self.copy_generation = self.copy_generation.wrapping_add(1);
+        cx.notify();
     }
 
     fn set_tab(&mut self, tab: McpServerTab, cx: &mut Context<Self>) {
@@ -279,6 +323,26 @@ impl McpServerSheet {
     }
 
     #[cfg(test)]
+    pub fn allow_write(&self) -> bool {
+        self.allow_write
+    }
+
+    #[cfg(test)]
+    pub fn set_allow_write_for_test(&mut self, allow_write: bool, cx: &mut Context<Self>) {
+        self.set_allow_write(allow_write, cx);
+    }
+
+    #[cfg(test)]
+    pub fn json_text(&self) -> &SharedString {
+        &self.json_text
+    }
+
+    #[cfg(test)]
+    pub fn cli_text(&self) -> &SharedString {
+        &self.cli_text
+    }
+
+    #[cfg(test)]
     pub fn set_active_workspace_for_test(
         &mut self,
         workspace: Option<String>,
@@ -346,7 +410,9 @@ impl Render for McpServerSheet {
             .map(|p| tr!("mcp_server.data_dir_note", path = p.display().to_string()));
         let active_ws = self.active_workspace.clone();
         let scope = self.scope;
+        let allow_write = self.allow_write;
         let capabilities_open = self.capabilities_open;
+        let warning = cx.theme().warning;
 
         v_flex()
             .w_full()
@@ -437,6 +503,41 @@ impl Render for McpServerSheet {
                         .child(all_btn),
                 )
             })
+            // 2b. Opt-in write access toggle (`--allow-write`, default OFF)
+            .child(
+                v_flex()
+                    .w_full()
+                    .p_3()
+                    .gap_1p5()
+                    .rounded_md()
+                    .border_1()
+                    .border_color(if allow_write {
+                        warning.opacity(0.6)
+                    } else {
+                        border
+                    })
+                    .bg(if allow_write {
+                        crate::ui::tint_bg(warning, 0.08, cx.theme().background, cx)
+                    } else {
+                        card_bg
+                    })
+                    .child(
+                        Checkbox::new("mcp-server-allow-write")
+                            .checked(allow_write)
+                            .label(tr!("collab_tools_ui.mcp.allow_write_label"))
+                            .accessibility_label(tr!("collab_tools_ui.mcp.allow_write_label"))
+                            .on_click(cx.listener(|this, checked: &bool, _, cx| {
+                                this.set_allow_write(*checked, cx);
+                            })),
+                    )
+                    .child(
+                        div()
+                            .pl_6()
+                            .text_xs()
+                            .text_color(if allow_write { warning } else { muted })
+                            .child(tr!("collab_tools_ui.mcp.allow_write_hint")),
+                    ),
+            )
             // 3. 3-tab switcher
             .child(
                 TabBar::new("mcp-server-tabs")
@@ -530,21 +631,35 @@ impl Render for McpServerSheet {
                                                 .text_color(muted)
                                                 .child(tr!("mcp_server.capabilities_tools")),
                                         )
-                                        .child(h_flex().w_full().flex_wrap().gap_1p5().children(
-                                            EXPOSED_TOOLS.iter().map(|tool| {
-                                                div()
-                                                    .px_2()
-                                                    .py_0p5()
-                                                    .rounded_sm()
-                                                    .border_1()
-                                                    .border_color(border)
-                                                    .bg(code_bg)
-                                                    .text_xs()
-                                                    .font_family(mono.clone())
-                                                    .text_color(fg)
-                                                    .child(*tool)
-                                            }),
-                                        )),
+                                        .child(
+                                            h_flex().w_full().flex_wrap().gap_1p5().children(
+                                                EXPOSED_TOOLS
+                                                    .iter()
+                                                    .chain(if allow_write {
+                                                        WRITE_TOOLS.iter()
+                                                    } else {
+                                                        [].iter()
+                                                    })
+                                                    .map(|tool| {
+                                                        let is_write = WRITE_TOOLS.contains(tool);
+                                                        div()
+                                                            .px_2()
+                                                            .py_0p5()
+                                                            .rounded_sm()
+                                                            .border_1()
+                                                            .border_color(if is_write {
+                                                                warning.opacity(0.5)
+                                                            } else {
+                                                                border
+                                                            })
+                                                            .bg(code_bg)
+                                                            .text_xs()
+                                                            .font_family(mono.clone())
+                                                            .text_color(fg)
+                                                            .child(*tool)
+                                                    }),
+                                            ),
+                                        ),
                                 )
                                 .child(
                                     v_flex()
@@ -568,5 +683,105 @@ impl Render for McpServerSheet {
                         )
                     }),
             )
+    }
+}
+
+fn format_agent_prompt_with_write(
+    cli_command: &str,
+    workspace: Option<&str>,
+    data_dir: Option<&std::path::Path>,
+    mcp_json: &str,
+) -> String {
+    let command = if cli_command.trim().is_empty() {
+        "getcat-cli"
+    } else {
+        cli_command.trim()
+    };
+    let args = build_server_args_with_options(workspace, data_dir, true);
+    let args_json =
+        serde_json::to_string(&args).unwrap_or_else(|_| r#"["mcp","--allow-write"]"#.to_string());
+    format!(
+        "Please add the GetCat local MCP server (with opt-in workspace write access) to your MCP configuration \
+(or tell me the exact config file to update if you cannot edit it directly), \
+then verify the connection by calling `list_workspaces`.\n\
+\n\
+Server name: `getcat`\n\
+Transport: `stdio`\n\
+Command: `{command}`\n\
+Args: `{args_json}`\n\
+\n\
+Standard `mcpServers` JSON snippet:\n\
+```json\n\
+{mcp_json}\n\
+```\n\
+\n\
+Notes:\n\
+- `--allow-write` is enabled: write tools (`upsert_request`, `create_folder`, `set_variable`, `import_collection`) can modify non-secret workspace data.\n\
+- Secrets and sensitive headers remain redacted, and mutating HTTP methods stay blocked on protected environments by default."
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gpui_kit::{AppContext as _, TestAppContext};
+
+    #[gpui_kit::test]
+    fn allow_write_toggle_defaults_off_and_updates_snippets(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+        });
+        let sheet = cx.new(McpServerSheet::new);
+
+        cx.read(|app| {
+            let s = sheet.read(app);
+            assert!(!s.allow_write(), "allow_write must default to OFF");
+            assert!(
+                !s.json_text().contains("--allow-write"),
+                "JSON snippet must omit --allow-write by default: {}",
+                s.json_text()
+            );
+            assert!(
+                !s.cli_text().contains("--allow-write"),
+                "CLI snippet must omit --allow-write by default: {}",
+                s.cli_text()
+            );
+            assert!(
+                !s.active_text().contains("--allow-write"),
+                "Prompt snippet must omit --allow-write by default: {}",
+                s.active_text()
+            );
+        });
+
+        sheet.update(cx, |s, cx| s.set_allow_write_for_test(true, cx));
+
+        cx.read(|app| {
+            let s = sheet.read(app);
+            assert!(s.allow_write());
+            assert!(
+                s.json_text().contains("\"--allow-write\""),
+                "JSON snippet must include --allow-write when enabled: {}",
+                s.json_text()
+            );
+            assert!(
+                s.cli_text().contains("--allow-write"),
+                "CLI snippet must include --allow-write when enabled: {}",
+                s.cli_text()
+            );
+            assert!(
+                s.active_text().contains("--allow-write"),
+                "Prompt snippet must include --allow-write when enabled: {}",
+                s.active_text()
+            );
+        });
+
+        sheet.update(cx, |s, cx| s.set_allow_write_for_test(false, cx));
+
+        cx.read(|app| {
+            let s = sheet.read(app);
+            assert!(!s.allow_write());
+            assert!(!s.json_text().contains("--allow-write"));
+            assert!(!s.cli_text().contains("--allow-write"));
+        });
     }
 }

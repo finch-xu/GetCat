@@ -2521,3 +2521,87 @@ media_view:
   table_truncated_rows: "Affichage des %{max} premières lignes d'un tableau JSON plus volumineux."
   table_truncated_cols: "Affichage des %{max} premières colonnes ; les autres clés sont disponibles en vue Formaté ou Brut."
   table_truncated_both: "Affichage des %{max_rows} premières lignes et %{max_cols} premières colonnes ; passez en vue Formaté ou Brut pour toutes les données."
+
+collab_tools_ui:
+  sidebar:
+    menu_duplicate: Dupliquer la requête
+    selected_count: "%{count} sélectionnée(s)"
+    batch_move: "Déplacer vers un dossier…"
+    batch_delete: Supprimer la sélection
+    batch_clear: Effacer
+    batch_move_title: "Déplacer %{count} requêtes sélectionnées vers un dossier"
+    batch_delete_title: "Supprimer %{count} requêtes sélectionnées ?"
+    batch_delete_body: Les requêtes sélectionnées seront définitivement supprimées de cet espace de travail. Les onglets ouverts resteront ouverts en tant que brouillons non enregistrés.
+  tab:
+    pin: Épingler l’onglet
+    unpin: Désépingler l’onglet
+  git:
+    card_title: Synchronisation Git
+    local_to_git_hint: Stockez cet espace de travail dans un dossier Git pour collaborer et relire les changements d’API en équipe.
+    link_migrate_btn: "Lier / Migrer vers un dossier Git…"
+    refresh: Actualiser l’état Git
+    clean: L’arbre de travail est propre
+    loading: Chargement de l’état Git…
+    ahead: "En avance %{count}"
+    behind: "En retard %{count}"
+    changes_count: "%{count} modifié(s)"
+    more_changes: "+%{count} autres changements"
+    conflicts_warning: Conflits de fusion Git détectés. Résolvez-les avant de valider.
+    commit_placeholder: Message de commit…
+    commit: Valider
+    pull: Pull
+    push: Push
+    empty_commit_message: Le message de commit ne peut pas être vide.
+    committed: "Commit %{sha} créé"
+    dismiss: Fermer
+  runner:
+    mode_functional: Fonctionnel
+    mode_load_test: Test de charge
+    concurrency: Concurrence (1–256)
+    stop_by: Arrêter après
+    duration_secs: Durée (s)
+    total_requests: Requêtes totales
+    run_load_test: Lancer le test de charge
+    load_running: Test de charge en cours…
+    export_html: Exporter en HTML
+    load_totals: "%{total} au total · %{succeeded} réussies · %{failed} échouées · %{duration} · %{bytes}"
+    kpi_rps: Débit (RPS)
+    kpi_success: Taux de succès
+    kpi_avg: Latence moy.
+    kpi_p50: Latence P50
+    kpi_p95: Latence P95
+    kpi_p99: Latence P99
+    status_breakdown: Répartition des statuts
+    error_breakdown: Erreurs
+  mcp:
+    allow_write_label: "Autoriser les agents IA à écrire dans l’espace de travail (--allow-write)"
+    allow_write_hint: "Attention : active les outils d’écriture MCP (requêtes, dossiers, variables non secrètes, import de collections). Les secrets restent protégés."
+  mock:
+    drawer_title: "Mock & Capture"
+    tab_server: Serveur Mock
+    server_desc: Servez localement vos requêtes HTTP enregistrées et exemples de réponses sur 127.0.0.1.
+    all_folders: Tous les dossiers
+    folder_label: Dossier
+    port_label: Port
+    invalid_port: Saisissez un numéro de port valide (0–65535).
+    start: Démarrer
+    stop: Arrêter
+    copy_url: Copier l’URL du serveur mock
+    running_routes: "Actif · %{count} routes"
+    hit_log_title: "Journal des appels (%{count})"
+    hit_log_aria: Journal des appels du serveur mock
+    hit_log_empty: Aucune requête reçue. Envoyez des requêtes HTTP vers l’URL mock ci-dessus.
+    unmatched: Sans correspondance (404)
+    clear: Effacer
+  proxy:
+    tab_capture: Proxy de capture
+    desc: Capturez localement le trafic HTTP sortant et les tunnels HTTPS CONNECT sur 127.0.0.1.
+    listening: Proxy à l’écoute
+    copy_url: Copier l’URL du proxy de capture
+    captured_title: "Requêtes capturées (%{count})"
+    list_aria: Échanges HTTP capturés
+    empty: Aucun trafic capturé. Configurez HTTP_PROXY sur l’adresse ci-dessus pour enregistrer les requêtes.
+    tunnel_badge: Tunnel
+    open_in_tab: Ouvrir dans un onglet
+    save_to_collection: Enregistrer dans la collection
+    saved: Enregistré

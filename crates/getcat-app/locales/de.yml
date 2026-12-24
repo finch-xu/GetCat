@@ -2521,3 +2521,87 @@ media_view:
   table_truncated_rows: "Es werden die ersten %{max} Zeilen eines größeren JSON-Arrays angezeigt."
   table_truncated_cols: "Es werden die ersten %{max} Spalten angezeigt; weitere Schlüssel sind in der Formatiert- oder Roh-Ansicht verfügbar."
   table_truncated_both: "Es werden die ersten %{max_rows} Zeilen und %{max_cols} Spalten angezeigt; wechseln Sie für alle Daten zur Formatiert- oder Roh-Ansicht."
+
+collab_tools_ui:
+  sidebar:
+    menu_duplicate: Anfrage duplizieren
+    selected_count: "%{count} ausgewählt"
+    batch_move: "In Ordner verschieben…"
+    batch_delete: Auswahl löschen
+    batch_clear: Aufheben
+    batch_move_title: "%{count} ausgewählte Anfragen in Ordner verschieben"
+    batch_delete_title: "%{count} ausgewählte Anfragen löschen?"
+    batch_delete_body: Ausgewählte Anfragen werden dauerhaft aus diesem Arbeitsbereich entfernt. Offene Tabs bleiben als ungespeicherte Entwürfe geöffnet.
+  tab:
+    pin: Tab anheften
+    unpin: Tab lösen
+  git:
+    card_title: Git-Sync
+    local_to_git_hint: Speichern Sie diesen Arbeitsbereich in einem Git-Repository-Ordner, um API-Änderungen im Team zu teilen und zu prüfen.
+    link_migrate_btn: "Mit Git-Ordner verknüpfen / migrieren…"
+    refresh: Git-Status aktualisieren
+    clean: Arbeitsbaum ist sauber
+    loading: Git-Status wird geladen…
+    ahead: "Voraus %{count}"
+    behind: "Zurück %{count}"
+    changes_count: "%{count} geändert"
+    more_changes: "+%{count} weitere Änderungen"
+    conflicts_warning: Git-Merge-Konflikte erkannt. Lösen Sie Konflikte vor dem Commit.
+    commit_placeholder: Commit-Nachricht…
+    commit: Committen
+    pull: Pull
+    push: Push
+    empty_commit_message: Commit-Nachricht darf nicht leer sein.
+    committed: "Committet %{sha}"
+    dismiss: Schließen
+  runner:
+    mode_functional: Funktionstest
+    mode_load_test: Lasttest
+    concurrency: Parallelität (1–256)
+    stop_by: Stoppen nach
+    duration_secs: Dauer (s)
+    total_requests: Anfragen gesamt
+    run_load_test: Lasttest starten
+    load_running: Lasttest läuft…
+    export_html: HTML exportieren
+    load_totals: "%{total} gesamt · %{succeeded} ok · %{failed} fehlgeschlagen · %{duration} · %{bytes}"
+    kpi_rps: Durchsatz (RPS)
+    kpi_success: Erfolgsrate
+    kpi_avg: Ø Latenz
+    kpi_p50: P50-Latenz
+    kpi_p95: P95-Latenz
+    kpi_p99: P99-Latenz
+    status_breakdown: Statusverteilung
+    error_breakdown: Fehler
+  mcp:
+    allow_write_label: "KI-Agenten Schreibzugriff auf Arbeitsbereich erlauben (--allow-write)"
+    allow_write_hint: "Hinweis: Aktiviert MCP-Schreibwerkzeuge (Anfragen aktualisieren, Ordner erstellen, nicht-geheime Variablen setzen, Sammlungen importieren). Geheimnisse bleiben geschützt."
+  mock:
+    drawer_title: "Mock & Capture"
+    tab_server: Mock-Server
+    server_desc: Stellt gespeicherte HTTP-Anfragen und Antwortbeispiele lokal unter 127.0.0.1 bereit.
+    all_folders: Alle Ordner
+    folder_label: Ordner
+    port_label: Port
+    invalid_port: Gültige Portnummer eingeben (0–65535).
+    start: Starten
+    stop: Stoppen
+    copy_url: Mock-Server-URL kopieren
+    running_routes: "Aktiv · %{count} Routen"
+    hit_log_title: "Zugriffsprotokoll (%{count})"
+    hit_log_aria: Mock-Server-Zugriffsprotokoll
+    hit_log_empty: Noch keine Anfragen empfangen. Senden Sie HTTP-Anfragen an die obige Mock-URL.
+    unmatched: Nicht zugeordnet (404)
+    clear: Leeren
+  proxy:
+    tab_capture: Capture-Proxy
+    desc: Zeichnet ausgehenden HTTP-Verkehr und HTTPS-CONNECT-Tunnel lokal auf 127.0.0.1 auf.
+    listening: Proxy aktiv
+    copy_url: Capture-Proxy-URL kopieren
+    captured_title: "Erfasste Anfragen (%{count})"
+    list_aria: Erfasste HTTP-Anfragen
+    empty: Noch kein Verkehr erfasst. Setzen Sie HTTP_PROXY auf die obige Adresse, um Anfragen aufzuzeichnen.
+    tunnel_badge: Tunnel
+    open_in_tab: In Tab öffnen
+    save_to_collection: In Sammlung speichern
+    saved: Gespeichert

@@ -1911,6 +1911,7 @@ fn restore_rebuilds_tabs_from_prepared_root(cx: &mut TestAppContext) {
         expanded_folders: Vec::new(),
         dock_layout: None,
         active_environment: None,
+        pinned_tabs: Vec::new(),
     });
     assert!(store.flush());
     let loaded = store.load_all();
@@ -6104,6 +6105,7 @@ fn write_tabs_with_active(store: &Store, count: usize, active: usize, tab_rows: 
         expanded_folders: Vec::new(),
         dock_layout: None,
         active_environment: None,
+        pinned_tabs: Vec::new(),
     });
     assert!(store.flush());
     ids

@@ -2521,3 +2521,87 @@ media_view:
   table_truncated_rows: "僅顯示前 %{max} 列，更多資料請切換至美化或原始檢視。"
   table_truncated_cols: "僅顯示前 %{max} 欄，其餘欄位可在美化或原始檢視中查看。"
   table_truncated_both: "僅顯示前 %{max_rows} 列與前 %{max_cols} 欄，完整資料請切換至美化或原始檢視。"
+
+collab_tools_ui:
+  sidebar:
+    menu_duplicate: 複製請求
+    selected_count: "已選 %{count} 項"
+    batch_move: "移動到資料夾…"
+    batch_delete: 刪除選取
+    batch_clear: 清除選取
+    batch_move_title: "將已選 %{count} 筆請求移動到資料夾"
+    batch_delete_title: "刪除已選 %{count} 筆請求？"
+    batch_delete_body: 選取的請求將從此工作區永久移除。已開啟的分頁將保留為未儲存草稿。
+  tab:
+    pin: 釘選分頁
+    unpin: 取消釘選
+  git:
+    card_title: Git 同步
+    local_to_git_hint: 將此工作區儲存到 Git 儲存庫資料夾，方便與團隊協作並檢閱 API 變更。
+    link_migrate_btn: "連結 / 遷移到 Git 資料夾…"
+    refresh: 重新整理 Git 狀態
+    clean: 工作樹乾淨，無未提交變更
+    loading: 正在讀取 Git 狀態…
+    ahead: "領先 %{count}"
+    behind: "落後 %{count}"
+    changes_count: "%{count} 項變更"
+    more_changes: "另有 %{count} 項變更"
+    conflicts_warning: 偵測到 Git 合併衝突，請先解決衝突再提交。
+    commit_placeholder: 輸入提交訊息…
+    commit: 提交
+    pull: 拉取
+    push: 推送
+    empty_commit_message: 提交訊息不可為空。
+    committed: "已提交 %{sha}"
+    dismiss: 關閉
+  runner:
+    mode_functional: 功能測試
+    mode_load_test: 壓力測試
+    concurrency: 並發數 (1–256)
+    stop_by: 停止條件
+    duration_secs: 持續時間 (秒)
+    total_requests: 總請求數
+    run_load_test: 開始壓測
+    load_running: 正在執行壓力測試…
+    export_html: 匯出 HTML
+    load_totals: "共 %{total} 次 · 成功 %{succeeded} · 失敗 %{failed} · %{duration} · %{bytes}"
+    kpi_rps: 吞吐量 (RPS)
+    kpi_success: 成功率
+    kpi_avg: 平均延遲
+    kpi_p50: P50 延遲
+    kpi_p95: P95 延遲
+    kpi_p99: P99 延遲
+    status_breakdown: 狀態碼分佈
+    error_breakdown: 錯誤分佈
+  mcp:
+    allow_write_label: "允許 AI Agent 寫入工作區 (--allow-write)"
+    allow_write_hint: "注意：開啟後將提供 MCP 寫入工具（新增/更新請求、建立資料夾、設定非機密變數、匯入集合）。機密金鑰仍受保護。"
+  mock:
+    drawer_title: "Mock 與擷取代理"
+    tab_server: Mock 伺服器
+    server_desc: 在本機 127.0.0.1 上依據已儲存 HTTP 請求與回應範例提供 Mock 服務。
+    all_folders: 所有資料夾
+    folder_label: 資料夾
+    port_label: 連接埠
+    invalid_port: 請輸入有效的連接埠號 (0–65535)。
+    start: 啟動
+    stop: 停止
+    copy_url: 複製 Mock 伺服器網址
+    running_routes: "執行中 · %{count} 條路由"
+    hit_log_title: "命中日誌 (%{count})"
+    hit_log_aria: Mock 伺服器命中日誌
+    hit_log_empty: 尚未收到請求，請向上述 Mock 網址發送 HTTP 請求。
+    unmatched: 未比對 (404)
+    clear: 清除
+  proxy:
+    tab_capture: 擷取代理
+    desc: 在本機 127.0.0.1 上擷取出站 HTTP 流量與 HTTPS CONNECT 通道。
+    listening: 代理監聽中
+    copy_url: 複製擷取代理網址
+    captured_title: "已擷取請求 (%{count})"
+    list_aria: 已擷取 HTTP 請求清單
+    empty: 尚未擷取流量，請將 HTTP_PROXY 指向上述位址以記錄請求。
+    tunnel_badge: 通道
+    open_in_tab: 在分頁開啟
+    save_to_collection: 儲存到集合
+    saved: 已儲存
