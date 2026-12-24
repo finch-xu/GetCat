@@ -5,13 +5,18 @@
 #   $OUT_DIR/getcat-cli-windows-$ARCH_LABEL.zip   独立 CLI 压缩包（内含 getcat-cli.exe、LICENSE、THIRD-PARTY.md）
 #
 # 环境变量：
-#   $env:OUT_DIR     输出目录（默认 dist）
-#   $env:ARCH_LABEL  文件名里的架构后缀（默认 x64）
-#   $env:SKIP_BUILD  1 = 跳过 cargo build
-#   $env:SKIP_MSI    1 = 只出免安装 exe（本机没装 WiX 时的逃生口）
+#   $env:OUT_DIR                    输出目录（默认 dist）
+#   $env:ARCH_LABEL                 文件名里的架构后缀（默认 x64）
+#   $env:SKIP_BUILD                 1 = 跳过 cargo build
+#   $env:SKIP_MSI                   1 = 只出免安装 exe（本机没装 WiX 时的逃生口）
+#   $env:WINDOWS_CERT_PFX_PATH      Optional PKCS#12 (.pfx) certificate path for Authenticode signing
+#   $env:WINDOWS_CERT_PFX_PASSWORD  Optional password for WINDOWS_CERT_PFX_PATH
+#   $env:WINDOWS_TIMESTAMP_URL      Optional RFC 3161 timestamp server URL (default: http://timestamp.digicert.com)
+#   $env:SIGNTOOL_ARGS              Optional extra/custom signtool.exe arguments (e.g. cert store / HSM)
 #
-# 两份产物都不做 Authenticode 签名（没有证书），SmartScreen 会拦；MSI 因为是安装包，
-# 拦得比免安装 exe 更凶。校验和与 minisign 签名由 release.yml 的 sign job 统一补。
+# When WINDOWS_CERT_PFX_PATH or SIGNTOOL_ARGS is configured, built .exe and .msi files are signed
+# via signtool.exe (SHA-256 + RFC 3161 timestamp). When neither is set, signing is skipped cleanly.
+# Checksums and minisign signatures are added centrally by the release.yml sign job.
 #
 # 应用内更新器按扩展名分派：.exe 走「重命名旧文件、放入新文件」，.msi 走「写 apply.cmd，
 # 等应用退出后 msiexec /passive 再拉起」。装了 MSI 的用户靠安装目录里的 install-source.txt
@@ -45,17 +50,111 @@ if (-not (Test-Path $cliBinary)) { throw "找不到 $cliBinary" }
 New-Item -ItemType Directory -Force -Path $outDir | Out-Null
 
 # ---------------------------------------------------------------------------
+# Optional Authenticode signing helper
+# ---------------------------------------------------------------------------
+
+function Resolve-SignTool {
+    $cmd = Get-Command signtool.exe -ErrorAction SilentlyContinue
+    if ($cmd) { return $cmd.Source }
+
+    $programFilesX86 = ${env:ProgramFiles(x86)}
+    if (-not [string]::IsNullOrWhiteSpace($programFilesX86)) {
+        $kitsRoot = Join-Path $programFilesX86 'Windows Kits\10\bin'
+        if (Test-Path $kitsRoot) {
+            $candidates = @(
+                Get-ChildItem -Path $kitsRoot -Filter 'signtool.exe' -Recurse -ErrorAction SilentlyContinue |
+                    Where-Object { $_.FullName -match '\\(x64|arm64)\\signtool\.exe$' } |
+                    Sort-Object FullName -Descending
+            )
+            if ($candidates.Count -gt 0) {
+                return $candidates[0].FullName
+            }
+        }
+    }
+    throw 'signtool.exe not found; install the Windows SDK or add signtool.exe to PATH'
+}
+
+function Split-SignToolArgs {
+    param([string]$Raw)
+    if ([string]::IsNullOrWhiteSpace($Raw)) { return @() }
+    # Split whitespace-delimited arguments while preserving double-quoted tokens.
+    $regexMatches = [regex]::Matches($Raw, '"([^"]*)"|\S+')
+    $tokens = @()
+    foreach ($m in $regexMatches) {
+        if ($m.Groups[1].Success) {
+            $tokens += $m.Groups[1].Value
+        } else {
+            $tokens += $m.Value
+        }
+    }
+    return $tokens
+}
+
+function Sign-IfConfigured {
+    param(
+        [Parameter(Mandatory = $true)]
+        [string]$FilePath
+    )
+
+    $pfxPath = $env:WINDOWS_CERT_PFX_PATH
+    $extraArgsRaw = $env:SIGNTOOL_ARGS
+    if ([string]::IsNullOrWhiteSpace($pfxPath) -and [string]::IsNullOrWhiteSpace($extraArgsRaw)) {
+        Write-Host "Skipping Authenticode signing for $FilePath (WINDOWS_CERT_PFX_PATH and SIGNTOOL_ARGS are not set)"
+        return
+    }
+
+    if (-not (Test-Path -LiteralPath $FilePath)) {
+        throw "Cannot sign missing file: $FilePath"
+    }
+
+    $signtool = Resolve-SignTool
+    $timestampUrl = if (-not [string]::IsNullOrWhiteSpace($env:WINDOWS_TIMESTAMP_URL)) {
+        $env:WINDOWS_TIMESTAMP_URL
+    } else {
+        'http://timestamp.digicert.com'
+    }
+
+    $extraTokens = Split-SignToolArgs -Raw $extraArgsRaw
+    if (-not [string]::IsNullOrWhiteSpace($pfxPath)) {
+        if (-not (Test-Path -LiteralPath $pfxPath)) {
+            throw "WINDOWS_CERT_PFX_PATH does not exist: $pfxPath"
+        }
+        $signArgs = @('sign', '/fd', 'SHA256', '/tr', $timestampUrl, '/td', 'SHA256', '/f', $pfxPath)
+        if (-not [string]::IsNullOrWhiteSpace($env:WINDOWS_CERT_PFX_PASSWORD)) {
+            $signArgs += @('/p', $env:WINDOWS_CERT_PFX_PASSWORD)
+        }
+        if ($extraTokens.Count -gt 0) {
+            $signArgs += $extraTokens
+        }
+    } elseif ($extraTokens.Count -gt 0 -and $extraTokens[0] -ieq 'sign') {
+        $signArgs = $extraTokens
+    } else {
+        $signArgs = @('sign', '/fd', 'SHA256', '/tr', $timestampUrl, '/td', 'SHA256') + $extraTokens
+    }
+    $signArgs += $FilePath
+
+    & $signtool @signArgs
+    if ($LASTEXITCODE -ne 0) {
+        throw "signtool.exe failed for $FilePath (exit $LASTEXITCODE)"
+    }
+    Write-Host "Signed $FilePath"
+}
+
+# ---------------------------------------------------------------------------
 # 免安装版
 # ---------------------------------------------------------------------------
 
 $portable = Join-Path $outDir "GetCat-windows-$archLabel.exe"
 Copy-Item -LiteralPath $binary -Destination $portable -Force
+Sign-IfConfigured -FilePath $portable
 Write-Host "已生成 $portable"
 
 $cliStage = Join-Path (Join-Path $repoRoot $outDir) 'cli-payload'
 if (Test-Path $cliStage) { Remove-Item -LiteralPath $cliStage -Recurse -Force }
 New-Item -ItemType Directory -Force -Path $cliStage | Out-Null
-Copy-Item -LiteralPath $cliBinary -Destination (Join-Path $cliStage 'getcat-cli.exe') -Force
+$stagedCliExe = Join-Path $cliStage 'getcat-cli.exe'
+Copy-Item -LiteralPath $cliBinary -Destination $stagedCliExe -Force
+Sign-IfConfigured -FilePath $stagedCliExe
 Copy-Item -LiteralPath (Join-Path $repoRoot 'LICENSE') -Destination (Join-Path $cliStage 'LICENSE') -Force
 Copy-Item -LiteralPath (Join-Path $repoRoot 'THIRD-PARTY.md') -Destination (Join-Path $cliStage 'THIRD-PARTY.md') -Force
 $cliZip = Join-Path $outDir "getcat-cli-windows-$archLabel.zip"
@@ -92,8 +191,12 @@ $payloadDir = Join-Path (Join-Path $repoRoot $outDir) 'msi-payload'
 if (Test-Path $payloadDir) { Remove-Item -LiteralPath $payloadDir -Recurse -Force }
 New-Item -ItemType Directory -Force -Path $payloadDir | Out-Null
 
-Copy-Item -LiteralPath $binary -Destination (Join-Path $payloadDir 'getcat.exe') -Force
-Copy-Item -LiteralPath $cliBinary -Destination (Join-Path $payloadDir 'getcat-cli.exe') -Force
+$stagedMsiExe = Join-Path $payloadDir 'getcat.exe'
+$stagedMsiCliExe = Join-Path $payloadDir 'getcat-cli.exe'
+Copy-Item -LiteralPath $binary -Destination $stagedMsiExe -Force
+Copy-Item -LiteralPath $cliBinary -Destination $stagedMsiCliExe -Force
+Sign-IfConfigured -FilePath $stagedMsiExe
+Sign-IfConfigured -FilePath $stagedMsiCliExe
 Copy-Item -LiteralPath (Join-Path $repoRoot 'LICENSE') -Destination (Join-Path $payloadDir 'LICENSE') -Force
 Copy-Item -LiteralPath (Join-Path $repoRoot 'THIRD-PARTY.md') -Destination (Join-Path $payloadDir 'THIRD-PARTY.md') -Force
 
@@ -135,5 +238,6 @@ wix build `
     $wxs
 if ($LASTEXITCODE -ne 0) { throw "wix build 失败（exit $LASTEXITCODE）" }
 
+Sign-IfConfigured -FilePath $msi
 Write-Host "已生成 $msi"
 Get-Item $portable, $msi | Format-List Name, Length

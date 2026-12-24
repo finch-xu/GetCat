@@ -20,6 +20,7 @@ concurrency:
 # 构建 job 与 sign job 绑定 GitHub 环境 `prod`，secrets 在 Settings > Environments > prod 里配置：
 #   APPLE_CERTIFICATE / APPLE_CERTIFICATE_PASSWORD / APPLE_SIGNING_IDENTITY   （macOS 签名，p12 base64）
 #   APPLE_ID / APPLE_PASSWORD / APPLE_TEAM_ID                                 （macOS 公证，app-specific password）
+#   WINDOWS_CERT_PFX_BASE64 / WINDOWS_CERT_PFX_PASSWORD                       （Optional Windows Authenticode PFX signing）
 #   MINISIGN_SECRET_KEY                                                       （更新包签名；`minisign -G -W` 生成的无密码私钥文件全文）
 #   OSS_ACCESS_KEY_ID / OSS_ACCESS_KEY_SECRET                                 （阿里云 OSS 镜像上传，mirror-to-oss job）
 #
@@ -302,6 +303,51 @@ jobs:
           ARCH_LABEL: ${{ matrix.label }}
         run: scripts/package-windows.ps1
 
+      # Gate Windows Authenticode signing via a step output so secrets are never referenced
+      # directly in step `if:` expressions and are never exposed to `cargo build`.
+      - name: Check Windows signing configuration
+        id: win-sign-check
+        shell: pwsh
+        env:
+          WINDOWS_CERT_PFX_BASE64: ${{ secrets.WINDOWS_CERT_PFX_BASE64 }}
+        run: |
+          if ([string]::IsNullOrWhiteSpace($env:WINDOWS_CERT_PFX_BASE64)) {
+            Write-Host "WINDOWS_CERT_PFX_BASE64 is not configured; skipping Windows Authenticode signing."
+            "enabled=false" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          } else {
+            "enabled=true" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          }
+
+      - name: Sign Windows artifacts (Authenticode)
+        if: steps.win-sign-check.outputs.enabled == 'true'
+        shell: pwsh
+        env:
+          ARCH_LABEL: ${{ matrix.label }}
+          SKIP_BUILD: '1'
+          WINDOWS_CERT_PFX_BASE64: ${{ secrets.WINDOWS_CERT_PFX_BASE64 }}
+          WINDOWS_CERT_PFX_PASSWORD: ${{ secrets.WINDOWS_CERT_PFX_PASSWORD }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $pfxPath = Join-Path $env:RUNNER_TEMP 'getcat-signing.pfx'
+          [System.IO.File]::WriteAllBytes($pfxPath, [System.Convert]::FromBase64String($env:WINDOWS_CERT_PFX_BASE64.Trim()))
+          $env:WINDOWS_CERT_PFX_PATH = $pfxPath
+          # Re-run packaging with SKIP_BUILD=1 so inner MSI/CLI binaries plus the outer .exe and .msi are all signed.
+          scripts/package-windows.ps1
+
+      - name: Securely delete temporary Windows signing certificate
+        if: always()
+        shell: pwsh
+        run: |
+          $pfxPath = Join-Path $env:RUNNER_TEMP 'getcat-signing.pfx'
+          if (Test-Path -LiteralPath $pfxPath) {
+            $length = (Get-Item -LiteralPath $pfxPath).Length
+            if ($length -gt 0) {
+              [System.IO.File]::WriteAllBytes($pfxPath, (New-Object byte[] $length))
+            }
+            Remove-Item -LiteralPath $pfxPath -Force
+            Write-Host "Removed temporary signing certificate."
+          }
+
       # 免安装 exe 与 per-user MSI 一起发：装了 MSI 的用户靠安装目录里的 install-source.txt
       # 被识别出来，自动更新会挑 .msi 而不是裸 exe（crates/getcat-app/src/state/update.rs）
       - name: Upload to draft release
@@ -384,6 +430,31 @@ jobs:
       - name: Upload checksums and signatures
         shell: bash
         run: gh release upload "$RELEASE_TAG" assets/SHA256SUMS assets/*.minisig --clobber
+
+      - name: Generate package manager manifests
+        shell: bash
+        run: |
+          set -euo pipefail
+          version="${RELEASE_TAG#v}"
+          python3 scripts/gen-package-manifests.py \
+            --version "$version" \
+            --checksums assets/SHA256SUMS \
+            --out-dir package-manifests \
+            --repo "$GH_REPO"
+          python3 scripts/gen-package-manifests.py \
+            --version "$version" \
+            --checksums assets/SHA256SUMS \
+            --out-dir package-manifests \
+            --repo "$GH_REPO" \
+            --check
+          ls -laR package-manifests
+
+      - name: Upload package manager manifests artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: package-manifests-${{ github.ref_name }}
+          path: package-manifests/
+          if-no-files-found: error
 
   # 草稿翻正式是最后一步：所有产物 + 校验和 + 签名都传完之前 release 一直是草稿，外部看不到半成品。
   # tag 含 "-"（如 v0.1.1-rc.1）发成 prerelease 且不 make_latest：GitHub 的 releases/latest 会跳过它，
