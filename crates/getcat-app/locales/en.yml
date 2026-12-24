@@ -655,19 +655,39 @@ ops:
   post_hint: Extract values from the response into variables, or assert on it. Expected values are resolved when sending.
   kind_extract_json: Extract JSON path
   kind_extract_header: Extract header
+  kind_extract_cookie: Extract cookie
   kind_extract_status: Extract status code
+  kind_extract_duration: Extract duration (ms)
+  kind_extract_body: Extract body text
+  kind_extract_regex: Extract regex
+  kind_extract_xpath: Extract XPath
   kind_assert_status: Assert status code
+  kind_assert_duration: Assert duration (ms)
   kind_assert_header: Assert header
+  kind_assert_cookie: Assert cookie
   kind_assert_json: Assert JSON path
+  kind_assert_body: Assert body text
+  kind_assert_regex: Assert regex
+  kind_assert_xpath: Assert XPath
   scope_global: Global
   scope_environment: Environment
   scope_folder: Folder
   op_equals: equals
   op_not_equals: not equals
   op_contains: contains
+  op_not_contains: does not contain
+  op_matches_regex: matches regex
+  op_less_than: "<"
+  op_less_than_or_equal: "<="
+  op_greater_than: ">"
+  op_greater_than_or_equal: ">="
   op_exists: exists
+  op_json_schema: matches JSON Schema
   path_placeholder: JSON path, e.g. $.data.token
   header_placeholder: Header name
+  cookie_placeholder: Cookie name
+  regex_placeholder: Regex pattern
+  xpath_placeholder: XPath, e.g. //book[1]/title
   variable_placeholder: Variable name
   expected_placeholder: Expected value
   value_placeholder: Value
@@ -686,14 +706,26 @@ ops:
   fail_empty_key: Variable name is empty
   fail_invalid_key: “%{key}” can’t be used as a variable name (no braces or line breaks, not starting with $)
   fail_empty_header: Header name is empty
+  fail_empty_cookie: Cookie name is empty
+  fail_empty_pattern: Regex pattern is empty
   fail_empty_path: JSON path is empty
   fail_body_unavailable: Response body was written to disk; JSON path is unavailable
   fail_body_too_large: Response body exceeds %{size}; JSON path skipped
   fail_not_json: Response body is not JSON
+  fail_not_utf8: Response body is not valid UTF-8 text
+  fail_not_xml: Response body is not valid XML
   fail_path_not_found: "Path not found: %{path}"
   fail_header_not_found: "Header not found: %{name}"
+  fail_cookie_not_found: "Cookie not found: %{name}"
+  fail_invalid_regex: "Invalid regex: %{detail}"
+  fail_regex_no_match: "Regex did not match: %{pattern}"
+  fail_invalid_xpath: "Invalid XPath: %{path}"
   fail_mismatch: Expected %{expected}, got %{actual}
   fail_unexpected: Value is %{actual}, which should not equal it
+  fail_unexpected_contains: Value %{actual} should not contain %{expected}
+  fail_not_numeric: "Not a valid number: %{value}"
+  fail_invalid_schema: "Invalid JSON Schema: %{detail}"
+  fail_schema_mismatch: "JSON Schema validation failed: %{detail}"
   fail_missing: Not present
 response:
   filter_placeholder: JSONPath filter, e.g. $.data[*].id

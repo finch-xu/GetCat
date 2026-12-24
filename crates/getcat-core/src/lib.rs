@@ -18,6 +18,7 @@ pub mod grpc;
 pub mod history;
 pub mod http;
 pub mod import;
+pub mod json_schema;
 pub mod jsonpath;
 pub mod llm;
 pub mod mcp;

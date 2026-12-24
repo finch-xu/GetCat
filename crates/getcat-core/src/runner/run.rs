@@ -222,14 +222,22 @@ fn mask_result(result: &mut RequestResult, mut secrets: Vec<String>) {
         }
         if let OpOutcome::Failed(failure) = outcome {
             match failure {
-                OpFailure::Mismatch { actual, expected } => {
+                OpFailure::Mismatch { actual, expected }
+                | OpFailure::UnexpectedContains { actual, expected } => {
                     mask(actual);
                     mask(expected);
                 }
                 OpFailure::Unexpected { actual } => mask(actual),
+                OpFailure::NotNumeric { value } => mask(value),
                 OpFailure::InvalidKey(text)
                 | OpFailure::PathNotFound(text)
-                | OpFailure::HeaderNotFound(text) => mask(text),
+                | OpFailure::HeaderNotFound(text)
+                | OpFailure::CookieNotFound(text)
+                | OpFailure::InvalidRegex(text)
+                | OpFailure::RegexNoMatch(text)
+                | OpFailure::InvalidXPath(text)
+                | OpFailure::InvalidSchema(text)
+                | OpFailure::SchemaMismatch(text) => mask(text),
                 _ => {}
             }
         }

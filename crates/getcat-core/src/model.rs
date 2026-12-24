@@ -549,6 +549,25 @@ pub enum ResponseSource {
     JsonPath {
         path: String,
     },
+    /// Response duration in milliseconds (integer string).
+    DurationMs,
+    /// Full UTF-8 response body text (up to `OPS_JSON_MAX_BYTES`).
+    BodyText,
+    /// Cookie value parsed from `Set-Cookie` response headers (case-insensitive name lookup).
+    Cookie {
+        name: String,
+    },
+    /// Regular expression match over UTF-8 response body text, extracting capture `group`.
+    Regex {
+        pattern: String,
+        #[serde(default)]
+        group: usize,
+    },
+    /// XPath expression evaluated over an XML response body.
+    #[serde(rename = "xpath", alias = "x_path")]
+    XPath {
+        path: String,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -557,15 +576,29 @@ pub enum AssertOp {
     Equals,
     NotEquals,
     Contains,
+    NotContains,
+    MatchesRegex,
+    LessThan,
+    LessThanOrEqual,
+    GreaterThan,
+    GreaterThanOrEqual,
     Exists,
+    JsonSchema,
 }
 
 impl AssertOp {
-    pub const ALL: [AssertOp; 4] = [
+    pub const ALL: [AssertOp; 11] = [
         AssertOp::Equals,
         AssertOp::NotEquals,
         AssertOp::Contains,
+        AssertOp::NotContains,
+        AssertOp::MatchesRegex,
+        AssertOp::LessThan,
+        AssertOp::LessThanOrEqual,
+        AssertOp::GreaterThan,
+        AssertOp::GreaterThanOrEqual,
         AssertOp::Exists,
+        AssertOp::JsonSchema,
     ];
 
     pub fn index(self) -> usize {

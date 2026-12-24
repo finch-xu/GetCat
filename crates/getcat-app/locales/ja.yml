@@ -655,19 +655,39 @@ ops:
   post_hint: レスポンスから値を変数に取り出す、または検証します。期待値は送信時に展開されます。
   kind_extract_json: JSON パスを抽出
   kind_extract_header: ヘッダーを抽出
+  kind_extract_cookie: Cookie を抽出
   kind_extract_status: ステータスコードを抽出
+  kind_extract_duration: 応答時間 (ms) を抽出
+  kind_extract_body: レスポンステキストを抽出
+  kind_extract_regex: 正規表現で抽出
+  kind_extract_xpath: XPath を抽出
   kind_assert_status: ステータスコードを検証
+  kind_assert_duration: 応答時間 (ms) を検証
   kind_assert_header: ヘッダーを検証
+  kind_assert_cookie: Cookie を検証
   kind_assert_json: JSON パスを検証
+  kind_assert_body: レスポンステキストを検証
+  kind_assert_regex: 正規表現を検証
+  kind_assert_xpath: XPath を検証
   scope_global: グローバル
   scope_environment: 現在の環境
   scope_folder: 現在のフォルダ
   op_equals: 等しい
   op_not_equals: 等しくない
   op_contains: 含む
+  op_not_contains: 含まない
+  op_matches_regex: 正規表現に一致
+  op_less_than: "<"
+  op_less_than_or_equal: "<="
+  op_greater_than: ">"
+  op_greater_than_or_equal: ">="
   op_exists: 存在する
+  op_json_schema: JSON Schema に一致
   path_placeholder: JSON パス（例：$.data.token）
   header_placeholder: ヘッダー名
+  cookie_placeholder: Cookie 名
+  regex_placeholder: 正規表現パターン
+  xpath_placeholder: XPath（例：//book[1]/title）
   variable_placeholder: 変数名
   expected_placeholder: 期待値
   value_placeholder: 値
@@ -686,14 +706,26 @@ ops:
   fail_empty_key: 変数名が空です
   fail_invalid_key: 「%{key}」は変数名に使えません（波括弧や改行を含まず、$ で始まらないこと）
   fail_empty_header: ヘッダー名が空です
+  fail_empty_cookie: Cookie 名が空です
+  fail_empty_pattern: 正規表現パターンが空です
   fail_empty_path: JSON パスが空です
   fail_body_unavailable: レスポンスボディはディスクに保存されたため、JSON パスを解析できません
   fail_body_too_large: レスポンスボディが %{size} を超えたため、JSON パスを解析しませんでした
   fail_not_json: レスポンスボディが JSON ではありません
+  fail_not_utf8: レスポンスボディが有効な UTF-8 テキストではありません
+  fail_not_xml: レスポンスボディが有効な XML ではありません
   fail_path_not_found: パスが見つかりません：%{path}
   fail_header_not_found: ヘッダーが見つかりません：%{name}
+  fail_cookie_not_found: Cookie が見つかりません：%{name}
+  fail_invalid_regex: 正規表現が無効です：%{detail}
+  fail_regex_no_match: 正規表現が一致しませんでした：%{pattern}
+  fail_invalid_xpath: XPath が無効です：%{path}
   fail_mismatch: 期待値 %{expected}、実際 %{actual}
   fail_unexpected: 実際の値 %{actual} は等しくないはずでした
+  fail_unexpected_contains: 実際の値 %{actual} に %{expected} は含まれないはずです
+  fail_not_numeric: 有効な数値ではありません：%{value}
+  fail_invalid_schema: JSON Schema が無効です：%{detail}
+  fail_schema_mismatch: JSON Schema 検証に失敗しました：%{detail}
   fail_missing: 存在しません
 response:
   filter_placeholder: "JSONPath フィルター（例: $.data[*].id）"

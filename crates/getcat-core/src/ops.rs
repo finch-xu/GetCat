@@ -7,8 +7,10 @@
 
 use std::collections::BTreeSet;
 
+use regex::Regex;
 use serde_json::Value;
 
+use crate::json_schema;
 use crate::model::{
     AssertOp, PostOp, PostOpKind, PreOp, PreOpKind, ResponseMeta, ResponseSource, Ulid, VarScope,
     Variable, VariableSets,
@@ -37,16 +39,32 @@ pub enum OpFailure {
     EmptyPath,
     /// 响应头名 trim 后为空。
     EmptyHeader,
+    /// Cookie name is empty after trimming.
+    EmptyCookie,
+    /// Regex pattern is empty.
+    EmptyPattern,
     /// 响应体已落盘，内存里没有完整内容。
     BodyUnavailable,
     /// 超过 [`OPS_JSON_MAX_BYTES`]。
     BodyTooLarge,
     NotJson,
+    /// Response body is not valid UTF-8 text.
+    NotUtf8,
+    /// Response body is not valid XML.
+    NotXml,
     /// 载荷是 trim 后的路径。
     PathNotFound(String),
     /// 载荷是 trim 后的头名。
     HeaderNotFound(String),
-    /// Equals / Contains 不成立。
+    /// Cookie name was not present in any `Set-Cookie` header.
+    CookieNotFound(String),
+    /// Invalid regular expression pattern.
+    InvalidRegex(String),
+    /// Regex pattern did not match the response body (or requested capture group was absent).
+    RegexNoMatch(String),
+    /// Invalid XPath expression syntax.
+    InvalidXPath(String),
+    /// Equals / Contains / MatchesRegex / numeric comparison did not hold.
     Mismatch {
         actual: String,
         expected: String,
@@ -55,6 +73,19 @@ pub enum OpFailure {
     Unexpected {
         actual: String,
     },
+    /// NotContains did not hold because `actual` contained `expected`.
+    UnexpectedContains {
+        actual: String,
+        expected: String,
+    },
+    /// Numeric comparison could not parse `value` as a finite `f64`.
+    NotNumeric {
+        value: String,
+    },
+    /// JSON Schema string itself is not valid JSON or not a valid schema.
+    InvalidSchema(String),
+    /// JSON Schema validation reported one or more constraint violations.
+    SchemaMismatch(String),
     /// Exists 不成立。
     Missing,
 }
@@ -246,15 +277,99 @@ fn parse_body(body: Option<&[u8]>) -> Result<Value, OpFailure> {
     serde_json::from_slice(bytes).map_err(|_| OpFailure::NotJson)
 }
 
-/// `json` 是懒解析缓存：第一次读 JsonPath 来源时才解析 `body`，结果（含失败原因）留给后面的操作复用。
+fn parse_body_text(body: Option<&[u8]>) -> Result<&str, OpFailure> {
+    let bytes = body.ok_or(OpFailure::BodyUnavailable)?;
+    if bytes.len() > OPS_JSON_MAX_BYTES {
+        return Err(OpFailure::BodyTooLarge);
+    }
+    std::str::from_utf8(bytes).map_err(|_| OpFailure::NotUtf8)
+}
+
+/// Lazy parse cache shared across all post-ops for a single response so JSON / UTF-8 / XML
+/// are parsed at most once and untouched when unused.
+struct BodyCache<'a> {
+    raw: Option<&'a [u8]>,
+    text: Option<Result<&'a str, OpFailure>>,
+    json: Option<Result<Value, OpFailure>>,
+    xml: Option<Result<roxmltree::Document<'a>, OpFailure>>,
+}
+
+impl<'a> BodyCache<'a> {
+    fn new(raw: Option<&'a [u8]>) -> Self {
+        Self {
+            raw,
+            text: None,
+            json: None,
+            xml: None,
+        }
+    }
+
+    fn text(&mut self) -> Result<&'a str, OpFailure> {
+        self.text
+            .get_or_insert_with(|| parse_body_text(self.raw))
+            .clone()
+    }
+
+    fn json(&mut self) -> Result<&Value, OpFailure> {
+        match self.json.get_or_insert_with(|| parse_body(self.raw)) {
+            Ok(v) => Ok(v),
+            Err(f) => Err(f.clone()),
+        }
+    }
+
+    fn xml(&mut self) -> Result<&roxmltree::Document<'a>, OpFailure> {
+        if self.xml.is_none() {
+            let parsed = self
+                .text()
+                .and_then(|t| roxmltree::Document::parse(t).map_err(|_| OpFailure::NotXml));
+            self.xml = Some(parsed);
+        }
+        match self.xml.as_ref() {
+            Some(Ok(doc)) => Ok(doc),
+            Some(Err(f)) => Err(f.clone()),
+            None => Err(OpFailure::NotXml),
+        }
+    }
+}
+
+/// Extracts `(name, value)` from a single `Set-Cookie` header value per RFC 6265 §5.2.
+fn parse_set_cookie_pair(header_val: &str) -> Option<(&str, &str)> {
+    let pair = header_val.split(';').next()?.trim();
+    let (name, raw_val) = pair.split_once('=')?;
+    let name = name.trim();
+    if name.is_empty() {
+        return None;
+    }
+    let val = raw_val.trim();
+    let val = val
+        .strip_prefix('"')
+        .and_then(|s| s.strip_suffix('"'))
+        .unwrap_or(val);
+    Some((name, val))
+}
+
+fn find_cookie(headers: &[(String, String)], target: &str) -> Option<String> {
+    // Later `Set-Cookie` headers with the same name override earlier ones in HTTP responses.
+    let mut found = None;
+    for (k, v) in headers {
+        if k.eq_ignore_ascii_case("set-cookie")
+            && let Some((name, val)) = parse_set_cookie_pair(v)
+            && name.eq_ignore_ascii_case(target)
+        {
+            found = Some(val.to_string());
+        }
+    }
+    found
+}
+
 fn read_source(
     source: &ResponseSource,
     meta: &ResponseMeta,
-    body: Option<&[u8]>,
-    json: &mut Option<Result<Value, OpFailure>>,
+    cache: &mut BodyCache<'_>,
 ) -> Result<String, OpFailure> {
     match source {
         ResponseSource::Status => Ok(meta.status.to_string()),
+        ResponseSource::DurationMs => Ok(meta.duration.as_millis().to_string()),
         ResponseSource::Header { name } => {
             let name = name.trim();
             if name.is_empty() {
@@ -266,52 +381,216 @@ fn read_source(
                 .map(|(_, v)| v.clone())
                 .ok_or_else(|| OpFailure::HeaderNotFound(name.to_string()))
         }
+        ResponseSource::Cookie { name } => {
+            let name = name.trim();
+            if name.is_empty() {
+                return Err(OpFailure::EmptyCookie);
+            }
+            find_cookie(&meta.headers, name)
+                .ok_or_else(|| OpFailure::CookieNotFound(name.to_string()))
+        }
+        ResponseSource::BodyText => cache.text().map(str::to_string),
         ResponseSource::JsonPath { path } => {
             let path = path.trim();
             if path.is_empty() {
                 return Err(OpFailure::EmptyPath);
             }
-            match json.get_or_insert_with(|| parse_body(body)) {
-                Err(f) => Err(f.clone()),
-                Ok(root) => json_path::get(root, path)
-                    .map(json_path::value_to_string)
-                    .ok_or_else(|| OpFailure::PathNotFound(path.to_string())),
+            let root = cache.json()?;
+            json_path::get(root, path)
+                .map(json_path::value_to_string)
+                .ok_or_else(|| OpFailure::PathNotFound(path.to_string()))
+        }
+        ResponseSource::Regex { pattern, group } => {
+            if pattern.is_empty() {
+                return Err(OpFailure::EmptyPattern);
             }
+            let re = Regex::new(pattern).map_err(|e| OpFailure::InvalidRegex(e.to_string()))?;
+            let text = cache.text()?;
+            let caps = re
+                .captures(text)
+                .ok_or_else(|| OpFailure::RegexNoMatch(pattern.clone()))?;
+            caps.get(*group)
+                .map(|m| m.as_str().to_string())
+                .ok_or_else(|| OpFailure::RegexNoMatch(pattern.clone()))
+        }
+        ResponseSource::XPath { path } => {
+            let path = path.trim();
+            if path.is_empty() {
+                return Err(OpFailure::EmptyPath);
+            }
+            let parsed = xpath::parse(path).ok_or_else(|| OpFailure::InvalidXPath(path.into()))?;
+            let doc = cache.xml()?;
+            xpath::eval(doc, &parsed).ok_or_else(|| OpFailure::PathNotFound(path.to_string()))
         }
     }
 }
 
-fn compare(op: AssertOp, actual: String, expected: &str) -> OpOutcome {
-    let ok = match op {
-        AssertOp::Equals => actual == expected,
-        AssertOp::NotEquals => actual != expected,
-        AssertOp::Contains => actual.contains(expected),
-        AssertOp::Exists => true,
-    };
-    if ok {
-        return OpOutcome::Passed;
-    }
-    OpOutcome::Failed(match op {
-        AssertOp::NotEquals => OpFailure::Unexpected { actual },
-        _ => OpFailure::Mismatch {
-            actual,
-            expected: expected.to_string(),
-        },
-    })
+fn parse_finite_f64(raw: &str) -> Result<f64, OpFailure> {
+    raw.trim()
+        .parse::<f64>()
+        .ok()
+        .filter(|v| v.is_finite())
+        .ok_or_else(|| OpFailure::NotNumeric {
+            value: raw.to_string(),
+        })
 }
 
-/// 后置操作。`body` 为 None 表示响应体已落盘。JSON 在第一次遇到启用的 JsonPath 操作时
-/// 才解析（只解析一次）；没有 JsonPath 操作时不碰 body。
+fn compare_numeric(
+    actual: String,
+    expected: &str,
+    sym: &str,
+    pred: impl FnOnce(f64, f64) -> bool,
+) -> OpOutcome {
+    let a = match parse_finite_f64(&actual) {
+        Ok(v) => v,
+        Err(f) => return OpOutcome::Failed(f),
+    };
+    let e = match parse_finite_f64(expected) {
+        Ok(v) => v,
+        Err(f) => return OpOutcome::Failed(f),
+    };
+    if pred(a, e) {
+        OpOutcome::Passed
+    } else {
+        OpOutcome::Failed(OpFailure::Mismatch {
+            actual,
+            expected: format!("{sym} {}", expected.trim()),
+        })
+    }
+}
+
+fn compare(op: AssertOp, actual: String, expected: &str) -> OpOutcome {
+    match op {
+        AssertOp::Equals => {
+            if actual == expected {
+                OpOutcome::Passed
+            } else {
+                OpOutcome::Failed(OpFailure::Mismatch {
+                    actual,
+                    expected: expected.to_string(),
+                })
+            }
+        }
+        AssertOp::NotEquals => {
+            if actual != expected {
+                OpOutcome::Passed
+            } else {
+                OpOutcome::Failed(OpFailure::Unexpected { actual })
+            }
+        }
+        AssertOp::Contains => {
+            if actual.contains(expected) {
+                OpOutcome::Passed
+            } else {
+                OpOutcome::Failed(OpFailure::Mismatch {
+                    actual,
+                    expected: expected.to_string(),
+                })
+            }
+        }
+        AssertOp::NotContains => {
+            if !actual.contains(expected) {
+                OpOutcome::Passed
+            } else {
+                OpOutcome::Failed(OpFailure::UnexpectedContains {
+                    actual,
+                    expected: expected.to_string(),
+                })
+            }
+        }
+        AssertOp::MatchesRegex => {
+            if expected.is_empty() {
+                return OpOutcome::Failed(OpFailure::EmptyPattern);
+            }
+            let re = match Regex::new(expected) {
+                Ok(r) => r,
+                Err(e) => return OpOutcome::Failed(OpFailure::InvalidRegex(e.to_string())),
+            };
+            if re.is_match(&actual) {
+                OpOutcome::Passed
+            } else {
+                OpOutcome::Failed(OpFailure::Mismatch {
+                    actual,
+                    expected: expected.to_string(),
+                })
+            }
+        }
+        AssertOp::LessThan => compare_numeric(actual, expected, "<", |a, e| a < e),
+        AssertOp::LessThanOrEqual => compare_numeric(actual, expected, "<=", |a, e| a <= e),
+        AssertOp::GreaterThan => compare_numeric(actual, expected, ">", |a, e| a > e),
+        AssertOp::GreaterThanOrEqual => compare_numeric(actual, expected, ">=", |a, e| a >= e),
+        AssertOp::Exists => OpOutcome::Passed,
+        AssertOp::JsonSchema => validate_json_schema_text(&actual, expected),
+    }
+}
+
+fn validate_json_schema_value(target: &Value, expected: &str) -> OpOutcome {
+    let schema: Value = match serde_json::from_str(expected) {
+        Ok(v) => v,
+        Err(e) => return OpOutcome::Failed(OpFailure::InvalidSchema(e.to_string())),
+    };
+    match json_schema::validate(target, &schema) {
+        Ok(errors) if errors.is_empty() => OpOutcome::Passed,
+        Ok(errors) => OpOutcome::Failed(OpFailure::SchemaMismatch(errors.join("; "))),
+        Err(e) => OpOutcome::Failed(OpFailure::InvalidSchema(e.to_string())),
+    }
+}
+
+fn validate_json_schema_text(actual: &str, expected: &str) -> OpOutcome {
+    let target: Value = match serde_json::from_str(actual) {
+        Ok(v) => v,
+        Err(_) => return OpOutcome::Failed(OpFailure::NotJson),
+    };
+    validate_json_schema_value(&target, expected)
+}
+
+fn assert_json_schema(
+    subject: &ResponseSource,
+    meta: &ResponseMeta,
+    cache: &mut BodyCache<'_>,
+    expected: &str,
+) -> OpOutcome {
+    match subject {
+        ResponseSource::JsonPath { path } => {
+            let path = path.trim();
+            if path.is_empty() {
+                return OpOutcome::Failed(OpFailure::EmptyPath);
+            }
+            let root = match cache.json() {
+                Ok(v) => v,
+                Err(f) => return OpOutcome::Failed(f),
+            };
+            let Some(target) = json_path::get(root, path) else {
+                return OpOutcome::Failed(OpFailure::PathNotFound(path.to_string()));
+            };
+            validate_json_schema_value(target, expected)
+        }
+        ResponseSource::BodyText => {
+            let root = match cache.json() {
+                Ok(v) => v,
+                Err(f) => return OpOutcome::Failed(f),
+            };
+            validate_json_schema_value(root, expected)
+        }
+        _ => match read_source(subject, meta, cache) {
+            Ok(actual) => validate_json_schema_text(&actual, expected),
+            Err(f) => OpOutcome::Failed(f),
+        },
+    }
+}
+
+/// 后置操作。`body` 为 None 表示响应体已落盘。JSON / UTF-8 / XML 在第一次遇到对应来源时
+/// 才解析（各只解析一次）；没有读取 body 的操作时不碰 body。
 ///
 /// 提取一律记为 Passed——这里看不到变量表，作用域是否可用由 [`apply_extracted`] 写回时判定。
 pub fn run_post_ops(ops: &[PostOp], meta: &ResponseMeta, body: Option<&[u8]>) -> PostReport {
-    let mut json: Option<Result<Value, OpFailure>> = None;
+    let mut cache = BodyCache::new(body);
     let mut report = PostReport::default();
     for op in ops.iter().filter(|o| o.enabled) {
         let outcome = match &op.kind {
             PostOpKind::Extract { scope, key, source } => match check_key(key) {
                 Err(f) => OpOutcome::Failed(f),
-                Ok(key) => match read_source(source, meta, body, &mut json) {
+                Ok(key) => match read_source(source, meta, &mut cache) {
                     Ok(value) => {
                         report.extracted.push(Extracted {
                             index: report.results.len(),
@@ -326,15 +605,21 @@ pub fn run_post_ops(ops: &[PostOp], meta: &ResponseMeta, body: Option<&[u8]>) ->
             },
             PostOpKind::Assert {
                 subject,
+                op: AssertOp::JsonSchema,
+                expected,
+            } => assert_json_schema(subject, meta, &mut cache, expected),
+            PostOpKind::Assert {
+                subject,
                 op: aop,
                 expected,
-            } => match read_source(subject, meta, body, &mut json) {
+            } => match read_source(subject, meta, &mut cache) {
                 Ok(actual) => compare(*aop, actual, expected),
-                Err(OpFailure::PathNotFound(_) | OpFailure::HeaderNotFound(_))
-                    if *aop == AssertOp::Exists =>
-                {
-                    OpOutcome::Failed(OpFailure::Missing)
-                }
+                Err(
+                    OpFailure::PathNotFound(_)
+                    | OpFailure::HeaderNotFound(_)
+                    | OpFailure::CookieNotFound(_)
+                    | OpFailure::RegexNoMatch(_),
+                ) if *aop == AssertOp::Exists => OpOutcome::Failed(OpFailure::Missing),
                 Err(f) => OpOutcome::Failed(f),
             },
         };
@@ -408,6 +693,389 @@ pub mod json_path {
         match v {
             Value::String(s) => s.clone(),
             other => other.to_string(),
+        }
+    }
+}
+
+/// Lightweight XPath subset evaluator backed by [`roxmltree::Document`].
+///
+/// Supports `/a/b`, `//tag`, `*` wildcards, `[@attr='val']` / `[@attr="val"]`, `[@attr]`,
+/// 1-based `[1]` indexing, `[child='val']`, `[text()='val']`, terminal `/@attr`, and `/text()`.
+pub mod xpath {
+    use std::collections::HashSet;
+
+    use roxmltree::{Document, Node, NodeId};
+
+    #[derive(Debug, Clone, PartialEq, Eq)]
+    enum Axis {
+        Child,
+        Descendant,
+    }
+
+    #[derive(Debug, Clone, PartialEq, Eq)]
+    enum Predicate {
+        Index(usize),
+        AttrExists(String),
+        AttrEq(String, String),
+        TextEq(String),
+        ChildTextEq(String, String),
+    }
+
+    #[derive(Debug, Clone, PartialEq, Eq)]
+    enum StepKind {
+        Element {
+            name: String,
+            predicates: Vec<Predicate>,
+        },
+        Attribute(String),
+        Text,
+    }
+
+    #[derive(Debug, Clone, PartialEq, Eq)]
+    pub struct Expr {
+        steps: Vec<(Axis, StepKind)>,
+    }
+
+    /// Parses an XPath expression. Returns `None` on malformed syntax.
+    pub fn parse(input: &str) -> Option<Expr> {
+        let mut rest = input.trim();
+        if rest.is_empty() {
+            return None;
+        }
+
+        let mut steps = Vec::new();
+        let mut next_axis = if let Some(after) = rest.strip_prefix("//") {
+            rest = after;
+            Axis::Descendant
+        } else if let Some(after) = rest.strip_prefix('/') {
+            rest = after;
+            Axis::Child
+        } else {
+            Axis::Child
+        };
+
+        if rest.is_empty() {
+            return None;
+        }
+
+        loop {
+            if let Some(after_at) = rest.strip_prefix('@') {
+                let end = after_at.find('/').unwrap_or(after_at.len());
+                let name = &after_at[..end];
+                if !is_valid_name(name) && name != "*" {
+                    return None;
+                }
+                rest = &after_at[end..];
+                if !rest.is_empty() {
+                    // Attribute step must be terminal.
+                    return None;
+                }
+                steps.push((next_axis, StepKind::Attribute(name.to_string())));
+                break;
+            }
+
+            if let Some(after_text) = rest.strip_prefix("text()") {
+                if !after_text.is_empty() {
+                    // `text()` step must be terminal.
+                    return None;
+                }
+                steps.push((next_axis, StepKind::Text));
+                break;
+            }
+
+            let name_end = rest.find(['/', '[']).unwrap_or(rest.len());
+            let name = &rest[..name_end];
+            if !is_valid_name(name) && name != "*" {
+                return None;
+            }
+            rest = &rest[name_end..];
+
+            let mut predicates = Vec::new();
+            while let Some(after_open) = rest.strip_prefix('[') {
+                let (pred_str, after_close) = split_predicate(after_open)?;
+                predicates.push(parse_predicate(pred_str)?);
+                rest = after_close;
+            }
+
+            steps.push((
+                next_axis,
+                StepKind::Element {
+                    name: name.to_string(),
+                    predicates,
+                },
+            ));
+
+            if rest.is_empty() {
+                break;
+            }
+
+            if let Some(after) = rest.strip_prefix("//") {
+                if after.is_empty() || after.starts_with('/') {
+                    return None;
+                }
+                next_axis = Axis::Descendant;
+                rest = after;
+            } else {
+                let after = rest.strip_prefix('/')?;
+                if after.is_empty() || after.starts_with('/') {
+                    return None;
+                }
+                next_axis = Axis::Child;
+                rest = after;
+            }
+        }
+
+        Some(Expr { steps })
+    }
+
+    /// Evaluates a parsed XPath expression against `doc`, returning the first matched value.
+    pub fn eval(doc: &Document<'_>, expr: &Expr) -> Option<String> {
+        let mut nodes: Vec<Node<'_, '_>> = vec![doc.root()];
+
+        for (axis, kind) in &expr.steps {
+            match kind {
+                StepKind::Element { name, predicates } => {
+                    let mut candidates = Vec::new();
+                    let mut seen: HashSet<NodeId> = HashSet::new();
+                    for node in &nodes {
+                        match axis {
+                            Axis::Child => {
+                                for child in node.children() {
+                                    if child.is_element()
+                                        && matches_tag(child, name)
+                                        && seen.insert(child.id())
+                                    {
+                                        candidates.push(child);
+                                    }
+                                }
+                            }
+                            Axis::Descendant => {
+                                for desc in node.descendants().skip(1) {
+                                    if desc.is_element()
+                                        && matches_tag(desc, name)
+                                        && seen.insert(desc.id())
+                                    {
+                                        candidates.push(desc);
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    for pred in predicates {
+                        candidates = apply_predicate(candidates, pred);
+                    }
+                    nodes = candidates;
+                    if nodes.is_empty() {
+                        return None;
+                    }
+                }
+                StepKind::Attribute(attr) => {
+                    let target_nodes: Vec<Node<'_, '_>> = match axis {
+                        Axis::Child => nodes.into_iter().filter(Node::is_element).collect(),
+                        Axis::Descendant => {
+                            let mut out = Vec::new();
+                            let mut seen = HashSet::new();
+                            for node in nodes {
+                                for desc in node.descendants() {
+                                    if desc.is_element() && seen.insert(desc.id()) {
+                                        out.push(desc);
+                                    }
+                                }
+                            }
+                            out
+                        }
+                    };
+                    for node in target_nodes {
+                        if attr == "*" {
+                            if let Some(first) = node.attributes().next() {
+                                return Some(first.value().to_string());
+                            }
+                        } else if let Some(val) = node.attribute(attr.as_str()) {
+                            return Some(val.to_string());
+                        }
+                    }
+                    return None;
+                }
+                StepKind::Text => {
+                    let target_nodes: Vec<Node<'_, '_>> = match axis {
+                        Axis::Child => nodes,
+                        Axis::Descendant => {
+                            let mut out = Vec::new();
+                            let mut seen = HashSet::new();
+                            for node in nodes {
+                                for desc in node.descendants() {
+                                    if desc.is_element() && seen.insert(desc.id()) {
+                                        out.push(desc);
+                                    }
+                                }
+                            }
+                            out
+                        }
+                    };
+                    for node in target_nodes {
+                        let mut found_text = false;
+                        let mut buf = String::new();
+                        for child in node.children() {
+                            if child.is_text()
+                                && let Some(t) = child.text()
+                            {
+                                found_text = true;
+                                buf.push_str(t);
+                            }
+                        }
+                        if found_text {
+                            return Some(buf);
+                        }
+                    }
+                    return None;
+                }
+            }
+        }
+
+        let first = nodes.into_iter().next()?;
+        Some(element_text(first))
+    }
+
+    /// Convenience helper combining [`parse`] and [`eval`].
+    pub fn get(doc: &Document<'_>, path: &str) -> Option<String> {
+        let expr = parse(path)?;
+        eval(doc, &expr)
+    }
+
+    fn is_valid_name(s: &str) -> bool {
+        !s.is_empty()
+            && !s.bytes().any(|b| {
+                b.is_ascii_whitespace()
+                    || matches!(b, b'/' | b'[' | b']' | b'@' | b'=' | b'\'' | b'"')
+            })
+    }
+
+    /// Splits a predicate body up to the matching `]`, ignoring `]` inside quoted strings.
+    fn split_predicate(s: &str) -> Option<(&str, &str)> {
+        let mut quote: Option<char> = None;
+        for (i, ch) in s.char_indices() {
+            match quote {
+                Some(q) if ch == q => quote = None,
+                Some(_) => {}
+                None if ch == '\'' || ch == '"' => quote = Some(ch),
+                None if ch == ']' => return Some((&s[..i], &s[i + 1..])),
+                None => {}
+            }
+        }
+        None
+    }
+
+    fn parse_quoted(s: &str) -> Option<String> {
+        let s = s.trim();
+        let bytes = s.as_bytes();
+        if bytes.len() < 2 {
+            return None;
+        }
+        let q = bytes[0];
+        if (q == b'\'' || q == b'"') && bytes[bytes.len() - 1] == q {
+            let inner = &s[1..s.len() - 1];
+            if !inner.as_bytes().contains(&q) {
+                return Some(inner.to_string());
+            }
+        }
+        None
+    }
+
+    fn parse_predicate(raw: &str) -> Option<Predicate> {
+        let s = raw.trim();
+        if s.is_empty() {
+            return None;
+        }
+        if s.bytes().all(|b| b.is_ascii_digit()) {
+            let idx = s.parse::<usize>().ok()?;
+            return Some(Predicate::Index(idx));
+        }
+        if let Some((lhs, rhs)) = s.split_once('=') {
+            let lhs = lhs.trim();
+            let val = parse_quoted(rhs)?;
+            if let Some(attr) = lhs.strip_prefix('@') {
+                if !is_valid_name(attr) {
+                    return None;
+                }
+                return Some(Predicate::AttrEq(attr.to_string(), val));
+            }
+            if lhs == "text()" {
+                return Some(Predicate::TextEq(val));
+            }
+            if is_valid_name(lhs) {
+                return Some(Predicate::ChildTextEq(lhs.to_string(), val));
+            }
+            return None;
+        }
+        if let Some(attr) = s.strip_prefix('@')
+            && is_valid_name(attr)
+        {
+            return Some(Predicate::AttrExists(attr.to_string()));
+        }
+        None
+    }
+
+    fn matches_tag(node: Node<'_, '_>, name: &str) -> bool {
+        if name == "*" {
+            return true;
+        }
+        if let Some((prefix, local)) = name.split_once(':') {
+            node.tag_name().name() == local
+                && node
+                    .tag_name()
+                    .namespace()
+                    .and_then(|ns| node.lookup_prefix(ns))
+                    == Some(prefix)
+        } else {
+            node.tag_name().name() == name
+        }
+    }
+
+    fn element_text(node: Node<'_, '_>) -> String {
+        let mut out = String::new();
+        for desc in node.descendants() {
+            if desc.is_text()
+                && let Some(t) = desc.text()
+            {
+                out.push_str(t);
+            }
+        }
+        out
+    }
+
+    fn apply_predicate<'a, 'input>(
+        candidates: Vec<Node<'a, 'input>>,
+        pred: &Predicate,
+    ) -> Vec<Node<'a, 'input>> {
+        match pred {
+            Predicate::Index(idx) => {
+                if *idx == 0 {
+                    Vec::new()
+                } else {
+                    candidates.into_iter().nth(idx - 1).into_iter().collect()
+                }
+            }
+            Predicate::AttrExists(attr) => candidates
+                .into_iter()
+                .filter(|n| n.has_attribute(attr.as_str()))
+                .collect(),
+            Predicate::AttrEq(attr, val) => candidates
+                .into_iter()
+                .filter(|n| n.attribute(attr.as_str()) == Some(val.as_str()))
+                .collect(),
+            Predicate::TextEq(val) => candidates
+                .into_iter()
+                .filter(|n| element_text(*n) == *val)
+                .collect(),
+            Predicate::ChildTextEq(child_name, val) => candidates
+                .into_iter()
+                .filter(|n| {
+                    n.children().any(|c| {
+                        c.is_element() && matches_tag(c, child_name) && element_text(c) == *val
+                    })
+                })
+                .collect(),
         }
     }
 }
@@ -953,5 +1621,330 @@ mod tests {
         // 没有 JSON 操作时不碰 body（大 body 也不报错）
         let r = run_post_ops(&ops[1..], &m, Some(&big));
         assert_eq!(r.results[0].1, OpOutcome::Passed);
+    }
+
+    #[test]
+    fn response_source_and_assert_op_serde_backwards_compatible() {
+        // Legacy serialized forms must continue to deserialize identically.
+        let legacy_status: ResponseSource = serde_json::from_str(r#"{"kind":"status"}"#).unwrap();
+        assert_eq!(legacy_status, ResponseSource::Status);
+        let legacy_hdr: ResponseSource =
+            serde_json::from_str(r#"{"kind":"header","name":"ETag"}"#).unwrap();
+        assert_eq!(
+            legacy_hdr,
+            ResponseSource::Header {
+                name: "ETag".into()
+            }
+        );
+        let legacy_jp: ResponseSource =
+            serde_json::from_str(r#"{"kind":"json_path","path":"$.id"}"#).unwrap();
+        assert_eq!(
+            legacy_jp,
+            ResponseSource::JsonPath {
+                path: "$.id".into()
+            }
+        );
+
+        // New variants round-trip; `regex.group` defaults to 0; `xpath` accepts alias `x_path`.
+        let regex_default: ResponseSource =
+            serde_json::from_str(r#"{"kind":"regex","pattern":"id=(\\d+)"}"#).unwrap();
+        assert_eq!(
+            regex_default,
+            ResponseSource::Regex {
+                pattern: r"id=(\d+)".into(),
+                group: 0
+            }
+        );
+        let xpath_alias: ResponseSource =
+            serde_json::from_str(r#"{"kind":"x_path","path":"/a/b"}"#).unwrap();
+        assert_eq!(
+            xpath_alias,
+            ResponseSource::XPath {
+                path: "/a/b".into()
+            }
+        );
+
+        let all_sources = [
+            ResponseSource::Status,
+            ResponseSource::DurationMs,
+            ResponseSource::BodyText,
+            ResponseSource::Header { name: "X-A".into() },
+            ResponseSource::Cookie { name: "sid".into() },
+            ResponseSource::JsonPath { path: "$.a".into() },
+            ResponseSource::Regex {
+                pattern: "foo".into(),
+                group: 1,
+            },
+            ResponseSource::XPath {
+                path: "//item[1]".into(),
+            },
+        ];
+        for src in all_sources {
+            let encoded = serde_json::to_string(&src).unwrap();
+            let decoded: ResponseSource = serde_json::from_str(&encoded).unwrap();
+            assert_eq!(decoded, src);
+        }
+
+        for (ix, op) in AssertOp::ALL.iter().enumerate() {
+            assert_eq!(op.index(), ix);
+            assert_eq!(AssertOp::from_index(ix), *op);
+            let encoded = serde_json::to_string(op).unwrap();
+            let decoded: AssertOp = serde_json::from_str(&encoded).unwrap();
+            assert_eq!(decoded, *op);
+        }
+    }
+
+    #[test]
+    fn post_ops_duration_ms_and_numeric_comparisons() {
+        let mut m = meta(200, &[]);
+        m.duration = Duration::from_millis(125);
+        let ops = vec![
+            extract(VarScope::Global, "ms", ResponseSource::DurationMs),
+            assert_op(ResponseSource::DurationMs, AssertOp::LessThan, "200"),
+            assert_op(ResponseSource::DurationMs, AssertOp::LessThan, "125"),
+            assert_op(ResponseSource::DurationMs, AssertOp::LessThanOrEqual, "125"),
+            assert_op(ResponseSource::DurationMs, AssertOp::GreaterThan, "100.5"),
+            assert_op(
+                ResponseSource::DurationMs,
+                AssertOp::GreaterThanOrEqual,
+                "125",
+            ),
+            assert_op(
+                ResponseSource::DurationMs,
+                AssertOp::GreaterThan,
+                "not-a-num",
+            ),
+            assert_op(json("$.label"), AssertOp::LessThan, "10"),
+            assert_op(ResponseSource::DurationMs, AssertOp::LessThan, "NaN"),
+        ];
+        let r = run_post_ops(&ops, &m, Some(br#"{"label":"abc"}"#));
+        assert_eq!(r.extracted[0].value, "125");
+        assert_eq!(r.results[0].1, OpOutcome::Passed);
+        assert_eq!(r.results[1].1, OpOutcome::Passed);
+        assert_eq!(
+            r.results[2].1,
+            OpOutcome::Failed(OpFailure::Mismatch {
+                actual: "125".into(),
+                expected: "< 125".into()
+            })
+        );
+        assert_eq!(r.results[3].1, OpOutcome::Passed);
+        assert_eq!(r.results[4].1, OpOutcome::Passed);
+        assert_eq!(r.results[5].1, OpOutcome::Passed);
+        assert_eq!(
+            r.results[6].1,
+            OpOutcome::Failed(OpFailure::NotNumeric {
+                value: "not-a-num".into()
+            })
+        );
+        assert_eq!(
+            r.results[7].1,
+            OpOutcome::Failed(OpFailure::NotNumeric {
+                value: "abc".into()
+            })
+        );
+        assert_eq!(
+            r.results[8].1,
+            OpOutcome::Failed(OpFailure::NotNumeric {
+                value: "NaN".into()
+            })
+        );
+    }
+
+    #[test]
+    fn post_ops_body_text_not_contains_and_matches_regex() {
+        let m = meta(200, &[]);
+        let body = b"Hello order-4299 world";
+        let ops = vec![
+            extract(VarScope::Global, "raw", ResponseSource::BodyText),
+            assert_op(ResponseSource::BodyText, AssertOp::Contains, "order-4299"),
+            assert_op(ResponseSource::BodyText, AssertOp::NotContains, "error"),
+            assert_op(ResponseSource::BodyText, AssertOp::NotContains, "world"),
+            assert_op(
+                ResponseSource::BodyText,
+                AssertOp::MatchesRegex,
+                r"order-\d{4}",
+            ),
+            assert_op(ResponseSource::BodyText, AssertOp::MatchesRegex, r"^nope$"),
+            assert_op(ResponseSource::BodyText, AssertOp::MatchesRegex, ""),
+            assert_op(ResponseSource::BodyText, AssertOp::MatchesRegex, "[bad"),
+        ];
+        let r = run_post_ops(&ops, &m, Some(body));
+        assert_eq!(r.extracted[0].value, "Hello order-4299 world");
+        assert_eq!(r.results[0].1, OpOutcome::Passed);
+        assert_eq!(r.results[1].1, OpOutcome::Passed);
+        assert_eq!(r.results[2].1, OpOutcome::Passed);
+        assert_eq!(
+            r.results[3].1,
+            OpOutcome::Failed(OpFailure::UnexpectedContains {
+                actual: "Hello order-4299 world".into(),
+                expected: "world".into(),
+            })
+        );
+        assert_eq!(r.results[4].1, OpOutcome::Passed);
+        assert!(matches!(
+            r.results[5].1,
+            OpOutcome::Failed(OpFailure::Mismatch { .. })
+        ));
+        assert_eq!(r.results[6].1, OpOutcome::Failed(OpFailure::EmptyPattern));
+        assert!(matches!(
+            r.results[7].1,
+            OpOutcome::Failed(OpFailure::InvalidRegex(_))
+        ));
+
+        // Non-UTF-8 body fails with NotUtf8; spilled body fails with BodyUnavailable.
+        let r_bin = run_post_ops(&ops[0..1], &m, Some(&[0xff, 0xfe]));
+        assert_eq!(r_bin.results[0].1, OpOutcome::Failed(OpFailure::NotUtf8));
+        let r_none = run_post_ops(&ops[0..1], &m, None);
+        assert_eq!(
+            r_none.results[0].1,
+            OpOutcome::Failed(OpFailure::BodyUnavailable)
+        );
+    }
+
+    #[test]
+    fn post_ops_cookie_source_case_insensitive_and_multi_set_cookie() {
+        let m = meta(
+            200,
+            &[
+                ("Set-Cookie", "session_id=old; Path=/; HttpOnly"),
+                ("set-cookie", "Theme=\"dark\"; Path=/; SameSite=Lax"),
+                ("SET-COOKIE", "Session_ID=fresh=val; Path=/; Secure"),
+            ],
+        );
+        let cookie = |name: &str| ResponseSource::Cookie { name: name.into() };
+        let ops = vec![
+            extract(VarScope::Global, "sid", cookie("SESSION_ID")),
+            extract(VarScope::Global, "theme", cookie(" theme ")),
+            assert_op(cookie("missing"), AssertOp::Exists, ""),
+            extract(VarScope::Global, "x", cookie("missing")),
+            extract(VarScope::Global, "y", cookie("  ")),
+        ];
+        let r = run_post_ops(&ops, &m, None);
+        assert_eq!(r.results[0].1, OpOutcome::Passed);
+        assert_eq!(r.results[1].1, OpOutcome::Passed);
+        assert_eq!(r.results[2].1, OpOutcome::Failed(OpFailure::Missing));
+        assert_eq!(
+            r.results[3].1,
+            OpOutcome::Failed(OpFailure::CookieNotFound("missing".into()))
+        );
+        assert_eq!(r.results[4].1, OpOutcome::Failed(OpFailure::EmptyCookie));
+        assert_eq!(r.extracted[0].value, "fresh=val");
+        assert_eq!(r.extracted[1].value, "dark");
+    }
+
+    #[test]
+    fn post_ops_regex_source_extract_and_groups() {
+        let m = meta(200, &[]);
+        let body = b"token=abc-123; expires=900";
+        let re_src = |pattern: &str, group: usize| ResponseSource::Regex {
+            pattern: pattern.into(),
+            group,
+        };
+        let ops = vec![
+            extract(VarScope::Global, "full", re_src(r"token=([a-z]+-\d+)", 0)),
+            extract(VarScope::Global, "tok", re_src(r"token=([a-z]+-\d+)", 1)),
+            extract(VarScope::Global, "oob", re_src(r"token=([a-z]+-\d+)", 2)),
+            assert_op(re_src(r"missing=(\d+)", 1), AssertOp::Exists, ""),
+            extract(VarScope::Global, "empty", re_src("", 0)),
+            extract(VarScope::Global, "bad", re_src("[unclosed", 0)),
+        ];
+        let r = run_post_ops(&ops, &m, Some(body));
+        assert_eq!(r.results[0].1, OpOutcome::Passed);
+        assert_eq!(r.results[1].1, OpOutcome::Passed);
+        assert!(matches!(
+            r.results[2].1,
+            OpOutcome::Failed(OpFailure::RegexNoMatch(_))
+        ));
+        assert_eq!(r.results[3].1, OpOutcome::Failed(OpFailure::Missing));
+        assert_eq!(r.results[4].1, OpOutcome::Failed(OpFailure::EmptyPattern));
+        assert!(matches!(
+            r.results[5].1,
+            OpOutcome::Failed(OpFailure::InvalidRegex(_))
+        ));
+        assert_eq!(r.extracted[0].value, "token=abc-123");
+        assert_eq!(r.extracted[1].value, "abc-123");
+    }
+
+    #[test]
+    fn post_ops_xpath_source_common_expressions() {
+        let xml = br#"<?xml version="1.0"?>
+        <catalog xmlns:ns="http://example.com/ns">
+            <book id="b1" lang="en"><title>Rust Guide</title><price>39</price></book>
+            <book id="b2" lang="ja"><title>XML Book</title><price>25</price></book>
+            <book id="b3" lang="en"><title>Async Rust</title><price>45</price></book>
+            <ns:meta version="2">ok</ns:meta>
+        </catalog>"#;
+        let m = meta(200, &[("Content-Type", "application/xml")]);
+        let xp = |path: &str| ResponseSource::XPath { path: path.into() };
+        let ops = vec![
+            extract(VarScope::Global, "t1", xp("/catalog/book[1]/title")),
+            extract(VarScope::Global, "t2", xp("/catalog/book[2]/title/text()")),
+            extract(VarScope::Global, "id", xp("//book[@lang='ja']/@id")),
+            extract(VarScope::Global, "en2", xp("//book[@lang=\"en\"][2]/title")),
+            extract(VarScope::Global, "ns", xp("/catalog/ns:meta/@version")),
+            assert_op(xp("//book[@id='b3']/price"), AssertOp::GreaterThan, "40"),
+            assert_op(xp("/catalog/book[9]/title"), AssertOp::Exists, ""),
+            assert_op(xp("/catalog/book[0]/title"), AssertOp::Exists, ""),
+            extract(VarScope::Global, "bad", xp("/catalog/book[")),
+            extract(VarScope::Global, "empty", xp("   ")),
+        ];
+        let r = run_post_ops(&ops, &m, Some(xml));
+        assert_eq!(r.results[0].1, OpOutcome::Passed);
+        assert_eq!(r.results[1].1, OpOutcome::Passed);
+        assert_eq!(r.results[2].1, OpOutcome::Passed);
+        assert_eq!(r.results[3].1, OpOutcome::Passed);
+        assert_eq!(r.results[4].1, OpOutcome::Passed);
+        assert_eq!(r.results[5].1, OpOutcome::Passed);
+        assert_eq!(r.results[6].1, OpOutcome::Failed(OpFailure::Missing));
+        assert_eq!(r.results[7].1, OpOutcome::Failed(OpFailure::Missing));
+        assert!(matches!(
+            r.results[8].1,
+            OpOutcome::Failed(OpFailure::InvalidXPath(_))
+        ));
+        assert_eq!(r.results[9].1, OpOutcome::Failed(OpFailure::EmptyPath));
+
+        let values: Vec<&str> = r.extracted.iter().map(|e| e.value.as_str()).collect();
+        assert_eq!(
+            values,
+            vec!["Rust Guide", "XML Book", "b2", "Async Rust", "2"]
+        );
+
+        // Non-XML body produces NotXml.
+        let r_bad = run_post_ops(&ops[0..1], &m, Some(b"<unclosed>"));
+        assert_eq!(r_bad.results[0].1, OpOutcome::Failed(OpFailure::NotXml));
+    }
+
+    #[test]
+    fn post_ops_json_schema_assertion() {
+        let body = br#"{"user":{"name":"Alice","age":12}}"#;
+        let m = meta(200, &[("X-Payload", r#"{"ok":true}"#)]);
+        let schema_ok = r#"{"type":"object","required":["user"],"properties":{"user":{"type":"object","required":["name","age"],"properties":{"name":{"type":"string"},"age":{"type":"integer","minimum":10}}}}}"#;
+        let schema_fail = r#"{"type":"object","properties":{"user":{"type":"object","properties":{"age":{"type":"integer","minimum":18}}}}}"#;
+        let string_schema = r#"{"type":"string","minLength":3}"#;
+        let header_schema =
+            r#"{"type":"object","required":["ok"],"properties":{"ok":{"type":"boolean"}}}"#;
+
+        let ops = vec![
+            assert_op(ResponseSource::BodyText, AssertOp::JsonSchema, schema_ok),
+            assert_op(ResponseSource::BodyText, AssertOp::JsonSchema, schema_fail),
+            assert_op(json("$.user.name"), AssertOp::JsonSchema, string_schema),
+            assert_op(header("X-Payload"), AssertOp::JsonSchema, header_schema),
+            assert_op(ResponseSource::BodyText, AssertOp::JsonSchema, "{not json"),
+        ];
+        let r = run_post_ops(&ops, &m, Some(body));
+        assert_eq!(r.results[0].1, OpOutcome::Passed);
+        assert_eq!(
+            r.results[1].1,
+            OpOutcome::Failed(OpFailure::SchemaMismatch(
+                "$.user.age: expected >= 18, got 12".into()
+            ))
+        );
+        assert_eq!(r.results[2].1, OpOutcome::Passed);
+        assert_eq!(r.results[3].1, OpOutcome::Passed);
+        assert!(matches!(
+            r.results[4].1,
+            OpOutcome::Failed(OpFailure::InvalidSchema(_))
+        ));
     }
 }

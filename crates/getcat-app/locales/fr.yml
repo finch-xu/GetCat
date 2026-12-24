@@ -655,19 +655,39 @@ ops:
   post_hint: Extrayez des valeurs de la réponse vers des variables, ou faites des assertions. Les valeurs attendues sont résolues à l’envoi.
   kind_extract_json: Extraire un chemin JSON
   kind_extract_header: Extraire un en-tête
+  kind_extract_cookie: Extraire un cookie
   kind_extract_status: Extraire le code d’état
+  kind_extract_duration: Extraire la durée (ms)
+  kind_extract_body: Extraire le texte du corps
+  kind_extract_regex: Extraire par regex
+  kind_extract_xpath: Extraire par XPath
   kind_assert_status: Vérifier le code d’état
+  kind_assert_duration: Vérifier la durée (ms)
   kind_assert_header: Vérifier un en-tête
+  kind_assert_cookie: Vérifier un cookie
   kind_assert_json: Vérifier un chemin JSON
+  kind_assert_body: Vérifier le texte du corps
+  kind_assert_regex: Vérifier par regex
+  kind_assert_xpath: Vérifier par XPath
   scope_global: Globale
   scope_environment: Environnement
   scope_folder: Dossier
   op_equals: égal à
   op_not_equals: différent de
   op_contains: contient
+  op_not_contains: ne contient pas
+  op_matches_regex: correspond à la regex
+  op_less_than: "<"
+  op_less_than_or_equal: "<="
+  op_greater_than: ">"
+  op_greater_than_or_equal: ">="
   op_exists: existe
+  op_json_schema: conforme au JSON Schema
   path_placeholder: Chemin JSON, p. ex. $.data.token
   header_placeholder: Nom de l’en-tête
+  cookie_placeholder: Nom du cookie
+  regex_placeholder: Motif regex
+  xpath_placeholder: XPath, p. ex. //book[1]/title
   variable_placeholder: Nom de la variable
   expected_placeholder: Valeur attendue
   value_placeholder: Valeur
@@ -686,14 +706,26 @@ ops:
   fail_empty_key: Le nom de la variable est vide
   fail_invalid_key: « %{key} » ne peut pas servir de nom de variable (sans accolades ni sauts de ligne, et sans $ au début)
   fail_empty_header: Le nom de l’en-tête est vide
+  fail_empty_cookie: Le nom du cookie est vide
+  fail_empty_pattern: Le motif regex est vide
   fail_empty_path: Le chemin JSON est vide
   fail_body_unavailable: Le corps de la réponse a été écrit sur le disque ; chemin JSON indisponible
   fail_body_too_large: Le corps de la réponse dépasse %{size} ; chemin JSON ignoré
   fail_not_json: Le corps de la réponse n’est pas du JSON
+  fail_not_utf8: Le corps de la réponse n’est pas du texte UTF-8 valide
+  fail_not_xml: Le corps de la réponse n’est pas du XML valide
   fail_path_not_found: "Chemin introuvable : %{path}"
   fail_header_not_found: "En-tête introuvable : %{name}"
+  fail_cookie_not_found: "Cookie introuvable : %{name}"
+  fail_invalid_regex: "Regex invalide : %{detail}"
+  fail_regex_no_match: "Aucune correspondance regex : %{pattern}"
+  fail_invalid_xpath: "XPath invalide : %{path}"
   fail_mismatch: "%{expected} attendu, %{actual} obtenu"
   fail_unexpected: La valeur est %{actual}, elle ne devrait pas être égale
+  fail_unexpected_contains: La valeur %{actual} ne devrait pas contenir %{expected}
+  fail_not_numeric: "Nombre invalide : %{value}"
+  fail_invalid_schema: "JSON Schema invalide : %{detail}"
+  fail_schema_mismatch: "Échec de validation JSON Schema : %{detail}"
   fail_missing: Absent
 response:
   filter_placeholder: Filtre JSONPath, p. ex. $.data[*].id

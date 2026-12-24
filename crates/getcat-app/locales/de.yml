@@ -655,19 +655,39 @@ ops:
   post_hint: Werte aus der Antwort in Variablen extrahieren oder prüfen. Erwartete Werte werden beim Senden aufgelöst.
   kind_extract_json: JSON-Pfad extrahieren
   kind_extract_header: Header extrahieren
+  kind_extract_cookie: Cookie extrahieren
   kind_extract_status: Statuscode extrahieren
+  kind_extract_duration: Dauer (ms) extrahieren
+  kind_extract_body: Body-Text extrahieren
+  kind_extract_regex: Regex extrahieren
+  kind_extract_xpath: XPath extrahieren
   kind_assert_status: Statuscode prüfen
+  kind_assert_duration: Dauer (ms) prüfen
   kind_assert_header: Header prüfen
+  kind_assert_cookie: Cookie prüfen
   kind_assert_json: JSON-Pfad prüfen
+  kind_assert_body: Body-Text prüfen
+  kind_assert_regex: Regex prüfen
+  kind_assert_xpath: XPath prüfen
   scope_global: Global
   scope_environment: Umgebung
   scope_folder: Ordner
   op_equals: gleich
   op_not_equals: ungleich
   op_contains: enthält
+  op_not_contains: enthält nicht
+  op_matches_regex: entspricht Regex
+  op_less_than: "<"
+  op_less_than_or_equal: "<="
+  op_greater_than: ">"
+  op_greater_than_or_equal: ">="
   op_exists: existiert
+  op_json_schema: entspricht JSON Schema
   path_placeholder: JSON-Pfad, z. B. $.data.token
   header_placeholder: Header-Name
+  cookie_placeholder: Cookie-Name
+  regex_placeholder: Regex-Muster
+  xpath_placeholder: XPath, z. B. //book[1]/title
   variable_placeholder: Variablenname
   expected_placeholder: Erwarteter Wert
   value_placeholder: Wert
@@ -686,14 +706,26 @@ ops:
   fail_empty_key: Variablenname ist leer
   fail_invalid_key: „%{key}“ kann nicht als Variablenname verwendet werden (keine geschweiften Klammern oder Zeilenumbrüche, nicht mit $ beginnend)
   fail_empty_header: Header-Name ist leer
+  fail_empty_cookie: Cookie-Name ist leer
+  fail_empty_pattern: Regex-Muster ist leer
   fail_empty_path: JSON-Pfad ist leer
   fail_body_unavailable: Der Antwort-Body wurde auf die Festplatte geschrieben; JSON-Pfad ist nicht verfügbar
   fail_body_too_large: Der Antwort-Body überschreitet %{size}; JSON-Pfad übersprungen
   fail_not_json: Der Antwort-Body ist kein JSON
+  fail_not_utf8: Der Antwort-Body ist kein gültiger UTF-8-Text
+  fail_not_xml: Der Antwort-Body ist kein gültiges XML
   fail_path_not_found: "Pfad nicht gefunden: %{path}"
   fail_header_not_found: "Header nicht gefunden: %{name}"
+  fail_cookie_not_found: "Cookie nicht gefunden: %{name}"
+  fail_invalid_regex: "Ungültiger Regex: %{detail}"
+  fail_regex_no_match: "Regex ergab keinen Treffer: %{pattern}"
+  fail_invalid_xpath: "Ungültiger XPath: %{path}"
   fail_mismatch: "%{expected} erwartet, %{actual} erhalten"
   fail_unexpected: Der Wert ist %{actual}, sollte diesem aber nicht gleichen
+  fail_unexpected_contains: Der Wert %{actual} sollte %{expected} nicht enthalten
+  fail_not_numeric: "Keine gültige Zahl: %{value}"
+  fail_invalid_schema: "Ungültiges JSON Schema: %{detail}"
+  fail_schema_mismatch: "JSON-Schema-Validierung fehlgeschlagen: %{detail}"
   fail_missing: Nicht vorhanden
 response:
   filter_placeholder: JSONPath-Filter, z. B. $.data[*].id

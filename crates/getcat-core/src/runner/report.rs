@@ -113,8 +113,19 @@ fn scope(s: VarScope) -> &'static str {
 fn source(s: &ResponseSource) -> String {
     match s {
         ResponseSource::Status => "status".into(),
+        ResponseSource::DurationMs => "duration (ms)".into(),
+        ResponseSource::BodyText => "body text".into(),
         ResponseSource::Header { name } => format!("header {}", name.trim()),
+        ResponseSource::Cookie { name } => format!("cookie {}", name.trim()),
         ResponseSource::JsonPath { path } => format!("body {}", path.trim()),
+        ResponseSource::Regex { pattern, group } => {
+            if *group == 0 {
+                format!("regex {pattern:?}")
+            } else {
+                format!("regex {pattern:?} group {group}")
+            }
+        }
+        ResponseSource::XPath { path } => format!("xpath {}", path.trim()),
     }
 }
 
@@ -148,7 +159,14 @@ pub fn describe_post(op: &PostOp) -> String {
                 AssertOp::Equals => format!("{subject} equals {expected:?}"),
                 AssertOp::NotEquals => format!("{subject} does not equal {expected:?}"),
                 AssertOp::Contains => format!("{subject} contains {expected:?}"),
+                AssertOp::NotContains => format!("{subject} does not contain {expected:?}"),
+                AssertOp::MatchesRegex => format!("{subject} matches regex {expected:?}"),
+                AssertOp::LessThan => format!("{subject} < {expected}"),
+                AssertOp::LessThanOrEqual => format!("{subject} <= {expected}"),
+                AssertOp::GreaterThan => format!("{subject} > {expected}"),
+                AssertOp::GreaterThanOrEqual => format!("{subject} >= {expected}"),
                 AssertOp::Exists => format!("{subject} exists"),
+                AssertOp::JsonSchema => format!("{subject} matches JSON Schema"),
             }
         }
     }
@@ -158,17 +176,31 @@ pub fn describe_failure(f: &OpFailure) -> String {
     match f {
         OpFailure::EmptyKey => "variable name is empty".into(),
         OpFailure::InvalidKey(k) => format!("invalid variable name {k:?}"),
-        OpFailure::EmptyPath => "JSON path is empty".into(),
+        OpFailure::EmptyPath => "path is empty".into(),
         OpFailure::EmptyHeader => "header name is empty".into(),
+        OpFailure::EmptyCookie => "cookie name is empty".into(),
+        OpFailure::EmptyPattern => "regex pattern is empty".into(),
         OpFailure::BodyUnavailable => "response body is not available in memory".into(),
         OpFailure::BodyTooLarge => "response body is too large to parse".into(),
         OpFailure::NotJson => "response body is not JSON".into(),
+        OpFailure::NotUtf8 => "response body is not valid UTF-8".into(),
+        OpFailure::NotXml => "response body is not valid XML".into(),
         OpFailure::PathNotFound(p) => format!("path {p} not found"),
         OpFailure::HeaderNotFound(h) => format!("header {h} not found"),
+        OpFailure::CookieNotFound(c) => format!("cookie {c} not found"),
+        OpFailure::InvalidRegex(e) => format!("invalid regex: {e}"),
+        OpFailure::RegexNoMatch(p) => format!("regex {p:?} did not match"),
+        OpFailure::InvalidXPath(p) => format!("invalid XPath {p:?}"),
         OpFailure::Mismatch { actual, expected } => {
             format!("expected {expected:?}, got {actual:?}")
         }
         OpFailure::Unexpected { actual } => format!("got unexpected value {actual:?}"),
+        OpFailure::UnexpectedContains { actual, expected } => {
+            format!("value {actual:?} should not contain {expected:?}")
+        }
+        OpFailure::NotNumeric { value } => format!("value {value:?} is not a valid number"),
+        OpFailure::InvalidSchema(e) => format!("invalid JSON Schema: {e}"),
+        OpFailure::SchemaMismatch(e) => format!("JSON Schema validation failed: {e}"),
         OpFailure::Missing => "value does not exist".into(),
     }
 }

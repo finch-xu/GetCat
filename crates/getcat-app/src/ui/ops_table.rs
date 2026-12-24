@@ -42,20 +42,40 @@ pub enum OpsMode {
 pub enum PostRowKind {
     ExtractJson,
     ExtractHeader,
+    ExtractCookie,
     ExtractStatus,
+    ExtractDuration,
+    ExtractBody,
+    ExtractRegex,
+    ExtractXPath,
     AssertStatus,
+    AssertDuration,
     AssertHeader,
+    AssertCookie,
     AssertJson,
+    AssertBody,
+    AssertRegex,
+    AssertXPath,
 }
 
 impl PostRowKind {
-    pub const ALL: [PostRowKind; 6] = [
+    pub const ALL: [PostRowKind; 16] = [
         PostRowKind::ExtractJson,
         PostRowKind::ExtractHeader,
+        PostRowKind::ExtractCookie,
         PostRowKind::ExtractStatus,
+        PostRowKind::ExtractDuration,
+        PostRowKind::ExtractBody,
+        PostRowKind::ExtractRegex,
+        PostRowKind::ExtractXPath,
         PostRowKind::AssertStatus,
+        PostRowKind::AssertDuration,
         PostRowKind::AssertHeader,
+        PostRowKind::AssertCookie,
         PostRowKind::AssertJson,
+        PostRowKind::AssertBody,
+        PostRowKind::AssertRegex,
+        PostRowKind::AssertXPath,
     ];
 
     #[cfg(test)]
@@ -75,28 +95,56 @@ impl PostRowKind {
         match self {
             PostRowKind::ExtractJson => tr!("ops.kind_extract_json"),
             PostRowKind::ExtractHeader => tr!("ops.kind_extract_header"),
+            PostRowKind::ExtractCookie => tr!("ops.kind_extract_cookie"),
             PostRowKind::ExtractStatus => tr!("ops.kind_extract_status"),
+            PostRowKind::ExtractDuration => tr!("ops.kind_extract_duration"),
+            PostRowKind::ExtractBody => tr!("ops.kind_extract_body"),
+            PostRowKind::ExtractRegex => tr!("ops.kind_extract_regex"),
+            PostRowKind::ExtractXPath => tr!("ops.kind_extract_xpath"),
             PostRowKind::AssertStatus => tr!("ops.kind_assert_status"),
+            PostRowKind::AssertDuration => tr!("ops.kind_assert_duration"),
             PostRowKind::AssertHeader => tr!("ops.kind_assert_header"),
+            PostRowKind::AssertCookie => tr!("ops.kind_assert_cookie"),
             PostRowKind::AssertJson => tr!("ops.kind_assert_json"),
+            PostRowKind::AssertBody => tr!("ops.kind_assert_body"),
+            PostRowKind::AssertRegex => tr!("ops.kind_assert_regex"),
+            PostRowKind::AssertXPath => tr!("ops.kind_assert_xpath"),
         }
     }
 
     pub fn is_assert(self) -> bool {
         matches!(
             self,
-            PostRowKind::AssertStatus | PostRowKind::AssertHeader | PostRowKind::AssertJson
+            PostRowKind::AssertStatus
+                | PostRowKind::AssertDuration
+                | PostRowKind::AssertHeader
+                | PostRowKind::AssertCookie
+                | PostRowKind::AssertJson
+                | PostRowKind::AssertBody
+                | PostRowKind::AssertRegex
+                | PostRowKind::AssertXPath
         )
     }
 
-    /// 参数 A 是否有意义（Status 类型没有）。
+    /// Whether input A is meaningful (Status / Duration / BodyText have no source argument).
     fn has_source_arg(self) -> bool {
-        !matches!(self, PostRowKind::ExtractStatus | PostRowKind::AssertStatus)
+        !matches!(
+            self,
+            PostRowKind::ExtractStatus
+                | PostRowKind::AssertStatus
+                | PostRowKind::ExtractDuration
+                | PostRowKind::AssertDuration
+                | PostRowKind::ExtractBody
+                | PostRowKind::AssertBody
+        )
     }
 
     fn source_placeholder(self) -> SharedString {
         match self {
             PostRowKind::ExtractJson | PostRowKind::AssertJson => tr!("ops.path_placeholder"),
+            PostRowKind::ExtractCookie | PostRowKind::AssertCookie => tr!("ops.cookie_placeholder"),
+            PostRowKind::ExtractRegex | PostRowKind::AssertRegex => tr!("ops.regex_placeholder"),
+            PostRowKind::ExtractXPath | PostRowKind::AssertXPath => tr!("ops.xpath_placeholder"),
             _ => tr!("ops.header_placeholder"),
         }
     }
@@ -106,12 +154,22 @@ impl PostRowKind {
             PostOpKind::Extract { source, .. } => match source {
                 ResponseSource::JsonPath { .. } => PostRowKind::ExtractJson,
                 ResponseSource::Header { .. } => PostRowKind::ExtractHeader,
+                ResponseSource::Cookie { .. } => PostRowKind::ExtractCookie,
                 ResponseSource::Status => PostRowKind::ExtractStatus,
+                ResponseSource::DurationMs => PostRowKind::ExtractDuration,
+                ResponseSource::BodyText => PostRowKind::ExtractBody,
+                ResponseSource::Regex { .. } => PostRowKind::ExtractRegex,
+                ResponseSource::XPath { .. } => PostRowKind::ExtractXPath,
             },
             PostOpKind::Assert { subject, .. } => match subject {
                 ResponseSource::JsonPath { .. } => PostRowKind::AssertJson,
                 ResponseSource::Header { .. } => PostRowKind::AssertHeader,
+                ResponseSource::Cookie { .. } => PostRowKind::AssertCookie,
                 ResponseSource::Status => PostRowKind::AssertStatus,
+                ResponseSource::DurationMs => PostRowKind::AssertDuration,
+                ResponseSource::BodyText => PostRowKind::AssertBody,
+                ResponseSource::Regex { .. } => PostRowKind::AssertRegex,
+                ResponseSource::XPath { .. } => PostRowKind::AssertXPath,
             },
         }
     }
@@ -130,16 +188,26 @@ pub fn assert_op_label(op: AssertOp) -> SharedString {
         AssertOp::Equals => tr!("ops.op_equals"),
         AssertOp::NotEquals => tr!("ops.op_not_equals"),
         AssertOp::Contains => tr!("ops.op_contains"),
+        AssertOp::NotContains => tr!("ops.op_not_contains"),
+        AssertOp::MatchesRegex => tr!("ops.op_matches_regex"),
+        AssertOp::LessThan => tr!("ops.op_less_than"),
+        AssertOp::LessThanOrEqual => tr!("ops.op_less_than_or_equal"),
+        AssertOp::GreaterThan => tr!("ops.op_greater_than"),
+        AssertOp::GreaterThanOrEqual => tr!("ops.op_greater_than_or_equal"),
         AssertOp::Exists => tr!("ops.op_exists"),
+        AssertOp::JsonSchema => tr!("ops.op_json_schema"),
     }
 }
 
 /// 一条后置操作在行里的两个文本：`(参数 A, 参数 B)`。
 pub fn row_texts(op: &PostOp) -> (String, String) {
     let source_text = |s: &ResponseSource| match s {
-        ResponseSource::Status => String::new(),
-        ResponseSource::Header { name } => name.clone(),
-        ResponseSource::JsonPath { path } => path.clone(),
+        ResponseSource::Status | ResponseSource::DurationMs | ResponseSource::BodyText => {
+            String::new()
+        }
+        ResponseSource::Header { name } | ResponseSource::Cookie { name } => name.clone(),
+        ResponseSource::JsonPath { path } | ResponseSource::XPath { path } => path.clone(),
+        ResponseSource::Regex { pattern, .. } => pattern.clone(),
     };
     match &op.kind {
         PostOpKind::Extract { key, source, .. } => (source_text(source), key.clone()),
@@ -149,7 +217,7 @@ pub fn row_texts(op: &PostOp) -> (String, String) {
     }
 }
 
-fn source_of(kind: PostRowKind, a: &str) -> ResponseSource {
+fn source_of(kind: PostRowKind, a: &str, regex_group: usize) -> ResponseSource {
     match kind {
         PostRowKind::ExtractJson | PostRowKind::AssertJson => ResponseSource::JsonPath {
             path: a.to_string(),
@@ -157,10 +225,23 @@ fn source_of(kind: PostRowKind, a: &str) -> ResponseSource {
         PostRowKind::ExtractHeader | PostRowKind::AssertHeader => ResponseSource::Header {
             name: a.to_string(),
         },
+        PostRowKind::ExtractCookie | PostRowKind::AssertCookie => ResponseSource::Cookie {
+            name: a.to_string(),
+        },
         PostRowKind::ExtractStatus | PostRowKind::AssertStatus => ResponseSource::Status,
+        PostRowKind::ExtractDuration | PostRowKind::AssertDuration => ResponseSource::DurationMs,
+        PostRowKind::ExtractBody | PostRowKind::AssertBody => ResponseSource::BodyText,
+        PostRowKind::ExtractRegex | PostRowKind::AssertRegex => ResponseSource::Regex {
+            pattern: a.to_string(),
+            group: regex_group,
+        },
+        PostRowKind::ExtractXPath | PostRowKind::AssertXPath => ResponseSource::XPath {
+            path: a.to_string(),
+        },
     }
 }
 
+#[cfg(test)]
 pub(crate) fn build_post_op(
     kind: PostRowKind,
     enabled: bool,
@@ -169,9 +250,21 @@ pub(crate) fn build_post_op(
     op: AssertOp,
     b: &str,
 ) -> PostOp {
+    build_post_op_with_group(kind, enabled, a, scope, op, b, 0)
+}
+
+fn build_post_op_with_group(
+    kind: PostRowKind,
+    enabled: bool,
+    a: &str,
+    scope: VarScope,
+    op: AssertOp,
+    b: &str,
+    regex_group: usize,
+) -> PostOp {
     let kind = if kind.is_assert() {
         PostOpKind::Assert {
-            subject: source_of(kind, a),
+            subject: source_of(kind, a, regex_group),
             op,
             expected: b.to_string(),
         }
@@ -179,7 +272,7 @@ pub(crate) fn build_post_op(
         PostOpKind::Extract {
             scope,
             key: b.to_string(),
-            source: source_of(kind, a),
+            source: source_of(kind, a, regex_group),
         }
     };
     PostOp { enabled, kind }
@@ -202,6 +295,7 @@ struct OpsRow {
     kind: PostRowKind,
     scope: VarScope,
     op: AssertOp,
+    regex_group: usize,
     a: Entity<InputState>,
     b: Entity<InputState>,
     _subs: Vec<Subscription>,
@@ -287,6 +381,7 @@ impl OpsTable {
             kind,
             scope,
             op,
+            regex_group: 0,
             a: a_state,
             b: b_state,
             _subs: subs,
@@ -524,7 +619,7 @@ impl OpsTable {
             .filter(|r| !self.row_is_empty(r, cx))
             .map(|r| {
                 let (a, b) = self.active_texts(r, cx);
-                build_post_op(r.kind, r.enabled, &a, r.scope, r.op, &b)
+                build_post_op_with_group(r.kind, r.enabled, &a, r.scope, r.op, &b, r.regex_group)
             })
             .collect()
     }
@@ -534,12 +629,27 @@ impl OpsTable {
         self.rows.clear();
         for op in ops {
             let kind = PostRowKind::from_op(op);
-            let (scope, aop) = match &op.kind {
-                PostOpKind::Extract { scope, .. } => (*scope, AssertOp::Equals),
-                PostOpKind::Assert { op, .. } => (VarScope::Global, *op),
+            let (scope, aop, regex_group) = match &op.kind {
+                PostOpKind::Extract { scope, source, .. } => {
+                    let grp = match source {
+                        ResponseSource::Regex { group, .. } => *group,
+                        _ => 0,
+                    };
+                    (*scope, AssertOp::Equals, grp)
+                }
+                PostOpKind::Assert { subject, op, .. } => {
+                    let grp = match subject {
+                        ResponseSource::Regex { group, .. } => *group,
+                        _ => 0,
+                    };
+                    (VarScope::Global, *op, grp)
+                }
             };
             let (a, b) = row_texts(op);
             self.push_row(op.enabled, kind, scope, aop, &a, &b, window, cx);
+            if let Some(last) = self.rows.last_mut() {
+                last.regex_group = regex_group;
+            }
         }
         if !ops.is_empty() || !self.defer_empty_row {
             self.defer_empty_row = false;

@@ -205,18 +205,34 @@ pub fn op_detail(outcome: &OpOutcome) -> Option<SharedString> {
             OpFailure::InvalidKey(k) => tr!("ops.fail_invalid_key", key = k),
             OpFailure::EmptyPath => tr!("ops.fail_empty_path"),
             OpFailure::EmptyHeader => tr!("ops.fail_empty_header"),
+            OpFailure::EmptyCookie => tr!("ops.fail_empty_cookie"),
+            OpFailure::EmptyPattern => tr!("ops.fail_empty_pattern"),
             OpFailure::BodyUnavailable => tr!("ops.fail_body_unavailable"),
             OpFailure::BodyTooLarge => tr!(
                 "ops.fail_body_too_large",
                 size = mib_label(OPS_JSON_MAX_BYTES as u64)
             ),
             OpFailure::NotJson => tr!("ops.fail_not_json"),
+            OpFailure::NotUtf8 => tr!("ops.fail_not_utf8"),
+            OpFailure::NotXml => tr!("ops.fail_not_xml"),
             OpFailure::PathNotFound(p) => tr!("ops.fail_path_not_found", path = p),
             OpFailure::HeaderNotFound(n) => tr!("ops.fail_header_not_found", name = n),
+            OpFailure::CookieNotFound(n) => tr!("ops.fail_cookie_not_found", name = n),
+            OpFailure::InvalidRegex(detail) => tr!("ops.fail_invalid_regex", detail = detail),
+            OpFailure::RegexNoMatch(pattern) => tr!("ops.fail_regex_no_match", pattern = pattern),
+            OpFailure::InvalidXPath(path) => tr!("ops.fail_invalid_xpath", path = path),
             OpFailure::Mismatch { actual, expected } => {
                 tr!("ops.fail_mismatch", actual = actual, expected = expected)
             }
             OpFailure::Unexpected { actual } => tr!("ops.fail_unexpected", actual = actual),
+            OpFailure::UnexpectedContains { actual, expected } => tr!(
+                "ops.fail_unexpected_contains",
+                actual = actual,
+                expected = expected
+            ),
+            OpFailure::NotNumeric { value } => tr!("ops.fail_not_numeric", value = value),
+            OpFailure::InvalidSchema(detail) => tr!("ops.fail_invalid_schema", detail = detail),
+            OpFailure::SchemaMismatch(detail) => tr!("ops.fail_schema_mismatch", detail = detail),
             OpFailure::Missing => tr!("ops.fail_missing"),
         },
     })

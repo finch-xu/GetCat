@@ -655,19 +655,39 @@ ops:
   post_hint: 從回應擷取值到變數，或做斷言；預期值在傳送時替換。
   kind_extract_json: 擷取 JSON 路徑
   kind_extract_header: 擷取回應標頭
+  kind_extract_cookie: 擷取 Cookie
   kind_extract_status: 擷取狀態碼
+  kind_extract_duration: 擷取耗時 (ms)
+  kind_extract_body: 擷取回應主體文字
+  kind_extract_regex: 擷取正則
+  kind_extract_xpath: 擷取 XPath
   kind_assert_status: 斷言狀態碼
+  kind_assert_duration: 斷言耗時 (ms)
   kind_assert_header: 斷言回應標頭
+  kind_assert_cookie: 斷言 Cookie
   kind_assert_json: 斷言 JSON 路徑
+  kind_assert_body: 斷言回應主體文字
+  kind_assert_regex: 斷言正則
+  kind_assert_xpath: 斷言 XPath
   scope_global: 全域
   scope_environment: 目前環境
   scope_folder: 目前資料夾
   op_equals: 等於
   op_not_equals: 不等於
   op_contains: 包含
+  op_not_contains: 不包含
+  op_matches_regex: 符合正則
+  op_less_than: "<"
+  op_less_than_or_equal: "<="
+  op_greater_than: ">"
+  op_greater_than_or_equal: ">="
   op_exists: 存在
+  op_json_schema: 符合 JSON Schema
   path_placeholder: JSON 路徑，例如 $.data.token
   header_placeholder: 回應標頭名稱
+  cookie_placeholder: Cookie 名稱
+  regex_placeholder: 正規運算式
+  xpath_placeholder: XPath，例如 //book[1]/title
   variable_placeholder: 變數名稱
   expected_placeholder: 預期值
   value_placeholder: 值
@@ -686,14 +706,26 @@ ops:
   fail_empty_key: 變數名稱為空
   fail_invalid_key: 「%{key}」不能用作變數名稱（不能含大括號或換行，不能以 $ 開頭）
   fail_empty_header: 回應標頭名稱為空
+  fail_empty_cookie: Cookie 名稱為空
+  fail_empty_pattern: 正規運算式為空
   fail_empty_path: JSON 路徑為空
   fail_body_unavailable: 回應主體已寫入磁碟，無法解析 JSON 路徑
   fail_body_too_large: 回應主體超過 %{size}，未解析 JSON 路徑
   fail_not_json: 回應主體不是 JSON
+  fail_not_utf8: 回應主體不是有效的 UTF-8 文字
+  fail_not_xml: 回應主體不是有效的 XML
   fail_path_not_found: 路徑不存在：%{path}
   fail_header_not_found: 回應標頭不存在：%{name}
+  fail_cookie_not_found: Cookie 不存在：%{name}
+  fail_invalid_regex: 正規運算式無效：%{detail}
+  fail_regex_no_match: 正規運算式未符合：%{pattern}
+  fail_invalid_xpath: XPath 運算式無效：%{path}
   fail_mismatch: 預期 %{expected}，實際 %{actual}
   fail_unexpected: 實際值 %{actual}，不應相等
+  fail_unexpected_contains: 實際值 %{actual} 不應包含 %{expected}
+  fail_not_numeric: 不是有效的數字：%{value}
+  fail_invalid_schema: JSON Schema 無效：%{detail}
+  fail_schema_mismatch: JSON Schema 驗證失敗：%{detail}
   fail_missing: 不存在
 response:
   filter_placeholder: JSONPath 篩選，例如 $.data[*].id
