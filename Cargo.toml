@@ -15,7 +15,7 @@ getcat-core = { path = "crates/getcat-core" }
 # It pins matching official `gpui` (0.3.0), `gpui-base`, `gpui-component`, and default icons.
 # `use gpui_kit::*` exposes `gpui`, components live in `gpui_kit::component`, platform layer
 # in `gpui_kit::platform`, and icons in `gpui_kit::assets`.
-gpui-kit = { version = "1.0.0", features = ["tree-sitter", "tree-sitter-html", "tree-sitter-bash", "tree-sitter-python", "tree-sitter-javascript"] }
+gpui-kit = { version = "1.1.0", features = ["tree-sitter", "tree-sitter-html", "tree-sitter-bash", "tree-sitter-python", "tree-sitter-javascript"] }
 # tokio ⇄ gpui 桥接：Kit 没有对应的包（全线 smol），移植自 zed 的 gpui_tokio，见 crates/gpui-tokio
 gpui-tokio = { path = "crates/gpui-tokio" }
 # 应用内更新核心引擎（GitHub Releases + 静态 manifest + SHA-256 + minisign，零 UI 依赖）。
@@ -23,7 +23,7 @@ gpui-tokio = { path = "crates/gpui-tokio" }
 gpui-updater-core = "0.4.4"
 
 reqwest = { version = "0.13.5", default-features = false, features = ["rustls", "http2", "system-proxy", "socks", "cookies", "stream", "gzip", "brotli", "zstd", "multipart"] }
-tokio = { version = "1.54.2", features = ["rt-multi-thread", "macros", "sync", "time", "fs", "io-util", "net", "process"] }
+tokio = { version = "1.55.0", features = ["rt-multi-thread", "macros", "sync", "time", "fs", "io-util", "net", "process"] }
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
 serde_yaml_ng = "0.10.0"
@@ -40,7 +40,7 @@ percent-encoding = "2.3.2"
 bytes = "1.12.2"
 futures = "0.3.34"
 memchr = "2.8.4"
-thiserror = "2.0.21"
+thiserror = "2.0.24"
 # i18n：与 gpui-component 共用同一个 rust-i18n（set_locale 是跨 crate 的全局），sys-locale 读系统首选语言
 rust-i18n = "4.2.4"
 sys-locale = "0.3.2"
@@ -53,7 +53,7 @@ directories = "6.0.0"
 tempfile = "3.27.0"
 ulid = { version = "3.0.0", features = ["serde"] }
 # 动态变量 {{$randomUUID}}；v4 只依赖 getrandom（已在依赖树里）
-uuid = { version = "1.29.3", features = ["v4"] }
+uuid = { version = "1.30.0", features = ["v4"] }
 
 # TLS 证书体检：解析对端叶子证书（纯 Rust，无 C 依赖）；sha2 只用来算指纹
 x509-parser = "0.18.1"
@@ -63,7 +63,7 @@ aws-lc-rs = { version = "1.20.0", default-features = false, features = ["aws-lc-
 base64 = "0.23.1"
 zeroize = { version = "1.9.2", features = ["derive"] }
 # External workspace file watcher
-notify = "9.0.0"
+notify = "9.0.1"
 # Digest 鉴权的 MD5 / MD5-sess（RFC 7616 仍要求支持）
 md-5 = "0.11.0"
 # mTLS：读取 PKCS#12 客户端证书（reqwest 的 rustls 后端只认 PEM）
@@ -98,7 +98,7 @@ lsp-types = "0.97.0"
 # 命令行参数解析（getcat-cli）
 clap = { version = "4.6.10", default-features = false, features = ["std", "derive", "help", "usage", "error-context"] }
 flate2 = "1.1.11"
-zip = { version = "9.9.0", default-features = false, features = ["deflate-flate2"] }
+zip = { version = "9.10.1", default-features = false, features = ["deflate-flate2"] }
 # Sandboxed JS pre/post script runtime (QuickJS-NG, MIT)
 rquickjs = "0.15.0"
 # gRPC dynamic schema (.proto + reflection) and HTTP/2 transport
