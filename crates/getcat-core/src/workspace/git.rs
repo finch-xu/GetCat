@@ -3238,6 +3238,7 @@ mod tests {
             .env("GIT_TERMINAL_PROMPT", "0")
             .env("LC_MESSAGES", "C")
             .env("LANGUAGE", "C")
+            .args(["-c", "core.autocrlf=false"])
             .args(args)
             .output()
             .expect("git command should spawn in test");
@@ -3258,6 +3259,7 @@ mod tests {
         run_test_git(repo, &["config", "user.name", "GetCat Test"]);
         run_test_git(repo, &["config", "user.email", "test@getcat.local"]);
         run_test_git(repo, &["config", "commit.gpgsign", "false"]);
+        run_test_git(repo, &["config", "core.autocrlf", "false"]);
     }
 
     fn init_repo_with_bare_remote(base: &Path) -> (PathBuf, PathBuf) {
@@ -3706,7 +3708,9 @@ mod tests {
         let pull_out = git_pull_rebase(&ws_b).unwrap();
         assert!(!pull_out.is_empty());
         assert_eq!(
-            fs::read_to_string(ws_b.join("globals.json")).unwrap(),
+            fs::read_to_string(ws_b.join("globals.json"))
+                .unwrap()
+                .replace("\r\n", "\n"),
             "{\n  \"val\": \"from-a\"\n}\n"
         );
 
@@ -4423,7 +4427,9 @@ mod tests {
         git_continue_in_progress(&ws).unwrap();
         assert_eq!(git_in_progress_op(&ws).unwrap(), GitInProgressOp::None);
         assert_eq!(
-            fs::read_to_string(ws.join("globals.json")).unwrap(),
+            fs::read_to_string(ws.join("globals.json"))
+                .unwrap()
+                .replace("\r\n", "\n"),
             "main-branch\n"
         );
 
@@ -4726,7 +4732,9 @@ mod tests {
         configure_local_identity(&unborn);
         git_pull_rebase(&unborn).unwrap();
         assert_eq!(
-            fs::read_to_string(unborn.join(".getcat/globals.json")).unwrap(),
+            fs::read_to_string(unborn.join(".getcat/globals.json"))
+                .unwrap()
+                .replace("\r\n", "\n"),
             "{\"ok\":true}\n"
         );
         assert_eq!(
@@ -4832,7 +4840,9 @@ mod tests {
         git_discard_entry(&ws, "new.json").unwrap();
         assert!(!ws.join("new.json").exists());
         assert_eq!(
-            fs::read_to_string(ws.join("old.json")).unwrap(),
+            fs::read_to_string(ws.join("old.json"))
+                .unwrap()
+                .replace("\r\n", "\n"),
             "original\n"
         );
 
@@ -4841,7 +4851,9 @@ mod tests {
         fs::write(ws.join("api1.json"), "sibling-edited\n").unwrap();
         git_discard_entry(&ws, "api[v1].json").unwrap();
         assert_eq!(
-            fs::read_to_string(ws.join("api[v1].json")).unwrap(),
+            fs::read_to_string(ws.join("api[v1].json"))
+                .unwrap()
+                .replace("\r\n", "\n"),
             "bracket-orig\n"
         );
         assert_eq!(

@@ -1402,3 +1402,48 @@ async fn run_request_executes_s3_and_webdav_with_guards_and_redaction() {
     assert_eq!(res["status"], 204);
     assert_eq!(res["passed"], true);
 }
+
+#[test]
+fn handle_line_future_fits_on_one_mib_windows_stack() {
+    let dir = TempDir::new().unwrap();
+    let mut probe_server = server_for(dir.path(), false);
+    let fut = probe_server.handle_line(r#"{"jsonrpc":"2.0","id":1,"method":"ping"}"#);
+    let fut_size = std::mem::size_of_val(&fut);
+    assert!(
+        fut_size <= 4096,
+        "McpServer::handle_line future is too large for Windows' 1 MiB main thread stack: {fut_size} bytes"
+    );
+    drop(fut);
+
+    let handle = std::thread::Builder::new()
+        .name("win-1mib-sim".to_string())
+        .stack_size(1024 * 1024)
+        .spawn(|| {
+            let runtime = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .unwrap();
+            runtime.block_on(async {
+                let mock = MockServer::start().await;
+                Mock::given(method("POST"))
+                    .and(path("/users"))
+                    .respond_with(ResponseTemplate::new(201).set_body_json(json!({ "ok": true })))
+                    .mount(&mock)
+                    .await;
+
+                let fixture = build_fixture(&mock.uri());
+                let mut server = server_for(fixture.dir.path(), true);
+                let (err, res) = call_tool_json(
+                    &mut server,
+                    "run_request",
+                    json!({ "id": fixture.create_user_id, "environment": "Prod" }),
+                )
+                .await;
+                assert!(!err, "unexpected error on 1 MiB stack: {res}");
+                assert_eq!(res["status"], 201);
+                assert_eq!(res["passed"], true);
+            });
+        })
+        .expect("spawn 1 MiB test thread");
+    handle.join().expect("1 MiB thread panicked");
+}

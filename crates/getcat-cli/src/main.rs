@@ -608,7 +608,9 @@ fn run(args: RunArgs) -> Result<ExitCode, UsageError> {
             .enable_all()
             .build()?;
         let cancel = Arc::new(AtomicBool::new(false));
-        let summary = runtime.block_on(runner::run_load_test(&items, &load_opts, &env, cancel));
+        let summary = runtime.block_on(Box::pin(runner::run_load_test(
+            &items, &load_opts, &env, cancel,
+        )));
 
         let rendered = match args.reporter {
             Reporter::Cli => loadtest::format_cli(&summary, &label),
@@ -644,11 +646,17 @@ fn run(args: RunArgs) -> Result<ExitCode, UsageError> {
         .enable_all()
         .build()?;
     let cancel = AtomicBool::new(false);
-    let summary = runtime.block_on(runner::run(&items, &opts, &mut env, &cancel, |event| {
-        if let (true, RunEvent::Finished(result)) = (live, &event) {
-            print_result(result, multi);
-        }
-    }));
+    let summary = runtime.block_on(Box::pin(runner::run(
+        &items,
+        &opts,
+        &mut env,
+        &cancel,
+        |event| {
+            if let (true, RunEvent::Finished(result)) = (live, &event) {
+                print_result(result, multi);
+            }
+        },
+    )));
 
     let output = match args.reporter {
         Reporter::Cli => None,
@@ -740,7 +748,12 @@ fn run_stun(args: StunArgs) -> Result<ExitCode, UsageError> {
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()?;
-    let res = runtime.block_on(stun::run_probe(&args.url, &settings, !args.insecure, None));
+    let res = runtime.block_on(Box::pin(stun::run_probe(
+        &args.url,
+        &settings,
+        !args.insecure,
+        None,
+    )));
     match res {
         Ok(report) => {
             let text = match args.reporter {
@@ -834,7 +847,7 @@ fn run_webrtc(args: WebRtcArgs) -> Result<ExitCode, UsageError> {
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()?;
-    let report = runtime.block_on(webrtc::whip_health_check(cfg));
+    let report = runtime.block_on(Box::pin(webrtc::whip_health_check(cfg)));
 
     let text = match args.reporter {
         ProbeReporter::Cli => {
@@ -908,7 +921,7 @@ fn run_mcp(args: McpArgs) -> Result<ExitCode, UsageError> {
         if n == 0 {
             break;
         }
-        if let Some(response) = runtime.block_on(server.handle_line(&line)) {
+        if let Some(response) = runtime.block_on(Box::pin(server.handle_line(&line))) {
             let mut encoded = serde_json::to_string(&response)
                 .map_err(|e| UsageError(format!("MCP JSON encode error: {e}")))?;
             encoded.push('\n');
@@ -977,7 +990,7 @@ fn run_mock(args: MockArgs) -> Result<ExitCode, UsageError> {
         .enable_all()
         .build()?;
 
-    runtime.block_on(async move {
+    runtime.block_on(Box::pin(async move {
         let (handle, mut hits) = MockServer::start(config, router).await?;
         println!(
             "Mock server listening on {} ({route_count} route(s))",
@@ -1012,7 +1025,7 @@ fn run_mock(args: MockArgs) -> Result<ExitCode, UsageError> {
             }
         }
         Ok(ExitCode::SUCCESS)
-    })
+    }))
 }
 
 #[cfg(test)]

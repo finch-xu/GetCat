@@ -254,7 +254,7 @@ impl McpServer {
             }
         };
 
-        match tools::call_tool(&self.config, name, arguments).await {
+        match Box::pin(tools::call_tool(&self.config, name, arguments)).await {
             Ok(payload) => {
                 let text = serde_json::to_string_pretty(&payload).unwrap_or_default();
                 ok_response(

@@ -332,9 +332,9 @@ pub async fn call_tool(
         "search_requests" => tool_search_requests(config, args),
         "get_request" => tool_get_request(config, args),
         "generate_code" => tool_generate_code(config, args),
-        "run_request" => tool_run_request(config, args).await,
-        "run_folder" => tool_run_folder(config, args).await,
-        "probe_network" => tool_probe_network(config, args).await,
+        "run_request" => Box::pin(tool_run_request(config, args)).await,
+        "run_folder" => Box::pin(tool_run_folder(config, args)).await,
+        "probe_network" => Box::pin(tool_probe_network(config, args)).await,
         "upsert_request" => tool_upsert_request(config, args),
         "create_folder" => tool_create_folder(config, args),
         "set_variable" => tool_set_variable(config, args),
@@ -640,12 +640,48 @@ async fn tool_run_request(
 
     let kind = req.draft.resolved_kind();
     match kind {
-        RequestKind::Http => run_http_request(config, snapshot, req, overlay, max_body_bytes).await,
-        RequestKind::Grpc => run_grpc_request(config, snapshot, req, overlay, max_body_bytes).await,
-        RequestKind::Diagnostics => run_diagnostics_request(config, snapshot, req, overlay).await,
-        RequestKind::S3 => run_s3_request(config, snapshot, req, overlay, max_body_bytes).await,
+        RequestKind::Http => {
+            Box::pin(run_http_request(
+                config,
+                snapshot,
+                req,
+                overlay,
+                max_body_bytes,
+            ))
+            .await
+        }
+        RequestKind::Grpc => {
+            Box::pin(run_grpc_request(
+                config,
+                snapshot,
+                req,
+                overlay,
+                max_body_bytes,
+            ))
+            .await
+        }
+        RequestKind::Diagnostics => {
+            Box::pin(run_diagnostics_request(config, snapshot, req, overlay)).await
+        }
+        RequestKind::S3 => {
+            Box::pin(run_s3_request(
+                config,
+                snapshot,
+                req,
+                overlay,
+                max_body_bytes,
+            ))
+            .await
+        }
         RequestKind::WebDav => {
-            run_webdav_request(config, snapshot, req, overlay, max_body_bytes).await
+            Box::pin(run_webdav_request(
+                config,
+                snapshot,
+                req,
+                overlay,
+                max_body_bytes,
+            ))
+            .await
         }
         RequestKind::StunTurn | RequestKind::WebRtc => Err(format!(
             "request \"{}\" is a {} diagnostic; use probe_network instead",
@@ -755,7 +791,7 @@ async fn run_http_request(
                     Ok(client_group) => {
                         let client = client_group.get(draft.options.client_key());
                         let sent = Instant::now();
-                        let outcome = http::execute(&client, http_req, None).await;
+                        let outcome = Box::pin(http::execute(&client, http_req, None)).await;
                         duration_ms = sent.elapsed().as_millis() as u64;
                         match outcome {
                             Ok(HttpResponse { meta, body }) => {
@@ -1769,7 +1805,7 @@ async fn tool_run_folder(
         tokens: Some(tokens),
     };
     let cancel = AtomicBool::new(false);
-    let summary = runner::run(&items, &opts, &mut env, &cancel, |_| {}).await;
+    let summary = Box::pin(runner::run(&items, &opts, &mut env, &cancel, |_| {})).await;
 
     for item in &items {
         let chain = env.collections.chain(item.folder);
@@ -1824,7 +1860,7 @@ async fn tool_probe_network(
             secrets.sort_by(|a, b| b.len().cmp(&a.len()).then_with(|| a.cmp(b)));
             secrets.dedup();
             let verify_tls = snapshot.settings.verify_tls;
-            let report = stun::run_probe(&url, &st, verify_tls, None)
+            let report = Box::pin(stun::run_probe(&url, &st, verify_tls, None))
                 .await
                 .map_err(|e| mask_str(&e.to_string(), &secrets))?;
             let mut payload = serde_json::to_value(&report)
@@ -1871,7 +1907,7 @@ async fn tool_probe_network(
                 verify_tls: snapshot.settings.verify_tls,
                 timeout: Duration::from_secs(snapshot.settings.timeout_secs.clamp(1, 60)),
             };
-            let report = webrtc::whip_health_check(cfg).await;
+            let report = Box::pin(webrtc::whip_health_check(cfg)).await;
             let mut payload = serde_json::to_value(&report)
                 .map_err(|e| format!("failed to serialize WebRTC report: {e}"))?;
             mask_json(&mut payload, &secrets);
