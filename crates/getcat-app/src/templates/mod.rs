@@ -587,7 +587,10 @@ mod tests {
                 "stream template {} must declare Accept: text/event-stream",
                 template.id
             );
-            if template.id.starts_with("openai-") || template.id.starts_with("anthropic-") {
+            if template.id.starts_with("openai-")
+                || template.id.starts_with("anthropic-")
+                || template.id.starts_with("gemini-interactions-")
+            {
                 let BodyKind::Raw { text, .. } = &draft.body else {
                     panic!("expected raw JSON body for {}", template.id);
                 };
@@ -694,6 +697,20 @@ mod tests {
                 .iter()
                 .any(|(_, t)| t.id == "rt-mqtt-pubsub")
         );
+        for id in [
+            "gemini-interactions-text",
+            "gemini-interactions-vision",
+            "gemini-interactions-stream",
+        ] {
+            assert!(
+                find(id).is_some(),
+                "missing Gemini Interactions template: {id}"
+            );
+            assert!(
+                filter(None, "interactions").iter().any(|(_, t)| t.id == id),
+                "interactions query should match {id}"
+            );
+        }
         assert!(filter(None, "zzzz-no-such-template").is_empty());
     }
 }

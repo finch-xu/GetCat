@@ -167,6 +167,29 @@ const GEMINI_GENERATE_BODY: &str = r#"{
   ]
 }"#;
 
+const GEMINI_INTERACTIONS_TEXT: &str = r#"{
+  "model": "gemini-4-hydrogen",
+  "input": "Explain HTTP status code 429 in one sentence."
+}"#;
+
+const GEMINI_INTERACTIONS_VISION: &str = r#"{
+  "model": "gemini-4-hydrogen",
+  "input": [
+    { "type": "text", "text": "What is in this image?" },
+    {
+      "type": "image",
+      "uri": "https://upload.wikimedia.org/wikipedia/commons/a/a7/Camponotus_flavomarginatus_ant.jpg",
+      "mime_type": "image/jpeg"
+    }
+  ]
+}"#;
+
+const GEMINI_INTERACTIONS_STREAM: &str = r#"{
+  "model": "gemini-4-hydrogen",
+  "stream": true,
+  "input": "Explain HTTP status code 429 in one sentence."
+}"#;
+
 fn build_openai_chat_text() -> RequestDraft {
     json_post(
         "https://api.openai.com/v1/chat/completions",
@@ -252,6 +275,30 @@ fn build_gemini_generate_stream() -> RequestDraft {
         "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:streamGenerateContent?alt=sse",
         GEMINI_STREAM_HEADERS,
         GEMINI_GENERATE_BODY,
+    )
+}
+
+fn build_gemini_interactions_text() -> RequestDraft {
+    json_post(
+        "https://generativelanguage.googleapis.com/v1beta/interactions",
+        GEMINI_HEADERS,
+        GEMINI_INTERACTIONS_TEXT,
+    )
+}
+
+fn build_gemini_interactions_vision() -> RequestDraft {
+    json_post(
+        "https://generativelanguage.googleapis.com/v1beta/interactions",
+        GEMINI_HEADERS,
+        GEMINI_INTERACTIONS_VISION,
+    )
+}
+
+fn build_gemini_interactions_stream() -> RequestDraft {
+    json_post(
+        "https://generativelanguage.googleapis.com/v1beta/interactions",
+        GEMINI_STREAM_HEADERS,
+        GEMINI_INTERACTIONS_STREAM,
     )
 }
 
@@ -430,5 +477,63 @@ pub(super) static TEMPLATES: &[RequestTemplate] = &[
         keywords: &["google", "gemini", "stream", "sse", "llm", "ai"],
         initial_section: Some(RequestSection::Body),
         build_draft: build_gemini_generate_stream,
+    },
+    RequestTemplate {
+        id: "gemini-interactions-text",
+        category: TemplateCategory::Ai,
+        title_override: Some("Gemini · Interactions"),
+        title_key: "",
+        desc_key: "sidebar.templates.items.gemini_interactions_text.desc",
+        badge: RequestBadge::Method(Method::Post),
+        badge_label_override: None,
+        tags: &[TemplateTag::Text, TemplateTag::ApiKey],
+        keywords: &["google", "gemini", "interactions", "llm", "ai", "text"],
+        initial_section: Some(RequestSection::Body),
+        build_draft: build_gemini_interactions_text,
+    },
+    RequestTemplate {
+        id: "gemini-interactions-vision",
+        category: TemplateCategory::Ai,
+        title_override: Some("Gemini · Interactions Vision"),
+        title_key: "",
+        desc_key: "sidebar.templates.items.gemini_interactions_vision.desc",
+        badge: RequestBadge::Method(Method::Post),
+        badge_label_override: None,
+        tags: &[TemplateTag::Vision, TemplateTag::ApiKey],
+        keywords: &[
+            "google",
+            "gemini",
+            "interactions",
+            "vision",
+            "image",
+            "multimodal",
+            "llm",
+            "ai",
+        ],
+        initial_section: Some(RequestSection::Body),
+        build_draft: build_gemini_interactions_vision,
+    },
+    RequestTemplate {
+        id: "gemini-interactions-stream",
+        category: TemplateCategory::Ai,
+        title_override: Some("Gemini · Interactions Stream"),
+        title_key: "",
+        desc_key: "sidebar.templates.items.gemini_interactions_stream.desc",
+        badge: RequestBadge::Method(Method::Post),
+        badge_label_override: Some("SSE"),
+        tags: &[TemplateTag::Stream, TemplateTag::ApiKey],
+        keywords: &[
+            "google",
+            "gemini",
+            "interactions",
+            "stream",
+            "sse",
+            "ttft",
+            "tokens",
+            "llm",
+            "ai",
+        ],
+        initial_section: Some(RequestSection::Body),
+        build_draft: build_gemini_interactions_stream,
     },
 ];

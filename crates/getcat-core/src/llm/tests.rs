@@ -210,6 +210,115 @@ fn metrics_from_gemini_stream_and_json() {
 }
 
 #[test]
+fn metrics_from_gemini_interactions_stream_and_json() {
+    // Stream with thought_summary -> ttft_ms anchored to thought_summary, first_answer_ms to text.
+    let mut m = MetricsBuilder::new();
+    m.push_chunk(
+        &sse(&[
+            r#"{"interaction":{"id":"v1_abc","status":"in_progress","object":"interaction","model":"gemini-4-hydrogen"},"event_type":"interaction.created"}"#,
+            r#"{"index":0,"step":{"type":"thought"},"event_type":"step.start"}"#,
+        ]),
+        40,
+    );
+    assert_eq!(m.ttft_ms(), None);
+    m.push_chunk(
+        &sse(&[
+            r#"{"index":0,"delta":{"type":"thought_summary","content":{"type":"text","text":"Thinking..."}},"event_type":"step.delta"}"#,
+            r#"{"index":0,"delta":{"type":"thought_signature","signature":"EvEF..."},"event_type":"step.delta"}"#,
+        ]),
+        100,
+    );
+    assert_eq!(m.ttft_ms(), Some(100));
+    assert_eq!(m.first_answer_ms(), None);
+    m.push_chunk(
+        &sse(&[
+            r#"{"index":1,"step":{"type":"model_output"},"event_type":"step.start"}"#,
+            r#"{"index":1,"delta":{"type":"text","text":"HTTP 429 "},"event_type":"step.delta"}"#,
+        ]),
+        300,
+    );
+    m.push_chunk(
+        &sse(&[
+            r#"{"index":1,"delta":{"type":"text","text":"Too Many Requests."},"event_type":"step.delta"}"#,
+            r#"{"interaction":{"id":"v1_abc","status":"completed","usage":{"total_input_tokens":11,"total_output_tokens":20,"total_thought_tokens":45,"total_tokens":76}},"event_type":"interaction.completed"}"#,
+            "[DONE]",
+        ]),
+        1100,
+    );
+    let streamed = m.finish(1100, None);
+    assert_eq!(streamed.reasoning, "Thinking...");
+    assert_eq!(streamed.text, "HTTP 429 Too Many Requests.");
+    assert_eq!(streamed.ttft_ms, Some(100));
+    assert_eq!(streamed.first_answer_ms, Some(300));
+    assert_eq!(streamed.input_tokens, Some(11));
+    assert_eq!(streamed.output_tokens, Some(20));
+    assert_eq!(streamed.reasoning_tokens, Some(45));
+    // 20 output tokens over 1000 ms (1100 - 100).
+    assert_eq!(streamed.tokens_per_s(), Some(20.0));
+
+    // Stream with only thought_signature before text -> ttft_ms must wait for the first text delta.
+    let mut sig_only = MetricsBuilder::new();
+    sig_only.push_chunk(
+        &sse(&[
+            r#"{"index":0,"delta":{"type":"thought_signature","signature":"EvEF..."},"event_type":"step.delta"}"#,
+        ]),
+        80,
+    );
+    assert_eq!(sig_only.ttft_ms(), None);
+    sig_only.push_chunk(
+        &sse(&[r#"{"index":1,"delta":{"type":"text","text":"Answer"},"event_type":"step.delta"}"#]),
+        220,
+    );
+    let sig_metrics = sig_only.finish(500, None);
+    assert_eq!(sig_metrics.ttft_ms, Some(220));
+    assert_eq!(sig_metrics.first_answer_ms, Some(220));
+    assert_eq!(sig_metrics.text, "Answer");
+    assert!(sig_metrics.reasoning.is_empty());
+
+    // Non-streaming Gemini Interactions JSON response.
+    let body = br#"{
+        "id": "v1_abc",
+        "object": "interaction",
+        "model": "gemini-4-hydrogen",
+        "status": "completed",
+        "steps": [
+            {
+                "type": "thought",
+                "summary": [{ "type": "text", "text": "Checking RFC 6585." }],
+                "signature": "sig..."
+            },
+            {
+                "type": "function_call",
+                "id": "fc_1",
+                "name": "lookup",
+                "arguments": { "code": 429 }
+            },
+            {
+                "type": "model_output",
+                "content": [
+                    { "type": "text", "text": "HTTP 429 indicates " },
+                    { "type": "text", "text": "rate limiting." }
+                ]
+            }
+        ],
+        "usage": {
+            "total_input_tokens": 14,
+            "total_output_tokens": 18,
+            "total_thought_tokens": 35,
+            "total_tokens": 67
+        }
+    }"#;
+    let non_stream = MetricsBuilder::new().finish(400, Some(body));
+    assert_eq!(non_stream.reasoning, "Checking RFC 6585.");
+    assert_eq!(non_stream.text, "HTTP 429 indicates rate limiting.");
+    assert_eq!(non_stream.ttft_ms, None);
+    assert_eq!(non_stream.first_answer_ms, None);
+    assert_eq!(non_stream.input_tokens, Some(14));
+    assert_eq!(non_stream.output_tokens, Some(18));
+    assert_eq!(non_stream.reasoning_tokens, Some(35));
+}
+
+#[test]
 fn metrics_from_ollama_ndjson_stream_and_json() {
     // Streaming NDJSON via `push_chunk` (`/api/chat` with `message.thinking` + `message.content`).
     let mut m = MetricsBuilder::new();

@@ -4,7 +4,8 @@
 //! The parser operates on arbitrarily split byte chunks (splits may fall mid-line or mid-UTF-8
 //! sequence), buffering bytes until a complete line arrives. The assembler extracts text deltas,
 //! reasoning/thinking deltas, and token usage across OpenAI Chat Completions, OpenAI Responses,
-//! Anthropic Messages, Google Gemini, DeepSeek/Qwen reasoning, and Ollama NDJSON formats.
+//! Anthropic Messages, Google Gemini (`generateContent` & `Interactions`), DeepSeek/Qwen
+//! reasoning, and Ollama NDJSON formats.
 
 use std::borrow::Cow;
 use std::fmt;
@@ -270,6 +271,8 @@ impl LlmStream {
             payload.usage_metadata,
             response_usage,
             message_usage,
+            payload.interaction,
+            payload.metadata,
         ]
         .into_iter()
         .flatten()
@@ -292,6 +295,8 @@ impl LlmStream {
         }
 
         let mut out = DeltaKind::default();
+        let is_step_delta = payload.event_type.as_deref() == Some("step.delta")
+            || event.event.as_deref() == Some("step.delta");
 
         let text_delta: Option<&str> = payload
             .choices
@@ -317,6 +322,19 @@ impl LlmStream {
                     _ => None,
                 },
                 _ => None,
+            })
+            .or_else(|| {
+                if !is_step_delta {
+                    return None;
+                }
+                match &payload.delta {
+                    TopDelta::Obj {
+                        kind: Some(k),
+                        text: Some(s),
+                        ..
+                    } if k.as_ref() == "text" && !s.is_empty() => Some(s.as_ref()),
+                    _ => None,
+                }
             })
             .or_else(|| {
                 payload
@@ -360,6 +378,19 @@ impl LlmStream {
                     _ => None,
                 },
                 _ => None,
+            })
+            .or_else(|| {
+                if !is_step_delta {
+                    return None;
+                }
+                match &payload.delta {
+                    TopDelta::Obj {
+                        kind: Some(k),
+                        content_text: Some(s),
+                        ..
+                    } if k.as_ref() == "thought_summary" && !s.is_empty() => Some(s.as_ref()),
+                    _ => None,
+                }
             })
             .or_else(|| {
                 payload
@@ -415,12 +446,18 @@ struct SsePayload<'a> {
     candidates: CandidateParts,
     #[serde(rename = "type", borrow, deserialize_with = "de_opt_str")]
     kind: Option<Cow<'a, str>>,
+    #[serde(borrow, deserialize_with = "de_opt_str")]
+    event_type: Option<Cow<'a, str>>,
     #[serde(borrow, deserialize_with = "de_top_delta")]
     delta: TopDelta<'a>,
     #[serde(deserialize_with = "de_opt_usage")]
     usage: Option<UsageFields>,
     #[serde(rename = "usageMetadata", deserialize_with = "de_opt_gemini_usage")]
     usage_metadata: Option<UsageFields>,
+    #[serde(deserialize_with = "de_opt_interaction_usage")]
+    interaction: Option<UsageFields>,
+    #[serde(deserialize_with = "de_opt_metadata_usage")]
+    metadata: Option<UsageFields>,
     #[serde(borrow, deserialize_with = "de_top_response")]
     response: TopResponse<'a>,
     #[serde(borrow, deserialize_with = "de_opt_message")]
@@ -472,11 +509,13 @@ enum TopDelta<'a> {
     None,
     /// OpenAI Responses: `"delta": "text"`
     Text(Cow<'a, str>),
-    /// Anthropic Messages: `"delta": { "type": "text_delta" | "thinking_delta", ... }`
+    /// Anthropic Messages (`text_delta` / `thinking_delta`) and Gemini Interactions
+    /// (`text` / `thought_summary`).
     Obj {
         kind: Option<Cow<'a, str>>,
         text: Option<Cow<'a, str>>,
         thinking: Option<Cow<'a, str>>,
+        content_text: Option<Cow<'a, str>>,
     },
 }
 
@@ -741,11 +780,21 @@ fn de_opt_usage<'de, D: Deserializer<'de>>(
                 match key.0.as_ref() {
                     "prompt_tokens" => usage.prompt_tokens = map.next_value::<TolerantU64>()?.0,
                     "input_tokens" => usage.input_tokens = map.next_value::<TolerantU64>()?.0,
+                    "total_input_tokens" => {
+                        if let Some(n) = map.next_value::<TolerantU64>()?.0 {
+                            usage.input_tokens = Some(n);
+                        }
+                    }
                     "completion_tokens" => {
                         usage.completion_tokens = map.next_value::<TolerantU64>()?.0;
                     }
                     "output_tokens" => usage.output_tokens = map.next_value::<TolerantU64>()?.0,
-                    "reasoning_tokens" => {
+                    "total_output_tokens" => {
+                        if let Some(n) = map.next_value::<TolerantU64>()?.0 {
+                            usage.output_tokens = Some(n);
+                        }
+                    }
+                    "reasoning_tokens" | "total_thought_tokens" => {
                         if let Some(n) = map.next_value::<TolerantU64>()?.0 {
                             usage.reasoning_tokens = Some(n);
                         }
@@ -847,6 +896,67 @@ impl<'de> Deserialize<'de> for TolerantUsage {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         de_opt_usage(deserializer).map(TolerantUsage)
     }
+}
+
+/// Extracts a single named usage sub-object (e.g. `interaction.usage` or `metadata.total_usage`)
+/// while ignoring all sibling keys and non-object JSON values.
+fn de_nested_usage<'de, D: Deserializer<'de>>(
+    deserializer: D,
+    usage_key: &'static str,
+) -> Result<Option<UsageFields>, D::Error> {
+    struct NestedUsageVisitor(&'static str);
+    impl<'de> Visitor<'de> for NestedUsageVisitor {
+        type Value = Option<UsageFields>;
+        fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+            f.write_str("optional object containing nested usage")
+        }
+        fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+            let mut usage = None;
+            while let Some(key) = map.next_key::<BorrowedKey<'de>>()? {
+                if key.0.as_ref() == self.0 {
+                    usage = map.next_value::<TolerantUsage>()?.0;
+                } else {
+                    let _ = map.next_value::<IgnoredAny>()?;
+                }
+            }
+            Ok(usage)
+        }
+        fn visit_unit<E>(self) -> Result<Self::Value, E> {
+            Ok(None)
+        }
+        fn visit_bool<E>(self, _: bool) -> Result<Self::Value, E> {
+            Ok(None)
+        }
+        fn visit_i64<E>(self, _: i64) -> Result<Self::Value, E> {
+            Ok(None)
+        }
+        fn visit_u64<E>(self, _: u64) -> Result<Self::Value, E> {
+            Ok(None)
+        }
+        fn visit_f64<E>(self, _: f64) -> Result<Self::Value, E> {
+            Ok(None)
+        }
+        fn visit_str<E>(self, _: &str) -> Result<Self::Value, E> {
+            Ok(None)
+        }
+        fn visit_seq<A: SeqAccess<'de>>(self, seq: A) -> Result<Self::Value, A::Error> {
+            drain_seq(seq)?;
+            Ok(None)
+        }
+    }
+    deserializer.deserialize_any(NestedUsageVisitor(usage_key))
+}
+
+fn de_opt_interaction_usage<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<UsageFields>, D::Error> {
+    de_nested_usage(deserializer, "usage")
+}
+
+fn de_opt_metadata_usage<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<UsageFields>, D::Error> {
+    de_nested_usage(deserializer, "total_usage")
 }
 
 fn de_top_response<'de, D: Deserializer<'de>>(
@@ -1338,6 +1448,64 @@ fn de_first_candidate<'de, D: Deserializer<'de>>(
     deserializer.deserialize_any(CandidatesVisitor)
 }
 
+/// Extracts `text` from a Gemini Interactions `ThoughtSummaryDelta.content` block when its
+/// `type` is `"text"` (or omitted), tolerating non-text blocks and non-object JSON values.
+struct TolerantContentText<'a>(Option<Cow<'a, str>>);
+
+impl<'de> Deserialize<'de> for TolerantContentText<'de> {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct ContentTextVisitor;
+        impl<'de> Visitor<'de> for ContentTextVisitor {
+            type Value = TolerantContentText<'de>;
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("optional text content block")
+            }
+            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+                let mut kind = None;
+                let mut text = None;
+                while let Some(key) = map.next_key::<BorrowedKey<'de>>()? {
+                    match key.0.as_ref() {
+                        "type" => kind = map.next_value::<TolerantStr<'de>>()?.0,
+                        "text" => text = map.next_value::<TolerantStr<'de>>()?.0,
+                        _ => {
+                            let _ = map.next_value::<IgnoredAny>()?;
+                        }
+                    }
+                }
+                let text = if kind.as_deref().is_none_or(|k| k == "text") {
+                    text
+                } else {
+                    None
+                };
+                Ok(TolerantContentText(text))
+            }
+            fn visit_unit<E>(self) -> Result<Self::Value, E> {
+                Ok(TolerantContentText(None))
+            }
+            fn visit_bool<E>(self, _: bool) -> Result<Self::Value, E> {
+                Ok(TolerantContentText(None))
+            }
+            fn visit_i64<E>(self, _: i64) -> Result<Self::Value, E> {
+                Ok(TolerantContentText(None))
+            }
+            fn visit_u64<E>(self, _: u64) -> Result<Self::Value, E> {
+                Ok(TolerantContentText(None))
+            }
+            fn visit_f64<E>(self, _: f64) -> Result<Self::Value, E> {
+                Ok(TolerantContentText(None))
+            }
+            fn visit_str<E>(self, _: &str) -> Result<Self::Value, E> {
+                Ok(TolerantContentText(None))
+            }
+            fn visit_seq<A: SeqAccess<'de>>(self, seq: A) -> Result<Self::Value, A::Error> {
+                drain_seq(seq)?;
+                Ok(TolerantContentText(None))
+            }
+        }
+        deserializer.deserialize_any(ContentTextVisitor)
+    }
+}
+
 fn de_top_delta<'de, D: Deserializer<'de>>(deserializer: D) -> Result<TopDelta<'de>, D::Error> {
     struct TopDeltaVisitor;
     impl<'de> Visitor<'de> for TopDeltaVisitor {
@@ -1358,23 +1526,26 @@ fn de_top_delta<'de, D: Deserializer<'de>>(deserializer: D) -> Result<TopDelta<'
             let mut kind = None;
             let mut text = None;
             let mut thinking = None;
+            let mut content_text = None;
             while let Some(key) = map.next_key::<BorrowedKey<'de>>()? {
                 match key.0.as_ref() {
                     "type" => kind = map.next_value::<TolerantStr<'de>>()?.0,
                     "text" => text = map.next_value::<TolerantStr<'de>>()?.0,
                     "thinking" => thinking = map.next_value::<TolerantStr<'de>>()?.0,
+                    "content" => content_text = map.next_value::<TolerantContentText<'de>>()?.0,
                     _ => {
                         let _ = map.next_value::<IgnoredAny>()?;
                     }
                 }
             }
-            if kind.is_none() && text.is_none() && thinking.is_none() {
+            if kind.is_none() && text.is_none() && thinking.is_none() && content_text.is_none() {
                 Ok(TopDelta::None)
             } else {
                 Ok(TopDelta::Obj {
                     kind,
                     text,
                     thinking,
+                    content_text,
                 })
             }
         }
@@ -1715,6 +1886,73 @@ mod tests {
     }
 
     #[test]
+    fn assembles_gemini_interactions_sse_with_thoughts_and_usage() {
+        let mut s = LlmStream::new();
+        assert!(!s.push(&ev(
+            Some("interaction.created"),
+            r#"{"interaction":{"id":"v1_abc","status":"in_progress","object":"interaction","model":"gemini-4-hydrogen"},"event_type":"interaction.created"}"#
+        )));
+        assert!(!s.push(&ev(
+            Some("step.start"),
+            r#"{"index":0,"step":{"type":"thought"},"event_type":"step.start"}"#
+        )));
+        let thought = s.push_delta(&ev(
+            Some("step.delta"),
+            r#"{"index":0,"delta":{"type":"thought_summary","content":{"type":"text","text":"Plan step 1. "}},"event_type":"step.delta"}"#,
+        ));
+        assert!(thought.has_reasoning);
+        assert!(!thought.has_text);
+        // Image thought summaries, encrypted thought signatures, and tool argument deltas must be ignored.
+        assert!(!s.push(&ev(
+            Some("step.delta"),
+            r#"{"index":0,"delta":{"type":"thought_summary","content":{"type":"image","data":"AAAA"}},"event_type":"step.delta"}"#
+        )));
+        assert!(!s.push(&ev(
+            Some("step.delta"),
+            r#"{"index":0,"delta":{"type":"thought_signature","signature":"EvEF..."},"event_type":"step.delta"}"#
+        )));
+        assert!(!s.push(&ev(
+            Some("step.delta"),
+            r#"{"index":0,"delta":{"type":"arguments_delta","arguments":"{\"q\":\"429\"}"},"event_type":"step.delta"}"#
+        )));
+        assert!(!s.push(&ev(
+            Some("step.stop"),
+            r#"{"index":0,"event_type":"step.stop","usage":{"total_input_tokens":10,"total_output_tokens":0,"total_thought_tokens":20}}"#
+        )));
+        assert!(!s.push(&ev(
+            Some("step.start"),
+            r#"{"index":1,"step":{"type":"model_output"},"event_type":"step.start"}"#
+        )));
+        let text1 = s.push_delta(&ev(
+            Some("step.delta"),
+            r#"{"index":1,"delta":{"type":"text","text":"HTTP 429 "},"metadata":{"total_usage":{"total_input_tokens":11,"total_output_tokens":5,"total_thought_tokens":49}},"event_type":"step.delta"}"#,
+        ));
+        assert!(text1.has_text);
+        assert!(!text1.has_reasoning);
+        assert_eq!(s.usage.output_tokens, Some(5));
+        assert!(s.push(&ev(
+            Some("step.delta"),
+            r#"{"index":1,"delta":{"type":"text","text":"Too Many Requests."},"event_type":"step.delta"}"#
+        )));
+        assert!(!s.push(&ev(
+            Some("interaction.completed"),
+            r#"{"interaction":{"id":"v1_abc","status":"completed","usage":{"total_input_tokens":11,"total_output_tokens":23,"total_thought_tokens":49,"total_tokens":83}},"event_type":"interaction.completed"}"#
+        )));
+        assert!(!s.push(&ev(Some("done"), "[DONE]")));
+
+        assert_eq!(s.reasoning, "Plan step 1. ");
+        assert_eq!(s.text, "HTTP 429 Too Many Requests.");
+        assert_eq!(
+            s.usage,
+            Usage {
+                input_tokens: Some(11),
+                output_tokens: Some(23),
+                reasoning_tokens: Some(49),
+            }
+        );
+    }
+
+    #[test]
     fn assembles_ollama_chat_and_generate_ndjson() {
         let chat_ndjson = concat!(
             r#"{"model":"deepseek-r1","message":{"role":"assistant","content":"","thinking":"Plan: "},"done":false}"#,
@@ -1783,7 +2021,7 @@ mod tests {
         // Mismatched field types on unrelated keys must not break usage extraction.
         assert!(!s.push(&ev(
             None,
-            r#"{"choices":"unexpected","candidates":123,"delta":123,"type":456,"message":"not-obj","usageMetadata":"bad","usage":{"prompt_tokens":10,"completion_tokens":20,"extra":{"nested":[1,2]}}}"#
+            r#"{"choices":"unexpected","candidates":123,"delta":{"content":123},"type":456,"event_type":789,"interaction":"bad","metadata":[1,2],"message":"not-obj","usageMetadata":"bad","usage":{"prompt_tokens":10,"completion_tokens":20,"extra":{"nested":[1,2]}}}"#
         )));
         // Non-object JSON values are safely ignored.
         assert!(!s.push(&ev(None, "[1,2,3]")));

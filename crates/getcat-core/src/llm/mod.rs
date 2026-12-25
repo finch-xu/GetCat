@@ -3,7 +3,8 @@
 //!
 //! Streaming responses (SSE or NDJSON) are fed chunk-by-chunk with arrival timestamps;
 //! non-streaming responses are parsed on completion from JSON (OpenAI Chat Completions &
-//! Responses, Anthropic Messages, Google Gemini, and Ollama `/api/chat` & `/api/generate`).
+//! Responses, Anthropic Messages, Google Gemini `generateContent` & `Interactions`, and
+//! Ollama `/api/chat` & `/api/generate`).
 
 use serde_json::Value;
 
@@ -275,6 +276,32 @@ fn apply_json_object(v: &Value, metrics: &mut Metrics) {
         }
     }
 
+    // Google Gemini Interactions: `steps[]` of type `model_output` (`content[].text`)
+    // and `thought` (`summary[].text`).
+    for step in v["steps"].as_array().into_iter().flatten() {
+        match step["type"].as_str() {
+            Some("model_output") => {
+                for block in step["content"].as_array().into_iter().flatten() {
+                    if block["type"].as_str() == Some("text")
+                        && let Some(t) = block["text"].as_str()
+                    {
+                        metrics.text.push_str(t);
+                    }
+                }
+            }
+            Some("thought") => {
+                for block in step["summary"].as_array().into_iter().flatten() {
+                    if block["type"].as_str() == Some("text")
+                        && let Some(t) = block["text"].as_str()
+                    {
+                        metrics.reasoning.push_str(t);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
     // Ollama `/api/chat`: top-level `message.{content, thinking}`
     if let Some(msg) = v["message"].as_object() {
         if let Some(s) = msg.get("content").and_then(Value::as_str) {
@@ -293,18 +320,20 @@ fn apply_json_object(v: &Value, metrics: &mut Metrics) {
         metrics.reasoning.push_str(r);
     }
 
-    // Usage across OpenAI / Anthropic / Gemini (`usageMetadata`) / Ollama
+    // Usage across OpenAI / Anthropic / Gemini (`usageMetadata` & Interactions `usage`) / Ollama
     let usage = &v["usage"];
     let meta = &v["usageMetadata"];
     metrics.input_tokens = usage["prompt_tokens"]
         .as_u64()
         .or(usage["input_tokens"].as_u64())
+        .or(usage["total_input_tokens"].as_u64())
         .or(meta["promptTokenCount"].as_u64())
         .or(v["prompt_eval_count"].as_u64())
         .or(metrics.input_tokens);
     metrics.output_tokens = usage["completion_tokens"]
         .as_u64()
         .or(usage["output_tokens"].as_u64())
+        .or(usage["total_output_tokens"].as_u64())
         .or(meta["candidatesTokenCount"].as_u64())
         .or(v["eval_count"].as_u64())
         .or(metrics.output_tokens);
@@ -312,6 +341,7 @@ fn apply_json_object(v: &Value, metrics: &mut Metrics) {
         .as_u64()
         .or(usage["output_tokens_details"]["reasoning_tokens"].as_u64())
         .or(usage["reasoning_tokens"].as_u64())
+        .or(usage["total_thought_tokens"].as_u64())
         .or(meta["thoughtsTokenCount"].as_u64())
         .or(metrics.reasoning_tokens);
 }

@@ -357,6 +357,12 @@ sidebar:
         desc: "Solicitud de texto mínima a Google Gemini generateContent."
       gemini_generate_stream:
         desc: "Streaming SSE mediante Gemini streamGenerateContent?alt=sse."
+      gemini_interactions_text:
+        desc: "Solicitud de texto mínima a Google Gemini Interactions API."
+      gemini_interactions_vision:
+        desc: "Entrada de imagen multimodal con bloques image en Gemini Interactions API."
+      gemini_interactions_stream:
+        desc: "Streaming SSE en Gemini Interactions API con deltas de pasos y metadatos de uso."
       api_graphql_query:
         title: Consulta GraphQL y variables JSONC
         desc: "Consulta GraphQL tipada con nombre de operación y variables JSONC comentadas."

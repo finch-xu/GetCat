@@ -357,6 +357,12 @@ sidebar:
         desc: Google Gemini generateContent 最簡純文字請求。
       gemini_generate_stream:
         desc: Google Gemini streamGenerateContent SSE 串流請求。
+      gemini_interactions_text:
+        desc: Google Gemini Interactions API 最簡純文字請求。
+      gemini_interactions_vision:
+        desc: Google Gemini Interactions API 多模態圖片輸入（image 區塊）。
+      gemini_interactions_stream:
+        desc: Google Gemini Interactions API SSE 串流請求，含步驟增量與 token 用量。
       api_graphql_query:
         title: GraphQL 查詢與 JSONC 變數
         desc: 含操作名稱與帶註解 JSONC 變數的 GraphQL 查詢範例。

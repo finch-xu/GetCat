@@ -357,6 +357,12 @@ sidebar:
         desc: Google Gemini generateContent の最小構成テキストリクエスト。
       gemini_generate_stream:
         desc: Google Gemini streamGenerateContent?alt=sse の SSE ストリーミング。
+      gemini_interactions_text:
+        desc: Google Gemini Interactions API の最小構成テキストリクエスト。
+      gemini_interactions_vision:
+        desc: Google Gemini Interactions API のマルチモーダル画像入力（image ブロック）。
+      gemini_interactions_stream:
+        desc: ステップ差分と usage を含む Gemini Interactions API の SSE ストリーミング。
       api_graphql_query:
         title: GraphQL クエリ・JSONC 変数
         desc: 操作名とコメント付き JSONC 変数を含む GraphQL クエリ例です。
