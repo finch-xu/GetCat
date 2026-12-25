@@ -2754,7 +2754,6 @@ git_workspace_ui:
   popover_quick_commit_placeholder: Message de commit…
   popover_open_drawer: Ouvrir le tiroir Git complet →
   popover_open_graph: Graphe Git
-  rail_title: Contrôle de source Git
   rail_tooltip_dirty: "Contrôle de source Git (%{branch} · %{count} modifications)"
   rail_tooltip_clean: "Contrôle de source Git (%{branch})"
   rail_tooltip_conflicts: "Contrôle de source Git (%{branch} · %{count} conflits)"
@@ -2808,3 +2807,67 @@ git_workspace_ui:
   feedback_rebase_aborted: Rebase / fusion annulé.
   feedback_fetched: Mises à jour distantes récupérées.
   feedback_sha_copied: "SHA %{sha} copié"
+  feedback_pushed: Poussé avec succès.
+  feedback_up_to_date: À jour.
+  feedback_no_remote_fetch: Aucun dépôt distant configuré — état Git local actualisé.
+  feedback_committed_push_failed: "Validé %{sha}, mais l'envoi a échoué : %{error}"
+  feedback_synced: Synchronisé avec le dépôt distant.
+  feedback_pulled_push_failed: "Mises à jour récupérées, mais l'envoi a échoué : %{error}"
+  feedback_op_continued: "%{op} poursuivi avec succès."
+  feedback_op_aborted: "%{op} annulé."
+  feedback_conflicts_aborted: Conflits effacés.
+  publish_branch: Publier
+  publish_branch_tooltip: "Publier la branche %{branch} sur le dépôt distant et définir l'amont"
+  detached_head_badge: Détaché
+  detached_head_tooltip: HEAD est détaché — basculez vers ou créez une branche pour récupérer ou pousser
+  disabled_no_remote: Aucun dépôt distant configuré — ajoutez origin dans l'onglet Branches
+  disabled_detached_head: Indisponible sur HEAD détaché — basculez d'abord sur une branche
+  disabled_unborn_push: Créez un premier commit avant de pousser
+  disabled_in_progress: Terminez ou annulez d'abord l'opération Git en cours
+  topbar_sync_pull: "Récupérer %{count} commits entrants"
+  topbar_sync_push: "Pousser %{count} commits sortants"
+  topbar_sync_publish: "Publier la branche %{branch} sur le distant"
+  topbar_sync_both: "Synchroniser : récupérer %{behind} et pousser %{ahead}"
+  topbar_sync_fetch: Récupérer les mises à jour distantes
+  conflict_banner_op_title: "Conflits Git %{op} (%{count})"
+  conflict_banner_resolved_title: "Tous les conflits %{op} sont résolus — prêt à continuer"
+  conflict_continue_op: "Continuer %{op}"
+  conflict_complete_merge: Terminer la fusion
+  conflict_abort_op: "Annuler %{op}"
+  op_rebase: rebase
+  op_merge: fusion
+  op_cherry_pick: cherry-pick
+  op_revert: revert
+  discard_confirm_title: "Annuler les modifications de %{name} ?"
+  discard_confirm_tracked_body: Cette action réinitialisera les modifications locales vers la dernière version validée. Action irréversible.
+  discard_confirm_untracked_body: Ce fichier n'est pas suivi par Git et sera définitivement supprimé du disque. Action irréversible.
+  discard_confirm_delete_btn: Supprimer définitivement
+  branches_remote_title: Branches distantes
+  branches_remote_badge: Distant
+  popover_more_branches: "+%{count} autres…"
+  diff_load_error: "Échec du chargement du diff : %{error}"
+  commit_detail_load_error: "Échec du chargement des détails du commit : %{error}"
+  busy_refreshing: Actualisation de l'état Git…
+  busy_committing: Validation des modifications…
+  busy_pulling: Récupération des mises à jour…
+  busy_pushing: Envoi des commits…
+  busy_checking_out: Changement de branche…
+  busy_discarding: Annulation des modifications…
+  busy_resolving: Résolution du conflit…
+  err_git_not_found: Exécutable git introuvable dans le PATH.
+  err_not_a_git_repo: Le dossier de l'espace de travail n'est pas dans un dépôt Git.
+  err_nothing_to_commit: Aucune modification de l'espace de travail à valider.
+  err_merge_conflict: "Conflits de fusion Git détectés dans : %{files}"
+  err_invalid_ref_name: "Nom de branche ou de référence Git invalide : %{name}"
+  err_invalid_path: "Chemin de fichier d'espace de travail invalide : %{path}"
+  err_no_remote: Aucun dépôt distant Git configuré. Ajoutez d'abord origin dans l'onglet Branches.
+  err_no_upstream: "La branche %{branch} n'a pas de branche amont sur le dépôt distant."
+  err_detached_head: HEAD est détaché. Basculez vers ou créez d'abord une branche.
+  err_no_commits_yet: Le dépôt n'a encore aucun commit. Créez un commit avant de pousser.
+  err_missing_identity: L'identité Git n'est pas configurée. Définissez git config user.name et user.email.
+  err_non_fast_forward: Le dépôt distant contient des commits plus récents. Récupérez avant de pousser.
+  err_auth_failed: "Échec d'authentification Git : %{detail}"
+  err_in_progress_op: "Impossible de terminer cette action pendant un %{op} Git en cours."
+  err_invalid_remote_url: "URL distante Git invalide : %{url}"
+  err_command_failed: "Échec de git %{cmd} : %{detail}"
+  err_io: "Erreur d'E/S Git : %{detail}"

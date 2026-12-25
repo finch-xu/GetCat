@@ -2754,7 +2754,6 @@ git_workspace_ui:
   popover_quick_commit_placeholder: Mensaje de commit…
   popover_open_drawer: Abrir cajón Git completo →
   popover_open_graph: Grafo Git
-  rail_title: Control de código Git
   rail_tooltip_dirty: "Control de código Git (%{branch} · %{count} cambios)"
   rail_tooltip_clean: "Control de código Git (%{branch})"
   rail_tooltip_conflicts: "Control de código Git (%{branch} · %{count} conflictos)"
@@ -2808,3 +2807,67 @@ git_workspace_ui:
   feedback_rebase_aborted: Rebase / fusión abortado.
   feedback_fetched: Actualizaciones remotas descargadas.
   feedback_sha_copied: "SHA %{sha} copiado"
+  feedback_pushed: Subido correctamente.
+  feedback_up_to_date: Al día.
+  feedback_no_remote_fetch: No hay remoto configurado — estado Git local actualizado.
+  feedback_committed_push_failed: "Confirmado %{sha}, pero falló la subida: %{error}"
+  feedback_synced: Sincronizado con el remoto.
+  feedback_pulled_push_failed: "Cambios descargados, pero falló la subida: %{error}"
+  feedback_op_continued: "%{op} continuado correctamente."
+  feedback_op_aborted: "%{op} abortado."
+  feedback_conflicts_aborted: Conflictos limpiados.
+  publish_branch: Publicar
+  publish_branch_tooltip: "Publicar la rama %{branch} en el remoto y configurar upstream"
+  detached_head_badge: Desacoplado
+  detached_head_tooltip: HEAD está desacoplado — cambia o crea una rama para descargar o subir
+  disabled_no_remote: No hay remoto configurado — agrega origin en la pestaña Ramas
+  disabled_detached_head: No disponible en HEAD desacoplado — cambia primero a una rama
+  disabled_unborn_push: Crea un primer commit antes de subir
+  disabled_in_progress: Completa o aborta primero la operación Git en curso
+  topbar_sync_pull: "Descargar %{count} commits entrantes"
+  topbar_sync_push: "Subir %{count} commits salientes"
+  topbar_sync_publish: "Publicar rama %{branch} en el remoto"
+  topbar_sync_both: "Sincronizar: descargar %{behind} y subir %{ahead}"
+  topbar_sync_fetch: Descargar actualizaciones remotas
+  conflict_banner_op_title: "Conflictos de Git %{op} (%{count})"
+  conflict_banner_resolved_title: "Todos los conflictos de %{op} resueltos — listo para continuar"
+  conflict_continue_op: "Continuar %{op}"
+  conflict_complete_merge: Completar fusión
+  conflict_abort_op: "Abortar %{op}"
+  op_rebase: rebase
+  op_merge: fusión
+  op_cherry_pick: cherry-pick
+  op_revert: revert
+  discard_confirm_title: "¿Descartar cambios en %{name}?"
+  discard_confirm_tracked_body: Esto revertirá las ediciones locales de este archivo a la última versión confirmada. No se puede deshacer.
+  discard_confirm_untracked_body: Este archivo no está rastreado y se eliminará permanentemente del disco. No se puede deshacer.
+  discard_confirm_delete_btn: Eliminar permanentemente
+  branches_remote_title: Ramas remotas
+  branches_remote_badge: Remota
+  popover_more_branches: "+%{count} más…"
+  diff_load_error: "Error al cargar el diff: %{error}"
+  commit_detail_load_error: "Error al cargar los detalles del commit: %{error}"
+  busy_refreshing: Actualizando estado Git…
+  busy_committing: Confirmando cambios…
+  busy_pulling: Descargando actualizaciones…
+  busy_pushing: Subiendo commits…
+  busy_checking_out: Cambiando de rama…
+  busy_discarding: Descartando cambios…
+  busy_resolving: Resolviendo conflicto…
+  err_git_not_found: No se encontró el ejecutable git en PATH.
+  err_not_a_git_repo: El directorio del espacio de trabajo no está dentro de un repositorio Git.
+  err_nothing_to_commit: No hay cambios en el espacio de trabajo para confirmar.
+  err_merge_conflict: "Conflictos de fusión Git detectados en: %{files}"
+  err_invalid_ref_name: "Nombre de rama o referencia Git inválido: %{name}"
+  err_invalid_path: "Ruta de archivo del espacio de trabajo inválida: %{path}"
+  err_no_remote: No hay ningún remoto Git configurado. Agrega primero origin en la pestaña Ramas.
+  err_no_upstream: "La rama %{branch} no tiene rama upstream en el remoto."
+  err_detached_head: HEAD está desacoplado. Cambia o crea una rama primero.
+  err_no_commits_yet: El repositorio aún no tiene commits. Crea un commit antes de subir.
+  err_missing_identity: La identidad de autor Git no está configurada. Configura git config user.name y user.email.
+  err_non_fast_forward: El remoto contiene commits más recientes. Descarga antes de subir.
+  err_auth_failed: "Error de autenticación Git: %{detail}"
+  err_in_progress_op: "No se puede completar esta acción mientras hay un %{op} de Git en curso."
+  err_invalid_remote_url: "URL remota de Git inválida: %{url}"
+  err_command_failed: "Git %{cmd} falló: %{detail}"
+  err_io: "Error de E/S de Git: %{detail}"

@@ -2754,7 +2754,6 @@ git_workspace_ui:
   popover_quick_commit_placeholder: Commit-Nachricht…
   popover_open_drawer: Vollständigen Git-Drawer öffnen →
   popover_open_graph: Git-Graph
-  rail_title: Git-Quellcodeverwaltung
   rail_tooltip_dirty: "Git-Quellcodeverwaltung (%{branch} · %{count} Änderungen)"
   rail_tooltip_clean: "Git-Quellcodeverwaltung (%{branch})"
   rail_tooltip_conflicts: "Git-Quellcodeverwaltung (%{branch} · %{count} Konflikte)"
@@ -2808,3 +2807,67 @@ git_workspace_ui:
   feedback_rebase_aborted: Rebase / Merge abgebrochen.
   feedback_fetched: Remote-Updates abgerufen.
   feedback_sha_copied: "SHA %{sha} kopiert"
+  feedback_pushed: Erfolgreich gepusht.
+  feedback_up_to_date: Auf dem neuesten Stand.
+  feedback_no_remote_fetch: Kein Remote konfiguriert — lokalen Git-Status aktualisiert.
+  feedback_committed_push_failed: "Committed %{sha}, aber Push fehlgeschlagen: %{error}"
+  feedback_synced: Mit Remote synchronisiert.
+  feedback_pulled_push_failed: "Updates gepullt, aber Push fehlgeschlagen: %{error}"
+  feedback_op_continued: "%{op} erfolgreich fortgesetzt."
+  feedback_op_aborted: "%{op} abgebrochen."
+  feedback_conflicts_aborted: Konflikte zurückgesetzt.
+  publish_branch: Veröffentlichen
+  publish_branch_tooltip: "Branch %{branch} auf Remote veröffentlichen und Upstream setzen"
+  detached_head_badge: Detached
+  detached_head_tooltip: HEAD ist losgelöst — wechseln oder erstellen Sie einen Branch zum Pullen/Pushen
+  disabled_no_remote: Kein Remote konfiguriert — fügen Sie origin unter Branches hinzu
+  disabled_detached_head: Bei losgelöstem HEAD nicht verfügbar — zuerst auf einen Branch wechseln
+  disabled_unborn_push: Erstellen Sie zuerst einen initialen Commit vor dem Pushen
+  disabled_in_progress: Schließen Sie zuerst den aktiven Git-Vorgang ab oder brechen Sie ihn ab
+  topbar_sync_pull: "%{count} eingehende Commits pullen"
+  topbar_sync_push: "%{count} ausgehende Commits pushen"
+  topbar_sync_publish: "Branch %{branch} auf Remote veröffentlichen"
+  topbar_sync_both: "Sync: %{behind} pullen und %{ahead} pushen"
+  topbar_sync_fetch: Remote-Updates abrufen
+  conflict_banner_op_title: "Git-%{op}-Konflikte (%{count})"
+  conflict_banner_resolved_title: "Alle %{op}-Konflikte gelöst — bereit zum Fortsetzen"
+  conflict_continue_op: "%{op} fortsetzen"
+  conflict_complete_merge: Merge abschließen
+  conflict_abort_op: "%{op} abbrechen"
+  op_rebase: Rebase
+  op_merge: Merge
+  op_cherry_pick: Cherry-Pick
+  op_revert: Revert
+  discard_confirm_title: "Änderungen an %{name} verwerfen?"
+  discard_confirm_tracked_body: Lokale Änderungen an dieser Datei werden auf die letzte committete Version zurückgesetzt. Dies kann nicht rückgängig gemacht werden.
+  discard_confirm_untracked_body: Diese Datei ist nicht verfolgt und wird dauerhaft von der Festplatte gelöscht. Dies kann nicht rückgängig gemacht werden.
+  discard_confirm_delete_btn: Dauerhaft löschen
+  branches_remote_title: Remote-Branches
+  branches_remote_badge: Remote
+  popover_more_branches: "+%{count} weitere…"
+  diff_load_error: "Diff konnte nicht geladen werden: %{error}"
+  commit_detail_load_error: "Commit-Details konnten nicht geladen werden: %{error}"
+  busy_refreshing: Git-Status wird aktualisiert…
+  busy_committing: Änderungen werden committet…
+  busy_pulling: Updates werden gepullt…
+  busy_pushing: Commits werden gepusht…
+  busy_checking_out: Branch wird gewechselt…
+  busy_discarding: Änderungen werden verworfen…
+  busy_resolving: Konflikt wird gelöst…
+  err_git_not_found: Git-Programm wurde im PATH nicht gefunden.
+  err_not_a_git_repo: Das Arbeitsbereichsverzeichnis liegt nicht in einem Git-Repository.
+  err_nothing_to_commit: Keine Arbeitsbereichsänderungen zum Committen vorhanden.
+  err_merge_conflict: "Git-Merge-Konflikte erkannt in: %{files}"
+  err_invalid_ref_name: "Ungültiger Git-Branch- oder Ref-Name: %{name}"
+  err_invalid_path: "Ungültiger Arbeitsbereichs-Dateipfad: %{path}"
+  err_no_remote: Kein Git-Remote konfiguriert. Fügen Sie zuerst origin unter Branches hinzu.
+  err_no_upstream: "Branch %{branch} hat keinen Upstream-Branch auf dem Remote."
+  err_detached_head: HEAD ist losgelöst. Wechseln oder erstellen Sie zuerst einen Branch.
+  err_no_commits_yet: Das Repository hat noch keine Commits. Erstellen Sie vor dem Pushen einen Commit.
+  err_missing_identity: Git-Autorenidentität ist nicht konfiguriert. Setzen Sie git config user.name und user.email.
+  err_non_fast_forward: Remote enthält neuere Commits. Bitte vor dem Pushen pullen.
+  err_auth_failed: "Git-Authentifizierung fehlgeschlagen: %{detail}"
+  err_in_progress_op: "Aktion kann nicht ausgeführt werden, solange ein Git-%{op} läuft."
+  err_invalid_remote_url: "Ungültige Git-Remote-URL: %{url}"
+  err_command_failed: "Git %{cmd} fehlgeschlagen: %{detail}"
+  err_io: "Git-E/A-Fehler: %{detail}"

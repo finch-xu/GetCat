@@ -2754,7 +2754,6 @@ git_workspace_ui:
   popover_quick_commit_placeholder: 輸入提交說明…
   popover_open_drawer: 在左側抽屜開啟完整管理 →
   popover_open_graph: Git 樹
-  rail_title: Git 版本管理
   rail_tooltip_dirty: "Git 版本管理（%{branch} · %{count} 項變更）"
   rail_tooltip_clean: "Git 版本管理（%{branch}）"
   rail_tooltip_conflicts: "Git 版本管理（%{branch} · %{count} 處衝突）"
@@ -2808,3 +2807,67 @@ git_workspace_ui:
   feedback_rebase_aborted: 已中止變基 / 合併。
   feedback_fetched: 已擷取遠端分支更新。
   feedback_sha_copied: "已複製 SHA %{sha}"
+  feedback_pushed: 推送成功。
+  feedback_up_to_date: 已是最新。
+  feedback_no_remote_fetch: 未設定遠端儲存庫，已重新整理本機 Git 狀態。
+  feedback_committed_push_failed: "已提交 %{sha}，但推送失敗：%{error}"
+  feedback_synced: 已與遠端同步。
+  feedback_pulled_push_failed: "已拉取遠端更新，但推送失敗：%{error}"
+  feedback_op_continued: "已繼續完成 %{op}。"
+  feedback_op_aborted: "已中止 %{op}。"
+  feedback_conflicts_aborted: 已清除衝突狀態。
+  publish_branch: 發布分支
+  publish_branch_tooltip: "將分支 %{branch} 發布至遠端並設定上游分支"
+  detached_head_badge: 分離 HEAD
+  detached_head_tooltip: 目前處於分離 HEAD 狀態，請先切換或建立分支後再拉取或推送
+  disabled_no_remote: 未設定遠端儲存庫，請先在「分支」分頁新增遠端 origin
+  disabled_detached_head: 分離 HEAD 狀態下無法使用，請先切換至分支
+  disabled_unborn_push: 請先建立首次提交後再推送
+  disabled_in_progress: 請先完成或中止目前進行中的 Git 操作
+  topbar_sync_pull: "拉取 %{count} 個遠端提交"
+  topbar_sync_push: "推送 %{count} 個本機提交"
+  topbar_sync_publish: "將分支 %{branch} 發布至遠端"
+  topbar_sync_both: "同步：拉取 %{behind} 個提交並推送 %{ahead} 個提交"
+  topbar_sync_fetch: 擷取遠端更新
+  conflict_banner_op_title: "Git %{op} 衝突（%{count}）"
+  conflict_banner_resolved_title: "所有 %{op} 衝突皆已解決，可繼續操作"
+  conflict_continue_op: "繼續 %{op}"
+  conflict_complete_merge: 完成合併
+  conflict_abort_op: "中止 %{op}"
+  op_rebase: 變基
+  op_merge: 合併
+  op_cherry_pick: 揀選
+  op_revert: 還原
+  discard_confirm_title: "確定放棄 %{name} 的變更？"
+  discard_confirm_tracked_body: 此操作會將該檔案的本機修改還原至上次提交的版本，且無法復原。
+  discard_confirm_untracked_body: 該檔案尚未受 Git 追蹤，放棄後將從磁碟永久刪除，且無法復原。
+  discard_confirm_delete_btn: 永久刪除
+  branches_remote_title: 遠端分支
+  branches_remote_badge: 遠端
+  popover_more_branches: "還有 %{count} 個分支…"
+  diff_load_error: "載入對比失敗：%{error}"
+  commit_detail_load_error: "載入提交詳情失敗：%{error}"
+  busy_refreshing: 正在重新整理 Git 狀態…
+  busy_committing: 正在提交變更…
+  busy_pulling: 正在拉取更新…
+  busy_pushing: 正在推送提交…
+  busy_checking_out: 正在切換分支…
+  busy_discarding: 正在放棄變更…
+  busy_resolving: 正在處理衝突…
+  err_git_not_found: 未在 PATH 中找到 git 執行檔。
+  err_not_a_git_repo: 目前工作區目錄不在 Git 儲存庫內。
+  err_nothing_to_commit: 目前工作區沒有可提交的變更。
+  err_merge_conflict: "偵測到 Git 合併衝突：%{files}"
+  err_invalid_ref_name: "無效的 Git 分支或參照名稱：%{name}"
+  err_invalid_path: "無效的工作區檔案路徑：%{path}"
+  err_no_remote: 未設定 Git 遠端儲存庫，請先在「分支」分頁新增遠端 origin。
+  err_no_upstream: "分支 %{branch} 在遠端尚無對應的上游分支。"
+  err_detached_head: 目前處於分離 HEAD 狀態，請先切換或建立分支。
+  err_no_commits_yet: 儲存庫尚無任何提交，請先建立提交後再推送。
+  err_missing_identity: 未設定 Git 作者資訊，請先設定 git config user.name 與 user.email。
+  err_non_fast_forward: 遠端包含較新的提交，請先拉取後再推送。
+  err_auth_failed: "Git 驗證失敗：%{detail}"
+  err_in_progress_op: "目前正在進行 Git %{op}，無法執行此操作。"
+  err_invalid_remote_url: "無效的 Git 遠端位址：%{url}"
+  err_command_failed: "Git %{cmd} 執行失敗：%{detail}"
+  err_io: "Git I/O 錯誤：%{detail}"

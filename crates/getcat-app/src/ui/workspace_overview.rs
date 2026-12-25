@@ -1719,7 +1719,29 @@ impl Workspace {
             .unwrap_or_else(|| fallback_branch.into());
         let ahead = status.map_or(0, |s| s.ahead);
         let behind = status.map_or(0, |s| s.behind);
-        let has_conflicts = status.is_some_and(|s| s.has_conflicts);
+        let is_detached = status.is_some_and(|s| s.is_detached);
+        let has_conflicts = git.has_active_conflicts();
+        let can_pull = git.can_pull();
+        let can_push = git.can_push();
+        let needs_publish = git.needs_publish();
+        let pull_tooltip = git
+            .pull_disabled_reason()
+            .unwrap_or_else(|| tr!("collab_tools_ui.git.pull"));
+        let push_label: SharedString = if needs_publish {
+            tr!("git_workspace_ui.publish_branch")
+        } else {
+            tr!("collab_tools_ui.git.push")
+        };
+        let push_tooltip = git.push_disabled_reason().unwrap_or_else(|| {
+            if needs_publish {
+                tr!(
+                    "git_workspace_ui.publish_branch_tooltip",
+                    branch = branch.clone()
+                )
+            } else {
+                tr!("collab_tools_ui.git.push")
+            }
+        });
         let entries = status.map(|s| s.entries.as_slice()).unwrap_or(&[]);
         let commit_empty = git.commit_input.read(cx).value().trim().is_empty();
 
@@ -1835,6 +1857,13 @@ impl Workspace {
                             )
                             .child(section_label(tr!("collab_tools_ui.git.card_title"), cx))
                             .child(Tag::info().xsmall().child(branch))
+                            .when(is_detached, |r| {
+                                r.child(
+                                    Tag::warning()
+                                        .xsmall()
+                                        .child(tr!("git_workspace_ui.detached_head_badge")),
+                                )
+                            })
                             .when(ahead > 0, |r| {
                                 r.child(
                                     Tag::success()
@@ -1859,7 +1888,7 @@ impl Workspace {
                             .accessibility_label(tr!("collab_tools_ui.git.refresh"))
                             .tooltip(tr!("collab_tools_ui.git.refresh"))
                             .on_click(cx.listener(|this, _, _, cx| {
-                                this.refresh_overview_git_status(cx);
+                                this.git_fetch_and_refresh(cx);
                             })),
                     ),
             )
@@ -1937,7 +1966,13 @@ impl Workspace {
                         Button::new("overview-git-commit")
                             .primary()
                             .small()
-                            .disabled(is_busy || read_only || commit_empty)
+                            .disabled(
+                                is_busy
+                                    || read_only
+                                    || commit_empty
+                                    || entries.is_empty()
+                                    || has_conflicts,
+                            )
                             .label(tr!("collab_tools_ui.git.commit"))
                             .accessibility_label(tr!("collab_tools_ui.git.commit"))
                             .on_click(cx.listener(|this, _, window, cx| {
@@ -1954,10 +1989,11 @@ impl Workspace {
                             .outline()
                             .xsmall()
                             .flex_1()
-                            .disabled(is_busy || read_only)
+                            .disabled(is_busy || read_only || !can_pull)
                             .icon(Icon::new(IconName::ArrowDown).size_3())
                             .label(tr!("collab_tools_ui.git.pull"))
-                            .accessibility_label(tr!("collab_tools_ui.git.pull"))
+                            .accessibility_label(pull_tooltip.clone())
+                            .tooltip(pull_tooltip)
                             .on_click(cx.listener(|this, _, window, cx| {
                                 this.git_pull_overview(window, cx);
                             })),
@@ -1967,10 +2003,11 @@ impl Workspace {
                             .outline()
                             .xsmall()
                             .flex_1()
-                            .disabled(is_busy || read_only)
+                            .disabled(is_busy || read_only || !can_push)
                             .icon(Icon::new(IconName::ArrowUp).size_3())
-                            .label(tr!("collab_tools_ui.git.push"))
-                            .accessibility_label(tr!("collab_tools_ui.git.push"))
+                            .label(push_label)
+                            .accessibility_label(push_tooltip.clone())
+                            .tooltip(push_tooltip)
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.git_push_overview(cx);
                             })),

@@ -1767,29 +1767,43 @@ pub fn start_external_watcher(workspace: Entity<Workspace>, window: &mut Window,
             let reload_target = cx.update(|cx| {
                 let h = cx.try_global::<WorkspacesHandle>()?;
                 let active = h.registry.active()?;
-                Some((active.layout(&h.app_root), active.shared_root(&h.app_root)))
+                Some(GitSharedReloadTarget {
+                    workspace_id: active.local_state_id,
+                    layout: active.layout(&h.app_root),
+                    shared_root: active.shared_root(&h.app_root),
+                    keystore: h.keystore.clone(),
+                })
             });
-            let Some((layout, shared)) = reload_target else {
+            let Some(target) = reload_target else {
                 break;
             };
-            let (loaded, branch) = cx
+            let data = cx
                 .background_spawn(async move {
-                    let loaded = load_all(&layout);
-                    let branch = git::current_git_branch(&shared);
-                    (loaded, branch)
+                    let loaded = load_all(&target.layout);
+                    let branch = git::current_git_branch(&target.shared_root);
+                    let (team_secrets, team_vault_state) = load_team_secrets_silent(
+                        &target.layout,
+                        loaded.workspace_meta.as_ref(),
+                        target.workspace_id,
+                        &target.keystore,
+                    );
+                    GitSharedReloadData {
+                        workspace_id: target.workspace_id,
+                        layout: target.layout,
+                        loaded,
+                        branch,
+                        team_secrets,
+                        team_vault_state,
+                    }
                 })
                 .await;
             cx.update(|cx| {
-                if cx.has_global::<WorkspacesHandle>() {
-                    let h = cx.global_mut::<WorkspacesHandle>();
-                    h.git_branch = branch;
-                    h.load_errors = loaded.errors.clone();
-                    h.external_change_pending = true;
-                    if let Some(meta) = loaded.workspace_meta.clone() {
-                        h.policy_verification = meta.verify_policy();
-                        h.active_meta = Some(meta);
-                    }
+                if handle(cx).and_then(|h| h.registry.active_workspace_id)
+                    != Some(data.workspace_id)
+                {
+                    return;
                 }
+                let loaded = apply_handle_reload_meta(data, true, cx);
                 let _ = window_handle.update(cx, |_, window, cx| {
                     apply_shared_reload(loaded, workspace.clone(), window, cx);
                     workspace.update(cx, |ws, cx| ws.refresh_overview_git_status(cx));
@@ -1803,6 +1817,84 @@ pub fn start_external_watcher(workspace: Entity<Workspace>, window: &mut Window,
     hm._watcher_task = Some(task);
 }
 
+/// Snapshot of active workspace paths and keystore captured on the UI thread before running a
+/// background Git reload so disk reads and team-secret decryption never block the UI thread.
+pub(crate) struct GitSharedReloadTarget {
+    workspace_id: Ulid,
+    layout: Layout,
+    shared_root: PathBuf,
+    keystore: Arc<OsKeyStore>,
+}
+
+/// Background-loaded shared workspace files ready to apply in-place on the UI thread.
+pub(crate) struct GitSharedReloadData {
+    workspace_id: Ulid,
+    layout: Layout,
+    loaded: Loaded,
+    branch: Option<String>,
+    team_secrets: TeamSecrets,
+    team_vault_state: VaultUnlockState,
+}
+
+/// Captures the active workspace reload target on the UI thread before spawning background Git work.
+pub(crate) fn prepare_shared_reload(cx: &App) -> Option<GitSharedReloadTarget> {
+    let h = handle(cx)?;
+    let active = h.registry.active()?;
+    Some(GitSharedReloadTarget {
+        workspace_id: active.local_state_id,
+        layout: active.layout(&h.app_root),
+        shared_root: active.shared_root(&h.app_root),
+        keystore: h.keystore.clone(),
+    })
+}
+
+/// Runs read-only disk reload, branch detection, and silent team-secret decryption on a background thread.
+pub(crate) fn load_shared_reload_bg(target: GitSharedReloadTarget) -> GitSharedReloadData {
+    let loaded = getcat_core::store::disk::load_all_readonly(&target.layout);
+    let branch = git::current_git_branch(&target.shared_root);
+    let (team_secrets, team_vault_state) = load_team_secrets_silent(
+        &target.layout,
+        loaded.workspace_meta.as_ref(),
+        target.workspace_id,
+        &target.keystore,
+    );
+    GitSharedReloadData {
+        workspace_id: target.workspace_id,
+        layout: target.layout,
+        loaded,
+        branch,
+        team_secrets,
+        team_vault_state,
+    }
+}
+
+fn apply_handle_reload_meta(
+    data: GitSharedReloadData,
+    mark_external_pending: bool,
+    cx: &mut App,
+) -> Loaded {
+    if cx.has_global::<WorkspacesHandle>() {
+        let meta_path = data.layout.workspace_meta_path();
+        let has_meta_err = data.loaded.errors.iter().any(|e| e.path == meta_path);
+        let h = cx.global_mut::<WorkspacesHandle>();
+        h.git_branch = data.branch;
+        h.load_errors = data.loaded.errors.clone();
+        if mark_external_pending {
+            h.external_change_pending = true;
+        }
+        if let Some(meta) = data.loaded.workspace_meta.clone() {
+            h.policy_verification = meta.verify_policy();
+            h.active_meta = Some(meta);
+        } else if !has_meta_err {
+            h.active_meta = None;
+            h.policy_verification = PolicyVerification::Unsigned;
+        }
+        h.team_secrets = data.team_secrets;
+        h.team_vault_state = data.team_vault_state;
+    }
+    data.loaded
+}
+
 /// Updates the cached `git_branch` for the active workspace (e.g. after checkout or commit).
 pub(crate) fn update_active_git_branch(branch: Option<String>, cx: &mut App) {
     if cx.has_global::<WorkspacesHandle>() {
@@ -1813,34 +1905,18 @@ pub(crate) fn update_active_git_branch(branch: Option<String>, cx: &mut App) {
     }
 }
 
-/// Reloads shared workspace files (collections, variables, requests, conflict errors, and
-/// `git_branch`) from disk after a Git operation (`pull`, `checkout`, `discard`, conflict resolve).
-///
-/// Takes `&mut Workspace` directly because callers run inside `Workspace` async update callbacks
-/// where `Workspace` is already leased from GPUI's entity map (calling `workspace.update(...)`
-/// would trigger a re-entrant entity lease panic).
-pub(crate) fn reload_active_shared_after_git_op(
+/// Applies background-loaded shared workspace files in-place after a Git operation without
+/// blocking the UI thread or re-entering `Workspace::update`.
+pub(crate) fn apply_git_reload_in_place(
+    data: GitSharedReloadData,
     ws: &mut Workspace,
     window: &mut Window,
     cx: &mut Context<Workspace>,
 ) {
-    let Some((layout, shared)) = handle(cx).and_then(|h| {
-        let active = h.registry.active()?;
-        Some((active.layout(&h.app_root), active.shared_root(&h.app_root)))
-    }) else {
+    if handle(cx).and_then(|h| h.registry.active_workspace_id) != Some(data.workspace_id) {
         return;
-    };
-    let loaded = getcat_core::store::disk::load_all_readonly(&layout);
-    let branch = git::current_git_branch(&shared);
-    if cx.has_global::<WorkspacesHandle>() {
-        let h = cx.global_mut::<WorkspacesHandle>();
-        h.git_branch = branch;
-        h.load_errors = loaded.errors.clone();
-        if let Some(meta) = loaded.workspace_meta.clone() {
-            h.policy_verification = meta.verify_policy();
-            h.active_meta = Some(meta);
-        }
     }
+    let loaded = apply_handle_reload_meta(data, false, cx);
     apply_shared_reload_in_place(loaded, ws, window, cx);
 }
 
@@ -1861,8 +1937,19 @@ fn apply_shared_reload_in_place(
     window: &mut Window,
     cx: &mut Context<Workspace>,
 ) {
-    let persist_vars = store::store(cx)
-        .is_none_or(|st| variables::should_persist(&st.layout().variables_path(), &loaded.errors));
+    let layout_opt = store::store(cx).map(|st| st.layout().clone());
+    let has_vars_err = layout_opt.as_ref().is_some_and(|l| {
+        let vars_p = l.variables_path();
+        let globals_p = l.globals_path();
+        let envs_dir = l.environments_dir();
+        loaded
+            .errors
+            .iter()
+            .any(|e| e.path == vars_p || e.path == globals_p || e.path.starts_with(&envs_dir))
+    });
+    let persist_vars = layout_opt
+        .as_ref()
+        .is_none_or(|l| variables::should_persist(&l.variables_path(), &loaded.errors));
     if let Some(mut vars_loaded) = loaded.variables.take() {
         // Preserve currently selected environment in memory across external file reloads.
         let prev_active = variables::variables(cx).active_environment;
@@ -1870,12 +1957,25 @@ fn apply_shared_reload_in_place(
             vars_loaded.active_environment = prev_active;
         }
         variables::install(cx, Some(vars_loaded), persist_vars);
+    } else if !has_vars_err {
+        variables::install(cx, None, persist_vars);
     }
-    let persist_tree = store::store(cx).is_none_or(|st| {
-        variables::should_persist(&st.layout().collections_path(), &loaded.errors)
+
+    let has_cols_err = layout_opt.as_ref().is_some_and(|l| {
+        let cols_p = l.collections_path();
+        let folders_dir = l.folders_dir();
+        loaded
+            .errors
+            .iter()
+            .any(|e| e.path == cols_p || e.path.starts_with(&folders_dir))
     });
+    let persist_tree = layout_opt
+        .as_ref()
+        .is_none_or(|l| variables::should_persist(&l.collections_path(), &loaded.errors));
     if let Some(tree) = loaded.collections.take() {
         collections::install(cx, Some(tree), persist_tree);
+    } else if !has_cols_err {
+        collections::install(cx, None, persist_tree);
     }
     ws.refresh_shared_from_disk(loaded.requests, window, cx);
     if cx.has_global::<WorkspacesHandle>() {
@@ -2132,6 +2232,19 @@ pub fn inspect_external_directory(
     let h = handle(cx).ok_or(WorkspaceError::AdminRequired)?;
     h.manager
         .inspect_external_dir(&h.registry, dir, &h.public_identity)
+}
+
+/// Captures a cheap clone of workspace manager/registry/identity so directory inspection can run
+/// off the UI thread on `background_spawn`.
+pub(crate) fn inspect_external_dir_snapshot(
+    cx: &App,
+) -> Option<(WorkspaceManager, WorkspaceRegistry, PublicIdentity)> {
+    let h = handle(cx)?;
+    Some((
+        h.manager.clone(),
+        h.registry.clone(),
+        h.public_identity.clone(),
+    ))
 }
 
 /// Asynchronously probes a remote S3/OSS/WebDAV storage location (read-only `LIST` + optional

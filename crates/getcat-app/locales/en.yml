@@ -2754,7 +2754,6 @@ git_workspace_ui:
   popover_quick_commit_placeholder: Commit message…
   popover_open_drawer: Open Full Git Drawer →
   popover_open_graph: Git Graph
-  rail_title: Git Source Control
   rail_tooltip_dirty: "Git Source Control (%{branch} · %{count} changes)"
   rail_tooltip_clean: "Git Source Control (%{branch})"
   rail_tooltip_conflicts: "Git Source Control (%{branch} · %{count} conflicts)"
@@ -2808,3 +2807,67 @@ git_workspace_ui:
   feedback_rebase_aborted: Rebase / merge aborted.
   feedback_fetched: Fetched remote updates.
   feedback_sha_copied: "Copied SHA %{sha}"
+  feedback_pushed: Pushed successfully.
+  feedback_up_to_date: Up to date.
+  feedback_no_remote_fetch: No remote configured — refreshed local Git status.
+  feedback_committed_push_failed: "Committed %{sha}, but push failed: %{error}"
+  feedback_synced: Synced with remote.
+  feedback_pulled_push_failed: "Pulled updates, but push failed: %{error}"
+  feedback_op_continued: "Continued %{op} successfully."
+  feedback_op_aborted: "Aborted %{op}."
+  feedback_conflicts_aborted: Conflicts cleared.
+  publish_branch: Publish
+  publish_branch_tooltip: "Publish branch %{branch} to remote and set upstream"
+  detached_head_badge: Detached
+  detached_head_tooltip: HEAD is detached — switch to or create a branch to push or pull
+  disabled_no_remote: No remote configured — add a remote origin in Branches
+  disabled_detached_head: Unavailable on detached HEAD — switch to a branch first
+  disabled_unborn_push: Create an initial commit before pushing
+  disabled_in_progress: Finish or abort the active Git operation first
+  topbar_sync_pull: "Pull %{count} incoming commits"
+  topbar_sync_push: "Push %{count} outgoing commits"
+  topbar_sync_publish: "Publish branch %{branch} to remote"
+  topbar_sync_both: "Sync: pull %{behind} and push %{ahead}"
+  topbar_sync_fetch: Fetch remote updates
+  conflict_banner_op_title: "Git %{op} conflicts (%{count})"
+  conflict_banner_resolved_title: "All %{op} conflicts resolved — ready to continue"
+  conflict_continue_op: "Continue %{op}"
+  conflict_complete_merge: Complete Merge
+  conflict_abort_op: "Abort %{op}"
+  op_rebase: rebase
+  op_merge: merge
+  op_cherry_pick: cherry-pick
+  op_revert: revert
+  discard_confirm_title: "Discard changes to %{name}?"
+  discard_confirm_tracked_body: This will revert local edits to this file back to the last committed version. This cannot be undone.
+  discard_confirm_untracked_body: This file is untracked and will be permanently deleted from disk. This cannot be undone.
+  discard_confirm_delete_btn: Delete Permanently
+  branches_remote_title: Remote Branches
+  branches_remote_badge: Remote
+  popover_more_branches: "+%{count} more…"
+  diff_load_error: "Failed to load diff: %{error}"
+  commit_detail_load_error: "Failed to load commit details: %{error}"
+  busy_refreshing: Refreshing Git status…
+  busy_committing: Committing changes…
+  busy_pulling: Pulling updates…
+  busy_pushing: Pushing commits…
+  busy_checking_out: Switching branch…
+  busy_discarding: Discarding changes…
+  busy_resolving: Resolving conflict…
+  err_git_not_found: Git executable was not found in PATH.
+  err_not_a_git_repo: Workspace directory is not inside a Git repository.
+  err_nothing_to_commit: No workspace changes to commit.
+  err_merge_conflict: "Git merge conflicts detected in: %{files}"
+  err_invalid_ref_name: "Invalid Git branch or ref name: %{name}"
+  err_invalid_path: "Invalid workspace file path: %{path}"
+  err_no_remote: No Git remote is configured. Add a remote origin in the Branches tab first.
+  err_no_upstream: "Branch %{branch} has no upstream branch on the remote."
+  err_detached_head: HEAD is detached. Switch to or create a branch first.
+  err_no_commits_yet: Repository has no commits yet. Create a commit before pushing.
+  err_missing_identity: Git author identity is not configured. Set git config user.name and user.email first.
+  err_non_fast_forward: Remote contains newer commits. Pull before pushing.
+  err_auth_failed: "Git authentication failed: %{detail}"
+  err_in_progress_op: "Cannot complete this action while a Git %{op} is in progress."
+  err_invalid_remote_url: "Invalid Git remote URL: %{url}"
+  err_command_failed: "Git %{cmd} failed: %{detail}"
+  err_io: "Git I/O error: %{detail}"

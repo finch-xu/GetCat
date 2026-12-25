@@ -23,15 +23,15 @@ use getcat_core::model::{
     now_ms,
 };
 use getcat_core::store::Loaded;
-use getcat_core::workspace::WorkspaceStorage;
 use getcat_core::workspace::git::{
     ConflictSide, GitBranchInfo, GitChangeKind, GitCommitDetail, GitDirInspection, GitEntityDiff,
-    GitGraphCommitRow, GitWorkspaceStatus, git_checkout_branch, git_commit_detail,
-    git_commit_workspace, git_create_branch, git_diff_entity, git_discard_entry, git_fetch,
-    git_list_branches, git_log_graph, git_pull_rebase, git_push, git_rebase_abort,
-    git_rebase_continue, git_resolve_conflict, git_set_remote_origin, git_status_detailed,
-    inspect_git_dir, is_rebase_in_progress, suggest_commit_message,
+    GitGraphCommitRow, GitInProgressOp, GitOpError, GitWorkspaceStatus, git_abort_in_progress,
+    git_checkout_branch, git_commit_detail, git_commit_workspace, git_continue_in_progress,
+    git_create_branch, git_diff_entity, git_discard_entry, git_fetch, git_list_branches,
+    git_log_graph, git_pull_rebase, git_push, git_resolve_conflict, git_set_remote_origin,
+    git_status_detailed, inspect_git_dir, suggest_commit_message,
 };
+use getcat_core::workspace::{WorkspaceStorage, WorkspaceSyncConfig};
 use gpui_kit::component::{
     ActiveTheme, Disableable, Icon, IconName, IndexPath, Placement, Sizable, TITLE_BAR_HEIGHT,
     Theme, ThemeMode, TitleBar, WindowExt,
@@ -45,6 +45,7 @@ use gpui_kit::component::{
     h_flex,
     input::{Escape, Input, InputEvent, InputState},
     menu::{DropdownMenu as _, PopupMenuItem},
+    popover::PopoverState,
     resizable::{ResizableState, resizable_panel},
     select::{Select, SelectState},
     tooltip::Tooltip,
@@ -206,16 +207,102 @@ pub(crate) enum GitBusyOp {
     Resolving,
 }
 
+/// Returns a localized human-readable name for a paused multi-step Git operation.
+pub(crate) fn localized_git_op_name(op: GitInProgressOp) -> SharedString {
+    match op {
+        GitInProgressOp::Rebase => tr!("git_workspace_ui.op_rebase"),
+        GitInProgressOp::Merge => tr!("git_workspace_ui.op_merge"),
+        GitInProgressOp::CherryPick => tr!("git_workspace_ui.op_cherry_pick"),
+        GitInProgressOp::Revert => tr!("git_workspace_ui.op_revert"),
+        GitInProgressOp::None => "git".into(),
+    }
+}
+
+/// Returns a localized busy status string for the active Git operation.
+pub(crate) fn git_busy_label(op: GitBusyOp) -> SharedString {
+    match op {
+        GitBusyOp::Refreshing => tr!("git_workspace_ui.busy_refreshing"),
+        GitBusyOp::Committing => tr!("git_workspace_ui.busy_committing"),
+        GitBusyOp::Pulling => tr!("git_workspace_ui.busy_pulling"),
+        GitBusyOp::Pushing => tr!("git_workspace_ui.busy_pushing"),
+        GitBusyOp::CheckingOut => tr!("git_workspace_ui.busy_checking_out"),
+        GitBusyOp::Discarding => tr!("git_workspace_ui.busy_discarding"),
+        GitBusyOp::Resolving => tr!("git_workspace_ui.busy_resolving"),
+    }
+}
+
+/// Formats a structured [`GitOpError`] into a localized user-facing message.
+pub(crate) fn format_git_error(err: &GitOpError) -> SharedString {
+    match err {
+        GitOpError::GitNotFound => tr!("git_workspace_ui.err_git_not_found"),
+        GitOpError::NotAGitRepo => tr!("git_workspace_ui.err_not_a_git_repo"),
+        GitOpError::EmptyCommitMessage => tr!("collab_tools_ui.git.empty_commit_message"),
+        GitOpError::NothingToCommit => tr!("git_workspace_ui.err_nothing_to_commit"),
+        GitOpError::MergeConflict(files) => {
+            tr!(
+                "git_workspace_ui.err_merge_conflict",
+                files = files.join(", ")
+            )
+        }
+        GitOpError::InvalidRefName(name) => {
+            tr!(
+                "git_workspace_ui.err_invalid_ref_name",
+                name = name.as_str()
+            )
+        }
+        GitOpError::InvalidPath(path) => {
+            tr!("git_workspace_ui.err_invalid_path", path = path.as_str())
+        }
+        GitOpError::NoRemoteConfigured => tr!("git_workspace_ui.err_no_remote"),
+        GitOpError::NoUpstreamBranch(branch) => {
+            tr!("git_workspace_ui.err_no_upstream", branch = branch.as_str())
+        }
+        GitOpError::DetachedHead => tr!("git_workspace_ui.err_detached_head"),
+        GitOpError::NoCommitsYet => tr!("git_workspace_ui.err_no_commits_yet"),
+        GitOpError::MissingIdentity => tr!("git_workspace_ui.err_missing_identity"),
+        GitOpError::NonFastForward => tr!("git_workspace_ui.err_non_fast_forward"),
+        GitOpError::AuthFailed(detail) => {
+            tr!("git_workspace_ui.err_auth_failed", detail = detail.as_str())
+        }
+        GitOpError::InProgressOperation(op) => {
+            let localized = match op.as_str() {
+                "rebase" => localized_git_op_name(GitInProgressOp::Rebase),
+                "merge" => localized_git_op_name(GitInProgressOp::Merge),
+                "cherry-pick" => localized_git_op_name(GitInProgressOp::CherryPick),
+                "revert" => localized_git_op_name(GitInProgressOp::Revert),
+                other => other.to_string().into(),
+            };
+            tr!("git_workspace_ui.err_in_progress_op", op = localized)
+        }
+        GitOpError::InvalidRemoteUrl(url) => {
+            tr!(
+                "git_workspace_ui.err_invalid_remote_url",
+                url = url.as_str()
+            )
+        }
+        GitOpError::CommandFailed { cmd, stderr } => tr!(
+            "git_workspace_ui.err_command_failed",
+            cmd = cmd.as_str(),
+            detail = stderr.as_str()
+        ),
+        GitOpError::Io(io_err) => {
+            tr!("git_workspace_ui.err_io", detail = io_err.to_string())
+        }
+    }
+}
+
 /// Shared async Git state driving TitleBar capsule, Quick Popover, Left Rail badge, Git Drawer,
 /// and Workspace Overview Git Sync card from a single source of truth.
 pub(crate) struct OverviewGitState {
     pub(crate) workspace_dir: Option<PathBuf>,
     pub(crate) status: Option<GitWorkspaceStatus>,
     pub(crate) inspection: Option<GitDirInspection>,
+    pub(crate) in_progress_op: GitInProgressOp,
     pub(crate) rebase_in_progress: bool,
     pub(crate) branches: Vec<GitBranchInfo>,
     pub(crate) commits: Rc<Vec<GitGraphCommitRow>>,
     pub(crate) busy: Option<GitBusyOp>,
+    pub(crate) pending_refresh: bool,
     pub(crate) feedback: Option<Result<SharedString, SharedString>>,
     pub(crate) drawer_tab: GitDrawerTab,
     pub(crate) diff_pane_open: bool,
@@ -224,17 +311,91 @@ pub(crate) struct OverviewGitState {
     pub(crate) graph_scope_only: bool,
     pub(crate) selected_item: Option<SelectedGitItem>,
     pub(crate) entity_diff: Option<Rc<GitEntityDiff>>,
+    pub(crate) entity_diff_error: Option<SharedString>,
     pub(crate) commit_detail: Option<Rc<GitCommitDetail>>,
+    pub(crate) commit_detail_error: Option<SharedString>,
     pub(crate) commit_input: Entity<InputState>,
     pub(crate) quick_commit_input: Entity<InputState>,
     pub(crate) branch_search_input: Entity<InputState>,
     pub(crate) new_branch_input: Entity<InputState>,
     pub(crate) graph_filter_input: Entity<InputState>,
     pub(crate) remote_origin_input: Entity<InputState>,
+    pub(crate) synced_remote_origin: Option<String>,
+    pub(crate) remote_origin_needs_sync: bool,
+    pub(crate) active_quick_popover: Rc<RefCell<Option<WeakEntity<PopoverState>>>>,
     pub(crate) graph_scroll: UniformListScrollHandle,
     pub(crate) raw_diff_scroll: UniformListScrollHandle,
     task: Option<Task<()>>,
     detail_task: Option<Task<()>>,
+}
+
+impl OverviewGitState {
+    pub(crate) fn has_active_conflicts(&self) -> bool {
+        self.status.as_ref().is_some_and(|s| s.has_conflicts) || self.in_progress_op.is_active()
+    }
+
+    pub(crate) fn needs_publish(&self) -> bool {
+        self.status
+            .as_ref()
+            .is_some_and(|s| s.has_remote && !s.has_upstream && !s.is_detached && !s.is_unborn)
+    }
+
+    pub(crate) fn can_pull(&self) -> bool {
+        self.pull_disabled_reason().is_none()
+    }
+
+    pub(crate) fn can_push(&self) -> bool {
+        self.push_disabled_reason().is_none()
+    }
+
+    pub(crate) fn can_commit_and_push(&self) -> bool {
+        self.commit_and_push_disabled_reason().is_none()
+    }
+
+    pub(crate) fn pull_disabled_reason(&self) -> Option<SharedString> {
+        if self.has_active_conflicts() {
+            return Some(tr!("git_workspace_ui.disabled_in_progress"));
+        }
+        let s = self.status.as_ref()?;
+        if !s.has_remote {
+            return Some(tr!("git_workspace_ui.disabled_no_remote"));
+        }
+        if s.is_detached {
+            return Some(tr!("git_workspace_ui.disabled_detached_head"));
+        }
+        None
+    }
+
+    pub(crate) fn push_disabled_reason(&self) -> Option<SharedString> {
+        if self.has_active_conflicts() {
+            return Some(tr!("git_workspace_ui.disabled_in_progress"));
+        }
+        let s = self.status.as_ref()?;
+        if !s.has_remote {
+            return Some(tr!("git_workspace_ui.disabled_no_remote"));
+        }
+        if s.is_detached {
+            return Some(tr!("git_workspace_ui.disabled_detached_head"));
+        }
+        if s.is_unborn {
+            return Some(tr!("git_workspace_ui.disabled_unborn_push"));
+        }
+        None
+    }
+
+    pub(crate) fn commit_and_push_disabled_reason(&self) -> Option<SharedString> {
+        if self.has_active_conflicts() {
+            return Some(tr!("git_workspace_ui.disabled_in_progress"));
+        }
+        let s = self.status.as_ref()?;
+        if !s.has_remote {
+            return Some(tr!("git_workspace_ui.disabled_no_remote"));
+        }
+        if s.is_detached {
+            return Some(tr!("git_workspace_ui.disabled_detached_head"));
+        }
+        None
+    }
 }
 
 /// What the History panel shows: running items and history together, or either alone.
@@ -616,10 +777,12 @@ impl Workspace {
             workspace_dir: None,
             status: None,
             inspection: None,
+            in_progress_op: GitInProgressOp::None,
             rebase_in_progress: false,
             branches: Vec::new(),
             commits: Rc::new(Vec::new()),
             busy: None,
+            pending_refresh: false,
             feedback: None,
             drawer_tab: GitDrawerTab::Changes,
             diff_pane_open: true,
@@ -628,7 +791,9 @@ impl Workspace {
             graph_scope_only: true,
             selected_item: None,
             entity_diff: None,
+            entity_diff_error: None,
             commit_detail: None,
+            commit_detail_error: None,
             commit_input: cx.new(|cx| {
                 InputState::new(window, cx)
                     .placeholder(tr!("collab_tools_ui.git.commit_placeholder"))
@@ -653,6 +818,9 @@ impl Workspace {
                 InputState::new(window, cx)
                     .placeholder(tr!("git_workspace_ui.branches_origin_placeholder"))
             }),
+            synced_remote_origin: None,
+            remote_origin_needs_sync: false,
+            active_quick_popover: Rc::new(RefCell::new(None)),
             graph_scroll: UniformListScrollHandle::new(),
             raw_diff_scroll: UniformListScrollHandle::new(),
             task: None,
@@ -933,9 +1101,6 @@ impl Workspace {
         for input in [
             ws.overview_git.branch_search_input.clone(),
             ws.overview_git.graph_filter_input.clone(),
-            ws.overview_git.commit_input.clone(),
-            ws.overview_git.quick_commit_input.clone(),
-            ws.overview_git.remote_origin_input.clone(),
         ] {
             ws._subs
                 .push(cx.subscribe(&input, |_, _, ev: &InputEvent, cx| {
@@ -944,6 +1109,61 @@ impl Workspace {
                     }
                 }));
         }
+        let commit_input = ws.overview_git.commit_input.clone();
+        ws._subs.push(cx.subscribe_in(
+            &commit_input,
+            window,
+            |this, _, ev: &InputEvent, window, cx| match ev {
+                InputEvent::Change => cx.notify(),
+                InputEvent::PressEnter {
+                    secondary: false, ..
+                } => {
+                    let has_entries = this
+                        .overview_git
+                        .status
+                        .as_ref()
+                        .is_some_and(|s| !s.entries.is_empty());
+                    if has_entries && !this.overview_git.has_active_conflicts() {
+                        this.git_commit_with_options(false, false, window, cx);
+                    }
+                }
+                _ => {}
+            },
+        ));
+        let quick_commit_input = ws.overview_git.quick_commit_input.clone();
+        ws._subs.push(cx.subscribe_in(
+            &quick_commit_input,
+            window,
+            |this, _, ev: &InputEvent, window, cx| match ev {
+                InputEvent::Change => cx.notify(),
+                InputEvent::PressEnter {
+                    secondary: false, ..
+                } => {
+                    let has_entries = this
+                        .overview_git
+                        .status
+                        .as_ref()
+                        .is_some_and(|s| !s.entries.is_empty());
+                    if has_entries && !this.overview_git.has_active_conflicts() {
+                        this.git_commit_with_options(true, false, window, cx);
+                    }
+                }
+                _ => {}
+            },
+        ));
+        let remote_origin_input = ws.overview_git.remote_origin_input.clone();
+        ws._subs.push(cx.subscribe(
+            &remote_origin_input,
+            |this, _, ev: &InputEvent, cx| match ev {
+                InputEvent::Change => cx.notify(),
+                InputEvent::PressEnter {
+                    secondary: false, ..
+                } => {
+                    this.git_save_remote_origin_action(cx);
+                }
+                _ => {}
+            },
+        ));
         let new_branch_input = ws.overview_git.new_branch_input.clone();
         ws._subs.push(cx.subscribe_in(
             &new_branch_input,
@@ -4278,16 +4498,33 @@ impl Workspace {
         self.overview_git.workspace_dir = None;
         self.overview_git.status = None;
         self.overview_git.inspection = None;
+        self.overview_git.in_progress_op = GitInProgressOp::None;
         self.overview_git.rebase_in_progress = false;
         self.overview_git.branches.clear();
         self.overview_git.commits = Rc::new(Vec::new());
         self.overview_git.busy = None;
+        self.overview_git.pending_refresh = false;
         self.overview_git.feedback = None;
         self.overview_git.selected_item = None;
         self.overview_git.entity_diff = None;
+        self.overview_git.entity_diff_error = None;
         self.overview_git.commit_detail = None;
+        self.overview_git.commit_detail_error = None;
+        self.overview_git.synced_remote_origin = None;
+        self.overview_git.remote_origin_needs_sync = false;
+        *self.overview_git.active_quick_popover.borrow_mut() = None;
         self.overview_git.task = None;
         self.overview_git.detail_task = None;
+        for input in [
+            self.overview_git.commit_input.clone(),
+            self.overview_git.quick_commit_input.clone(),
+            self.overview_git.branch_search_input.clone(),
+            self.overview_git.new_branch_input.clone(),
+            self.overview_git.graph_filter_input.clone(),
+            self.overview_git.remote_origin_input.clone(),
+        ] {
+            input.update(cx, |s, cx| s.set_value("", window, cx));
+        }
         if self.active_git_workspace_dir(cx).is_some() {
             self.refresh_overview_git_status(cx);
         }
@@ -6131,11 +6368,15 @@ impl Workspace {
         Some(id)
     }
 
-    /// Returns the shared workspace directory if the active workspace is an external Git-backed folder.
+    /// Returns the shared workspace directory if the active workspace is an external Git-backed folder
+    /// with Git integration enabled (`WorkspaceSyncConfig::GitWatch`).
     pub(crate) fn active_git_workspace_dir(&self, cx: &App) -> Option<PathBuf> {
         let h = workspaces::handle(cx)?;
         let active = h.registry.active()?;
         if !matches!(active.storage, WorkspaceStorage::External { .. }) {
+            return None;
+        }
+        if !matches!(active.sync, WorkspaceSyncConfig::GitWatch) {
             return None;
         }
         h.git_branch.as_ref()?;
@@ -6148,6 +6389,52 @@ impl Workspace {
         }
     }
 
+    pub(crate) fn dismiss_active_quick_git_popover(&self, window: &mut Window, cx: &mut App) {
+        if let Some(weak) = self.overview_git.active_quick_popover.borrow().clone()
+            && let Some(popover) = weak.upgrade()
+        {
+            popover.update(cx, |s, cx| s.dismiss(window, cx));
+        }
+    }
+
+    pub(crate) fn sync_remote_origin_input_if_needed(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.overview_git.remote_origin_needs_sync {
+            return;
+        }
+        self.overview_git.remote_origin_needs_sync = false;
+        let current_val = self
+            .overview_git
+            .remote_origin_input
+            .read(cx)
+            .value()
+            .trim()
+            .to_string();
+        let prev_synced = self
+            .overview_git
+            .synced_remote_origin
+            .as_deref()
+            .unwrap_or("");
+        let next_origin = self
+            .overview_git
+            .inspection
+            .as_ref()
+            .and_then(|i| i.remote_origin.clone());
+        // Never overwrite an active unsaved user edit.
+        if current_val.is_empty() || current_val == prev_synced {
+            let val = next_origin.clone().unwrap_or_default();
+            if current_val != val {
+                self.overview_git
+                    .remote_origin_input
+                    .update(cx, |s, cx| s.set_value(val, window, cx));
+            }
+            self.overview_git.synced_remote_origin = next_origin;
+        }
+    }
+
     /// Asynchronously fetches Git status, directory inspection, branches, and commit graph for
     /// the active Git-backed workspace using GPUI's background pool.
     pub(crate) fn refresh_overview_git_status(&mut self, cx: &mut Context<Self>) {
@@ -6155,38 +6442,39 @@ impl Workspace {
             self.overview_git.workspace_dir = None;
             self.overview_git.status = None;
             self.overview_git.inspection = None;
+            self.overview_git.in_progress_op = GitInProgressOp::None;
             self.overview_git.rebase_in_progress = false;
             self.overview_git.branches.clear();
             self.overview_git.commits = Rc::new(Vec::new());
             self.overview_git.busy = None;
+            self.overview_git.pending_refresh = false;
             cx.notify();
             return;
         };
         if self.overview_git.busy.is_some() {
+            self.overview_git.pending_refresh = true;
             return;
         }
+        self.overview_git.pending_refresh = false;
         let cols = collections::collections(cx).clone();
         let saved = (*self.saved).clone();
         let sets = variables::variables(cx).clone();
         let scope_only = self.overview_git.graph_scope_only;
+        let pending_store = store(cx).cloned();
         self.overview_git.workspace_dir = Some(dir.clone());
         self.overview_git.busy = Some(GitBusyOp::Refreshing);
         cx.notify();
 
         let dir_for_task = dir.clone();
         let bg = cx.background_spawn(async move {
+            if let Some(st) = pending_store {
+                let _ = st.flush();
+            }
             let insp = inspect_git_dir(&dir_for_task);
-            let rebase_in_progress = is_rebase_in_progress(&dir_for_task);
             let status = git_status_detailed(&dir_for_task, &cols, &saved, &sets)?;
             let branches = git_list_branches(&dir_for_task).unwrap_or_default();
             let commits = git_log_graph(&dir_for_task, 200, scope_only).unwrap_or_default();
-            Ok::<_, getcat_core::workspace::git::GitOpError>((
-                insp,
-                rebase_in_progress,
-                status,
-                branches,
-                commits,
-            ))
+            Ok::<_, GitOpError>((insp, status, branches, commits))
         });
         self.overview_git.task = Some(cx.spawn(async move |this, cx| {
             let outcome = bg.await;
@@ -6197,10 +6485,16 @@ impl Workspace {
                     return;
                 }
                 match outcome {
-                    Ok((insp, rebase_in_progress, status, branches, commits)) => {
+                    Ok((insp, status, branches, commits)) => {
                         workspaces::update_active_git_branch(Some(status.branch.clone()), cx);
+                        if insp.remote_origin != ws.overview_git.synced_remote_origin {
+                            ws.overview_git.remote_origin_needs_sync = true;
+                        }
+                        let in_progress_op = status.in_progress_op;
                         ws.overview_git.inspection = Some(insp);
-                        ws.overview_git.rebase_in_progress = rebase_in_progress;
+                        ws.overview_git.in_progress_op = in_progress_op;
+                        ws.overview_git.rebase_in_progress =
+                            in_progress_op == GitInProgressOp::Rebase;
                         ws.overview_git.branches = branches;
                         ws.overview_git.commits = Rc::new(commits);
 
@@ -6250,15 +6544,21 @@ impl Workspace {
                             }
                             None => {
                                 ws.overview_git.entity_diff = None;
+                                ws.overview_git.entity_diff_error = None;
                                 ws.overview_git.commit_detail = None;
+                                ws.overview_git.commit_detail_error = None;
                             }
                         }
                     }
                     Err(err) => {
-                        ws.overview_git.feedback = Some(Err(err.to_string().into()));
+                        ws.overview_git.feedback = Some(Err(format_git_error(&err)));
                     }
                 }
-                cx.notify();
+                if ws.overview_git.pending_refresh {
+                    ws.refresh_overview_git_status(cx);
+                } else {
+                    cx.notify();
+                }
             });
         }));
     }
@@ -6270,22 +6570,82 @@ impl Workspace {
         if self.overview_git.busy.is_some() {
             return;
         }
+        let pending_store = store(cx).cloned();
         self.overview_git.busy = Some(GitBusyOp::Refreshing);
         self.overview_git.feedback = None;
         cx.notify();
-        let bg = cx.background_spawn(async move { git_fetch(&dir) });
+        let bg = cx.background_spawn(async move {
+            if let Some(st) = pending_store {
+                let _ = st.flush();
+            }
+            git_fetch(&dir)
+        });
         self.overview_git.task = Some(cx.spawn(async move |this, cx| {
             let outcome = bg.await;
             let _ = this.update(cx, |ws, cx| {
                 ws.overview_git.busy = None;
                 ws.overview_git.task = None;
                 match outcome {
-                    Ok(()) => {
+                    Ok(true) => {
                         ws.overview_git.feedback =
                             Some(Ok(tr!("git_workspace_ui.feedback_fetched")));
                     }
+                    Ok(false) => {
+                        ws.overview_git.feedback =
+                            Some(Ok(tr!("git_workspace_ui.feedback_no_remote_fetch")));
+                    }
                     Err(err) => {
-                        ws.overview_git.feedback = Some(Err(err.to_string().into()));
+                        ws.overview_git.feedback = Some(Err(format_git_error(&err)));
+                    }
+                }
+                ws.refresh_overview_git_status(cx);
+            });
+        }));
+    }
+
+    pub(crate) fn git_fetch_and_refresh_in(
+        &mut self,
+        open_drawer_on_error: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(dir) = self.active_git_workspace_dir(cx) else {
+            return;
+        };
+        if self.overview_git.busy.is_some() {
+            return;
+        }
+        let pending_store = store(cx).cloned();
+        self.overview_git.busy = Some(GitBusyOp::Refreshing);
+        self.overview_git.feedback = None;
+        cx.notify();
+        let bg = cx.background_spawn(async move {
+            if let Some(st) = pending_store {
+                let _ = st.flush();
+            }
+            git_fetch(&dir)
+        });
+        self.overview_git.task = Some(cx.spawn_in(window, async move |this, cx| {
+            let outcome = bg.await;
+            let _ = this.update_in(cx, |ws, window, cx| {
+                ws.overview_git.busy = None;
+                ws.overview_git.task = None;
+                match outcome {
+                    Ok(true) => {
+                        ws.overview_git.feedback =
+                            Some(Ok(tr!("git_workspace_ui.feedback_fetched")));
+                    }
+                    Ok(false) => {
+                        ws.overview_git.feedback =
+                            Some(Ok(tr!("git_workspace_ui.feedback_no_remote_fetch")));
+                    }
+                    Err(err) => {
+                        ws.overview_git.feedback = Some(Err(format_git_error(&err)));
+                        if open_drawer_on_error {
+                            ws.dismiss_active_quick_git_popover(window, cx);
+                            ws.open_git_drawer(Some(GitDrawerTab::Changes), window, cx);
+                            return;
+                        }
                     }
                 }
                 ws.refresh_overview_git_status(cx);
@@ -6307,6 +6667,13 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        enum CommitOutcome {
+            CommitFailed(GitOpError),
+            CommittedOnly(String),
+            CommittedAndPushed(String, String),
+            CommittedPushFailed(String, GitOpError),
+        }
+
         let Some(dir) = self.active_git_workspace_dir(cx) else {
             return;
         };
@@ -6329,43 +6696,88 @@ impl Workspace {
             .to_string();
         let cols = collections::collections(cx).clone();
         let saved = (*self.saved).clone();
+        let pending_store = store(cx).cloned();
+        workspaces::suppress_watcher(cx);
         self.overview_git.busy = Some(GitBusyOp::Committing);
         self.overview_git.feedback = None;
         cx.notify();
 
         let dir_for_task = dir.clone();
         let bg = cx.background_spawn(async move {
-            let sha = git_commit_workspace(&dir_for_task, &ws_name, &cols, &saved, &msg)?;
+            if let Some(st) = pending_store {
+                let _ = st.flush();
+            }
+            let sha = match git_commit_workspace(&dir_for_task, &ws_name, &cols, &saved, &msg) {
+                Ok(sha) => sha,
+                Err(err) => return CommitOutcome::CommitFailed(err),
+            };
             if and_push {
-                let push_msg = git_push(&dir_for_task)?;
-                Ok::<_, getcat_core::workspace::git::GitOpError>((sha, Some(push_msg)))
+                match git_push(&dir_for_task) {
+                    Ok(push_msg) => CommitOutcome::CommittedAndPushed(sha, push_msg),
+                    Err(push_err) => CommitOutcome::CommittedPushFailed(sha, push_err),
+                }
             } else {
-                Ok((sha, None))
+                CommitOutcome::CommittedOnly(sha)
             }
         });
         self.overview_git.task = Some(cx.spawn_in(window, async move |this, cx| {
             let outcome = bg.await;
             let _ = this.update_in(cx, |ws, window, cx| {
+                workspaces::suppress_watcher(cx);
                 ws.overview_git.busy = None;
                 ws.overview_git.task = None;
                 match outcome {
-                    Ok((sha, pushed)) => {
+                    CommitOutcome::CommittedOnly(sha) => {
                         input_entity.update(cx, |input, cx| input.set_value("", window, cx));
-                        let msg = if let Some(push_summary) = pushed {
-                            let first = push_summary.lines().next().unwrap_or("Pushed.");
-                            format!(
-                                "{} · {first}",
-                                tr!("collab_tools_ui.git.committed", sha = sha)
-                            )
-                            .into()
-                        } else {
+                        if use_quick_input {
+                            ws.dismiss_active_quick_git_popover(window, cx);
+                        }
+                        ws.overview_git.feedback =
+                            Some(Ok(tr!("collab_tools_ui.git.committed", sha = sha)));
+                        ws.refresh_overview_git_status(cx);
+                    }
+                    CommitOutcome::CommittedAndPushed(sha, push_summary) => {
+                        input_entity.update(cx, |input, cx| input.set_value("", window, cx));
+                        if use_quick_input {
+                            ws.dismiss_active_quick_git_popover(window, cx);
+                        }
+                        let push_line: SharedString = push_summary
+                            .lines()
+                            .find(|l| !l.trim().is_empty())
+                            .map(|l| l.to_string().into())
+                            .unwrap_or_else(|| tr!("git_workspace_ui.feedback_pushed"));
+                        let msg = format!(
+                            "{} · {push_line}",
                             tr!("collab_tools_ui.git.committed", sha = sha)
-                        };
+                        )
+                        .into();
                         ws.overview_git.feedback = Some(Ok(msg));
                         ws.refresh_overview_git_status(cx);
                     }
-                    Err(err) => {
-                        ws.overview_git.feedback = Some(Err(err.to_string().into()));
+                    CommitOutcome::CommittedPushFailed(sha, push_err) => {
+                        // Commit succeeded locally: clear input so user doesn't double-commit,
+                        // and explain both the new commit SHA and why push failed.
+                        input_entity.update(cx, |input, cx| input.set_value("", window, cx));
+                        let err_text = format_git_error(&push_err);
+                        ws.overview_git.feedback = Some(Err(tr!(
+                            "git_workspace_ui.feedback_committed_push_failed",
+                            sha = sha,
+                            error = err_text
+                        )));
+                        if use_quick_input {
+                            ws.dismiss_active_quick_git_popover(window, cx);
+                            ws.open_git_drawer(Some(GitDrawerTab::Changes), window, cx);
+                            return;
+                        }
+                        ws.refresh_overview_git_status(cx);
+                    }
+                    CommitOutcome::CommitFailed(err) => {
+                        ws.overview_git.feedback = Some(Err(format_git_error(&err)));
+                        if use_quick_input {
+                            ws.dismiss_active_quick_git_popover(window, cx);
+                            ws.open_git_drawer(Some(GitDrawerTab::Changes), window, cx);
+                            return;
+                        }
                         ws.refresh_overview_git_status(cx);
                     }
                 }
@@ -6392,33 +6804,146 @@ impl Workspace {
 
     /// Runs `git pull --rebase --autostash` asynchronously and refreshes Git status & workspace files.
     pub(crate) fn git_pull_overview(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.git_pull_with_options(false, window, cx);
+    }
+
+    pub(crate) fn git_pull_with_options(
+        &mut self,
+        open_drawer_on_error: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let Some(dir) = self.active_git_workspace_dir(cx) else {
             return;
         };
         if self.overview_git.busy.is_some() || workspaces::is_read_only(cx) {
             return;
         }
+        let pending_store = store(cx).cloned();
+        let reload_target = workspaces::prepare_shared_reload(cx);
+        workspaces::suppress_watcher(cx);
         self.overview_git.busy = Some(GitBusyOp::Pulling);
         self.overview_git.feedback = None;
         cx.notify();
 
         let dir_for_task = dir.clone();
-        let bg = cx.background_spawn(async move { git_pull_rebase(&dir_for_task) });
+        let bg = cx.background_spawn(async move {
+            if let Some(st) = pending_store {
+                let _ = st.flush();
+            }
+            let outcome = git_pull_rebase(&dir_for_task);
+            let reload = reload_target.map(workspaces::load_shared_reload_bg);
+            (outcome, reload)
+        });
         self.overview_git.task = Some(cx.spawn_in(window, async move |this, cx| {
-            let outcome = bg.await;
+            let (outcome, reload) = bg.await;
             let _ = this.update_in(cx, |ws, window, cx| {
+                workspaces::suppress_watcher(cx);
                 ws.overview_git.busy = None;
                 ws.overview_git.task = None;
+                if let Some(data) = reload {
+                    workspaces::apply_git_reload_in_place(data, ws, window, cx);
+                }
                 match outcome {
                     Ok(output) => {
-                        let summary = output.lines().next().unwrap_or("Up to date.").to_string();
-                        ws.overview_git.feedback = Some(Ok(summary.into()));
-                        workspaces::reload_active_shared_after_git_op(ws, window, cx);
+                        let summary: SharedString = output
+                            .lines()
+                            .find(|l| !l.trim().is_empty())
+                            .map(|l| l.to_string().into())
+                            .unwrap_or_else(|| tr!("git_workspace_ui.feedback_up_to_date"));
+                        ws.overview_git.feedback = Some(Ok(summary));
                         ws.refresh_overview_git_status(cx);
                     }
                     Err(err) => {
-                        ws.overview_git.feedback = Some(Err(err.to_string().into()));
-                        workspaces::reload_active_shared_after_git_op(ws, window, cx);
+                        ws.overview_git.feedback = Some(Err(format_git_error(&err)));
+                        if open_drawer_on_error {
+                            ws.dismiss_active_quick_git_popover(window, cx);
+                            ws.open_git_drawer(Some(GitDrawerTab::Changes), window, cx);
+                            return;
+                        }
+                        ws.refresh_overview_git_status(cx);
+                    }
+                }
+            });
+        }));
+    }
+
+    /// Runs pull-rebase followed by push when the branch has both incoming and outgoing commits.
+    pub(crate) fn git_sync_overview(
+        &mut self,
+        open_drawer_on_error: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        enum SyncOutcome {
+            Synced,
+            PullFailed(GitOpError),
+            PulledPushFailed(GitOpError),
+        }
+
+        let Some(dir) = self.active_git_workspace_dir(cx) else {
+            return;
+        };
+        if self.overview_git.busy.is_some() || workspaces::is_read_only(cx) {
+            return;
+        }
+        let pending_store = store(cx).cloned();
+        let reload_target = workspaces::prepare_shared_reload(cx);
+        workspaces::suppress_watcher(cx);
+        self.overview_git.busy = Some(GitBusyOp::Pulling);
+        self.overview_git.feedback = None;
+        cx.notify();
+
+        let dir_for_task = dir.clone();
+        let bg = cx.background_spawn(async move {
+            if let Some(st) = pending_store {
+                let _ = st.flush();
+            }
+            let outcome = match git_pull_rebase(&dir_for_task) {
+                Ok(_) => match git_push(&dir_for_task) {
+                    Ok(_) => SyncOutcome::Synced,
+                    Err(push_err) => SyncOutcome::PulledPushFailed(push_err),
+                },
+                Err(pull_err) => SyncOutcome::PullFailed(pull_err),
+            };
+            let reload = reload_target.map(workspaces::load_shared_reload_bg);
+            (outcome, reload)
+        });
+        self.overview_git.task = Some(cx.spawn_in(window, async move |this, cx| {
+            let (outcome, reload) = bg.await;
+            let _ = this.update_in(cx, |ws, window, cx| {
+                workspaces::suppress_watcher(cx);
+                ws.overview_git.busy = None;
+                ws.overview_git.task = None;
+                if let Some(data) = reload {
+                    workspaces::apply_git_reload_in_place(data, ws, window, cx);
+                }
+                match outcome {
+                    SyncOutcome::Synced => {
+                        ws.overview_git.feedback =
+                            Some(Ok(tr!("git_workspace_ui.feedback_synced")));
+                        ws.refresh_overview_git_status(cx);
+                    }
+                    SyncOutcome::PulledPushFailed(push_err) => {
+                        let err_text = format_git_error(&push_err);
+                        ws.overview_git.feedback = Some(Err(tr!(
+                            "git_workspace_ui.feedback_pulled_push_failed",
+                            error = err_text
+                        )));
+                        if open_drawer_on_error {
+                            ws.dismiss_active_quick_git_popover(window, cx);
+                            ws.open_git_drawer(Some(GitDrawerTab::Changes), window, cx);
+                            return;
+                        }
+                        ws.refresh_overview_git_status(cx);
+                    }
+                    SyncOutcome::PullFailed(pull_err) => {
+                        ws.overview_git.feedback = Some(Err(format_git_error(&pull_err)));
+                        if open_drawer_on_error {
+                            ws.dismiss_active_quick_git_popover(window, cx);
+                            ws.open_git_drawer(Some(GitDrawerTab::Changes), window, cx);
+                            return;
+                        }
                         ws.refresh_overview_git_status(cx);
                     }
                 }
@@ -6434,12 +6959,18 @@ impl Workspace {
         if self.overview_git.busy.is_some() || workspaces::is_read_only(cx) {
             return;
         }
+        let pending_store = store(cx).cloned();
         self.overview_git.busy = Some(GitBusyOp::Pushing);
         self.overview_git.feedback = None;
         cx.notify();
 
         let dir_for_task = dir.clone();
-        let bg = cx.background_spawn(async move { git_push(&dir_for_task) });
+        let bg = cx.background_spawn(async move {
+            if let Some(st) = pending_store {
+                let _ = st.flush();
+            }
+            git_push(&dir_for_task)
+        });
         self.overview_git.task = Some(cx.spawn(async move |this, cx| {
             let outcome = bg.await;
             let _ = this.update(cx, |ws, cx| {
@@ -6447,17 +6978,78 @@ impl Workspace {
                 ws.overview_git.task = None;
                 match outcome {
                     Ok(output) => {
-                        let summary = output
+                        let summary: SharedString = output
                             .lines()
-                            .next()
-                            .unwrap_or("Pushed successfully.")
-                            .to_string();
-                        ws.overview_git.feedback = Some(Ok(summary.into()));
+                            .find(|l| !l.trim().is_empty())
+                            .map(|l| l.to_string().into())
+                            .unwrap_or_else(|| tr!("git_workspace_ui.feedback_pushed"));
+                        ws.overview_git.feedback = Some(Ok(summary));
                         ws.refresh_overview_git_status(cx);
                     }
                     Err(err) => {
-                        ws.overview_git.feedback = Some(Err(err.to_string().into()));
-                        cx.notify();
+                        ws.overview_git.feedback = Some(Err(format_git_error(&err)));
+                        if ws.overview_git.pending_refresh {
+                            ws.refresh_overview_git_status(cx);
+                        } else {
+                            cx.notify();
+                        }
+                    }
+                }
+            });
+        }));
+    }
+
+    pub(crate) fn git_push_in(
+        &mut self,
+        open_drawer_on_error: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(dir) = self.active_git_workspace_dir(cx) else {
+            return;
+        };
+        if self.overview_git.busy.is_some() || workspaces::is_read_only(cx) {
+            return;
+        }
+        let pending_store = store(cx).cloned();
+        self.overview_git.busy = Some(GitBusyOp::Pushing);
+        self.overview_git.feedback = None;
+        cx.notify();
+
+        let dir_for_task = dir.clone();
+        let bg = cx.background_spawn(async move {
+            if let Some(st) = pending_store {
+                let _ = st.flush();
+            }
+            git_push(&dir_for_task)
+        });
+        self.overview_git.task = Some(cx.spawn_in(window, async move |this, cx| {
+            let outcome = bg.await;
+            let _ = this.update_in(cx, |ws, window, cx| {
+                ws.overview_git.busy = None;
+                ws.overview_git.task = None;
+                match outcome {
+                    Ok(output) => {
+                        let summary: SharedString = output
+                            .lines()
+                            .find(|l| !l.trim().is_empty())
+                            .map(|l| l.to_string().into())
+                            .unwrap_or_else(|| tr!("git_workspace_ui.feedback_pushed"));
+                        ws.overview_git.feedback = Some(Ok(summary));
+                        ws.refresh_overview_git_status(cx);
+                    }
+                    Err(err) => {
+                        ws.overview_git.feedback = Some(Err(format_git_error(&err)));
+                        if open_drawer_on_error {
+                            ws.dismiss_active_quick_git_popover(window, cx);
+                            ws.open_git_drawer(Some(GitDrawerTab::Changes), window, cx);
+                            return;
+                        }
+                        if ws.overview_git.pending_refresh {
+                            ws.refresh_overview_git_status(cx);
+                        } else {
+                            cx.notify();
+                        }
                     }
                 }
             });
@@ -6470,32 +7062,60 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.git_checkout_branch_with_options(branch, false, window, cx);
+    }
+
+    pub(crate) fn git_checkout_branch_with_options(
+        &mut self,
+        branch: String,
+        open_drawer_on_error: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let Some(dir) = self.active_git_workspace_dir(cx) else {
             return;
         };
         if self.overview_git.busy.is_some() || workspaces::is_read_only(cx) {
             return;
         }
+        let pending_store = store(cx).cloned();
+        let reload_target = workspaces::prepare_shared_reload(cx);
+        workspaces::suppress_watcher(cx);
         self.overview_git.busy = Some(GitBusyOp::CheckingOut);
         self.overview_git.feedback = None;
         cx.notify();
 
         let branch_for_task = branch.clone();
-        let bg = cx.background_spawn(async move { git_checkout_branch(&dir, &branch_for_task) });
+        let bg = cx.background_spawn(async move {
+            if let Some(st) = pending_store {
+                let _ = st.flush();
+            }
+            let outcome = git_checkout_branch(&dir, &branch_for_task);
+            let reload = reload_target.map(workspaces::load_shared_reload_bg);
+            (outcome, reload)
+        });
         self.overview_git.task = Some(cx.spawn_in(window, async move |this, cx| {
-            let outcome = bg.await;
+            let (outcome, reload) = bg.await;
             let _ = this.update_in(cx, |ws, window, cx| {
+                workspaces::suppress_watcher(cx);
                 ws.overview_git.busy = None;
                 ws.overview_git.task = None;
+                if let Some(data) = reload {
+                    workspaces::apply_git_reload_in_place(data, ws, window, cx);
+                }
                 match outcome {
                     Ok(b) => {
                         ws.overview_git.feedback =
                             Some(Ok(tr!("git_workspace_ui.feedback_checked_out", branch = b)));
-                        workspaces::reload_active_shared_after_git_op(ws, window, cx);
                         ws.refresh_overview_git_status(cx);
                     }
                     Err(err) => {
-                        ws.overview_git.feedback = Some(Err(err.to_string().into()));
+                        ws.overview_git.feedback = Some(Err(format_git_error(&err)));
+                        if open_drawer_on_error {
+                            ws.dismiss_active_quick_git_popover(window, cx);
+                            ws.open_git_drawer(Some(GitDrawerTab::Branches), window, cx);
+                            return;
+                        }
                         ws.refresh_overview_git_status(cx);
                     }
                 }
@@ -6509,6 +7129,16 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.git_create_branch_from_input_opts(start_point, false, window, cx);
+    }
+
+    pub(crate) fn git_create_branch_from_input_opts(
+        &mut self,
+        start_point: Option<String>,
+        open_drawer_on_error: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let name = self
             .overview_git
             .new_branch_input
@@ -6519,10 +7149,14 @@ impl Workspace {
         if name.is_empty() {
             return;
         }
-        self.overview_git
-            .new_branch_input
-            .update(cx, |s, cx| s.set_value("", window, cx));
-        self.git_create_branch_from_name(name, start_point, window, cx);
+        self.git_create_branch_from_name_opts(
+            name,
+            start_point,
+            true,
+            open_drawer_on_error,
+            window,
+            cx,
+        );
     }
 
     pub(crate) fn git_create_branch_from_name(
@@ -6532,36 +7166,73 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.git_create_branch_from_name_opts(name, start_point, false, false, window, cx);
+    }
+
+    fn git_create_branch_from_name_opts(
+        &mut self,
+        name: String,
+        start_point: Option<String>,
+        clear_input_on_ok: bool,
+        open_drawer_on_error: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let Some(dir) = self.active_git_workspace_dir(cx) else {
             return;
         };
         if self.overview_git.busy.is_some() || workspaces::is_read_only(cx) {
             return;
         }
+        let pending_store = store(cx).cloned();
+        let reload_target = workspaces::prepare_shared_reload(cx);
+        workspaces::suppress_watcher(cx);
         self.overview_git.busy = Some(GitBusyOp::CheckingOut);
         self.overview_git.feedback = None;
         cx.notify();
 
-        let bg =
-            cx.background_spawn(
-                async move { git_create_branch(&dir, &name, start_point.as_deref()) },
-            );
+        let bg = cx.background_spawn(async move {
+            if let Some(st) = pending_store {
+                let _ = st.flush();
+            }
+            let outcome = git_create_branch(&dir, &name, start_point.as_deref());
+            let reload = if outcome.is_ok() {
+                reload_target.map(workspaces::load_shared_reload_bg)
+            } else {
+                None
+            };
+            (outcome, reload)
+        });
         self.overview_git.task = Some(cx.spawn_in(window, async move |this, cx| {
-            let outcome = bg.await;
+            let (outcome, reload) = bg.await;
             let _ = this.update_in(cx, |ws, window, cx| {
+                workspaces::suppress_watcher(cx);
                 ws.overview_git.busy = None;
                 ws.overview_git.task = None;
                 match outcome {
                     Ok(b) => {
+                        if clear_input_on_ok {
+                            ws.overview_git
+                                .new_branch_input
+                                .update(cx, |s, cx| s.set_value("", window, cx));
+                        }
+                        ws.dismiss_active_quick_git_popover(window, cx);
                         ws.overview_git.feedback = Some(Ok(tr!(
                             "git_workspace_ui.feedback_created_branch",
                             branch = b
                         )));
-                        workspaces::reload_active_shared_after_git_op(ws, window, cx);
+                        if let Some(data) = reload {
+                            workspaces::apply_git_reload_in_place(data, ws, window, cx);
+                        }
                         ws.refresh_overview_git_status(cx);
                     }
                     Err(err) => {
-                        ws.overview_git.feedback = Some(Err(err.to_string().into()));
+                        ws.overview_git.feedback = Some(Err(format_git_error(&err)));
+                        if open_drawer_on_error {
+                            ws.dismiss_active_quick_git_popover(window, cx);
+                            ws.open_git_drawer(Some(GitDrawerTab::Branches), window, cx);
+                            return;
+                        }
                         ws.refresh_overview_git_status(cx);
                     }
                 }
@@ -6586,11 +7257,18 @@ impl Workspace {
         if url.is_empty() {
             return;
         }
+        let pending_store = store(cx).cloned();
+        let saved_url = url.clone();
         self.overview_git.busy = Some(GitBusyOp::Refreshing);
         self.overview_git.feedback = None;
         cx.notify();
 
-        let bg = cx.background_spawn(async move { git_set_remote_origin(&dir, &url) });
+        let bg = cx.background_spawn(async move {
+            if let Some(st) = pending_store {
+                let _ = st.flush();
+            }
+            git_set_remote_origin(&dir, &url)
+        });
         self.overview_git.task = Some(cx.spawn(async move |this, cx| {
             let outcome = bg.await;
             let _ = this.update(cx, |ws, cx| {
@@ -6598,17 +7276,81 @@ impl Workspace {
                 ws.overview_git.task = None;
                 match outcome {
                     Ok(()) => {
+                        ws.overview_git.synced_remote_origin = Some(saved_url);
                         ws.overview_git.feedback =
                             Some(Ok(tr!("git_workspace_ui.feedback_origin_saved")));
                         ws.refresh_overview_git_status(cx);
                     }
                     Err(err) => {
-                        ws.overview_git.feedback = Some(Err(err.to_string().into()));
-                        cx.notify();
+                        ws.overview_git.feedback = Some(Err(format_git_error(&err)));
+                        if ws.overview_git.pending_refresh {
+                            ws.refresh_overview_git_status(cx);
+                        } else {
+                            cx.notify();
+                        }
                     }
                 }
             });
         }));
+    }
+
+    /// Prompts for confirmation before discarding a single workspace file change, distinguishing
+    /// permanent deletion of untracked files from reverting tracked file edits.
+    pub(crate) fn confirm_git_discard_entry(
+        &mut self,
+        rel_path: String,
+        display_label: String,
+        kind: GitChangeKind,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if window.has_active_dialog(cx) {
+            return;
+        }
+        let is_untracked = kind == GitChangeKind::Untracked;
+        let title = tr!(
+            "git_workspace_ui.discard_confirm_title",
+            name = display_label.clone()
+        );
+        let description = if is_untracked {
+            tr!("git_workspace_ui.discard_confirm_untracked_body")
+        } else {
+            tr!("git_workspace_ui.discard_confirm_tracked_body")
+        };
+        let ok_text = if is_untracked {
+            tr!("git_workspace_ui.discard_confirm_delete_btn")
+        } else {
+            tr!("git_workspace_ui.discard_action")
+        };
+        let weak = cx.entity().downgrade();
+        window.open_alert_dialog(cx, move |alert, _, _| {
+            let weak = weak.clone();
+            let rel_path = rel_path.clone();
+            let display_label = display_label.clone();
+            alert
+                .title(title.clone())
+                .description(description.clone())
+                .button_props(
+                    DialogButtonProps::default()
+                        .ok_text(ok_text.clone())
+                        .ok_variant(ButtonVariant::Danger)
+                        .cancel_text(tr!("common.cancel"))
+                        .show_cancel(true),
+                )
+                .on_ok(move |_, window, cx| {
+                    if let Some(ws) = weak.upgrade() {
+                        ws.update(cx, |ws, cx| {
+                            ws.git_discard_entry_action(
+                                rel_path.clone(),
+                                display_label.clone(),
+                                window,
+                                cx,
+                            );
+                        });
+                    }
+                    true
+                })
+        });
     }
 
     pub(crate) fn git_discard_entry_action(
@@ -6624,14 +7366,29 @@ impl Workspace {
         if self.overview_git.busy.is_some() || workspaces::is_read_only(cx) {
             return;
         }
+        let pending_store = store(cx).cloned();
+        let reload_target = workspaces::prepare_shared_reload(cx);
+        workspaces::suppress_watcher(cx);
         self.overview_git.busy = Some(GitBusyOp::Discarding);
         self.overview_git.feedback = None;
         cx.notify();
 
-        let bg = cx.background_spawn(async move { git_discard_entry(&dir, &rel_path) });
+        let bg = cx.background_spawn(async move {
+            if let Some(st) = pending_store {
+                let _ = st.flush();
+            }
+            let outcome = git_discard_entry(&dir, &rel_path);
+            let reload = if outcome.is_ok() {
+                reload_target.map(workspaces::load_shared_reload_bg)
+            } else {
+                None
+            };
+            (outcome, reload)
+        });
         self.overview_git.task = Some(cx.spawn_in(window, async move |this, cx| {
-            let outcome = bg.await;
+            let (outcome, reload) = bg.await;
             let _ = this.update_in(cx, |ws, window, cx| {
+                workspaces::suppress_watcher(cx);
                 ws.overview_git.busy = None;
                 ws.overview_git.task = None;
                 match outcome {
@@ -6640,11 +7397,13 @@ impl Workspace {
                             "git_workspace_ui.feedback_discarded",
                             name = display_label
                         )));
-                        workspaces::reload_active_shared_after_git_op(ws, window, cx);
+                        if let Some(data) = reload {
+                            workspaces::apply_git_reload_in_place(data, ws, window, cx);
+                        }
                         ws.refresh_overview_git_status(cx);
                     }
                     Err(err) => {
-                        ws.overview_git.feedback = Some(Err(err.to_string().into()));
+                        ws.overview_git.feedback = Some(Err(format_git_error(&err)));
                         ws.refresh_overview_git_status(cx);
                     }
                 }
@@ -6666,14 +7425,29 @@ impl Workspace {
         if self.overview_git.busy.is_some() || workspaces::is_read_only(cx) {
             return;
         }
+        let pending_store = store(cx).cloned();
+        let reload_target = workspaces::prepare_shared_reload(cx);
+        workspaces::suppress_watcher(cx);
         self.overview_git.busy = Some(GitBusyOp::Resolving);
         self.overview_git.feedback = None;
         cx.notify();
 
-        let bg = cx.background_spawn(async move { git_resolve_conflict(&dir, &rel_path, side) });
+        let bg = cx.background_spawn(async move {
+            if let Some(st) = pending_store {
+                let _ = st.flush();
+            }
+            let outcome = git_resolve_conflict(&dir, &rel_path, side);
+            let reload = if outcome.is_ok() {
+                reload_target.map(workspaces::load_shared_reload_bg)
+            } else {
+                None
+            };
+            (outcome, reload)
+        });
         self.overview_git.task = Some(cx.spawn_in(window, async move |this, cx| {
-            let outcome = bg.await;
+            let (outcome, reload) = bg.await;
             let _ = this.update_in(cx, |ws, window, cx| {
+                workspaces::suppress_watcher(cx);
                 ws.overview_git.busy = None;
                 ws.overview_git.task = None;
                 match outcome {
@@ -6682,11 +7456,13 @@ impl Workspace {
                             "git_workspace_ui.feedback_conflict_resolved",
                             name = display_label
                         )));
-                        workspaces::reload_active_shared_after_git_op(ws, window, cx);
+                        if let Some(data) = reload {
+                            workspaces::apply_git_reload_in_place(data, ws, window, cx);
+                        }
                         ws.refresh_overview_git_status(cx);
                     }
                     Err(err) => {
-                        ws.overview_git.feedback = Some(Err(err.to_string().into()));
+                        ws.overview_git.feedback = Some(Err(format_git_error(&err)));
                         ws.refresh_overview_git_status(cx);
                     }
                 }
@@ -6694,7 +7470,7 @@ impl Workspace {
         }));
     }
 
-    pub(crate) fn git_rebase_continue_action(
+    pub(crate) fn git_continue_in_progress_action(
         &mut self,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -6705,25 +7481,46 @@ impl Workspace {
         if self.overview_git.busy.is_some() || workspaces::is_read_only(cx) {
             return;
         }
+        let op = self.overview_git.in_progress_op;
+        let pending_store = store(cx).cloned();
+        let reload_target = workspaces::prepare_shared_reload(cx);
+        workspaces::suppress_watcher(cx);
         self.overview_git.busy = Some(GitBusyOp::Resolving);
         self.overview_git.feedback = None;
         cx.notify();
 
-        let bg = cx.background_spawn(async move { git_rebase_continue(&dir) });
+        let bg = cx.background_spawn(async move {
+            if let Some(st) = pending_store {
+                let _ = st.flush();
+            }
+            let outcome = git_continue_in_progress(&dir);
+            let reload = reload_target.map(workspaces::load_shared_reload_bg);
+            (outcome, reload)
+        });
         self.overview_git.task = Some(cx.spawn_in(window, async move |this, cx| {
-            let outcome = bg.await;
+            let (outcome, reload) = bg.await;
             let _ = this.update_in(cx, |ws, window, cx| {
+                workspaces::suppress_watcher(cx);
                 ws.overview_git.busy = None;
                 ws.overview_git.task = None;
+                if let Some(data) = reload {
+                    workspaces::apply_git_reload_in_place(data, ws, window, cx);
+                }
                 match outcome {
                     Ok(msg) => {
-                        ws.overview_git.feedback = Some(Ok(msg.into()));
-                        workspaces::reload_active_shared_after_git_op(ws, window, cx);
+                        let summary: SharedString = if msg.trim().is_empty() {
+                            tr!(
+                                "git_workspace_ui.feedback_op_continued",
+                                op = localized_git_op_name(op)
+                            )
+                        } else {
+                            msg.into()
+                        };
+                        ws.overview_git.feedback = Some(Ok(summary));
                         ws.refresh_overview_git_status(cx);
                     }
                     Err(err) => {
-                        ws.overview_git.feedback = Some(Err(err.to_string().into()));
-                        workspaces::reload_active_shared_after_git_op(ws, window, cx);
+                        ws.overview_git.feedback = Some(Err(format_git_error(&err)));
                         ws.refresh_overview_git_status(cx);
                     }
                 }
@@ -6731,37 +7528,80 @@ impl Workspace {
         }));
     }
 
-    pub(crate) fn git_rebase_abort_action(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn git_abort_in_progress_action(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let Some(dir) = self.active_git_workspace_dir(cx) else {
             return;
         };
         if self.overview_git.busy.is_some() || workspaces::is_read_only(cx) {
             return;
         }
+        let op = self.overview_git.in_progress_op;
+        let pending_store = store(cx).cloned();
+        let reload_target = workspaces::prepare_shared_reload(cx);
+        workspaces::suppress_watcher(cx);
         self.overview_git.busy = Some(GitBusyOp::Resolving);
         self.overview_git.feedback = None;
         cx.notify();
 
-        let bg = cx.background_spawn(async move { git_rebase_abort(&dir) });
+        let bg = cx.background_spawn(async move {
+            if let Some(st) = pending_store {
+                let _ = st.flush();
+            }
+            let outcome = git_abort_in_progress(&dir);
+            let reload = if outcome.is_ok() {
+                reload_target.map(workspaces::load_shared_reload_bg)
+            } else {
+                None
+            };
+            (outcome, reload)
+        });
         self.overview_git.task = Some(cx.spawn_in(window, async move |this, cx| {
-            let outcome = bg.await;
+            let (outcome, reload) = bg.await;
             let _ = this.update_in(cx, |ws, window, cx| {
+                workspaces::suppress_watcher(cx);
                 ws.overview_git.busy = None;
                 ws.overview_git.task = None;
                 match outcome {
                     Ok(()) => {
-                        ws.overview_git.feedback =
-                            Some(Ok(tr!("git_workspace_ui.feedback_rebase_aborted")));
-                        workspaces::reload_active_shared_after_git_op(ws, window, cx);
+                        let msg = if op.is_active() {
+                            tr!(
+                                "git_workspace_ui.feedback_op_aborted",
+                                op = localized_git_op_name(op)
+                            )
+                        } else {
+                            tr!("git_workspace_ui.feedback_conflicts_aborted")
+                        };
+                        ws.overview_git.feedback = Some(Ok(msg));
+                        if let Some(data) = reload {
+                            workspaces::apply_git_reload_in_place(data, ws, window, cx);
+                        }
                         ws.refresh_overview_git_status(cx);
                     }
                     Err(err) => {
-                        ws.overview_git.feedback = Some(Err(err.to_string().into()));
+                        ws.overview_git.feedback = Some(Err(format_git_error(&err)));
                         ws.refresh_overview_git_status(cx);
                     }
                 }
             });
         }));
+    }
+
+    #[cfg(test)]
+    pub(crate) fn git_rebase_continue_action(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.git_continue_in_progress_action(window, cx);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn git_rebase_abort_action(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.git_abort_in_progress_action(window, cx);
     }
 
     pub(crate) fn set_git_drawer_tab(&mut self, tab: GitDrawerTab, cx: &mut Context<Self>) {
@@ -6813,6 +7653,7 @@ impl Workspace {
         self.overview_git.selected_item = Some(SelectedGitItem::Change(rel_path.clone()));
         self.overview_git.diff_pane_open = true;
         self.overview_git.commit_detail = None;
+        self.overview_git.commit_detail_error = None;
         self.load_git_entity_diff(rel_path, kind, cx);
         cx.notify();
     }
@@ -6821,6 +7662,7 @@ impl Workspace {
         self.overview_git.selected_item = Some(SelectedGitItem::Commit(sha.clone()));
         self.overview_git.diff_pane_open = true;
         self.overview_git.entity_diff = None;
+        self.overview_git.entity_diff_error = None;
         self.load_git_commit_detail(sha, cx);
         cx.notify();
     }
@@ -6844,11 +7686,16 @@ impl Workspace {
         let Some(dir) = self.active_git_workspace_dir(cx) else {
             return;
         };
+        self.overview_git.entity_diff_error = None;
         let cols = collections::collections(cx).clone();
         let saved = (*self.saved).clone();
         let sets = variables::variables(cx).clone();
+        let pending_store = store(cx).cloned();
         let rel_for_match = rel_path.clone();
         let bg = cx.background_spawn(async move {
+            if let Some(st) = pending_store {
+                let _ = st.flush();
+            }
             git_diff_entity(&dir, &rel_path, kind, &cols, &saved, &sets)
         });
         self.overview_git.detail_task = Some(cx.spawn(async move |this, cx| {
@@ -6858,8 +7705,15 @@ impl Workspace {
                 if ws.overview_git.selected_item != Some(SelectedGitItem::Change(rel_for_match)) {
                     return;
                 }
-                if let Ok(diff) = outcome {
-                    ws.overview_git.entity_diff = Some(Rc::new(diff));
+                match outcome {
+                    Ok(diff) => {
+                        ws.overview_git.entity_diff = Some(Rc::new(diff));
+                        ws.overview_git.entity_diff_error = None;
+                    }
+                    Err(err) => {
+                        ws.overview_git.entity_diff = None;
+                        ws.overview_git.entity_diff_error = Some(format_git_error(&err));
+                    }
                 }
                 cx.notify();
             });
@@ -6870,12 +7724,18 @@ impl Workspace {
         let Some(dir) = self.active_git_workspace_dir(cx) else {
             return;
         };
+        self.overview_git.commit_detail_error = None;
         let cols = collections::collections(cx).clone();
         let saved = (*self.saved).clone();
         let sets = variables::variables(cx).clone();
+        let pending_store = store(cx).cloned();
         let sha_for_match = sha.clone();
-        let bg =
-            cx.background_spawn(async move { git_commit_detail(&dir, &sha, &cols, &saved, &sets) });
+        let bg = cx.background_spawn(async move {
+            if let Some(st) = pending_store {
+                let _ = st.flush();
+            }
+            git_commit_detail(&dir, &sha, &cols, &saved, &sets)
+        });
         self.overview_git.detail_task = Some(cx.spawn(async move |this, cx| {
             let outcome = bg.await;
             let _ = this.update(cx, |ws, cx| {
@@ -6883,8 +7743,15 @@ impl Workspace {
                 if ws.overview_git.selected_item != Some(SelectedGitItem::Commit(sha_for_match)) {
                     return;
                 }
-                if let Ok(detail) = outcome {
-                    ws.overview_git.commit_detail = Some(Rc::new(detail));
+                match outcome {
+                    Ok(detail) => {
+                        ws.overview_git.commit_detail = Some(Rc::new(detail));
+                        ws.overview_git.commit_detail_error = None;
+                    }
+                    Err(err) => {
+                        ws.overview_git.commit_detail = None;
+                        ws.overview_git.commit_detail_error = Some(format_git_error(&err));
+                    }
                 }
                 cx.notify();
             });
@@ -7581,22 +8448,9 @@ impl Workspace {
         if let Some(tab) = tab {
             self.overview_git.drawer_tab = tab;
         }
-        if let Some(origin) = self
-            .overview_git
-            .inspection
-            .as_ref()
-            .and_then(|i| i.remote_origin.clone())
-            && self
-                .overview_git
-                .remote_origin_input
-                .read(cx)
-                .value()
-                .trim()
-                .is_empty()
-        {
-            self.overview_git
-                .remote_origin_input
-                .update(cx, |s, cx| s.set_value(origin, window, cx));
+        if self.overview_git.inspection.is_some() {
+            self.overview_git.remote_origin_needs_sync = true;
+            self.sync_remote_origin_input_if_needed(window, cx);
         }
         if !self.git_drawer_open {
             self.git_drawer_prev_focus = window
@@ -7833,6 +8687,7 @@ impl Render for Workspace {
             self.panels_normalize_pending = false;
             self.reset_workspace_panels(cx);
         }
+        self.sync_remote_origin_input_if_needed(window, cx);
         let sidebar_width = px(self.sidebar_width.unwrap_or(SIDEBAR_DEFAULT_WIDTH));
         // Dialog / Sheet / Notification 层由窗口根 Root 自动托管（GPUI Kit 0.7 起），这里不必再手动渲染。
         // 根元素持有焦点（track_focus）：给它 id + role，否则 gpui 会在日志里提示聚焦元素缺少 role

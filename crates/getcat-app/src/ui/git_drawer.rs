@@ -8,8 +8,8 @@ use std::rc::Rc;
 use getcat_core::diff::DiffTag;
 use getcat_core::model::{Ulid, now_ms};
 use getcat_core::workspace::git::{
-    ConflictSide, GitChangeKind, GitChangedEntry, GitGraphCommitRow, GitRefBadgeKind,
-    GraphRowSlice, SegmentY,
+    ConflictSide, GitBranchInfo, GitChangeKind, GitChangedEntry, GitGraphCommitRow,
+    GitInProgressOp, GitRefBadgeKind, GraphRowSlice, SegmentY,
 };
 use gpui_kit::base::actions::Cancel;
 use gpui_kit::component::{
@@ -29,7 +29,7 @@ use gpui_kit::*;
 
 use crate::assets::ICON_LOCK;
 use crate::i18n::tr;
-use crate::state::workspace::{GitBusyOp, Workspace};
+use crate::state::workspace::{GitBusyOp, Workspace, git_busy_label, localized_git_op_name};
 use crate::state::workspaces;
 use crate::ui::body_view::{code_gutter_width, code_row_height};
 use crate::ui::{DrawerMotion, animated_spinner, format_history_time, tint_bg};
@@ -97,21 +97,30 @@ fn segment_y(y: SegmentY, h: f32) -> f32 {
 
 /// Paints one row's self-contained commit graph slice (straight lines, smooth cubic Bezier
 /// branch/merge curves, optional dashed unpushed segments, and a crisp commit circle).
+/// When `filtered` is true, connector lines are omitted so non-adjacent search matches never show
+/// dangling edges.
 fn render_graph_slice(
     slice: GraphRowSlice,
     max_lanes: usize,
     unpushed: bool,
+    filtered: bool,
     cx: &App,
 ) -> AnyElement {
-    let width = GRAPH_LEFT_PAD * 2. + (max_lanes.saturating_sub(1) as f32) * GRAPH_LANE_SPACING;
+    let effective_lanes = if filtered { 1 } else { max_lanes };
+    let width =
+        GRAPH_LEFT_PAD * 2. + (effective_lanes.saturating_sub(1) as f32) * GRAPH_LANE_SPACING;
     let node_col = lane_color(slice.node_color_slot, cx);
     let card_bg = cx.theme().background;
-    let seg_colors: Vec<Hsla> = slice
-        .segments
-        .iter()
-        .map(|s| lane_color(s.color_slot, cx))
-        .collect();
-    let node_x = lane_x(slice.node_lane);
+    let seg_colors: Vec<Hsla> = if filtered {
+        Vec::new()
+    } else {
+        slice
+            .segments
+            .iter()
+            .map(|s| lane_color(s.color_slot, cx))
+            .collect()
+    };
+    let node_x = lane_x(if filtered { 0 } else { slice.node_lane });
     let node_size = 9.0_f32;
 
     div()
@@ -119,43 +128,45 @@ fn render_graph_slice(
         .flex_none()
         .w(px(width))
         .h(px(GRAPH_ROW_HEIGHT))
-        .child(
-            canvas(
-                |_, _, _| (),
-                move |bounds, _, window, _cx| {
-                    let ox = f32::from(bounds.origin.x);
-                    let oy = f32::from(bounds.origin.y);
-                    let h = f32::from(bounds.size.height);
+        .when(!filtered, |d| {
+            d.child(
+                canvas(
+                    |_, _, _| (),
+                    move |bounds, _, window, _cx| {
+                        let ox = f32::from(bounds.origin.x);
+                        let oy = f32::from(bounds.origin.y);
+                        let h = f32::from(bounds.size.height);
 
-                    for (seg, color) in slice.segments.iter().zip(seg_colors.iter()) {
-                        let x0 = ox + lane_x(seg.from_lane);
-                        let y0 = oy + segment_y(seg.from_y, h);
-                        let x1 = ox + lane_x(seg.to_lane);
-                        let y1 = oy + segment_y(seg.to_y, h);
+                        for (seg, color) in slice.segments.iter().zip(seg_colors.iter()) {
+                            let x0 = ox + lane_x(seg.from_lane);
+                            let y0 = oy + segment_y(seg.from_y, h);
+                            let x1 = ox + lane_x(seg.to_lane);
+                            let y1 = oy + segment_y(seg.to_y, h);
 
-                        let mut builder = PathBuilder::stroke(px(2.));
-                        if seg.dashed {
-                            builder = builder.dash_array(&[px(4.), px(3.)]);
+                            let mut builder = PathBuilder::stroke(px(2.));
+                            if seg.dashed {
+                                builder = builder.dash_array(&[px(4.), px(3.)]);
+                            }
+                            builder.move_to(point(px(x0), px(y0)));
+                            if (x0 - x1).abs() < 0.5 {
+                                builder.line_to(point(px(x1), px(y1)));
+                            } else {
+                                let mid_y = (y0 + y1) * 0.5;
+                                builder.cubic_bezier_to(
+                                    point(px(x1), px(y1)),
+                                    point(px(x0), px(mid_y)),
+                                    point(px(x1), px(mid_y)),
+                                );
+                            }
+                            if let Ok(path) = builder.build() {
+                                window.paint_path(path, *color);
+                            }
                         }
-                        builder.move_to(point(px(x0), px(y0)));
-                        if (x0 - x1).abs() < 0.5 {
-                            builder.line_to(point(px(x1), px(y1)));
-                        } else {
-                            let mid_y = (y0 + y1) * 0.5;
-                            builder.cubic_bezier_to(
-                                point(px(x1), px(y1)),
-                                point(px(x0), px(mid_y)),
-                                point(px(x1), px(mid_y)),
-                            );
-                        }
-                        if let Ok(path) = builder.build() {
-                            window.paint_path(path, *color);
-                        }
-                    }
-                },
+                    },
+                )
+                .size_full(),
             )
-            .size_full(),
-        )
+        })
         .child(
             div()
                 .absolute()
@@ -190,6 +201,11 @@ impl Workspace {
             .unwrap_or_else(|| fallback_branch.into());
         let ahead = status.map_or(0, |s| s.ahead);
         let behind = status.map_or(0, |s| s.behind);
+        let has_remote = status.is_none_or(|s| s.has_remote);
+        let has_upstream = status.is_some_and(|s| s.has_upstream);
+        let is_detached = status.is_some_and(|s| s.is_detached);
+        let is_unborn = status.is_some_and(|s| s.is_unborn);
+        let read_only = workspaces::is_read_only(cx);
         let change_count = status.map_or(0, |s| s.entries.len());
         let conflict_count = status
             .map(|s| {
@@ -199,11 +215,19 @@ impl Workspace {
                     .count()
             })
             .unwrap_or(0);
-        let has_conflicts = conflict_count > 0 || git.rebase_in_progress;
+        let has_conflicts = conflict_count > 0 || git.in_progress_op.is_active();
         let is_syncing = matches!(
             git.busy,
             Some(GitBusyOp::Refreshing | GitBusyOp::Pulling | GitBusyOp::Pushing)
         );
+        let branch_tooltip: SharedString = if is_detached {
+            tr!("git_workspace_ui.detached_head_tooltip")
+        } else {
+            tr!(
+                "git_workspace_ui.topbar_branch_aria",
+                branch = branch.clone()
+            )
+        };
 
         let ws_weak = cx.entity().downgrade();
         let ws_open_pop = ws_weak.clone();
@@ -223,14 +247,8 @@ impl Workspace {
                     .xsmall()
                     .rounded_none()
                     .dropdown_caret(true)
-                    .accessibility_label(tr!(
-                        "git_workspace_ui.topbar_branch_aria",
-                        branch = branch.clone()
-                    ))
-                    .tooltip(tr!(
-                        "git_workspace_ui.topbar_branch_aria",
-                        branch = branch.clone()
-                    ))
+                    .accessibility_label(branch_tooltip.clone())
+                    .tooltip(branch_tooltip)
                     .child(
                         h_flex()
                             .items_center()
@@ -240,7 +258,11 @@ impl Workspace {
                                 Icon::new(gpui_kit::assets::IconName::GitBranch)
                                     .size_3()
                                     .flex_none()
-                                    .text_color(cx.theme().primary),
+                                    .text_color(if is_detached {
+                                        cx.theme().warning
+                                    } else {
+                                        cx.theme().primary
+                                    }),
                             )
                             .child(
                                 div()
@@ -345,14 +367,42 @@ impl Workspace {
                 }))
         };
 
+        let sync_disabled = is_syncing || read_only || has_conflicts || !has_remote || is_detached;
+        let sync_tooltip: SharedString = if let Some(busy_op) = git.busy {
+            git_busy_label(busy_op)
+        } else if has_conflicts {
+            tr!("git_workspace_ui.disabled_in_progress")
+        } else if !has_remote {
+            tr!("git_workspace_ui.disabled_no_remote")
+        } else if is_detached {
+            tr!("git_workspace_ui.disabled_detached_head")
+        } else if behind > 0 && ahead > 0 {
+            tr!(
+                "git_workspace_ui.topbar_sync_both",
+                behind = behind,
+                ahead = ahead
+            )
+        } else if behind > 0 {
+            tr!("git_workspace_ui.topbar_sync_pull", count = behind)
+        } else if !has_upstream && !is_unborn && ahead > 0 {
+            tr!(
+                "git_workspace_ui.topbar_sync_publish",
+                branch = branch.clone()
+            )
+        } else if ahead > 0 {
+            tr!("git_workspace_ui.topbar_sync_push", count = ahead)
+        } else {
+            tr!("git_workspace_ui.topbar_sync_fetch")
+        };
+
         let sync_segment = Button::new("titlebar-git-sync")
             .debug_selector(|| "titlebar-git-sync".into())
             .ghost()
             .xsmall()
             .rounded_none()
-            .disabled(is_syncing)
-            .accessibility_label(tr!("git_workspace_ui.topbar_sync_aria"))
-            .tooltip(tr!("git_workspace_ui.topbar_sync_aria"))
+            .disabled(sync_disabled)
+            .accessibility_label(sync_tooltip.clone())
+            .tooltip(sync_tooltip)
             .child(if is_syncing {
                 animated_spinner(cx).into_any_element()
             } else if behind > 0 || ahead > 0 {
@@ -385,12 +435,14 @@ impl Workspace {
                     .into_any_element()
             })
             .on_click(cx.listener(move |this, _, window, cx| {
-                if behind > 0 {
-                    this.git_pull_overview(window, cx);
+                if behind > 0 && ahead > 0 {
+                    this.git_sync_overview(true, window, cx);
+                } else if behind > 0 {
+                    this.git_pull_with_options(true, window, cx);
                 } else if ahead > 0 {
-                    this.git_push_overview(cx);
+                    this.git_push_in(true, window, cx);
                 } else {
-                    this.git_fetch_and_refresh(cx);
+                    this.git_fetch_and_refresh_in(true, window, cx);
                 }
             }));
 
@@ -436,7 +488,7 @@ impl Workspace {
                     .count()
             })
             .unwrap_or(0);
-        let has_conflicts = conflict_count > 0 || git.rebase_in_progress;
+        let has_conflicts = conflict_count > 0 || git.in_progress_op.is_active();
         let has_sync_delta = status.is_some_and(|s| s.ahead > 0 || s.behind > 0);
 
         let tooltip: SharedString = if has_conflicts {
@@ -466,15 +518,15 @@ impl Workspace {
                 this.toggle_git_drawer(window, cx);
             }));
 
-        let badge: Option<(SharedString, Hsla)> = if has_conflicts {
-            Some(("!".into(), cx.theme().danger))
+        let badge: Option<(SharedString, Hsla, Hsla)> = if has_conflicts {
+            Some(("!".into(), cx.theme().danger, cx.theme().danger_foreground))
         } else if change_count > 0 {
             let label = if change_count > 99 {
                 "99+".into()
             } else {
                 change_count.to_string().into()
             };
-            Some((label, cx.theme().primary))
+            Some((label, cx.theme().primary, cx.theme().primary_foreground))
         } else {
             None
         };
@@ -484,7 +536,7 @@ impl Workspace {
         div()
             .relative()
             .child(btn)
-            .when_some(badge, |d, (label, bg)| {
+            .when_some(badge, |d, (label, bg, fg)| {
                 d.child(
                     div()
                         .id("rail-git-badge")
@@ -500,7 +552,7 @@ impl Workspace {
                         .justify_center()
                         .rounded_full_style(cx)
                         .bg(bg)
-                        .text_color(white())
+                        .text_color(fg)
                         .text_size(px(10.))
                         .font_weight(FontWeight::SEMIBOLD)
                         .child(label),
@@ -612,8 +664,13 @@ impl Workspace {
             .unwrap_or_else(|| "./".into());
         let ahead = status.map_or(0, |s| s.ahead);
         let behind = status.map_or(0, |s| s.behind);
+        let is_detached = status.is_some_and(|s| s.is_detached);
         let change_count = status.map_or(0, |s| s.entries.len());
         let branch_count = git.branches.len();
+        let in_progress_op = git.in_progress_op;
+        let pull_disabled_reason = git.pull_disabled_reason();
+        let push_disabled_reason = git.push_disabled_reason();
+        let needs_publish = git.needs_publish();
 
         let conflicts: Vec<GitChangedEntry> = status
             .map(|s| {
@@ -624,7 +681,65 @@ impl Workspace {
                     .collect()
             })
             .unwrap_or_default();
-        let show_conflict_banner = !conflicts.is_empty() || git.rebase_in_progress;
+        let show_conflict_banner = !conflicts.is_empty() || in_progress_op.is_active();
+        let conflict_heading: SharedString = if conflicts.is_empty() && in_progress_op.is_active() {
+            tr!(
+                "git_workspace_ui.conflict_banner_resolved_title",
+                op = localized_git_op_name(in_progress_op)
+            )
+        } else if in_progress_op.is_active() {
+            tr!(
+                "git_workspace_ui.conflict_banner_op_title",
+                op = localized_git_op_name(in_progress_op),
+                count = conflicts.len()
+            )
+        } else {
+            tr!(
+                "git_workspace_ui.conflict_banner_title",
+                count = conflicts.len()
+            )
+        };
+        let continue_btn_label: SharedString = match in_progress_op {
+            GitInProgressOp::Merge => tr!("git_workspace_ui.conflict_complete_merge"),
+            GitInProgressOp::Rebase => tr!("git_workspace_ui.conflict_continue_rebase"),
+            other => tr!(
+                "git_workspace_ui.conflict_continue_op",
+                op = localized_git_op_name(other)
+            ),
+        };
+        let abort_btn_label: SharedString = if in_progress_op.is_active() {
+            tr!(
+                "git_workspace_ui.conflict_abort_op",
+                op = localized_git_op_name(in_progress_op)
+            )
+        } else {
+            tr!("git_workspace_ui.conflict_abort_rebase")
+        };
+
+        let pull_tooltip: SharedString = pull_disabled_reason
+            .clone()
+            .unwrap_or_else(|| tr!("collab_tools_ui.git.pull"));
+        let push_label: SharedString = if needs_publish {
+            if ahead > 0 {
+                format!("{} {ahead}", tr!("git_workspace_ui.publish_branch")).into()
+            } else {
+                tr!("git_workspace_ui.publish_branch")
+            }
+        } else if ahead > 0 {
+            format!("{} {ahead}", tr!("collab_tools_ui.git.push")).into()
+        } else {
+            tr!("collab_tools_ui.git.push")
+        };
+        let push_tooltip: SharedString = push_disabled_reason.clone().unwrap_or_else(|| {
+            if needs_publish {
+                tr!(
+                    "git_workspace_ui.publish_branch_tooltip",
+                    branch = branch.clone()
+                )
+            } else {
+                tr!("collab_tools_ui.git.push")
+            }
+        });
 
         let body: AnyElement = match git.drawer_tab {
             GitDrawerTab::Changes => self.render_git_changes_tab(cx),
@@ -726,25 +841,58 @@ impl Workspace {
                         Button::new("git-drawer-branch-pill")
                             .outline()
                             .xsmall()
-                            .icon(Icon::new(gpui_kit::assets::IconName::GitBranch).size_3())
-                            .label(branch)
+                            .accessibility_label(tr!(
+                                "git_workspace_ui.topbar_branch_aria",
+                                branch = branch.clone()
+                            ))
+                            .tooltip(if is_detached {
+                                tr!("git_workspace_ui.detached_head_tooltip")
+                            } else {
+                                branch.clone()
+                            })
+                            .child(
+                                h_flex()
+                                    .items_center()
+                                    .gap_1()
+                                    .min_w_0()
+                                    .max_w(px(136.))
+                                    .child(
+                                        Icon::new(gpui_kit::assets::IconName::GitBranch)
+                                            .size_3()
+                                            .flex_none()
+                                            .text_color(if is_detached {
+                                                cx.theme().warning
+                                            } else {
+                                                cx.theme().foreground
+                                            }),
+                                    )
+                                    .child(div().min_w_0().truncate().child(branch.clone())),
+                            )
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.set_git_drawer_tab(GitDrawerTab::Branches, cx);
                             })),
                     )
-                    .child(div().flex_1())
+                    .when(is_detached, |row| {
+                        row.child(
+                            Tag::warning()
+                                .xsmall()
+                                .child(tr!("git_workspace_ui.detached_head_badge")),
+                        )
+                    })
+                    .child(div().flex_1().min_w_0())
                     .child(
                         Button::new("git-drawer-pull")
                             .outline()
                             .xsmall()
-                            .disabled(is_busy || read_only)
+                            .disabled(is_busy || read_only || !git.can_pull())
                             .icon(Icon::new(IconName::ArrowDown).size_3())
                             .label(if behind > 0 {
                                 format!("{} {behind}", tr!("collab_tools_ui.git.pull")).into()
                             } else {
                                 tr!("collab_tools_ui.git.pull")
                             })
-                            .accessibility_label(tr!("collab_tools_ui.git.pull"))
+                            .accessibility_label(pull_tooltip.clone())
+                            .tooltip(pull_tooltip)
                             .on_click(cx.listener(|this, _, window, cx| {
                                 this.git_pull_overview(window, cx);
                             })),
@@ -753,14 +901,11 @@ impl Workspace {
                         Button::new("git-drawer-push")
                             .outline()
                             .xsmall()
-                            .disabled(is_busy || read_only)
+                            .disabled(is_busy || read_only || !git.can_push())
                             .icon(Icon::new(IconName::ArrowUp).size_3())
-                            .label(if ahead > 0 {
-                                format!("{} {ahead}", tr!("collab_tools_ui.git.push")).into()
-                            } else {
-                                tr!("collab_tools_ui.git.push")
-                            })
-                            .accessibility_label(tr!("collab_tools_ui.git.push"))
+                            .label(push_label)
+                            .accessibility_label(push_tooltip.clone())
+                            .tooltip(push_tooltip)
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.git_push_overview(cx);
                             })),
@@ -797,55 +942,57 @@ impl Workspace {
                                 .gap_2()
                                 .child(
                                     h_flex()
+                                        .flex_1()
+                                        .min_w_0()
                                         .gap_1()
                                         .items_center()
                                         .child(
                                             Icon::new(IconName::TriangleAlert)
                                                 .size_3p5()
+                                                .flex_none()
                                                 .text_color(cx.theme().danger),
                                         )
                                         .child(
                                             div()
+                                                .flex_1()
+                                                .min_w_0()
                                                 .text_xs()
                                                 .font_weight(FontWeight::SEMIBOLD)
                                                 .text_color(cx.theme().danger)
-                                                .child(tr!(
-                                                    "git_workspace_ui.conflict_banner_title",
-                                                    count = conflicts.len()
-                                                )),
+                                                .child(conflict_heading),
                                         ),
                                 )
                                 .child(
                                     h_flex()
+                                        .flex_none()
                                         .gap_1()
-                                        .when(conflicts.is_empty() && git.rebase_in_progress, |r| {
-                                            r.child(
-                                                Button::new("git-rebase-continue")
-                                                    .primary()
-                                                    .xsmall()
-                                                    .disabled(is_busy)
-                                                    .label(tr!(
-                                                        "git_workspace_ui.conflict_continue_rebase"
-                                                    ))
-                                                    .on_click(cx.listener(
-                                                        |this, _, window, cx| {
-                                                            this.git_rebase_continue_action(
-                                                                window, cx,
-                                                            );
-                                                        },
-                                                    )),
-                                            )
-                                        })
+                                        .when(
+                                            conflicts.is_empty() && in_progress_op.is_active(),
+                                            |r| {
+                                                r.child(
+                                                    Button::new("git-rebase-continue")
+                                                        .primary()
+                                                        .xsmall()
+                                                        .disabled(is_busy)
+                                                        .label(continue_btn_label)
+                                                        .on_click(cx.listener(
+                                                            |this, _, window, cx| {
+                                                                this.git_continue_in_progress_action(
+                                                                    window, cx,
+                                                                );
+                                                            },
+                                                        )),
+                                                )
+                                            },
+                                        )
                                         .child(
                                             Button::new("git-rebase-abort")
                                                 .outline()
                                                 .xsmall()
                                                 .disabled(is_busy)
-                                                .label(tr!(
-                                                    "git_workspace_ui.conflict_abort_rebase"
-                                                ))
+                                                .label(abort_btn_label)
                                                 .on_click(cx.listener(|this, _, window, cx| {
-                                                    this.git_rebase_abort_action(window, cx);
+                                                    this.git_abort_in_progress_action(window, cx);
                                                 })),
                                         ),
                                 ),
@@ -931,17 +1078,27 @@ impl Workspace {
                 };
                 col.child(
                     h_flex()
+                        .flex_none()
                         .mx_3()
                         .mt_2()
                         .p_2()
                         .gap_1p5()
-                        .items_center()
+                        .items_start()
                         .justify_between()
                         .rounded(radius)
                         .border_1()
                         .border_color(tone.opacity(0.45))
                         .bg(tint_bg(tone, 0.10, cx.theme().background, cx))
-                        .child(div().flex_1().min_w_0().text_xs().child(msg))
+                        .child(
+                            div()
+                                .id("git-drawer-feedback-scroll")
+                                .flex_1()
+                                .min_w_0()
+                                .max_h(px(110.))
+                                .overflow_y_scrollbar()
+                                .text_xs()
+                                .child(msg),
+                        )
                         .child(
                             Button::new("git-drawer-feedback-dismiss")
                                 .ghost()
@@ -981,7 +1138,7 @@ impl Workspace {
             )
             // Active Tab Body
             .child(div().flex_1().min_h_0().overflow_hidden().child(body))
-            .when(git.busy.is_some(), |col| {
+            .when_some(git.busy, |col, busy_op| {
                 col.child(
                     h_flex()
                         .flex_none()
@@ -994,7 +1151,7 @@ impl Workspace {
                         .text_xs()
                         .text_color(muted)
                         .child(animated_spinner(cx))
-                        .child(tr!("collab_tools_ui.git.loading")),
+                        .child(git_busy_label(busy_op)),
                 )
             })
             .into_any_element()
@@ -1012,8 +1169,11 @@ impl Workspace {
             .as_ref()
             .map(|s| s.entries.as_slice())
             .unwrap_or(&[]);
-        let has_conflicts =
-            git.status.as_ref().is_some_and(|s| s.has_conflicts) || git.rebase_in_progress;
+        let has_conflicts = git.has_active_conflicts();
+        let can_commit_and_push = git.can_commit_and_push();
+        let commit_push_tooltip: SharedString = git
+            .commit_and_push_disabled_reason()
+            .unwrap_or_else(|| tr!("git_workspace_ui.commit_and_push_btn"));
         let commit_empty = git.commit_input.read(cx).value().trim().is_empty();
         let show_raw = git.show_raw_paths;
 
@@ -1154,9 +1314,10 @@ impl Workspace {
                                         .tooltip(tr!("git_workspace_ui.discard_action"))
                                         .on_click(cx.listener(move |this, _, window, cx| {
                                             cx.stop_propagation();
-                                            this.git_discard_entry_action(
+                                            this.confirm_git_discard_entry(
                                                 rel_discard.clone(),
                                                 label_discard.clone(),
+                                                kind_select,
                                                 window,
                                                 cx,
                                             );
@@ -1277,10 +1438,13 @@ impl Workspace {
                                             || read_only
                                             || commit_empty
                                             || entries.is_empty()
-                                            || has_conflicts,
+                                            || has_conflicts
+                                            || !can_commit_and_push,
                                     )
                                     .icon(Icon::new(IconName::ArrowUp).size_3())
                                     .label(tr!("git_workspace_ui.commit_and_push_btn"))
+                                    .accessibility_label(commit_push_tooltip.clone())
+                                    .tooltip(commit_push_tooltip)
                                     .on_click(cx.listener(|this, _, window, cx| {
                                         this.git_commit_with_options(false, true, window, cx);
                                     })),
@@ -1306,6 +1470,7 @@ impl Workspace {
             .is_some_and(|i| i.rel_scope.is_some());
         let scope_only = git.graph_scope_only;
 
+        let is_filtered = !query.is_empty();
         let filtered: Rc<Vec<GitGraphCommitRow>> = Rc::new(
             git.commits
                 .iter()
@@ -1318,11 +1483,15 @@ impl Workspace {
                 .cloned()
                 .collect(),
         );
-        let max_lanes = filtered
-            .iter()
-            .map(|c| c.slice.lane_count)
-            .max()
-            .unwrap_or(1);
+        let max_lanes = if is_filtered {
+            1
+        } else {
+            filtered
+                .iter()
+                .map(|c| c.slice.lane_count)
+                .max()
+                .unwrap_or(1)
+        };
         let selected_sha = match &git.selected_item {
             Some(SelectedGitItem::Commit(sha)) => Some(sha.clone()),
             _ => None,
@@ -1389,6 +1558,7 @@ impl Workspace {
                                 commit.slice.clone(),
                                 max_lanes,
                                 commit.unpushed,
+                                is_filtered,
                                 cx,
                             ))
                             .child(
@@ -1429,23 +1599,32 @@ impl Workspace {
                                     )
                                     .child(
                                         h_flex()
+                                            .min_w_0()
+                                            .overflow_hidden()
                                             .gap_1p5()
                                             .items_center()
                                             .text_xs()
                                             .text_color(muted)
                                             .child(
                                                 div()
+                                                    .flex_none()
                                                     .font_family(mono.clone())
                                                     .child(commit.short_sha.clone()),
                                             )
-                                            .child(div().truncate().child(commit.author.clone()))
+                                            .child(
+                                                div()
+                                                    .flex_shrink(1.0)
+                                                    .min_w_0()
+                                                    .truncate()
+                                                    .child(commit.author.clone()),
+                                            )
                                             .child(div().flex_none().child(format!("· {rel_time}")))
                                             .when(commit.unpushed, |row| {
-                                                row.child(
+                                                row.child(div().flex_none().child(
                                                     Tag::warning().xsmall().child(tr!(
                                                         "git_workspace_ui.graph_unpushed"
                                                     )),
-                                                )
+                                                ))
                                             }),
                                     ),
                             )
@@ -1525,6 +1704,11 @@ impl Workspace {
             .unwrap_or_else(|| tr!("git_workspace_ui.preflight_scope_root"));
 
         let new_branch_empty = git.new_branch_input.read(cx).value().trim().is_empty();
+        let remote_origin_empty = git.remote_origin_input.read(cx).value().trim().is_empty();
+        let local_branches: Vec<&GitBranchInfo> =
+            git.branches.iter().filter(|b| !b.is_remote).collect();
+        let remote_branches: Vec<&GitBranchInfo> =
+            git.branches.iter().filter(|b| b.is_remote).collect();
 
         v_flex()
             .size_full()
@@ -1572,7 +1756,7 @@ impl Workspace {
                             .text_color(muted)
                             .child(tr!("git_workspace_ui.branches_local_title")),
                     )
-                    .children(git.branches.iter().enumerate().map(|(ix, b)| {
+                    .children(local_branches.into_iter().enumerate().map(|(ix, b)| {
                         let name = b.name.clone();
                         h_flex()
                             .id(("git-branch-item", ix))
@@ -1621,6 +1805,74 @@ impl Workspace {
                             })
                     })),
             )
+            // Remote-only branches list (can be checked out and tracked locally)
+            .when(!remote_branches.is_empty(), |col| {
+                col.child(
+                    v_flex()
+                        .p_2p5()
+                        .gap_1p5()
+                        .rounded(radius)
+                        .border_1()
+                        .border_color(border)
+                        .bg(cx.theme().group_box)
+                        .child(
+                            div()
+                                .text_xs()
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(muted)
+                                .child(tr!("git_workspace_ui.branches_remote_title")),
+                        )
+                        .children(remote_branches.into_iter().enumerate().map(|(ix, b)| {
+                            let name = b.name.clone();
+                            h_flex()
+                                .id(("git-remote-branch-item", ix))
+                                .px_2()
+                                .py_1p5()
+                                .gap_2()
+                                .items_center()
+                                .justify_between()
+                                .rounded(radius)
+                                .border_1()
+                                .border_color(border)
+                                .bg(cx.theme().background)
+                                .child(
+                                    h_flex()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .gap_1p5()
+                                        .items_center()
+                                        .child(
+                                            Tag::secondary().xsmall().child(tr!(
+                                                "git_workspace_ui.branches_remote_badge"
+                                            )),
+                                        )
+                                        .child(
+                                            div()
+                                                .flex_1()
+                                                .min_w_0()
+                                                .truncate()
+                                                .text_xs()
+                                                .font_family(cx.theme().mono_font_family.clone())
+                                                .child(b.name.clone()),
+                                        ),
+                                )
+                                .child(
+                                    Button::new(("git-remote-branch-switch", ix))
+                                        .outline()
+                                        .xsmall()
+                                        .disabled(is_busy || read_only)
+                                        .label(tr!("git_workspace_ui.branches_checkout"))
+                                        .on_click(cx.listener(move |this, _, window, cx| {
+                                            this.git_checkout_branch_action(
+                                                name.clone(),
+                                                window,
+                                                cx,
+                                            );
+                                        })),
+                                )
+                        })),
+                )
+            })
             // Repo info & origin URL editor
             .child(
                 v_flex()
@@ -1691,7 +1943,7 @@ impl Workspace {
                                         Button::new("git-branches-save-origin")
                                             .outline()
                                             .small()
-                                            .disabled(is_busy || read_only)
+                                            .disabled(is_busy || read_only || remote_origin_empty)
                                             .label(tr!("git_workspace_ui.branches_save_origin"))
                                             .on_click(cx.listener(|this, _, _, cx| {
                                                 this.git_save_remote_origin_action(cx);
@@ -1787,7 +2039,15 @@ impl Workspace {
                                                 ))
                                                 .on_click(cx.listener(
                                                     move |this, _, window, cx| {
-                                                        let suggested = format!("from-{short_sha}");
+                                                        let base = format!("from-{short_sha}");
+                                                        let mut suggested = base.clone();
+                                                        let mut suffix = 2u32;
+                                                        while this.overview_git.branches.iter().any(
+                                                            |b| !b.is_remote && b.name == suggested,
+                                                        ) {
+                                                            suggested = format!("{base}-{suffix}");
+                                                            suffix += 1;
+                                                        }
                                                         this.git_create_branch_from_name(
                                                             suggested,
                                                             Some(sha_branch.clone()),
@@ -1878,6 +2138,20 @@ impl Workspace {
                                             },
                                         )),
                                 ),
+                        )
+                        .into_any_element()
+                } else if let Some(err) = git.commit_detail_error.clone() {
+                    v_flex()
+                        .size_full()
+                        .items_center()
+                        .justify_center()
+                        .p_4()
+                        .child(
+                            Alert::error(
+                                "git-commit-detail-error",
+                                tr!("git_workspace_ui.commit_detail_load_error", error = err),
+                            )
+                            .xsmall(),
                         )
                         .into_any_element()
                 } else {
@@ -2069,6 +2343,9 @@ impl Workspace {
                                                 )
                                                 .child(
                                                     div()
+                                                        .flex_1()
+                                                        .min_w_0()
+                                                        .overflow_hidden()
                                                         .whitespace_nowrap()
                                                         .child(line.text.clone()),
                                                 )
@@ -2166,6 +2443,20 @@ impl Workspace {
                         )
                         .child(div().flex_1().min_h_0().overflow_hidden().child(body))
                         .into_any_element()
+                } else if let Some(err) = git.entity_diff_error.clone() {
+                    v_flex()
+                        .size_full()
+                        .items_center()
+                        .justify_center()
+                        .p_4()
+                        .child(
+                            Alert::error(
+                                "git-entity-diff-error",
+                                tr!("git_workspace_ui.diff_load_error", error = err),
+                            )
+                            .xsmall(),
+                        )
+                        .into_any_element()
                 } else {
                     v_flex()
                         .size_full()
@@ -2229,9 +2520,16 @@ fn render_quick_git_popover(
         scope_label,
         ahead,
         behind,
+        is_detached,
+        needs_publish,
+        can_pull,
+        can_push,
+        pull_tooltip,
+        push_tooltip,
         change_count,
         has_conflicts,
         is_busy,
+        feedback,
         branches,
         branch_search_input,
         new_branch_input,
@@ -2239,6 +2537,7 @@ fn render_quick_git_popover(
     ) = {
         let r = ws.read(cx);
         let g = &r.overview_git;
+        *g.active_quick_popover.borrow_mut() = Some(popover.clone());
         let status = g.status.as_ref();
         let branch = status
             .map(|s| s.branch.clone())
@@ -2249,14 +2548,35 @@ fn render_quick_git_popover(
             .as_ref()
             .and_then(|i| i.rel_scope.as_ref().map(|rel| format!("./{rel}")))
             .unwrap_or_else(|| "./".to_string());
+        let needs_publish = g.needs_publish();
+        let pull_tip = g
+            .pull_disabled_reason()
+            .unwrap_or_else(|| tr!("collab_tools_ui.git.pull"));
+        let push_tip = g.push_disabled_reason().unwrap_or_else(|| {
+            if needs_publish {
+                tr!(
+                    "git_workspace_ui.publish_branch_tooltip",
+                    branch = branch.clone()
+                )
+            } else {
+                tr!("collab_tools_ui.git.push")
+            }
+        });
         (
             branch,
             scope_label,
             status.map_or(0, |s| s.ahead),
             status.map_or(0, |s| s.behind),
+            status.is_some_and(|s| s.is_detached),
+            needs_publish,
+            g.can_pull(),
+            g.can_push(),
+            pull_tip,
+            push_tip,
             status.map_or(0, |s| s.entries.len()),
-            status.is_some_and(|s| s.has_conflicts) || g.rebase_in_progress,
+            g.has_active_conflicts(),
             g.busy.is_some(),
+            g.feedback.clone(),
             g.branches.clone(),
             g.branch_search_input.clone(),
             g.new_branch_input.clone(),
@@ -2267,11 +2587,24 @@ fn render_quick_git_popover(
     let filter = branch_search_input.read(cx).value().trim().to_lowercase();
     let new_branch_empty = new_branch_input.read(cx).value().trim().is_empty();
     let quick_msg_empty = quick_commit_input.read(cx).value().trim().is_empty();
-    let visible_branches: Vec<_> = branches
+    let filtered_branches: Vec<_> = branches
         .into_iter()
         .filter(|b| filter.is_empty() || b.name.to_lowercase().contains(&filter))
-        .take(8)
         .collect();
+    let hidden_branch_count = filtered_branches.len().saturating_sub(8);
+    let visible_branches: Vec<_> = filtered_branches.into_iter().take(8).collect();
+
+    let push_btn_label: SharedString = if needs_publish {
+        if ahead > 0 {
+            format!("{} ({ahead})", tr!("git_workspace_ui.publish_branch")).into()
+        } else {
+            tr!("git_workspace_ui.publish_branch")
+        }
+    } else if ahead > 0 {
+        format!("{} ({ahead})", tr!("collab_tools_ui.git.push")).into()
+    } else {
+        tr!("collab_tools_ui.git.push")
+    };
 
     let ws_refresh = ws_weak.clone();
     let ws_pull = ws_weak.clone();
@@ -2279,11 +2612,12 @@ fn render_quick_git_popover(
     let ws_graph = ws_weak.clone();
     let pop_graph = popover.clone();
     let ws_create = ws_weak.clone();
-    let pop_create = popover.clone();
     let ws_commit = ws_weak.clone();
-    let pop_commit = popover.clone();
     let ws_drawer = ws_weak.clone();
     let pop_drawer = popover.clone();
+    let ws_more_branches = ws_weak.clone();
+    let pop_more_branches = popover.clone();
+    let ws_dismiss_fb = ws_weak.clone();
 
     v_flex()
         .id("quick-git-popover-body")
@@ -2307,16 +2641,30 @@ fn render_quick_git_popover(
                                 .child(
                                     Icon::new(gpui_kit::assets::IconName::GitBranch)
                                         .size_3p5()
-                                        .text_color(cx.theme().primary),
+                                        .flex_none()
+                                        .text_color(if is_detached {
+                                            cx.theme().warning
+                                        } else {
+                                            cx.theme().primary
+                                        }),
                                 )
                                 .child(
                                     div()
+                                        .flex_1()
+                                        .min_w_0()
                                         .text_xs()
                                         .font_weight(FontWeight::SEMIBOLD)
                                         .font_family(cx.theme().mono_font_family.clone())
                                         .truncate()
                                         .child(branch),
-                                ),
+                                )
+                                .when(is_detached, |row| {
+                                    row.child(
+                                        Tag::warning()
+                                            .xsmall()
+                                            .child(tr!("git_workspace_ui.detached_head_badge")),
+                                    )
+                                }),
                         )
                         .child(
                             div()
@@ -2335,13 +2683,60 @@ fn render_quick_git_popover(
                         .icon(Icon::new(IconName::RefreshCw).size_3())
                         .accessibility_label(tr!("collab_tools_ui.git.refresh"))
                         .tooltip(tr!("collab_tools_ui.git.refresh"))
-                        .on_click(move |_, _, cx| {
+                        .on_click(move |_, window, cx| {
                             if let Some(ws) = ws_refresh.upgrade() {
-                                ws.update(cx, |this, cx| this.git_fetch_and_refresh(cx));
+                                ws.update(cx, |this, cx| {
+                                    this.git_fetch_and_refresh_in(true, window, cx)
+                                });
                             }
                         }),
                 ),
         )
+        // Feedback Banner inside Quick Popover
+        .when_some(feedback, |col, fb| {
+            let (is_ok, msg) = match fb {
+                Ok(m) => (true, m),
+                Err(m) => (false, m),
+            };
+            let tone = if is_ok {
+                cx.theme().success
+            } else {
+                cx.theme().danger
+            };
+            col.child(
+                h_flex()
+                    .p_2()
+                    .gap_1p5()
+                    .items_start()
+                    .justify_between()
+                    .rounded(radius)
+                    .border_1()
+                    .border_color(tone.opacity(0.45))
+                    .bg(tint_bg(tone, 0.10, cx.theme().popover, cx))
+                    .child(
+                        div()
+                            .id("git-pop-feedback-scroll")
+                            .flex_1()
+                            .min_w_0()
+                            .max_h(px(76.))
+                            .overflow_y_scrollbar()
+                            .text_xs()
+                            .child(msg),
+                    )
+                    .child(
+                        Button::new("git-pop-feedback-dismiss")
+                            .ghost()
+                            .xsmall()
+                            .icon(IconName::Close)
+                            .accessibility_label(tr!("collab_tools_ui.git.dismiss"))
+                            .on_click(move |_, _, cx| {
+                                if let Some(ws) = ws_dismiss_fb.upgrade() {
+                                    ws.update(cx, |this, cx| this.clear_overview_git_feedback(cx));
+                                }
+                            }),
+                    ),
+            )
+        })
         // Quick Sync Actions Row
         .child(
             h_flex()
@@ -2351,16 +2746,20 @@ fn render_quick_git_popover(
                         .outline()
                         .xsmall()
                         .flex_1()
-                        .disabled(is_busy || read_only)
+                        .disabled(is_busy || read_only || !can_pull)
                         .icon(Icon::new(IconName::ArrowDown).size_3())
                         .label(if behind > 0 {
                             format!("{} ({behind})", tr!("collab_tools_ui.git.pull")).into()
                         } else {
                             tr!("collab_tools_ui.git.pull")
                         })
+                        .accessibility_label(pull_tooltip.clone())
+                        .tooltip(pull_tooltip)
                         .on_click(move |_, window, cx| {
                             if let Some(ws) = ws_pull.upgrade() {
-                                ws.update(cx, |this, cx| this.git_pull_overview(window, cx));
+                                ws.update(cx, |this, cx| {
+                                    this.git_pull_with_options(true, window, cx)
+                                });
                             }
                         }),
                 )
@@ -2369,16 +2768,14 @@ fn render_quick_git_popover(
                         .outline()
                         .xsmall()
                         .flex_1()
-                        .disabled(is_busy || read_only)
+                        .disabled(is_busy || read_only || !can_push)
                         .icon(Icon::new(IconName::ArrowUp).size_3())
-                        .label(if ahead > 0 {
-                            format!("{} ({ahead})", tr!("collab_tools_ui.git.push")).into()
-                        } else {
-                            tr!("collab_tools_ui.git.push")
-                        })
-                        .on_click(move |_, _, cx| {
+                        .label(push_btn_label)
+                        .accessibility_label(push_tooltip.clone())
+                        .tooltip(push_tooltip)
+                        .on_click(move |_, window, cx| {
                             if let Some(ws) = ws_push.upgrade() {
-                                ws.update(cx, |this, cx| this.git_push_overview(cx));
+                                ws.update(cx, |this, cx| this.git_push_in(true, window, cx));
                             }
                         }),
                 )
@@ -2445,8 +2842,9 @@ fn render_quick_git_popover(
                                     dismiss_popover(&pop_co, window, cx);
                                     if let Some(ws) = ws_co.upgrade() {
                                         ws.update(cx, |this, cx| {
-                                            this.git_checkout_branch_action(
+                                            this.git_checkout_branch_with_options(
                                                 name.clone(),
+                                                true,
                                                 window,
                                                 cx,
                                             );
@@ -2474,7 +2872,37 @@ fn render_quick_git_popover(
                                             .child(tr!("git_workspace_ui.branches_current_badge")),
                                     )
                                 })
-                        })),
+                                .when(b.is_remote, |row| {
+                                    row.child(
+                                        Tag::secondary()
+                                            .xsmall()
+                                            .child(tr!("git_workspace_ui.branches_remote_badge")),
+                                    )
+                                })
+                        }))
+                        .when(hidden_branch_count > 0, |list| {
+                            list.child(
+                                Button::new("git-pop-more-branches")
+                                    .ghost()
+                                    .xsmall()
+                                    .label(tr!(
+                                        "git_workspace_ui.popover_more_branches",
+                                        count = hidden_branch_count
+                                    ))
+                                    .on_click(move |_, window, cx| {
+                                        dismiss_popover(&pop_more_branches, window, cx);
+                                        if let Some(ws) = ws_more_branches.upgrade() {
+                                            ws.update(cx, |this, cx| {
+                                                this.open_git_drawer(
+                                                    Some(GitDrawerTab::Branches),
+                                                    window,
+                                                    cx,
+                                                );
+                                            });
+                                        }
+                                    }),
+                            )
+                        }),
                 )
                 .child(
                     h_flex()
@@ -2498,10 +2926,11 @@ fn render_quick_git_popover(
                                 .icon(Icon::new(IconName::Plus).size_3())
                                 .label(tr!("git_workspace_ui.popover_create_branch"))
                                 .on_click(move |_, window, cx| {
-                                    dismiss_popover(&pop_create, window, cx);
                                     if let Some(ws) = ws_create.upgrade() {
                                         ws.update(cx, |this, cx| {
-                                            this.git_create_branch_from_input(None, window, cx);
+                                            this.git_create_branch_from_input_opts(
+                                                None, true, window, cx,
+                                            );
                                         });
                                     }
                                 }),
@@ -2578,7 +3007,6 @@ fn render_quick_git_popover(
                                 )
                                 .label(tr!("collab_tools_ui.git.commit"))
                                 .on_click(move |_, window, cx| {
-                                    dismiss_popover(&pop_commit, window, cx);
                                     if let Some(ws) = ws_commit.upgrade() {
                                         ws.update(cx, |this, cx| {
                                             this.git_commit_with_options(true, false, window, cx);

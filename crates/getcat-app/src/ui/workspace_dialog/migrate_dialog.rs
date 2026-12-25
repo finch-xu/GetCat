@@ -434,10 +434,12 @@ impl MigrateWorkspaceDialogView {
         let dir_for_task = dir.clone();
         let branch_for_task = branch.clone();
         let bg = cx.background_spawn(async move {
-            git::git_init_repo(&dir_for_task, &branch_for_task, remote.as_deref())
+            let res = git::git_init_repo(&dir_for_task, &branch_for_task, remote.as_deref());
+            let fallback_is_git = res.is_err() && git::inspect_git_dir(&dir_for_task).is_git_repo;
+            (res, fallback_is_git)
         });
         cx.spawn(async move |this, cx| {
-            let res = bg.await;
+            let (res, fallback_is_git) = bg.await;
             let _ = this.update(cx, |v, cx| {
                 v.git_init_busy = false;
                 if v.external_dir.as_ref() != Some(&dir) {
@@ -457,8 +459,12 @@ impl MigrateWorkspaceDialogView {
                         v.run_preflight(cx);
                     }
                     Err(err) => {
-                        v.notice = Some((true, err.to_string().into()));
-                        cx.notify();
+                        v.notice = Some((true, crate::state::workspace::format_git_error(&err)));
+                        if fallback_is_git {
+                            v.run_preflight(cx);
+                        } else {
+                            cx.notify();
+                        }
                     }
                 }
             });
@@ -829,7 +835,11 @@ impl MigrateWorkspaceDialogView {
                                                 .items_center()
                                                 .child(
                                                     div().flex_1().child(
-                                                        Input::new(&self.subdir_input).small(),
+                                                        Input::new(&self.subdir_input)
+                                                            .small()
+                                                            .aria_label(tr!(
+                                                                "workspaces.migrate_subdir_placeholder"
+                                                            )),
                                                     ),
                                                 )
                                                 .child(

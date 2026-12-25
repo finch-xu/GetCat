@@ -604,12 +604,21 @@ impl WorkspaceWizardView {
             let Some(path) = path else {
                 return;
             };
+            let snapshot = cx.update(|cx| workspaces::inspect_external_dir_snapshot(cx));
+            let path_for_bg = path.clone();
+            let (has_existing, git_insp) = cx
+                .background_spawn(async move {
+                    let insp = snapshot.and_then(|(mgr, reg, identity)| {
+                        mgr.inspect_external_dir(&reg, &path_for_bg, &identity).ok()
+                    });
+                    let has_existing = insp
+                        .as_ref()
+                        .is_some_and(|i| !matches!(i.kind, InspectedDirKind::EmptyOrUnknown));
+                    let git_insp = git::inspect_git_dir(&path_for_bg);
+                    (has_existing, git_insp)
+                })
+                .await;
             let _ = wh.update(cx, |_, _, cx| {
-                let insp = workspaces::inspect_external_directory(cx, &path).ok();
-                let has_existing = insp
-                    .as_ref()
-                    .is_some_and(|i| !matches!(i.kind, InspectedDirKind::EmptyOrUnknown));
-                let git_insp = git::inspect_git_dir(&path);
                 if let Some(view) = this.upgrade() {
                     view.update(cx, |v, cx| {
                         match target {
@@ -895,10 +904,14 @@ impl WorkspaceWizardView {
         let dir_for_task = dir.clone();
         let branch_for_task = branch.clone();
         let bg = cx.background_spawn(async move {
-            git::git_init_repo(&dir_for_task, &branch_for_task, remote.as_deref())
+            let res = git::git_init_repo(&dir_for_task, &branch_for_task, remote.as_deref());
+            // If `git init` succeeded before setting an invalid remote failed, still refresh
+            // inspection so the wizard reflects the initialized `.git` repo.
+            let fallback_insp = res.is_err().then(|| git::inspect_git_dir(&dir_for_task));
+            (res, fallback_insp)
         });
         cx.spawn(async move |this, cx| {
-            let res = bg.await;
+            let (res, fallback_insp) = bg.await;
             let _ = this.update(cx, |v, cx| {
                 v.git_init_busy = false;
                 if v.shared_ext_dir.as_ref() != Some(&dir) {
@@ -921,7 +934,14 @@ impl WorkspaceWizardView {
                         );
                     }
                     Err(err) => {
-                        v.set_notice(true, err.to_string(), cx);
+                        if let Some(insp) = fallback_insp
+                            && insp.is_git_repo
+                        {
+                            v.shared_use_subdir = insp.is_non_empty_code_root;
+                            v.shared_ext_git = Some(insp);
+                            v.shared_ext_just_inited = true;
+                        }
+                        v.set_notice(true, crate::state::workspace::format_git_error(&err), cx);
                     }
                 }
             });
@@ -1857,7 +1877,13 @@ impl WorkspaceWizardView {
                                                 div()
                                                     .w(px(140.))
                                                     .flex_none()
-                                                    .child(Input::new(&self.shared_subdir_input).small()),
+                                                    .child(
+                                                        Input::new(&self.shared_subdir_input)
+                                                            .small()
+                                                            .aria_label(tr!(
+                                                                "git_workspace_ui.preflight_subdir_placeholder"
+                                                            )),
+                                                    ),
                                             )
                                             .child(
                                                 div()

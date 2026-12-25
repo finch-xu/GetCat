@@ -2754,7 +2754,6 @@ git_workspace_ui:
   popover_quick_commit_placeholder: コミットメッセージを入力…
   popover_open_drawer: 左ドロワーで詳細管理を開く →
   popover_open_graph: Git グラフ
-  rail_title: Git ソース管理
   rail_tooltip_dirty: "Git ソース管理（%{branch} · %{count} 件の変更）"
   rail_tooltip_clean: "Git ソース管理（%{branch}）"
   rail_tooltip_conflicts: "Git ソース管理（%{branch} · 競合 %{count} 件）"
@@ -2808,3 +2807,67 @@ git_workspace_ui:
   feedback_rebase_aborted: リベース / マージを中止しました。
   feedback_fetched: リモートの更新を取得しました。
   feedback_sha_copied: "SHA %{sha} をコピーしました"
+  feedback_pushed: プッシュしました。
+  feedback_up_to_date: 最新です。
+  feedback_no_remote_fetch: リモートが未設定のため、ローカルの Git 状態を更新しました。
+  feedback_committed_push_failed: "%{sha} をコミットしましたが、プッシュに失敗しました：%{error}"
+  feedback_synced: リモートと同期しました。
+  feedback_pulled_push_failed: "更新をプルしましたが、プッシュに失敗しました：%{error}"
+  feedback_op_continued: "%{op} を続行しました。"
+  feedback_op_aborted: "%{op} を中止しました。"
+  feedback_conflicts_aborted: 競合状態を解除しました。
+  publish_branch: 公開
+  publish_branch_tooltip: "ブランチ %{branch} をリモートに公開してアップストリームを設定"
+  detached_head_badge: Detached
+  detached_head_tooltip: HEAD がデタッチ状態です。プル・プッシュするにはブランチを切り替えるか作成してください
+  disabled_no_remote: リモートが未設定です。「ブランチ」タブで origin を追加してください
+  disabled_detached_head: デタッチ HEAD 状態では利用できません。先にブランチへ切り替えてください
+  disabled_unborn_push: プッシュする前に最初のコミットを作成してください
+  disabled_in_progress: 進行中の Git 操作を完了または中止してください
+  topbar_sync_pull: "リモートの %{count} 件のコミットをプル"
+  topbar_sync_push: "ローカルの %{count} 件のコミットをプッシュ"
+  topbar_sync_publish: "ブランチ %{branch} をリモートに公開"
+  topbar_sync_both: "同期：%{behind} 件をプルして %{ahead} 件をプッシュ"
+  topbar_sync_fetch: リモートの更新を取得
+  conflict_banner_op_title: "Git %{op} 競合（%{count} 件）"
+  conflict_banner_resolved_title: "すべての %{op} 競合を解決しました — 続行できます"
+  conflict_continue_op: "%{op} を続行"
+  conflict_complete_merge: マージを完了
+  conflict_abort_op: "%{op} を中止"
+  op_rebase: リベース
+  op_merge: マージ
+  op_cherry_pick: チェリーピック
+  op_revert: リバート
+  discard_confirm_title: "%{name} の変更を破棄しますか？"
+  discard_confirm_tracked_body: このファイルのローカル編集を直前のコミット状態に戻します。この操作は取り消せません。
+  discard_confirm_untracked_body: このファイルは未追跡のため、ディスクから完全に削除されます。この操作は取り消せません。
+  discard_confirm_delete_btn: 完全に削除
+  branches_remote_title: リモートブランチ
+  branches_remote_badge: リモート
+  popover_more_branches: "他 %{count} 件…"
+  diff_load_error: "差分の読み込みに失敗しました：%{error}"
+  commit_detail_load_error: "コミット詳細の読み込みに失敗しました：%{error}"
+  busy_refreshing: Git 状態を更新中…
+  busy_committing: 変更をコミット中…
+  busy_pulling: 更新をプル中…
+  busy_pushing: コミットをプッシュ中…
+  busy_checking_out: ブランチを切り替え中…
+  busy_discarding: 変更を破棄中…
+  busy_resolving: 競合を処理中…
+  err_git_not_found: PATH に git 実行ファイルが見つかりません。
+  err_not_a_git_repo: ワークスペースディレクトリは Git リポジトリ内にありません。
+  err_nothing_to_commit: コミットするワークスペースの変更がありません。
+  err_merge_conflict: "Git のマージ競合が検出されました：%{files}"
+  err_invalid_ref_name: "無効な Git ブランチまたは参照名です：%{name}"
+  err_invalid_path: "無効なワークスペースファイルパスです：%{path}"
+  err_no_remote: Git リモートが設定されていません。先に「ブランチ」タブで origin を追加してください。
+  err_no_upstream: "ブランチ %{branch} にはリモート上のアップストリームブランチがありません。"
+  err_detached_head: HEAD がデタッチ状態です。先にブランチを切り替えるか作成してください。
+  err_no_commits_yet: リポジトリにコミットがまだありません。先にコミットを作成してください。
+  err_missing_identity: Git の作成者情報が未設定です。git config user.name と user.email を設定してください。
+  err_non_fast_forward: リモートに新しいコミットがあります。プッシュする前にプルしてください。
+  err_auth_failed: "Git 認証に失敗しました：%{detail}"
+  err_in_progress_op: "Git の %{op} が進行中のため、この操作を実行できません。"
+  err_invalid_remote_url: "無効な Git リモート URL です：%{url}"
+  err_command_failed: "Git %{cmd} に失敗しました：%{detail}"
+  err_io: "Git I/O エラー：%{detail}"

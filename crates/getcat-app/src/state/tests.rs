@@ -18709,3 +18709,657 @@ fn git_branch_create_checkout_discard_pull_and_conflict_ops_do_not_reenter_works
         })
     });
 }
+
+#[gpui_kit::test]
+fn git_push_new_branch_without_upstream_and_commit_push_partial_failure(cx: &mut TestAppContext) {
+    use getcat_core::workspace::git::git_init_repo;
+    use std::process::Command;
+
+    let _locale_guard = crate::i18n::locale_test_lock();
+    let run_git = |cwd: &std::path::Path, args: &[&str]| {
+        let out = Command::new("git")
+            .args(args)
+            .current_dir(cwd)
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "git {:?} failed: {}",
+            args,
+            String::from_utf8_lossy(&out.stderr)
+        );
+        String::from_utf8_lossy(&out.stdout).trim().to_string()
+    };
+
+    let (ws, cx, dir) = workspace_with_handle_in_root_window(cx);
+    let bare_dir = dir.path().join("upstream-feat.git");
+    std::fs::create_dir_all(&bare_dir).unwrap();
+    run_git(&bare_dir, &["init", "--bare"]);
+    let bare_url = bare_dir.to_string_lossy().to_string();
+
+    let repo_dir = dir.path().join("feat-dev2-ws");
+    git_init_repo(&repo_dir, "main", Some(&bare_url)).unwrap();
+    run_git(&repo_dir, &["config", "user.name", "GetCat Tester"]);
+    run_git(&repo_dir, &["config", "user.email", "tester@getcat.local"]);
+    std::fs::write(repo_dir.join("README.md"), "# API\n").unwrap();
+    run_git(&repo_dir, &["add", "README.md"]);
+    run_git(&repo_dir, &["commit", "-m", "initial"]);
+    run_git(&repo_dir, &["push", "-u", "origin", "main"]);
+
+    cx.update(|window, cx| {
+        crate::state::workspaces::create_external(
+            "Feat Dev2 WS",
+            None,
+            &repo_dir,
+            ws.clone(),
+            window,
+            cx,
+        )
+        .unwrap();
+    });
+    wait_until(cx, |cx| {
+        cx.read(|app| {
+            let g = &ws.read(app).overview_git;
+            g.busy.is_none() && g.status.is_some()
+        })
+    });
+
+    // 1. Create a new local branch `feat/dev2` (no upstream yet).
+    cx.update(|window, cx| {
+        ws.update(cx, |ws, cx| {
+            ws.overview_git
+                .new_branch_input
+                .update(cx, |i, cx| i.set_value("feat/dev2", window, cx));
+            ws.git_create_branch_from_input(None, window, cx);
+        });
+    });
+    wait_until(cx, |cx| {
+        cx.read(|app| {
+            let g = &ws.read(app).overview_git;
+            g.busy.is_none() && g.status.as_ref().is_some_and(|s| s.branch == "feat/dev2")
+        })
+    });
+    cx.read(|app| {
+        let g = &ws.read(app).overview_git;
+        let s = g.status.as_ref().unwrap();
+        assert!(s.has_remote);
+        assert!(!s.has_upstream);
+        assert!(g.needs_publish());
+        assert!(g.can_push());
+        assert!(g.can_commit_and_push());
+        assert!(
+            g.new_branch_input.read(app).value().is_empty(),
+            "new_branch_input must be cleared after successful creation"
+        );
+    });
+
+    // 2. Save a request WITHOUT manually flushing store -> Git commit must flush Store first,
+    //    commit locally, and automatically publish `feat/dev2` with `--set-upstream`!
+    save_new(&ws, "Dev2 Endpoint", "https://api.acme.test/dev2", None, cx);
+    cx.update(|window, cx| {
+        ws.update(cx, |ws, cx| {
+            ws.overview_git
+                .commit_input
+                .update(cx, |i, cx| i.set_value("feat: add dev2", window, cx));
+            ws.git_commit_with_options(false, true, window, cx);
+        });
+    });
+    wait_until(cx, |cx| {
+        cx.read(|app| {
+            let g = &ws.read(app).overview_git;
+            g.busy.is_none()
+                && g.status
+                    .as_ref()
+                    .is_some_and(|s| s.entries.is_empty() && s.has_upstream)
+        })
+    });
+    cx.read(|app| {
+        let g = &ws.read(app).overview_git;
+        assert!(
+            matches!(g.feedback, Some(Ok(_))),
+            "expected publish commit & push success, got {:?}",
+            g.feedback
+        );
+        assert!(!g.needs_publish());
+        assert!(g.commit_input.read(app).value().is_empty());
+    });
+    let remote_refs = run_git(&bare_dir, &["branch", "--list", "feat/dev2"]);
+    assert!(
+        remote_refs.contains("feat/dev2"),
+        "bare remote should contain published feat/dev2 branch"
+    );
+
+    // 3. Commit & Push partial failure: push a peer commit to origin/feat/dev2 so our push is
+    //    rejected as non-fast-forward. Local commit MUST succeed, clear commit_input, update
+    //    commits list, and surface combined committed+push-failed feedback.
+    let peer_dir = dir.path().join("peer-feat-dev2");
+    run_git(
+        dir.path(),
+        &[
+            "clone",
+            "-b",
+            "feat/dev2",
+            &bare_url,
+            &peer_dir.to_string_lossy(),
+        ],
+    );
+    run_git(&peer_dir, &["config", "user.name", "Peer"]);
+    run_git(&peer_dir, &["config", "user.email", "peer@getcat.local"]);
+    std::fs::write(peer_dir.join("PEER.md"), "remote change\n").unwrap();
+    run_git(&peer_dir, &["add", "PEER.md"]);
+    run_git(&peer_dir, &["commit", "-m", "peer commit"]);
+    run_git(&peer_dir, &["push", "origin", "feat/dev2"]);
+
+    let commits_before = cx.read(|app| ws.read(app).overview_git.commits.len());
+    save_new(
+        &ws,
+        "Local Dev2 Endpoint",
+        "https://api.acme.test/dev2-local",
+        None,
+        cx,
+    );
+    cx.update(|window, cx| {
+        ws.update(cx, |ws, cx| {
+            ws.overview_git.commit_input.update(cx, |i, cx| {
+                i.set_value("feat: local commit before rejected push", window, cx)
+            });
+            ws.git_commit_with_options(false, true, window, cx);
+        });
+    });
+    wait_until(cx, |cx| {
+        cx.read(|app| {
+            let g = &ws.read(app).overview_git;
+            g.busy.is_none() && g.commits.len() > commits_before
+        })
+    });
+    cx.read(|app| {
+        let g = &ws.read(app).overview_git;
+        assert!(
+            g.commit_input.read(app).value().is_empty(),
+            "commit_input must be cleared when commit succeeded even if push failed"
+        );
+        match &g.feedback {
+            Some(Err(msg)) => {
+                assert!(
+                    msg.contains("Committed") && msg.contains("push failed"),
+                    "partial failure feedback should mention both commit SHA and push failure, got: {msg}"
+                );
+            }
+            other => panic!("expected partial failure Err feedback, got {other:?}"),
+        }
+    });
+}
+
+#[gpui_kit::test]
+fn git_rebase_keep_local_vs_take_remote_and_merge_conflict_continue_abort(cx: &mut TestAppContext) {
+    use getcat_core::workspace::git::{ConflictSide, GitInProgressOp, git_init_repo};
+    use std::process::Command;
+
+    let run_git = |cwd: &std::path::Path, args: &[&str]| {
+        let out = Command::new("git")
+            .args(args)
+            .current_dir(cwd)
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "git {:?} failed: {}",
+            args,
+            String::from_utf8_lossy(&out.stderr)
+        );
+    };
+
+    let (ws, cx, dir) = workspace_with_handle_in_root_window(cx);
+    let bare_dir = dir.path().join("upstream-conflict.git");
+    std::fs::create_dir_all(&bare_dir).unwrap();
+    run_git(&bare_dir, &["init", "--bare"]);
+    let bare_url = bare_dir.to_string_lossy().to_string();
+
+    let repo_dir = dir.path().join("conflict-ws");
+    git_init_repo(&repo_dir, "main", Some(&bare_url)).unwrap();
+    run_git(&repo_dir, &["config", "user.name", "GetCat Tester"]);
+    run_git(&repo_dir, &["config", "user.email", "tester@getcat.local"]);
+    std::fs::write(repo_dir.join("CATALOG.md"), "# Base Catalog\n").unwrap();
+    run_git(&repo_dir, &["add", "CATALOG.md"]);
+    run_git(&repo_dir, &["commit", "-m", "base catalog"]);
+    run_git(&repo_dir, &["push", "-u", "origin", "main"]);
+
+    cx.update(|window, cx| {
+        crate::state::workspaces::create_external(
+            "Conflict WS",
+            None,
+            &repo_dir,
+            ws.clone(),
+            window,
+            cx,
+        )
+        .unwrap();
+    });
+    wait_until(cx, |cx| {
+        cx.read(|app| ws.read(app).overview_git.busy.is_none())
+    });
+
+    // Diverge CATALOG.md between peer and local.
+    let peer_dir = dir.path().join("peer-conflict");
+    run_git(
+        dir.path(),
+        &[
+            "clone",
+            "-b",
+            "main",
+            &bare_url,
+            &peer_dir.to_string_lossy(),
+        ],
+    );
+    run_git(&peer_dir, &["config", "user.name", "Peer"]);
+    run_git(&peer_dir, &["config", "user.email", "peer@getcat.local"]);
+    std::fs::write(peer_dir.join("CATALOG.md"), "# Remote Catalog v2\n").unwrap();
+    run_git(&peer_dir, &["add", "CATALOG.md"]);
+    run_git(&peer_dir, &["commit", "-m", "remote catalog"]);
+    run_git(&peer_dir, &["push", "origin", "main"]);
+
+    std::fs::write(repo_dir.join("CATALOG.md"), "# Local Catalog v2\n").unwrap();
+    run_git(&repo_dir, &["add", "CATALOG.md"]);
+    run_git(&repo_dir, &["commit", "-m", "local catalog"]);
+
+    // 1. Rebase conflict -> Keep Local (`ConflictSide::Ours`) MUST preserve Local content!
+    cx.update(|window, cx| {
+        ws.update(cx, |ws, cx| ws.git_pull_overview(window, cx));
+    });
+    wait_until(cx, |cx| {
+        cx.read(|app| {
+            let g = &ws.read(app).overview_git;
+            g.busy.is_none() && g.in_progress_op == GitInProgressOp::Rebase
+        })
+    });
+    cx.update(|window, cx| {
+        ws.update(cx, |ws, cx| {
+            ws.git_resolve_conflict_action(
+                "CATALOG.md".into(),
+                "CATALOG.md".into(),
+                ConflictSide::Ours,
+                window,
+                cx,
+            );
+        });
+    });
+    wait_until(cx, |cx| {
+        cx.read(|app| {
+            let g = &ws.read(app).overview_git;
+            g.busy.is_none() && g.status.as_ref().is_some_and(|s| !s.has_conflicts)
+        })
+    });
+    assert_eq!(
+        std::fs::read_to_string(repo_dir.join("CATALOG.md")).unwrap(),
+        "# Local Catalog v2\n",
+        "Keep Local during rebase must preserve local changes"
+    );
+    // Abort to test Take Remote next.
+    cx.update(|window, cx| {
+        ws.update(cx, |ws, cx| ws.git_abort_in_progress_action(window, cx));
+    });
+    wait_until(cx, |cx| {
+        cx.read(|app| {
+            let g = &ws.read(app).overview_git;
+            g.busy.is_none() && g.in_progress_op == GitInProgressOp::None
+        })
+    });
+
+    // 2. Rebase conflict -> Take Remote (`ConflictSide::Theirs`) MUST take Remote content!
+    cx.update(|window, cx| {
+        ws.update(cx, |ws, cx| ws.git_pull_overview(window, cx));
+    });
+    wait_until(cx, |cx| {
+        cx.read(|app| {
+            let g = &ws.read(app).overview_git;
+            g.busy.is_none() && g.in_progress_op == GitInProgressOp::Rebase
+        })
+    });
+    cx.update(|window, cx| {
+        ws.update(cx, |ws, cx| {
+            ws.git_resolve_conflict_action(
+                "CATALOG.md".into(),
+                "CATALOG.md".into(),
+                ConflictSide::Theirs,
+                window,
+                cx,
+            );
+        });
+    });
+    wait_until(cx, |cx| {
+        cx.read(|app| {
+            let g = &ws.read(app).overview_git;
+            g.busy.is_none() && g.status.as_ref().is_some_and(|s| !s.has_conflicts)
+        })
+    });
+    assert_eq!(
+        std::fs::read_to_string(repo_dir.join("CATALOG.md")).unwrap(),
+        "# Remote Catalog v2\n",
+        "Take Remote during rebase must take remote changes"
+    );
+    cx.update(|window, cx| {
+        ws.update(cx, |ws, cx| ws.git_continue_in_progress_action(window, cx));
+    });
+    wait_until(cx, |cx| {
+        cx.read(|app| {
+            let g = &ws.read(app).overview_git;
+            g.busy.is_none() && g.in_progress_op == GitInProgressOp::None
+        })
+    });
+
+    // 3. Merge conflict -> detect `GitInProgressOp::Merge`, abort, then resolve & complete merge.
+    run_git(&repo_dir, &["checkout", "-b", "merge-src"]);
+    std::fs::write(repo_dir.join("CATALOG.md"), "# Branch A Catalog\n").unwrap();
+    run_git(&repo_dir, &["add", "CATALOG.md"]);
+    run_git(&repo_dir, &["commit", "-m", "branch A"]);
+    run_git(&repo_dir, &["checkout", "main"]);
+    std::fs::write(repo_dir.join("CATALOG.md"), "# Main Branch Catalog\n").unwrap();
+    run_git(&repo_dir, &["add", "CATALOG.md"]);
+    run_git(&repo_dir, &["commit", "-m", "main edit"]);
+
+    let merge_out = Command::new("git")
+        .args(["merge", "merge-src"])
+        .current_dir(&repo_dir)
+        .output()
+        .unwrap();
+    assert!(!merge_out.status.success(), "expected merge conflict");
+
+    cx.update(|_, cx| {
+        ws.update(cx, |ws, cx| ws.refresh_overview_git_status(cx));
+    });
+    wait_until(cx, |cx| {
+        cx.read(|app| {
+            let g = &ws.read(app).overview_git;
+            g.busy.is_none() && g.in_progress_op == GitInProgressOp::Merge
+        })
+    });
+
+    // Abort merge cleanly via UI action.
+    cx.update(|window, cx| {
+        ws.update(cx, |ws, cx| ws.git_abort_in_progress_action(window, cx));
+    });
+    wait_until(cx, |cx| {
+        cx.read(|app| {
+            let g = &ws.read(app).overview_git;
+            g.busy.is_none() && g.in_progress_op == GitInProgressOp::None
+        })
+    });
+
+    // Re-trigger merge conflict -> Keep Local -> Complete Merge.
+    let merge_out2 = Command::new("git")
+        .args(["merge", "merge-src"])
+        .current_dir(&repo_dir)
+        .output()
+        .unwrap();
+    assert!(!merge_out2.status.success());
+    cx.update(|_, cx| {
+        ws.update(cx, |ws, cx| ws.refresh_overview_git_status(cx));
+    });
+    wait_until(cx, |cx| {
+        cx.read(|app| {
+            let g = &ws.read(app).overview_git;
+            g.busy.is_none() && g.in_progress_op == GitInProgressOp::Merge
+        })
+    });
+    cx.update(|window, cx| {
+        ws.update(cx, |ws, cx| {
+            ws.git_resolve_conflict_action(
+                "CATALOG.md".into(),
+                "CATALOG.md".into(),
+                ConflictSide::Ours,
+                window,
+                cx,
+            );
+        });
+    });
+    wait_until(cx, |cx| {
+        cx.read(|app| {
+            let g = &ws.read(app).overview_git;
+            g.busy.is_none() && g.status.as_ref().is_some_and(|s| !s.has_conflicts)
+        })
+    });
+    assert_eq!(
+        std::fs::read_to_string(repo_dir.join("CATALOG.md")).unwrap(),
+        "# Main Branch Catalog\n"
+    );
+    cx.update(|window, cx| {
+        ws.update(cx, |ws, cx| ws.git_continue_in_progress_action(window, cx));
+    });
+    wait_until(cx, |cx| {
+        cx.read(|app| {
+            let g = &ws.read(app).overview_git;
+            g.busy.is_none() && g.in_progress_op == GitInProgressOp::None
+        })
+    });
+}
+
+#[gpui_kit::test]
+fn git_no_remote_detached_head_input_preservation_workspace_switch_and_remote_branch(
+    cx: &mut TestAppContext,
+) {
+    use getcat_core::workspace::git::git_init_repo;
+    use std::process::Command;
+
+    let _locale_guard = crate::i18n::locale_test_lock();
+    let run_git = |cwd: &std::path::Path, args: &[&str]| {
+        let out = Command::new("git")
+            .args(args)
+            .current_dir(cwd)
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "git {:?} failed: {}",
+            args,
+            String::from_utf8_lossy(&out.stderr)
+        );
+    };
+
+    let (ws, cx, dir) = workspace_with_handle_in_root_window(cx);
+
+    // 1. Local-only repo (no remote, unborn HEAD): Push/Pull/Commit&Push disabled with clear reason.
+    let local_only_dir = dir.path().join("local-only-ws");
+    git_init_repo(&local_only_dir, "main", None).unwrap();
+    run_git(&local_only_dir, &["config", "user.name", "GetCat Tester"]);
+    run_git(
+        &local_only_dir,
+        &["config", "user.email", "tester@getcat.local"],
+    );
+
+    cx.update(|window, cx| {
+        crate::state::workspaces::create_external(
+            "Local Only WS",
+            None,
+            &local_only_dir,
+            ws.clone(),
+            window,
+            cx,
+        )
+        .unwrap();
+    });
+    wait_until(cx, |cx| {
+        cx.read(|app| {
+            let g = &ws.read(app).overview_git;
+            g.busy.is_none() && g.status.is_some()
+        })
+    });
+    cx.read(|app| {
+        let g = &ws.read(app).overview_git;
+        let s = g.status.as_ref().unwrap();
+        assert!(!s.has_remote);
+        assert!(s.is_unborn);
+        assert!(!g.can_pull());
+        assert!(!g.can_push());
+        assert!(!g.can_commit_and_push());
+        assert!(g.pull_disabled_reason().is_some());
+        assert!(g.push_disabled_reason().is_some());
+    });
+
+    // Fetch on no-remote repo must NOT falsely say "Fetched remote updates."
+    cx.update(|_, cx| {
+        ws.update(cx, |ws, cx| ws.git_fetch_and_refresh(cx));
+    });
+    wait_until(cx, |cx| {
+        cx.read(|app| {
+            let g = &ws.read(app).overview_git;
+            g.busy.is_none() && g.feedback.is_some()
+        })
+    });
+    cx.read(|app| {
+        let g = &ws.read(app).overview_git;
+        match &g.feedback {
+            Some(Ok(msg)) => assert!(
+                msg.contains("No remote"),
+                "no-remote fetch should clarify no remote configured, got: {msg}"
+            ),
+            other => panic!("expected Ok no-remote feedback, got {other:?}"),
+        }
+    });
+
+    // Invalid branch creation must PRESERVE `new_branch_input`.
+    cx.update(|window, cx| {
+        ws.update(cx, |ws, cx| {
+            ws.overview_git
+                .new_branch_input
+                .update(cx, |i, cx| i.set_value("bad..branch", window, cx));
+            ws.git_create_branch_from_input(None, window, cx);
+        });
+    });
+    wait_until(cx, |cx| {
+        cx.read(|app| {
+            let g = &ws.read(app).overview_git;
+            g.busy.is_none() && matches!(g.feedback, Some(Err(_)))
+        })
+    });
+    cx.read(|app| {
+        let g = &ws.read(app).overview_git;
+        assert_eq!(
+            g.new_branch_input.read(app).value().as_str(),
+            "bad..branch",
+            "new_branch_input must be preserved when branch creation fails"
+        );
+    });
+
+    // Put a custom value in remote_origin_input before switching workspaces to verify hygiene.
+    cx.update(|window, cx| {
+        ws.update(cx, |ws, cx| {
+            ws.overview_git.remote_origin_input.update(cx, |i, cx| {
+                i.set_value("https://stale.example/old.git", window, cx)
+            });
+        });
+    });
+
+    // 2. Switch to Workspace B (with bare remote, detached HEAD test, and remote-only branch).
+    let bare_dir = dir.path().join("remote-b.git");
+    std::fs::create_dir_all(&bare_dir).unwrap();
+    run_git(&bare_dir, &["init", "--bare"]);
+    let bare_url = bare_dir.to_string_lossy().to_string();
+
+    let repo_b = dir.path().join("ws-b");
+    git_init_repo(&repo_b, "main", Some(&bare_url)).unwrap();
+    run_git(&repo_b, &["config", "user.name", "GetCat Tester"]);
+    run_git(&repo_b, &["config", "user.email", "tester@getcat.local"]);
+    std::fs::write(repo_b.join("README.md"), "# WS B\n").unwrap();
+    run_git(&repo_b, &["add", "README.md"]);
+    run_git(&repo_b, &["commit", "-m", "init b"]);
+    run_git(&repo_b, &["push", "-u", "origin", "main"]);
+
+    // Peer creates a remote-only branch `release/v2` on bare remote.
+    let peer_b = dir.path().join("peer-b");
+    run_git(
+        dir.path(),
+        &["clone", "-b", "main", &bare_url, &peer_b.to_string_lossy()],
+    );
+    run_git(&peer_b, &["config", "user.name", "Peer"]);
+    run_git(&peer_b, &["config", "user.email", "peer@getcat.local"]);
+    run_git(&peer_b, &["checkout", "-b", "release/v2"]);
+    std::fs::write(peer_b.join("RELEASE.md"), "v2\n").unwrap();
+    run_git(&peer_b, &["add", "RELEASE.md"]);
+    run_git(&peer_b, &["commit", "-m", "release v2"]);
+    run_git(&peer_b, &["push", "-u", "origin", "release/v2"]);
+
+    cx.update(|window, cx| {
+        crate::state::workspaces::create_external(
+            "Workspace B",
+            None,
+            &repo_b,
+            ws.clone(),
+            window,
+            cx,
+        )
+        .unwrap();
+    });
+    wait_until(cx, |cx| {
+        cx.read(|app| {
+            let g = &ws.read(app).overview_git;
+            g.busy.is_none() && g.inspection.is_some()
+        })
+    });
+    // Render once so `sync_remote_origin_input_if_needed` populates Workspace B's origin.
+    draw_window(cx);
+    cx.read(|app| {
+        let g = &ws.read(app).overview_git;
+        assert_eq!(
+            g.remote_origin_input.read(app).value().as_str(),
+            bare_url.as_str(),
+            "switching workspaces must clear stale remote_origin_input and sync the new workspace's origin"
+        );
+        assert!(g.new_branch_input.read(app).value().is_empty());
+    });
+
+    // Fetch -> remote-only branch `origin/release/v2` appears with `is_remote == true` -> checkout!
+    cx.update(|_, cx| {
+        ws.update(cx, |ws, cx| ws.git_fetch_and_refresh(cx));
+    });
+    wait_until(cx, |cx| {
+        cx.read(|app| {
+            let g = &ws.read(app).overview_git;
+            g.busy.is_none()
+                && g.branches
+                    .iter()
+                    .any(|b| b.is_remote && b.name.ends_with("release/v2"))
+        })
+    });
+    let remote_branch_name = cx.read(|app| {
+        ws.read(app)
+            .overview_git
+            .branches
+            .iter()
+            .find(|b| b.is_remote && b.name.ends_with("release/v2"))
+            .unwrap()
+            .name
+            .clone()
+    });
+    cx.update(|window, cx| {
+        ws.update(cx, |ws, cx| {
+            ws.git_checkout_branch_action(remote_branch_name.clone(), window, cx);
+        });
+    });
+    wait_until(cx, |cx| {
+        cx.read(|app| {
+            let g = &ws.read(app).overview_git;
+            g.busy.is_none() && g.status.as_ref().is_some_and(|s| s.branch == "release/v2")
+        })
+    });
+    assert!(repo_b.join("RELEASE.md").is_file());
+
+    // Detached HEAD -> Pull / Push / Commit&Push disabled with detached reason.
+    run_git(&repo_b, &["checkout", "--detach", "HEAD"]);
+    cx.update(|_, cx| {
+        ws.update(cx, |ws, cx| ws.refresh_overview_git_status(cx));
+    });
+    wait_until(cx, |cx| {
+        cx.read(|app| {
+            let g = &ws.read(app).overview_git;
+            g.busy.is_none() && g.status.as_ref().is_some_and(|s| s.is_detached)
+        })
+    });
+    cx.read(|app| {
+        let g = &ws.read(app).overview_git;
+        assert!(!g.can_pull());
+        assert!(!g.can_push());
+        assert!(!g.can_commit_and_push());
+        assert!(g.pull_disabled_reason().is_some());
+        assert!(g.push_disabled_reason().is_some());
+    });
+}
