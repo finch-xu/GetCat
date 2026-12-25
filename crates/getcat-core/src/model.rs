@@ -810,9 +810,13 @@ fn default_jwt_header_prefix() -> String {
     "Bearer".to_string()
 }
 
+fn redact_secret(value: &str) -> &'static str {
+    if value.is_empty() { "" } else { "<redacted>" }
+}
+
 /// 请求级鉴权配置：独立于手写 Headers，发送与代码生成时统一由 `http::prepare` 注入
 /// （且不覆盖用户在 Headers 里显式手写的同名头）。所有字符串字段都支持 `{{var}}` 替换。
-#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum AuthConfig {
     /// 沿文件夹祖先链继承最近一个非继承的鉴权；都没有则等同 `None`。新请求的默认值。
@@ -908,6 +912,97 @@ pub enum AuthConfig {
         #[serde(default = "default_jwt_header_prefix")]
         header_prefix: String,
     },
+}
+
+impl std::fmt::Debug for AuthConfig {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Inherit => f.write_str("Inherit"),
+            Self::None => f.write_str("None"),
+            Self::Bearer { token } => f
+                .debug_struct("Bearer")
+                .field("token", &redact_secret(token))
+                .finish(),
+            Self::Basic { username, password } => f
+                .debug_struct("Basic")
+                .field("username", username)
+                .field("password", &redact_secret(password))
+                .finish(),
+            Self::ApiKey {
+                key,
+                value,
+                location,
+            } => f
+                .debug_struct("ApiKey")
+                .field("key", key)
+                .field("value", &redact_secret(value))
+                .field("location", location)
+                .finish(),
+            Self::Digest { username, password } => f
+                .debug_struct("Digest")
+                .field("username", username)
+                .field("password", &redact_secret(password))
+                .finish(),
+            Self::AwsSigV4 {
+                access_key,
+                secret_key,
+                session_token,
+                region,
+                service,
+            } => f
+                .debug_struct("AwsSigV4")
+                .field("access_key", access_key)
+                .field("secret_key", &redact_secret(secret_key))
+                .field("session_token", &redact_secret(session_token))
+                .field("region", region)
+                .field("service", service)
+                .finish(),
+            Self::OAuth2 {
+                grant,
+                token_url,
+                auth_url,
+                client_id,
+                client_secret,
+                scope,
+                redirect_port,
+                username,
+                password,
+                device_auth_url,
+                audience,
+                client_auth_in_body,
+                use_id_token,
+            } => f
+                .debug_struct("OAuth2")
+                .field("grant", grant)
+                .field("token_url", token_url)
+                .field("auth_url", auth_url)
+                .field("client_id", client_id)
+                .field("client_secret", &redact_secret(client_secret))
+                .field("scope", scope)
+                .field("redirect_port", redirect_port)
+                .field("username", username)
+                .field("password", &redact_secret(password))
+                .field("device_auth_url", device_auth_url)
+                .field("audience", audience)
+                .field("client_auth_in_body", client_auth_in_body)
+                .field("use_id_token", use_id_token)
+                .finish(),
+            Self::JwtBearer {
+                algorithm,
+                secret,
+                secret_base64,
+                payload,
+                header_prefix,
+            } => f
+                .debug_struct("JwtBearer")
+                .field("algorithm", algorithm)
+                .field("secret", &redact_secret(secret))
+                .field("secret_base64", secret_base64)
+                .field("payload", payload)
+                .field("header_prefix", header_prefix)
+                .finish(),
+        }
+    }
 }
 
 /// OAuth 2.0 授权方式。
@@ -2611,7 +2706,7 @@ pub struct ClientCert {
     pub kind: ClientCertKind,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum ClientCertKind {
     /// PEM 证书（可含中间证书链）+ PEM 私钥。
@@ -2628,6 +2723,23 @@ pub enum ClientCertKind {
         #[serde(default)]
         password: String,
     },
+}
+
+impl std::fmt::Debug for ClientCertKind {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Pem { cert, key } => f
+                .debug_struct("Pem")
+                .field("cert", cert)
+                .field("key", key)
+                .finish(),
+            Self::Pkcs12 { path, password } => f
+                .debug_struct("Pkcs12")
+                .field("path", path)
+                .field("password", &redact_secret(password))
+                .finish(),
+        }
+    }
 }
 
 impl Default for ClientCertKind {
@@ -4505,24 +4617,23 @@ mod tests {
             r#"{"kind":"o_auth2","grant":"client_credentials","token_url":"https://auth/t","client_id":"c"}"#,
         )
         .unwrap();
-        match legacy_oauth {
-            AuthConfig::OAuth2 {
-                grant,
-                username,
-                password,
-                device_auth_url,
-                audience,
-                client_auth_in_body,
-                use_id_token,
-                ..
-            } => {
-                assert_eq!(grant, OAuth2Grant::ClientCredentials);
-                assert!(username.is_empty() && password.is_empty());
-                assert!(device_auth_url.is_empty() && audience.is_empty());
-                assert!(!client_auth_in_body && !use_id_token);
-            }
-            other => panic!("unexpected: {other:?}"),
-        }
+        let AuthConfig::OAuth2 {
+            grant,
+            username,
+            password,
+            device_auth_url,
+            audience,
+            client_auth_in_body,
+            use_id_token,
+            ..
+        } = legacy_oauth
+        else {
+            panic!("expected AuthConfig::OAuth2 variant");
+        };
+        assert_eq!(grant, OAuth2Grant::ClientCredentials);
+        assert!(username.is_empty() && password.is_empty());
+        assert!(device_auth_url.is_empty() && audience.is_empty());
+        assert!(!client_auth_in_body && !use_id_token);
 
         // JwtBearer defaults header_prefix to "Bearer" and round-trips.
         let jwt: AuthConfig = serde_json::from_str(
@@ -4566,5 +4677,143 @@ mod tests {
         let s_back: RequestSettings =
             serde_json::from_str(&serde_json::to_string(&settings).unwrap()).unwrap();
         assert_eq!(s_back, settings);
+    }
+
+    #[test]
+    fn auth_and_client_cert_debug_redacts_secrets() {
+        let cases: Vec<(String, &[&str], &[&str])> = vec![
+            (
+                format!(
+                    "{:?}",
+                    AuthConfig::Bearer {
+                        token: "canary-bearer-secret".into(),
+                    }
+                ),
+                &["canary-bearer-secret"],
+                &["<redacted>"],
+            ),
+            (
+                format!(
+                    "{:?}",
+                    AuthConfig::Basic {
+                        username: "alice".into(),
+                        password: "canary-basic-secret".into(),
+                    }
+                ),
+                &["canary-basic-secret"],
+                &["alice", "<redacted>"],
+            ),
+            (
+                format!(
+                    "{:?}",
+                    AuthConfig::ApiKey {
+                        key: "X-Key".into(),
+                        value: "canary-apikey-secret".into(),
+                        location: ApiKeyLocation::Header,
+                    }
+                ),
+                &["canary-apikey-secret"],
+                &["X-Key", "<redacted>"],
+            ),
+            (
+                format!(
+                    "{:?}",
+                    AuthConfig::Digest {
+                        username: "bob".into(),
+                        password: "canary-digest-secret".into(),
+                    }
+                ),
+                &["canary-digest-secret"],
+                &["bob", "<redacted>"],
+            ),
+            (
+                format!(
+                    "{:?}",
+                    AuthConfig::AwsSigV4 {
+                        access_key: "AKIA123".into(),
+                        secret_key: "canary-aws-secret".into(),
+                        session_token: "canary-aws-session".into(),
+                        region: "us-east-1".into(),
+                        service: "s3".into(),
+                    }
+                ),
+                &["canary-aws-secret", "canary-aws-session"],
+                &["AKIA123", "us-east-1", "s3", "<redacted>"],
+            ),
+            (
+                format!(
+                    "{:?}",
+                    AuthConfig::OAuth2 {
+                        grant: OAuth2Grant::Password,
+                        token_url: "https://auth.example/token".into(),
+                        auth_url: String::new(),
+                        client_id: "cid".into(),
+                        client_secret: "canary-oauth-client-secret".into(),
+                        scope: "read".into(),
+                        redirect_port: 0,
+                        username: "carol".into(),
+                        password: "canary-oauth-user-secret".into(),
+                        device_auth_url: String::new(),
+                        audience: String::new(),
+                        client_auth_in_body: false,
+                        use_id_token: false,
+                    }
+                ),
+                &["canary-oauth-client-secret", "canary-oauth-user-secret"],
+                &["cid", "carol", "<redacted>"],
+            ),
+            (
+                format!(
+                    "{:?}",
+                    AuthConfig::JwtBearer {
+                        algorithm: JwtAlgorithm::Hs256,
+                        secret: "canary-jwt-secret".into(),
+                        secret_base64: false,
+                        payload: r#"{"sub":"1"}"#.into(),
+                        header_prefix: "Bearer".into(),
+                    }
+                ),
+                &["canary-jwt-secret"],
+                &["Hs256", "Bearer", "<redacted>"],
+            ),
+            (
+                format!(
+                    "{:?}",
+                    ClientCertKind::Pkcs12 {
+                        path: PathBuf::from("/tmp/client.p12"),
+                        password: "canary-p12-secret".into(),
+                    }
+                ),
+                &["canary-p12-secret"],
+                &["/tmp/client.p12", "<redacted>"],
+            ),
+        ];
+
+        for (dbg, forbidden, required) in cases {
+            for secret in forbidden {
+                assert!(
+                    !dbg.contains(secret),
+                    "Debug output must not contain secret: {dbg}"
+                );
+            }
+            for expected in required {
+                assert!(
+                    dbg.contains(expected),
+                    "Debug output missing {expected:?}: {dbg}"
+                );
+            }
+        }
+
+        let empty_bearer = format!(
+            "{:?}",
+            AuthConfig::Bearer {
+                token: String::new(),
+            }
+        );
+        assert!(
+            !empty_bearer.contains("<redacted>"),
+            "empty secret should format as empty string: {empty_bearer}"
+        );
+        assert!(empty_bearer.contains("token: \"\""));
     }
 }

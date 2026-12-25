@@ -2785,20 +2785,19 @@ mod tests {
         };
         let resolved_oauth = resolve_draft(oauth_draft, &ctx);
         assert!(resolved_oauth.unresolved.is_empty());
-        match resolved_oauth.draft.auth {
-            AuthConfig::OAuth2 {
-                username,
-                password,
-                device_auth_url,
-                audience,
-                ..
-            } => {
-                assert_eq!(username, "alice");
-                assert_eq!(password, "pw");
-                assert_eq!(device_auth_url, "https://auth.test/device");
-                assert_eq!(audience, "https://api.test");
-            }
-            other => panic!("unexpected: {other:?}"),
-        }
+        let AuthConfig::OAuth2 {
+            username,
+            password,
+            device_auth_url,
+            audience,
+            ..
+        } = resolved_oauth.draft.auth
+        else {
+            panic!("expected AuthConfig::OAuth2 variant");
+        };
+        assert_eq!(username, "alice");
+        assert_eq!(password, "pw");
+        assert_eq!(device_auth_url, "https://auth.test/device");
+        assert_eq!(audience, "https://api.test");
     }
 }

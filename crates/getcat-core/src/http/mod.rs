@@ -505,11 +505,15 @@ fn build_one(
     match tls_config::client_config(&tls, identity) {
         Ok(config) => builder = builder.tls_backend_preconfigured(config),
         Err(err) => {
-            if !settings.custom_ca_certs.is_empty() {
+            // Fail closed when custom CA roots or disabled TLS verification were requested
+            // (`build_verifier(false, ..)` does not touch OS roots anyway, so in practice this
+            // fallback is only reachable when `effective_verify_tls` is true and the platform
+            // verifier fails to initialize). Falling back to reqwest defaults keeps certificate
+            // verification enabled.
+            if !settings.custom_ca_certs.is_empty() || !effective_verify_tls {
                 init_error = Some(RequestError::Tls(err));
             } else {
                 tracing::warn!(%err, "custom TLS config unavailable; falling back to reqwest defaults");
-                builder = builder.danger_accept_invalid_certs(!effective_verify_tls);
                 if let Some(identity) =
                     identity.and_then(|pem| reqwest::Identity::from_pem(pem).ok())
                 {
