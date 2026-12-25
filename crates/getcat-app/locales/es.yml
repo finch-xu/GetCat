@@ -2700,3 +2700,111 @@ docs_auth_ui:
   external_secrets_desc: Integración opcional con gestores de secretos externos durante la resolución de variables.
   allow_1password: "Permitir proveedor externo 1Password ($op.)"
   allow_1password_desc: "Permitir resolver variables {{$op.vault.item.field}} invocando la CLI local de 1Password (`op`). Desactivado por defecto por seguridad."
+
+git_workspace_ui:
+  transport_git: Repositorio Git
+  transport_git_desc: Valida .git, activa controles Git en la barra superior, cajón con grafo de commits y CATALOG.md.
+  transport_folder: Carpeta sincronizada
+  transport_folder_desc: Para iCloud, Syncthing, Dropbox o NAS sin control de versiones Git.
+  transport_remote: Almacenamiento remoto (S3 / WebDAV)
+  transport_remote_desc: Sincronización E2EE integrada mediante S3, OSS, R2 o WebDAV.
+  preflight_git_ready_title: Repositorio Git detectado — listo
+  preflight_git_inited_title: Repositorio Git inicializado — listo
+  preflight_repo_root: Raíz del repositorio
+  preflight_scope: Alcance del espacio
+  preflight_scope_root: "./ (Raíz del repositorio)"
+  preflight_scope_subdir: "%{path} (Los commits de Git se limitan estrictamente a esta subcarpeta)"
+  preflight_remote: Remoto origin
+  preflight_remote_none: Solo repositorio local (puedes añadir origin más tarde)
+  preflight_auto_features: Mantiene .gitignore y CATALOG.md · Secretos locales, cookies e historial aislados
+  preflight_code_root_title: La raíz del repositorio Git contiene archivos de proyecto
+  preflight_code_root_desc: "Se detectaron archivos existentes (%{files}). Crear el espacio en una subcarpeta mantiene limpia la raíz."
+  preflight_code_root_use_subdir: Crear dentro de una subcarpeta (Recomendado)
+  preflight_code_root_use_root: Usar la raíz directamente (ideal para repositorios API dedicados)
+  preflight_subdir_placeholder: ".getcat"
+  preflight_final_path: "Ruta destino: %{path}"
+  preflight_non_git_title: Esta carpeta no pertenece a un repositorio Git
+  preflight_non_git_desc: No se encontró .git aquí ni en carpetas superiores. Inicializa Git, cambia a Carpeta sincronizada o elige otra carpeta.
+  preflight_init_branch_placeholder: Rama inicial (ej. main)
+  preflight_init_remote_placeholder: URL origin opcional (ej. git@github.com:org/repo.git)
+  preflight_init_action: "Inicializar Git (git init -b %{branch})"
+  preflight_init_running: Inicializando repositorio Git…
+  preflight_init_done: "Repositorio Git inicializado en la rama %{branch}."
+  preflight_switch_sync_folder: Usar modo Carpeta sincronizada
+  preflight_repick_dir: Elegir otra carpeta…
+  preflight_git_required_error: La carpeta seleccionada no es un repositorio Git. Inicializa Git o cambia a Carpeta sincronizada.
+  preflight_sync_folder_note: El modo de carpeta sincronizada observa archivos en vivo sin mostrar controles Git.
+  preflight_sync_folder_git_hint: "Esta carpeta está dentro de un repositorio Git (rama: %{branch}). Cambia a Repositorio Git para gestionar ramas e historial."
+  preflight_upgrade_to_git: Cambiar a Repositorio Git →
+  preflight_local_git_hint: "Repositorio Git detectado (rama: %{branch}). Cambia a un espacio Git compartido para activar cifrado de equipo y el cajón Git."
+  preflight_open_empty_git_hint: "Repositorio Git detectado (rama: %{branch}), pero aún no existen datos de GetCat aquí."
+  preflight_migrate_non_git_hint: La carpeta destino aún no es un repositorio Git. Puedes inicializar Git aquí (con origin opcional) antes de migrar.
+  topbar_aria: Controles Git del espacio de trabajo
+  topbar_branch_aria: "Rama Git actual: %{branch}"
+  topbar_changes_aria: "%{count} cambios Git sin confirmar"
+  topbar_clean_aria: Árbol limpio — abrir cajón Git
+  topbar_conflicts_badge: "%{count} conflictos"
+  topbar_sync_aria: Sincronizar espacio Git con el remoto
+  popover_scope: "Alcance: %{scope}"
+  popover_branches_title: Cambiar de rama
+  popover_branch_search: Filtrar ramas…
+  popover_new_branch_placeholder: Nombre de nueva rama (ej. feat/orders)
+  popover_create_branch: Nueva
+  popover_quick_commit_title: Commit rápido
+  popover_quick_commit_placeholder: Mensaje de commit…
+  popover_open_drawer: Abrir cajón Git completo →
+  popover_open_graph: Grafo Git
+  rail_title: Control de código Git
+  rail_tooltip_dirty: "Control de código Git (%{branch} · %{count} cambios)"
+  rail_tooltip_clean: "Control de código Git (%{branch})"
+  rail_tooltip_conflicts: "Control de código Git (%{branch} · %{count} conflictos)"
+  drawer_title: Control de código Git
+  drawer_toggle_diff_show: Ver Diff
+  drawer_toggle_diff_hide: Ocultar Diff
+  tab_changes: "Cambios (%{count})"
+  tab_graph: Grafo Git
+  tab_branches: "Ramas (%{count})"
+  show_raw_paths: Rutas ULID
+  privacy_isolation_note: Los secretos locales, cookies, tokens OAuth e historial se aíslan fuera de Git.
+  auto_generate_msg: Autogenerar
+  commit_btn: "Confirmar (%{count})"
+  commit_and_push_btn: Confirmar y subir
+  discard_action: Descartar
+  open_in_tab_action: Abrir en pestaña
+  conflict_banner_title: "Conflictos de Git (%{count})"
+  conflict_keep_ours: Conservar local
+  conflict_take_theirs: Usar remoto
+  conflict_continue_rebase: Continuar rebase
+  conflict_abort_rebase: Abortar
+  graph_search_placeholder: Filtrar por mensaje, SHA o autor…
+  graph_scope_workspace: Solo espacio
+  graph_scope_repo: Todo el repo
+  graph_empty: Aún no hay commits. Crea el primero desde la pestaña Cambios.
+  graph_unpushed: Sin subir
+  branches_local_title: Ramas locales
+  branches_current_badge: Actual
+  branches_checkout: Cambiar
+  branches_repo_info_title: Repositorio y alcance
+  branches_origin_label: Remoto origin
+  branches_origin_placeholder: "git@github.com:org/repo.git"
+  branches_save_origin: Guardar origin
+  branches_catalog_status: CATALOG.md y .gitignore se mantienen automáticamente al confirmar
+  diff_semantic_tab: Diff semántico
+  diff_raw_tab: JSON Diff
+  diff_empty_hint: Selecciona un cambio o commit para inspeccionar las diferencias de la API.
+  diff_semantic_header: "Cambios semánticos de API (%{count})"
+  diff_semantic_none: No se detectaron cambios en campos estructurados.
+  diff_raw_summary: "+%{added} / -%{removed} líneas"
+  commit_detail_title: Detalles del commit
+  commit_detail_copy_sha: Copiar SHA
+  commit_detail_branch_from: Crear rama aquí
+  commit_detail_entities_title: "Entidades modificadas (%{count})"
+  commit_detail_author_line: "Autor: %{author} · %{time}"
+  feedback_checked_out: "Cambiado a la rama %{branch}"
+  feedback_created_branch: "Rama %{branch} creada y activada"
+  feedback_discarded: "Cambios descartados en %{name}"
+  feedback_origin_saved: Remoto origin actualizado.
+  feedback_conflict_resolved: "Conflicto resuelto en %{name}"
+  feedback_rebase_aborted: Rebase / fusión abortado.
+  feedback_fetched: Actualizaciones remotas descargadas.
+  feedback_sha_copied: "SHA %{sha} copiado"

@@ -2700,3 +2700,111 @@ docs_auth_ui:
   external_secrets_desc: 変数解決時に呼び出す外部シークレットマネージャー連携（オプトイン）。
   allow_1password: "1Password ($op.) 外部シークレットプロバイダーを許可"
   allow_1password_desc: "{{$op.vault.item.field}} 変数の解決時にローカルの 1Password CLI (`op`) の実行を許可します。セキュリティのため既定では無効です。"
+
+git_workspace_ui:
+  transport_git: Git リポジトリ連携
+  transport_git_desc: ".git を検証し、上部バーの Git 操作・コミットグラフドロワー・CATALOG.md 自動更新を有効化します。"
+  transport_folder: ローカル同期フォルダ
+  transport_folder_desc: iCloud・Syncthing・Dropbox・NAS 向け。Git バージョン管理なしでライブ監視します。
+  transport_remote: リモートストレージ（S3 / WebDAV）
+  transport_remote_desc: S3・OSS・R2・WebDAV による内蔵 E2EE 双方向同期。
+  preflight_git_ready_title: Git リポジトリを検出しました · 準備完了
+  preflight_git_inited_title: Git リポジトリを初期化しました · 準備完了
+  preflight_repo_root: リポジトリルート
+  preflight_scope: ワークスペース範囲
+  preflight_scope_root: "./（リポジトリルート）"
+  preflight_scope_subdir: "%{path}（Git コミットはこのサブフォルダのみ対象）"
+  preflight_remote: リモート origin
+  preflight_remote_none: ローカル専用リポジトリ（後で origin を設定できます）
+  preflight_auto_features: ".gitignore と CATALOG.md を自動管理 · ローカル秘密鍵・Cookie・履歴は物理隔離"
+  preflight_code_root_title: 既存プロジェクトファイルがあるリポジトリルートです
+  preflight_code_root_desc: "プロジェクトファイル（%{files}）を検出しました。リポジトリルートを綺麗に保つため、サブフォルダ作成を推奨します。"
+  preflight_code_root_use_subdir: サブフォルダ内に作成（推奨）
+  preflight_code_root_use_root: リポジトリルートに直接作成（専用 API リポジトリ向け）
+  preflight_subdir_placeholder: ".getcat"
+  preflight_final_path: "作成先パス：%{path}"
+  preflight_non_git_title: このフォルダは Git リポジトリではありません
+  preflight_non_git_desc: 現在および親フォルダに .git が見つかりません。Git を初期化するか、同期フォルダモードへ切り替えてください。
+  preflight_init_branch_placeholder: デフォルトブランチ（例：main）
+  preflight_init_remote_placeholder: 任意のリモート origin URL（例：git@github.com:org/repo.git）
+  preflight_init_action: "Git リポジトリを初期化 (git init -b %{branch})"
+  preflight_init_running: Git リポジトリを初期化中…
+  preflight_init_done: "ブランチ %{branch} で Git リポジトリを初期化しました。"
+  preflight_switch_sync_folder: ローカル同期フォルダモードに変更
+  preflight_repick_dir: 別のフォルダを選択…
+  preflight_git_required_error: 選択したフォルダは Git リポジトリではありません。Git を初期化するか同期フォルダモードに変更してください。
+  preflight_sync_folder_note: ローカル同期フォルダモードはファイル監視のみ行い、Git コントロールは表示しません。
+  preflight_sync_folder_git_hint: "このフォルダは Git リポジトリ内（ブランチ：%{branch}）にあります。Git 連携へ切り替えると履歴管理が使えます。"
+  preflight_upgrade_to_git: Git リポジトリ連携に切替 →
+  preflight_local_git_hint: "Git リポジトリ（ブランチ：%{branch}）を検出しました。共有 Git ワークスペースに切り替えるとチーム暗号化と Git ドロワーが使えます。"
+  preflight_open_empty_git_hint: "Git リポジトリ（ブランチ：%{branch}）を検出しましたが、GetCat ワークスペースはまだありません。"
+  preflight_migrate_non_git_hint: 移行先フォルダはまだ Git リポジトリではありません。ここで git init（任意で origin 設定）を行えます。
+  topbar_aria: ワークスペース Git コントロール
+  topbar_branch_aria: "現在の Git ブランチ：%{branch}"
+  topbar_changes_aria: "未コミットの Git 変更 %{count} 件"
+  topbar_clean_aria: 作業ツリーはクリーン — Git ドロワーを開く
+  topbar_conflicts_badge: "競合 %{count} 件"
+  topbar_sync_aria: リモートと Git ワークスペースを同期
+  popover_scope: "範囲：%{scope}"
+  popover_branches_title: ブランチ切替
+  popover_branch_search: ブランチを検索…
+  popover_new_branch_placeholder: 新規ブランチ名（例：feat/orders）
+  popover_create_branch: 作成
+  popover_quick_commit_title: クイックコミット
+  popover_quick_commit_placeholder: コミットメッセージを入力…
+  popover_open_drawer: 左ドロワーで詳細管理を開く →
+  popover_open_graph: Git グラフ
+  rail_title: Git ソース管理
+  rail_tooltip_dirty: "Git ソース管理（%{branch} · %{count} 件の変更）"
+  rail_tooltip_clean: "Git ソース管理（%{branch}）"
+  rail_tooltip_conflicts: "Git ソース管理（%{branch} · 競合 %{count} 件）"
+  drawer_title: Git ソース管理
+  drawer_toggle_diff_show: 差分を表示
+  drawer_toggle_diff_hide: 差分を隠す
+  tab_changes: "変更 (%{count})"
+  tab_graph: コミットツリー
+  tab_branches: "ブランチ (%{count})"
+  show_raw_paths: ULID パス
+  privacy_isolation_note: ローカル秘密鍵・Cookie・OAuth トークン・履歴は Git 外に物理隔離されます。
+  auto_generate_msg: 自動生成
+  commit_btn: "コミット (%{count})"
+  commit_and_push_btn: コミット＆プッシュ
+  discard_action: 変更を破棄
+  open_in_tab_action: タブで開く
+  conflict_banner_title: "Git マージ / リベース競合（%{count} 件）"
+  conflict_keep_ours: ローカルを採用
+  conflict_take_theirs: リモートを採用
+  conflict_continue_rebase: リベースを続行
+  conflict_abort_rebase: 中止
+  graph_search_placeholder: メッセージ・SHA・作成者で検索…
+  graph_scope_workspace: ワークスペースのみ
+  graph_scope_repo: リポジトリ全体
+  graph_empty: コミット履歴はまだありません。「変更」タブから最初のコミットを作成できます。
+  graph_unpushed: 未プッシュ
+  branches_local_title: ローカルブランチ
+  branches_current_badge: 現在
+  branches_checkout: 切替
+  branches_repo_info_title: リポジトリとスコープ
+  branches_origin_label: リモート origin
+  branches_origin_placeholder: "git@github.com:org/repo.git"
+  branches_save_origin: origin を保存
+  branches_catalog_status: コミット時に CATALOG.md と .gitignore を自動更新
+  diff_semantic_tab: セマンティック差分
+  diff_raw_tab: JSON Diff
+  diff_empty_hint: 左側の変更項目またはコミットを選択すると API 差分を表示します。
+  diff_semantic_header: "API セマンティック変更（%{count} 件）"
+  diff_semantic_none: 構造化フィールドの変更は検出されませんでした。
+  diff_raw_summary: "+%{added} / -%{removed} 行"
+  commit_detail_title: コミット詳細
+  commit_detail_copy_sha: SHA をコピー
+  commit_detail_branch_from: ここからブランチ作成
+  commit_detail_entities_title: "変更されたエンティティ（%{count} 件）"
+  commit_detail_author_line: "作成者：%{author} · %{time}"
+  feedback_checked_out: "ブランチ %{branch} に切り替えました"
+  feedback_created_branch: "ブランチ %{branch} を作成して切り替えました"
+  feedback_discarded: "%{name} の変更を破棄しました"
+  feedback_origin_saved: リモート origin を保存しました。
+  feedback_conflict_resolved: "%{name} の競合を解決しました"
+  feedback_rebase_aborted: リベース / マージを中止しました。
+  feedback_fetched: リモートの更新を取得しました。
+  feedback_sha_copied: "SHA %{sha} をコピーしました"

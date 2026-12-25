@@ -2700,3 +2700,111 @@ docs_auth_ui:
   external_secrets_desc: Optionale Integration mit externen Secret-Managern bei der Variablenauflösung.
   allow_1password: "1Password ($op.) als externen Secret-Anbieter erlauben"
   allow_1password_desc: "Erlaubt das Auflösen von {{$op.vault.item.field}}-Variablen über die lokale 1Password-CLI (`op`). Aus Sicherheitsgründen standardmäßig deaktiviert."
+
+git_workspace_ui:
+  transport_git: Git-Repository
+  transport_git_desc: Prüft .git, aktiviert Git-Steuerung in der Titelleiste, Commit-Graph-Drawer und CATALOG.md.
+  transport_folder: Synchronisierter Ordner
+  transport_folder_desc: Für iCloud, Syncthing, Dropbox oder NAS ohne Git-Versionsverwaltung.
+  transport_remote: Remote-Speicher (S3 / WebDAV)
+  transport_remote_desc: Integrierte E2EE-Synchronisation über S3, OSS, R2 oder WebDAV.
+  preflight_git_ready_title: Git-Repository erkannt — bereit
+  preflight_git_inited_title: Git-Repository initialisiert — bereit
+  preflight_repo_root: Repository-Stammverzeichnis
+  preflight_scope: Arbeitsbereich-Pfad
+  preflight_scope_root: "./ (Repository-Stammverzeichnis)"
+  preflight_scope_subdir: "%{path} (Git-Commits bleiben strikt auf diesen Unterordner beschränkt)"
+  preflight_remote: Remote origin
+  preflight_remote_none: Nur lokales Repository (origin kann später ergänzt werden)
+  preflight_auto_features: Pflegt .gitignore & CATALOG.md automatisch · Lokale Secrets, Cookies & Verlauf bleiben isoliert
+  preflight_code_root_title: Repository-Stammverzeichnis enthält bestehende Projektdateien
+  preflight_code_root_desc: "Bestehende Projektdateien erkannt (%{files}). Ein Unterordner hält das Stammverzeichnis sauber."
+  preflight_code_root_use_subdir: In Unterordner erstellen (Empfohlen)
+  preflight_code_root_use_root: Direkt im Stammverzeichnis erstellen (für reine API-Repos)
+  preflight_subdir_placeholder: ".getcat"
+  preflight_final_path: "Zielpfad: %{path}"
+  preflight_non_git_title: Dieser Ordner ist kein Git-Repository
+  preflight_non_git_desc: Weder hier noch in übergeordneten Ordnern wurde .git gefunden. Initialisieren Sie Git, wechseln Sie zu Synchronisierter Ordner oder wählen Sie einen anderen Ordner.
+  preflight_init_branch_placeholder: Standard-Branch (z. B. main)
+  preflight_init_remote_placeholder: Optionale origin-URL (z. B. git@github.com:org/repo.git)
+  preflight_init_action: "Git initialisieren (git init -b %{branch})"
+  preflight_init_running: Git-Repository wird initialisiert…
+  preflight_init_done: "Git-Repository auf Branch %{branch} initialisiert."
+  preflight_switch_sync_folder: Stattdessen synchronisierten Ordner nutzen
+  preflight_repick_dir: Anderen Ordner wählen…
+  preflight_git_required_error: Der gewählte Ordner ist kein Git-Repository. Initialisieren Sie Git oder wechseln Sie zu Synchronisierter Ordner.
+  preflight_sync_folder_note: Der Modus für synchronisierte Ordner überwacht Dateien ohne Git-Steuerung.
+  preflight_sync_folder_git_hint: "Dieser Ordner liegt in einem Git-Repository (Branch: %{branch}). Wechseln Sie zu Git-Repository für Branch- und Commit-Verwaltung."
+  preflight_upgrade_to_git: Zu Git-Repository wechseln →
+  preflight_local_git_hint: "Git-Repository erkannt (Branch: %{branch}). Wechseln Sie zu einem geteilten Git-Arbeitsbereich für Team-Verschlüsselung und Git-Drawer."
+  preflight_open_empty_git_hint: "Git-Repository erkannt (Branch: %{branch}), aber noch keine GetCat-Arbeitsbereichsdaten vorhanden."
+  preflight_migrate_non_git_hint: Der Zielordner ist noch kein Git-Repository. Sie können Git hier direkt (optional mit origin) initialisieren.
+  topbar_aria: Arbeitsbereich-Git-Steuerung
+  topbar_branch_aria: "Aktueller Git-Branch: %{branch}"
+  topbar_changes_aria: "%{count} nicht committete Git-Änderungen"
+  topbar_clean_aria: Arbeitsbaum sauber — Git-Drawer öffnen
+  topbar_conflicts_badge: "%{count} Konflikte"
+  topbar_sync_aria: Git-Arbeitsbereich mit Remote synchronisieren
+  popover_scope: "Bereich: %{scope}"
+  popover_branches_title: Branch wechseln
+  popover_branch_search: Branches filtern…
+  popover_new_branch_placeholder: Neuer Branch-Name (z. B. feat/orders)
+  popover_create_branch: Neu
+  popover_quick_commit_title: Schnell-Commit
+  popover_quick_commit_placeholder: Commit-Nachricht…
+  popover_open_drawer: Vollständigen Git-Drawer öffnen →
+  popover_open_graph: Git-Graph
+  rail_title: Git-Quellcodeverwaltung
+  rail_tooltip_dirty: "Git-Quellcodeverwaltung (%{branch} · %{count} Änderungen)"
+  rail_tooltip_clean: "Git-Quellcodeverwaltung (%{branch})"
+  rail_tooltip_conflicts: "Git-Quellcodeverwaltung (%{branch} · %{count} Konflikte)"
+  drawer_title: Git-Quellcodeverwaltung
+  drawer_toggle_diff_show: Diff anzeigen
+  drawer_toggle_diff_hide: Diff ausblenden
+  tab_changes: "Änderungen (%{count})"
+  tab_graph: Commit-Graph
+  tab_branches: "Branches (%{count})"
+  show_raw_paths: ULID-Pfade
+  privacy_isolation_note: Lokale Secrets, Cookies, OAuth-Tokens & Verlauf bleiben außerhalb von Git isoliert.
+  auto_generate_msg: Auto-Text
+  commit_btn: "Commit (%{count})"
+  commit_and_push_btn: Commit & Push
+  discard_action: Verwerfen
+  open_in_tab_action: In Tab öffnen
+  conflict_banner_title: "Git-Merge-/Rebase-Konflikte (%{count})"
+  conflict_keep_ours: Lokal behalten
+  conflict_take_theirs: Remote übernehmen
+  conflict_continue_rebase: Rebase fortsetzen
+  conflict_abort_rebase: Abbrechen
+  graph_search_placeholder: Nach Nachricht, SHA oder Autor filtern…
+  graph_scope_workspace: Nur Arbeitsbereich
+  graph_scope_repo: Gesamtes Repo
+  graph_empty: Noch keine Commits vorhanden. Erstellen Sie den ersten unter Änderungen.
+  graph_unpushed: Nicht gepusht
+  branches_local_title: Lokale Branches
+  branches_current_badge: Aktiv
+  branches_checkout: Wechseln
+  branches_repo_info_title: Repository & Bereich
+  branches_origin_label: Remote origin
+  branches_origin_placeholder: "git@github.com:org/repo.git"
+  branches_save_origin: Origin speichern
+  branches_catalog_status: CATALOG.md & .gitignore werden beim Commit automatisch gepflegt
+  diff_semantic_tab: Semantischer Diff
+  diff_raw_tab: JSON-Diff
+  diff_empty_hint: Wählen Sie eine Änderung oder einen Commit aus, um API-Änderungen zu prüfen.
+  diff_semantic_header: "Semantische API-Änderungen (%{count})"
+  diff_semantic_none: Keine strukturierten Feldänderungen erkannt.
+  diff_raw_summary: "+%{added} / -%{removed} Zeilen"
+  commit_detail_title: Commit-Details
+  commit_detail_copy_sha: SHA kopieren
+  commit_detail_branch_from: Branch ab hier
+  commit_detail_entities_title: "Geänderte Einträge (%{count})"
+  commit_detail_author_line: "Autor: %{author} · %{time}"
+  feedback_checked_out: "Auf Branch %{branch} gewechselt"
+  feedback_created_branch: "Branch %{branch} erstellt und gewechselt"
+  feedback_discarded: "Änderungen an %{name} verworfen"
+  feedback_origin_saved: Remote origin aktualisiert.
+  feedback_conflict_resolved: "Konflikt in %{name} gelöst"
+  feedback_rebase_aborted: Rebase / Merge abgebrochen.
+  feedback_fetched: Remote-Updates abgerufen.
+  feedback_sha_copied: "SHA %{sha} kopiert"

@@ -2700,3 +2700,111 @@ docs_auth_ui:
   external_secrets_desc: 按需启用在变量解析期间调用的外部密钥管理器集成。
   allow_1password: "允许 1Password ($op.) 外部密钥提供程序"
   allow_1password_desc: "允许在解析 {{$op.vault.item.field}} 变量时调用本地 1Password CLI (`op`)。出于安全考虑默认关闭。"
+
+git_workspace_ui:
+  transport_git: Git 仓库协作
+  transport_git_desc: 校验 .git 仓库，启用顶部栏 Git 快捷区与左栏提交树抽屉，并自动维护 CATALOG.md。
+  transport_folder: 本地同步文件夹
+  transport_folder_desc: 适合 iCloud、Syncthing、Dropbox 或 NAS 挂载目录，无 Git 版本控制。
+  transport_remote: 远程存储（S3 / WebDAV）
+  transport_remote_desc: 内置端到端加密三方同步，支持 S3、OSS、R2 与 WebDAV。
+  preflight_git_ready_title: 已识别 Git 仓库 · 就绪
+  preflight_git_inited_title: 已初始化 Git 仓库 · 就绪
+  preflight_repo_root: Git 仓库根路径
+  preflight_scope: 工作区作用范围
+  preflight_scope_root: "./（仓库根目录）"
+  preflight_scope_subdir: "%{path}（Git 提交严格限定在此子目录）"
+  preflight_remote: 远端 origin
+  preflight_remote_none: 仅本地 Git 仓库（可稍后配置远端 origin）
+  preflight_auto_features: 自动维护 .gitignore 与 CATALOG.md · 本机密钥、Cookie 与历史物理隔离
+  preflight_code_root_title: 检测到已有业务代码项目根目录
+  preflight_code_root_desc: "当前目录包含其他项目文件（%{files}）。推荐在子目录中创建工作区，保持代码仓库根目录整洁。"
+  preflight_code_root_use_subdir: 在子目录中创建工作区（推荐）
+  preflight_code_root_use_root: 直接使用当前仓库根目录（适合独立 API 仓库）
+  preflight_subdir_placeholder: ".getcat"
+  preflight_final_path: "最终写入路径：%{path}"
+  preflight_non_git_title: 当前目录不是 Git 仓库
+  preflight_non_git_desc: 未在当前及上级目录检测到 .git。请一键初始化 Git 仓库、改用「本地同步文件夹」模式，或重新选择目录。
+  preflight_init_branch_placeholder: 默认分支（如 main）
+  preflight_init_remote_placeholder: 选填远端 origin 地址（如 git@github.com:org/repo.git）
+  preflight_init_action: "一键初始化 Git 仓库 (git init -b %{branch})"
+  preflight_init_running: 正在初始化 Git 仓库…
+  preflight_init_done: "已在分支 %{branch} 初始化 Git 仓库。"
+  preflight_switch_sync_folder: 改用「本地同步文件夹」模式
+  preflight_repick_dir: 重新选择目录…
+  preflight_git_required_error: 所选目录不是 Git 仓库，请先初始化 Git 或改用本地同步文件夹模式。
+  preflight_sync_folder_note: 本地同步文件夹模式仅开启文件监听热重载，不显示 Git 控制区。
+  preflight_sync_folder_git_hint: "检测到该目录位于 Git 仓库内（分支：%{branch}），可切回「Git 仓库协作」启用分支与提交树管理。"
+  preflight_upgrade_to_git: 切换为 Git 仓库协作 →
+  preflight_local_git_hint: "检测到该目录位于 Git 仓库内（分支：%{branch}）。升级为共享 Git 工作区即可启用团队密钥、顶部栏与左栏 Git 管理。"
+  preflight_open_empty_git_hint: "已检测到 Git 仓库（分支：%{branch}），但尚未初始化 GetCat 工作区数据。"
+  preflight_migrate_non_git_hint: 目标目录还不是 Git 仓库。可在此一键初始化 Git（支持选填远端 origin）后再继续迁移。
+  topbar_aria: 工作区 Git 快捷控制区
+  topbar_branch_aria: "当前 Git 分支：%{branch}"
+  topbar_changes_aria: "%{count} 项未提交 Git 变更"
+  topbar_clean_aria: 工作区干净 — 打开 Git 管理抽屉
+  topbar_conflicts_badge: "%{count} 冲突"
+  topbar_sync_aria: 与远端同步 Git 工作区
+  popover_scope: "作用域：%{scope}"
+  popover_branches_title: 快速切换分支
+  popover_branch_search: 搜索分支名称…
+  popover_new_branch_placeholder: 输入新分支名（如 feat/orders）
+  popover_create_branch: 新建
+  popover_quick_commit_title: 极速提交
+  popover_quick_commit_placeholder: 输入提交说明…
+  popover_open_drawer: 在左侧抽屉打开完整管理 →
+  popover_open_graph: Git 树
+  rail_title: Git 版本管理
+  rail_tooltip_dirty: "Git 版本管理（%{branch} · %{count} 项变更）"
+  rail_tooltip_clean: "Git 版本管理（%{branch}）"
+  rail_tooltip_conflicts: "Git 版本管理（%{branch} · %{count} 处冲突）"
+  drawer_title: Git 版本管理
+  drawer_toggle_diff_show: 展开对比
+  drawer_toggle_diff_hide: 收起对比
+  tab_changes: "变更 (%{count})"
+  tab_graph: 提交树
+  tab_branches: "分支 (%{count})"
+  show_raw_paths: ULID 路径
+  privacy_isolation_note: 本机密钥、Cookie、OAuth 令牌与历史已物理隔离，永不进入 Git。
+  auto_generate_msg: 自动生成
+  commit_btn: "提交 (%{count})"
+  commit_and_push_btn: 提交并推送
+  discard_action: 放弃更改
+  open_in_tab_action: 在标签页打开
+  conflict_banner_title: "Git 合并 / 变基冲突（%{count}）"
+  conflict_keep_ours: 保留本地
+  conflict_take_theirs: 采用远端
+  conflict_continue_rebase: 继续变基
+  conflict_abort_rebase: 中止
+  graph_search_placeholder: 按提交说明、SHA 或作者筛选…
+  graph_scope_workspace: 仅当前工作区
+  graph_scope_repo: 全仓库
+  graph_empty: 暂无提交记录，可在「变更」页创建首次提交。
+  graph_unpushed: 未推送
+  branches_local_title: 本地分支
+  branches_current_badge: 当前
+  branches_checkout: 切换
+  branches_repo_info_title: 仓库与作用范围
+  branches_origin_label: 远端 origin
+  branches_origin_placeholder: "git@github.com:org/repo.git"
+  branches_save_origin: 保存远端
+  branches_catalog_status: 提交时自动维护 CATALOG.md 与 .gitignore
+  diff_semantic_tab: 语义对比
+  diff_raw_tab: JSON Diff
+  diff_empty_hint: 点击左侧变更接口或历史提交节点，查看 API 语义级对比。
+  diff_semantic_header: "API 语义级变更（%{count} 处）"
+  diff_semantic_none: 未检测到结构化字段变化。
+  diff_raw_summary: "+%{added} / -%{removed} 行"
+  commit_detail_title: 提交详情
+  commit_detail_copy_sha: 复制 SHA
+  commit_detail_branch_from: 基于此新建分支
+  commit_detail_entities_title: "涉及的 API 实体（%{count} 项）"
+  commit_detail_author_line: "作者：%{author} · %{time}"
+  feedback_checked_out: "已切换至分支 %{branch}"
+  feedback_created_branch: "已创建并切换至分支 %{branch}"
+  feedback_discarded: "已放弃 %{name} 的本地更改"
+  feedback_origin_saved: 已保存远端 origin 地址。
+  feedback_conflict_resolved: "已解决 %{name} 的冲突"
+  feedback_rebase_aborted: 已中止变基 / 合并。
+  feedback_fetched: 已拉取远端分支引用更新。
+  feedback_sha_copied: "已复制 SHA %{sha}"

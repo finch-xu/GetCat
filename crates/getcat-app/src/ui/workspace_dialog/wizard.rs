@@ -17,6 +17,7 @@ use getcat_core::sync::{
     S3ProviderPreset, S3SyncConfig, SyncConfig, SyncConnectionTemplate, SyncCredentials,
     SyncTriggerMode, WebDavSyncConfig,
 };
+use getcat_core::workspace::git::{self, GitDirInspection};
 use getcat_core::workspace::{
     CreateWorkspaceOptions, DuplicateStrategy, InspectedDirKind, MigrationTarget,
     OpenExternalOptions, PolicyVerification, UserWorkspaceRole, WORKSPACE_COLORS,
@@ -67,7 +68,8 @@ enum CreateKind {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum SharedTransport {
-    GitOrFolder,
+    GitRepo,
+    SyncFolder,
     RemoteStorage,
 }
 
@@ -149,11 +151,18 @@ struct WorkspaceWizardView {
     local_storage: CreateStorageChoice,
     local_ext_dir: Option<PathBuf>,
     local_ext_has_existing: bool,
+    local_ext_git: Option<GitDirInspection>,
     local_encryption: WorkspaceEncryptionMode,
     shared_transport: SharedTransport,
     shared_ext_dir: Option<PathBuf>,
     shared_ext_has_existing: bool,
-    shared_ext_git_branch: Option<String>,
+    shared_ext_git: Option<GitDirInspection>,
+    shared_ext_just_inited: bool,
+    shared_use_subdir: bool,
+    shared_subdir_input: Entity<InputState>,
+    git_init_branch_input: Entity<InputState>,
+    git_init_remote_input: Entity<InputState>,
+    git_init_busy: bool,
     shared_remote_cache_storage: CreateStorageChoice,
     shared_remote_cache_dir: Option<PathBuf>,
     shared_remote_cache_has_existing: bool,
@@ -233,6 +242,22 @@ impl WorkspaceWizardView {
                 .placeholder(tr!("workspaces.passphrase_confirm_placeholder"))
                 .masked(true)
         });
+        let shared_subdir_input = cx.new(|cx| {
+            let mut s = InputState::new(window, cx)
+                .placeholder(tr!("git_workspace_ui.preflight_subdir_placeholder"));
+            s.set_value(".getcat".to_string(), window, cx);
+            s
+        });
+        let git_init_branch_input = cx.new(|cx| {
+            let mut s = InputState::new(window, cx)
+                .placeholder(tr!("git_workspace_ui.preflight_init_branch_placeholder"));
+            s.set_value("main".to_string(), window, cx);
+            s
+        });
+        let git_init_remote_input = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder(tr!("git_workspace_ui.preflight_init_remote_placeholder"))
+        });
 
         let open_alias = cx
             .new(|cx| InputState::new(window, cx).placeholder(tr!("workspaces.alias_placeholder")));
@@ -304,6 +329,18 @@ impl WorkspaceWizardView {
                     &this.open_archive_local_secrets_pass,
                     "workspaces.archive_local_secrets_pass_placeholder",
                 ),
+                (
+                    &this.shared_subdir_input,
+                    "git_workspace_ui.preflight_subdir_placeholder",
+                ),
+                (
+                    &this.git_init_branch_input,
+                    "git_workspace_ui.preflight_init_branch_placeholder",
+                ),
+                (
+                    &this.git_init_remote_input,
+                    "git_workspace_ui.preflight_init_remote_placeholder",
+                ),
             ] {
                 input.update(cx, |s, cx| s.set_placeholder(tr!(key), window, cx));
             }
@@ -322,11 +359,18 @@ impl WorkspaceWizardView {
             local_storage: CreateStorageChoice::Managed,
             local_ext_dir: None,
             local_ext_has_existing: false,
+            local_ext_git: None,
             local_encryption: WorkspaceEncryptionMode::Plaintext,
-            shared_transport: SharedTransport::GitOrFolder,
+            shared_transport: SharedTransport::GitRepo,
             shared_ext_dir: None,
             shared_ext_has_existing: false,
-            shared_ext_git_branch: None,
+            shared_ext_git: None,
+            shared_ext_just_inited: false,
+            shared_use_subdir: true,
+            shared_subdir_input,
+            git_init_branch_input,
+            git_init_remote_input,
+            git_init_busy: false,
             shared_remote_cache_storage: CreateStorageChoice::Managed,
             shared_remote_cache_dir: None,
             shared_remote_cache_has_existing: false,
@@ -565,17 +609,20 @@ impl WorkspaceWizardView {
                 let has_existing = insp
                     .as_ref()
                     .is_some_and(|i| !matches!(i.kind, InspectedDirKind::EmptyOrUnknown));
-                let git_branch = insp.as_ref().and_then(|i| i.git_branch.clone());
+                let git_insp = git::inspect_git_dir(&path);
                 if let Some(view) = this.upgrade() {
                     view.update(cx, |v, cx| {
                         match target {
                             CreateDirTarget::LocalExternal => {
                                 v.local_ext_has_existing = has_existing;
+                                v.local_ext_git = Some(git_insp);
                                 v.local_ext_dir = Some(path);
                             }
                             CreateDirTarget::SharedFolder => {
                                 v.shared_ext_has_existing = has_existing;
-                                v.shared_ext_git_branch = git_branch;
+                                v.shared_use_subdir = git_insp.is_non_empty_code_root;
+                                v.shared_ext_git = Some(git_insp);
+                                v.shared_ext_just_inited = false;
                                 v.shared_ext_dir = Some(path);
                             }
                             CreateDirTarget::SharedRemoteCache => {
@@ -796,7 +843,9 @@ impl WorkspaceWizardView {
         let dir = match self.create_kind {
             CreateKind::Local => self.local_ext_dir.clone(),
             CreateKind::Shared => match self.shared_transport {
-                SharedTransport::GitOrFolder => self.shared_ext_dir.clone(),
+                SharedTransport::GitRepo | SharedTransport::SyncFolder => {
+                    self.shared_ext_dir.clone()
+                }
                 SharedTransport::RemoteStorage => self.shared_remote_cache_dir.clone(),
             },
         };
@@ -810,14 +859,119 @@ impl WorkspaceWizardView {
         }
     }
 
+    fn run_git_init_for_shared(&mut self, cx: &mut Context<Self>) {
+        if self.git_init_busy {
+            return;
+        }
+        let Some(dir) = self.shared_ext_dir.clone() else {
+            return;
+        };
+        let branch = {
+            let raw = self
+                .git_init_branch_input
+                .read(cx)
+                .value()
+                .trim()
+                .to_string();
+            if raw.is_empty() {
+                "main".to_string()
+            } else {
+                raw
+            }
+        };
+        let remote = {
+            let raw = self
+                .git_init_remote_input
+                .read(cx)
+                .value()
+                .trim()
+                .to_string();
+            if raw.is_empty() { None } else { Some(raw) }
+        };
+        self.git_init_busy = true;
+        self.notice = None;
+        cx.notify();
+
+        let dir_for_task = dir.clone();
+        let branch_for_task = branch.clone();
+        let bg = cx.background_spawn(async move {
+            git::git_init_repo(&dir_for_task, &branch_for_task, remote.as_deref())
+        });
+        cx.spawn(async move |this, cx| {
+            let res = bg.await;
+            let _ = this.update(cx, |v, cx| {
+                v.git_init_busy = false;
+                if v.shared_ext_dir.as_ref() != Some(&dir) {
+                    cx.notify();
+                    return;
+                }
+                match res {
+                    Ok(insp) => {
+                        let resolved_branch = insp.branch.clone().unwrap_or_else(|| branch.clone());
+                        v.shared_use_subdir = insp.is_non_empty_code_root;
+                        v.shared_ext_git = Some(insp);
+                        v.shared_ext_just_inited = true;
+                        v.set_notice(
+                            false,
+                            tr!(
+                                "git_workspace_ui.preflight_init_done",
+                                branch = resolved_branch
+                            ),
+                            cx,
+                        );
+                    }
+                    Err(err) => {
+                        v.set_notice(true, err.to_string(), cx);
+                    }
+                }
+            });
+        })
+        .detach();
+    }
+
+    fn resolve_effective_shared_git_dir(&self, cx: &App) -> Result<PathBuf, SharedString> {
+        let Some(ref dir) = self.shared_ext_dir else {
+            return Err(tr!("workspaces.select_folder_required"));
+        };
+        if self.shared_transport == SharedTransport::GitRepo
+            && self
+                .shared_ext_git
+                .as_ref()
+                .is_some_and(|g| g.is_non_empty_code_root)
+            && self.shared_use_subdir
+        {
+            let raw = self.shared_subdir_input.read(cx).value().trim().to_string();
+            let sub = if raw.is_empty() {
+                ".getcat"
+            } else {
+                raw.as_str()
+            };
+            let clean = sub.trim_start_matches(['/', '\\']);
+            if clean.is_empty() || clean.contains("..") {
+                return Err(tr!("workspaces.migrate_invalid_subdir"));
+            }
+            return Ok(dir.join(clean));
+        }
+        Ok(dir.clone())
+    }
+
+    fn is_git_create_blocked(&self) -> bool {
+        self.mode == WizardMode::Create
+            && self.create_kind == CreateKind::Shared
+            && self.shared_transport == SharedTransport::GitRepo
+            && (self.git_init_busy
+                || self.shared_ext_has_existing
+                || self
+                    .shared_ext_dir
+                    .as_ref()
+                    .is_some_and(|_| !self.shared_ext_git.as_ref().is_some_and(|g| g.is_git_repo)))
+    }
+
     fn switch_open_dir_to_create(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(dir) = self.open_local_dir.clone() else {
             return;
         };
-        let git_branch = self
-            .open_local_inspection
-            .as_ref()
-            .and_then(|i| i.git_branch.clone());
+        let git_insp = git::inspect_git_dir(&dir);
         let suggested = dir
             .file_name()
             .and_then(|n| n.to_str())
@@ -828,17 +982,20 @@ impl WorkspaceWizardView {
                 .update(cx, |s, cx| s.set_value(suggested, window, cx));
         }
         self.mode = WizardMode::Create;
-        if git_branch.is_some() {
+        if git_insp.is_git_repo {
             self.create_kind = CreateKind::Shared;
-            self.shared_transport = SharedTransport::GitOrFolder;
+            self.shared_transport = SharedTransport::GitRepo;
             self.shared_ext_dir = Some(dir);
             self.shared_ext_has_existing = false;
-            self.shared_ext_git_branch = git_branch;
+            self.shared_use_subdir = git_insp.is_non_empty_code_root;
+            self.shared_ext_git = Some(git_insp);
+            self.shared_ext_just_inited = false;
         } else {
             self.create_kind = CreateKind::Local;
             self.local_storage = CreateStorageChoice::External;
             self.local_ext_dir = Some(dir);
             self.local_ext_has_existing = false;
+            self.local_ext_git = Some(git_insp);
         }
         self.notice = None;
         cx.notify();
@@ -874,7 +1031,39 @@ impl WorkspaceWizardView {
             }
             CreateKind::Shared => {
                 let (ext, sync) = match self.shared_transport {
-                    SharedTransport::GitOrFolder => {
+                    SharedTransport::GitRepo => {
+                        if self.shared_ext_has_existing {
+                            self.set_notice(true, tr!("workspaces.dir_already_has_workspace"), cx);
+                            return;
+                        }
+                        let target_dir = match self.resolve_effective_shared_git_dir(cx) {
+                            Ok(d) => d,
+                            Err(msg) => {
+                                self.set_notice(true, msg, cx);
+                                return;
+                            }
+                        };
+                        if !self.shared_ext_git.as_ref().is_some_and(|g| g.is_git_repo) {
+                            self.set_notice(
+                                true,
+                                tr!("git_workspace_ui.preflight_git_required_error"),
+                                cx,
+                            );
+                            return;
+                        }
+                        if target_dir.is_dir()
+                            && workspaces::inspect_external_directory(cx, &target_dir)
+                                .ok()
+                                .is_some_and(|i| {
+                                    !matches!(i.kind, InspectedDirKind::EmptyOrUnknown)
+                                })
+                        {
+                            self.set_notice(true, tr!("workspaces.dir_already_has_workspace"), cx);
+                            return;
+                        }
+                        (Some(target_dir), None)
+                    }
+                    SharedTransport::SyncFolder => {
                         let Some(ref dir) = self.shared_ext_dir else {
                             self.set_notice(true, tr!("workspaces.select_folder_required"), cx);
                             return;
@@ -1402,7 +1591,7 @@ impl WorkspaceWizardView {
         target: CreateDirTarget,
         chosen_dir: Option<&PathBuf>,
         has_existing: bool,
-        git_branch: Option<&str>,
+        git_insp: Option<&GitDirInspection>,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let (btn_id, warn_btn_id) = match target {
@@ -1413,9 +1602,516 @@ impl WorkspaceWizardView {
             }
         };
         let muted = cx.theme().muted_foreground;
+        let radius = cx.theme().radius;
         let chosen = chosen_dir
             .map(|p| p.display().to_string())
             .unwrap_or_else(|| tr!("workspaces.no_folder_selected").to_string());
+
+        let preflight_card: Option<AnyElement> = if has_existing {
+            None
+        } else {
+            match (target, chosen_dir, git_insp) {
+                (CreateDirTarget::SharedFolder, Some(dir), Some(insp))
+                    if self.shared_transport == SharedTransport::GitRepo =>
+                {
+                    if insp.is_git_repo && !insp.is_non_empty_code_root {
+                        let branch = insp.branch.as_deref().unwrap_or("HEAD").to_string();
+                        let root_str = insp
+                            .repo_root
+                            .as_ref()
+                            .map(|p| p.display().to_string())
+                            .unwrap_or_else(|| dir.display().to_string());
+                        let scope_str: SharedString = match &insp.rel_scope {
+                            Some(rel) => tr!(
+                                "git_workspace_ui.preflight_scope_subdir",
+                                path = format!("./{rel}/")
+                            ),
+                            None => tr!("git_workspace_ui.preflight_scope_root"),
+                        };
+                        let remote_str: SharedString = insp
+                            .remote_origin
+                            .clone()
+                            .map(Into::into)
+                            .unwrap_or_else(|| tr!("git_workspace_ui.preflight_remote_none"));
+                        let title = if self.shared_ext_just_inited {
+                            tr!("git_workspace_ui.preflight_git_inited_title")
+                        } else {
+                            tr!("git_workspace_ui.preflight_git_ready_title")
+                        };
+                        Some(
+                            v_flex()
+                                .id("wiz-git-ready-card")
+                                .p_2p5()
+                                .gap_1p5()
+                                .rounded(radius)
+                                .border_1()
+                                .border_color(cx.theme().success.opacity(0.45))
+                                .bg(crate::ui::tint_bg(
+                                    cx.theme().success,
+                                    0.08,
+                                    cx.theme().background,
+                                    cx,
+                                ))
+                                .child(
+                                    h_flex()
+                                        .justify_between()
+                                        .items_center()
+                                        .gap_2()
+                                        .flex_wrap()
+                                        .child(
+                                            h_flex()
+                                                .gap_1p5()
+                                                .items_center()
+                                                .child(
+                                                    Icon::new(IconName::Check)
+                                                        .size_3p5()
+                                                        .text_color(cx.theme().success),
+                                                )
+                                                .child(
+                                                    div()
+                                                        .text_xs()
+                                                        .font_weight(FontWeight::SEMIBOLD)
+                                                        .text_color(cx.theme().success)
+                                                        .child(title),
+                                                ),
+                                        )
+                                        .child(
+                                            Tag::success().xsmall().child(format!("Git: {branch}")),
+                                        ),
+                                )
+                                .child(
+                                    v_flex()
+                                        .p_2()
+                                        .gap_1()
+                                        .rounded(radius)
+                                        .border_1()
+                                        .border_color(cx.theme().border)
+                                        .bg(cx.theme().background)
+                                        .child(
+                                            h_flex()
+                                                .gap_2()
+                                                .text_xs()
+                                                .child(
+                                                    div()
+                                                        .w(px(108.))
+                                                        .flex_none()
+                                                        .text_color(muted)
+                                                        .child(tr!(
+                                                            "git_workspace_ui.preflight_repo_root"
+                                                        )),
+                                                )
+                                                .child(
+                                                    div()
+                                                        .flex_1()
+                                                        .min_w_0()
+                                                        .truncate()
+                                                        .font_family(
+                                                            cx.theme().mono_font_family.clone(),
+                                                        )
+                                                        .child(root_str),
+                                                ),
+                                        )
+                                        .child(
+                                            h_flex()
+                                                .gap_2()
+                                                .text_xs()
+                                                .child(
+                                                    div()
+                                                        .w(px(108.))
+                                                        .flex_none()
+                                                        .text_color(muted)
+                                                        .child(tr!(
+                                                            "git_workspace_ui.preflight_scope"
+                                                        )),
+                                                )
+                                                .child(
+                                                    div()
+                                                        .flex_1()
+                                                        .min_w_0()
+                                                        .truncate()
+                                                        .child(scope_str),
+                                                ),
+                                        )
+                                        .child(
+                                            h_flex()
+                                                .gap_2()
+                                                .text_xs()
+                                                .child(
+                                                    div()
+                                                        .w(px(108.))
+                                                        .flex_none()
+                                                        .text_color(muted)
+                                                        .child(tr!(
+                                                            "git_workspace_ui.preflight_remote"
+                                                        )),
+                                                )
+                                                .child(
+                                                    div()
+                                                        .flex_1()
+                                                        .min_w_0()
+                                                        .truncate()
+                                                        .child(remote_str),
+                                                ),
+                                        ),
+                                )
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .text_color(muted)
+                                        .child(tr!("git_workspace_ui.preflight_auto_features")),
+                                )
+                                .into_any_element(),
+                        )
+                    } else if insp.is_git_repo && insp.is_non_empty_code_root {
+                        let branch = insp.branch.as_deref().unwrap_or("HEAD").to_string();
+                        let sample_files = insp.detected_project_entries.join(", ");
+                        let effective_preview = self
+                            .resolve_effective_shared_git_dir(cx)
+                            .map(|p| p.display().to_string())
+                            .unwrap_or_else(|_| dir.display().to_string());
+                        let use_sub = self.shared_use_subdir;
+                        Some(
+                            v_flex()
+                                .id("wiz-git-code-root-card")
+                                .p_2p5()
+                                .gap_2()
+                                .rounded(radius)
+                                .border_1()
+                                .border_color(cx.theme().warning.opacity(0.55))
+                                .bg(crate::ui::tint_bg(
+                                    cx.theme().warning,
+                                    0.08,
+                                    cx.theme().background,
+                                    cx,
+                                ))
+                                .child(
+                                    h_flex()
+                                        .justify_between()
+                                        .items_center()
+                                        .gap_2()
+                                        .flex_wrap()
+                                        .child(
+                                            h_flex()
+                                                .gap_1p5()
+                                                .items_center()
+                                                .child(
+                                                    Icon::new(IconName::TriangleAlert)
+                                                        .size_3p5()
+                                                        .text_color(cx.theme().warning),
+                                                )
+                                                .child(
+                                                    div()
+                                                        .text_xs()
+                                                        .font_weight(FontWeight::SEMIBOLD)
+                                                        .text_color(cx.theme().warning)
+                                                        .child(tr!(
+                                                            "git_workspace_ui.preflight_code_root_title"
+                                                        )),
+                                                ),
+                                        )
+                                        .child(
+                                            Tag::success()
+                                                .xsmall()
+                                                .child(format!("Git: {branch}")),
+                                        ),
+                                )
+                                .child(div().text_xs().child(tr!(
+                                    "git_workspace_ui.preflight_code_root_desc",
+                                    files = sample_files
+                                )))
+                                .child(
+                                    h_flex()
+                                        .gap_2()
+                                        .flex_wrap()
+                                        .child({
+                                            let b = Button::new("wiz-coderoot-use-subdir")
+                                                .xsmall()
+                                                .label(tr!(
+                                                    "git_workspace_ui.preflight_code_root_use_subdir"
+                                                ))
+                                                .on_click(cx.listener(|this, _, _, cx| {
+                                                    this.shared_use_subdir = true;
+                                                    cx.notify();
+                                                }));
+                                            if use_sub { b.primary() } else { b.outline() }
+                                        })
+                                        .child({
+                                            let b = Button::new("wiz-coderoot-use-root")
+                                                .xsmall()
+                                                .label(tr!(
+                                                    "git_workspace_ui.preflight_code_root_use_root"
+                                                ))
+                                                .on_click(cx.listener(|this, _, _, cx| {
+                                                    this.shared_use_subdir = false;
+                                                    cx.notify();
+                                                }));
+                                            if !use_sub { b.primary() } else { b.outline() }
+                                        }),
+                                )
+                                .when(use_sub, |card| {
+                                    card.child(
+                                        h_flex()
+                                            .gap_2()
+                                            .items_center()
+                                            .child(
+                                                div()
+                                                    .w(px(140.))
+                                                    .flex_none()
+                                                    .child(Input::new(&self.shared_subdir_input).small()),
+                                            )
+                                            .child(
+                                                div()
+                                                    .flex_1()
+                                                    .min_w_0()
+                                                    .truncate()
+                                                    .text_xs()
+                                                    .text_color(muted)
+                                                    .font_family(
+                                                        cx.theme().mono_font_family.clone(),
+                                                    )
+                                                    .child(tr!(
+                                                        "git_workspace_ui.preflight_final_path",
+                                                        path = effective_preview
+                                                    )),
+                                            ),
+                                    )
+                                })
+                                .into_any_element(),
+                        )
+                    } else {
+                        let branch_val = {
+                            let raw = self
+                                .git_init_branch_input
+                                .read(cx)
+                                .value()
+                                .trim()
+                                .to_string();
+                            if raw.is_empty() {
+                                "main".to_string()
+                            } else {
+                                raw
+                            }
+                        };
+                        Some(
+                            v_flex()
+                                .id("wiz-non-git-warning-card")
+                                .p_2p5()
+                                .gap_2()
+                                .rounded(radius)
+                                .border_1()
+                                .border_color(cx.theme().danger.opacity(0.55))
+                                .bg(crate::ui::tint_bg(
+                                    cx.theme().danger,
+                                    0.08,
+                                    cx.theme().background,
+                                    cx,
+                                ))
+                                .child(
+                                    h_flex()
+                                        .gap_1p5()
+                                        .items_center()
+                                        .child(
+                                            Icon::new(IconName::TriangleAlert)
+                                                .size_3p5()
+                                                .text_color(cx.theme().danger),
+                                        )
+                                        .child(
+                                            div()
+                                                .text_xs()
+                                                .font_weight(FontWeight::SEMIBOLD)
+                                                .text_color(cx.theme().danger)
+                                                .child(tr!(
+                                                    "git_workspace_ui.preflight_non_git_title"
+                                                )),
+                                        ),
+                                )
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .child(tr!("git_workspace_ui.preflight_non_git_desc")),
+                                )
+                                .child(
+                                    h_flex()
+                                        .gap_2()
+                                        .items_center()
+                                        .child(
+                                            div().w(px(124.)).flex_none().child(
+                                                Input::new(&self.git_init_branch_input)
+                                                    .small()
+                                                    .disabled(self.git_init_busy)
+                                                    .aria_label(tr!(
+                                                        "git_workspace_ui.preflight_init_branch_placeholder"
+                                                    )),
+                                            ),
+                                        )
+                                        .child(
+                                            div().flex_1().min_w_0().child(
+                                                Input::new(&self.git_init_remote_input)
+                                                    .small()
+                                                    .disabled(self.git_init_busy)
+                                                    .aria_label(tr!(
+                                                        "git_workspace_ui.preflight_init_remote_placeholder"
+                                                    )),
+                                            ),
+                                        ),
+                                )
+                                .child(
+                                    h_flex()
+                                        .gap_2()
+                                        .flex_wrap()
+                                        .child(
+                                            Button::new("wiz-git-init-btn")
+                                                .primary()
+                                                .xsmall()
+                                                .disabled(self.git_init_busy)
+                                                .icon(
+                                                    Icon::new(gpui_kit::assets::IconName::GitBranch)
+                                                        .size_3(),
+                                                )
+                                                .label(if self.git_init_busy {
+                                                    tr!("git_workspace_ui.preflight_init_running")
+                                                } else {
+                                                    tr!(
+                                                        "git_workspace_ui.preflight_init_action",
+                                                        branch = branch_val
+                                                    )
+                                                })
+                                                .on_click(cx.listener(|this, _, _, cx| {
+                                                    this.run_git_init_for_shared(cx);
+                                                })),
+                                        )
+                                        .child(
+                                            Button::new("wiz-switch-sync-folder")
+                                                .outline()
+                                                .xsmall()
+                                                .disabled(self.git_init_busy)
+                                                .label(tr!(
+                                                    "git_workspace_ui.preflight_switch_sync_folder"
+                                                ))
+                                                .on_click(cx.listener(|this, _, _, cx| {
+                                                    this.shared_transport =
+                                                        SharedTransport::SyncFolder;
+                                                    this.notice = None;
+                                                    cx.notify();
+                                                })),
+                                        )
+                                        .child(
+                                            Button::new("wiz-repick-git-dir")
+                                                .ghost()
+                                                .xsmall()
+                                                .disabled(self.git_init_busy)
+                                                .label(tr!(
+                                                    "git_workspace_ui.preflight_repick_dir"
+                                                ))
+                                                .on_click(cx.listener(|this, _, window, cx| {
+                                                    this.choose_create_external_dir(
+                                                        CreateDirTarget::SharedFolder,
+                                                        window,
+                                                        cx,
+                                                    );
+                                                })),
+                                        ),
+                                )
+                                .into_any_element(),
+                        )
+                    }
+                }
+                (CreateDirTarget::SharedFolder, Some(_), Some(insp))
+                    if self.shared_transport == SharedTransport::SyncFolder =>
+                {
+                    if let Some(branch) = insp.branch.clone() {
+                        Some(
+                            h_flex()
+                                .id("wiz-sync-folder-git-hint")
+                                .p_2()
+                                .gap_2()
+                                .items_center()
+                                .justify_between()
+                                .rounded(radius)
+                                .border_1()
+                                .border_color(cx.theme().primary.opacity(0.35))
+                                .bg(crate::ui::tint_bg(
+                                    cx.theme().primary,
+                                    0.06,
+                                    cx.theme().background,
+                                    cx,
+                                ))
+                                .child(div().flex_1().min_w_0().text_xs().child(tr!(
+                                    "git_workspace_ui.preflight_sync_folder_git_hint",
+                                    branch = branch
+                                )))
+                                .child(
+                                    Button::new("wiz-sync-upgrade-git")
+                                        .outline()
+                                        .xsmall()
+                                        .label(tr!("git_workspace_ui.preflight_upgrade_to_git"))
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            this.shared_transport = SharedTransport::GitRepo;
+                                            this.notice = None;
+                                            cx.notify();
+                                        })),
+                                )
+                                .into_any_element(),
+                        )
+                    } else {
+                        Some(
+                            div()
+                                .text_xs()
+                                .text_color(muted)
+                                .child(tr!("git_workspace_ui.preflight_sync_folder_note"))
+                                .into_any_element(),
+                        )
+                    }
+                }
+                (CreateDirTarget::LocalExternal, Some(_), Some(insp)) if insp.is_git_repo => {
+                    let branch = insp.branch.as_deref().unwrap_or("HEAD").to_string();
+                    Some(
+                        h_flex()
+                            .id("wiz-local-git-upgrade-hint")
+                            .p_2()
+                            .gap_2()
+                            .items_center()
+                            .justify_between()
+                            .rounded(radius)
+                            .border_1()
+                            .border_color(cx.theme().primary.opacity(0.35))
+                            .bg(crate::ui::tint_bg(
+                                cx.theme().primary,
+                                0.06,
+                                cx.theme().background,
+                                cx,
+                            ))
+                            .child(div().flex_1().min_w_0().text_xs().child(tr!(
+                                "git_workspace_ui.preflight_local_git_hint",
+                                branch = branch
+                            )))
+                            .child(
+                                Button::new("wiz-local-upgrade-git")
+                                    .outline()
+                                    .xsmall()
+                                    .label(tr!("git_workspace_ui.preflight_upgrade_to_git"))
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.shared_ext_dir = this.local_ext_dir.clone();
+                                        this.shared_ext_has_existing = this.local_ext_has_existing;
+                                        this.shared_ext_git = this.local_ext_git.clone();
+                                        this.shared_use_subdir = this
+                                            .shared_ext_git
+                                            .as_ref()
+                                            .is_some_and(|g| g.is_non_empty_code_root);
+                                        this.shared_ext_just_inited = false;
+                                        this.create_kind = CreateKind::Shared;
+                                        this.shared_transport = SharedTransport::GitRepo;
+                                        this.notice = None;
+                                        cx.notify();
+                                    })),
+                            )
+                            .into_any_element(),
+                    )
+                }
+                _ => None,
+            }
+        };
+
         v_flex()
             .gap_2()
             .child(
@@ -1428,6 +2124,7 @@ impl WorkspaceWizardView {
                             .min_w_0()
                             .truncate()
                             .text_xs()
+                            .font_family(cx.theme().mono_font_family.clone())
                             .text_color(muted)
                             .child(chosen),
                     )
@@ -1441,14 +2138,7 @@ impl WorkspaceWizardView {
                             })),
                     ),
             )
-            .when_some(git_branch.map(str::to_string), |c, branch| {
-                c.child(
-                    div()
-                        .text_xs()
-                        .text_color(cx.theme().success)
-                        .child(tr!("workspaces.git_detected_hint", branch = branch)),
-                )
-            })
+            .when_some(preflight_card, |c, card| c.child(card))
             .when(has_existing, |c| {
                 c.child(
                     h_flex()
@@ -1456,7 +2146,7 @@ impl WorkspaceWizardView {
                         .gap_2()
                         .items_center()
                         .justify_between()
-                        .rounded(cx.theme().radius)
+                        .rounded(radius)
                         .border_1()
                         .border_color(cx.theme().warning)
                         .child(
@@ -1688,7 +2378,7 @@ impl WorkspaceWizardView {
                                 CreateDirTarget::LocalExternal,
                                 self.local_ext_dir.as_ref(),
                                 self.local_ext_has_existing,
-                                None,
+                                self.local_ext_git.as_ref(),
                                 cx,
                             ))
                         },
@@ -1696,17 +2386,33 @@ impl WorkspaceWizardView {
                     .into_any_element()
             }
             CreateKind::Shared => {
+                let git_btn = {
+                    let b = Button::new("wiz-shared-git")
+                        .small()
+                        .icon(Icon::new(gpui_kit::assets::IconName::GitBranch).size_3p5())
+                        .label(tr!("git_workspace_ui.transport_git"))
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.shared_transport = SharedTransport::GitRepo;
+                            this.notice = None;
+                            cx.notify();
+                        }));
+                    if self.shared_transport == SharedTransport::GitRepo {
+                        b.primary()
+                    } else {
+                        b.outline()
+                    }
+                };
                 let folder_btn = {
                     let b = Button::new("wiz-shared-folder")
                         .small()
                         .icon(Icon::new(IconName::FolderOpen).size_3p5())
-                        .label(tr!("workspaces.shared_transport_folder"))
+                        .label(tr!("git_workspace_ui.transport_folder"))
                         .on_click(cx.listener(|this, _, _, cx| {
-                            this.shared_transport = SharedTransport::GitOrFolder;
+                            this.shared_transport = SharedTransport::SyncFolder;
                             this.notice = None;
                             cx.notify();
                         }));
-                    if self.shared_transport == SharedTransport::GitOrFolder {
+                    if self.shared_transport == SharedTransport::SyncFolder {
                         b.primary()
                     } else {
                         b.outline()
@@ -1716,7 +2422,7 @@ impl WorkspaceWizardView {
                     let b = Button::new("wiz-shared-remote")
                         .small()
                         .icon(Icon::new(IconName::Globe).size_3p5())
-                        .label(tr!("workspaces.shared_transport_remote"))
+                        .label(tr!("git_workspace_ui.transport_remote"))
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.shared_transport = SharedTransport::RemoteStorage;
                             this.notice = None;
@@ -1727,6 +2433,11 @@ impl WorkspaceWizardView {
                     } else {
                         b.outline()
                     }
+                };
+                let transport_desc = match self.shared_transport {
+                    SharedTransport::GitRepo => tr!("git_workspace_ui.transport_git_desc"),
+                    SharedTransport::SyncFolder => tr!("git_workspace_ui.transport_folder_desc"),
+                    SharedTransport::RemoteStorage => tr!("git_workspace_ui.transport_remote_desc"),
                 };
                 section_card_with_action(
                     tr!("workspaces.wizard_shared_sync_section"),
@@ -1740,20 +2451,25 @@ impl WorkspaceWizardView {
                 .child(form_row(
                     tr!("workspaces.shared_transport_label"),
                     h_flex()
-                        .gap_2()
+                        .gap_1p5()
                         .flex_wrap()
+                        .child(git_btn)
                         .child(folder_btn)
                         .child(remote_btn),
                     cx,
                 ))
+                .child(div().text_xs().text_color(muted).child(transport_desc))
                 .when(
-                    self.shared_transport == SharedTransport::GitOrFolder,
+                    matches!(
+                        self.shared_transport,
+                        SharedTransport::GitRepo | SharedTransport::SyncFolder
+                    ),
                     |card| {
                         card.child(self.render_folder_picker_block(
                             CreateDirTarget::SharedFolder,
                             self.shared_ext_dir.as_ref(),
                             self.shared_ext_has_existing,
-                            self.shared_ext_git_branch.as_deref(),
+                            self.shared_ext_git.as_ref(),
                             cx,
                         ))
                     },
@@ -2040,11 +2756,15 @@ impl WorkspaceWizardView {
     ) -> AnyElement {
         let muted = cx.theme().muted_foreground;
         if matches!(insp.kind, InspectedDirKind::EmptyOrUnknown) {
+            let alert_msg = match &insp.git_branch {
+                Some(branch) => tr!(
+                    "git_workspace_ui.preflight_open_empty_git_hint",
+                    branch = branch
+                ),
+                None => tr!("workspaces.not_a_workspace_dir"),
+            };
             return section_card(tr!("workspaces.inspect_preview_title"), cx)
-                .child(Alert::warning(
-                    "wiz-empty-dir",
-                    tr!("workspaces.not_a_workspace_dir"),
-                ))
+                .child(Alert::warning("wiz-empty-dir", alert_msg))
                 .child(
                     h_flex().justify_end().child(
                         Button::new("wiz-empty-to-create")
@@ -3013,9 +3733,10 @@ impl Render for WorkspaceWizardView {
                             .primary()
                             .small()
                             .disabled(
-                                self.mode == WizardMode::OpenExisting
-                                    && self.open_source == OpenSourceChoice::ArchiveFile
-                                    && self.open_archive_importing,
+                                self.is_git_create_blocked()
+                                    || (self.mode == WizardMode::OpenExisting
+                                        && self.open_source == OpenSourceChoice::ArchiveFile
+                                        && self.open_archive_importing),
                             )
                             .label(submit_label)
                             .on_click(cx.listener(|this, _, window, cx| match this.mode {

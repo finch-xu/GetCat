@@ -8,6 +8,7 @@
 use std::path::PathBuf;
 
 use getcat_core::model::Ulid;
+use getcat_core::workspace::git;
 use getcat_core::workspace::{
     InitialRecipient, MigrationMode, MigrationOptions, MigrationPreflight, MigrationReport,
     MigrationTarget, RecipientRole, SecretMigrationPolicy, WorkspaceEncryptionMode,
@@ -98,6 +99,9 @@ struct MigrateWorkspaceDialogView {
     target_kind: TargetKind,
     external_dir: Option<PathBuf>,
     subdir_input: Entity<InputState>,
+    git_init_branch_input: Entity<InputState>,
+    git_init_remote_input: Entity<InputState>,
+    git_init_busy: bool,
     mode: MigrationMode,
     clone_name: Entity<InputState>,
     enable_git_watch: bool,
@@ -165,6 +169,16 @@ impl MigrateWorkspaceDialogView {
             s.set_value(".getcat".to_string(), window, cx);
             s
         });
+        let git_init_branch_input = cx.new(|cx| {
+            let mut s = InputState::new(window, cx)
+                .placeholder(tr!("git_workspace_ui.preflight_init_branch_placeholder"));
+            s.set_value("main".to_string(), window, cx);
+            s
+        });
+        let git_init_remote_input = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder(tr!("git_workspace_ui.preflight_init_remote_placeholder"))
+        });
         let clone_name = cx.new(|cx| {
             let mut s = InputState::new(window, cx).placeholder(tr!("workspaces.name_placeholder"));
             s.set_value(format!("{source_name} (Copy)"), window, cx);
@@ -199,6 +213,14 @@ impl MigrateWorkspaceDialogView {
         cx.observe_global_in::<Locale>(window, |this, window, cx| {
             for (input, key) in [
                 (&this.subdir_input, "workspaces.migrate_subdir_placeholder"),
+                (
+                    &this.git_init_branch_input,
+                    "git_workspace_ui.preflight_init_branch_placeholder",
+                ),
+                (
+                    &this.git_init_remote_input,
+                    "git_workspace_ui.preflight_init_remote_placeholder",
+                ),
                 (&this.clone_name, "workspaces.name_placeholder"),
                 (&this.creator_label, "workspaces.creator_label_placeholder"),
                 (&this.passphrase, "workspaces.passphrase_placeholder"),
@@ -237,6 +259,9 @@ impl MigrateWorkspaceDialogView {
             target_kind: TargetKind::External,
             external_dir: None,
             subdir_input,
+            git_init_branch_input,
+            git_init_remote_input,
+            git_init_busy: false,
             mode: MigrationMode::MoveAndSwitch,
             clone_name,
             enable_git_watch: true,
@@ -371,6 +396,74 @@ impl MigrateWorkspaceDialogView {
         }
         self.external_dir = Some(git_root.join(clean));
         self.run_preflight(cx);
+    }
+
+    fn init_git_in_target_dir(&mut self, cx: &mut Context<Self>) {
+        if self.git_init_busy {
+            return;
+        }
+        let Some(dir) = self.external_dir.clone() else {
+            return;
+        };
+        let branch = {
+            let raw = self
+                .git_init_branch_input
+                .read(cx)
+                .value()
+                .trim()
+                .to_string();
+            if raw.is_empty() {
+                "main".to_string()
+            } else {
+                raw
+            }
+        };
+        let remote = {
+            let raw = self
+                .git_init_remote_input
+                .read(cx)
+                .value()
+                .trim()
+                .to_string();
+            if raw.is_empty() { None } else { Some(raw) }
+        };
+        self.git_init_busy = true;
+        self.notice = None;
+        cx.notify();
+
+        let dir_for_task = dir.clone();
+        let branch_for_task = branch.clone();
+        let bg = cx.background_spawn(async move {
+            git::git_init_repo(&dir_for_task, &branch_for_task, remote.as_deref())
+        });
+        cx.spawn(async move |this, cx| {
+            let res = bg.await;
+            let _ = this.update(cx, |v, cx| {
+                v.git_init_busy = false;
+                if v.external_dir.as_ref() != Some(&dir) {
+                    cx.notify();
+                    return;
+                }
+                match res {
+                    Ok(insp) => {
+                        let resolved_branch = insp.branch.unwrap_or(branch);
+                        v.notice = Some((
+                            false,
+                            tr!(
+                                "git_workspace_ui.preflight_init_done",
+                                branch = resolved_branch
+                            ),
+                        ));
+                        v.run_preflight(cx);
+                    }
+                    Err(err) => {
+                        v.notice = Some((true, err.to_string().into()));
+                        cx.notify();
+                    }
+                }
+            });
+        })
+        .detach();
     }
 
     fn validate_step1(&self) -> Result<(), SharedString> {
@@ -770,6 +863,101 @@ impl MigrateWorkspaceDialogView {
                                     })),
                             )
                         })
+                        .when(
+                            self.target_kind == TargetKind::External
+                                && !pf.is_git_repo
+                                && !pf.overlapping
+                                && !pf.target_has_workspace_data
+                                && pf.target_writable,
+                            |card| {
+                                let branch_val = {
+                                    let raw = self
+                                        .git_init_branch_input
+                                        .read(cx)
+                                        .value()
+                                        .trim()
+                                        .to_string();
+                                    if raw.is_empty() {
+                                        "main".to_string()
+                                    } else {
+                                        raw
+                                    }
+                                };
+                                card.child(
+                                    v_flex()
+                                        .p_2p5()
+                                        .gap_2()
+                                        .rounded(cx.theme().radius)
+                                        .border_1()
+                                        .border_color(cx.theme().warning.opacity(0.55))
+                                        .bg(crate::ui::tint_bg(
+                                            cx.theme().warning,
+                                            0.08,
+                                            cx.theme().background,
+                                            cx,
+                                        ))
+                                        .child(
+                                            div()
+                                                .text_xs()
+                                                .child(tr!(
+                                                    "git_workspace_ui.preflight_migrate_non_git_hint"
+                                                )),
+                                        )
+                                        .child(
+                                            h_flex()
+                                                .gap_2()
+                                                .items_center()
+                                                .child(
+                                                    div().w(px(124.)).flex_none().child(
+                                                        Input::new(&self.git_init_branch_input)
+                                                            .small()
+                                                            .disabled(self.git_init_busy)
+                                                            .aria_label(tr!(
+                                                                "git_workspace_ui.preflight_init_branch_placeholder"
+                                                            )),
+                                                    ),
+                                                )
+                                                .child(
+                                                    div().flex_1().min_w_0().child(
+                                                        Input::new(&self.git_init_remote_input)
+                                                            .small()
+                                                            .disabled(self.git_init_busy)
+                                                            .aria_label(tr!(
+                                                                "git_workspace_ui.preflight_init_remote_placeholder"
+                                                            )),
+                                                    ),
+                                                ),
+                                        )
+                                        .child(
+                                            h_flex().child(
+                                                Button::new("ws-mig-git-init")
+                                                    .primary()
+                                                    .xsmall()
+                                                    .disabled(self.git_init_busy)
+                                                    .icon(
+                                                        Icon::new(
+                                                            gpui_kit::assets::IconName::GitBranch,
+                                                        )
+                                                        .size_3(),
+                                                    )
+                                                    .label(if self.git_init_busy {
+                                                        tr!(
+                                                            "git_workspace_ui.preflight_init_running"
+                                                        )
+                                                    } else {
+                                                        tr!(
+                                                            "git_workspace_ui.preflight_init_action",
+                                                            branch = branch_val
+                                                        )
+                                                    })
+                                                    .on_click(cx.listener(|this, _, _, cx| {
+                                                        this.init_git_in_target_dir(cx);
+                                                    })),
+                                            ),
+                                        ),
+                                )
+                            },
+                        )
                         .when(pf.overlapping, |card| {
                             card.child(Alert::error(
                                 "ws-mig-err-overlap",

@@ -2700,3 +2700,111 @@ docs_auth_ui:
   external_secrets_desc: Opt-in integration with external secret managers invoked during variable resolution.
   allow_1password: "Allow 1Password ($op.) external secret provider"
   allow_1password_desc: "Allow resolving {{$op.vault.item.field}} variables by invoking the local 1Password CLI (`op`). Disabled by default for security."
+
+git_workspace_ui:
+  transport_git: Git Repository
+  transport_git_desc: Validates .git, enables top bar Git controls & commit graph drawer, and keeps CATALOG.md updated.
+  transport_folder: Synced Folder
+  transport_folder_desc: For iCloud, Syncthing, Dropbox, or NAS folders without Git version control.
+  transport_remote: Remote Storage (S3 / WebDAV)
+  transport_remote_desc: Built-in end-to-end encrypted three-way sync over S3, OSS, R2, or WebDAV.
+  preflight_git_ready_title: Git repository detected — ready
+  preflight_git_inited_title: Git repository initialized — ready
+  preflight_repo_root: Repository Root
+  preflight_scope: Workspace Scope
+  preflight_scope_root: "./ (Repository root)"
+  preflight_scope_subdir: "%{path} (Git commits stay strictly scoped here)"
+  preflight_remote: Remote origin
+  preflight_remote_none: Local-only repository (remote origin can be added later)
+  preflight_auto_features: Auto-maintains .gitignore & CATALOG.md · Local secrets, cookies & history stay isolated
+  preflight_code_root_title: Git repository root contains existing project files
+  preflight_code_root_desc: "Existing project files detected (%{files}). Placing GetCat files in a subfolder keeps your repository root clean."
+  preflight_code_root_use_subdir: Create inside a subfolder (Recommended)
+  preflight_code_root_use_root: Use repository root directly (best for dedicated API repos)
+  preflight_subdir_placeholder: ".getcat"
+  preflight_final_path: "Target path: %{path}"
+  preflight_non_git_title: This folder is not inside a Git repository
+  preflight_non_git_desc: No .git directory was found here or in any parent folder. Initialize a Git repository now, switch to Synced Folder mode, or choose another folder.
+  preflight_init_branch_placeholder: Default branch (e.g. main)
+  preflight_init_remote_placeholder: Optional remote origin URL (e.g. git@github.com:org/repo.git)
+  preflight_init_action: "Initialize Git Repo (git init -b %{branch})"
+  preflight_init_running: Initializing Git repository…
+  preflight_init_done: "Initialized Git repository on branch %{branch}."
+  preflight_switch_sync_folder: Use Synced Folder Mode Instead
+  preflight_repick_dir: Choose Another Folder…
+  preflight_git_required_error: Selected directory is not a Git repository. Initialize Git first or switch to Synced Folder mode.
+  preflight_sync_folder_note: Local synced folder mode watches files for live reload without showing Git controls.
+  preflight_sync_folder_git_hint: "This folder is inside a Git repository (branch: %{branch}). Switch to Git Repository mode for branch controls and commit history."
+  preflight_upgrade_to_git: Switch to Git Repository Mode →
+  preflight_local_git_hint: "Detected Git repository (branch: %{branch}). Switch to a Shared Git Workspace to enable team encryption, top bar controls, and the Git drawer."
+  preflight_open_empty_git_hint: "Detected Git repository (branch: %{branch}), but no GetCat workspace data exists here yet."
+  preflight_migrate_non_git_hint: Target folder is not a Git repository yet. You can initialize Git here now (with optional remote origin) before migrating.
+  topbar_aria: Workspace Git controls
+  topbar_branch_aria: "Current Git branch: %{branch}"
+  topbar_changes_aria: "%{count} uncommitted Git changes"
+  topbar_clean_aria: Working tree clean — open Git drawer
+  topbar_conflicts_badge: "%{count} conflicts"
+  topbar_sync_aria: Sync Git workspace with remote
+  popover_scope: "Scope: %{scope}"
+  popover_branches_title: Switch Branch
+  popover_branch_search: Filter branches…
+  popover_new_branch_placeholder: New branch name (e.g. feat/orders)
+  popover_create_branch: New
+  popover_quick_commit_title: Quick Commit
+  popover_quick_commit_placeholder: Commit message…
+  popover_open_drawer: Open Full Git Drawer →
+  popover_open_graph: Git Graph
+  rail_title: Git Source Control
+  rail_tooltip_dirty: "Git Source Control (%{branch} · %{count} changes)"
+  rail_tooltip_clean: "Git Source Control (%{branch})"
+  rail_tooltip_conflicts: "Git Source Control (%{branch} · %{count} conflicts)"
+  drawer_title: Git Source Control
+  drawer_toggle_diff_show: Show Diff
+  drawer_toggle_diff_hide: Hide Diff
+  tab_changes: "Changes (%{count})"
+  tab_graph: Git Graph
+  tab_branches: "Branches (%{count})"
+  show_raw_paths: ULID paths
+  privacy_isolation_note: Local secrets, cookies, OAuth tokens & history are isolated outside Git.
+  auto_generate_msg: Auto-generate
+  commit_btn: "Commit (%{count})"
+  commit_and_push_btn: Commit & Push
+  discard_action: Discard
+  open_in_tab_action: Open in Tab
+  conflict_banner_title: "Git merge / rebase conflicts (%{count})"
+  conflict_keep_ours: Keep Local
+  conflict_take_theirs: Take Remote
+  conflict_continue_rebase: Continue Rebase
+  conflict_abort_rebase: Abort
+  graph_search_placeholder: Filter by message, SHA, or author…
+  graph_scope_workspace: Workspace Only
+  graph_scope_repo: Entire Repo
+  graph_empty: No commits yet. Create your first commit from the Changes tab.
+  graph_unpushed: Unpushed
+  branches_local_title: Local Branches
+  branches_current_badge: Current
+  branches_checkout: Switch
+  branches_repo_info_title: Repository & Scope
+  branches_origin_label: Remote origin
+  branches_origin_placeholder: "git@github.com:org/repo.git"
+  branches_save_origin: Save Origin
+  branches_catalog_status: CATALOG.md & .gitignore auto-maintained on commit
+  diff_semantic_tab: Semantic Diff
+  diff_raw_tab: JSON Diff
+  diff_empty_hint: Select a changed item or commit to inspect API changes.
+  diff_semantic_header: "API Semantic Changes (%{count})"
+  diff_semantic_none: No structured field changes detected.
+  diff_raw_summary: "+%{added} / -%{removed} lines"
+  commit_detail_title: Commit Details
+  commit_detail_copy_sha: Copy SHA
+  commit_detail_branch_from: Branch From Here
+  commit_detail_entities_title: "Changed Entities (%{count})"
+  commit_detail_author_line: "Author: %{author} · %{time}"
+  feedback_checked_out: "Switched to branch %{branch}"
+  feedback_created_branch: "Created and switched to branch %{branch}"
+  feedback_discarded: "Discarded changes to %{name}"
+  feedback_origin_saved: Remote origin updated.
+  feedback_conflict_resolved: "Resolved conflict in %{name}"
+  feedback_rebase_aborted: Rebase / merge aborted.
+  feedback_fetched: Fetched remote updates.
+  feedback_sha_copied: "Copied SHA %{sha}"

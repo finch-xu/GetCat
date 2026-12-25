@@ -2700,3 +2700,111 @@ docs_auth_ui:
   external_secrets_desc: Intégration optionnelle avec des gestionnaires de secrets externes lors de la résolution des variables.
   allow_1password: "Autoriser le fournisseur externe 1Password ($op.)"
   allow_1password_desc: "Autoriser la résolution des variables {{$op.vault.item.field}} en appelant la CLI locale 1Password (`op`). Désactivé par défaut par sécurité."
+
+git_workspace_ui:
+  transport_git: Dépôt Git
+  transport_git_desc: Valide .git, active les contrôles Git dans la barre supérieure, le tiroir d'historique et CATALOG.md.
+  transport_folder: Dossier synchronisé
+  transport_folder_desc: Pour iCloud, Syncthing, Dropbox ou NAS sans contrôle de version Git.
+  transport_remote: Stockage distant (S3 / WebDAV)
+  transport_remote_desc: Synchronisation E2EE intégrée via S3, OSS, R2 ou WebDAV.
+  preflight_git_ready_title: Dépôt Git détecté — prêt
+  preflight_git_inited_title: Dépôt Git initialisé — prêt
+  preflight_repo_root: Racine du dépôt
+  preflight_scope: Périmètre de l'espace
+  preflight_scope_root: "./ (Racine du dépôt)"
+  preflight_scope_subdir: "%{path} (Les commits Git restent limités à ce sous-dossier)"
+  preflight_remote: Dépôt distant origin
+  preflight_remote_none: Dépôt local uniquement (origin peut être ajouté plus tard)
+  preflight_auto_features: Maintient .gitignore et CATALOG.md · Secrets locaux, cookies et historique isolés
+  preflight_code_root_title: La racine du dépôt Git contient déjà des fichiers projet
+  preflight_code_root_desc: "Fichiers existants détectés (%{files}). Créer l'espace dans un sous-dossier garde la racine propre."
+  preflight_code_root_use_subdir: Créer dans un sous-dossier (Recommandé)
+  preflight_code_root_use_root: Utiliser la racine directement (idéal pour un dépôt API dédié)
+  preflight_subdir_placeholder: ".getcat"
+  preflight_final_path: "Chemin cible : %{path}"
+  preflight_non_git_title: Ce dossier ne fait pas partie d'un dépôt Git
+  preflight_non_git_desc: Aucun dossier .git trouvé ici ni dans les parents. Initialisez Git, passez en Dossier synchronisé ou choisissez un autre dossier.
+  preflight_init_branch_placeholder: Branche par défaut (ex. main)
+  preflight_init_remote_placeholder: URL origin optionnelle (ex. git@github.com:org/repo.git)
+  preflight_init_action: "Initialiser Git (git init -b %{branch})"
+  preflight_init_running: Initialisation du dépôt Git…
+  preflight_init_done: "Dépôt Git initialisé sur la branche %{branch}."
+  preflight_switch_sync_folder: Passer en mode Dossier synchronisé
+  preflight_repick_dir: Choisir un autre dossier…
+  preflight_git_required_error: Le dossier sélectionné n'est pas un dépôt Git. Initialisez Git ou passez en mode Dossier synchronisé.
+  preflight_sync_folder_note: Le mode dossier synchronisé surveille les fichiers sans afficher les contrôles Git.
+  preflight_sync_folder_git_hint: "Ce dossier se trouve dans un dépôt Git (branche : %{branch}). Passez en mode Dépôt Git pour gérer branches et commits."
+  preflight_upgrade_to_git: Passer en mode Dépôt Git →
+  preflight_local_git_hint: "Dépôt Git détecté (branche : %{branch}). Passez en espace partagé Git pour activer le chiffrement d'équipe et le tiroir Git."
+  preflight_open_empty_git_hint: "Dépôt Git détecté (branche : %{branch}), mais aucune donnée GetCat n'existe encore ici."
+  preflight_migrate_non_git_hint: Le dossier cible n'est pas encore un dépôt Git. Vous pouvez l'initialiser ici (avec origin en option) avant la migration.
+  topbar_aria: Contrôles Git de l'espace de travail
+  topbar_branch_aria: "Branche Git active : %{branch}"
+  topbar_changes_aria: "%{count} modifications Git non validées"
+  topbar_clean_aria: Arbre propre — ouvrir le tiroir Git
+  topbar_conflicts_badge: "%{count} conflits"
+  topbar_sync_aria: Synchroniser l'espace Git avec le distant
+  popover_scope: "Périmètre : %{scope}"
+  popover_branches_title: Changer de branche
+  popover_branch_search: Filtrer les branches…
+  popover_new_branch_placeholder: Nouvelle branche (ex. feat/orders)
+  popover_create_branch: Créer
+  popover_quick_commit_title: Commit rapide
+  popover_quick_commit_placeholder: Message de commit…
+  popover_open_drawer: Ouvrir le tiroir Git complet →
+  popover_open_graph: Graphe Git
+  rail_title: Contrôle de source Git
+  rail_tooltip_dirty: "Contrôle de source Git (%{branch} · %{count} modifications)"
+  rail_tooltip_clean: "Contrôle de source Git (%{branch})"
+  rail_tooltip_conflicts: "Contrôle de source Git (%{branch} · %{count} conflits)"
+  drawer_title: Contrôle de source Git
+  drawer_toggle_diff_show: Afficher Diff
+  drawer_toggle_diff_hide: Masquer Diff
+  tab_changes: "Modifs (%{count})"
+  tab_graph: Graphe Git
+  tab_branches: "Branches (%{count})"
+  show_raw_paths: Chemins ULID
+  privacy_isolation_note: Secrets locaux, cookies, jetons OAuth et historique restent isolés hors de Git.
+  auto_generate_msg: Générer
+  commit_btn: "Valider (%{count})"
+  commit_and_push_btn: Valider et pousser
+  discard_action: Annuler
+  open_in_tab_action: Ouvrir dans un onglet
+  conflict_banner_title: "Conflits Git (%{count})"
+  conflict_keep_ours: Garder local
+  conflict_take_theirs: Prendre distant
+  conflict_continue_rebase: Continuer rebase
+  conflict_abort_rebase: Annuler
+  graph_search_placeholder: Filtrer par message, SHA ou auteur…
+  graph_scope_workspace: Espace uniquement
+  graph_scope_repo: Tout le dépôt
+  graph_empty: Aucun commit pour l'instant. Créez le premier depuis l'onglet Modifs.
+  graph_unpushed: Non poussé
+  branches_local_title: Branches locales
+  branches_current_badge: Active
+  branches_checkout: Basculer
+  branches_repo_info_title: Dépôt et périmètre
+  branches_origin_label: Distant origin
+  branches_origin_placeholder: "git@github.com:org/repo.git"
+  branches_save_origin: Enregistrer
+  branches_catalog_status: CATALOG.md et .gitignore maintenus automatiquement au commit
+  diff_semantic_tab: Diff sémantique
+  diff_raw_tab: JSON Diff
+  diff_empty_hint: Sélectionnez une modification ou un commit pour inspecter les changements API.
+  diff_semantic_header: "Changements sémantiques API (%{count})"
+  diff_semantic_none: Aucune modification de champ structuré détectée.
+  diff_raw_summary: "+%{added} / -%{removed} lignes"
+  commit_detail_title: Détails du commit
+  commit_detail_copy_sha: Copier SHA
+  commit_detail_branch_from: Nouvelle branche ici
+  commit_detail_entities_title: "Entités modifiées (%{count})"
+  commit_detail_author_line: "Auteur : %{author} · %{time}"
+  feedback_checked_out: "Basculé sur la branche %{branch}"
+  feedback_created_branch: "Branche %{branch} créée et activée"
+  feedback_discarded: "Modifications annulées pour %{name}"
+  feedback_origin_saved: Dépôt distant origin mis à jour.
+  feedback_conflict_resolved: "Conflit résolu pour %{name}"
+  feedback_rebase_aborted: Rebase / fusion annulé.
+  feedback_fetched: Mises à jour distantes récupérées.
+  feedback_sha_copied: "SHA %{sha} copié"
