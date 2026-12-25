@@ -30,11 +30,12 @@ GPU 渲染 · 低资源占用 · 无需账号 · 数据全在本地 · No Electr
 ## 亮点
 
 - **原生高性能，极低内存与 CPU 占用**：纯 Rust + GPUI GPU 原生渲染（无 Electron / Tauri / WebView），冷启动仅约 `0.76 s`，空闲 `0%` CPU、稳态内存约 `73 MB`；流式零拷贝与三档按需渲染让 50 MB 大 JSON 峰值内存比主流 Electron 客户端低 **17.9×**，百 MB 响应与长流输出丝滑不卡顿。
-- **全栈多协议一处搞定**：不止 HTTP REST —— 原生内置 **HTTP/1.1 · HTTP/2 · HTTP/3 (QUIC)**、**gRPC**（`.proto` 与 Server Reflection，Unary 及双向流）、**GraphQL**（Schema 内省补全与实时订阅）、**SSE**、**WebSocket**、**Socket.IO**、**MQTT**（3.1.1 / 5.0）、**MCP**（Streamable HTTP / SSE / 本地 Stdio 三栏控制台），以及 **STUN / TURN**、无头 **WebRTC** 与一站式**网络诊断（`DIAG`）**（DNS / 免提权路由追踪 / TLS 与证书链体检）。
-- **指定 HTTP/3 等底层协议与安全测试**：支持按请求显式锁定 **HTTP/3 (QUIC)**、`HTTP/2` 或 `HTTP/1.1`，指定 **TLS 1.2 / 1.3**、开关连接复用与**后量子混合密钥交换（`X25519MLKEM768`）**，实时呈现 DNS / TCP / TLS / 等待 / 下载阶段耗时瀑布图、协商密码套件与证书健康状态。
-- **AI 流式调试与多模型并排对比**：SSE 响应边收边渲染 Markdown，自动识别 OpenAI 与 Anthropic 事件流并统计 **TTFT、Token 用量与生成速率（`tok/s`）**；支持 2–4 个模型同题并行对比吞吐与成本，MCP 配置可与 Claude Desktop / Cursor / Claude Code 一键互导。
-- **纯本地 JSON、Git 友好与零云端同步**：免账号、零遥测、绝不强制上云；所有数据均为可读可 Git 管理的本地 JSON 文件，支持 **S3 / OSS / WebDAV** 自托管同步、四档工作区密钥保护（含后量子团队加密 `ML-KEM-768`）及只读 CI 命令行运行器 `getcat-cli`。
-- **三端一致体验与 7 种界面语言**：**macOS、Linux、Windows**（含单文件免安装版）原生跨平台体验一致，内置 7 种完整界面语言：**English** · **简体中文** · **繁體中文** · **日本語** · **Français** · **Deutsch** · **Español**。
+- **全栈 13 协议一处搞定**：不止 HTTP REST —— 原生内置 **HTTP/1.1 · HTTP/2 · HTTP/3 (QUIC)**、**gRPC**（`.proto` 与 Server Reflection，Unary 及双向流）、**GraphQL**（Schema 内省补全与实时订阅）、**SSE**、**WebSocket**、**Socket.IO**、**MQTT**（3.1.1 / 5.0）、**MCP**（Streamable HTTP / SSE / 本地 Stdio 三栏控制台）、**S3**（AWS S3 / Cloudflare R2 / 阿里云 OSS / 腾讯云 COS / MinIO 文件浏览、SigV4 拆解与预签名 URL）、**WebDAV**（`PROPFIND` / `207 Multi-Status` 浏览与 HTTP Wire Trace）、**STUN / TURN**、无头 **WebRTC** 与一站式**网络诊断（`DIAG`）**（DNS / 免提权路由追踪 / TLS 与证书链体检）。
+- **指定 HTTP/3、自定义 TLS/DNS 与现代鉴权**：支持按请求显式锁定 **HTTP/3 (QUIC)**、`HTTP/2` 或 `HTTP/1.1`，配置单请求超时、重定向策略与 Unix 域套接字，指定 **TLS 1.2 / 1.3**、开关连接复用与**后量子混合密钥交换（`X25519MLKEM768`）**，添加自定义**根 CA（PEM）**与 **DNS 解析覆盖**（代理、自定义 CA 与 mTLS 跨 WebSocket、GraphQL、gRPC 与 MQTT 全协议对齐），实时呈现 DNS / TCP / TLS / 等待 / 下载耗时瀑布图，并内置 **JWT Bearer**、**OAuth 2.0**（PKCE / 客户端凭证 / 密码 / 设备码）、AWS SigV4、Digest 与 API Key 鉴权。
+- **面向 AI Agent（内置本地 MCP 服务）、LLM 流式调试与模型对比**：通过随附的 **`getcat-cli mcp` 本地 MCP 服务**将工作区通过 Stdio 暴露给 **Claude Code、Cursor、Windsurf、VS Code 与 Codex**（默认严格只读并自动脱敏密钥 + `Prod Guard` 拦截，可选 `--allow-write` 启用安全编辑）；SSE / NDJSON 响应边收边渲染 Markdown，自动解析 **OpenAI、Anthropic、Google Gemini（`generateContent` 与 Interactions API）、DeepSeek / Qwen 与 Ollama** 事件流并统计 **TTFT、思考/推理 Token、首个回答延迟与生成速率（`tok/s`）**；支持 2–4 个模型并排对比吞吐与成本，并一键互导 MCP 客户端配置。
+- **纯本地 JSON、可视化 Git 版本管理与零云端同步**：免账号、零遥测、绝不强制上云；所有数据均为可读的本地 JSON 文件，内置**可视化 Git 版本管理**（顶部栏分支 / 同步胶囊、密钥脱敏语义差异对比、贝塞尔曲线提交树、分支管理与 Rebase / Merge 冲突解决、自动维护 `CATALOG.md`），支持 **S3 / OSS / WebDAV** 自托管同步、四档工作区加密（含后量子团队加密 `ML-KEM-768`）及随附命令行工具 `getcat-cli`。
+- **脚本编排、并发压测、本地 Mock / 抓包与开放生态**：沙箱化 JS 前后置脚本（内置 Postman `pm.*` 兼容层）与可视化 JSON Schema / XPath / Regex 断言；`{{变量}}` 实时补全与悬浮预览、环境多级继承、`$faker` 管道、声明式 `$response` 链式引用及可选 1Password `{{$op.*}}`；**定时任务（`Cron`）**、基于 Tokio 的并发**压测模式**与自包含 HTML 报告，以及本地 **Mock 服务与 HTTP / HTTPS 抓包代理**；支持导入 **cURL、Postman、Bruno、Insomnia、OpenAPI 与 HAR**，导出 **OpenAPI 3.1** 或离线 **HTML5 / Markdown API 文档**，并提供 **11 种目标语言代码生成**。
+- **三端一致体验与 7 种界面语言**：**macOS、Linux、Windows**（含单文件免安装版）原生跨平台体验一致，提供富媒体响应查看器（GPU 图片预览、二进制 **Hex**、**XML** 与虚拟化 **JSON 表格**）、10 套配色方案（含 WCAG AAA 高对比度）、自定义快捷键，并内置 7 种完整界面语言：**English** · **简体中文** · **繁體中文** · **日本語** · **Français** · **Deutsch** · **Español**。
 
 ## 性能实测
 
@@ -139,10 +140,10 @@ vulkaninfo --summary
 
 1. 选方法、输入 URL，按 **⌘ Enter**（Windows / Linux 为 Ctrl Enter）发送。
 2. 在 Params / Headers / Body 标签页填参数；URL 里的 `{name}` 会自动出现在 Path 参数表里。
-3. 响应区看状态 / 耗时 / 大小，Pretty / Raw 切换，**⌘ F** 在响应内搜索，或保存到文件。
+3. 响应区看状态 / 耗时 / 大小，支持 **Pretty、Raw、Markdown、JSON 表格、XML、图片与 Hex** 视图切换，**⌘ F** 在响应内搜索，或保存到文件。
 4. **⌘ S** 保存请求到侧栏，之后点开即用。保存时选择文件夹；右键文件夹可打开文件夹设置、运行或导出。
 5. **⌘ K** 打开命令面板：快速跳到任意命令、已保存请求、文件夹、环境或历史记录。
-6. 右侧工具栏放着各种工具：生成代码、导入 cURL 与集合、变量、Cookies、运行集合与模型对比。URL 左侧的菜单用来选择请求类型：HTTP 方法、WebSocket、SSE 预设或 MCP（调试 MCP 服务器的工具、资源与提示词的控制台）。
+6. 左侧栏可在**已保存**集合、**活动**（运行中任务、定时计划与 13 协议历史）、**37 个模板**、**Git 版本管理**与 **MCP 服务（AI Agent 接入）**间切换；右侧工具栏放着 **11 种代码生成**、**cURL / Postman / Bruno / Insomnia / OpenAPI / HAR 导入**、变量、Cookies、**集合运行与压测**、**定时任务**、**Mock 与抓包代理**及**模型对比**；URL 左侧菜单选择请求类型：HTTP 方法、**GraphQL**、**gRPC**、**SSE**、**WebSocket**、**Socket.IO**、**MQTT**、**MCP**、**S3**、**WebDAV**、**STUN / TURN**、**WebRTC** 或**网络诊断（`DIAG`）**。
 
 | 操作 | macOS | Windows / Linux |
 |---|---|---|
@@ -154,17 +155,20 @@ vulkaninfo --summary
 | 命令面板 | ⌘ K | Ctrl K |
 | 设置 | ⌘ , | Ctrl , |
 
-设置里可以调界面语言（跟随系统 / English / 简体中文 / 繁體中文 / 日本語 / Français / Deutsch / Español）、请求超时、跳转、TLS 校验、代理、客户端证书、Cookie、历史保留、编辑器字号，以及是否在启动时检查更新。
+设置里可以调界面语言（跟随系统 / English / 简体中文 / 繁體中文 / 日本語 / Français / Deutsch / Español）、配色方案与高对比度、界面与编辑器字体、自定义快捷键、请求超时、跳转、TLS 校验、自定义根 CA 与 DNS 覆盖、代理、客户端证书、Cookie、历史保留、桌面通知，以及是否在启动时检查更新。
 
 ### 命令行
 
-`getcat-cli` 在应用之外运行一个文件夹里的已保存请求——读取同一个数据目录（或 `--data-dir` 指定的目录），只读不写，可以放心指向用 Git 管理的目录：
+`getcat-cli` 现已随桌面端安装包内置（macOS `.app`、Linux `.tar.gz` / `.deb`、Windows `.msi`），也在 GitHub Releases 提供独立的 `getcat-cli-<os>-<arch>` 压缩包。默认读取同一个数据目录（或 `--data-dir`）且严格只读，可以放心用于 CI 或指向用 Git 管理的工作区：
 
 ```bash
 getcat-cli run "API/Users" --env Staging --data rows.csv --reporter junit --out report.xml
+getcat-cli run "API/Users" --concurrency 32 --duration 30 --reporter html --out load.html
+getcat-cli mcp                           # 启动本地只读 Stdio MCP 服务（加 --allow-write 开放编辑）
+getcat-cli mock "API/Users" --port 4010  # 启动本地只读 HTTP Mock 服务
 ```
 
-全部通过时退出码为 0，有请求或断言失败为 1，参数或数据错误为 2。用 `cargo build --release -p getcat-cli` 构建；`getcat-cli run --help` 列出全部选项。
+另内置 `getcat-cli stun` 与 `getcat-cli webrtc` 探测子命令。`getcat-cli run` 全部通过时退出码为 0，有请求或断言失败为 1，参数或数据错误为 2。也可通过 `cargo build --release -p getcat-cli` 从源码构建；`getcat-cli --help` 列出全部子命令与选项。
 
 ### 工作区与加密方式
 
@@ -203,6 +207,7 @@ variables.json          # 全局 / 文件夹 / 环境变量
 history.json            # 请求历史（开启「保存响应」时正文存于 history/<id>.body）
 cookies.json            # Cookie 罐，每个环境一个
 oauth_tokens.json       # OAuth 2.0 令牌缓存
+schedules.json          # 定时任务（单次 / 间隔 / 每日 / Cron）
 requests/<ulid>.json    # 一个已保存请求一个文件
 drafts/<tab-id>.json    # 一个 Tab 一个草稿
 ```
@@ -215,13 +220,14 @@ drafts/<tab-id>.json    # 一个 Tab 一个草稿
 
 ```
 crates/
-├─ getcat-core   # 无 UI 的核心：请求模型、发送（reqwest + tokio）、大响应分档与落盘、
-│                #   变量与前后置操作、导入导出、集合运行器、GraphQL、WebSocket、MCP、JSON 文件存储
-├─ getcat-app    # GPUI 界面：Workspace / RequestTab 状态、各抽屉与对话框、应用内更新
-└─ getcat-cli    # 命令行集合运行器（二进制 getcat-cli），对数据目录只读
+├─ getcat-core   # 无 UI 核心：请求模型、多协议发送（HTTP/1–3、gRPC、GraphQL、SSE、WS、Socket.IO、MQTT、MCP、S3、WebDAV、STUN/WebRTC、DIAG）、
+│                #   大响应分档与落盘、变量与 QuickJS 脚本、导入导出、集合运行与压测、本地 Mock 与 MCP 服务、Git 与 JSON 文件存储
+├─ getcat-app    # GPUI 界面：Workspace / RequestTab 状态、各抽屉与对话框、国际化、应用内更新
+├─ getcat-cli    # 命令行集合运行器、压测、本地 MCP / Mock 服务与网络探测（二进制 getcat-cli），默认只读
+└─ gpui-tokio    # tokio ⇄ gpui 桥接（移植自 Zed）
 ```
 
-- UI 框架是 Zed 的 [gpui](https://github.com/zed-industries/zed/tree/main/crates/gpui) + [GPUI Kit](https://github.com/longbridge/gpui-kit)（gpui-component 组件库），按 Kit 0.6 官方形态只依赖 crates.io 的 `gpui-kit` 一个包，由它锁定配套的 gpui 版本。
+- UI 框架是 Zed 的 [gpui](https://github.com/zed-industries/zed/tree/main/crates/gpui) + [GPUI Kit](https://github.com/longbridge/gpui-kit)（gpui-component 组件库），应用只依赖 crates.io 的 `gpui-kit`（`1.1`）一个包，由它锁定配套的 `gpui`（`0.3`）版本。
 - 网络在 tokio 运行时里跑，结果通过 channel 回到 GPUI 主线程；后台处理（美化 / 建索引）被 `catch_unwind` 包裹，panic 只会显示为"后台处理异常"。
 - 持久化没有数据库：`getcat-core/src/store` 负责读写，写入走独立线程并做 500 ms 合并。
 

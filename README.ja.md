@@ -30,11 +30,12 @@ GPU レンダリング · 低リソース · アカウント不要 · データ�
 ## ハイライト
 
 - **ネイティブの高速性と圧倒的な省メモリ・低 CPU 負荷**：Rust + GPUI による GPU レンダリングのネイティブウィンドウ（Electron / Tauri / WebView 不使用）。コールドスタート約 `0.76 s`、アイドル時 CPU `0%`・定常メモリ約 `73 MB` で動作し、ゼロコピー・ストリーミングと 3 段階レンダリングにより 50 MB JSON のピークメモリは主流の Electron 製クライアント比で **17.9 倍省メモリ**、数百 MB のレスポンスでも UI が固まりません。
-- **多彩なプロトコルを 1 つに集約**：HTTP REST だけでなく、**HTTP/1.1 · HTTP/2 · HTTP/3 (QUIC)**、**gRPC**（`.proto` と Server Reflection、Unary・双方向ストリーミング）、**GraphQL**（スキーマ introspection・補完・WebSocket サブスクリプション）、**SSE**、**WebSocket**、**Socket.IO**、**MQTT**（3.1.1 / 5.0）、**MCP**（Streamable HTTP / SSE / ローカル Stdio 対応 3 ペインコンソール）、さらに **STUN / TURN**、ヘッドレス **WebRTC**、ワンストップの**ネットワーク診断（`DIAG`）**（DNS・特権不要 traceroute・TLS / 証明書チェーン監査）まで標準搭載。
-- **HTTP/3 指定などの詳細なトランスポート・TLS 検証**：リクエスト単位で **HTTP/3 (QUIC)**・`HTTP/2`・`HTTP/1.1` を明示指定できるほか、**TLS 1.2 / 1.3** の固定、接続再利用や**ポスト量子ハイブリッド鍵交換（`X25519MLKEM768`）**の切り替えに対応し、DNS / TCP / TLS / TTFB / ダウンロードの段階別ウォーターフォールや暗号スイート・証明書の健全性を即座に確認できます。
-- **AI ストリーミングデバッグと複数モデルの並列比較**：SSE ストリームを受信しながらリアルタイムに Markdown 描画し、OpenAI・Anthropic のイベント形式を自動判別して **TTFT・トークン使用量・生成速度（`tok/s`）**を計測。2〜4 モデルの同時比較やコスト試算、Claude Desktop / Cursor / Claude Code 向け MCP 設定の相互変換にも対応します。
-- **ローカルファースト・Git 親和性・ゼロクラウド同期**：アカウント不要・テレメトリなし・クラウド強制なし。データはすべて人間が読めて Git 管理しやすいローカル JSON ファイルで、**S3 / OSS / WebDAV** によるセルフホスト同期、4 種類のワークスペース暗号化（ポスト量子チーム暗号化 `ML-KEM-768` 含む）、読み取り専用の CI ランナー `getcat-cli` を備えています。
-- **3 OS 共通の UI と 7 言語対応**：**macOS・Linux・Windows**（単一ファイルのポータブル版あり）で統一されたネイティブ操作感を提供し、**English** · **简体中文** · **繁體中文** · **日本語** · **Français** · **Deutsch** · **Español** の 7 言語を標準内蔵しています。
+- **全 13 プロトコルを 1 つに集約**：HTTP REST だけでなく、**HTTP/1.1 · HTTP/2 · HTTP/3 (QUIC)**、**gRPC**（`.proto` と Server Reflection、Unary・双方向ストリーミング）、**GraphQL**（スキーマ introspection・補完・WebSocket サブスクリプション）、**SSE**、**WebSocket**、**Socket.IO**、**MQTT**（3.1.1 / 5.0）、**MCP**（Streamable HTTP / SSE / ローカル Stdio 対応 3 ペインコンソール）、**S3**（AWS S3・Cloudflare R2・Aliyun OSS・Tencent COS・MinIO ブラウズ、SigV4 分解、署名付き URL）、**WebDAV**（`PROPFIND`・`207 Multi-Status` ブラウズ＆HTTP Wire Trace）、**STUN / TURN**、ヘッドレス **WebRTC**、ワンストップの**ネットワーク診断（`DIAG`）**（DNS・特権不要 traceroute・TLS / 証明書チェーン監査）まで標準搭載。
+- **HTTP/3 指定・カスタム TLS/DNS・モダン認証**：リクエスト単位で **HTTP/3 (QUIC)**・`HTTP/2`・`HTTP/1.1` を明示指定し、個別タイムアウト・リダイレクト・Unix ドメインソケットを設定可能。**TLS 1.2 / 1.3** の固定、接続再利用や**ポスト量子ハイブリッド鍵交換（`X25519MLKEM768`）**、カスタム**ルート CA（PEM）**・**DNS 解決上書き**（WebSocket / GraphQL / gRPC / MQTT を横断するプロキシ・カスタム CA・mTLS 対応）、DNS / TCP / TLS / TTFB / ダウンロードのウォーターフォール、および **JWT Bearer**・**OAuth 2.0**（PKCE / Client Credentials / Password / Device Code）・AWS SigV4・Digest・API Key 認証を備えています。
+- **AI エージェント連携（内蔵ローカル MCP サーバー）・LLM ストリーミング・モデル比較**：同梱の **`getcat-cli mcp` ローカル MCP サーバー**で **Claude Code・Cursor・Windsurf・VS Code・Codex** からワークスペースを Stdio 経由で利用可能（既定で厳格な読み取り専用、シークレット自動マスク＋`Prod Guard`、オプトインの `--allow-write` 編集対応）。SSE / NDJSON をライブ Markdown 描画しつつ **OpenAI・Anthropic・Google Gemini（`generateContent` / Interactions API）・DeepSeek / Qwen・Ollama** の **TTFT・推論トークン・初回回答レイテンシ・生成速度（`tok/s`）**を計測し、2〜4 モデルの並列比較や MCP クライアント設定の入出力に対応します。
+- **ローカルファースト JSON・ビジュアル Git ソース管理・ゼロクラウド同期**：アカウント不要・テレメトリなし・クラウド強制なし。データはすべて人間が読めるローカル JSON で、内蔵の**ビジュアル Git ソース管理**（タイトルバーのブランチ / 同期カプセル、シークレットマスク付きセマンティック差分、ベジェ曲線のコミットツリー、ブランチ管理・rebase / merge コンフリクト解消、`CATALOG.md` 自動維持）、**S3 / OSS / WebDAV** セルフホスト同期、4 種類のワークスペース暗号化（ポスト量子チーム暗号化 `ML-KEM-768` 含む）、同梱 CLI `getcat-cli` を備えています。
+- **スクリプト・負荷テスト・ローカルモック＆キャプチャ・オープンエコシステム**：サンドボックス JS 前後スクリプト（Postman `pm.*` 互換シム付き）とビジュアル JSON Schema / XPath / Regex アサーション、`{{変数}}` リアルタイム補完・環境継承・`$faker` パイプ・宣言的 `$response` チェーン・任意の 1Password `{{$op.*}}`、**スケジュールタスク（`Cron`）**・並列**負荷テスト**＆単一 HTML レポート・ローカル**モックサーバー＆HTTP / HTTPS キャプチャプロキシ**、さらに **cURL・Postman・Bruno・Insomnia・OpenAPI・HAR** のインポート、**OpenAPI 3.1** やオフライン **HTML5 / Markdown API ドキュメント**出力、**11 言語コード生成**に対応。
+- **3 OS 共通の UI と 7 言語対応**：**macOS・Linux・Windows**（単一ファイルのポータブル版あり）で統一されたネイティブ操作感を提供。リッチレスポンスビューアー（GPU 画像プレビュー・バイナリ **Hex**・**XML**・仮想化 **JSON テーブル**）、10 種のカラーテーマ（WCAG AAA ハイコントラスト含む）、カスタムショートカット、**English** · **简体中文** · **繁體中文** · **日本語** · **Français** · **Deutsch** · **Español** の 7 言語を標準内蔵しています。
 
 ## パフォーマンス実測
 
@@ -139,10 +140,10 @@ vulkaninfo --summary
 
 1. メソッドを選び、URL を入力して **⌘ Enter**（Windows / Linux は Ctrl Enter）で送信します。
 2. Params / Headers / Body タブでパラメータを入力します。URL 内の `{name}` は Path パラメータの表に自動で現れます。
-3. レスポンス欄でステータス / 所要時間 / サイズを確認し、Pretty / Raw を切り替え、**⌘ F** でレスポンス内を検索したり、ファイルに保存したりできます。
+3. レスポンス欄でステータス / 所要時間 / サイズを確認し、**Pretty・Raw・Markdown・JSON テーブル・XML・画像・Hex** ビューを切り替え、**⌘ F** でレスポンス内を検索したり、ファイルに保存したりできます。
 4. **⌘ S** でリクエストをサイドバーに保存すると、あとからクリックして呼び出せます。保存時にフォルダを選び、フォルダを右クリックするとフォルダ設定・実行・エクスポートができます。
 5. **⌘ K** でコマンドパレットを開き、コマンド・保存したリクエスト・フォルダ・環境・履歴にすばやく移動できます。
-6. 右側のレールにはツールが並んでいます：コード生成、cURL とコレクションのインポート、変数、Cookies、コレクションランナー、モデル比較。URL 左側のメニューでリクエストの種類を選べます：HTTP メソッド、WebSocket、SSE プリセット、MCP（MCP サーバーのツール・リソース・プロンプトを扱うコンソール）。
+6. 左側のレールでは**保存済み**コレクション、**アクティビティ**（実行中タスク・スケジュール・全 13 プロトコル履歴）、**37 件のテンプレート**、**Git ソース管理**、**MCP サーバー（AI エージェント）**を切り替えられます。右側のレールには **11 言語コード生成**、**cURL / Postman / Bruno / Insomnia / OpenAPI / HAR インポート**、変数、Cookies、**コレクションランナー＆負荷テスト**、**スケジュールタスク**、**モック＆キャプチャ**、**モデル比較**が並びます。URL 左側のメニューでリクエスト種別を選択できます：HTTP メソッド、**GraphQL**、**gRPC**、**SSE**、**WebSocket**、**Socket.IO**、**MQTT**、**MCP**、**S3**、**WebDAV**、**STUN / TURN**、**WebRTC**、**ネットワーク診断（`DIAG`）**。
 
 | 操作 | macOS | Windows / Linux |
 |---|---|---|
@@ -154,17 +155,20 @@ vulkaninfo --summary
 | コマンドパレット | ⌘ K | Ctrl K |
 | 設定 | ⌘ , | Ctrl , |
 
-設定では、UI の言語（システムに追従 / English / 簡体字中国語 / 繁体字中国語 / 日本語 / フランス語 / ドイツ語 / スペイン語）、リクエストのタイムアウト、リダイレクト、TLS 検証、プロキシ、クライアント証明書、Cookie、履歴の保持、エディタのフォントサイズ、起動時にアップデートを確認するかどうかを変更できます。
+設定では、UI の言語（システムに追従 / English / 簡体字中国語 / 繁体字中国語 / 日本語 / フランス語 / ドイツ語 / スペイン語）、カラーテーマとハイコントラスト、UI / エディタフォント、ショートカットのカスタマイズ、リクエストのタイムアウト、リダイレクト、TLS 検証、カスタムルート CA と DNS 上書き、プロキシ、クライアント証明書、Cookie、履歴の保持、デスクトップ通知、起動時にアップデートを確認するかどうかを変更できます。
 
 ### コマンドライン
 
-`getcat-cli` はアプリの外でフォルダ内の保存済みリクエストを実行します。同じデータディレクトリ（または `--data-dir` で指定したもの）を読み取り専用で使うので、Git で管理しているディレクトリを指定しても安全です：
+`getcat-cli` はデスクトップ向けパッケージ（macOS `.app`・Linux `.tar.gz` / `.deb`・Windows `.msi`）に同梱されているほか、GitHub Releases で単体アーカイブ `getcat-cli-<os>-<arch>` も配布しています。同じデータディレクトリ（または `--data-dir`）を既定で厳格な読み取り専用として扱うため、CI や Git 管理のワークスペースでも安全に利用できます：
 
 ```bash
 getcat-cli run "API/Users" --env Staging --data rows.csv --reporter junit --out report.xml
+getcat-cli run "API/Users" --concurrency 32 --duration 30 --reporter html --out load.html
+getcat-cli mcp                           # ローカル読み取り専用 Stdio MCP サーバー（--allow-write で編集有効化）
+getcat-cli mock "API/Users" --port 4010  # ローカル読み取り専用 HTTP モックサーバー
 ```
 
-すべて成功すれば終了コード 0、リクエストやアサーションが失敗すれば 1、引数やデータのエラーは 2 です。`cargo build --release -p getcat-cli` でビルドでき、`getcat-cli run --help` で全オプションを確認できます。
+`getcat-cli stun` や `getcat-cli webrtc` のプローブも備えます。`getcat-cli run` はすべて成功すれば終了コード 0、リクエストやアサーションが失敗すれば 1、引数やデータのエラーは 2 です。ソースからのビルドは `cargo build --release -p getcat-cli`、全サブコマンドとオプションは `getcat-cli --help` で確認できます。
 
 ### ワークスペースと暗号化方式
 
@@ -203,6 +207,7 @@ variables.json          # グローバル / フォルダ / 環境の変数
 history.json            # リクエスト履歴（「レスポンスを保存」が有効なら本文は history/<id>.body）
 cookies.json            # Cookie ジャー（環境ごとに 1 つ）
 oauth_tokens.json       # OAuth 2.0 トークンのキャッシュ
+schedules.json          # スケジュールタスク（1 回限り / 間隔 / 毎日 / Cron）
 requests/<ulid>.json    # 保存したリクエスト 1 件につき 1 ファイル
 drafts/<tab-id>.json    # タブ 1 つにつき下書き 1 ファイル
 ```
@@ -215,13 +220,14 @@ drafts/<tab-id>.json    # タブ 1 つにつき下書き 1 ファイル
 
 ```
 crates/
-├─ getcat-core   # UI に依存しないコア：リクエストモデル、送信（reqwest + tokio）、大きなレスポンスの段階分けとディスクへの退避、
-│                #   変数と前後処理、インポート / エクスポート、コレクションランナー、GraphQL、WebSocket、MCP、JSON ファイルストレージ
-├─ getcat-app    # GPUI の UI：Workspace / RequestTab の状態、各ドロワーとダイアログ、アプリ内アップデート
-└─ getcat-cli    # コマンドラインのコレクションランナー（バイナリ getcat-cli）、データディレクトリは読み取り専用
+├─ getcat-core   # UI 非依存コア：リクエストモデル、多プロトコル送信（HTTP/1–3・gRPC・GraphQL・SSE・WS・Socket.IO・MQTT・MCP・S3・WebDAV・STUN/WebRTC・DIAG）、
+│                #   大きなレスポンスの段階分けとディスク退避、変数と QuickJS スクリプト、入出力、ランナー＆負荷テスト、ローカルモック＆MCP サーバー、Git・JSON ストレージ
+├─ getcat-app    # GPUI の UI：Workspace / RequestTab の状態、各ドロワーとダイアログ、多言語対応、アプリ内アップデート
+├─ getcat-cli    # CLI ランナー・負荷テスト・ローカル MCP / モックサーバー・ネットワークプローブ（バイナリ getcat-cli）、既定で読み取り専用
+└─ gpui-tokio    # tokio ⇄ gpui ブリッジ（Zed より移植）
 ```
 
-- UI は Zed の [gpui](https://github.com/zed-industries/zed/tree/main/crates/gpui) と [GPUI Kit](https://github.com/longbridge/gpui-kit)（gpui-component のコンポーネントライブラリ）で作られています。Kit 0.6 の公式な形に従い、アプリが依存するのは crates.io の `gpui-kit` 1 つだけで、対応する gpui のバージョンはそこで固定されます。
+- UI は Zed の [gpui](https://github.com/zed-industries/zed/tree/main/crates/gpui) と [GPUI Kit](https://github.com/longbridge/gpui-kit)（gpui-component のコンポーネントライブラリ）で作られています。アプリが依存するのは crates.io の `gpui-kit`（`1.1`）1 つだけで、対応する `gpui`（`0.3`）のバージョンはそこで固定されます。
 - 通信は tokio ランタイム上で動き、結果はチャネル経由で GPUI のメインスレッドへ戻ります。バックグラウンド処理（整形・インデックス作成）は `catch_unwind` で包んであるため、panic は「バックグラウンド処理エラー」として表示されるだけです。
 - データベースはありません。`getcat-core/src/store` が読み書きを担当し、書き込みは専用スレッドで 500 ms 分をまとめて行います。
 

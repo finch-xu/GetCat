@@ -30,11 +30,12 @@ Renderizado por GPU · Ligero en recursos · Sin cuenta · Tus datos permanecen 
 ## Aspectos destacados
 
 - **Rendimiento nativo con mínimo uso de memoria y CPU**: ventana nativa en Rust + GPUI renderizada por GPU — sin Electron, Tauri ni WebView. Arranque en frío en `0.76 s`, `0%` de CPU en reposo y `~73 MB` de RAM estable, con **17.9× menos pico de memoria** ante una respuesta JSON de 50 MB frente a clientes Electron convencionales gracias al streaming sin copias y al renderizado en tres niveles.
-- **Soporte multiprotocolo todo en uno**: mucho más allá de REST — soporte integrado para **HTTP/1.1 · HTTP/2 · HTTP/3 (QUIC)**, **gRPC** (`.proto` y Server Reflection, llamadas unarias y streaming completo), **GraphQL** (introspección de esquema, autocompletado y suscripciones WebSocket), **SSE**, **WebSocket**, **Socket.IO**, **MQTT** (3.1.1 / 5.0), **MCP** (consola de 3 paneles para Streamable HTTP, SSE y Stdio local), además de **STUN / TURN**, **WebRTC** sin interfaz y **Diagnóstico de red (`DIAG`)** integral (DNS, traceroute sin privilegios, auditoría TLS y cadena X.509).
-- **Fijación de HTTP/3 y pruebas de transporte precisas**: fija explícitamente **HTTP/3 (QUIC)**, `HTTP/2` o `HTTP/1.1` por solicitud, bloquea **TLS 1.2 / 1.3**, alterna la reutilización de conexiones y el **intercambio híbrido poscuántico de claves (`X25519MLKEM768`)**, e inspecciona en vivo la cascada de tiempos DNS / TCP / TLS / TTFB / descarga, suites de cifrado y salud del certificado.
-- **Diseñado para streaming de IA y comparación de modelos**: renderiza flujos SSE como Markdown en tiempo real reconociendo automáticamente eventos de OpenAI y Anthropic con **TTFT, uso de tokens y velocidad de generación (`tok/s`)**; compara de 2 a 4 modelos en paralelo (rendimiento y coste) e importa/exporta configuraciones MCP para Claude Desktop, Cursor y Claude Code.
-- **100 % local en JSON, listo para Git y sincronización sin nube impuesta**: sin cuenta, sin telemetría y sin nube obligatoria. Todos los datos son archivos JSON locales legibles y versionables con Git, con sincronización autoalojada por **S3 / OSS / WebDAV**, cuatro modos de cifrado de espacio de trabajo (incluido cifrado de equipo poscuántico `ML-KEM-768`) y el ejecutor de CI de solo lectura `getcat-cli`.
-- **Interfaz unificada en 3 plataformas y 7 idiomas**: experiencia nativa uniforme en **macOS, Linux y Windows** (incluido `.exe` portable en un solo archivo), disponible de serie en **English** · **简体中文** · **繁體中文** · **日本語** · **Français** · **Deutsch** · **Español**.
+- **Depuración todo en uno de 13 protocolos**: mucho más allá de REST — soporte integrado para **HTTP/1.1 · HTTP/2 · HTTP/3 (QUIC)**, **gRPC** (`.proto` y Server Reflection, llamadas unarias y streaming completo), **GraphQL** (introspección de esquema, autocompletado y suscripciones WebSocket), **SSE**, **WebSocket**, **Socket.IO**, **MQTT** (3.1.1 / 5.0), **MCP** (consola de 3 paneles para Streamable HTTP, SSE y Stdio local), **S3** (explorador para AWS S3 / Cloudflare R2 / Aliyun OSS / Tencent COS / MinIO, desglose SigV4 y URLs prefirmadas), **WebDAV** (explorador `PROPFIND` / `207 Multi-Status` y HTTP Wire Trace), **STUN / TURN**, **WebRTC** sin interfaz y **Diagnóstico de red (`DIAG`)** integral (DNS, traceroute sin privilegios, auditoría TLS y cadena X.509).
+- **Fijación de HTTP/3, TLS/DNS personalizados y autenticación moderna**: fija explícitamente **HTTP/3 (QUIC)**, `HTTP/2` o `HTTP/1.1` por solicitud, configura tiempos de espera, redirecciones y sockets de dominio Unix por solicitud, bloquea **TLS 1.2 / 1.3**, alterna la reutilización de conexiones y el **intercambio híbrido poscuántico de claves (`X25519MLKEM768`)**, añade **CA raíz PEM** y **anulaciones DNS** (con paridad de proxy, CA personalizada y mTLS en WebSocket, GraphQL, gRPC y MQTT), inspecciona en vivo la cascada DNS / TCP / TLS / TTFB / descarga y autentica con **JWT Bearer**, **OAuth 2.0** (PKCE, Client Credentials, Contraseña, Código de dispositivo), AWS SigV4, Digest o claves API.
+- **Diseñado para agentes de IA (servidor MCP local), streaming LLM y comparación de modelos**: expón tus espacios de trabajo por Stdio mediante el **servidor MCP local `getcat-cli mcp`** incluido para **Claude Code, Cursor, Windsurf, VS Code y Codex** (solo lectura por defecto con censura automática de secretos y `Prod Guard`, más `--allow-write` opcional para edición); renderiza flujos SSE y NDJSON como Markdown en tiempo real analizando **OpenAI, Anthropic, Google Gemini (`generateContent` y API Interactions), DeepSeek / Qwen y Ollama** con **TTFT, tokens de razonamiento, latencia de primera respuesta y velocidad (`tok/s`)**; compara de 2 a 4 modelos en paralelo e importa/exporta configuraciones de clientes MCP.
+- **100 % local en JSON, Control de código Git visual y sincronización sin nube impuesta**: sin cuenta, sin telemetría y sin nube obligatoria. Todos los datos son archivos JSON locales legibles con **Control de código Git visual** integrado (cápsula de rama/sincronización en la barra de título, comparativas API semánticas con ocultación de secretos, grafo de commits con curvas Bézier, gestión de ramas y resolución de conflictos en rebase/merge, `CATALOG.md` determinista), sincronización autoalojada por **S3 / OSS / WebDAV**, cuatro modos de cifrado (incluido `ML-KEM-768` poscuántico) y la CLI incluida `getcat-cli`.
+- **Scripts, pruebas de carga, Mock / Captura locales y ecosistema abierto**: scripts JS previos/posteriores en sandbox (con capa de compatibilidad `pm.*` de Postman) y aserciones visuales JSON Schema / XPath / Regex; autocompletado en vivo de `{{variable}}`, herencia de entornos, filtros `$faker`, encadenamiento `$response` y 1Password `{{$op.*}}` opcional; **Tareas programadas (`Cron`)**, **Pruebas de carga** concurrentes con informes HTML autónomos y **servidor Mock + proxy de captura HTTP/HTTPS** locales; importa **cURL, Postman, Bruno, Insomnia, OpenAPI y HAR**, exporta **OpenAPI 3.1** o **documentación API HTML5 / Markdown** sin conexión y genera código para **11 destinos**.
+- **Interfaz unificada en 3 plataformas y 7 idiomas**: experiencia nativa uniforme en **macOS, Linux y Windows** (incluido `.exe` portable en un solo archivo), con visores de respuesta enriquecidos (vista previa de imágenes por GPU, **Hex** binario, **XML** y **Tabla JSON** virtualizada), 10 esquemas de color (incluido Alto contraste WCAG AAA), atajos personalizables y 7 idiomas integrados: **English** · **简体中文** · **繁體中文** · **日本語** · **Français** · **Deutsch** · **Español**.
 
 ## Rendimiento
 
@@ -139,10 +140,10 @@ Ninguno de los dos cuenta aún con firma de código, por lo que SmartScreen lo d
 
 1. Elige un método, escribe una URL y pulsa **⌘ Enter** (Ctrl Enter en Windows / Linux) para enviar.
 2. Completa los parámetros en las pestañas Params / Headers / Body; cualquier `{name}` en la URL aparece automáticamente en la tabla de parámetros de ruta.
-3. El panel de respuesta muestra estado / tiempo / tamaño, alterna entre Pretty y Raw, busca con **⌘ F** y guarda en un archivo.
+3. El panel de respuesta muestra estado / tiempo / tamaño, alterna entre **Pretty, Raw, Markdown, Tabla JSON, XML, Imagen y Hex**, busca con **⌘ F** y guarda en un archivo.
 4. **⌘ S** guarda la solicitud en la barra lateral — haz clic más tarde para volver a cargarla. Elige una carpeta al guardar; haz clic derecho en una carpeta para abrir su configuración, ejecutarla o exportarla.
 5. **⌘ K** abre la paleta de comandos: salta a cualquier comando, solicitud guardada, carpeta, entorno o entrada del historial.
-6. El panel derecho agrupa las herramientas: generación de código, importación de cURL y colecciones, variables, cookies, el ejecutor de colecciones y la comparación de modelos. El menú a la izquierda de la URL selecciona el tipo de solicitud: un método HTTP, WebSocket, un ajuste preestablecido de SSE o MCP (una consola para las herramientas, recursos y prompts de un servidor MCP).
+6. La barra izquierda alterna entre **Guardadas**, **Actividad** (tareas en ejecución, programaciones e historial de 13 protocolos), **37 Plantillas**, **Control de código Git** y **Servidor MCP (Agentes de IA)**. El panel derecho agrupa **generación de código en 11 destinos**, **importación de cURL / Postman / Bruno / Insomnia / OpenAPI / HAR**, variables, cookies, **ejecutor de colecciones y pruebas de carga**, **tareas programadas**, **Mock y Captura** y **comparación de modelos**. El menú a la izquierda de la URL selecciona el tipo de solicitud: un método HTTP, **GraphQL**, **gRPC**, **SSE**, **WebSocket**, **Socket.IO**, **MQTT**, **MCP**, **S3**, **WebDAV**, **STUN / TURN**, **WebRTC** o **Diagnósticos de red (`DIAG`)**.
 
 | Acción | macOS | Windows / Linux |
 |---|---|---|
@@ -154,17 +155,20 @@ Ninguno de los dos cuenta aún con firma de código, por lo que SmartScreen lo d
 | Paleta de comandos | ⌘ K | Ctrl K |
 | Ajustes | ⌘ , | Ctrl , |
 
-Los ajustes cubren el idioma de la interfaz (sistema / English / chino simplificado / chino tradicional / japonés / francés / alemán / español), tiempo de espera de solicitudes, redirecciones, verificación TLS, proxy, certificados de cliente, cookies, retención del historial, tamaño de fuente del editor y si se deben buscar actualizaciones al iniciar.
+Los ajustes cubren el idioma de la interfaz (sistema / English / chino simplificado / chino tradicional / japonés / francés / alemán / español), esquemas de color y Alto contraste, fuentes de interfaz y editor, atajos de teclado personalizables, tiempo de espera de solicitudes, redirecciones, verificación TLS, CA raíz personalizadas y anulaciones DNS, proxy, certificados de cliente, cookies, retención del historial, notificaciones de escritorio y si se deben buscar actualizaciones al iniciar.
 
 ### Línea de comandos
 
-`getcat-cli` ejecuta una carpeta de solicitudes guardadas fuera de la aplicación — en el mismo directorio de datos (o `--data-dir`), en modo de solo lectura, por lo que es seguro apuntarlo a un directorio versionado con Git:
+`getcat-cli` viene incluido en los paquetes de escritorio (macOS `.app`, Linux `.tar.gz` / `.deb`, Windows `.msi`) y también se publica como archivo independiente `getcat-cli-<os>-<arch>` en GitHub Releases. Lee el mismo directorio de datos (o `--data-dir`) estrictamente en solo lectura por defecto, por lo que es seguro usarlo en CI o en un espacio versionado con Git:
 
 ```bash
 getcat-cli run "API/Users" --env Staging --data rows.csv --reporter junit --out report.xml
+getcat-cli run "API/Users" --concurrency 32 --duration 30 --reporter html --out load.html
+getcat-cli mcp                           # servidor MCP local de solo lectura por stdio (--allow-write para editar)
+getcat-cli mock "API/Users" --port 4010  # servidor HTTP mock local de solo lectura
 ```
 
-Sale con código 0 cuando todo pasa, 1 cuando falla una solicitud o una aserción y 2 por errores de uso o de datos. Compílalo con `cargo build --release -p getcat-cli`; `getcat-cli run --help` muestra todas las opciones.
+También incluye las sondas `getcat-cli stun` y `getcat-cli webrtc`. `getcat-cli run` sale con código 0 cuando todo pasa, 1 cuando falla una solicitud o una aserción y 2 por errores de uso o de datos. Compílalo desde el código fuente con `cargo build --release -p getcat-cli`; `getcat-cli --help` muestra todos los subcomandos y opciones.
 
 ### Espacios de trabajo y cifrado
 
@@ -203,6 +207,7 @@ variables.json          # variables globales / de carpeta / de entorno
 history.json            # historial de solicitudes (history/<id>.body guarda las respuestas, si está activado)
 cookies.json            # almacén de cookies, uno por entorno
 oauth_tokens.json       # tokens OAuth 2.0 en caché
+schedules.json          # tareas programadas (Una vez / Intervalo / Diario / Cron)
 requests/<ulid>.json    # un archivo por solicitud guardada
 drafts/<tab-id>.json    # un borrador por pestaña
 ```
@@ -215,13 +220,14 @@ Las escrituras son atómicas (archivo temporal → renombrado), por lo que un ci
 
 ```
 crates/
-├─ getcat-core   # núcleo sin interfaz: modelo de solicitudes, envío (reqwest + tokio), niveles de respuestas grandes y volcado a disco,
-│                #   variables y operaciones previas/posteriores, importación/exportación, ejecutor de colecciones, GraphQL, WebSocket, MCP, almacenamiento JSON
-├─ getcat-app    # interfaz GPUI: estado de Workspace / RequestTab, paneles y diálogos, actualizaciones integradas
-└─ getcat-cli    # ejecutor de colecciones por línea de comandos (binario getcat-cli), solo lectura sobre el directorio de datos
+├─ getcat-core   # núcleo sin interfaz: modelo de solicitudes, envío multiprotocolo (HTTP/1–3, gRPC, GraphQL, SSE, WS, Socket.IO, MQTT, MCP, S3, WebDAV, STUN/WebRTC, DIAG),
+│                #   niveles de respuestas grandes, variables, scripts QuickJS, importación/exportación, ejecutor y pruebas de carga, servidor Mock y MCP local, almacenamiento Git y JSON
+├─ getcat-app    # interfaz GPUI: estado de Workspace / RequestTab, paneles y diálogos, i18n, actualizaciones integradas
+├─ getcat-cli    # ejecutor CLI, pruebas de carga, servidor MCP / Mock local y sondas de red (binario getcat-cli), solo lectura por defecto
+└─ gpui-tokio    # puente tokio ⇄ gpui (portado desde Zed)
 ```
 
-- La interfaz está construida sobre [gpui](https://github.com/zed-industries/zed/tree/main/crates/gpui) de Zed y [GPUI Kit](https://github.com/longbridge/gpui-kit) (la biblioteca gpui-component). Siguiendo la convención de Kit 0.6, la aplicación depende únicamente del crate `gpui-kit` de crates.io, que fija la versión correspondiente de gpui.
+- La interfaz está construida sobre [gpui](https://github.com/zed-industries/zed/tree/main/crates/gpui) de Zed y [GPUI Kit](https://github.com/longbridge/gpui-kit) (la biblioteca gpui-component). La aplicación depende únicamente del crate `gpui-kit` (`1.1`) de crates.io, que fija la versión correspondiente de `gpui` (`0.3`).
 - La red se ejecuta en el runtime de tokio y devuelve los resultados al hilo principal de GPUI mediante un canal; el trabajo en segundo plano (formateo, indexación) está envuelto en `catch_unwind`, de modo que un pánico solo aparece como un «error de procesamiento en segundo plano».
 - No hay base de datos: `getcat-core/src/store` gestiona las lecturas y escrituras, con escrituras agrupadas cada 500 ms en un hilo dedicado.
 

@@ -30,11 +30,12 @@ GPU-rendered · Light on resources · No account · Your data stays local · No 
 ## Highlights
 
 - **Native performance, ultra-low memory & CPU**: GPU-rendered native Rust + GPUI window — no Electron, Tauri, or WebView. Cold-starts in `0.76 s`, idles at `0%` CPU and `~73 MB` RAM, and uses **17.9× less peak memory** on a 50 MB JSON response than mainstream Electron clients thanks to zero-copy streaming and three-tier rendering (syntax-highlighted, line-virtualized, and spill-to-disk).
-- **All-in-one multi-protocol support**: far beyond REST — built-in **HTTP/1.1 · HTTP/2 · HTTP/3 (QUIC)**, **gRPC** (`.proto` & Server Reflection, unary and full streaming), **GraphQL** (schema introspection, completion & WebSocket subscriptions), **SSE**, **WebSocket**, **Socket.IO**, **MQTT** (3.1.1 / 5.0), **MCP** (Streamable HTTP, SSE & local Stdio 3-pane console), plus **STUN / TURN**, headless **WebRTC**, and one-stop **Network Diagnostics (`DIAG`)** (DNS, unprivileged traceroute, TLS & X.509 chain audit).
-- **Pin HTTP/3 & fine-grained transport testing**: explicitly pin **HTTP/3 (QUIC)**, `HTTP/2`, or `HTTP/1.1` per request, lock **TLS 1.2 / 1.3**, toggle connection reuse and **post-quantum hybrid key exchange (`X25519MLKEM768`)**, and inspect live DNS / TCP / TLS / TTFB / download timing waterfalls, negotiated cipher suites, and certificate health.
-- **Built for AI streaming & model benchmarking**: renders SSE streams as live Markdown while automatically parsing OpenAI and Anthropic event streams with **TTFT, token usage, and generation rate (`tok/s`)**; run 2–4 models side by side to compare throughput and cost, and import/export MCP configs for Claude Desktop, Cursor, and Claude Code.
-- **Local-first, Git-ready & zero-cloud sync**: no account, no telemetry, no forced cloud. Everything lives as human-readable local JSON files ready for Git, with optional **S3 / OSS / WebDAV** self-hosted sync, four workspace encryption modes (including post-quantum team encryption `ML-KEM-768`), and a read-only CI runner `getcat-cli`.
-- **Unified cross-platform UI in 7 languages**: consistent native experience across **macOS, Linux, and Windows** (including a single-file portable `.exe`), localized out of the box in **English** · **简体中文** · **繁體中文** · **日本語** · **Français** · **Deutsch** · **Español**.
+- **All-in-one 13-protocol debugging**: far beyond REST — built-in **HTTP/1.1 · HTTP/2 · HTTP/3 (QUIC)**, **gRPC** (`.proto` & Server Reflection, unary and full streaming), **GraphQL** (schema introspection, completion & WebSocket subscriptions), **SSE**, **WebSocket**, **Socket.IO**, **MQTT** (3.1.1 / 5.0), **MCP** (Streamable HTTP, SSE & local Stdio 3-pane console), **S3** (AWS S3 / Cloudflare R2 / Aliyun OSS / Tencent COS / MinIO explorer, SigV4 breakdown & presigned URLs), **WebDAV** (`PROPFIND` / `207 Multi-Status` explorer & HTTP Wire Trace), **STUN / TURN**, headless **WebRTC**, and one-stop **Network Diagnostics (`DIAG`)** (DNS, unprivileged traceroute, TLS & X.509 chain audit).
+- **Pin HTTP/3, custom TLS/DNS & modern auth**: explicitly pin **HTTP/3 (QUIC)**, `HTTP/2`, or `HTTP/1.1` per request, configure per-request timeouts, redirects, and Unix domain sockets, lock **TLS 1.2 / 1.3**, toggle connection reuse and **post-quantum hybrid key exchange (`X25519MLKEM768`)**, add custom **Root CA PEMs** and **DNS resolve overrides** (with proxy, custom CA & mTLS parity across WebSocket, GraphQL, gRPC, and MQTT), inspect live DNS / TCP / TLS / TTFB / download timing waterfalls, and sign requests with **JWT Bearer**, **OAuth 2.0** (PKCE, Client Credentials, Password, Device Code), AWS SigV4, Digest, or API Keys.
+- **Built for AI agents (local MCP Server), LLM streaming & model comparison**: expose workspaces over Stdio via the bundled **`getcat-cli mcp` local MCP Server** to **Claude Code, Cursor, Windsurf, VS Code, and Codex** (read-only by default with automatic secret redaction & `Prod Guard`, plus opt-in `--allow-write` authoring); render SSE and NDJSON streams as live Markdown while parsing **OpenAI, Anthropic, Google Gemini (`generateContent` & Interactions API), DeepSeek / Qwen, and Ollama** with **TTFT, reasoning/thinking tokens, first-answer latency, and generation rate (`tok/s`)**; run 2–4 models side by side to compare throughput and cost, and import/export MCP client configs.
+- **Local-first JSON, visual Git Source Control & zero-cloud sync**: no account, no telemetry, no forced cloud. Everything lives as human-readable local JSON files with built-in **Visual Git Source Control** (titlebar branch/sync capsule, secret-masked semantic API diffs, Bezier commit graph, branch management & rebase/merge conflict resolution, deterministic `CATALOG.md`), optional **S3 / OSS / WebDAV** self-hosted sync, four workspace encryption modes (including post-quantum team encryption `ML-KEM-768`), and the bundled CLI `getcat-cli`.
+- **Scripting, load testing, local mock/capture & open ecosystem**: sandboxed JS pre/post scripts (with Postman `pm.*` compatibility) and visual JSON Schema / XPath / Regex assertions; live `{{variable}}` autocomplete, environment inheritance, `$faker` pipes, declarative `$response` chaining & opt-in 1Password `{{$op.*}}`; **Scheduled Tasks (`Cron`)**, concurrent **Load Testing** with self-contained HTML reports, and a local **Mock Server & HTTP/HTTPS Capture Proxy**; import **cURL, Postman, Bruno, Insomnia, OpenAPI & HAR**, export **OpenAPI 3.1** or offline **HTML5 / Markdown API docs**, and generate code for **11 targets**.
+- **Unified cross-platform UI in 7 languages**: consistent native experience across **macOS, Linux, and Windows** (including a single-file portable `.exe`), featuring rich response viewers (GPU image preview, binary **Hex**, **XML**, and virtualized **JSON Table**), 10 color schemes (including WCAG AAA High Contrast), customizable shortcuts, and 7 built-in languages: **English** · **简体中文** · **繁體中文** · **日本語** · **Français** · **Deutsch** · **Español**.
 
 ## Performance
 
@@ -139,10 +140,10 @@ Neither is code-signed yet, so SmartScreen will stop it the first time. For the 
 
 1. Pick a method, type a URL, and press **⌘ Enter** (Ctrl Enter on Windows / Linux) to send.
 2. Fill in parameters under the Params / Headers / Body tabs; any `{name}` in the URL shows up automatically in the path parameter table.
-3. The response pane shows status / time / size, toggles between Pretty and Raw, searches with **⌘ F**, and saves to a file.
+3. The response pane shows status / time / size, switches between **Pretty, Raw, Markdown, JSON Table, XML, Image, and Hex** views, searches with **⌘ F**, and saves to a file.
 4. **⌘ S** saves the request to the sidebar — click it later to load it back. Pick a folder when saving; right-click a folder for its settings, to run it, or to export it.
 5. **⌘ K** opens the command palette: jump to any command, saved request, folder, environment, or history entry.
-6. The right-hand rail holds the tools: code generation, cURL and collection import, variables, cookies, the collection runner, and model comparison. The menu left of the URL picks the request kind: an HTTP method, WebSocket, an SSE preset, or MCP (a console for an MCP server's tools, resources and prompts).
+6. The left rail switches between **Saved** collections, **Activity** (running tasks, schedules & 13-protocol history), **37 Templates**, **Git Source Control**, and **MCP Server (AI Agents)**. The right-hand rail holds **11-target code generation**, **cURL / Postman / Bruno / Insomnia / OpenAPI / HAR import**, variables, cookies, **Collection Runner & Load Testing**, **Scheduled Tasks**, **Mock & Capture**, and **Model Comparison**. The menu left of the URL picks the request kind: an HTTP method, **GraphQL**, **gRPC**, **SSE**, **WebSocket**, **Socket.IO**, **MQTT**, **MCP**, **S3**, **WebDAV**, **STUN / TURN**, **WebRTC**, or **Network Diagnostics (`DIAG`)**.
 
 | Action | macOS | Windows / Linux |
 |---|---|---|
@@ -154,17 +155,20 @@ Neither is code-signed yet, so SmartScreen will stop it the first time. For the 
 | Command palette | ⌘ K | Ctrl K |
 | Settings | ⌘ , | Ctrl , |
 
-Settings cover the interface language (system / English / Simplified Chinese / Traditional Chinese / Japanese / French / German / Spanish), request timeout, redirects, TLS verification, proxy, client certificates, cookies, history retention, editor font size, and whether to check for updates at startup.
+Settings cover the interface language (system / English / Simplified Chinese / Traditional Chinese / Japanese / French / German / Spanish), color schemes & High Contrast, UI and editor fonts, customizable keyboard shortcuts, request timeout, redirects, TLS verification, custom Root CAs & DNS overrides, proxy, client certificates, cookies, history retention, desktop notifications, and whether to check for updates at startup.
 
 ### Command line
 
-`getcat-cli` runs a folder of saved requests outside the app — the same data directory (or `--data-dir`), read-only, so it is safe to point at a directory tracked in Git:
+`getcat-cli` is bundled inside desktop packages (macOS `.app`, Linux `.tar.gz` / `.deb`, Windows `.msi`) and also published as standalone `getcat-cli-<os>-<arch>` archives on GitHub Releases. It reads the same data directory (or `--data-dir`) strictly read-only by default, so it is safe to run in CI or point at a Git-tracked workspace:
 
 ```bash
 getcat-cli run "API/Users" --env Staging --data rows.csv --reporter junit --out report.xml
+getcat-cli run "API/Users" --concurrency 32 --duration 30 --reporter html --out load.html
+getcat-cli mcp                           # local read-only MCP server over stdio (--allow-write for authoring)
+getcat-cli mock "API/Users" --port 4010  # local read-only HTTP mock server
 ```
 
-It exits with 0 when everything passes, 1 when a request or assertion fails, and 2 for usage or data errors. Build it with `cargo build --release -p getcat-cli`; `getcat-cli run --help` lists every option.
+It also includes `getcat-cli stun` and `getcat-cli webrtc` probes. `getcat-cli run` exits with 0 when everything passes, 1 when a request or assertion fails, and 2 for usage or data errors. Build from source with `cargo build --release -p getcat-cli`; `getcat-cli --help` lists every subcommand and option.
 
 ### Workspaces & Encryption
 
@@ -203,6 +207,7 @@ variables.json          # global / folder / environment variables
 history.json            # request history (history/<id>.body holds saved responses, if enabled)
 cookies.json            # cookie jar, one per environment
 oauth_tokens.json       # cached OAuth 2.0 tokens
+schedules.json          # scheduled tasks (Once / Interval / Daily / Cron)
 requests/<ulid>.json    # one file per saved request
 drafts/<tab-id>.json    # one draft per tab
 ```
@@ -215,13 +220,14 @@ Writes are atomic (temp file → rename), so a crash never leaves a half-written
 
 ```
 crates/
-├─ getcat-core   # UI-free core: request model, sending (reqwest + tokio), large-response tiering and spill-to-disk,
-│                #   variables and pre/post operations, import/export, collection runner, GraphQL, WebSocket, MCP, JSON file storage
-├─ getcat-app    # GPUI interface: Workspace / RequestTab state, sheets and dialogs, in-app updates
-└─ getcat-cli    # command-line collection runner (binary getcat-cli), read-only over the data directory
+├─ getcat-core   # UI-free core: request model, multi-protocol sending (HTTP/1–3, gRPC, GraphQL, SSE, WS, Socket.IO, MQTT, MCP, S3, WebDAV, STUN/WebRTC, DIAG),
+│                #   large-response tiering & spill-to-disk, variables, QuickJS scripts, import/export, collection runner & load testing, local mock & MCP server, Git & JSON file storage
+├─ getcat-app    # GPUI interface: Workspace / RequestTab state, drawers and dialogs, i18n, in-app updates
+├─ getcat-cli    # CLI runner, load tester, local MCP server, mock server & network probes (binary getcat-cli), read-only by default
+└─ gpui-tokio    # tokio ⇄ gpui bridge (ported from Zed)
 ```
 
-- The UI is built on Zed's [gpui](https://github.com/zed-industries/zed/tree/main/crates/gpui) plus [GPUI Kit](https://github.com/longbridge/gpui-kit) (the gpui-component library). Following the Kit 0.6 convention, the app depends on the single crates.io `gpui-kit` crate, which pins the matching gpui release.
+- The UI is built on Zed's [gpui](https://github.com/zed-industries/zed/tree/main/crates/gpui) plus [GPUI Kit](https://github.com/longbridge/gpui-kit) (the gpui-component library). The app depends on the single crates.io `gpui-kit` (`1.1`) crate, which pins the matching `gpui` (`0.3`) release.
 - Networking runs on the tokio runtime and results come back to the GPUI main thread over a channel; background work (pretty-printing, indexing) is wrapped in `catch_unwind`, so a panic only surfaces as a "background processing error".
 - There is no database: `getcat-core/src/store` handles reads and writes, with writes on a dedicated thread coalesced over 500 ms.
 
