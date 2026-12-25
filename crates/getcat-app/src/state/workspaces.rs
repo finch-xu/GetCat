@@ -37,7 +37,7 @@ use getcat_core::workspace::{
     WorkspaceManager, WorkspaceMeta, WorkspaceOverrides, WorkspaceRegistry, WorkspaceSyncConfig,
     git,
 };
-use gpui_kit::{App, AppContext as _, Entity, Global, Task, Window};
+use gpui_kit::{App, AppContext as _, Context, Entity, Global, Task, Window};
 use gpui_tokio::Tokio;
 
 use crate::bridge;
@@ -1792,6 +1792,7 @@ pub fn start_external_watcher(workspace: Entity<Workspace>, window: &mut Window,
                 }
                 let _ = window_handle.update(cx, |_, window, cx| {
                     apply_shared_reload(loaded, workspace.clone(), window, cx);
+                    workspace.update(cx, |ws, cx| ws.refresh_overview_git_status(cx));
                 });
                 cx.refresh_windows();
             });
@@ -1802,11 +1803,63 @@ pub fn start_external_watcher(workspace: Entity<Workspace>, window: &mut Window,
     hm._watcher_task = Some(task);
 }
 
+/// Updates the cached `git_branch` for the active workspace (e.g. after checkout or commit).
+pub(crate) fn update_active_git_branch(branch: Option<String>, cx: &mut App) {
+    if cx.has_global::<WorkspacesHandle>() {
+        let h = cx.global_mut::<WorkspacesHandle>();
+        if h.git_branch != branch {
+            h.git_branch = branch;
+        }
+    }
+}
+
+/// Reloads shared workspace files (collections, variables, requests, conflict errors, and
+/// `git_branch`) from disk after a Git operation (`pull`, `checkout`, `discard`, conflict resolve).
+///
+/// Takes `&mut Workspace` directly because callers run inside `Workspace` async update callbacks
+/// where `Workspace` is already leased from GPUI's entity map (calling `workspace.update(...)`
+/// would trigger a re-entrant entity lease panic).
+pub(crate) fn reload_active_shared_after_git_op(
+    ws: &mut Workspace,
+    window: &mut Window,
+    cx: &mut Context<Workspace>,
+) {
+    let Some((layout, shared)) = handle(cx).and_then(|h| {
+        let active = h.registry.active()?;
+        Some((active.layout(&h.app_root), active.shared_root(&h.app_root)))
+    }) else {
+        return;
+    };
+    let loaded = getcat_core::store::disk::load_all_readonly(&layout);
+    let branch = git::current_git_branch(&shared);
+    if cx.has_global::<WorkspacesHandle>() {
+        let h = cx.global_mut::<WorkspacesHandle>();
+        h.git_branch = branch;
+        h.load_errors = loaded.errors.clone();
+        if let Some(meta) = loaded.workspace_meta.clone() {
+            h.policy_verification = meta.verify_policy();
+            h.active_meta = Some(meta);
+        }
+    }
+    apply_shared_reload_in_place(loaded, ws, window, cx);
+}
+
 fn apply_shared_reload(
-    mut loaded: Loaded,
+    loaded: Loaded,
     workspace: Entity<Workspace>,
     window: &mut Window,
     cx: &mut App,
+) {
+    workspace.update(cx, |ws, cx| {
+        apply_shared_reload_in_place(loaded, ws, window, cx);
+    });
+}
+
+fn apply_shared_reload_in_place(
+    mut loaded: Loaded,
+    ws: &mut Workspace,
+    window: &mut Window,
+    cx: &mut Context<Workspace>,
 ) {
     let persist_vars = store::store(cx)
         .is_none_or(|st| variables::should_persist(&st.layout().variables_path(), &loaded.errors));
@@ -1824,9 +1877,7 @@ fn apply_shared_reload(
     if let Some(tree) = loaded.collections.take() {
         collections::install(cx, Some(tree), persist_tree);
     }
-    workspace.update(cx, |ws, cx| {
-        ws.refresh_shared_from_disk(loaded.requests, window, cx)
-    });
+    ws.refresh_shared_from_disk(loaded.requests, window, cx);
     if cx.has_global::<WorkspacesHandle>() {
         cx.global_mut::<WorkspacesHandle>().external_change_pending = false;
     }

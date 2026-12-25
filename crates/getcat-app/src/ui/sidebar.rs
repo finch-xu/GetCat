@@ -238,6 +238,9 @@ impl Workspace {
                     })
             }))
             .child(div().flex_1())
+            .when(self.active_git_workspace_dir(cx).is_some(), |rail| {
+                rail.child(self.render_rail_git_button(cx))
+            })
             .child({
                 let cli_detected = self.mcp_cli_detected();
                 let tooltip: SharedString = if cli_detected {

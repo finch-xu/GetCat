@@ -18112,3 +18112,600 @@ fn mcp_server_sheet_renders_tabs_scopes_capabilities_and_english_prompt(cx: &mut
 
     rust_i18n::set_locale(&previous);
 }
+
+/// Root-wrapped Workspace with `WorkspacesHandle` installed so Git capsule, left rail,
+/// and external workspace switching can be exercised end-to-end.
+fn workspace_with_handle_in_root_window(
+    cx: &mut TestAppContext,
+) -> (Entity<Workspace>, &mut VisualTestContext, TempDir) {
+    cx.executor().allow_parking();
+    let dir = tempfile::tempdir().unwrap();
+    let initial = crate::state::workspaces::open_initial(dir.path().to_path_buf(), false);
+    let mut loaded = initial.loaded;
+    let store_res = initial.store;
+    let handle = initial.handle;
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+        crate::theme::install(cx);
+        crate::bridge::init(cx);
+        cx.set_global(handle);
+        crate::state::store::install(cx, store_res);
+        crate::state::settings::install(cx, initial.app_settings);
+        variables::install(cx, loaded.variables.take(), true);
+        collections::install(cx, loaded.collections.take(), true);
+        crate::state::cookies::load(cx, loaded.cookies.take(), true);
+        crate::state::oauth::load(cx, loaded.oauth_tokens.take(), true);
+    });
+    let slot: Rc<RefCell<Option<Entity<Workspace>>>> = Rc::new(RefCell::new(None));
+    let slot_for_root = slot.clone();
+    let (_, visual_cx) = cx.add_window_view(move |window, cx| {
+        let ws = cx.new(|cx| Workspace::restore(loaded, window, cx));
+        *slot_for_root.borrow_mut() = Some(ws.clone());
+        Root::new(ws, window, cx)
+    });
+    let ws = slot
+        .borrow_mut()
+        .take()
+        .expect("workspace created inside root view");
+    visual_cx.run_until_parked();
+    (ws, visual_cx, dir)
+}
+
+#[gpui_kit::test]
+fn git_capsule_and_rail_button_appear_only_for_git_external_workspace(cx: &mut TestAppContext) {
+    use getcat_core::workspace::git::{git_init_repo, inspect_git_dir};
+
+    let (ws, cx, dir) = workspace_with_handle_in_root_window(cx);
+    draw_window(cx);
+
+    // Default managed workspace is not Git-backed: topbar capsule and rail button stay hidden.
+    cx.read(|app| assert!(ws.read(app).active_git_workspace_dir(app).is_none()));
+    assert!(cx.debug_bounds("titlebar-git-capsule").is_none());
+    assert!(cx.debug_bounds("rail-git").is_none());
+
+    // Initialize a fresh Git repository with optional origin, verify preflight, and switch to it.
+    let repo_dir = dir.path().join("team-git-api");
+    let init_info = git_init_repo(
+        &repo_dir,
+        "main",
+        Some("https://github.com/acme/api-workspace.git"),
+    )
+    .unwrap();
+    assert!(init_info.is_git_repo);
+    assert_eq!(init_info.branch.as_deref(), Some("main"));
+    let inspection = inspect_git_dir(&repo_dir);
+    assert!(inspection.is_git_repo);
+    assert_eq!(inspection.branch.as_deref(), Some("main"));
+    assert_eq!(
+        inspection.remote_origin.as_deref(),
+        Some("https://github.com/acme/api-workspace.git")
+    );
+
+    cx.update(|window, cx| {
+        crate::state::workspaces::create_external(
+            "Team Git API",
+            None,
+            &repo_dir,
+            ws.clone(),
+            window,
+            cx,
+        )
+        .unwrap();
+    });
+    wait_until(cx, |cx| {
+        cx.read(|app| ws.read(app).active_git_workspace_dir(app).is_some())
+    });
+    draw_window(cx);
+
+    assert!(
+        cx.debug_bounds("titlebar-git-capsule").is_some(),
+        "Git capsule should render in the titlebar for Git-backed workspaces"
+    );
+    assert!(
+        cx.debug_bounds("rail-git").is_some(),
+        "Git button should render in the left rail for Git-backed workspaces"
+    );
+}
+
+#[gpui_kit::test]
+fn git_drawer_anchors_to_left_rail_and_is_mutually_exclusive_with_other_drawers(
+    cx: &mut TestAppContext,
+) {
+    use crate::ui::git_drawer::GitDrawerTab;
+    use getcat_core::workspace::git::git_init_repo;
+
+    let (ws, cx, dir) = workspace_with_handle_in_root_window(cx);
+    let repo_dir = dir.path().join("git-drawer-repo");
+    git_init_repo(&repo_dir, "main", None).unwrap();
+
+    cx.update(|window, cx| {
+        crate::state::workspaces::create_external(
+            "Git Drawer WS",
+            None,
+            &repo_dir,
+            ws.clone(),
+            window,
+            cx,
+        )
+        .unwrap();
+    });
+    wait_until(cx, |cx| {
+        cx.read(|app| ws.read(app).active_git_workspace_dir(app).is_some())
+    });
+    draw_window(cx);
+
+    // Open Git drawer and check it anchors flush against the left rail.
+    cx.update(|window, cx| {
+        ws.update(cx, |ws, cx| ws.toggle_git_drawer(window, cx));
+    });
+    draw_window(cx);
+    cx.executor().advance_clock(Duration::from_millis(220));
+    draw_window(cx);
+
+    cx.read(|app| assert!(ws.read(app).is_git_drawer_open()));
+    let rail = cx
+        .debug_bounds("sidebar-rail")
+        .expect("left rail must stay mounted when Git drawer is open");
+    let drawer = cx
+        .debug_bounds("git-drawer")
+        .expect("Git drawer should be mounted");
+    assert!(
+        (drawer.left() - rail.right()).abs() <= px(0.5),
+        "Git drawer left ({:?}) must touch left rail right ({:?})",
+        drawer.left(),
+        rail.right()
+    );
+
+    // Opening a tool drawer closes the Git drawer.
+    cx.update(|window, cx| {
+        ws.update(cx, |ws, cx| {
+            ws.open_tool_section(ToolSection::CodeGen, window, cx)
+        });
+    });
+    cx.read(|app| {
+        assert!(!ws.read(app).is_git_drawer_open());
+        assert_eq!(ws.read(app).open_tool(), Some(ToolSection::CodeGen));
+    });
+
+    // Opening the Git drawer closes the tool drawer and switches to the requested tab.
+    cx.update(|window, cx| {
+        ws.update(cx, |ws, cx| {
+            ws.open_git_drawer(Some(GitDrawerTab::Graph), window, cx)
+        });
+    });
+    cx.read(|app| {
+        assert!(ws.read(app).is_git_drawer_open());
+        assert_eq!(ws.read(app).open_tool(), None);
+        assert_eq!(ws.read(app).overview_git.drawer_tab, GitDrawerTab::Graph);
+    });
+
+    // Opening the MCP server drawer closes the Git drawer.
+    cx.update(|window, cx| {
+        ws.update(cx, |ws, cx| ws.open_mcp_server_drawer(window, cx));
+    });
+    cx.read(|app| {
+        assert!(!ws.read(app).is_git_drawer_open());
+        assert!(ws.read(app).is_mcp_server_open());
+    });
+
+    // Re-open Git drawer and click the scrim overlay to the right to dismiss it.
+    cx.update(|window, cx| {
+        ws.update(cx, |ws, cx| ws.open_git_drawer(None, window, cx));
+    });
+    draw_window(cx);
+    cx.executor().advance_clock(Duration::from_millis(220));
+    draw_window(cx);
+    let drawer = cx
+        .debug_bounds("git-drawer")
+        .expect("Git drawer should be mounted before scrim click");
+    let overlay_pt = point(drawer.right() + px(40.), drawer.center().y);
+    cx.simulate_click(overlay_pt, Modifiers::none());
+    draw_window(cx);
+    cx.read(|app| assert!(!ws.read(app).is_git_drawer_open()));
+}
+
+#[gpui_kit::test]
+fn git_drawer_autofill_commit_and_tabs_render_in_light_and_dark_themes(cx: &mut TestAppContext) {
+    use crate::ui::git_drawer::GitDrawerTab;
+    use getcat_core::workspace::git::git_init_repo;
+    use gpui_kit::component::ThemeMode;
+    use std::process::Command;
+
+    let (ws, cx, dir) = workspace_with_handle_in_root_window(cx);
+    let repo_dir = dir.path().join("git-commit-flow");
+    git_init_repo(&repo_dir, "main", None).unwrap();
+
+    // Ensure git user identity is configured locally so commits succeed in isolated environments.
+    assert!(
+        Command::new("git")
+            .args(["config", "user.name", "GetCat Tester"])
+            .current_dir(&repo_dir)
+            .status()
+            .unwrap()
+            .success()
+    );
+    assert!(
+        Command::new("git")
+            .args(["config", "user.email", "tester@getcat.local"])
+            .current_dir(&repo_dir)
+            .status()
+            .unwrap()
+            .success()
+    );
+
+    cx.update(|window, cx| {
+        crate::state::workspaces::create_external(
+            "Commit Flow WS",
+            None,
+            &repo_dir,
+            ws.clone(),
+            window,
+            cx,
+        )
+        .unwrap();
+    });
+    wait_until(cx, |cx| {
+        cx.read(|app| ws.read(app).active_git_workspace_dir(app).is_some())
+    });
+
+    // Save a request and flush writes to disk so Git detects dirty entries.
+    save_new(&ws, "List Users", "https://api.acme.test/users", None, cx);
+    cx.read(|app| {
+        if let Some(st) = store::store(app) {
+            assert!(st.flush());
+        }
+    });
+    cx.update(|window, cx| {
+        ws.update(cx, |ws, cx| {
+            ws.open_git_drawer(Some(GitDrawerTab::Changes), window, cx);
+        });
+    });
+    wait_until(cx, |cx| {
+        cx.read(|app| {
+            ws.read(app)
+                .overview_git
+                .status
+                .as_ref()
+                .is_some_and(|s| !s.entries.is_empty())
+        })
+    });
+
+    // Auto-fill commit message and commit changes.
+    cx.update(|window, cx| {
+        ws.update(cx, |ws, cx| {
+            ws.git_auto_fill_commit_message(window, cx);
+            let msg = ws.overview_git.commit_input.read(cx).value().to_string();
+            assert!(
+                !msg.trim().is_empty(),
+                "auto-filled message must not be empty"
+            );
+            ws.git_commit_with_options(false, false, window, cx);
+        });
+    });
+    wait_until(cx, |cx| {
+        cx.read(|app| {
+            let g = &ws.read(app).overview_git;
+            g.busy.is_none()
+                && !g.commits.is_empty()
+                && g.status.as_ref().is_some_and(|s| s.entries.is_empty())
+        })
+    });
+
+    // Select the commit, open the inspector pane, and render all 3 tabs in Light and Dark themes.
+    let head_sha = cx.read(|app| ws.read(app).overview_git.commits[0].sha.clone());
+    cx.update(|_, cx| {
+        ws.update(cx, |ws, cx| {
+            ws.select_git_commit(head_sha.clone(), cx);
+        });
+    });
+    wait_until(cx, |cx| {
+        cx.read(|app| ws.read(app).overview_git.commit_detail.is_some())
+    });
+
+    for tab in [
+        GitDrawerTab::Changes,
+        GitDrawerTab::Graph,
+        GitDrawerTab::Branches,
+    ] {
+        cx.update(|_, cx| {
+            ws.update(cx, |ws, cx| ws.set_git_drawer_tab(tab, cx));
+        });
+        for mode in [ThemeMode::Light, ThemeMode::Dark] {
+            cx.update(|_, cx| Theme::change(mode, None, cx));
+            draw_window(cx);
+        }
+    }
+}
+
+#[gpui_kit::test]
+fn git_branch_create_checkout_discard_pull_and_conflict_ops_do_not_reenter_workspace(
+    cx: &mut TestAppContext,
+) {
+    use crate::ui::git_drawer::GitDrawerTab;
+    use getcat_core::workspace::git::{ConflictSide, git_init_repo};
+    use std::process::Command;
+
+    let run_git = |cwd: &std::path::Path, args: &[&str]| {
+        let out = Command::new("git")
+            .args(args)
+            .current_dir(cwd)
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "git {:?} failed: {}",
+            args,
+            String::from_utf8_lossy(&out.stderr)
+        );
+    };
+
+    let (ws, cx, dir) = workspace_with_handle_in_root_window(cx);
+
+    // 1. Set up a bare upstream remote and a local Git repo shaped like a real user workspace
+    //    (README.md + workspace files + origin/main).
+    let bare_dir = dir.path().join("upstream.git");
+    std::fs::create_dir_all(&bare_dir).unwrap();
+    run_git(&bare_dir, &["init", "--bare"]);
+
+    let repo_dir = dir.path().join("my-getcat-clone");
+    let bare_url = bare_dir.to_string_lossy().to_string();
+    git_init_repo(&repo_dir, "main", Some(&bare_url)).unwrap();
+    run_git(&repo_dir, &["config", "user.name", "GetCat Tester"]);
+    run_git(&repo_dir, &["config", "user.email", "tester@getcat.local"]);
+    std::fs::write(repo_dir.join("README.md"), "# Team API\n").unwrap();
+    run_git(&repo_dir, &["add", "README.md"]);
+    run_git(&repo_dir, &["commit", "-m", "Initial commit"]);
+    run_git(&repo_dir, &["push", "-u", "origin", "main"]);
+
+    cx.update(|window, cx| {
+        crate::state::workspaces::create_external("Git-x", None, &repo_dir, ws.clone(), window, cx)
+            .unwrap();
+    });
+    wait_until(cx, |cx| {
+        cx.read(|app| ws.read(app).active_git_workspace_dir(app).is_some())
+    });
+
+    // Save an initial request and commit it so we have tracked workspace JSON files.
+    save_new(&ws, "Get Health", "https://api.acme.test/health", None, cx);
+    cx.read(|app| {
+        if let Some(st) = store::store(app) {
+            assert!(st.flush());
+        }
+    });
+    cx.update(|window, cx| {
+        ws.update(cx, |ws, cx| {
+            ws.refresh_overview_git_status(cx);
+            ws.overview_git
+                .commit_input
+                .update(cx, |i, cx| i.set_value("chore: initial api", window, cx));
+        });
+    });
+    wait_until(cx, |cx| {
+        cx.read(|app| {
+            ws.read(app)
+                .overview_git
+                .status
+                .as_ref()
+                .is_some_and(|s| !s.entries.is_empty())
+        })
+    });
+    cx.update(|window, cx| {
+        ws.update(cx, |ws, cx| {
+            ws.git_commit_with_options(false, true, window, cx)
+        });
+    });
+    wait_until(cx, |cx| {
+        cx.read(|app| {
+            let g = &ws.read(app).overview_git;
+            g.busy.is_none() && g.status.as_ref().is_some_and(|s| s.entries.is_empty())
+        })
+    });
+
+    // 2. Branch creation via TitleBar Quick Git Popover click.
+    draw_window(cx);
+    let branch_btn = cx
+        .debug_bounds("titlebar-git-branch")
+        .expect("titlebar branch segment should be rendered");
+    cx.simulate_click(branch_btn.center(), Modifiers::none());
+    draw_window(cx);
+    cx.update(|window, cx| {
+        ws.update(cx, |ws, cx| {
+            ws.overview_git
+                .new_branch_input
+                .update(cx, |i, cx| i.set_value("feat/popover-branch", window, cx));
+        });
+    });
+    draw_window(cx);
+    cx.update(|window, cx| {
+        ws.update(cx, |ws, cx| {
+            ws.git_create_branch_from_input(None, window, cx);
+        });
+    });
+    wait_until(cx, |cx| {
+        cx.read(|app| {
+            let g = &ws.read(app).overview_git;
+            g.busy.is_none()
+                && g.status
+                    .as_ref()
+                    .is_some_and(|s| s.branch == "feat/popover-branch")
+        })
+    });
+
+    // 3. Branch creation from Git Drawer Branches tab.
+    cx.update(|window, cx| {
+        ws.update(cx, |ws, cx| {
+            ws.open_git_drawer(Some(GitDrawerTab::Branches), window, cx);
+        });
+    });
+    wait_until(cx, |cx| {
+        cx.read(|app| ws.read(app).overview_git.busy.is_none())
+    });
+    cx.update(|window, cx| {
+        ws.update(cx, |ws, cx| {
+            ws.overview_git
+                .new_branch_input
+                .update(cx, |i, cx| i.set_value("feat/drawer-branch", window, cx));
+            ws.git_create_branch_from_input(None, window, cx);
+        });
+    });
+    wait_until(cx, |cx| {
+        cx.read(|app| {
+            let g = &ws.read(app).overview_git;
+            g.busy.is_none()
+                && g.status
+                    .as_ref()
+                    .is_some_and(|s| s.branch == "feat/drawer-branch")
+        })
+    });
+
+    // 4. Checkout back to `main`.
+    cx.update(|window, cx| {
+        ws.update(cx, |ws, cx| {
+            ws.git_checkout_branch_action("main".to_string(), window, cx);
+        });
+    });
+    wait_until(cx, |cx| {
+        cx.read(|app| {
+            let g = &ws.read(app).overview_git;
+            g.busy.is_none() && g.status.as_ref().is_some_and(|s| s.branch == "main")
+        })
+    });
+
+    // 5. Discard an untracked workspace file.
+    save_new(&ws, "Temp Request", "https://api.acme.test/tmp", None, cx);
+    cx.read(|app| {
+        if let Some(st) = store::store(app) {
+            assert!(st.flush());
+        }
+    });
+    cx.update(|_, cx| {
+        ws.update(cx, |ws, cx| ws.refresh_overview_git_status(cx));
+    });
+    wait_until(cx, |cx| {
+        cx.read(|app| {
+            ws.read(app)
+                .overview_git
+                .status
+                .as_ref()
+                .is_some_and(|s| s.entries.iter().any(|e| e.entity_kind == "request"))
+        })
+    });
+    let rel_to_discard = cx.read(|app| {
+        ws.read(app)
+            .overview_git
+            .status
+            .as_ref()
+            .unwrap()
+            .entries
+            .iter()
+            .find(|e| e.entity_kind == "request")
+            .unwrap()
+            .rel_path
+            .clone()
+    });
+    cx.update(|window, cx| {
+        ws.update(cx, |ws, cx| {
+            ws.git_discard_entry_action(rel_to_discard.clone(), "Temp Request".into(), window, cx);
+        });
+    });
+    wait_until(cx, |cx| {
+        cx.read(|app| {
+            let g = &ws.read(app).overview_git;
+            g.busy.is_none()
+                && g.status
+                    .as_ref()
+                    .is_some_and(|s| !s.entries.iter().any(|e| e.rel_path == rel_to_discard))
+        })
+    });
+
+    // 6. Clean Pull against origin/main.
+    cx.update(|window, cx| {
+        ws.update(cx, |ws, cx| ws.git_pull_overview(window, cx));
+    });
+    wait_until(cx, |cx| {
+        cx.read(|app| ws.read(app).overview_git.busy.is_none())
+    });
+
+    // 7. Create a diverging remote commit on CATALOG.md to exercise pull conflict -> resolve ->
+    //    rebase continue AND rebase abort without re-entering Workspace.
+    let peer_dir = dir.path().join("peer-clone");
+    run_git(
+        dir.path(),
+        &[
+            "clone",
+            "-b",
+            "main",
+            &bare_url,
+            &peer_dir.to_string_lossy(),
+        ],
+    );
+    run_git(&peer_dir, &["config", "user.name", "Peer"]);
+    run_git(&peer_dir, &["config", "user.email", "peer@getcat.local"]);
+    std::fs::write(peer_dir.join("CATALOG.md"), "# Remote Catalog v2\n").unwrap();
+    run_git(&peer_dir, &["add", "CATALOG.md"]);
+    run_git(&peer_dir, &["commit", "-m", "peer update catalog"]);
+    run_git(&peer_dir, &["push", "origin", "main"]);
+
+    std::fs::write(repo_dir.join("CATALOG.md"), "# Local Catalog v2\n").unwrap();
+    run_git(&repo_dir, &["add", "CATALOG.md"]);
+    run_git(&repo_dir, &["commit", "-m", "local update catalog"]);
+
+    // Pull hits rebase conflict -> verify rebase_abort recovers cleanly.
+    cx.update(|window, cx| {
+        ws.update(cx, |ws, cx| ws.git_pull_overview(window, cx));
+    });
+    wait_until(cx, |cx| {
+        cx.read(|app| {
+            let g = &ws.read(app).overview_git;
+            g.busy.is_none() && g.rebase_in_progress
+        })
+    });
+    cx.update(|window, cx| {
+        ws.update(cx, |ws, cx| ws.git_rebase_abort_action(window, cx));
+    });
+    wait_until(cx, |cx| {
+        cx.read(|app| {
+            let g = &ws.read(app).overview_git;
+            g.busy.is_none() && !g.rebase_in_progress
+        })
+    });
+
+    // Pull again -> resolve conflict with Ours -> rebase continue completes cleanly.
+    cx.update(|window, cx| {
+        ws.update(cx, |ws, cx| ws.git_pull_overview(window, cx));
+    });
+    wait_until(cx, |cx| {
+        cx.read(|app| {
+            let g = &ws.read(app).overview_git;
+            g.busy.is_none()
+                && g.rebase_in_progress
+                && g.status.as_ref().is_some_and(|s| s.has_conflicts)
+        })
+    });
+    cx.update(|window, cx| {
+        ws.update(cx, |ws, cx| {
+            ws.git_resolve_conflict_action(
+                "CATALOG.md".into(),
+                "CATALOG.md".into(),
+                ConflictSide::Ours,
+                window,
+                cx,
+            );
+        });
+    });
+    wait_until(cx, |cx| {
+        cx.read(|app| {
+            let g = &ws.read(app).overview_git;
+            g.busy.is_none() && g.status.as_ref().is_some_and(|s| !s.has_conflicts)
+        })
+    });
+    cx.update(|window, cx| {
+        ws.update(cx, |ws, cx| ws.git_rebase_continue_action(window, cx));
+    });
+    wait_until(cx, |cx| {
+        cx.read(|app| {
+            let g = &ws.read(app).overview_git;
+            g.busy.is_none() && !g.rebase_in_progress
+        })
+    });
+}
