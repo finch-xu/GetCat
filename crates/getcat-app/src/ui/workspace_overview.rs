@@ -20,7 +20,6 @@ use gpui_kit::component::{
     alert::Alert,
     button::{Button, ButtonVariants},
     h_flex,
-    input::Input,
     scroll::Scrollbar,
     tag::Tag,
     v_flex,
@@ -39,6 +38,7 @@ use crate::state::settings;
 use crate::state::variables;
 use crate::state::workspace::{FolderNameTarget, GitBusyOp, Workspace};
 use crate::state::workspaces::{self, SyncUiStatus, VaultUnlockState};
+use crate::ui::git_drawer::GitDrawerTab;
 use crate::ui::variables_sheet::SheetScope;
 use crate::ui::workspace_dialog::{
     WorkspaceDialogTab, encryption_mode_label, open_export_workspace_dialog,
@@ -176,7 +176,7 @@ impl Workspace {
             .max_w_full()
             .gap_4()
             .when(is_git_external, |col| {
-                col.child(self.render_overview_git_sync(cx))
+                col.child(self.render_overview_git_section(cx))
             })
             .child(self.render_overview_storage_sync(cx))
             .child(self.render_overview_security(cx))
@@ -1202,8 +1202,6 @@ impl Workspace {
                 .active()
                 .map(|e| e.layout(&h.app_root).shared_root().display().to_string())
         });
-        let git_branch = h.and_then(|h| h.git_branch.clone());
-        let external_changed = h.is_some_and(|h| h.external_change_pending);
         let sync_status = h.map(|h| h.sync_status.clone()).unwrap_or_default();
 
         let remote_cfg = active.and_then(|e| match &e.sync {
@@ -1382,14 +1380,6 @@ impl Workspace {
                                 }),
                         ),
                 )
-            })
-            .when_some(git_branch, |card, b| {
-                card.child(kv_summary_row(
-                    "Git".into(),
-                    b.into(),
-                    external_changed.then(|| tr!("workspaces.overview_external_changed")),
-                    cx,
-                ))
             })
             .child(kv_summary_row(
                 tr!("workspaces.detail_sync"),
@@ -1700,19 +1690,15 @@ impl Workspace {
             .into_any_element()
     }
 
-    /// Async "Git Sync" card rendered for Git-backed external workspaces.
-    fn render_overview_git_sync(&self, cx: &mut Context<Self>) -> AnyElement {
+    /// Dedicated Git entry card in Workspace Overview: shows concise repository status and a
+    /// button that opens the slide-over Git Source Control drawer.
+    fn render_overview_git_section(&self, cx: &mut Context<Self>) -> AnyElement {
         let muted = cx.theme().muted_foreground;
-        let border = cx.theme().border;
-        let radius = cx.theme().radius;
         let h = workspaces::handle(cx);
         let fallback_branch = h
             .and_then(|h| h.git_branch.clone())
             .unwrap_or_else(|| "HEAD".to_string());
-        let read_only = workspaces::is_read_only(cx);
         let git = &self.overview_git;
-        let busy = git.busy;
-        let is_busy = busy.is_some();
         let status = git.status.as_ref();
         let branch: SharedString = status
             .map(|s| s.branch.clone().into())
@@ -1721,297 +1707,113 @@ impl Workspace {
         let behind = status.map_or(0, |s| s.behind);
         let is_detached = status.is_some_and(|s| s.is_detached);
         let has_conflicts = git.has_active_conflicts();
-        let can_pull = git.can_pull();
-        let can_push = git.can_push();
-        let needs_publish = git.needs_publish();
-        let pull_tooltip = git
-            .pull_disabled_reason()
-            .unwrap_or_else(|| tr!("collab_tools_ui.git.pull"));
-        let push_label: SharedString = if needs_publish {
-            tr!("git_workspace_ui.publish_branch")
-        } else {
-            tr!("collab_tools_ui.git.push")
-        };
-        let push_tooltip = git.push_disabled_reason().unwrap_or_else(|| {
-            if needs_publish {
-                tr!(
-                    "git_workspace_ui.publish_branch_tooltip",
-                    branch = branch.clone()
-                )
-            } else {
-                tr!("collab_tools_ui.git.push")
-            }
-        });
-        let entries = status.map(|s| s.entries.as_slice()).unwrap_or(&[]);
-        let commit_empty = git.commit_input.read(cx).value().trim().is_empty();
+        let conflict_count = status
+            .map(|s| {
+                s.entries
+                    .iter()
+                    .filter(|e| e.kind == GitChangeKind::Conflicted)
+                    .count()
+            })
+            .unwrap_or(0);
+        let change_count = status.map_or(0, |s| s.entries.len());
+        let is_loading = status.is_none() && git.busy == Some(GitBusyOp::Refreshing);
 
-        const MAX_SHOWN: usize = 20;
-        let change_kind_badge = |kind: GitChangeKind, cx: &App| -> (&'static str, gpui_kit::Hsla) {
-            match kind {
-                GitChangeKind::Added | GitChangeKind::Untracked => ("A", cx.theme().success),
-                GitChangeKind::Modified => ("M", cx.theme().info),
-                GitChangeKind::Deleted => ("D", cx.theme().danger),
-                GitChangeKind::Renamed => ("R", cx.theme().warning),
-                GitChangeKind::Conflicted => ("!", cx.theme().danger),
-            }
-        };
-
-        let changes_body: AnyElement = if status.is_none() && busy == Some(GitBusyOp::Refreshing) {
+        let status_summary: AnyElement = if has_conflicts {
+            let count = conflict_count.max(1);
+            Tag::danger()
+                .xsmall()
+                .child(tr!(
+                    "git_workspace_ui.topbar_conflicts_badge",
+                    count = count
+                ))
+                .into_any_element()
+        } else if is_loading {
             div()
                 .text_xs()
                 .text_color(muted)
                 .child(tr!("collab_tools_ui.git.loading"))
                 .into_any_element()
-        } else if entries.is_empty() {
+        } else if change_count > 0 {
+            Tag::info()
+                .xsmall()
+                .child(tr!(
+                    "collab_tools_ui.git.changes_count",
+                    count = change_count
+                ))
+                .into_any_element()
+        } else {
             div()
                 .text_xs()
                 .text_color(muted)
                 .child(tr!("collab_tools_ui.git.clean"))
                 .into_any_element()
-        } else {
-            let overflow = entries.len().saturating_sub(MAX_SHOWN);
-            v_flex()
-                .id("overview-git-changes")
-                .role(Role::List)
-                .aria_label(tr!("collab_tools_ui.git.card_title"))
-                .w_full()
-                .gap_1()
-                .child(
-                    div()
-                        .text_xs()
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(muted)
-                        .child(tr!(
-                            "collab_tools_ui.git.changes_count",
-                            count = entries.len()
-                        )),
-                )
-                .children(
-                    entries
-                        .iter()
-                        .take(MAX_SHOWN)
-                        .enumerate()
-                        .map(|(ix, entry)| {
-                            let (code, color) = change_kind_badge(entry.kind, cx);
-                            h_flex()
-                                .id(("overview-git-entry", ix))
-                                .w_full()
-                                .gap_1p5()
-                                .items_center()
-                                .px_2()
-                                .py_1()
-                                .rounded(radius)
-                                .border_1()
-                                .border_color(border.opacity(0.7))
-                                .bg(cx.theme().background)
-                                .child(
-                                    div()
-                                        .w_4()
-                                        .flex_none()
-                                        .text_center()
-                                        .text_xs()
-                                        .font_weight(FontWeight::BOLD)
-                                        .text_color(color)
-                                        .child(code),
-                                )
-                                .child(
-                                    div()
-                                        .flex_1()
-                                        .min_w_0()
-                                        .text_xs()
-                                        .truncate()
-                                        .child(entry.display_label.clone()),
-                                )
-                        }),
-                )
-                .when(overflow > 0, |col| {
-                    col.child(
-                        div()
-                            .text_xs()
-                            .text_color(muted)
-                            .child(tr!("collab_tools_ui.git.more_changes", count = overflow)),
-                    )
-                })
-                .into_any_element()
         };
 
         overview_card(cx)
-            .id("overview-git-sync-card")
+            .id("overview-git-card")
+            .debug_selector(|| "overview-git-card".into())
             .child(
                 h_flex()
                     .w_full()
                     .items_center()
-                    .justify_between()
-                    .gap_2()
-                    .child(
-                        h_flex()
-                            .flex_1()
-                            .min_w_0()
-                            .gap_1p5()
-                            .items_center()
-                            .flex_wrap()
-                            .child(
-                                Icon::new(gpui_kit::assets::IconName::GitBranch)
-                                    .size_3p5()
-                                    .text_color(cx.theme().primary),
-                            )
-                            .child(section_label(tr!("collab_tools_ui.git.card_title"), cx))
-                            .child(Tag::info().xsmall().child(branch))
-                            .when(is_detached, |r| {
-                                r.child(
-                                    Tag::warning()
-                                        .xsmall()
-                                        .child(tr!("git_workspace_ui.detached_head_badge")),
-                                )
-                            })
-                            .when(ahead > 0, |r| {
-                                r.child(
-                                    Tag::success()
-                                        .xsmall()
-                                        .child(tr!("collab_tools_ui.git.ahead", count = ahead)),
-                                )
-                            })
-                            .when(behind > 0, |r| {
-                                r.child(
-                                    Tag::warning()
-                                        .xsmall()
-                                        .child(tr!("collab_tools_ui.git.behind", count = behind)),
-                                )
-                            }),
-                    )
-                    .child(
-                        Button::new("overview-git-refresh")
-                            .ghost()
-                            .xsmall()
-                            .disabled(is_busy)
-                            .icon(Icon::new(IconName::RefreshCw).size_3p5())
-                            .accessibility_label(tr!("collab_tools_ui.git.refresh"))
-                            .tooltip(tr!("collab_tools_ui.git.refresh"))
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.git_fetch_and_refresh(cx);
-                            })),
-                    ),
-            )
-            .when(has_conflicts, |card| {
-                card.child(
-                    Alert::warning(
-                        "overview-git-conflicts",
-                        tr!("collab_tools_ui.git.conflicts_warning"),
-                    )
-                    .xsmall(),
-                )
-            })
-            .when_some(git.feedback.clone(), |card, feedback| {
-                let (is_ok, msg) = match feedback {
-                    Ok(m) => (true, m),
-                    Err(m) => (false, m),
-                };
-                let tone_color = if is_ok {
-                    cx.theme().success
-                } else {
-                    cx.theme().danger
-                };
-                card.child(
-                    h_flex()
-                        .id("overview-git-feedback")
-                        .w_full()
-                        .p_2()
-                        .gap_1p5()
-                        .items_center()
-                        .justify_between()
-                        .rounded(radius)
-                        .border_1()
-                        .border_color(tone_color.opacity(0.45))
-                        .bg(crate::ui::tint_bg(
-                            tone_color,
-                            0.10,
-                            cx.theme().background,
-                            cx,
-                        ))
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .text_xs()
-                                .text_color(cx.theme().foreground)
-                                .child(msg),
-                        )
-                        .child(
-                            Button::new("overview-git-feedback-dismiss")
-                                .ghost()
-                                .xsmall()
-                                .icon(IconName::Close)
-                                .accessibility_label(tr!("collab_tools_ui.git.dismiss"))
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.clear_overview_git_feedback(cx);
-                                })),
-                        ),
-                )
-            })
-            .child(changes_body)
-            .child(
-                h_flex()
-                    .w_full()
                     .gap_1p5()
-                    .items_center()
+                    .flex_wrap()
                     .child(
-                        div().flex_1().min_w_0().child(
-                            Input::new(&git.commit_input)
-                                .small()
-                                .disabled(is_busy || read_only)
-                                .aria_label(tr!("collab_tools_ui.git.commit_placeholder")),
-                        ),
+                        Icon::new(gpui_kit::assets::IconName::GitBranch)
+                            .size_3p5()
+                            .text_color(cx.theme().primary),
                     )
-                    .child(
-                        Button::new("overview-git-commit")
-                            .primary()
-                            .small()
-                            .disabled(
-                                is_busy
-                                    || read_only
-                                    || commit_empty
-                                    || entries.is_empty()
-                                    || has_conflicts,
-                            )
-                            .label(tr!("collab_tools_ui.git.commit"))
-                            .accessibility_label(tr!("collab_tools_ui.git.commit"))
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                this.git_commit_overview(window, cx);
-                            })),
-                    ),
+                    .child(section_label(tr!("git_workspace_ui.drawer_title"), cx))
+                    .child(Tag::info().xsmall().child(branch))
+                    .when(is_detached, |r| {
+                        r.child(
+                            Tag::warning()
+                                .xsmall()
+                                .child(tr!("git_workspace_ui.detached_head_badge")),
+                        )
+                    })
+                    .when(ahead > 0, |r| {
+                        r.child(
+                            Tag::success()
+                                .xsmall()
+                                .child(tr!("collab_tools_ui.git.ahead", count = ahead)),
+                        )
+                    })
+                    .when(behind > 0, |r| {
+                        r.child(
+                            Tag::warning()
+                                .xsmall()
+                                .child(tr!("collab_tools_ui.git.behind", count = behind)),
+                        )
+                    }),
             )
             .child(
                 h_flex()
                     .w_full()
+                    .items_center()
                     .gap_2()
-                    .child(
-                        Button::new("overview-git-pull")
-                            .outline()
-                            .xsmall()
-                            .flex_1()
-                            .disabled(is_busy || read_only || !can_pull)
-                            .icon(Icon::new(IconName::ArrowDown).size_3())
-                            .label(tr!("collab_tools_ui.git.pull"))
-                            .accessibility_label(pull_tooltip.clone())
-                            .tooltip(pull_tooltip)
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                this.git_pull_overview(window, cx);
-                            })),
-                    )
-                    .child(
-                        Button::new("overview-git-push")
-                            .outline()
-                            .xsmall()
-                            .flex_1()
-                            .disabled(is_busy || read_only || !can_push)
-                            .icon(Icon::new(IconName::ArrowUp).size_3())
-                            .label(push_label)
-                            .accessibility_label(push_tooltip.clone())
-                            .tooltip(push_tooltip)
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.git_push_overview(cx);
-                            })),
-                    ),
+                    .flex_wrap()
+                    .child(status_summary),
+            )
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(muted)
+                    .child(tr!("git_workspace_ui.overview_card_desc")),
+            )
+            .child(
+                Button::new("overview-open-git-drawer")
+                    .primary()
+                    .small()
+                    .w_full()
+                    .icon(Icon::new(gpui_kit::assets::IconName::GitBranch).size_3p5())
+                    .label(tr!("git_workspace_ui.overview_open_drawer"))
+                    .accessibility_label(tr!("git_workspace_ui.overview_open_drawer"))
+                    .debug_selector(|| "overview-open-git-drawer".into())
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        let tab = has_conflicts.then_some(GitDrawerTab::Changes);
+                        this.open_git_drawer(tab, window, cx);
+                    })),
             )
             .into_any_element()
     }

@@ -6654,12 +6654,7 @@ impl Workspace {
         }));
     }
 
-    /// Stages workspace changes, refreshes `CATALOG.md`, and commits them asynchronously.
-    pub(crate) fn git_commit_overview(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.git_commit_with_options(false, false, window, cx);
-    }
-
-    /// Commits changes from either the drawer/overview input or the TitleBar quick popover input,
+    /// Commits changes from either the drawer input or the TitleBar quick popover input,
     /// optionally pushing immediately after a successful commit.
     pub(crate) fn git_commit_with_options(
         &mut self,

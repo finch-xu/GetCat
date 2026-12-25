@@ -2871,3 +2871,5 @@ git_workspace_ui:
   err_invalid_remote_url: "Invalid Git remote URL: %{url}"
   err_command_failed: "Git %{cmd} failed: %{detail}"
   err_io: "Git I/O error: %{detail}"
+  overview_open_drawer: Open Git Drawer
+  overview_card_desc: Manage changes, diffs, commit history, and branches in the Git drawer.

@@ -19383,3 +19383,64 @@ fn git_no_remote_detached_head_input_preservation_workspace_switch_and_remote_br
         assert!(g.push_disabled_reason().is_some());
     });
 }
+
+#[gpui_kit::test]
+fn workspace_overview_git_section_opens_git_drawer(cx: &mut TestAppContext) {
+    use getcat_core::workspace::git::git_init_repo;
+
+    let (ws, cx, dir) = workspace_with_handle_in_root_window(cx);
+    cx.simulate_resize(size(px(1440.), px(900.)));
+    cx.update(|_, cx| {
+        ws.update(cx, |ws, cx| ws.open_workspace_overview(cx));
+    });
+    draw_window(cx);
+
+    // Non-Git default workspace does not show the dedicated Git section.
+    assert!(cx.debug_bounds("overview-git-card").is_none());
+    assert!(cx.debug_bounds("overview-open-git-drawer").is_none());
+
+    // Switch to a Git-backed external workspace and reopen Workspace Overview.
+    let repo_dir = dir.path().join("overview-git-repo");
+    git_init_repo(&repo_dir, "main", None).unwrap();
+    cx.update(|window, cx| {
+        crate::state::workspaces::create_external(
+            "Overview Git WS",
+            None,
+            &repo_dir,
+            ws.clone(),
+            window,
+            cx,
+        )
+        .unwrap();
+    });
+    wait_until(cx, |cx| {
+        cx.read(|app| ws.read(app).active_git_workspace_dir(app).is_some())
+    });
+    cx.update(|_, cx| {
+        ws.update(cx, |ws, cx| ws.open_workspace_overview(cx));
+    });
+    draw_window(cx);
+    cx.executor().advance_clock(Duration::from_millis(250));
+    draw_window(cx);
+
+    assert!(
+        cx.debug_bounds("overview-git-card").is_some(),
+        "Dedicated Git section should render in Workspace Overview for Git-backed workspaces"
+    );
+    let btn_bounds = cx
+        .debug_bounds("overview-open-git-drawer")
+        .expect("Open Git Drawer button should render in Workspace Overview");
+
+    cx.read(|app| assert!(!ws.read(app).is_git_drawer_open()));
+    cx.simulate_click(btn_bounds.center(), Modifiers::none());
+    draw_window(cx);
+    cx.executor().advance_clock(Duration::from_millis(220));
+    draw_window(cx);
+
+    cx.read(|app| {
+        assert!(
+            ws.read(app).is_git_drawer_open(),
+            "Clicking the dedicated Git button in Workspace Overview should open the Git drawer"
+        );
+    });
+}
