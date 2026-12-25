@@ -1219,14 +1219,68 @@ pub struct GitDirInspection {
     pub detected_project_entries: Vec<String>,
 }
 
-fn parse_remote_section_name(line: &str) -> Option<&str> {
+fn parse_remote_section_name(line: &str) -> Option<String> {
     let inner = line.strip_prefix('[')?.strip_suffix(']')?.trim();
     let (section, rest) = inner.split_once(char::is_whitespace)?;
     if !section.eq_ignore_ascii_case("remote") {
         return None;
     }
-    let rest = rest.trim();
-    rest.strip_prefix('"')?.strip_suffix('"')
+    let quoted = rest.trim().strip_prefix('"')?.strip_suffix('"')?;
+    let mut name = String::with_capacity(quoted.len());
+    let mut chars = quoted.chars();
+    while let Some(c) = chars.next() {
+        if c == '\\' {
+            if let Some(esc) = chars.next() {
+                name.push(esc);
+            }
+        } else {
+            name.push(c);
+        }
+    }
+    Some(name)
+}
+
+/// Decodes a `git-config(1)` value: strips leading horizontal whitespace, unquoted trailing
+/// whitespace and `#`/`;` inline comments, removes enclosing/inline double quotes, and unescapes
+/// `\\`, `\"`, `\n`, `\t`, and `\b`.
+fn parse_git_config_value(raw: &str) -> String {
+    let trimmed_start = raw.trim_start_matches([' ', '\t']);
+    let mut out = String::with_capacity(trimmed_start.len());
+    let mut chars = trimmed_start.chars();
+    let mut in_quotes = false;
+    let mut last_kept_len = 0;
+
+    while let Some(c) = chars.next() {
+        match c {
+            '\\' => {
+                let Some(esc) = chars.next() else {
+                    break;
+                };
+                match esc {
+                    '\\' => out.push('\\'),
+                    '"' => out.push('"'),
+                    'n' => out.push('\n'),
+                    't' => out.push('\t'),
+                    'b' => out.push('\x08'),
+                    other => out.push(other),
+                }
+                last_kept_len = out.len();
+            }
+            '"' => {
+                in_quotes = !in_quotes;
+                last_kept_len = out.len();
+            }
+            '#' | ';' if !in_quotes => break,
+            other => {
+                out.push(other);
+                if in_quotes || !matches!(other, ' ' | '\t') {
+                    last_kept_len = out.len();
+                }
+            }
+        }
+    }
+    out.truncate(last_kept_len);
+    out
 }
 
 fn read_origin_from_git_config(git_dir: &Path) -> Option<String> {
@@ -1256,14 +1310,14 @@ fn read_origin_from_git_config(git_dir: &Path) -> Option<String> {
             continue;
         }
         if line.starts_with('[') && line.ends_with(']') {
-            current_remote = parse_remote_section_name(line).map(str::to_string);
+            current_remote = parse_remote_section_name(line);
             continue;
         }
         if let Some(ref remote_name) = current_remote
             && let Some((k, v)) = line.split_once('=')
             && k.trim().eq_ignore_ascii_case("url")
         {
-            let url = v.trim().trim_matches('"').to_string();
+            let url = parse_git_config_value(v);
             if !url.is_empty() {
                 if remote_name == "origin" {
                     origin_url = Some(url.clone());
@@ -5023,5 +5077,65 @@ mod tests {
                 .unwrap();
         assert!(status.has_conflicts);
         assert_eq!(status.in_progress_op, GitInProgressOp::Rebase);
+    }
+
+    #[test]
+    fn read_origin_from_git_config_unescapes_windows_paths_and_quotes() {
+        let dir = tempfile::tempdir().unwrap();
+        let cfg_dir = dir.path().join("win-cfg/.git");
+        fs::create_dir_all(&cfg_dir).unwrap();
+
+        // Unquoted Windows drive path written by git remote add
+        fs::write(
+            cfg_dir.join("config"),
+            "[remote \"origin\"]\n\turl = C:\\\\Users\\\\RUNNER~1\\\\AppData\\\\Local\\\\Temp\\\\.tmpXWL4x7\\\\remote-b.git\n",
+        )
+        .unwrap();
+        assert_eq!(
+            read_origin_from_git_config(&cfg_dir).as_deref(),
+            Some(r"C:\Users\RUNNER~1\AppData\Local\Temp\.tmpXWL4x7\remote-b.git")
+        );
+
+        // Quoted Windows path with spaces and trailing inline comment
+        fs::write(
+            cfg_dir.join("config"),
+            "[remote \"origin\"]\n\turl = \"C:\\\\Program Files\\\\GetCat\\\\remote.git\" ; mirror\n",
+        )
+        .unwrap();
+        assert_eq!(
+            read_origin_from_git_config(&cfg_dir).as_deref(),
+            Some(r"C:\Program Files\GetCat\remote.git")
+        );
+
+        // Windows UNC path
+        fs::write(
+            cfg_dir.join("config"),
+            "[remote \"origin\"]\n\turl = \\\\\\\\server\\\\share\\\\repo.git\n",
+        )
+        .unwrap();
+        assert_eq!(
+            read_origin_from_git_config(&cfg_dir).as_deref(),
+            Some(r"\\server\share\repo.git")
+        );
+
+        // Quoted URL containing `#` must not be truncated as a comment
+        fs::write(
+            cfg_dir.join("config"),
+            "[remote \"origin\"]\n\turl = \"https://example.com/repo#frag\"\n",
+        )
+        .unwrap();
+        assert_eq!(
+            read_origin_from_git_config(&cfg_dir).as_deref(),
+            Some("https://example.com/repo#frag")
+        );
+
+        // Round-trip via real `git_init_repo` + `inspect_git_dir`
+        let win_style_repo = dir.path().join("win-roundtrip");
+        let win_remote = r"C:\Users\RUNNER~1\Temp\remote-b.git";
+        git_init_repo(&win_style_repo, "main", Some(win_remote)).unwrap();
+        assert_eq!(
+            inspect_git_dir(&win_style_repo).remote_origin.as_deref(),
+            Some(win_remote)
+        );
     }
 }

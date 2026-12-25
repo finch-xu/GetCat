@@ -38,7 +38,11 @@ impl Metrics {
             .map(|t| self.duration_ms.saturating_sub(t))
             .filter(|ms| *ms > 0)
             .unwrap_or(self.duration_ms);
-        (generating > 0).then(|| tokens as f64 * 1000.0 / generating as f64)
+        if generating > 0 {
+            Some(tokens as f64 * 1000.0 / generating as f64)
+        } else {
+            None
+        }
     }
 
     /// Renders reasoning (when present) followed by answer text as Markdown.

@@ -43,6 +43,7 @@ fn is_test_scheduler(cx: &App) -> bool {
 
 /// Applies a new [`SystemAccessibility`] snapshot, updating the active theme and refreshing
 /// windows whenever any flag changed. Exposed for tests to simulate OS toggles deterministically.
+#[cfg(any(target_os = "macos", test))]
 pub fn apply_snapshot(next: SystemAccessibility, cx: &mut App) {
     let prev = state(cx);
     if prev == next && cx.has_global::<SystemAccessibility>() {

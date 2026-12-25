@@ -18661,6 +18661,7 @@ fn git_branch_create_checkout_discard_pull_and_conflict_ops_do_not_reenter_works
     );
     run_git(&peer_dir, &["config", "user.name", "Peer"]);
     run_git(&peer_dir, &["config", "user.email", "peer@getcat.local"]);
+    run_git(&peer_dir, &["config", "core.autocrlf", "false"]);
     std::fs::write(peer_dir.join("CATALOG.md"), "# Remote Catalog v2\n").unwrap();
     run_git(&peer_dir, &["add", "CATALOG.md"]);
     run_git(&peer_dir, &["commit", "-m", "peer update catalog"]);
@@ -18865,6 +18866,7 @@ fn git_push_new_branch_without_upstream_and_commit_push_partial_failure(cx: &mut
     );
     run_git(&peer_dir, &["config", "user.name", "Peer"]);
     run_git(&peer_dir, &["config", "user.email", "peer@getcat.local"]);
+    run_git(&peer_dir, &["config", "core.autocrlf", "false"]);
     std::fs::write(peer_dir.join("PEER.md"), "remote change\n").unwrap();
     run_git(&peer_dir, &["add", "PEER.md"]);
     run_git(&peer_dir, &["commit", "-m", "peer commit"]);
@@ -18939,6 +18941,7 @@ fn git_rebase_keep_local_vs_take_remote_and_merge_conflict_continue_abort(cx: &m
     git_init_repo(&repo_dir, "main", Some(&bare_url)).unwrap();
     run_git(&repo_dir, &["config", "user.name", "GetCat Tester"]);
     run_git(&repo_dir, &["config", "user.email", "tester@getcat.local"]);
+    run_git(&repo_dir, &["config", "core.autocrlf", "false"]);
     std::fs::write(repo_dir.join("CATALOG.md"), "# Base Catalog\n").unwrap();
     run_git(&repo_dir, &["add", "CATALOG.md"]);
     run_git(&repo_dir, &["commit", "-m", "base catalog"]);
@@ -18973,6 +18976,7 @@ fn git_rebase_keep_local_vs_take_remote_and_merge_conflict_continue_abort(cx: &m
     );
     run_git(&peer_dir, &["config", "user.name", "Peer"]);
     run_git(&peer_dir, &["config", "user.email", "peer@getcat.local"]);
+    run_git(&peer_dir, &["config", "core.autocrlf", "false"]);
     std::fs::write(peer_dir.join("CATALOG.md"), "# Remote Catalog v2\n").unwrap();
     run_git(&peer_dir, &["add", "CATALOG.md"]);
     run_git(&peer_dir, &["commit", "-m", "remote catalog"]);
@@ -19010,7 +19014,9 @@ fn git_rebase_keep_local_vs_take_remote_and_merge_conflict_continue_abort(cx: &m
         })
     });
     assert_eq!(
-        std::fs::read_to_string(repo_dir.join("CATALOG.md")).unwrap(),
+        std::fs::read_to_string(repo_dir.join("CATALOG.md"))
+            .unwrap()
+            .replace("\r\n", "\n"),
         "# Local Catalog v2\n",
         "Keep Local during rebase must preserve local changes"
     );
@@ -19053,7 +19059,9 @@ fn git_rebase_keep_local_vs_take_remote_and_merge_conflict_continue_abort(cx: &m
         })
     });
     assert_eq!(
-        std::fs::read_to_string(repo_dir.join("CATALOG.md")).unwrap(),
+        std::fs::read_to_string(repo_dir.join("CATALOG.md"))
+            .unwrap()
+            .replace("\r\n", "\n"),
         "# Remote Catalog v2\n",
         "Take Remote during rebase must take remote changes"
     );
@@ -19139,7 +19147,9 @@ fn git_rebase_keep_local_vs_take_remote_and_merge_conflict_continue_abort(cx: &m
         })
     });
     assert_eq!(
-        std::fs::read_to_string(repo_dir.join("CATALOG.md")).unwrap(),
+        std::fs::read_to_string(repo_dir.join("CATALOG.md"))
+            .unwrap()
+            .replace("\r\n", "\n"),
         "# Main Branch Catalog\n"
     );
     cx.update(|window, cx| {
