@@ -18205,6 +18205,26 @@ fn git_capsule_and_rail_button_appear_only_for_git_external_workspace(cx: &mut T
         cx.debug_bounds("rail-git").is_some(),
         "Git button should render in the left rail for Git-backed workspaces"
     );
+
+    // Regression: external Git-backed workspaces whose registry entry has `sync: None`
+    // (e.g. `.git` initialized after creation or pre-existing external folders) must still
+    // surface Git controls in both the titlebar and left rail.
+    cx.update(|_window, cx| {
+        let handle = cx.global_mut::<crate::state::workspaces::WorkspacesHandle>();
+        let active_id = handle.registry.active_workspace_id.unwrap();
+        let entry = handle.registry.get_mut(active_id).unwrap();
+        entry.sync = getcat_core::workspace::WorkspaceSyncConfig::None;
+    });
+    draw_window(cx);
+    cx.read(|app| assert!(ws.read(app).active_git_workspace_dir(app).is_some()));
+    assert!(
+        cx.debug_bounds("titlebar-git-capsule").is_some(),
+        "Git capsule should stay visible for external Git repos with sync=None"
+    );
+    assert!(
+        cx.debug_bounds("rail-git").is_some(),
+        "Git rail button should stay visible for external Git repos with sync=None"
+    );
 }
 
 #[gpui_kit::test]

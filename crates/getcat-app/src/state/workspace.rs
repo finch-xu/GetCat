@@ -6369,14 +6369,15 @@ impl Workspace {
     }
 
     /// Returns the shared workspace directory if the active workspace is an external Git-backed folder
-    /// with Git integration enabled (`WorkspaceSyncConfig::GitWatch`).
+    /// (excluding S3/WebDAV remote-synced workspaces, while still supporting external folders whose
+    /// `sync` config is `None` because `.git` was initialized or attached separately).
     pub(crate) fn active_git_workspace_dir(&self, cx: &App) -> Option<PathBuf> {
         let h = workspaces::handle(cx)?;
         let active = h.registry.active()?;
         if !matches!(active.storage, WorkspaceStorage::External { .. }) {
             return None;
         }
-        if !matches!(active.sync, WorkspaceSyncConfig::GitWatch) {
+        if matches!(active.sync, WorkspaceSyncConfig::Remote(_)) {
             return None;
         }
         h.git_branch.as_ref()?;
