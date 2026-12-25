@@ -4936,12 +4936,18 @@ mod tests {
 
         // Create unpushed commit on `feat/unpushed`, then switch back to `main`
         git_create_branch(&ws, "feat/unpushed", None).unwrap();
-        fs::write(ws.join(" lead -> arrow.json"), "{}\n").unwrap();
+        // `>` is reserved on Windows NTFS; keep ` -> ` rename-separator coverage on Unix while
+        // still testing leading-space + multi-space `-z` path parsing on Windows.
+        #[cfg(not(windows))]
+        let tricky_name = " lead -> arrow.json";
+        #[cfg(windows)]
+        let tricky_name = " lead -- space.json";
+        fs::write(ws.join(tricky_name), "{}\n").unwrap();
         let unpushed_sha =
             git_commit_workspace(&ws, "Demo", &Collections::default(), &[], "unpushed commit")
                 .unwrap();
 
-        // Verify git_commit_detail preserves leading spaces and ` -> ` via -z
+        // Verify git_commit_detail preserves leading spaces (and ` -> ` on Unix) via -z
         let detail = git_commit_detail(
             &ws,
             &unpushed_sha,
@@ -4951,11 +4957,8 @@ mod tests {
         )
         .unwrap();
         assert!(
-            detail
-                .entries
-                .iter()
-                .any(|e| e.rel_path == " lead -> arrow.json"),
-            "expected exact path with leading space and arrow, got {:?}",
+            detail.entries.iter().any(|e| e.rel_path == tricky_name),
+            "expected exact path {tricky_name:?}, got {:?}",
             detail.entries
         );
 
