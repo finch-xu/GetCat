@@ -126,9 +126,11 @@ impl RequestSection {
         RequestSection::Docs,
         RequestSection::Settings,
     ];
+    #[cfg(test)]
     pub fn index(self) -> usize {
         Self::ALL.iter().position(|s| *s == self).unwrap_or(0)
     }
+    #[cfg(test)]
     pub fn from_index(ix: usize) -> Self {
         Self::ALL.get(ix).copied().unwrap_or(RequestSection::Params)
     }
@@ -406,6 +408,38 @@ pub(crate) struct WsDetailKey {
 pub struct SendPulse(pub u64);
 
 impl Global for SendPulse {}
+
+/// Bumped whenever any tab crosses a layout breakpoint that affects workspace chrome
+/// (such as `NARROW_PANE_WIDTH` for the tool-rail split toggle).
+#[derive(Default)]
+pub struct PaneLayoutPulse(pub u64);
+
+impl Global for PaneLayoutPulse {}
+
+/// Responsive density tier of the URL bar based on the tab's measured pane width.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum UrlBarDensity {
+    Normal,
+    Compact,
+    Tight,
+}
+
+/// Below this pane width, the URL bar drops secondary chrome (shortcut badge, default Auto label)
+/// so the URL text field keeps comfortable editing room.
+pub(crate) const URL_BAR_COMPACT_WIDTH: f32 = 680.;
+/// Below this pane width, the Save split button folds into a single menu trigger and the HTTP
+/// options suffix moves into that menu.
+pub(crate) const URL_BAR_TIGHT_WIDTH: f32 = 520.;
+
+pub(crate) fn url_bar_density_for(width: f32) -> UrlBarDensity {
+    if width <= 0. || width >= URL_BAR_COMPACT_WIDTH {
+        UrlBarDensity::Normal
+    } else if width >= URL_BAR_TIGHT_WIDTH {
+        UrlBarDensity::Compact
+    } else {
+        UrlBarDensity::Tight
+    }
+}
 
 /// Bumped whenever something that counts as "running" starts or stops (a request goes in flight
 /// or finishes, a WebSocket / MCP session opens or closes, diagnostics start or stop). The
@@ -749,6 +783,9 @@ pub struct RequestTab {
     focus_handle: FocusHandle,
     /// Width of the pane this tab was last drawn in; written during prepaint.
     pane_width: Rc<Cell<f32>>,
+    /// Width of the request pane card inside this tab; written during prepaint so section tabs
+    /// can fold deterministically into a "More" menu when squeezed (e.g., side-by-side split).
+    request_pane_width: Rc<Cell<f32>>,
     _subs: Vec<Subscription>,
 }
 
@@ -985,6 +1022,7 @@ impl RequestTab {
             heap_trim_task: None,
             focus_handle: cx.focus_handle(),
             pane_width: Rc::new(Cell::new(0.)),
+            request_pane_width: Rc::new(Cell::new(0.)),
             _subs: subs,
         };
         let pool = cx.default_global::<super::buffer::ProtocolPool>();
@@ -4304,19 +4342,70 @@ impl RequestTab {
         }
     }
 
-    /// Zero-size probe that records the pane width during prepaint. Crossing the narrow threshold
-    /// schedules one re-render (writing a `Cell` never notifies by itself).
+    /// True when the user prefers side-by-side layout but this pane is currently auto-stacked
+    /// top/bottom because its width is below `NARROW_PANE_WIDTH`.
+    pub fn is_auto_stacked(&self) -> bool {
+        self.split == SplitDirection::Horizontal && is_narrow_pane(self.pane_width.get())
+    }
+
+    pub(crate) fn url_bar_density(&self) -> UrlBarDensity {
+        url_bar_density_for(self.pane_width.get())
+    }
+
+    pub(crate) fn request_pane_width(&self) -> f32 {
+        self.request_pane_width.get()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_pane_width_for_test(&self, width: f32) {
+        self.pane_width.set(width);
+    }
+
+    /// Zero-size probe measuring the request card width so section tabs fold into a "More"
+    /// dropdown cleanly when the request pane is narrow.
+    pub(crate) fn measure_request_pane_width(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let width = self.request_pane_width.clone();
+        let weak = cx.entity().downgrade();
+        canvas(
+            move |bounds, window, cx| {
+                let next: f32 = bounds.size.width.into();
+                let prev_tier = crate::ui::request_pane::request_sections_tier(width.get());
+                let next_tier = crate::ui::request_pane::request_sections_tier(next);
+                width.set(next);
+                if prev_tier != next_tier {
+                    let weak = weak.clone();
+                    window.defer(cx, move |_, cx| {
+                        let _ = weak.update(cx, |_, cx| cx.notify());
+                    });
+                }
+            },
+            |_, _, _, _| {},
+        )
+        .absolute()
+        .top_0()
+        .left_0()
+        .size_full()
+    }
+
+    /// Zero-size probe that records the pane width during prepaint. Crossing the narrow or
+    /// URL-bar density thresholds schedules one re-render (writing a `Cell` never notifies by
+    /// itself) and notifies the workspace when the auto-split state changes.
     fn measure_pane_width(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let width = self.pane_width.clone();
         let weak = cx.entity().downgrade();
         canvas(
             move |bounds, window, cx| {
                 let next: f32 = bounds.size.width.into();
-                let was_narrow = is_narrow_pane(width.get());
+                let prev = width.get();
+                let narrow_changed = is_narrow_pane(prev) != is_narrow_pane(next);
+                let density_changed = url_bar_density_for(prev) != url_bar_density_for(next);
                 width.set(next);
-                if was_narrow != is_narrow_pane(next) {
+                if narrow_changed || density_changed {
                     let weak = weak.clone();
                     window.defer(cx, move |_, cx| {
+                        if narrow_changed {
+                            cx.default_global::<PaneLayoutPulse>().0 += 1;
+                        }
                         let _ = weak.update(cx, |_, cx| cx.notify());
                     });
                 }

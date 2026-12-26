@@ -19,6 +19,7 @@ use gpui_kit::component::{
     button::{Button, ButtonVariants},
     h_flex,
     input::Escape,
+    menu::{DropdownMenu as _, PopupMenuItem},
     scroll::ScrollableElement as _,
     v_flex,
 };
@@ -416,10 +417,63 @@ impl Workspace {
         )
     }
 
-    /// 请求 / 响应分栏切换：一个按钮，图标画的是**当前**布局，点一下换成另一种；
-    /// 名字说的是点下去会发生什么（「切换为上下布局」），不用先读懂图标。
-    fn render_split_toggle(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let (icon, label, next) = match self.split() {
+    /// 请求 / 响应分栏切换：宽屏下保持一键切换（图标画当前布局、名称说点下去会变成哪种）；
+    /// 当焦点面板窄于 `NARROW_PANE_WIDTH` 而强制自动上下排列时，按钮同步展示实际的上下布局图标
+    /// 与「自动上下」说明，点击弹出菜单允许调整宽屏偏好，避免用户点击后误以为按钮失灵。
+    fn render_split_toggle(&self, cx: &mut Context<Self>) -> AnyElement {
+        let pref = self.split();
+        let auto_stacked = self.active_tab().read(cx).is_auto_stacked();
+        if auto_stacked {
+            let label = tr!("tools.layout_auto_vertical");
+            let ws = cx.entity().downgrade();
+            let btn = Button::new("split-toggle")
+                .ghost()
+                .icon(Icon::new(IconName::PanelBottom).size_4())
+                .accessibility_label(label.clone())
+                .tooltip(label)
+                .dropdown_menu(move |menu, _, _| {
+                    let ws_h = ws.clone();
+                    let ws_v = ws.clone();
+                    menu.item(PopupMenuItem::new(tr!("tools.layout_auto_reason")).disabled(true))
+                        .separator()
+                        .item(
+                            PopupMenuItem::new(tr!("tools.layout_pref_horizontal"))
+                                .checked(pref == SplitDirection::Horizontal)
+                                .on_click(move |_, _, cx| {
+                                    if let Some(ws) = ws_h.upgrade() {
+                                        ws.update(cx, |ws, cx| {
+                                            ws.set_split(SplitDirection::Horizontal, cx)
+                                        });
+                                    }
+                                }),
+                        )
+                        .item(
+                            PopupMenuItem::new(tr!("tools.layout_pref_vertical"))
+                                .checked(pref == SplitDirection::Vertical)
+                                .on_click(move |_, _, cx| {
+                                    if let Some(ws) = ws_v.upgrade() {
+                                        ws.update(cx, |ws, cx| {
+                                            ws.set_split(SplitDirection::Vertical, cx)
+                                        });
+                                    }
+                                }),
+                        )
+                });
+            return div()
+                .relative()
+                .child(btn)
+                .child(
+                    div()
+                        .absolute()
+                        .top_1()
+                        .right_1()
+                        .size_1p5()
+                        .rounded_full_style(cx)
+                        .bg(cx.theme().muted_foreground),
+                )
+                .into_any_element();
+        }
+        let (icon, label, next) = match pref {
             SplitDirection::Horizontal => (
                 IconName::PanelRight,
                 tr!("tools.layout_to_vertical"),
@@ -437,5 +491,6 @@ impl Workspace {
             .accessibility_label(label.clone())
             .tooltip(label)
             .on_click(cx.listener(move |this, _, _, cx| this.set_split(next, cx)))
+            .into_any_element()
     }
 }

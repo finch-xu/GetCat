@@ -84,6 +84,10 @@ tools:
   update_available_tooltip: Abre Acerca de para revisar e instalar
   layout_to_vertical: Cambiar a diseño superior / inferior
   layout_to_horizontal: Cambiar a diseño en paralelo
+  layout_auto_vertical: "Superior / inferior auto · ancho limitado (preferencia ancha: paralelo)"
+  layout_auto_reason: Panel menor de 760 px — apilado automáticamente
+  layout_pref_horizontal: "Preferencia pantalla ancha: En paralelo"
+  layout_pref_vertical: "Preferencia pantalla ancha: Superior / inferior"
   rail_aria: Barra de herramientas
   global_headers:
     title: Encabezados globales
@@ -498,6 +502,7 @@ url_bar:
   save_tooltip: Guardar solicitud
   more_tooltip: Más acciones
   duplicate_tab: Duplicar pestaña
+  request_settings: Ajustes de solicitud…
   http_version_auto: Automático
   http_version_auto_hint: Automático (negociar mediante ALPN)
   unresolved_vars: "Variables sin definir: %{names}"
@@ -611,6 +616,8 @@ request:
   auth_overridden_hint: Los encabezados ya definen "%{header}"; ese encabezado tiene prioridad sobre Autenticación
   section_ops: Pre/Post
   section_scripts: Scripts
+  more_sections: Más
+  more_sections_with_count: Más (%{count})
 scripts:
   pre_tab: Pre-solicitud
   post_tab: Post-respuesta

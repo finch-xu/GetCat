@@ -84,6 +84,10 @@ tools:
   update_available_tooltip: Open About to review and install
   layout_to_vertical: Switch to top / bottom layout
   layout_to_horizontal: Switch to side-by-side layout
+  layout_auto_vertical: "Auto top / bottom · limited width (wide preference: side-by-side)"
+  layout_auto_reason: Pane narrower than 760 px — stacked top / bottom automatically
+  layout_pref_horizontal: "Wide-screen preference: Side-by-side"
+  layout_pref_vertical: "Wide-screen preference: Top / bottom"
   rail_aria: Tools rail
   global_headers:
     title: Global Headers
@@ -498,6 +502,7 @@ url_bar:
   save_tooltip: Save request
   more_tooltip: More actions
   duplicate_tab: Duplicate tab
+  request_settings: Request settings…
   http_version_auto: Auto
   http_version_auto_hint: Auto (negotiate via ALPN)
   unresolved_vars: "Undefined variables: %{names}"
@@ -611,6 +616,8 @@ request:
   auth_overridden_hint: Headers already defines "%{header}"; that header takes precedence over Auth
   section_ops: Pre/Post
   section_scripts: Scripts
+  more_sections: More
+  more_sections_with_count: More (%{count})
 scripts:
   pre_tab: Pre-request
   post_tab: Post-response

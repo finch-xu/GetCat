@@ -84,6 +84,10 @@ tools:
   update_available_tooltip: „Über“ öffnen, um zu prüfen und zu installieren
   layout_to_vertical: Zu Oben-/Unten-Layout wechseln
   layout_to_horizontal: Zu Nebeneinander-Layout wechseln
+  layout_auto_vertical: "Auto Oben/Unten · wenig Platz (Breitbild-Vorgabe: Nebeneinander)"
+  layout_auto_reason: Bereich schmaler als 760 px — automatisch übereinander angeordnet
+  layout_pref_horizontal: "Breitbild-Vorgabe: Nebeneinander"
+  layout_pref_vertical: "Breitbild-Vorgabe: Oben / Unten"
   rail_aria: Werkzeugleiste
   global_headers:
     title: Globale Header
@@ -498,6 +502,7 @@ url_bar:
   save_tooltip: Anfrage speichern
   more_tooltip: Weitere Aktionen
   duplicate_tab: Tab duplizieren
+  request_settings: Anfrage-Einstellungen…
   http_version_auto: Auto
   http_version_auto_hint: Auto (Aushandlung über ALPN)
   unresolved_vars: "Undefinierte Variablen: %{names}"
@@ -611,6 +616,8 @@ request:
   auth_overridden_hint: In den Headern ist "%{header}" bereits definiert; dieser Header hat Vorrang vor Auth
   section_ops: Pre/Post
   section_scripts: Skripte
+  more_sections: Mehr
+  more_sections_with_count: Mehr (%{count})
 scripts:
   pre_tab: Pre-Request
   post_tab: Post-Response

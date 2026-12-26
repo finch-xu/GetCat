@@ -84,6 +84,10 @@ tools:
   update_available_tooltip: Ouvrez « À propos » pour la consulter et l’installer
   layout_to_vertical: Passer à la disposition haut / bas
   layout_to_horizontal: Passer à la disposition côte à côte
+  layout_auto_vertical: "Haut / bas auto · espace limité (préférence écran large : côte à côte)"
+  layout_auto_reason: Panneau inférieur à 760 px — empilé automatiquement
+  layout_pref_horizontal: "Préférence écran large : côte à côte"
+  layout_pref_vertical: "Préférence écran large : haut / bas"
   rail_aria: Barre d’outils
   global_headers:
     title: En-têtes globaux
@@ -498,6 +502,7 @@ url_bar:
   save_tooltip: Enregistrer la requête
   more_tooltip: Plus d’actions
   duplicate_tab: Dupliquer l’onglet
+  request_settings: Paramètres de la requête…
   http_version_auto: Auto
   http_version_auto_hint: Auto (négociée via ALPN)
   unresolved_vars: "Variables non définies : %{names}"
@@ -611,6 +616,8 @@ request:
   auth_overridden_hint: L’en-tête « %{header} » est déjà défini dans Headers et sera prioritaire
   section_ops: Pré/Post
   section_scripts: Scripts
+  more_sections: Plus
+  more_sections_with_count: Plus (%{count})
 scripts:
   pre_tab: Pré-requête
   post_tab: Post-réponse

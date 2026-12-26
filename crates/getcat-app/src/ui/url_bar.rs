@@ -14,7 +14,7 @@ use gpui_kit::*;
 
 use crate::i18n::tr;
 use crate::state::collections;
-use crate::state::request_tab::{RequestTab, UrlKindHint};
+use crate::state::request_tab::{RequestSection, RequestTab, UrlBarDensity, UrlKindHint};
 use crate::state::response::ResponseState;
 use crate::ui::request_options::render_request_options;
 use crate::ui::text::{prepare_error_line, unresolved_vars_line};
@@ -103,6 +103,10 @@ impl RequestTab {
         let this = cx.entity().downgrade();
         let options_owner = this.clone();
         let options = self.options.clone();
+        let density = self.url_bar_density();
+        let show_send_shortcut = density == UrlBarDensity::Normal;
+        let compact_options = density == UrlBarDensity::Compact;
+        let tight_url_bar = density == UrlBarDensity::Tight;
         // 取消请求不是破坏性提交：按设计指南用 outline，danger 只留给删除类动作
         //
         // 发送中按钮原位换成「转圈 + 取消 · 实时耗时」：一眼看出还在等、等了多久，点一下就停。
@@ -178,9 +182,12 @@ impl RequestTab {
                 .large()
                 .label(tr!("url_bar.send"))
                 .icon(IconName::Play)
-                // 快捷键直接写在按钮上：它是这一行最常用的动作，不该藏进 tooltip
-                .when_some(send_shortcut_label(cx), |btn, label| {
-                    btn.child(div().text_xs().opacity(0.75).child(label))
+                // 快捷键直接写在按钮上：它是这一行最常用的动作，不该藏进 tooltip；
+                // 窄面板下先省掉快捷键字样，把宽度留给 URL 文本区。
+                .when(show_send_shortcut, |btn| {
+                    btn.when_some(send_shortcut_label(cx), |btn, label| {
+                        btn.child(div().text_xs().opacity(0.75).child(label))
+                    })
                 })
                 .on_click(cx.listener(|this, _, window, cx| this.send(window, cx)))
                 .into_any_element()
@@ -237,7 +244,7 @@ impl RequestTab {
                                         .appearance(false)
                                         .cleanable(true)
                                         .aria_label(tr!("url_bar.url_aria"));
-                                    if hide_http_options {
+                                    if hide_http_options || tight_url_bar {
                                         input
                                     } else {
                                         // 请求选项贴在输入框内的最右侧。Input 会把 cleanable
@@ -245,6 +252,7 @@ impl RequestTab {
                                         input.suffix(render_request_options(
                                             options_owner.clone(),
                                             options,
+                                            compact_options,
                                             cx,
                                         ))
                                     }
@@ -269,7 +277,70 @@ impl RequestTab {
                     )
                     // 发送在前：它才是这一行的主操作，主按钮紧贴 URL 更顺手
                     .child(action_button)
-                    .child(
+                    .child(if tight_url_bar {
+                        // In tight panes fold Save + secondary actions into one compact trigger so
+                        // the URL text area keeps readable space without wrapping onto a second row.
+                        let save_focus = self.focus_handle(cx);
+                        let this = this.clone();
+                        let show_settings_item = !hide_http_options;
+                        div()
+                            .debug_selector(|| "save-request".into())
+                            .child(
+                                Button::new("save-more")
+                                    .outline()
+                                    .large()
+                                    .label(tr!("url_bar.save"))
+                                    .dropdown_caret(true)
+                                    .accessibility_label(tr!("url_bar.save_tooltip"))
+                                    .tooltip(tr!("url_bar.more_tooltip"))
+                                    .dropdown_menu(move |menu, _, _| {
+                                        let save_focus = save_focus.clone();
+                                        let dup_this = this.clone();
+                                        let settings_this = this.clone();
+                                        let menu = menu
+                                            .item(PopupMenuItem::new(tr!("url_bar.save")).on_click(
+                                                move |_, window, cx| {
+                                                    save_focus.dispatch_action(
+                                                        &SaveRequest,
+                                                        window,
+                                                        cx,
+                                                    );
+                                                },
+                                            ))
+                                            .item(
+                                                PopupMenuItem::new(tr!("url_bar.duplicate_tab"))
+                                                    .on_click(move |_, window, cx| {
+                                                        if let Some(tab) = dup_this.upgrade() {
+                                                            tab.update(cx, |t, cx| {
+                                                                t.focus_url(window, cx)
+                                                            });
+                                                        }
+                                                        window.dispatch_action(
+                                                            Box::new(DuplicateTab),
+                                                            cx,
+                                                        );
+                                                    }),
+                                            );
+                                        if show_settings_item {
+                                            menu.separator().item(
+                                                PopupMenuItem::new(tr!("url_bar.request_settings"))
+                                                    .on_click(move |_, _, cx| {
+                                                        if let Some(tab) = settings_this.upgrade() {
+                                                            tab.update(cx, |t, cx| {
+                                                                t.request_section =
+                                                                    RequestSection::Settings;
+                                                                cx.notify();
+                                                            });
+                                                        }
+                                                    }),
+                                            )
+                                        } else {
+                                            menu
+                                        }
+                                    }),
+                            )
+                            .into_any_element()
+                    } else {
                         // 保存做成 split button：左半按下即保存，右半只管展开菜单。
                         // dropdown_menu 会把整个 Button 包成 popover 触发器，两半
                         // 因此必须是独立按钮，去掉相接侧的圆角拼成一体。
@@ -300,6 +371,7 @@ impl RequestTab {
                                     .large()
                                     .rounded_l_none()
                                     .dropdown_caret(true)
+                                    .accessibility_label(tr!("url_bar.more_tooltip"))
                                     .tooltip(tr!("url_bar.more_tooltip"))
                                     .dropdown_menu(move |menu, _, _| {
                                         let this = this.clone();
@@ -321,8 +393,9 @@ impl RequestTab {
                                                 }),
                                         )
                                     }),
-                            ),
-                    ),
+                            )
+                            .into_any_element()
+                    }),
             )
             .when_some(self.prepare_error.as_ref(), |v, err| {
                 v.child(

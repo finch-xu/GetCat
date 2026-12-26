@@ -73,7 +73,8 @@ use crate::state::mcp::{CallState, McpPhase};
 use crate::state::oauth;
 use crate::state::palette::{Candidate, PaletteCommand, PaletteGroup, PaletteItem};
 use crate::state::request_tab::{
-    ActivityPulse, CompletedRequest, ExampleAction, ExampleActionQueue, RequestTab, SendPulse,
+    ActivityPulse, CompletedRequest, ExampleAction, ExampleActionQueue, PaneLayoutPulse,
+    RequestTab, SendPulse,
 };
 use crate::state::response::ResponseState;
 use crate::state::runner::RunPhase;
@@ -120,6 +121,27 @@ pub const SIDEBAR_DEFAULT_WIDTH: f32 = 360.;
 pub(crate) const SIDEBAR_MIN_WIDTH: f32 = 280.;
 /// 侧栏可拖拽的最大宽度（spec §4.3）。
 pub(crate) const SIDEBAR_MAX_WIDTH: f32 = 560.;
+/// Minimum width reserved for the main editor pane beside a docked sidebar so the URL bar can
+/// still show method, ~240 px of URL text, and primary actions without clipping.
+pub(crate) const MIN_DOCKED_MAIN_WIDTH: f32 = 480.;
+
+/// Returns `true` when docking the sidebar at `sidebar_width` inside `middle_width` would leave
+/// less than [`MIN_DOCKED_MAIN_WIDTH`] for the request editor, so the sidebar should open as an
+/// overlay instead.
+pub(crate) fn sidebar_uses_overlay(middle_width: f32, sidebar_width: f32) -> bool {
+    middle_width > 0. && (middle_width - sidebar_width) < MIN_DOCKED_MAIN_WIDTH
+}
+
+/// Computes the rendered width of the overlay sidebar while preserving the user's preferred width
+/// for when the window widens again.
+pub(crate) fn overlay_sidebar_width(middle_width: f32, preferred: f32) -> f32 {
+    let clamped = preferred.clamp(SIDEBAR_MIN_WIDTH, SIDEBAR_MAX_WIDTH);
+    if middle_width > 0. {
+        clamped.min((middle_width - 24.).max(SIDEBAR_MIN_WIDTH.min(middle_width)))
+    } else {
+        clamped
+    }
+}
 
 /// 标签栏箭头一次滚动的距离，约一个标签宽（标签上限 200 px）。
 const TAB_SCROLL_STEP: f32 = 180.;
@@ -498,6 +520,11 @@ pub struct Workspace {
     pub(crate) overview_open_seq: u64,
     /// 用户拖出来的侧栏宽度；None 用默认值。
     sidebar_width: Option<f32>,
+    /// Measured width of the middle workspace region between left and right fixed rails.
+    middle_width: Rc<Cell<f32>>,
+    /// Focus handle and previous focus target when the sidebar opens as a narrow-window overlay.
+    pub(crate) sidebar_overlay_focus: FocusHandle,
+    sidebar_overlay_prev_focus: Option<WeakFocusHandle>,
     sidebar_state: Entity<ResizableState>,
     /// 首帧之后把 panel 的尺寸偏好归还为 None（见 [`Self::reset_workspace_panels`]）。
     ///
@@ -851,6 +878,9 @@ impl Workspace {
             overview_git,
             overview_open_seq: 0,
             sidebar_width: state.sidebar_width,
+            middle_width: Rc::new(Cell::new(0.)),
+            sidebar_overlay_focus: cx.focus_handle(),
+            sidebar_overlay_prev_focus: None,
             sidebar_state: cx.new(|_| ResizableState::default()),
             panels_normalize_pending: true,
             theme: state.theme,
@@ -1206,6 +1236,9 @@ impl Workspace {
         // 任意 Tab 发出请求 → 重绘图标栏，让 logo 晃一下（见 `ui::sidebar::render_logo`）
         ws._subs
             .push(cx.observe_global::<SendPulse>(|_, cx| cx.notify()));
+        // Re-render workspace chrome (e.g. tool-rail split indicator) when a tab crosses narrow threshold.
+        ws._subs
+            .push(cx.observe_global::<PaneLayoutPulse>(|_, cx| cx.notify()));
         // 任意 Tab 完成请求（成功或非取消失败）→ 追加进历史记录并落盘。
         // 必须用 `try_global` 只读借出 + `RefCell::borrow_mut` 排空；不能用 `default_global` /
         // `global_mut`，否则 GPUI 会把全局再次标脏，导致 `observe_global` 无限自触发。
@@ -1509,6 +1542,22 @@ impl Workspace {
         crate::ui::workspace_dialog::open_workspaces_dialog(cx.entity(), tab, window, cx);
     }
 
+    /// Effective preferred sidebar width (clamped to valid drag bounds).
+    pub(crate) fn preferred_sidebar_width(&self) -> f32 {
+        self.sidebar_width
+            .unwrap_or(SIDEBAR_DEFAULT_WIDTH)
+            .clamp(SIDEBAR_MIN_WIDTH, SIDEBAR_MAX_WIDTH)
+    }
+
+    /// True when the workspace middle area is too narrow to dock the sidebar beside the URL bar.
+    pub(crate) fn sidebar_uses_overlay(&self) -> bool {
+        sidebar_uses_overlay(self.middle_width.get(), self.preferred_sidebar_width())
+    }
+
+    pub(crate) fn sidebar_overlay_width(&self) -> f32 {
+        overlay_sidebar_width(self.middle_width.get(), self.preferred_sidebar_width())
+    }
+
     /// 图标栏点击：点当前展开的功能 → 收起；点别的（或收起状态下点任一个）→ 展开并切到它。
     pub fn open_sidebar_section(&mut self, section: SidebarSection, cx: &mut Context<Self>) {
         if !self.sidebar_collapsed && self.sidebar_section == section {
@@ -1521,6 +1570,90 @@ impl Workspace {
         self.sync_activity_ticker(cx);
         self.persist_workspace(cx);
         cx.notify();
+    }
+
+    /// Window-aware variant of [`Self::open_sidebar_section`]: captures and restores focus when
+    /// the sidebar opens or closes as a narrow-window overlay.
+    pub fn open_sidebar_section_in(
+        &mut self,
+        section: SidebarSection,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let closing = !self.sidebar_collapsed && self.sidebar_section == section;
+        if closing {
+            if self.sidebar_uses_overlay() {
+                self.close_sidebar_overlay(window, cx);
+                return;
+            }
+            self.sidebar_collapsed = true;
+        } else {
+            let was_collapsed = self.sidebar_collapsed;
+            self.sidebar_section = section;
+            self.sidebar_collapsed = false;
+            if self.sidebar_uses_overlay() {
+                if was_collapsed {
+                    self.capture_sidebar_overlay_focus(window, cx);
+                }
+                self.sidebar_overlay_focus.focus(window, cx);
+            } else {
+                self.reset_workspace_panels(cx);
+            }
+        }
+        self.sync_activity_ticker(cx);
+        self.persist_workspace(cx);
+        cx.notify();
+    }
+
+    fn capture_sidebar_overlay_focus(&mut self, window: &Window, cx: &App) {
+        self.sidebar_overlay_prev_focus = window
+            .focused(cx)
+            .filter(|h| {
+                h.is_rendered(window)
+                    && self.focus_handle.contains(h, window)
+                    && !self.sidebar_overlay_focus.contains(h, window)
+            })
+            .map(|h| h.downgrade());
+    }
+
+    /// Closes the narrow-window overlay sidebar and restores focus to the control that was
+    /// focused before the overlay opened.
+    pub fn close_sidebar_overlay(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.sidebar_collapsed {
+            self.sidebar_collapsed = true;
+            let restored = self
+                .sidebar_overlay_prev_focus
+                .take()
+                .and_then(|weak| weak.upgrade())
+                .filter(|h| h.is_rendered(window) && self.focus_handle.contains(h, window));
+            if let Some(prev) = restored {
+                prev.focus(window, cx);
+            } else {
+                self.focus_handle.focus(window, cx);
+            }
+            self.sync_activity_ticker(cx);
+            self.persist_workspace(cx);
+            cx.notify();
+        }
+    }
+
+    /// Auto-collapses the sidebar when an item is opened while in narrow-window overlay mode so
+    /// the user immediately sees the active request URL bar and content.
+    fn collapse_sidebar_if_overlay(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.sidebar_collapsed && self.sidebar_uses_overlay() {
+            self.sidebar_collapsed = true;
+            self.sidebar_overlay_prev_focus = None;
+            self.sync_activity_ticker(cx);
+            self.persist_workspace(cx);
+            // Move focus off the dismissed overlay so keyboard shortcuts keep working in the tab.
+            if window
+                .focused(cx)
+                .is_some_and(|h| self.sidebar_overlay_focus.contains(&h, window))
+            {
+                self.focus_handle.focus(window, cx);
+            }
+            cx.notify();
+        }
     }
 
     pub fn open_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -2546,12 +2679,33 @@ impl Workspace {
 
     pub fn toggle_sidebar(&mut self, cx: &mut Context<Self>) {
         self.sidebar_collapsed = !self.sidebar_collapsed;
-        if !self.sidebar_collapsed {
+        if !self.sidebar_collapsed && !self.sidebar_uses_overlay() {
             self.reset_workspace_panels(cx);
         }
         self.sync_activity_ticker(cx);
         self.persist_workspace(cx);
         cx.notify();
+    }
+
+    pub fn toggle_sidebar_in(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.sidebar_collapsed {
+            if self.sidebar_uses_overlay() {
+                self.close_sidebar_overlay(window, cx);
+            } else {
+                self.toggle_sidebar(cx);
+            }
+        } else {
+            self.sidebar_collapsed = false;
+            if self.sidebar_uses_overlay() {
+                self.capture_sidebar_overlay_focus(window, cx);
+                self.sidebar_overlay_focus.focus(window, cx);
+            } else {
+                self.reset_workspace_panels(cx);
+            }
+            self.sync_activity_ticker(cx);
+            self.persist_workspace(cx);
+            cx.notify();
+        }
     }
 
     pub fn set_theme(&mut self, pref: ThemePref, window: &mut Window, cx: &mut Context<Self>) {
@@ -2934,6 +3088,7 @@ impl Workspace {
             window,
             cx,
         );
+        self.collapse_sidebar_if_overlay(window, cx);
     }
 
     /// 「保存到集合」的第一步：把历史条目开成新标签，返回这个标签（条目不存在时 None）。
@@ -3713,10 +3868,15 @@ impl Workspace {
         self.open_sidebar_section(SidebarSection::History, cx);
     }
 
+    pub fn open_history_panel_in(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.open_sidebar_section_in(SidebarSection::History, window, cx);
+    }
+
     /// Activates the tab behind a running row.
     pub fn focus_running_tab(&mut self, id: TabId, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(ix) = self.tab_index(id, cx) {
             self.activate(ix, window, cx);
+            self.collapse_sidebar_if_overlay(window, cx);
         }
     }
 
@@ -4359,6 +4519,7 @@ impl Workspace {
             .position(|t| t.read(cx).saved_id == Some(id))
         {
             self.activate(ix, window, cx);
+            self.collapse_sidebar_if_overlay(window, cx);
             return;
         }
         let Some(request) = self.saved.iter().find(|r| r.id == id).cloned() else {
@@ -4379,6 +4540,7 @@ impl Workspace {
             window,
             cx,
         );
+        self.collapse_sidebar_if_overlay(window, cx);
     }
 
     /// Opens a built-in template in a new unsaved tab (multiple copies may be opened side by side).
@@ -4402,6 +4564,7 @@ impl Workspace {
             window,
             cx,
         );
+        self.collapse_sidebar_if_overlay(window, cx);
     }
 
     /// Opens a built-in template in a new tab and immediately triggers the Save dialog.
@@ -8158,6 +8321,7 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.collapse_sidebar_if_overlay(window, cx);
         if self.mcp_server_open {
             self.mcp_server_open = false;
             self.mcp_server_drawer_prev_focus = None;
@@ -8817,6 +8981,7 @@ impl Workspace {
         if self.active_git_workspace_dir(cx).is_none() {
             return;
         }
+        self.collapse_sidebar_if_overlay(window, cx);
         if self.open_tool.is_some() {
             if self.open_tool == Some(ToolSection::ModelCompare)
                 && let Some(sheet) = &self.model_compare_sheet
@@ -8893,6 +9058,7 @@ impl Workspace {
             self.mcp_server_sheet = Some(sheet);
         }
         if !self.mcp_server_open {
+            self.collapse_sidebar_if_overlay(window, cx);
             self.mcp_server_drawer_prev_focus = window
                 .focused(cx)
                 .filter(|h| {
@@ -9092,8 +9258,14 @@ impl Render for Workspace {
             .on_action(
                 cx.listener(|this, _: &CloseTab, window, cx| this.close_active_tab(window, cx)),
             )
-            .on_action(cx.listener(|this, _: &ToggleSidebar, _, cx| this.toggle_sidebar(cx)))
-            .on_action(cx.listener(|this, _: &OpenHistory, _, cx| this.open_history_panel(cx)))
+            .on_action(
+                cx.listener(|this, _: &ToggleSidebar, window, cx| {
+                    this.toggle_sidebar_in(window, cx)
+                }),
+            )
+            .on_action(cx.listener(|this, _: &OpenHistory, window, cx| {
+                this.open_history_panel_in(window, cx)
+            }))
             .on_action(cx.listener(|this, _: &OpenClearHistory, window, cx| {
                 this.open_clear_history_dialog(window, cx)
             }))
@@ -9162,9 +9334,16 @@ impl Render for Workspace {
                     // exposed and clickable while the MCP Server drawer slides out from its edge.
                     .child(self.render_sidebar_rail(cx))
                     // Middle region bounded by the left and right fixed icon rails:
-                    // the MCP Server drawer slides in from the left edge and tool drawers slide
-                    // in from the right edge, leaving both rails permanently visible.
-                    .child(
+                    // the sidebar overlay (on narrow windows), Git/MCP drawers slide in from the
+                    // left edge and tool drawers slide in from the right edge, leaving both rails
+                    // permanently visible.
+                    .child({
+                        let middle_width = self.middle_width.clone();
+                        let preferred_sidebar = self.preferred_sidebar_width();
+                        let ws_weak = cx.entity().downgrade();
+                        let sidebar_overlay =
+                            !self.sidebar_collapsed && self.sidebar_uses_overlay();
+                        let sidebar_docked = !self.sidebar_collapsed && !sidebar_overlay;
                         h_flex()
                             .flex_1()
                             .min_w_0()
@@ -9172,6 +9351,35 @@ impl Render for Workspace {
                             .relative()
                             .overflow_hidden()
                             .items_stretch()
+                            .child(
+                                gpui_kit::canvas(
+                                    move |bounds, window, cx| {
+                                        let next: f32 = bounds.size.width.into();
+                                        let prev = middle_width.get();
+                                        let was_overlay =
+                                            sidebar_uses_overlay(prev, preferred_sidebar);
+                                        let now_overlay =
+                                            sidebar_uses_overlay(next, preferred_sidebar);
+                                        middle_width.set(next);
+                                        if was_overlay != now_overlay {
+                                            let ws_weak = ws_weak.clone();
+                                            window.defer(cx, move |_, cx| {
+                                                let _ = ws_weak.update(cx, |ws, cx| {
+                                                    if !now_overlay {
+                                                        ws.reset_workspace_panels(cx);
+                                                    }
+                                                    cx.notify();
+                                                });
+                                            });
+                                        }
+                                    },
+                                    |_, _, _, _| {},
+                                )
+                                .absolute()
+                                .top_0()
+                                .left_0()
+                                .size_full(),
+                            )
                             .child(
                                 div().flex_1().min_w_0().h_full().child(
                                     card_gap_resizable("workspace", Axis::Horizontal)
@@ -9192,7 +9400,7 @@ impl Render for Workspace {
                                                     px(SIDEBAR_MIN_WIDTH)..px(SIDEBAR_MAX_WIDTH),
                                                 )
                                                 .flex_none()
-                                                .visible(!self.sidebar_collapsed)
+                                                .visible(sidebar_docked)
                                                 .child(self.render_sidebar(window, cx)),
                                         )
                                         .child(
@@ -9201,7 +9409,7 @@ impl Render for Workspace {
                                                     .size_full()
                                                     .min_w_0()
                                                     .pb_3()
-                                                    .when(!self.sidebar_collapsed, |d| d.pl_1p5())
+                                                    .when(sidebar_docked, |d| d.pl_1p5())
                                                     .child(
                                                         self.render_workspace_overview(window, cx),
                                                     )
@@ -9210,7 +9418,7 @@ impl Render for Workspace {
                                                     .size_full()
                                                     .min_w_0()
                                                     .gap_3()
-                                                    .when(!self.sidebar_collapsed, |d| d.pl_1p5())
+                                                    .when(sidebar_docked, |d| d.pl_1p5())
                                                     .child(self.render_tab_strip(cx))
                                                     // Panes (each with its own title row) live in
                                                     // the dock area under the primary strip.
@@ -9227,6 +9435,15 @@ impl Render for Workspace {
                                 ),
                             )
                             .map(|container| {
+                                let sidebar_motion = crate::ui::drawer_presence(
+                                    "sidebar-overlay",
+                                    sidebar_overlay,
+                                    window,
+                                    cx,
+                                );
+                                let container = container.when(sidebar_motion.should_render, |c| {
+                                    c.child(self.render_sidebar_overlay(sidebar_motion, window, cx))
+                                });
                                 let git_motion = crate::ui::drawer_presence(
                                     "git-drawer",
                                     self.git_drawer_open,
@@ -9257,8 +9474,8 @@ impl Render for Workspace {
                                         c.child(self.render_tool_drawer(section, drawer_motion, cx))
                                     })
                                 })
-                            }),
-                    )
+                            })
+                    })
                     // 与最左的图标栏对称，固定在最右、从不移动
                     .child(self.render_tool_rail(cx)),
             )

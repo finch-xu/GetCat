@@ -34,6 +34,46 @@ use crate::state::{collections, settings, workspaces};
 use crate::ui::kv_table::{DEFAULT_COLUMN_FRACTIONS, TABLE_SIZE};
 use crate::ui::{format_bytes, section_label, snippets_dropdown_button};
 
+/// Width tier breakpoints for folding secondary request section tabs into a "More" dropdown.
+/// Deterministic thresholds avoid multi-locale measurement flicker while keeping every tab
+/// readable when the request card narrows (e.g. side-by-side split with an open sidebar).
+const REQUEST_TABS_ALL_WIDTH: f32 = 660.;
+const REQUEST_TABS_MEDIUM_WIDTH: f32 = 460.;
+
+/// Returns `0` (all 8 tabs), `1` (5 primary + More), or `2` (4 primary + More).
+pub(crate) fn request_sections_tier(width: f32) -> u8 {
+    if width <= 0. || width >= REQUEST_TABS_ALL_WIDTH {
+        0
+    } else if width >= REQUEST_TABS_MEDIUM_WIDTH {
+        1
+    } else {
+        2
+    }
+}
+
+/// Splits [`RequestSection::ALL`] into `(visible, overflow)` for the given request pane width.
+/// The currently active section is always kept visible so the user never loses context.
+pub(crate) fn partition_request_sections(
+    width: f32,
+    active: RequestSection,
+) -> (Vec<RequestSection>, Vec<RequestSection>) {
+    let primary_count = match request_sections_tier(width) {
+        0 => return (RequestSection::ALL.to_vec(), Vec::new()),
+        1 => 5,
+        _ => 4,
+    };
+    let mut visible: Vec<RequestSection> = RequestSection::ALL[..primary_count].to_vec();
+    let mut overflow = Vec::new();
+    for &sec in &RequestSection::ALL[primary_count..] {
+        if sec == active {
+            visible.push(sec);
+        } else {
+            overflow.push(sec);
+        }
+    }
+    (visible, overflow)
+}
+
 /// 增删全局的默认头禁用清单。存禁用项而非启用项，往 `DEFAULT_HEADERS` 里加条目时
 /// 老的 settings.json 不必迁移。
 pub(crate) fn toggle_default_header(key_lower: &str, checked: bool, cx: &mut App) {
@@ -93,47 +133,131 @@ impl RequestTab {
             RequestSection::Settings => self.render_settings_section(window, cx),
         };
         let docs_count = usize::from(!self.description.trim().is_empty());
+        let auth_count = usize::from(self.auth.read(cx).is_configured());
+        let body_count = usize::from(self.body_mode != BodyMode::None);
+        let ops_count = self.pre_ops.read(cx).count(cx) + self.post_ops.read(cx).count(cx);
+        let settings_count = self.options.override_count();
+        let section_meta = |sec: RequestSection| -> (SharedString, usize) {
+            match sec {
+                RequestSection::Params => (label("Params", params_count), params_count),
+                RequestSection::Auth => {
+                    (label(&tr!("request.section_auth"), auth_count), auth_count)
+                }
+                RequestSection::Headers => (label("Headers", headers_count), headers_count),
+                RequestSection::Body => (label("Body", body_count), body_count),
+                RequestSection::Ops => (label(&tr!("request.section_ops"), ops_count), ops_count),
+                RequestSection::Scripts => (
+                    label(&tr!("request.section_scripts"), scripts_count),
+                    scripts_count,
+                ),
+                RequestSection::Docs => {
+                    (label(&tr!("docs_auth_ui.docs_tab"), docs_count), docs_count)
+                }
+                RequestSection::Settings => (
+                    if settings_count > 0 {
+                        tr!("request_settings.tab_with_count", count = settings_count)
+                    } else {
+                        tr!("request_settings.tab")
+                    },
+                    settings_count,
+                ),
+            }
+        };
+
+        let (visible_sections, overflow_sections) =
+            partition_request_sections(self.request_pane_width(), section);
+        let selected_visible_ix = visible_sections
+            .iter()
+            .position(|s| *s == section)
+            .unwrap_or(0);
+        let clicked_sections = visible_sections.clone();
+        let overflow_items: Vec<(RequestSection, SharedString, usize)> = overflow_sections
+            .iter()
+            .map(|&s| {
+                let (text, count) = section_meta(s);
+                (s, text, count)
+            })
+            .collect();
+        let overflow_total_count: usize = overflow_items.iter().map(|(_, _, c)| *c).sum();
+        let tab_weak = cx.entity().downgrade();
 
         v_flex()
+            .relative()
             .size_full()
             .min_h_0()
+            .child(self.measure_request_pane_width(cx))
             .child(
-                TabBar::new("request-sections")
-                    .underline()
-                    .small()
-                    .px_3()
-                    .selected_index(section.index())
-                    .on_click(cx.listener(|this, ix: &usize, _, cx| {
-                        this.request_section = RequestSection::from_index(*ix);
-                        if this.request_section != RequestSection::Headers {
-                            this.header_presets_open = false;
-                        }
-                        cx.notify();
-                    }))
-                    .child(Tab::new().label(label("Params", params_count)))
-                    .child(Tab::new().label(label(
-                        &tr!("request.section_auth"),
-                        usize::from(self.auth.read(cx).is_configured()),
-                    )))
-                    .child(Tab::new().label(label("Headers", headers_count)))
+                h_flex()
+                    .w_full()
+                    .items_center()
+                    .border_b_1()
+                    .border_color(cx.theme().border)
                     .child(
-                        Tab::new()
-                            .label(label("Body", usize::from(self.body_mode != BodyMode::None))),
+                        div().flex_1().min_w_0().child(
+                            TabBar::new("request-sections")
+                                .underline()
+                                .small()
+                                .px_3()
+                                .selected_index(selected_visible_ix)
+                                .on_click(cx.listener(move |this, ix: &usize, _, cx| {
+                                    if let Some(&next) = clicked_sections.get(*ix) {
+                                        this.request_section = next;
+                                        if this.request_section != RequestSection::Headers {
+                                            this.header_presets_open = false;
+                                        }
+                                        cx.notify();
+                                    }
+                                }))
+                                .children(
+                                    visible_sections
+                                        .iter()
+                                        .map(|&s| Tab::new().label(section_meta(s).0)),
+                                ),
+                        ),
                     )
-                    .child(Tab::new().label(label(
-                        &tr!("request.section_ops"),
-                        self.pre_ops.read(cx).count(cx) + self.post_ops.read(cx).count(cx),
-                    )))
-                    .child(Tab::new().label(label(&tr!("request.section_scripts"), scripts_count)))
-                    .child(Tab::new().label(label(&tr!("docs_auth_ui.docs_tab"), docs_count)))
-                    .child(Tab::new().label({
-                        let count = self.options.override_count();
-                        if count > 0 {
-                            tr!("request_settings.tab_with_count", count = count)
+                    .when(!overflow_items.is_empty(), |h| {
+                        let more_label = if overflow_total_count > 0 {
+                            tr!(
+                                "request.more_sections_with_count",
+                                count = overflow_total_count
+                            )
                         } else {
-                            tr!("request_settings.tab")
-                        }
-                    })),
+                            tr!("request.more_sections")
+                        };
+                        h.child(
+                            div().flex_none().pr_2().child(
+                                Button::new("request-sections-more")
+                                    .ghost()
+                                    .xsmall()
+                                    .label(more_label.clone())
+                                    .dropdown_caret(true)
+                                    .accessibility_label(more_label)
+                                    .dropdown_menu(move |mut menu, _, _| {
+                                        for (sec, text, _) in &overflow_items {
+                                            let sec = *sec;
+                                            let text = text.clone();
+                                            let tab_weak = tab_weak.clone();
+                                            menu = menu.item(PopupMenuItem::new(text).on_click(
+                                                move |_, _, cx| {
+                                                    if let Some(tab) = tab_weak.upgrade() {
+                                                        tab.update(cx, |this, cx| {
+                                                            this.request_section = sec;
+                                                            if this.request_section
+                                                                != RequestSection::Headers
+                                                            {
+                                                                this.header_presets_open = false;
+                                                            }
+                                                            cx.notify();
+                                                        });
+                                                    }
+                                                },
+                                            ));
+                                        }
+                                        menu
+                                    }),
+                            ),
+                        )
+                    }),
             )
             .child(
                 div()

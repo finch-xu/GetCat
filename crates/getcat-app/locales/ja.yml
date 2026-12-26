@@ -84,6 +84,10 @@ tools:
   update_available_tooltip: 「バージョン情報」で確認してインストール
   layout_to_vertical: 上下レイアウトに切り替え
   layout_to_horizontal: 左右レイアウトに切り替え
+  layout_auto_vertical: 自動上下レイアウト · 幅不足（ワイド設定：左右）
+  layout_auto_reason: ペイン幅が 760 px 未満のため自動で上下表示にしています
+  layout_pref_horizontal: ワイド画面の設定：左右レイアウト
+  layout_pref_vertical: ワイド画面の設定：上下レイアウト
   rail_aria: ツールバー
   global_headers:
     title: グローバルヘッダー
@@ -498,6 +502,7 @@ url_bar:
   save_tooltip: リクエストを保存
   more_tooltip: その他の操作
   duplicate_tab: タブを複製
+  request_settings: リクエスト設定…
   http_version_auto: 自動
   http_version_auto_hint: 自動（ALPN でネゴシエーション）
   unresolved_vars: 未定義の変数：%{names}
@@ -611,6 +616,8 @@ request:
   auth_overridden_hint: Headers に「%{header}」が定義されているため、そちらが優先されます
   section_ops: 前後処理
   section_scripts: スクリプト
+  more_sections: その他
+  more_sections_with_count: その他 (%{count})
 scripts:
   pre_tab: 送信前
   post_tab: レスポンス後

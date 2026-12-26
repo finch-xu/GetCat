@@ -20812,3 +20812,148 @@ fn large_protocol_histories_reuse_the_pool_after_eviction_clear_and_drop(cx: &mu
     cx.update(|_, _| drop(second));
     cx.update(|_, cx| first.update(cx, |t, _| append(t, 42)));
 }
+
+#[test]
+fn sidebar_overlay_threshold_and_width_preserve_editor_room() {
+    use super::workspace::{
+        SIDEBAR_DEFAULT_WIDTH, SIDEBAR_MIN_WIDTH, overlay_sidebar_width, sidebar_uses_overlay,
+    };
+
+    // Unmeasured (0) defaults to docked.
+    assert!(!sidebar_uses_overlay(0., SIDEBAR_DEFAULT_WIDTH));
+    // 800px window -> middle_width = 720px: all valid sidebar widths (280/360/522) use overlay.
+    assert!(sidebar_uses_overlay(720., SIDEBAR_MIN_WIDTH));
+    assert!(sidebar_uses_overlay(720., SIDEBAR_DEFAULT_WIDTH));
+    assert!(sidebar_uses_overlay(720., 522.));
+    // 1000px window -> middle_width = 920px: 360px sidebar leaves 560 >= 480 -> docked.
+    assert!(!sidebar_uses_overlay(920., SIDEBAR_DEFAULT_WIDTH));
+    // 1000px window with wide 522px sidebar leaves 398 < 480 -> overlay.
+    assert!(sidebar_uses_overlay(920., 522.));
+    // 1280px window -> middle_width = 1200px: even 522px stays docked.
+    assert!(!sidebar_uses_overlay(1200., 522.));
+
+    // Overlay width clamps inside middle area while keeping preferred width bounded.
+    assert_eq!(overlay_sidebar_width(720., 280.), 280.);
+    assert_eq!(overlay_sidebar_width(720., 360.), 360.);
+    assert_eq!(overlay_sidebar_width(720., 522.), 522.);
+    assert_eq!(overlay_sidebar_width(400., 522.), 376.);
+}
+
+#[test]
+fn request_sections_partition_keeps_active_visible() {
+    use super::request_tab::RequestSection;
+    use crate::ui::request_pane::partition_request_sections;
+
+    // Wide request pane shows all 8 sections with no overflow.
+    let (vis, ov) = partition_request_sections(700., RequestSection::Params);
+    assert_eq!(vis.len(), 8);
+    assert!(ov.is_empty());
+
+    // Medium pane (500px) folds Scripts/Docs/Settings, unless one is active.
+    let (vis, ov) = partition_request_sections(500., RequestSection::Params);
+    assert_eq!(vis.len(), 5);
+    assert_eq!(
+        ov,
+        vec![
+            RequestSection::Scripts,
+            RequestSection::Docs,
+            RequestSection::Settings,
+        ]
+    );
+    let (vis_settings, ov_settings) = partition_request_sections(500., RequestSection::Settings);
+    assert!(vis_settings.contains(&RequestSection::Settings));
+    assert!(!ov_settings.contains(&RequestSection::Settings));
+
+    // Narrow pane (414px, e.g. 1280px side-by-side with 360px sidebar) folds Ops/Scripts/Docs/Settings.
+    let (vis, ov) = partition_request_sections(414., RequestSection::Body);
+    assert_eq!(
+        vis,
+        vec![
+            RequestSection::Params,
+            RequestSection::Auth,
+            RequestSection::Headers,
+            RequestSection::Body,
+        ]
+    );
+    assert_eq!(ov.len(), 4);
+    let (vis_ops, ov_ops) = partition_request_sections(414., RequestSection::Ops);
+    assert!(vis_ops.contains(&RequestSection::Ops));
+    assert_eq!(ov_ops.len(), 3);
+}
+
+#[test]
+fn url_bar_density_tiers_step_down_smoothly() {
+    use super::request_tab::{UrlBarDensity, url_bar_density_for};
+
+    assert_eq!(url_bar_density_for(0.), UrlBarDensity::Normal);
+    assert_eq!(url_bar_density_for(720.), UrlBarDensity::Normal);
+    assert_eq!(url_bar_density_for(600.), UrlBarDensity::Compact);
+    assert_eq!(url_bar_density_for(480.), UrlBarDensity::Tight);
+}
+
+#[gpui_kit::test]
+fn narrow_window_sidebar_opens_as_overlay_and_collapses_on_item_open(cx: &mut TestAppContext) {
+    let cx = init(cx);
+    let ws = cx.update(|window, cx| cx.new(|cx| Workspace::new(window, cx)));
+    cx.update(|window, cx| window.blur(cx));
+
+    let draw = |cx: &mut VisualTestContext, w: f32, h: f32| {
+        let element = ws.clone();
+        cx.draw(point(px(0.), px(0.)), size(px(w), px(h)), |_, _| {
+            element.into_any_element()
+        });
+    };
+
+    // Draw at 800x520 so middle_width is measured as ~720px (below docked threshold for 360px).
+    draw(cx, 800., 520.);
+    cx.update(|window, cx| {
+        ws.update(cx, |ws, cx| {
+            ws.open_sidebar_section_in(SidebarSection::Templates, window, cx)
+        })
+    });
+    draw(cx, 800., 520.);
+    cx.read(|app| {
+        assert!(!ws.read(app).sidebar_collapsed());
+        assert!(ws.read(app).sidebar_uses_overlay());
+    });
+    assert!(
+        cx.debug_bounds("sidebar-overlay").is_some(),
+        "narrow window should render sidebar as overlay"
+    );
+    assert!(
+        cx.debug_bounds("sidebar-panel").is_none(),
+        "narrow window must not dock sidebar beside the URL bar"
+    );
+
+    // Opening a template from the overlay auto-collapses the sidebar while preserving width pref.
+    cx.update(|window, cx| {
+        ws.update(cx, |ws, cx| {
+            ws.open_template("openai-chat-vision", window, cx)
+        })
+    });
+    cx.read(|app| {
+        assert!(ws.read(app).sidebar_collapsed());
+        assert_eq!(ws.read(app).sidebar_width(), None);
+    });
+}
+
+#[gpui_kit::test]
+fn auto_stacked_state_updates_on_narrow_pane_threshold(cx: &mut TestAppContext) {
+    let cx = init(cx);
+    let ws = cx.update(|window, cx| cx.new(|cx| Workspace::new(window, cx)));
+    cx.update(|window, cx| window.blur(cx));
+
+    cx.update(|_, cx| {
+        ws.update(cx, |ws, cx| ws.set_split(SplitDirection::Horizontal, cx));
+    });
+    let tab = cx.read(|app| ws.read(app).active_tab());
+    cx.read(|app| {
+        let t = tab.read(app);
+        t.set_pane_width_for_test(720.);
+        assert!(t.is_auto_stacked());
+        assert_eq!(t.effective_split(), SplitDirection::Vertical);
+        t.set_pane_width_for_test(900.);
+        assert!(!t.is_auto_stacked());
+        assert_eq!(t.effective_split(), SplitDirection::Horizontal);
+    });
+}

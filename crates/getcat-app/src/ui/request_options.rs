@@ -349,14 +349,17 @@ fn render_content(tab: &WeakEntity<RequestTab>, window: &mut Window, cx: &mut Ap
         .into_any_element()
 }
 
-/// URL 输入框右侧的触发按钮 + 面板。
+/// URL 输入框右侧的触发按钮 + 面板。`compact` 在窄面板下省略默认的「自动」字样，
+/// 仅保留图标与修改提醒圆点（显式指定了 HTTP 版本时仍保留短标签），把宽度留给 URL 文本。
 pub fn render_request_options(
     tab: WeakEntity<RequestTab>,
     options: RequestOptions,
+    compact: bool,
     cx: &App,
 ) -> impl IntoElement {
     let dot = has_extra(&options);
     let primary = cx.theme().primary;
+    let show_label = !compact || options.http_version != HttpVersionPref::Auto;
     Popover::new("request-options")
         .anchor(Anchor::TopRight)
         .trigger(
@@ -364,8 +367,9 @@ pub fn render_request_options(
                 .ghost()
                 .xsmall()
                 .icon(Icon::new(gpui_kit::assets::IconName::SlidersHorizontal))
-                .label(version_label(options.http_version))
+                .when(show_label, |b| b.label(version_label(options.http_version)))
                 .dropdown_caret(true)
+                .accessibility_label(tr!("request_options.tooltip"))
                 .tooltip(tr!("request_options.tooltip"))
                 .when(dot, |b| {
                     b.child(div().size(px(6.)).rounded_full().bg(primary))

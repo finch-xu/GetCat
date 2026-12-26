@@ -194,9 +194,9 @@ impl Workspace {
                     .selected(expanded && current == section)
                     .icon(section.icon().size_4())
                     .accessibility_label(tooltip.clone())
-                    .on_click(
-                        cx.listener(move |this, _, _, cx| this.open_sidebar_section(section, cx)),
-                    );
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.open_sidebar_section_in(section, window, cx)
+                    }));
                 let button = if section == SidebarSection::History {
                     button.tooltip_with_action(tooltip, &OpenHistory, None)
                 } else {
@@ -416,6 +416,76 @@ impl Workspace {
             .child(surface)
     }
 
+    /// Narrow-window slide-over overlay for the sidebar so opening Saved / History / Templates
+    /// never collapses the URL bar behind it. Clicks on the occluded backdrop or pressing Esc
+    /// dismiss the overlay and restore previous focus without firing underlying controls.
+    pub fn render_sidebar_overlay(
+        &self,
+        motion: crate::ui::DrawerMotion,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let section = self.sidebar_section();
+        let width = self.sidebar_overlay_width();
+        let surface = v_flex()
+            .id("sidebar-overlay")
+            .debug_selector(|| "sidebar-overlay".into())
+            .role(Role::Dialog)
+            .aria_label(section.title())
+            .absolute()
+            .top_0()
+            .bottom_0()
+            .left_0()
+            .w(px(width))
+            .max_w_full()
+            .when(!motion.exiting, |d| d.occlude())
+            .bg(cx.theme().background)
+            .border_l_1()
+            .border_r_1()
+            .border_color(cx.theme().border)
+            .shadow_xl()
+            .key_context("Sheet")
+            .when(!motion.exiting, |d| {
+                d.track_focus(&self.sidebar_overlay_focus)
+            })
+            .on_action(cx.listener(|this, _: &Cancel, window, cx| {
+                this.close_sidebar_overlay(window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &Escape, window, cx| {
+                this.close_sidebar_overlay(window, cx);
+            }))
+            .child(self.render_sidebar_body(window, cx));
+
+        let surface = surface
+            .left(px(-100.) * (1.0 - motion.progress))
+            .opacity(motion.progress);
+
+        div()
+            .id("sidebar-overlay-layer")
+            .absolute()
+            .inset_0()
+            .child(
+                div()
+                    .id("sidebar-overlay-backdrop")
+                    .absolute()
+                    .inset_0()
+                    .bg(if crate::accessibility::state(cx).reduce_transparency {
+                        cx.theme().overlay
+                    } else {
+                        cx.theme().overlay.opacity(motion.progress)
+                    })
+                    .when(!motion.exiting, |d| {
+                        d.occlude().on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(|this, _, window, cx| {
+                                this.close_sidebar_overlay(window, cx)
+                            }),
+                        )
+                    }),
+            )
+            .child(surface)
+    }
+
     /// 展开的功能面板：标题行 + 当前功能的内容。
     pub fn render_sidebar(&self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let section = self.sidebar_section();
@@ -562,8 +632,11 @@ impl Workspace {
                             .ghost()
                             .xsmall()
                             .icon(Icon::new(IconName::PanelLeftClose).size_4())
+                            .accessibility_label(tr!("sidebar.collapse"))
                             .tooltip_with_action(tr!("sidebar.collapse"), &ToggleSidebar, None)
-                            .on_click(cx.listener(|this, _, _, cx| this.toggle_sidebar(cx))),
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.toggle_sidebar_in(window, cx)
+                            })),
                     ),
             )
             .child(match section {

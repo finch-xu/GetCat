@@ -84,6 +84,10 @@ tools:
   update_available_tooltip: 在「關於」頁面檢視並安裝
   layout_to_vertical: 切換為上下佈局
   layout_to_horizontal: 切換為左右佈局
+  layout_auto_vertical: 自動上下佈局 · 空間不足（寬螢幕偏好：左右）
+  layout_auto_reason: 目前面板窄於 760 px，自動改為上下排列
+  layout_pref_horizontal: 寬螢幕偏好：左右佈局
+  layout_pref_vertical: 寬螢幕偏好：上下佈局
   rail_aria: 工具列
   global_headers:
     title: 全域請求標頭
@@ -498,6 +502,7 @@ url_bar:
   save_tooltip: 儲存請求
   more_tooltip: 更多動作
   duplicate_tab: 複製分頁
+  request_settings: 請求設定…
   http_version_auto: 自動
   http_version_auto_hint: 自動（由 ALPN 協商）
   unresolved_vars: 未定義的變數：%{names}
@@ -611,6 +616,8 @@ request:
   auth_overridden_hint: Headers 中已設定 "%{header}"，傳送時以 Headers 中的值為準
   section_ops: 前後置
   section_scripts: 指令碼
+  more_sections: 更多
+  more_sections_with_count: 更多 (%{count})
 scripts:
   pre_tab: 傳送前
   post_tab: 回應後
