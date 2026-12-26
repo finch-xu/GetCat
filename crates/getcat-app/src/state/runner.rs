@@ -17,6 +17,7 @@ use gpui_tokio::Tokio;
 use tokio::sync::mpsc;
 
 use crate::bridge;
+use crate::state::workspaces::WorkspaceToken;
 use crate::state::{collections, cookies, oauth, settings, variables, workspaces};
 
 /// 数据文件上限：再大就不是"测试数据"了，读进内存、逐行建变量表也不划算。
@@ -125,6 +126,7 @@ pub struct RunnerState {
     cancel: Arc<AtomicBool>,
     task: Option<Task<()>>,
     cookies: Option<RunCookies>,
+    run_token: Option<WorkspaceToken>,
 }
 
 impl EventEmitter<RunFinished> for RunnerState {}
@@ -158,6 +160,7 @@ impl Default for RunnerState {
             cancel: Arc::new(AtomicBool::new(false)),
             task: None,
             cookies: None,
+            run_token: None,
         }
     }
 }
@@ -366,7 +369,7 @@ impl RunnerState {
 
     /// 快照集合、变量、client 与令牌，在 tokio 上跑；运行中改环境 / 变量不影响这次运行。
     pub fn start(&mut self, saved: &[SavedRequest], cx: &mut Context<Self>) {
-        if self.is_running() {
+        if self.is_running() || workspaces::is_switching(cx) {
             return;
         }
         self.sync(saved, cx);
@@ -383,6 +386,8 @@ impl RunnerState {
             self.start_load_test(items, cx);
             return;
         }
+        let run_token = workspaces::current_token(cx);
+        self.run_token = Some(run_token);
         let item_names: Vec<String> = items.iter().map(|i| i.name.clone()).collect();
         let opts = self.options();
         let base = variables::variables(cx).clone();
@@ -436,6 +441,11 @@ impl RunnerState {
                     batch.push(event);
                 }
                 let alive = this.update(cx, |s, cx| {
+                    if !workspaces::is_token_current(cx, run_token)
+                        || s.run_token != Some(run_token)
+                    {
+                        return false;
+                    }
                     let mut any_finished = false;
                     for event in batch {
                         match event {
@@ -453,21 +463,27 @@ impl RunnerState {
                         }
                     }
                     if any_finished {
-                        s.sync_session_state(cx);
+                        s.sync_session_state(run_token, cx);
                     }
                     cx.notify();
+                    true
                 });
-                if alive.is_err() {
+                if !matches!(alive, Ok(true)) {
                     return;
                 }
             }
             let outcome = run.await;
-            let _ = this.update(cx, |s, cx| s.finish(outcome, &base, cx));
+            let _ = this.update(cx, |s, cx| s.finish(run_token, outcome, &base, cx));
         }));
         cx.notify();
     }
 
     fn start_load_test(&mut self, items: Vec<RunItem>, cx: &mut Context<Self>) {
+        if workspaces::is_switching(cx) {
+            return;
+        }
+        let run_token = workspaces::current_token(cx);
+        self.run_token = Some(run_token);
         let opts = self.load_test_options();
         let base = variables::variables(cx).clone();
         let scope = base
@@ -506,6 +522,9 @@ impl RunnerState {
         self.task = Some(cx.spawn(async move |this, cx| {
             let outcome = run.await;
             let _ = this.update(cx, |s, cx| {
+                if !workspaces::is_token_current(cx, run_token) || s.run_token != Some(run_token) {
+                    return;
+                }
                 match outcome {
                     Ok(summary) => s.load_summary = Some(summary),
                     Err(e) => s.error = Some(e.to_string()),
@@ -513,6 +532,7 @@ impl RunnerState {
                 s.phase = RunPhase::Done;
                 s.current_item = None;
                 s.task = None;
+                s.run_token = None;
                 cx.emit(RunFinished);
                 cx.notify();
             });
@@ -520,9 +540,12 @@ impl RunnerState {
         cx.notify();
     }
 
-    /// 把运行中收到的 cookie 合并回应用的罐，并把罐与令牌缓存的变化落盘
-    /// （单请求发送由完成回调落盘，运行器的请求不经过那里）。
-    fn sync_session_state(&mut self, cx: &mut Context<Self>) {
+    /// Merges cookies received during a run back into the active workspace's jar and persists
+    /// cookie/token changes only when `run_token` still owns the active workspace.
+    pub(crate) fn sync_session_state(&mut self, run_token: WorkspaceToken, cx: &mut Context<Self>) {
+        if !workspaces::is_token_current(cx, run_token) || self.run_token != Some(run_token) {
+            return;
+        }
         if let Some(run) = &mut self.cookies {
             let revision = run.jar.revision();
             if revision != run.synced_revision {
@@ -540,15 +563,19 @@ impl RunnerState {
         oauth::persist_if_changed(cx);
     }
 
-    fn finish(
+    pub(crate) fn finish(
         &mut self,
+        run_token: WorkspaceToken,
         outcome: anyhow::Result<(RunSummary, VariableSets)>,
         base: &VariableSets,
         cx: &mut Context<Self>,
     ) {
+        if !workspaces::is_token_current(cx, run_token) || self.run_token != Some(run_token) {
+            return;
+        }
         match outcome {
             Ok((summary, after)) => {
-                // 取消的运行不写回：用户中途停下，多半不想要半截状态
+                // Cancelled runs do not write back variables: partial mutations are rarely desired.
                 if self.keep_variables && !summary.cancelled {
                     variables::update(cx, |current| merge_variable_changes(base, &after, current));
                 }
@@ -560,11 +587,12 @@ impl RunnerState {
                 self.summary = Some(self.take_partial_summary(false));
             }
         }
-        self.sync_session_state(cx);
+        self.sync_session_state(run_token, cx);
         self.cookies = None;
         self.phase = RunPhase::Done;
         self.current_item = None;
         self.task = None;
+        self.run_token = None;
         cx.emit(RunFinished);
         cx.notify();
     }
@@ -594,13 +622,64 @@ impl RunnerState {
             return;
         }
         self.task = None;
-        // cookie / 令牌是服务端给的真实状态，停下也要保留（变量不写回）
-        self.sync_session_state(cx);
+        // Cookies/tokens are real server state; settle them into the originating workspace only.
+        if let Some(token) = self.run_token {
+            self.sync_session_state(token, cx);
+        }
         self.cookies = None;
+        self.run_token = None;
         self.summary = Some(self.take_partial_summary(true));
         self.phase = RunPhase::Done;
         self.current_item = None;
         cx.emit(RunFinished);
+        cx.notify();
+    }
+
+    /// Stops any in-flight functional or load-test run before switching away from the active
+    /// workspace. Settles cookies into the outgoing workspace while its store is still active,
+    /// aborts background tasks immediately, and suppresses cross-workspace notifications.
+    pub fn stop_for_workspace_switch(&mut self, cx: &mut Context<Self>) {
+        if !self.is_running() {
+            return;
+        }
+        self.cancel.store(true, Ordering::Relaxed);
+        self.task = None;
+        if self.mode == RunnerMode::Functional
+            && let Some(token) = self.run_token
+        {
+            self.sync_session_state(token, cx);
+        }
+        self.cookies = None;
+        self.run_token = None;
+        self.phase = RunPhase::Idle;
+        self.current_item = None;
+        self.results.clear();
+        self.summary = None;
+        self.load_summary = None;
+        self.error = None;
+        cx.notify();
+    }
+
+    /// Clears previous-workspace selection, data file, and results after reloading a new workspace.
+    pub fn reset_for_workspace(&mut self, saved: &[SavedRequest], cx: &mut Context<Self>) {
+        self.cancel.store(true, Ordering::Relaxed);
+        self.task = None;
+        self.cookies = None;
+        self.run_token = None;
+        self.folder = None;
+        self.rows.clear();
+        self.skipped_non_http = 0;
+        self.data = None;
+        self.data_error = None;
+        self.phase = RunPhase::Idle;
+        self.results.clear();
+        self.summary = None;
+        self.load_summary = None;
+        self.error = None;
+        self.current_item = None;
+        self.current_iteration = 0;
+        self.started = None;
+        self.sync(saved, cx);
         cx.notify();
     }
 }

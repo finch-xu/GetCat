@@ -17786,6 +17786,7 @@ fn non_http_history_filters_renders_and_reopens(cx: &mut TestAppContext) {
         saved_name: None,
         env_id: None,
         env_name: None,
+        workspace_token: Default::default(),
     };
 
     cx.update(|_, cx| {
@@ -19451,6 +19452,356 @@ fn workspace_overview_git_section_opens_git_drawer(cx: &mut TestAppContext) {
         assert!(
             ws.read(app).is_git_drawer_open(),
             "Clicking the dedicated Git button in Workspace Overview should open the Git drawer"
+        );
+    });
+}
+
+#[gpui_kit::test]
+fn workspace_switch_isolates_runner_schedules_and_drawers(cx: &mut TestAppContext) {
+    use crate::state::cookies;
+    use crate::state::workspaces;
+    use getcat_core::cookies::{CookieRecord, GLOBAL_SCOPE};
+    use getcat_core::model::{
+        PostOp, PostOpKind, ResponseSource, SavedRequest, Variable, VariableSets,
+    };
+    use getcat_core::runner::RunSummary;
+    use getcat_core::schedule::{MisfirePolicy, ScheduleTarget, ScheduleTrigger, ScheduledTask};
+    use getcat_core::store::disk::load_all_readonly;
+    use std::io::{Read, Write};
+
+    cx.executor().allow_parking();
+    let dir = tempfile::tempdir().unwrap();
+    let initial = workspaces::open_initial(dir.path().to_path_buf(), false);
+    let mut loaded = initial.loaded;
+    let store_res = initial.store;
+    let handle = initial.handle;
+    let default_id = handle.registry.active_workspace_id.unwrap();
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+        crate::theme::install(cx);
+        crate::bridge::init(cx);
+        cx.set_global(handle);
+        crate::state::store::install(cx, store_res);
+        crate::state::settings::install(cx, initial.app_settings);
+        variables::install(cx, loaded.variables.take(), true);
+        collections::install(cx, loaded.collections.take(), true);
+        cookies::load(cx, loaded.cookies.take(), true);
+        crate::state::oauth::load(cx, loaded.oauth_tokens.take(), true);
+    });
+
+    let (ws, visual_cx) = cx.add_window_view(|window, cx| Workspace::restore(loaded, window, cx));
+    visual_cx.run_until_parked();
+
+    // Slow loopback HTTP server that sets a cookie and returns a JSON token after a brief delay.
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let slow_url = format!("http://{}/slow", listener.local_addr().unwrap());
+    std::thread::spawn(move || {
+        for stream in listener.incoming().flatten() {
+            let mut stream = stream;
+            let _ = stream.set_read_timeout(Some(Duration::from_millis(200)));
+            let mut buf = [0u8; 1024];
+            let _ = stream.read(&mut buf);
+            std::thread::sleep(Duration::from_millis(200));
+            let body = r#"{"token":"from_run_a"}"#;
+            let resp = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nSet-Cookie: session=from_run_a; Path=/\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                body.len(),
+                body
+            );
+            let _ = stream.write_all(resp.as_bytes());
+        }
+    });
+
+    // Create Workspace B first and seed it with distinct SHARED_TOKEN and cookie, then switch back to A.
+    let ws_b_entry = visual_cx.update(|window, cx| {
+        workspaces::create_managed("Workspace B", None, ws.clone(), window, cx).unwrap()
+    });
+    visual_cx.run_until_parked();
+    let ws_b_id = ws_b_entry.local_state_id;
+    visual_cx.update(|_, cx| {
+        variables::update(cx, |s| {
+            s.globals.push(Variable::new("SHARED_TOKEN", "ws_b_value"));
+        });
+        if let Some(jar) = cookies::jar(cx) {
+            jar.upsert(
+                GLOBAL_SCOPE,
+                CookieRecord {
+                    name: "session".into(),
+                    value: "ws_b_cookie".into(),
+                    domain: "127.0.0.1".into(),
+                    path: "/".into(),
+                    host_only: true,
+                    secure: false,
+                    http_only: false,
+                    expires_ms: None,
+                },
+                None,
+            )
+            .unwrap();
+        }
+        cookies::persist_if_changed(cx);
+        // Make B read-only to also cover read-only target isolation.
+        let h = cx.global_mut::<workspaces::WorkspacesHandle>();
+        if let Some(slot) = h.registry.get_mut(ws_b_id) {
+            slot.read_only = true;
+        }
+    });
+    visual_cx.update(|window, cx| {
+        workspaces::switch_to(default_id, ws.clone(), window, cx);
+    });
+    visual_cx.run_until_parked();
+
+    let (token_a_before_switch, sched_id, req_a_id, runner_entity, compare_sheet, mock_sheet) =
+        visual_cx.update(|window, cx| {
+            let folder_id = ws
+                .update(cx, |w, cx| w.create_folder(None, "Folder A", cx))
+                .unwrap();
+            let mut draft = RequestDraft {
+                url: slow_url.clone(),
+                ..Default::default()
+            };
+            draft.post_ops.push(PostOp {
+                enabled: true,
+                kind: PostOpKind::Extract {
+                    key: "SHARED_TOKEN".into(),
+                    source: ResponseSource::JsonPath {
+                        path: "$.token".into(),
+                    },
+                    scope: VarScope::Global,
+                },
+            });
+            let tab = ws.read(cx).active_tab();
+            tab.update(cx, |t, cx| t.load_draft(&draft, window, cx));
+            let req_id = ws
+                .update(cx, |w, cx| {
+                    w.finish_save(tab, "Slow A".into(), Some(folder_id), cx)
+                })
+                .unwrap();
+
+            variables::update(cx, |s| {
+                s.globals.push(Variable::new("SHARED_TOKEN", "ws_a_value"));
+            });
+            if let Some(jar) = cookies::jar(cx) {
+                jar.upsert(
+                    GLOBAL_SCOPE,
+                    CookieRecord {
+                        name: "session".into(),
+                        value: "ws_a_cookie".into(),
+                        domain: "127.0.0.1".into(),
+                        path: "/".into(),
+                        host_only: true,
+                        secure: false,
+                        http_only: false,
+                        expires_ms: None,
+                    },
+                    None,
+                )
+                .unwrap();
+            }
+            cookies::persist_if_changed(cx);
+
+            // Add an enabled schedule in Workspace A.
+            let sched = ScheduledTask {
+                id: Ulid::generate(),
+                name: "Sched A".into(),
+                enabled: true,
+                target: ScheduleTarget::Request { saved_id: req_id },
+                environment_id: None,
+                trigger: ScheduleTrigger::Once {
+                    at_ms: getcat_core::model::now_ms() + 3_600_000,
+                },
+                misfire: MisfirePolicy::Skip,
+                max_runs: None,
+                run_count: 0,
+                persist_var_changes: true,
+                notify_on_failure: false,
+                created_at_ms: getcat_core::model::now_ms(),
+                last_run_at_ms: None,
+                recent_runs: Vec::new(),
+            };
+            let schedules = ws.read(cx).schedules.clone();
+            let sched_id = schedules.update(cx, |s, cx| s.create_task(sched, cx));
+
+            // Open Runner, ModelCompare, and MockProxy drawers and populate Workspace A state.
+            let runner_sheet = ws.update(cx, |w, cx| w.ensure_runner_sheet(window, cx));
+            let runner_state = runner_sheet.read(cx).state.clone();
+            let saved = ws.read(cx).saved().to_vec();
+            runner_state.update(cx, |r, cx| {
+                r.keep_variables = true;
+                r.select_folder(folder_id, &saved, cx);
+                r.start(&saved, cx);
+                assert!(r.is_running(), "runner should start in Workspace A");
+            });
+
+            let compare = ws.update(cx, |w, cx| w.ensure_model_compare_sheet(window, cx));
+            compare.update(cx, |c, cx| {
+                c.refresh(&saved, window, cx);
+                c.toggle(req_id, window, cx);
+                assert_eq!(c.columns.len(), 1);
+            });
+
+            let mock = ws.update(cx, |w, cx| w.ensure_mock_proxy_sheet(window, cx));
+            let token_a = workspaces::current_token(cx);
+            (token_a, sched_id, req_id, runner_state, compare, mock)
+        });
+
+    // Switch A -> B while runner is in flight.
+    visual_cx.update(|window, cx| {
+        workspaces::switch_to(ws_b_id, ws.clone(), window, cx);
+    });
+    visual_cx.run_until_parked();
+
+    // Verify Workspace B's state & drawers are clean and untouched.
+    visual_cx.update(|_, cx| {
+        assert_eq!(
+            workspaces::active_entry(cx).unwrap().local_state_id,
+            ws_b_id
+        );
+        assert!(
+            !runner_entity.read(cx).is_running(),
+            "runner must be stopped on workspace switch"
+        );
+        assert!(
+            compare_sheet.read(cx).columns.is_empty(),
+            "model compare drawer must clear previous workspace columns"
+        );
+        assert!(!mock_sheet.read(cx).is_any_running());
+
+        // Simulate stale finish callbacks (both keep_variables = true and false) from Workspace A
+        // arriving while B is active.
+        let mut base = VariableSets::default();
+        base.globals
+            .push(Variable::new("SHARED_TOKEN", "ws_a_value"));
+        let mut after = VariableSets::default();
+        after
+            .globals
+            .push(Variable::new("SHARED_TOKEN", "stale_leak_from_a"));
+        for keep_vars in [true, false] {
+            runner_entity.update(cx, |r, cx| {
+                r.keep_variables = keep_vars;
+                r.finish(
+                    token_a_before_switch,
+                    Ok((RunSummary::default(), after.clone())),
+                    &base,
+                    cx,
+                );
+            });
+        }
+
+        let vars_b = variables::variables(cx);
+        assert_eq!(vars_b.globals.len(), 1);
+        assert_eq!(vars_b.globals[0].value, "ws_b_value");
+
+        let jar_b = cookies::jar(cx).unwrap();
+        let cookies_b = jar_b.list(GLOBAL_SCOPE);
+        assert!(
+            cookies_b
+                .iter()
+                .all(|c| c.name != "session" || c.value == "ws_b_cookie"),
+            "Workspace B cookies must never receive Workspace A values: {cookies_b:?}"
+        );
+    });
+
+    // Switch back B -> A (round-trip A -> B -> A): epoch must still reject token_a_before_switch!
+    visual_cx.update(|window, cx| {
+        workspaces::switch_to(default_id, ws.clone(), window, cx);
+    });
+    visual_cx.run_until_parked();
+
+    visual_cx.update(|window, cx| {
+        let token_a_after_return = workspaces::current_token(cx);
+        assert_eq!(
+            token_a_after_return.workspace_id,
+            token_a_before_switch.workspace_id
+        );
+        assert_ne!(
+            token_a_after_return.epoch, token_a_before_switch.epoch,
+            "returning to Workspace A must advance the switch epoch"
+        );
+        assert!(
+            !workspaces::is_token_current(cx, token_a_before_switch),
+            "stale token from before A->B->A must be rejected"
+        );
+
+        // Stale Runner finish callback from pre-switch A must be rejected after returning to A.
+        let mut base = VariableSets::default();
+        base.globals
+            .push(Variable::new("SHARED_TOKEN", "ws_a_value"));
+        let mut after = VariableSets::default();
+        after
+            .globals
+            .push(Variable::new("SHARED_TOKEN", "stale_after_roundtrip"));
+        runner_entity.update(cx, |r, cx| {
+            r.keep_variables = true;
+            r.finish(
+                token_a_before_switch,
+                Ok((RunSummary::default(), after)),
+                &base,
+                cx,
+            );
+        });
+        assert_eq!(
+            variables::variables(cx).globals[0].value,
+            "ws_a_value",
+            "stale A->B->A callback must not overwrite Workspace A variables"
+        );
+
+        // Enabled schedule in Workspace A must NOT have been paused by switching away.
+        let sched = ws.read(cx).schedules.read(cx).task(sched_id).unwrap();
+        assert!(
+            sched.enabled,
+            "switching workspaces must not disable enabled schedules"
+        );
+
+        // Same-workspace Git refresh must preserve dirty unsaved drafts.
+        let active_tab = ws.read(cx).active_tab();
+        active_tab.update(cx, |t, cx| {
+            t.saved_id = Some(req_a_id);
+            t.url.update(cx, |u, cx| {
+                u.set_value("https://local-unsaved.example/draft", window, cx)
+            });
+            t.dirty = true;
+        });
+        let mut updated_req = SavedRequest::new(
+            "Slow A Updated",
+            RequestDraft {
+                url: "https://remote-updated.example/v2".into(),
+                ..Default::default()
+            },
+        );
+        updated_req.id = req_a_id;
+        ws.update(cx, |w, cx| {
+            w.refresh_shared_from_disk(vec![updated_req], window, cx)
+        });
+        assert_eq!(
+            active_tab.read(cx).url.read(cx).value(),
+            "https://local-unsaved.example/draft",
+            "same-workspace Git refresh must preserve dirty tab drafts"
+        );
+        assert!(active_tab.read(cx).dirty);
+    });
+
+    // Verify on-disk snapshots of both Workspace A and Workspace B are unpolluted.
+    visual_cx.update(|_, cx| {
+        crate::state::store::flush_on_exit(&ws, cx);
+        let h = workspaces::handle(cx).unwrap();
+        let layout_b = h.registry.get(ws_b_id).unwrap().layout(&h.app_root);
+        let loaded_b = load_all_readonly(&layout_b);
+        assert_eq!(
+            loaded_b.variables.unwrap().globals[0].value,
+            "ws_b_value",
+            "Workspace B variables on disk must stay intact"
+        );
+        let cookies_b: Vec<_> = loaded_b
+            .cookies
+            .unwrap()
+            .jars
+            .into_values()
+            .flatten()
+            .collect();
+        assert!(
+            cookies_b.iter().all(|c| c.value != "from_run_a"),
+            "Workspace B cookies on disk must not contain Workspace A cookies"
         );
     });
 }

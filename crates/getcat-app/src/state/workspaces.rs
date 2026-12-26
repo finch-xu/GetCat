@@ -78,6 +78,14 @@ pub enum KeychainMigrationStatus {
     Error(String),
 }
 
+/// Monotonic workspace session token used to reject stale async callbacks after a hot-switch
+/// (including A -> B -> A round-trips where `workspace_id` matches A again).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct WorkspaceToken {
+    pub workspace_id: Option<Ulid>,
+    pub epoch: u64,
+}
+
 /// Global workspace session state.
 pub struct WorkspacesHandle {
     pub app_root: PathBuf,
@@ -103,6 +111,7 @@ pub struct WorkspacesHandle {
     pub per_workspace_sync_conflicts: BTreeMap<Ulid, Vec<SyncConflict>>,
     pub notice: Option<String>,
     pub switching: bool,
+    pub switch_epoch: u64,
     watcher: Option<WorkspaceWatcher>,
     _watcher_task: Option<Task<()>>,
 }
@@ -200,6 +209,7 @@ pub fn open_initial(app_root: PathBuf, allow_os_keychain: bool) -> InitialWorksp
         per_workspace_sync_conflicts: BTreeMap::new(),
         notice: None,
         switching: false,
+        switch_epoch: 1,
         watcher: None,
         _watcher_task: None,
     };
@@ -341,6 +351,38 @@ pub fn active_layout(cx: &App) -> Option<Layout> {
 
 pub fn is_read_only(cx: &App) -> bool {
     active_entry(cx).is_some_and(|e| e.read_only)
+}
+
+/// Returns `true` while a workspace hot-switch is in progress and new background work must not
+/// enter the outgoing workspace.
+pub fn is_switching(cx: &App) -> bool {
+    handle(cx).is_some_and(|h| h.switching)
+}
+
+/// Captures the active workspace identity and monotonic switch epoch.
+/// When multi-workspace state is not installed (e.g. standalone unit tests), returns the zero
+/// default token.
+pub fn current_token(cx: &App) -> WorkspaceToken {
+    match handle(cx) {
+        Some(h) => WorkspaceToken {
+            workspace_id: h.registry.active_workspace_id,
+            epoch: h.switch_epoch,
+        },
+        None => WorkspaceToken::default(),
+    }
+}
+
+/// Returns `true` only when `token` still matches the currently active workspace session and no
+/// workspace switch is underway.
+pub fn is_token_current(cx: &App, token: WorkspaceToken) -> bool {
+    match handle(cx) {
+        Some(h) => {
+            !h.switching
+                && h.registry.active_workspace_id == token.workspace_id
+                && h.switch_epoch == token.epoch
+        }
+        None => token == WorkspaceToken::default(),
+    }
 }
 
 /// Active workspace display name, if loaded.
@@ -1386,11 +1428,16 @@ pub fn switch_to(target_id: Ulid, workspace: Entity<Workspace>, window: &mut Win
         )
     };
 
-    // 1. Flush current workspace drafts & pending writes synchronously before switching.
+    // 1. Stop active outgoing runs/tasks in the current workspace context, then flush drafts and
+    // pending writes synchronously before blocking new work and swapping globals.
+    workspace.update(cx, |ws, cx| {
+        ws.prepare_for_workspace_switch(window, cx);
+    });
     store::flush_on_exit(&workspace, cx);
     {
         let hm = cx.global_mut::<WorkspacesHandle>();
         hm.switching = true;
+        hm.switch_epoch = hm.switch_epoch.wrapping_add(1);
         hm.watcher = None;
         hm._watcher_task = None;
         hm.external_change_pending = false;
@@ -1426,6 +1473,7 @@ pub fn switch_to(target_id: Ulid, workspace: Entity<Workspace>, window: &mut Win
             {
                 let h = cx.global_mut::<WorkspacesHandle>();
                 h.switching = false;
+                h.switch_epoch = h.switch_epoch.wrapping_add(1);
                 h.registry.active_workspace_id = Some(target_id);
                 if let Some(slot) = h.registry.get_mut(target_id) {
                     slot.last_opened_at = getcat_core::model::now_ms();

@@ -25,7 +25,8 @@ use tokio::sync::mpsc;
 
 use crate::bridge;
 use crate::i18n::tr;
-use crate::state::{collections, variables};
+use crate::state::workspaces::WorkspaceToken;
+use crate::state::{collections, variables, workspaces};
 use crate::ui::text::error_detail;
 use crate::ui::{format_duration, status_color};
 
@@ -225,8 +226,27 @@ impl ModelCompareSheet {
         cx.notify();
     }
 
+    /// Resets previous-workspace columns, prices, subscriptions, and candidate drafts after a
+    /// workspace hot-switch.
+    pub fn reset_for_workspace(
+        &mut self,
+        saved: &[SavedRequest],
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.stop(cx);
+        self.columns.clear();
+        self.prices.clear();
+        self._subs.clear();
+        self.notice = None;
+        self.refresh(saved, window, cx);
+    }
+
     /// 并行发送所有选中的请求
     pub fn run(&mut self, cx: &mut Context<Self>) {
+        if workspaces::is_switching(cx) {
+            return;
+        }
         if self.columns.len() < MIN_COLUMNS {
             self.notice = Some(tr!("model_compare.need_two"));
             cx.notify();
@@ -235,6 +255,7 @@ impl ModelCompareSheet {
         self.stop(cx);
         self.notice = None;
         let generation = self.generation;
+        let workspace_token = workspaces::current_token(cx);
         let prompt = self.prompt.read(cx).text().to_string();
         // 先在只读借用下把所有请求准备好，再逐个发出
         let prepared: Vec<(Ulid, Result<HttpRequest, RequestError>)> = self
@@ -295,7 +316,9 @@ impl ModelCompareSheet {
                         continue;
                     };
                     let alive = this
-                        .update(cx, |t, cx| t.on_chunk(generation, id, slice, cx))
+                        .update(cx, |t, cx| {
+                            t.on_chunk(generation, workspace_token, id, slice, cx)
+                        })
                         .unwrap_or(false);
                     if !alive {
                         break;
@@ -307,7 +330,9 @@ impl ModelCompareSheet {
                     Ok(inner) => inner,
                     Err(e) => Err(RequestError::Other(e.to_string())),
                 };
-                let _ = this.update(cx, |t, cx| t.on_done(generation, id, outcome, cx));
+                let _ = this.update(cx, |t, cx| {
+                    t.on_done(generation, workspace_token, id, outcome, cx)
+                });
             });
             if let Some(col) = self.columns.iter_mut().find(|c| c.id == id) {
                 col.run = ColumnRun::Running {
@@ -326,11 +351,12 @@ impl ModelCompareSheet {
     fn on_chunk(
         &mut self,
         generation: u64,
+        workspace_token: WorkspaceToken,
         id: Ulid,
         chunk: &[u8],
         cx: &mut Context<Self>,
     ) -> bool {
-        if generation != self.generation {
+        if generation != self.generation || !workspaces::is_token_current(cx, workspace_token) {
             return false;
         }
         let Some(col) = self.columns.iter_mut().find(|c| c.id == id) else {
@@ -357,11 +383,12 @@ impl ModelCompareSheet {
     fn on_done(
         &mut self,
         generation: u64,
+        workspace_token: WorkspaceToken,
         id: Ulid,
         outcome: Result<HttpResponse, RequestError>,
         cx: &mut Context<Self>,
     ) {
-        if generation != self.generation {
+        if generation != self.generation || !workspaces::is_token_current(cx, workspace_token) {
             return;
         }
         let Some(col) = self.columns.iter_mut().find(|c| c.id == id) else {

@@ -458,6 +458,7 @@ pub(crate) struct HistoryContext {
     pub saved_name: Option<String>,
     pub env_id: Option<Ulid>,
     pub env_name: Option<String>,
+    pub workspace_token: workspaces::WorkspaceToken,
 }
 
 /// Optional response payload snapshot attached to a non-HTTP history entry.
@@ -476,6 +477,9 @@ pub(crate) fn push_protocol_history(
     error: Option<String>,
     cx: &mut App,
 ) {
+    if !workspaces::is_token_current(cx, ctx.workspace_token) {
+        return;
+    }
     let id = Ulid::generate();
     let body_len = body.as_ref().map(|(b, _, _)| b.len() as u64);
     let response = if let Some((bytes, content_type, headers)) = body {
@@ -2716,8 +2720,8 @@ impl RequestTab {
     }
 
     pub fn send(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        // 在途请求期间按钮显示"取消"，此时 ⌘⏎ / Enter 不应重复发送。
-        if self.response.is_in_flight() {
+        // Reject new sends while switching workspaces or while an HTTP request is already in flight.
+        if workspaces::is_switching(cx) || self.response.is_in_flight() {
             return;
         }
         // WebSocket 地址：未连接则连接；已连接时 ⌘⏎ 发送编辑器里的消息
@@ -2857,6 +2861,7 @@ impl RequestTab {
         self.sse_live_scroll.set_offset(point(px(0.), px(0.)));
         self.generation += 1;
         let generation = self.generation;
+        let workspace_token = workspaces::current_token(cx);
         let cancel = CancelFlag::new();
         let cancelled = cancel.handle();
         let sets_snapshot = variables::effective_sets(cx, Some(&effective.url));
@@ -2882,7 +2887,9 @@ impl RequestTab {
                 return;
             }
             let _ = this.update_in(cx, |this, window, cx| {
-                if this.generation != generation {
+                if this.generation != generation
+                    || !workspaces::is_token_current(cx, workspace_token)
+                {
                     return;
                 }
                 let prepared = match bg {
@@ -3010,6 +3017,7 @@ impl RequestTab {
         if self.should_trim_previous_response() {
             self.schedule_heap_trim(cx);
         }
+        let workspace_token = workspaces::current_token(cx);
         cx.default_global::<SendPulse>().0 += 1;
 
         let post_script_sets = (!post_scripts.is_empty())
@@ -3269,6 +3277,9 @@ impl RequestTab {
                 Err(e) => Err(e),
             };
             let _ = this.update_in(cx, |this, window, cx| {
+                if !workspaces::is_token_current(cx, workspace_token) {
+                    return;
+                }
                 this.apply_outcome(generation, prepared, window, cx)
             });
         });
@@ -3305,6 +3316,7 @@ impl RequestTab {
             saved_name: self.saved_name.as_ref().map(|s| s.to_string()),
             env_id,
             env_name,
+            workspace_token: workspaces::current_token(cx),
         }
     }
 
@@ -3343,7 +3355,7 @@ impl RequestTab {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.generation != generation {
+        if self.generation != generation || workspaces::is_switching(cx) {
             return;
         }
         // 本次发送的前置结果与后置快照：无论成败都在这里取走

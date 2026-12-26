@@ -358,6 +358,26 @@ impl MockProxySheet {
         cx.notify();
     }
 
+    /// Stops workspace-bound servers before switching away from the current workspace.
+    pub fn stop_for_workspace_switch(&mut self, cx: &mut Context<Self>) {
+        self.stop_mock(cx);
+        self.stop_proxy(cx);
+    }
+
+    /// Clears captured exchanges, mock hit logs, and saved markers after reloading a new workspace.
+    pub fn reset_for_workspace(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.stop_mock(cx);
+        self.stop_proxy(cx);
+        self.mock_hits.clear();
+        self.mock_error = None;
+        self.captured.clear();
+        self.saved_capture_ids.clear();
+        self.proxy_error = None;
+        self.selected_folder = None;
+        self.refresh_folders(window, cx);
+        cx.notify();
+    }
+
     fn copy_mock_url(&mut self, cx: &mut Context<Self>) {
         let Some(url) = self.mock_url.clone() else {
             return;

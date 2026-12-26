@@ -158,6 +158,20 @@ impl RunnerSheet {
         sheet
     }
 
+    /// Clears previous-workspace runner state and re-syncs the folder picker after a workspace switch.
+    pub fn reset_for_workspace(
+        &mut self,
+        saved: &[getcat_core::model::SavedRequest],
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.notice = None;
+        self.state
+            .update(cx, |s, cx| s.reset_for_workspace(saved, cx));
+        self.refresh_folders(window, cx);
+        cx.notify();
+    }
+
     /// 下拉跟上文件夹树（新建 / 改名 / 删除），选中项跟随运行器当前文件夹。
     pub fn refresh_folders(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.folders = folder_tree::folder_options(collections::collections(cx));

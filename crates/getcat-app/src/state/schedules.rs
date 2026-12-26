@@ -28,6 +28,7 @@ use gpui_tokio::Tokio;
 use tokio::sync::mpsc;
 
 use crate::bridge;
+use crate::state::workspaces::WorkspaceToken;
 use crate::state::{collections, oauth, settings, store::store, variables, workspaces};
 
 /// Maximum number of scheduled tasks allowed to execute concurrently.
@@ -66,6 +67,7 @@ enum RunProgress {
 pub enum SchedulesEvent {
     Changed,
     RunCompleted {
+        workspace_token: WorkspaceToken,
         task_id: Ulid,
         task_name: String,
         record: Box<ScheduleRunRecord>,
@@ -295,9 +297,21 @@ impl SchedulesState {
         self.run_tasks.clear();
     }
 
+    /// Cancels in-flight scheduled executions and suspends the ticker for a workspace hot-switch
+    /// without disabling any task's `enabled` flag or persisting paused state to disk.
+    pub fn stop_for_workspace_switch(&mut self, cx: &mut Context<Self>) {
+        self.tick_task = None;
+        let had_active = !self.active.is_empty();
+        self.stop_all_active();
+        if had_active {
+            cx.emit(SchedulesEvent::Changed);
+            cx.notify();
+        }
+    }
+
     /// Triggers an immediate execution for `id` (ignores `enabled`, prevents per-task overlap).
     pub fn run_now(&mut self, id: Ulid, cx: &mut Context<Self>) {
-        if self.active.contains_key(&id) {
+        if workspaces::is_switching(cx) || self.active.contains_key(&id) {
             return;
         }
         let Some(task) = self.tasks.iter().find(|t| t.id == id).cloned() else {
@@ -381,6 +395,9 @@ impl SchedulesState {
     }
 
     fn check_due(&mut self, now: i64, cx: &mut Context<Self>) {
+        if workspaces::is_switching(cx) {
+            return;
+        }
         let tz = local_tz();
         let mut due_ids: Vec<Ulid> = self
             .next_runs
@@ -419,6 +436,10 @@ impl SchedulesState {
     }
 
     fn dispatch_task(&mut self, task: ScheduledTask, cx: &mut Context<Self>) {
+        if workspaces::is_switching(cx) {
+            return;
+        }
+        let run_token = workspaces::current_token(cx);
         let task_id = task.id;
         let cancel = Arc::new(AtomicBool::new(false));
         let collections = collections::collections(cx).clone();
@@ -468,6 +489,9 @@ impl SchedulesState {
             // Drain progress updates until `progress_tx` drops at the end of `execute_snapshot`.
             while let Some(msg) = progress_rx.recv().await {
                 let alive = this.update(cx, |this, cx| {
+                    if !workspaces::is_token_current(cx, run_token) {
+                        return false;
+                    }
                     if let Some(active) = this.active.get_mut(&task_id) {
                         match msg {
                             RunProgress::Started { done, total, name } => {
@@ -483,8 +507,9 @@ impl SchedulesState {
                         cx.emit(SchedulesEvent::Changed);
                         cx.notify();
                     }
+                    true
                 });
-                if alive.is_err() {
+                if !matches!(alive, Ok(true)) {
                     return;
                 }
             }
@@ -512,6 +537,9 @@ impl SchedulesState {
             };
 
             let _ = this.update(cx, |this, cx| {
+                if !workspaces::is_token_current(cx, run_token) {
+                    return;
+                }
                 this.active.remove(&task_id);
                 this.run_tasks.remove(&task_id);
                 let (task_name, notify_failure, persist_vars) =
@@ -536,6 +564,7 @@ impl SchedulesState {
                     None
                 };
                 cx.emit(SchedulesEvent::RunCompleted {
+                    workspace_token: run_token,
                     task_id,
                     task_name,
                     record: Box::new(outcome.record),

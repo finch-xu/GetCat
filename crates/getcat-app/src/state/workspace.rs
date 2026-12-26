@@ -942,6 +942,7 @@ impl Workspace {
                     cx.notify();
                 }
                 SchedulesEvent::RunCompleted {
+                    workspace_token,
                     task_id,
                     task_name,
                     record,
@@ -951,6 +952,9 @@ impl Workspace {
                     notify_failure,
                     ..
                 } => {
+                    if !workspaces::is_token_current(cx, *workspace_token) {
+                        return;
+                    }
                     if let Some(store) = store(cx) {
                         for (id, bytes) in history_bodies {
                             store.write_history_body(*id, bytes.clone());
@@ -1200,6 +1204,9 @@ impl Workspace {
                     .try_global::<CompletedRequest>()
                     .map(|queue| queue.0.borrow_mut().drain(..).collect())
                     .unwrap_or_default();
+                if workspaces::is_switching(cx) {
+                    return;
+                }
                 let threshold_ms =
                     crate::state::notifications::LONG_REQUEST_NOTIFY_THRESHOLD.as_millis() as u64;
                 for entry in entries {
@@ -1277,6 +1284,9 @@ impl Workspace {
                     .try_global::<ExampleActionQueue>()
                     .map(|queue| queue.0.borrow_mut().drain(..).collect())
                     .unwrap_or_default();
+                if workspaces::is_switching(cx) {
+                    return;
+                }
                 for action in actions {
                     match action {
                         ExampleAction::Save { saved_id, example } => {
@@ -4376,6 +4386,70 @@ impl Workspace {
         self.save_active(window, cx);
     }
 
+    /// Stops active in-flight work in the outgoing workspace before flushing and hot-switching.
+    /// Unlike `stop_all_running`, this cancels in-flight scheduled executions without disabling
+    /// `task.enabled` flags or mutating saved schedule state.
+    pub(crate) fn prepare_for_workspace_switch(
+        &mut self,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(sheet) = &self.runner_sheet {
+            let runner = sheet.read(cx).state.clone();
+            runner.update(cx, |r, cx| r.stop_for_workspace_switch(cx));
+        }
+        self.schedules
+            .update(cx, |s, cx| s.stop_for_workspace_switch(cx));
+        if let Some(sheet) = &self.model_compare_sheet {
+            sheet.update(cx, |s, cx| s.stop(cx));
+        }
+        if let Some(sheet) = &self.mock_proxy_sheet {
+            sheet.update(cx, |s, cx| s.stop_for_workspace_switch(cx));
+        }
+        for tab in &self.tabs {
+            tab.update(cx, |t, cx| {
+                if t.response.is_in_flight() || t.gql_sub.phase.is_active() {
+                    t.cancel(cx);
+                }
+                if t.ws.is_active() {
+                    t.ws_disconnect(cx);
+                }
+                if t.mqtt_state.phase.is_active() {
+                    t.mqtt_disconnect(cx);
+                }
+                if t.socketio_state.phase.is_active() {
+                    t.socketio_disconnect(cx);
+                }
+                if t.grpc_state.phase.is_active() {
+                    t.grpc_cancel(cx);
+                }
+                if t.webrtc_state.phase.is_active() {
+                    t.webrtc_disconnect(cx);
+                }
+                if t.diag.phase.is_running() {
+                    t.diag_stop(cx);
+                }
+                if t.stun_turn_state.phase.is_running() {
+                    t.stun_turn_stop(cx);
+                }
+                if t.storage_state.busy {
+                    t.storage_cancel(cx);
+                }
+                if let Some(mcp) = &t.mcp
+                    && mcp.read(cx).is_active()
+                {
+                    mcp.update(cx, |m, cx| m.reset(cx));
+                }
+            });
+        }
+        if let Some(queue) = cx.try_global::<CompletedRequest>() {
+            queue.0.borrow_mut().clear();
+        }
+        if let Some(queue) = cx.try_global::<ExampleActionQueue>() {
+            queue.0.borrow_mut().clear();
+        }
+    }
+
     /// Hot-reloads the entire Workspace view in-place after switching to another local workspace.
     pub fn reload_from_loaded(
         &mut self,
@@ -4483,7 +4557,33 @@ impl Workspace {
             .unwrap_or(0);
         self.saved = saved.clone();
         self.schedules
-            .update(cx, |s, cx| s.reload(loaded_schedules, saved, cx));
+            .update(cx, |s, cx| s.reload(loaded_schedules, saved.clone(), cx));
+        if let Some(sheet) = self.runner_sheet.clone() {
+            sheet.update(cx, |s, cx| s.reset_for_workspace(&saved, window, cx));
+        }
+        if let Some(sheet) = self.model_compare_sheet.clone() {
+            sheet.update(cx, |s, cx| s.reset_for_workspace(&saved, window, cx));
+        }
+        if let Some(sheet) = self.mock_proxy_sheet.clone() {
+            sheet.update(cx, |s, cx| s.reset_for_workspace(window, cx));
+        }
+        self.open_tool = None;
+        self.last_open_tool = None;
+        self.tool_drawer_prev_focus = None;
+        self.code_sheet = None;
+        self.variables_sheet = None;
+        self.folder_settings_sheet = None;
+        self.global_headers_sheet = None;
+        self.cookies_sheet = None;
+        self.compare_sheet = None;
+        self.compare_mark = None;
+        self.last_paused_schedules.clear();
+        if let Some(queue) = cx.try_global::<CompletedRequest>() {
+            queue.0.borrow_mut().clear();
+        }
+        if let Some(queue) = cx.try_global::<ExampleActionQueue>() {
+            queue.0.borrow_mut().clear();
+        }
         self.history = Rc::new(history);
         let valid_set: HashSet<TabId> = valid.iter().copied().collect();
         self.pinned_tabs = state
@@ -6226,6 +6326,9 @@ impl Workspace {
             &runner_state,
             window,
             |this, state, _: &crate::state::runner::RunFinished, window, cx| {
+                if workspaces::is_switching(cx) {
+                    return;
+                }
                 let Some(summary) = state.read(cx).summary.as_ref() else {
                     return;
                 };
