@@ -26,6 +26,7 @@ use crate::ui::result_viewer::{PreparedResult, ResultViewerState, ViewMode, prep
 
 const DEFAULT_GRPC_TIMEOUT: Duration = Duration::from_secs(30);
 const MAX_STREAM_ITEMS: usize = 1000;
+const MAX_BUFFER_BYTES: usize = 32 * 1024 * 1024;
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub enum GrpcSchemaStatus {
@@ -106,6 +107,7 @@ pub struct GrpcState {
     pub resp_tab: GrpcRespTab,
     pub unary: Option<GrpcUnaryResponse>,
     pub stream_items: Vec<GrpcStreamItem>,
+    stream_bytes: usize,
     pub stream_scroll: ScrollHandle,
     pub started_at: Option<Instant>,
     pub outgoing: Option<mpsc::Sender<GrpcStreamCmd>>,
@@ -133,6 +135,7 @@ impl GrpcState {
         self.phase = GrpcPhase::Idle;
         self.unary = None;
         self.stream_items.clear();
+        self.stream_bytes = 0;
         self.response_prepared = None;
         self.response_synced = false;
         self.started_at = None;
@@ -150,10 +153,33 @@ impl GrpcState {
     }
 
     fn push_stream_item(&mut self, item: GrpcStreamItem) {
+        self.push_stream_item_with_budget(item, MAX_BUFFER_BYTES);
+    }
+
+    pub(crate) fn push_stream_item_with_budget(&mut self, item: GrpcStreamItem, max_bytes: usize) {
+        let item_bytes = item.text.len() + 32;
+        self.stream_bytes = self.stream_bytes.saturating_add(item_bytes);
         self.stream_items.push(item);
-        if self.stream_items.len() > MAX_STREAM_ITEMS {
-            let cut = MAX_STREAM_ITEMS / 10;
-            self.stream_items.drain(..cut);
+        let mut cut = if self.stream_items.len() > MAX_STREAM_ITEMS {
+            MAX_STREAM_ITEMS / 10
+        } else {
+            0
+        };
+        let mut remaining_bytes = self.stream_bytes;
+        if cut > 0 {
+            for it in &self.stream_items[..cut] {
+                remaining_bytes = remaining_bytes.saturating_sub(it.text.len() + 32);
+            }
+        }
+        while remaining_bytes > max_bytes && self.stream_items.len().saturating_sub(cut) > 1 {
+            remaining_bytes =
+                remaining_bytes.saturating_sub(self.stream_items[cut].text.len() + 32);
+            cut += 1;
+        }
+        if cut > 0 {
+            for evicted in self.stream_items.drain(..cut) {
+                self.stream_bytes = self.stream_bytes.saturating_sub(evicted.text.len() + 32);
+            }
         }
     }
 }

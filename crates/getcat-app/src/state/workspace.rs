@@ -4570,7 +4570,7 @@ impl Workspace {
             sheet.update(cx, |s, cx| s.reset_for_workspace(&saved, window, cx));
         }
         if let Some(sheet) = self.model_compare_sheet.clone() {
-            sheet.update(cx, |s, cx| s.reset_for_workspace(&saved, window, cx));
+            sheet.update(cx, |s, cx| s.reset_for_workspace(saved.clone(), window, cx));
         }
         if let Some(sheet) = self.mock_proxy_sheet.clone() {
             sheet.update(cx, |s, cx| s.reset_for_workspace(window, cx));
@@ -8742,7 +8742,7 @@ impl Workspace {
     pub fn open_model_compare(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let saved = self.saved.clone();
         let sheet = self.ensure_model_compare_sheet(window, cx);
-        sheet.update(cx, |s, cx| s.refresh(&saved, window, cx));
+        sheet.update(cx, |s, cx| s.refresh_shared(saved, window, cx));
         self.show_tool_drawer(ToolSection::ModelCompare, window, cx);
     }
 

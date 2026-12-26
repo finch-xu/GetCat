@@ -15,7 +15,10 @@
 
 use std::collections::HashMap;
 use std::net::SocketAddr;
-use std::time::Duration;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use tokio::sync::Notify;
 
 use bytes::{Buf, Bytes};
 use futures::stream::{BoxStream, StreamExt};
@@ -51,11 +54,21 @@ pub(crate) struct H3Settings {
 type SendRequest = h3::client::SendRequest<h3_quinn::OpenStreams, Bytes>;
 type RecvStream = h3::client::RequestStream<h3_quinn::BidiStream<Bytes>, Bytes>;
 
+/// Maximum number of reusable HTTP/3 connections cached per [`H3Client`].
+const MAX_H3_CONNS: usize = 128;
+/// Idle expiration window for cached HTTP/3 connections.
+const H3_CONN_IDLE_TTL: Duration = Duration::from_secs(10 * 60);
+
 /// 一条建好的 HTTP/3 连接。克隆共享同一连接。
 #[derive(Clone)]
 struct Conn {
     send: SendRequest,
     quic: quinn::Connection,
+}
+
+struct CachedH3Conn {
+    conn: Conn,
+    last_used: Instant,
 }
 
 pub(crate) struct H3Client {
@@ -65,8 +78,10 @@ pub(crate) struct H3Client {
     jar: Option<SharedJar>,
     /// IPv4 / IPv6 各一个 UDP 端点，第一次用到时建
     endpoints: tokio::sync::Mutex<HashMap<bool, quinn::Endpoint>>,
-    /// scheme://host:port → 可复用的连接
-    conns: tokio::sync::Mutex<HashMap<String, Conn>>,
+    /// scheme://host:port → 可复用的连接（带容量与过期淘汰，关闭时按 stable_id 精准清理）
+    conns: Arc<tokio::sync::Mutex<HashMap<String, CachedH3Conn>>>,
+    /// Per-authority single-flight waiters so concurrent first requests coalesce connection setup.
+    inflight_connects: tokio::sync::Mutex<HashMap<String, Arc<Notify>>>,
 }
 
 impl std::fmt::Debug for H3Client {
@@ -104,6 +119,7 @@ impl H3Client {
             jar,
             endpoints: Default::default(),
             conns: Default::default(),
+            inflight_connects: Default::default(),
         }
     }
 
@@ -255,14 +271,52 @@ impl H3Client {
     /// 取（或新建）到 `url` 主机的连接。新建时记下 DNS / 握手阶段与协商参数。
     async fn connection(&self, url: &Url) -> Result<Conn, RequestError> {
         let key = super::authority(url);
+        let mut leader_notify: Option<Arc<Notify>> = None;
         if !self.settings.fresh_connection {
-            let conns = self.conns.lock().await;
-            if let Some(conn) = conns.get(&key)
-                && conn.quic.close_reason().is_none()
-            {
-                return Ok(conn.clone());
+            loop {
+                if let Some(conn) = self.take_live_cached_conn(&key).await {
+                    return Ok(conn);
+                }
+                let waiter = {
+                    let mut inflight = self.inflight_connects.lock().await;
+                    if let Some(existing) = inflight.get(&key) {
+                        Some(Arc::clone(existing))
+                    } else {
+                        let notify = Arc::new(Notify::new());
+                        inflight.insert(key.clone(), Arc::clone(&notify));
+                        leader_notify = Some(notify);
+                        None
+                    }
+                };
+                match waiter {
+                    Some(notify) => notify.notified().await,
+                    None => break,
+                }
             }
         }
+        let result = self.dial_connection(url, &key).await;
+        if let Some(notify) = leader_notify {
+            let mut inflight = self.inflight_connects.lock().await;
+            inflight.remove(&key);
+            drop(inflight);
+            notify.notify_waiters();
+        }
+        result
+    }
+
+    async fn take_live_cached_conn(&self, key: &str) -> Option<Conn> {
+        let now = Instant::now();
+        let mut conns = self.conns.lock().await;
+        conns.retain(|_, entry| {
+            entry.conn.quic.close_reason().is_none()
+                && now.saturating_duration_since(entry.last_used) < H3_CONN_IDLE_TTL
+        });
+        let entry = conns.get_mut(key)?;
+        entry.last_used = now;
+        Some(entry.conn.clone())
+    }
+
+    async fn dial_connection(&self, url: &Url, key: &str) -> Result<Conn, RequestError> {
         let host = url
             .host_str()
             .ok_or_else(|| RequestError::InvalidUrl(url.to_string()))?
@@ -327,13 +381,47 @@ impl H3Client {
         let (mut driver, send) = h3::client::new(h3_quinn::Connection::new(quic.clone()))
             .await
             .map_err(|e| RequestError::Other(format!("HTTP/3: {e}")))?;
-        // 连接级的控制流要有人一直驱动；连接关闭时任务随之结束
+        let stable_id = quic.stable_id();
+        let conns_for_close = Arc::clone(&self.conns);
+        let key_for_close = key.to_string();
+        let reusable = !self.settings.fresh_connection;
+        // 连接级的控制流要有人一直驱动；连接关闭时按连接身份精准清理缓存项，避免旧回调误删新连接
         tokio::spawn(async move {
             let _ = std::future::poll_fn(|cx| driver.poll_close(cx)).await;
+            if reusable {
+                let mut map = conns_for_close.lock().await;
+                if map
+                    .get(&key_for_close)
+                    .is_some_and(|c| c.conn.quic.stable_id() == stable_id)
+                {
+                    map.remove(&key_for_close);
+                }
+            }
         });
         let conn = Conn { send, quic };
-        if !self.settings.fresh_connection {
-            self.conns.lock().await.insert(key, conn.clone());
+        if reusable {
+            let now = Instant::now();
+            let mut conns = self.conns.lock().await;
+            conns.retain(|_, entry| {
+                entry.conn.quic.close_reason().is_none()
+                    && now.saturating_duration_since(entry.last_used) < H3_CONN_IDLE_TTL
+            });
+            if !conns.contains_key(key)
+                && conns.len() >= MAX_H3_CONNS
+                && let Some(lru_key) = conns
+                    .iter()
+                    .min_by_key(|(_, entry)| entry.last_used)
+                    .map(|(k, _)| k.clone())
+            {
+                conns.remove(&lru_key);
+            }
+            conns.insert(
+                key.to_string(),
+                CachedH3Conn {
+                    conn: conn.clone(),
+                    last_used: now,
+                },
+            );
         }
         Ok(conn)
     }

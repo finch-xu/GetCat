@@ -20124,3 +20124,115 @@ fn mock_proxy_sheet_enforces_byte_budget_and_syncs_saved_markers_on_eviction(
         });
     });
 }
+
+#[gpui_kit::test]
+fn protocol_buffers_enforce_byte_budgets_and_model_compare_prunes_deleted_caches(
+    cx: &mut TestAppContext,
+) {
+    use crate::state::grpc::{GrpcState, GrpcStreamDir, GrpcStreamItem};
+    use crate::state::mqtt::MqttState;
+    use crate::state::socketio::{SocketIoDir, SocketIoItem, SocketIoState};
+    use crate::state::webrtc::{DataDir, WebRtcDataMessage, WebRtcSession};
+    use crate::state::websocket::WsConn;
+    use crate::ui::model_compare_sheet::ModelCompareSheet;
+    use getcat_core::model::{MqttQos, SavedRequest};
+    use getcat_core::mqtt::{MqttDir, MqttMessage};
+    use getcat_core::ws::{WsDir, WsKind, WsMessage};
+
+    // 1. WebSocket, MQTT, Socket.IO, gRPC, and WebRTC enforce per-tab byte budgets.
+    let mut ws_conn = WsConn::default();
+    for _ in 0..10 {
+        ws_conn.push_with_budget(
+            WsMessage {
+                dir: WsDir::Received,
+                kind: WsKind::Text,
+                data: vec![b'x'; 1000],
+                at_ms: 0,
+            },
+            3000,
+        );
+    }
+    assert!(ws_conn.messages.len() <= 3);
+    assert!(ws_conn.dropped >= 7);
+
+    let mut mqtt = MqttState::default();
+    for _ in 0..10 {
+        mqtt.push_with_budget(
+            MqttMessage {
+                dir: MqttDir::Received,
+                topic: "a/b".into(),
+                payload: vec![b'y'; 1000],
+                qos: MqttQos::AtMostOnce,
+                retain: false,
+                at_ms: 0,
+            },
+            3000,
+        );
+    }
+    assert!(mqtt.messages.len() <= 3);
+
+    let mut sio = SocketIoState::default();
+    for _ in 0..10 {
+        sio.push_with_budget(
+            SocketIoItem {
+                dir: SocketIoDir::Received,
+                namespace: "/".into(),
+                event: "msg".into(),
+                args_json: "z".repeat(1000),
+                ack_id: None,
+                at_ms: 0,
+            },
+            3000,
+        );
+    }
+    assert!(sio.items.len() <= 3);
+
+    let mut grpc = GrpcState::default();
+    for _ in 0..10 {
+        grpc.push_stream_item_with_budget(
+            GrpcStreamItem {
+                dir: GrpcStreamDir::Received,
+                text: "g".repeat(1000),
+                at_ms: 0,
+            },
+            3000,
+        );
+    }
+    assert!(grpc.stream_items.len() <= 3);
+
+    let mut rtc = WebRtcSession::default();
+    for _ in 0..10 {
+        rtc.push_message_with_budget(
+            WebRtcDataMessage {
+                dir: DataDir::Received,
+                channel_label: "ch".into(),
+                binary: false,
+                payload: vec![b'r'; 1000],
+            },
+            3000,
+        );
+    }
+    assert!(rtc.messages.len() <= 3);
+
+    // 2. ModelCompareSheet prunes cached price inputs & subscriptions for deleted requests.
+    let cx = init(cx);
+    let sheet = cx.update(|window, cx| cx.new(|cx| ModelCompareSheet::new(window, cx)));
+    let r1 = SavedRequest::new("Model A", RequestDraft::default());
+    let r2 = SavedRequest::new("Model B", RequestDraft::default());
+    let id1 = r1.id;
+    let id2 = r2.id;
+    cx.update(|window, cx| {
+        sheet.update(cx, |s, cx| {
+            s.refresh(&[r1.clone(), r2.clone()], window, cx);
+            s.toggle(id1, window, cx);
+            s.toggle(id2, window, cx);
+            assert_eq!(s.cached_price_count(), 2);
+            assert_eq!(s.cached_sub_count(), 2);
+            // Delete Model B and refresh -> its price inputs and subscriptions must be dropped.
+            s.refresh(&[r1], window, cx);
+            assert_eq!(s.cached_price_count(), 1);
+            assert_eq!(s.cached_sub_count(), 1);
+            assert_eq!(s.columns.len(), 1);
+        });
+    });
+}

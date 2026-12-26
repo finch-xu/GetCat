@@ -23,6 +23,7 @@ use crate::ui::result_viewer::{
 
 const DEFAULT_TIMEOUT: Duration = Duration::from_secs(30);
 const MAX_MESSAGES: usize = 2000;
+const MAX_BUFFER_BYTES: usize = 32 * 1024 * 1024;
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub enum SocketIoPhase {
@@ -69,6 +70,7 @@ pub struct SocketIoItem {
 pub struct SocketIoState {
     pub phase: SocketIoPhase,
     pub items: Vec<SocketIoItem>,
+    buffered_bytes: usize,
     pub selected: Option<usize>,
     pub expect_ack: bool,
     pub started_at: Option<Instant>,
@@ -99,6 +101,7 @@ impl SocketIoState {
         self.task = None;
         self.phase = SocketIoPhase::Idle;
         self.items.clear();
+        self.buffered_bytes = 0;
         self.selected = None;
         self.detail_prepared = None;
         self.detail_synced = false;
@@ -110,11 +113,38 @@ impl SocketIoState {
         self.outgoing.is_some() && matches!(self.phase, SocketIoPhase::Connected { .. })
     }
 
+    fn item_bytes(item: &SocketIoItem) -> usize {
+        item.namespace.len() + item.event.len() + item.args_json.len() + 64
+    }
+
     fn push(&mut self, item: SocketIoItem) {
+        self.push_with_budget(item, MAX_BUFFER_BYTES);
+    }
+
+    pub(crate) fn push_with_budget(&mut self, item: SocketIoItem, max_bytes: usize) {
+        self.buffered_bytes = self.buffered_bytes.saturating_add(Self::item_bytes(&item));
         self.items.push(item);
-        if self.items.len() > MAX_MESSAGES {
-            let cut = MAX_MESSAGES / 10;
-            self.items.drain(..cut);
+        let mut cut = if self.items.len() > MAX_MESSAGES {
+            MAX_MESSAGES / 10
+        } else {
+            0
+        };
+        let mut remaining_bytes = self.buffered_bytes;
+        if cut > 0 {
+            for it in &self.items[..cut] {
+                remaining_bytes = remaining_bytes.saturating_sub(Self::item_bytes(it));
+            }
+        }
+        while remaining_bytes > max_bytes && self.items.len().saturating_sub(cut) > 1 {
+            remaining_bytes = remaining_bytes.saturating_sub(Self::item_bytes(&self.items[cut]));
+            cut += 1;
+        }
+        if cut > 0 {
+            for evicted in self.items.drain(..cut) {
+                self.buffered_bytes = self
+                    .buffered_bytes
+                    .saturating_sub(Self::item_bytes(&evicted));
+            }
             self.selected = self.selected.and_then(|ix| ix.checked_sub(cut));
         }
     }

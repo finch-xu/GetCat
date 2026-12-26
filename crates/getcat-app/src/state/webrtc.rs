@@ -20,7 +20,9 @@ use crate::state::request_tab::{
 use crate::state::settings;
 
 const MAX_MESSAGES: usize = 1000;
+const MAX_MESSAGE_BYTES: usize = 32 * 1024 * 1024;
 const MAX_LOGS: usize = 1000;
+const MAX_LOG_BYTES: usize = 4 * 1024 * 1024;
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub enum WebRtcPhase {
@@ -120,7 +122,9 @@ pub struct WebRtcSession {
     pub channels: Vec<WebRtcOpenChannel>,
     pub selected_channel: Option<u64>,
     pub messages: Vec<WebRtcDataMessage>,
+    message_bytes: usize,
     pub logs: Vec<WebRtcLogEntry>,
+    log_bytes: usize,
     pub stats: WebRtcStatsSnapshot,
     pub send_binary: bool,
     pub sidebar_scroll: ScrollHandle,
@@ -159,26 +163,80 @@ impl WebRtcSession {
         self.channels.clear();
         self.selected_channel = None;
         self.messages.clear();
+        self.message_bytes = 0;
         self.logs.clear();
+        self.log_bytes = 0;
         self.stats = WebRtcStatsSnapshot::default();
         self.history_ctx = None;
         self.generation = self.generation.wrapping_add(1);
     }
 
     pub fn push_message(&mut self, msg: WebRtcDataMessage) {
+        self.push_message_with_budget(msg, MAX_MESSAGE_BYTES);
+    }
+
+    pub(crate) fn push_message_with_budget(&mut self, msg: WebRtcDataMessage, max_bytes: usize) {
+        let entry_bytes = msg.channel_label.len() + msg.payload.len() + 32;
+        self.message_bytes = self.message_bytes.saturating_add(entry_bytes);
         self.messages.push(msg);
-        if self.messages.len() > MAX_MESSAGES {
-            self.messages.drain(..MAX_MESSAGES / 10);
+        let mut cut = if self.messages.len() > MAX_MESSAGES {
+            MAX_MESSAGES / 10
+        } else {
+            0
+        };
+        let mut remaining_bytes = self.message_bytes;
+        if cut > 0 {
+            for m in &self.messages[..cut] {
+                remaining_bytes =
+                    remaining_bytes.saturating_sub(m.channel_label.len() + m.payload.len() + 32);
+            }
+        }
+        while remaining_bytes > max_bytes && self.messages.len().saturating_sub(cut) > 1 {
+            let m = &self.messages[cut];
+            remaining_bytes =
+                remaining_bytes.saturating_sub(m.channel_label.len() + m.payload.len() + 32);
+            cut += 1;
+        }
+        if cut > 0 {
+            for evicted in self.messages.drain(..cut) {
+                self.message_bytes = self
+                    .message_bytes
+                    .saturating_sub(evicted.channel_label.len() + evicted.payload.len() + 32);
+            }
         }
     }
 
     pub fn push_log(&mut self, level: impl Into<String>, message: impl Into<String>) {
-        self.logs.push(WebRtcLogEntry {
+        let entry = WebRtcLogEntry {
             level: level.into(),
             message: message.into(),
-        });
-        if self.logs.len() > MAX_LOGS {
-            self.logs.drain(..MAX_LOGS / 10);
+        };
+        let entry_bytes = entry.level.len() + entry.message.len() + 32;
+        self.log_bytes = self.log_bytes.saturating_add(entry_bytes);
+        self.logs.push(entry);
+        let mut cut = if self.logs.len() > MAX_LOGS {
+            MAX_LOGS / 10
+        } else {
+            0
+        };
+        let mut remaining_bytes = self.log_bytes;
+        if cut > 0 {
+            for l in &self.logs[..cut] {
+                remaining_bytes =
+                    remaining_bytes.saturating_sub(l.level.len() + l.message.len() + 32);
+            }
+        }
+        while remaining_bytes > MAX_LOG_BYTES && self.logs.len().saturating_sub(cut) > 1 {
+            let l = &self.logs[cut];
+            remaining_bytes = remaining_bytes.saturating_sub(l.level.len() + l.message.len() + 32);
+            cut += 1;
+        }
+        if cut > 0 {
+            for evicted in self.logs.drain(..cut) {
+                self.log_bytes = self
+                    .log_bytes
+                    .saturating_sub(evicted.level.len() + evicted.message.len() + 32);
+            }
         }
     }
 

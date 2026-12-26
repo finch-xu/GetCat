@@ -116,26 +116,33 @@ pub enum WebRtcEvent {
     },
 }
 
+/// Capacity of the bounded WebRTC command channel.
+const WEBRTC_CMD_CHANNEL_CAPACITY: usize = 128;
+/// Capacity of the bounded WebRTC event channel emitted to UI/CLI consumers.
+const WEBRTC_EVENT_CHANNEL_CAPACITY: usize = 256;
+
 /// Control handle for an active WebRTC session.
 #[derive(Clone)]
 pub struct WebRtcSessionHandle {
-    cmd_tx: mpsc::UnboundedSender<WebRtcCommand>,
+    cmd_tx: mpsc::Sender<WebRtcCommand>,
 }
 
 impl WebRtcSessionHandle {
     pub fn apply_remote_sdp(&self, sdp: String) -> bool {
-        self.cmd_tx.send(WebRtcCommand::ApplyRemoteSdp(sdp)).is_ok()
+        self.cmd_tx
+            .try_send(WebRtcCommand::ApplyRemoteSdp(sdp))
+            .is_ok()
     }
 
     pub fn add_remote_candidate(&self, candidate: String) -> bool {
         self.cmd_tx
-            .send(WebRtcCommand::AddRemoteCandidate(candidate))
+            .try_send(WebRtcCommand::AddRemoteCandidate(candidate))
             .is_ok()
     }
 
     pub fn send_data(&self, channel_id: u64, payload: Vec<u8>, is_binary: bool) -> bool {
         self.cmd_tx
-            .send(WebRtcCommand::SendData {
+            .try_send(WebRtcCommand::SendData {
                 channel_id,
                 payload,
                 is_binary,
@@ -145,12 +152,12 @@ impl WebRtcSessionHandle {
 
     pub fn create_data_channel(&self, label: String) -> bool {
         self.cmd_tx
-            .send(WebRtcCommand::CreateDataChannel { label })
+            .try_send(WebRtcCommand::CreateDataChannel { label })
             .is_ok()
     }
 
     pub fn disconnect(&self) {
-        let _ = self.cmd_tx.send(WebRtcCommand::Disconnect);
+        let _ = self.cmd_tx.try_send(WebRtcCommand::Disconnect);
     }
 }
 
@@ -159,11 +166,11 @@ pub fn connect(
     config: WebRtcSessionConfig,
 ) -> (
     WebRtcSessionHandle,
-    mpsc::UnboundedReceiver<WebRtcEvent>,
+    mpsc::Receiver<WebRtcEvent>,
     tokio::task::JoinHandle<()>,
 ) {
-    let (cmd_tx, cmd_rx) = mpsc::unbounded_channel();
-    let (ev_tx, ev_rx) = mpsc::unbounded_channel();
+    let (cmd_tx, cmd_rx) = mpsc::channel(WEBRTC_CMD_CHANNEL_CAPACITY);
+    let (ev_tx, ev_rx) = mpsc::channel(WEBRTC_EVENT_CHANNEL_CAPACITY);
     let handle = WebRtcSessionHandle { cmd_tx };
 
     let task = tokio::spawn(async move {
@@ -173,10 +180,12 @@ pub fn connect(
         match outcome {
             Ok(Ok(())) => {}
             Ok(Err(e)) => {
-                let _ = ev_tx.send(WebRtcEvent::Error(e.to_string()));
-                let _ = ev_tx.send(WebRtcEvent::Disconnected {
-                    reason: Some(e.to_string()),
-                });
+                let _ = ev_tx.send(WebRtcEvent::Error(e.to_string())).await;
+                let _ = ev_tx
+                    .send(WebRtcEvent::Disconnected {
+                        reason: Some(e.to_string()),
+                    })
+                    .await;
             }
             Err(payload) => {
                 let msg = payload
@@ -185,10 +194,12 @@ pub fn connect(
                     .or_else(|| payload.downcast_ref::<String>().map(String::as_str))
                     .unwrap_or("unknown panic");
                 let err = WebRtcError::Panicked(msg.to_string());
-                let _ = ev_tx.send(WebRtcEvent::Error(err.to_string()));
-                let _ = ev_tx.send(WebRtcEvent::Disconnected {
-                    reason: Some(err.to_string()),
-                });
+                let _ = ev_tx.send(WebRtcEvent::Error(err.to_string())).await;
+                let _ = ev_tx
+                    .send(WebRtcEvent::Disconnected {
+                        reason: Some(err.to_string()),
+                    })
+                    .await;
             }
         }
     });
@@ -323,8 +334,12 @@ impl SessionState {
     }
 }
 
-fn emit_log(tx: &mpsc::UnboundedSender<WebRtcEvent>, level: &str, message: impl Into<String>) {
-    let _ = tx.send(WebRtcEvent::Log {
+fn emit_event(tx: &mpsc::Sender<WebRtcEvent>, ev: WebRtcEvent) {
+    let _ = tx.try_send(ev);
+}
+
+fn emit_log(tx: &mpsc::Sender<WebRtcEvent>, level: &str, message: impl Into<String>) {
+    let _ = tx.try_send(WebRtcEvent::Log {
         level: level.to_string(),
         message: message.into(),
     });
@@ -342,8 +357,8 @@ fn build_http_client(verify_tls: bool) -> Result<reqwest::Client, WebRtcError> {
 
 async fn run_session(
     config: WebRtcSessionConfig,
-    mut cmd_rx: mpsc::UnboundedReceiver<WebRtcCommand>,
-    ev_tx: mpsc::UnboundedSender<WebRtcEvent>,
+    mut cmd_rx: mpsc::Receiver<WebRtcCommand>,
+    ev_tx: mpsc::Sender<WebRtcEvent>,
 ) -> Result<(), WebRtcError> {
     if matches!(config.settings.mode, WebRtcMode::Whip | WebRtcMode::Whep)
         && config.url.trim().is_empty()
@@ -387,7 +402,7 @@ async fn run_session(
         .map(IceServerConfig::from)
         .collect();
     if !ice_configs.is_empty() {
-        let _ = ev_tx.send(WebRtcEvent::GatheringCandidates);
+        let _ = ev_tx.send(WebRtcEvent::GatheringCandidates).await;
         let gathered = gather_ice_candidates(
             &ice_configs,
             config.verify_tls,
@@ -396,7 +411,7 @@ async fn run_session(
         )
         .await;
         for g in gathered {
-            let _ = ev_tx.send(WebRtcEvent::CandidateGathered(g.clone()));
+            let _ = ev_tx.send(WebRtcEvent::CandidateGathered(g.clone())).await;
             if g.candidate_type == CandidateType::ServerReflexive
                 && let Some(srflx_addr) = g.address
             {
@@ -462,11 +477,13 @@ async fn run_session(
                 .apply()
                 .ok_or_else(|| WebRtcError::InvalidSdp("no changes produced offer".into()))?;
             let offer_sdp = offer.to_sdp_string();
-            let _ = ev_tx.send(WebRtcEvent::LocalSdpReady {
-                kind: "offer".to_string(),
-                sdp: offer_sdp.clone(),
-                summary: parse_sdp_summary(&offer_sdp),
-            });
+            let _ = ev_tx
+                .send(WebRtcEvent::LocalSdpReady {
+                    kind: "offer".to_string(),
+                    sdp: offer_sdp.clone(),
+                    summary: parse_sdp_summary(&offer_sdp),
+                })
+                .await;
             emit_log(
                 &ev_tx,
                 "info",
@@ -491,18 +508,22 @@ async fn run_session(
 
             if let Some(res_url) = &whip_resp.resource_url {
                 whip_resource_url = Some(res_url.clone());
-                let _ = ev_tx.send(WebRtcEvent::ResourceCreated {
-                    resource_url: res_url.clone(),
-                    etag: whip_resp.etag.clone(),
-                });
+                let _ = ev_tx
+                    .send(WebRtcEvent::ResourceCreated {
+                        resource_url: res_url.clone(),
+                        etag: whip_resp.etag.clone(),
+                    })
+                    .await;
             }
 
             let answer = SdpAnswer::from_sdp_string(&whip_resp.answer_sdp)
                 .map_err(|e| WebRtcError::InvalidSdp(e.to_string()))?;
-            let _ = ev_tx.send(WebRtcEvent::RemoteSdpApplied {
-                kind: "answer".to_string(),
-                summary: parse_sdp_summary(&whip_resp.answer_sdp),
-            });
+            let _ = ev_tx
+                .send(WebRtcEvent::RemoteSdpApplied {
+                    kind: "answer".to_string(),
+                    summary: parse_sdp_summary(&whip_resp.answer_sdp),
+                })
+                .await;
             rtc.sdp_api()
                 .accept_answer(pending, answer)
                 .map_err(|e| WebRtcError::InvalidSdp(e.to_string()))?;
@@ -540,11 +561,13 @@ async fn run_session(
                     .ok_or_else(|| WebRtcError::InvalidSdp("no changes produced offer".into()))?;
                 pending_offer = Some(pending);
                 let offer_sdp = offer.to_sdp_string();
-                let _ = ev_tx.send(WebRtcEvent::LocalSdpReady {
-                    kind: "offer".to_string(),
-                    sdp: offer_sdp,
-                    summary: parse_sdp_summary(&offer.to_sdp_string()),
-                });
+                let _ = ev_tx
+                    .send(WebRtcEvent::LocalSdpReady {
+                        kind: "offer".to_string(),
+                        sdp: offer_sdp,
+                        summary: parse_sdp_summary(&offer.to_sdp_string()),
+                    })
+                    .await;
                 emit_log(
                     &ev_tx,
                     "info",
@@ -555,20 +578,24 @@ async fn run_session(
                 if !config.settings.remote_sdp.trim().is_empty() {
                     let offer = SdpOffer::from_sdp_string(config.settings.remote_sdp.trim())
                         .map_err(|e| WebRtcError::InvalidSdp(e.to_string()))?;
-                    let _ = ev_tx.send(WebRtcEvent::RemoteSdpApplied {
-                        kind: "offer".to_string(),
-                        summary: parse_sdp_summary(&config.settings.remote_sdp),
-                    });
+                    let _ = ev_tx
+                        .send(WebRtcEvent::RemoteSdpApplied {
+                            kind: "offer".to_string(),
+                            summary: parse_sdp_summary(&config.settings.remote_sdp),
+                        })
+                        .await;
                     let answer = rtc
                         .sdp_api()
                         .accept_offer(offer)
                         .map_err(|e| WebRtcError::InvalidSdp(e.to_string()))?;
                     let answer_sdp = answer.to_sdp_string();
-                    let _ = ev_tx.send(WebRtcEvent::LocalSdpReady {
-                        kind: "answer".to_string(),
-                        sdp: answer_sdp.clone(),
-                        summary: parse_sdp_summary(&answer_sdp),
-                    });
+                    let _ = ev_tx
+                        .send(WebRtcEvent::LocalSdpReady {
+                            kind: "answer".to_string(),
+                            sdp: answer_sdp.clone(),
+                            summary: parse_sdp_summary(&answer_sdp),
+                        })
+                        .await;
                     emit_log(
                         &ev_tx,
                         "info",
@@ -708,12 +735,14 @@ async fn run_session(
                         if let Some(pending) = pending_offer.take() {
                             match SdpAnswer::from_sdp_string(trimmed) {
                                 Ok(answer) => {
-                                    let _ = ev_tx.send(WebRtcEvent::RemoteSdpApplied {
-                                        kind: "answer".to_string(),
-                                        summary: parse_sdp_summary(trimmed),
-                                    });
+                                    let _ = ev_tx
+                                        .send(WebRtcEvent::RemoteSdpApplied {
+                                            kind: "answer".to_string(),
+                                            summary: parse_sdp_summary(trimmed),
+                                        })
+                                        .await;
                                     if let Err(e) = rtc.sdp_api().accept_answer(pending, answer) {
-                                        let _ = ev_tx.send(WebRtcEvent::Error(e.to_string()));
+                                        let _ = ev_tx.send(WebRtcEvent::Error(e.to_string())).await;
                                     } else {
                                         emit_log(&ev_tx, "info", "Remote SDP Answer applied");
                                     }
@@ -721,34 +750,42 @@ async fn run_session(
                                 }
                                 Err(e) => {
                                     pending_offer = Some(pending);
-                                    let _ = ev_tx.send(WebRtcEvent::Error(format!("Invalid SDP Answer: {e}")));
+                                    let _ = ev_tx
+                                        .send(WebRtcEvent::Error(format!("Invalid SDP Answer: {e}")))
+                                        .await;
                                 }
                             }
                         } else {
                             match SdpOffer::from_sdp_string(trimmed) {
                                 Ok(offer) => {
-                                    let _ = ev_tx.send(WebRtcEvent::RemoteSdpApplied {
-                                        kind: "offer".to_string(),
-                                        summary: parse_sdp_summary(trimmed),
-                                    });
+                                    let _ = ev_tx
+                                        .send(WebRtcEvent::RemoteSdpApplied {
+                                            kind: "offer".to_string(),
+                                            summary: parse_sdp_summary(trimmed),
+                                        })
+                                        .await;
                                     match rtc.sdp_api().accept_offer(offer) {
                                         Ok(answer) => {
                                             let answer_sdp = answer.to_sdp_string();
-                                            let _ = ev_tx.send(WebRtcEvent::LocalSdpReady {
-                                                kind: "answer".to_string(),
-                                                sdp: answer_sdp.clone(),
-                                                summary: parse_sdp_summary(&answer_sdp),
-                                            });
+                                            let _ = ev_tx
+                                                .send(WebRtcEvent::LocalSdpReady {
+                                                    kind: "answer".to_string(),
+                                                    sdp: answer_sdp.clone(),
+                                                    summary: parse_sdp_summary(&answer_sdp),
+                                                })
+                                                .await;
                                             emit_log(&ev_tx, "info", "Remote Offer accepted; Answer generated");
                                         }
                                         Err(e) => {
-                                            let _ = ev_tx.send(WebRtcEvent::Error(e.to_string()));
+                                            let _ = ev_tx.send(WebRtcEvent::Error(e.to_string())).await;
                                         }
                                     }
                                     next_timeout = drain_rtc(&mut rtc, &socket, &ev_tx, &mut state).await?;
                                 }
                                 Err(e) => {
-                                    let _ = ev_tx.send(WebRtcEvent::Error(format!("Invalid SDP Offer: {e}")));
+                                    let _ = ev_tx
+                                        .send(WebRtcEvent::Error(format!("Invalid SDP Offer: {e}")))
+                                        .await;
                                 }
                             }
                         }
@@ -813,9 +850,11 @@ async fn run_session(
         .await;
     }
 
-    let _ = ev_tx.send(WebRtcEvent::Disconnected {
-        reason: disconnect_reason,
-    });
+    let _ = ev_tx
+        .send(WebRtcEvent::Disconnected {
+            reason: disconnect_reason,
+        })
+        .await;
     Ok(())
 }
 
@@ -823,7 +862,7 @@ async fn run_session(
 async fn drain_rtc(
     rtc: &mut Rtc,
     socket: &UdpSocket,
-    ev_tx: &mpsc::UnboundedSender<WebRtcEvent>,
+    ev_tx: &mpsc::Sender<WebRtcEvent>,
     state: &mut SessionState,
 ) -> Result<Instant, WebRtcError> {
     loop {
@@ -843,21 +882,24 @@ async fn drain_rtc(
 fn handle_rtc_event(
     rtc: &mut Rtc,
     ev: Event,
-    ev_tx: &mpsc::UnboundedSender<WebRtcEvent>,
+    ev_tx: &mpsc::Sender<WebRtcEvent>,
     state: &mut SessionState,
 ) {
     match ev {
         Event::Connected => {
             state.connected = true;
             let fp = rtc.direct_api().local_dtls_fingerprint().to_string();
-            let _ = ev_tx.send(WebRtcEvent::Connected {
-                dtls_fingerprint: fp,
-            });
+            emit_event(
+                ev_tx,
+                WebRtcEvent::Connected {
+                    dtls_fingerprint: fp,
+                },
+            );
             emit_log(ev_tx, "info", "ICE + DTLS connected");
         }
         Event::IceConnectionStateChange(ice_state) => {
             let label = format!("{ice_state:?}");
-            let _ = ev_tx.send(WebRtcEvent::IceStateChanged(label.clone()));
+            emit_event(ev_tx, WebRtcEvent::IceStateChanged(label.clone()));
             emit_log(ev_tx, "info", format!("ICE state -> {label}"));
         }
         Event::MediaAdded(m) => {
@@ -873,11 +915,14 @@ fn handle_rtc_event(
             {
                 state.video_mid = Some(m.mid);
             }
-            let _ = ev_tx.send(WebRtcEvent::MediaAdded {
-                mid: m.mid.to_string(),
-                kind: format!("{:?}", m.kind),
-                direction: format!("{:?}", m.direction),
-            });
+            emit_event(
+                ev_tx,
+                WebRtcEvent::MediaAdded {
+                    mid: m.mid.to_string(),
+                    kind: format!("{:?}", m.kind),
+                    direction: format!("{:?}", m.direction),
+                },
+            );
         }
         Event::MediaChanged(m) => {
             emit_log(
@@ -904,10 +949,13 @@ fn handle_rtc_event(
         }
         Event::ChannelOpen(id, label) => {
             let h = state.register_channel(id, label.clone());
-            let _ = ev_tx.send(WebRtcEvent::ChannelOpen {
-                channel_id: h,
-                label: label.clone(),
-            });
+            emit_event(
+                ev_tx,
+                WebRtcEvent::ChannelOpen {
+                    channel_id: h,
+                    label: label.clone(),
+                },
+            );
             emit_log(
                 ev_tx,
                 "info",
@@ -925,16 +973,19 @@ fn handle_rtc_event(
                 .get(&h)
                 .cloned()
                 .unwrap_or_else(|| "data".to_string());
-            let _ = ev_tx.send(WebRtcEvent::ChannelData {
-                channel_id: h,
-                label,
-                binary: cd.binary,
-                payload: cd.data,
-            });
+            emit_event(
+                ev_tx,
+                WebRtcEvent::ChannelData {
+                    channel_id: h,
+                    label,
+                    binary: cd.binary,
+                    payload: cd.data,
+                },
+            );
         }
         Event::ChannelClose(id) => {
             if let Some(&h) = state.id_to_handle.get(&id) {
-                let _ = ev_tx.send(WebRtcEvent::ChannelClosed { channel_id: h });
+                emit_event(ev_tx, WebRtcEvent::ChannelClosed { channel_id: h });
                 emit_log(ev_tx, "info", format!("DataChannel #{h} closed"));
             }
         }
@@ -960,7 +1011,7 @@ fn handle_rtc_event(
                 state.stats.candidate_pair_protocol = Some(format!("{:?}", pair.protocol));
             }
             state.stats.tracks = state.track_stats.values().cloned().collect();
-            let _ = ev_tx.send(WebRtcEvent::StatsUpdated(state.stats.clone()));
+            emit_event(ev_tx, WebRtcEvent::StatsUpdated(state.stats.clone()));
         }
         Event::MediaIngressStats(ms) => {
             let key = (ms.mid.to_string(), "ingress".to_string());
@@ -979,7 +1030,7 @@ fn handle_rtc_event(
                 },
             );
             state.stats.tracks = state.track_stats.values().cloned().collect();
-            let _ = ev_tx.send(WebRtcEvent::StatsUpdated(state.stats.clone()));
+            emit_event(ev_tx, WebRtcEvent::StatsUpdated(state.stats.clone()));
         }
         Event::MediaEgressStats(ms) => {
             let key = (ms.mid.to_string(), "egress".to_string());
@@ -998,7 +1049,7 @@ fn handle_rtc_event(
                 },
             );
             state.stats.tracks = state.track_stats.values().cloned().collect();
-            let _ = ev_tx.send(WebRtcEvent::StatsUpdated(state.stats.clone()));
+            emit_event(ev_tx, WebRtcEvent::StatsUpdated(state.stats.clone()));
         }
         Event::Closed => {
             state.closed = true;

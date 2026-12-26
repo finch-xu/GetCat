@@ -19,6 +19,8 @@ use crate::state::{collections, settings, variables};
 
 /// 时间线最多保留的消息数；超出后成批丢掉最早的（避免每条消息都整体搬移）
 pub const MAX_MESSAGES: usize = 2000;
+/// Per-tab byte budget across retained WebSocket messages.
+pub const MAX_BUFFER_BYTES: usize = 32 * 1024 * 1024;
 /// 「总超时 = 0（不限）」时握手仍需一个上限，免得连不上的地址一直挂在「连接中」
 const DEFAULT_HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(30);
 
@@ -66,6 +68,7 @@ pub struct WsConn {
     pub phase: WsPhase,
     pub dir_filter: WsDirFilter,
     pub messages: Vec<WsMessage>,
+    buffered_bytes: usize,
     /// 因超出上限被丢掉的早期消息条数
     pub dropped: usize,
     pub selected: Option<usize>,
@@ -180,37 +183,60 @@ impl WsConn {
 
     pub(crate) fn clear_messages(&mut self) {
         self.messages.clear();
+        self.buffered_bytes = 0;
         self.dropped = 0;
         self.selected = None;
         self.stats = WsStats::default();
     }
 
     fn push(&mut self, msg: WsMessage) -> usize {
-        let len = msg.data.len() as u64;
+        self.push_with_budget(msg, MAX_BUFFER_BYTES)
+    }
+
+    pub(crate) fn push_with_budget(&mut self, msg: WsMessage, max_bytes: usize) -> usize {
+        let len = msg.data.len();
         match msg.dir {
             WsDir::Sent => {
                 self.stats.sent += 1;
-                self.stats.sent_bytes += len;
+                self.stats.sent_bytes += len as u64;
             }
             WsDir::Received => {
                 self.stats.received += 1;
-                self.stats.received_bytes += len;
+                self.stats.received_bytes += len as u64;
             }
         }
+        self.buffered_bytes = self.buffered_bytes.saturating_add(len);
         self.messages.push(msg);
-        if self.messages.len() > MAX_MESSAGES {
-            let cut = MAX_MESSAGES / 10;
+
+        let mut cut = if self.messages.len() > MAX_MESSAGES {
+            MAX_MESSAGES / 10
+        } else {
+            0
+        };
+        let mut remaining_bytes = self.buffered_bytes;
+        if cut > 0 {
+            for m in &self.messages[..cut] {
+                remaining_bytes = remaining_bytes.saturating_sub(m.data.len());
+            }
+        }
+        while remaining_bytes > max_bytes && self.messages.len().saturating_sub(cut) > 1 {
+            remaining_bytes = remaining_bytes.saturating_sub(self.messages[cut].data.len());
+            cut += 1;
+        }
+        if cut > 0 {
             for evicted in self.messages.drain(..cut) {
-                let evicted_len = evicted.data.len() as u64;
+                let evicted_len = evicted.data.len();
+                self.buffered_bytes = self.buffered_bytes.saturating_sub(evicted_len);
                 match evicted.dir {
                     WsDir::Sent => {
                         self.stats.sent = self.stats.sent.saturating_sub(1);
-                        self.stats.sent_bytes = self.stats.sent_bytes.saturating_sub(evicted_len);
+                        self.stats.sent_bytes =
+                            self.stats.sent_bytes.saturating_sub(evicted_len as u64);
                     }
                     WsDir::Received => {
                         self.stats.received = self.stats.received.saturating_sub(1);
                         self.stats.received_bytes =
-                            self.stats.received_bytes.saturating_sub(evicted_len);
+                            self.stats.received_bytes.saturating_sub(evicted_len as u64);
                     }
                 }
             }

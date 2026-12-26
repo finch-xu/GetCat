@@ -369,6 +369,18 @@ pub enum StreamEvent {
     Timeline(Box<Timeline>),
 }
 
+/// Maximum number of hosts retained in [`Client::handshakes`].
+const MAX_CACHED_HANDSHAKES: usize = 256;
+/// Expiry window for cached TLS handshake summaries.
+const HANDSHAKE_CACHE_TTL: Duration = Duration::from_secs(30 * 60);
+
+#[derive(Clone, Debug)]
+struct CachedHandshake {
+    details: TlsDetails,
+    recorded_at: Instant,
+    last_used: Instant,
+}
+
 /// 发请求用的 client：reqwest client + 这个 client 上最近的握手记录。
 ///
 /// 握手记录用于连接复用的请求：复用时不握手、追踪里拿不到 TLS 参数，就用同一 client、
@@ -381,7 +393,7 @@ pub struct Client {
     follow_redirects: bool,
     max_redirects: u32,
     timeout_secs: u64,
-    handshakes: Arc<Mutex<HashMap<String, TlsDetails>>>,
+    handshakes: Arc<Mutex<HashMap<String, CachedHandshake>>>,
     /// 选了 HTTP/3 的 client：请求改由 quinn + h3 发出（reqwest client 仍留给取令牌等旁路请求）
     h3: Option<Arc<http3::H3Client>>,
     /// Deferred configuration error (e.g. unreadable custom CA PEM or Unix socket on non-Unix).
@@ -410,16 +422,62 @@ impl Client {
     }
 
     fn remember_handshake(&self, authority: String, details: TlsDetails) {
+        self.remember_handshake_with_limit(
+            authority,
+            details,
+            MAX_CACHED_HANDSHAKES,
+            HANDSHAKE_CACHE_TTL,
+        );
+    }
+
+    fn remember_handshake_with_limit(
+        &self,
+        authority: String,
+        details: TlsDetails,
+        max_entries: usize,
+        ttl: Duration,
+    ) {
+        let now = Instant::now();
         let mut map = self.handshakes.lock().unwrap_or_else(|e| e.into_inner());
-        map.insert(authority, details);
+        map.retain(|_, entry| now.saturating_duration_since(entry.recorded_at) < ttl);
+        if !map.contains_key(&authority)
+            && map.len() >= max_entries.max(1)
+            && let Some(lru_key) = map
+                .iter()
+                .min_by_key(|(_, entry)| entry.last_used)
+                .map(|(k, _)| k.clone())
+        {
+            map.remove(&lru_key);
+        }
+        map.insert(
+            authority,
+            CachedHandshake {
+                details,
+                recorded_at: now,
+                last_used: now,
+            },
+        );
     }
 
     fn earlier_handshake(&self, authority: &str) -> Option<TlsDetails> {
-        let map = self.handshakes.lock().unwrap_or_else(|e| e.into_inner());
-        map.get(authority).cloned().map(|mut d| {
-            d.from_earlier_handshake = true;
-            d
-        })
+        self.earlier_handshake_with_ttl(authority, HANDSHAKE_CACHE_TTL)
+    }
+
+    fn earlier_handshake_with_ttl(&self, authority: &str, ttl: Duration) -> Option<TlsDetails> {
+        let now = Instant::now();
+        let mut map = self.handshakes.lock().unwrap_or_else(|e| e.into_inner());
+        let expired = map
+            .get(authority)
+            .is_some_and(|entry| now.saturating_duration_since(entry.recorded_at) >= ttl);
+        if expired {
+            map.remove(authority);
+            return None;
+        }
+        let entry = map.get_mut(authority)?;
+        entry.last_used = now;
+        let mut d = entry.details.clone();
+        d.from_earlier_handshake = true;
+        Some(d)
     }
 }
 
@@ -3958,5 +4016,69 @@ mod tests {
         let resp = execute(&client, prepare(&d).unwrap(), None).await.unwrap();
         assert_eq!(resp.meta.status, 200);
         assert_eq!(resp.body.memory().unwrap(), b"unix-pong");
+    }
+
+    #[test]
+    fn handshake_cache_enforces_capacity_and_ttl_expiry() {
+        let client = build_client();
+        let make = |cipher: &str| TlsDetails {
+            version: "TLS 1.3".into(),
+            cipher_suite: cipher.into(),
+            key_exchange: "X25519".into(),
+            post_quantum: false,
+            from_earlier_handshake: false,
+        };
+
+        // Capacity bound evicts the least-recently-used authority.
+        client.remember_handshake_with_limit(
+            "a:443".into(),
+            make("c1"),
+            2,
+            Duration::from_secs(60),
+        );
+        std::thread::sleep(Duration::from_millis(2));
+        client.remember_handshake_with_limit(
+            "b:443".into(),
+            make("c2"),
+            2,
+            Duration::from_secs(60),
+        );
+        std::thread::sleep(Duration::from_millis(2));
+        // Touch a:443 so b:443 becomes LRU.
+        let hit = client
+            .earlier_handshake_with_ttl("a:443", Duration::from_secs(60))
+            .unwrap();
+        assert!(hit.from_earlier_handshake);
+        std::thread::sleep(Duration::from_millis(2));
+        client.remember_handshake_with_limit(
+            "c:443".into(),
+            make("c3"),
+            2,
+            Duration::from_secs(60),
+        );
+
+        assert!(
+            client
+                .earlier_handshake_with_ttl("a:443", Duration::from_secs(60))
+                .is_some()
+        );
+        assert!(
+            client
+                .earlier_handshake_with_ttl("b:443", Duration::from_secs(60))
+                .is_none(),
+            "LRU authority b:443 should have been evicted"
+        );
+        assert!(
+            client
+                .earlier_handshake_with_ttl("c:443", Duration::from_secs(60))
+                .is_some()
+        );
+
+        // Zero TTL expires immediately on lookup.
+        assert!(
+            client
+                .earlier_handshake_with_ttl("c:443", Duration::ZERO)
+                .is_none()
+        );
     }
 }

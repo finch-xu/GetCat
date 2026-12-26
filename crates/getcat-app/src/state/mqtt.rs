@@ -23,6 +23,7 @@ use crate::ui::result_viewer::{
 
 const DEFAULT_TIMEOUT: Duration = Duration::from_secs(30);
 const MAX_MESSAGES: usize = 2000;
+const MAX_BUFFER_BYTES: usize = 32 * 1024 * 1024;
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub enum MqttPhase {
@@ -46,6 +47,7 @@ impl MqttPhase {
 pub struct MqttState {
     pub phase: MqttPhase,
     pub messages: Vec<MqttMessage>,
+    buffered_bytes: usize,
     pub selected: Option<usize>,
     pub sub_qos: MqttQos,
     pub pub_qos: MqttQos,
@@ -80,6 +82,7 @@ impl MqttState {
         self.task = None;
         self.phase = MqttPhase::Idle;
         self.messages.clear();
+        self.buffered_bytes = 0;
         self.selected = None;
         self.detail_prepared = None;
         self.detail_synced = false;
@@ -92,10 +95,36 @@ impl MqttState {
     }
 
     fn push(&mut self, msg: MqttMessage) {
+        self.push_with_budget(msg, MAX_BUFFER_BYTES);
+    }
+
+    pub(crate) fn push_with_budget(&mut self, msg: MqttMessage, max_bytes: usize) {
+        let entry_bytes = msg.topic.len() + msg.payload.len() + 64;
+        self.buffered_bytes = self.buffered_bytes.saturating_add(entry_bytes);
         self.messages.push(msg);
-        if self.messages.len() > MAX_MESSAGES {
-            let cut = MAX_MESSAGES / 10;
-            self.messages.drain(..cut);
+        let mut cut = if self.messages.len() > MAX_MESSAGES {
+            MAX_MESSAGES / 10
+        } else {
+            0
+        };
+        let mut remaining_bytes = self.buffered_bytes;
+        if cut > 0 {
+            for m in &self.messages[..cut] {
+                remaining_bytes =
+                    remaining_bytes.saturating_sub(m.topic.len() + m.payload.len() + 64);
+            }
+        }
+        while remaining_bytes > max_bytes && self.messages.len().saturating_sub(cut) > 1 {
+            let m = &self.messages[cut];
+            remaining_bytes = remaining_bytes.saturating_sub(m.topic.len() + m.payload.len() + 64);
+            cut += 1;
+        }
+        if cut > 0 {
+            for evicted in self.messages.drain(..cut) {
+                self.buffered_bytes = self
+                    .buffered_bytes
+                    .saturating_sub(evicted.topic.len() + evicted.payload.len() + 64);
+            }
             self.selected = self.selected.and_then(|ix| ix.checked_sub(cut));
         }
     }

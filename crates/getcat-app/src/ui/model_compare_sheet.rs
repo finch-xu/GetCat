@@ -6,7 +6,8 @@
 //! 结果与价格只在会话内有效。
 
 use std::collections::HashMap;
-use std::time::Instant;
+use std::rc::Rc;
+use std::time::{Duration, Instant};
 
 use getcat_core::http::{self, HttpRequest, HttpResponse, RequestError, StreamEvent};
 use getcat_core::llm::{self, Metrics, MetricsBuilder};
@@ -33,6 +34,8 @@ use crate::ui::{format_duration, status_color};
 pub const MODEL_COMPARE_SHEET_WIDTH: f32 = 900.;
 pub const MIN_COLUMNS: usize = 2;
 pub const MAX_COLUMNS: usize = 4;
+/// Minimum interval between incremental full-text UI refreshes per streaming column.
+const STREAM_UI_FLUSH_INTERVAL: Duration = Duration::from_millis(40);
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum ColumnRun {
@@ -57,6 +60,7 @@ pub struct Column {
     done_text: SharedString,
     builder: Option<MetricsBuilder>,
     started: Option<Instant>,
+    last_ui_flush: Option<Instant>,
     /// 进度 + 完成两个前台任务；drop 即放弃这一列的请求（底层 tokio 任务随之 abort）
     tasks: Vec<Task<()>>,
 }
@@ -64,19 +68,28 @@ pub struct Column {
 struct Candidate {
     id: Ulid,
     name: String,
-    folder: Option<Ulid>,
-    draft: getcat_core::model::RequestDraft,
 }
 
 pub struct ModelCompareSheet {
     pub prompt: Entity<EditorState>,
     pub columns: Vec<Column>,
     candidates: Vec<Candidate>,
-    /// 每个请求的价格输入（按 id 保留：取消勾选再勾上，填过的价格还在）
+    /// Shared read-only reference to `Workspace::saved` so refreshing never clones request drafts
+    /// and drafts are fetched on demand only for the 2–4 columns actually run.
+    saved_snapshot: Rc<Vec<SavedRequest>>,
+    /// 每个请求的价格输入（按 id 保留：取消勾选再勾上，填过的价格还在；请求删除后清理）
     prices: HashMap<Ulid, (Entity<InputState>, Entity<InputState>)>,
+    /// Per-request input subscriptions, pruned alongside `prices` when requests are deleted.
+    price_subs: HashMap<Ulid, Vec<Subscription>>,
     generation: u64,
     notice: Option<SharedString>,
-    _subs: Vec<Subscription>,
+}
+
+enum ChunkOutcome {
+    Stop,
+    Unchanged,
+    Flushed,
+    Deferred(Duration),
 }
 
 fn parse_price(s: &str) -> Option<f64> {
@@ -95,35 +108,58 @@ impl ModelCompareSheet {
             prompt,
             columns: Vec::new(),
             candidates: Vec::new(),
+            saved_snapshot: Rc::new(Vec::new()),
             prices: HashMap::new(),
+            price_subs: HashMap::new(),
             generation: 0,
             notice: None,
-            _subs: Vec::new(),
         }
     }
 
-    /// 打开抽屉时与最新的已保存请求对齐；已删除的请求从选择里去掉
+    /// 打开抽屉时与最新的已保存请求对齐；已删除的请求从选择与价格缓存里一并去掉。
+    #[cfg(test)]
     pub fn refresh(&mut self, saved: &[SavedRequest], window: &mut Window, cx: &mut Context<Self>) {
+        self.refresh_shared(Rc::new(saved.to_vec()), window, cx);
+    }
+
+    /// Zero-clone refresh sharing `Workspace::saved` via `Rc`; fetches drafts on demand when run.
+    pub fn refresh_shared(
+        &mut self,
+        saved: Rc<Vec<SavedRequest>>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let _ = window;
         self.candidates = saved
             .iter()
             .map(|r| Candidate {
                 id: r.id,
                 name: r.name.clone(),
-                folder: r.folder,
-                draft: r.draft.clone(),
             })
             .collect();
         self.candidates
             .sort_by_cached_key(|c| c.name.to_lowercase());
-        let known: Vec<Ulid> = self.candidates.iter().map(|c| c.id).collect();
+        let known: std::collections::HashSet<Ulid> = self.candidates.iter().map(|c| c.id).collect();
         self.columns.retain(|c| known.contains(&c.id));
+        self.prices.retain(|id, _| known.contains(id));
+        self.price_subs.retain(|id, _| known.contains(id));
         for col in &mut self.columns {
             if let Some(c) = self.candidates.iter().find(|c| c.id == col.id) {
                 col.name = c.name.clone();
             }
         }
+        self.saved_snapshot = saved;
         cx.notify();
+    }
+
+    #[cfg(test)]
+    pub fn cached_price_count(&self) -> usize {
+        self.prices.len()
+    }
+
+    #[cfg(test)]
+    pub fn cached_sub_count(&self) -> usize {
+        self.price_subs.len()
     }
 
     pub fn is_chosen(&self, id: Ulid) -> bool {
@@ -161,19 +197,19 @@ impl ModelCompareSheet {
                 };
                 let pin = make(window, cx);
                 let pout = make(window, cx);
+                let mut subs = Vec::with_capacity(2);
                 for input in [&pin, &pout] {
                     // 改价格只影响成本显示：重绘即可
-                    self._subs.push(cx.subscribe_in(
-                        input,
-                        window,
-                        |_, _, ev: &InputEvent, _, cx| {
+                    subs.push(
+                        cx.subscribe_in(input, window, |_, _, ev: &InputEvent, _, cx| {
                             if matches!(ev, InputEvent::Change) {
                                 cx.notify();
                             }
-                        },
-                    ));
+                        }),
+                    );
                 }
                 self.prices.insert(id, (pin.clone(), pout.clone()));
+                self.price_subs.insert(id, subs);
                 (pin, pout)
             }
         };
@@ -187,6 +223,7 @@ impl ModelCompareSheet {
             done_text: SharedString::default(),
             builder: None,
             started: None,
+            last_ui_flush: None,
             tasks: Vec::new(),
         });
         cx.notify();
@@ -218,6 +255,7 @@ impl ModelCompareSheet {
         for col in &mut self.columns {
             col.tasks.clear();
             col.builder = None;
+            col.last_ui_flush = None;
             if matches!(col.run, ColumnRun::Running { .. }) {
                 col.run = ColumnRun::Idle;
                 col.done_text = SharedString::default();
@@ -226,20 +264,20 @@ impl ModelCompareSheet {
         cx.notify();
     }
 
-    /// Resets previous-workspace columns, prices, subscriptions, and candidate drafts after a
+    /// Resets previous-workspace columns, prices, subscriptions, and candidate refs after a
     /// workspace hot-switch.
     pub fn reset_for_workspace(
         &mut self,
-        saved: &[SavedRequest],
+        saved: Rc<Vec<SavedRequest>>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         self.stop(cx);
         self.columns.clear();
         self.prices.clear();
-        self._subs.clear();
+        self.price_subs.clear();
         self.notice = None;
-        self.refresh(saved, window, cx);
+        self.refresh_shared(saved, window, cx);
     }
 
     /// 并行发送所有选中的请求
@@ -257,16 +295,17 @@ impl ModelCompareSheet {
         let generation = self.generation;
         let workspace_token = workspaces::current_token(cx);
         let prompt = self.prompt.read(cx).text().to_string();
-        // 先在只读借用下把所有请求准备好，再逐个发出
+        // Look up drafts on demand from `saved_snapshot` only for the selected columns.
         let prepared: Vec<(Ulid, Result<HttpRequest, RequestError>)> = self
             .columns
             .iter()
             .map(|col| {
-                let Some(c) = self.candidates.iter().find(|c| c.id == col.id) else {
+                let Some(saved) = self.saved_snapshot.iter().find(|r| r.id == col.id) else {
                     return (col.id, Err(RequestError::Other("request not found".into())));
                 };
-                let chain = collections::chain(cx, c.folder);
-                let (effective, _) = collections::effective_draft(cx, c.folder, c.draft.clone());
+                let chain = collections::chain(cx, saved.folder);
+                let (effective, _) =
+                    collections::effective_draft(cx, saved.folder, saved.draft.clone());
                 let overlay = [llm::prompt_overlay(&effective.body, &prompt)];
                 let send = getcat_core::pipeline::prepare_send(
                     effective,
@@ -292,36 +331,75 @@ impl ModelCompareSheet {
             let (tx, mut rx) = mpsc::channel::<StreamEvent>(64);
             let request = bridge::send(cx, req, RequestOptions::default(), tx);
             let progress = cx.spawn(async move |this, cx| {
-                while let Some(ev) = rx.recv().await {
-                    let first = match ev {
-                        StreamEvent::Chunk(chunk) => Some(chunk),
-                        _ => None,
+                let mut pending_flush: Option<Task<()>> = None;
+                loop {
+                    let ev = match pending_flush.as_mut() {
+                        Some(timer) => tokio::select! {
+                            biased;
+                            ev = rx.recv() => Some(ev),
+                            _ = timer => None,
+                        },
+                        None => Some(rx.recv().await),
                     };
-                    let mut batch = Vec::new();
-                    while let Ok(next) = rx.try_recv() {
-                        if let StreamEvent::Chunk(chunk) = next {
-                            if batch.is_empty()
-                                && let Some(ref f) = first
-                            {
-                                batch.extend_from_slice(f);
+                    match ev {
+                        None => {
+                            pending_flush = None;
+                            let alive = this
+                                .update(cx, |t, cx| {
+                                    t.flush_column_stream(generation, workspace_token, id, cx)
+                                })
+                                .unwrap_or(false);
+                            if !alive {
+                                break;
                             }
-                            batch.extend_from_slice(&chunk);
                         }
-                    }
-                    let slice: &[u8] = if !batch.is_empty() {
-                        &batch
-                    } else if let Some(ref f) = first {
-                        f
-                    } else {
-                        continue;
-                    };
-                    let alive = this
-                        .update(cx, |t, cx| {
-                            t.on_chunk(generation, workspace_token, id, slice, cx)
-                        })
-                        .unwrap_or(false);
-                    if !alive {
-                        break;
+                        Some(None) => {
+                            if pending_flush.take().is_some() {
+                                let _ = this.update(cx, |t, cx| {
+                                    t.flush_column_stream(generation, workspace_token, id, cx)
+                                });
+                            }
+                            break;
+                        }
+                        Some(Some(first_ev)) => {
+                            let first = match first_ev {
+                                StreamEvent::Chunk(chunk) => Some(chunk),
+                                _ => None,
+                            };
+                            let mut batch = Vec::new();
+                            while let Ok(next) = rx.try_recv() {
+                                if let StreamEvent::Chunk(chunk) = next {
+                                    if batch.is_empty()
+                                        && let Some(ref f) = first
+                                    {
+                                        batch.extend_from_slice(f);
+                                    }
+                                    batch.extend_from_slice(&chunk);
+                                }
+                            }
+                            let slice: &[u8] = if !batch.is_empty() {
+                                &batch
+                            } else if let Some(ref f) = first {
+                                f
+                            } else {
+                                continue;
+                            };
+                            match this.update(cx, |t, cx| {
+                                t.on_chunk(generation, workspace_token, id, slice, cx)
+                            }) {
+                                Ok(ChunkOutcome::Stop) | Err(_) => break,
+                                Ok(ChunkOutcome::Flushed) => {
+                                    pending_flush = None;
+                                }
+                                Ok(ChunkOutcome::Unchanged) => {}
+                                Ok(ChunkOutcome::Deferred(remaining)) => {
+                                    if pending_flush.is_none() {
+                                        pending_flush =
+                                            Some(cx.background_executor().timer(remaining));
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             });
@@ -342,6 +420,7 @@ impl ModelCompareSheet {
                 col.done_text = SharedString::default();
                 col.builder = Some(MetricsBuilder::new());
                 col.started = Some(Instant::now());
+                col.last_ui_flush = None;
                 col.tasks = vec![progress, done];
             }
         }
@@ -355,6 +434,46 @@ impl ModelCompareSheet {
         id: Ulid,
         chunk: &[u8],
         cx: &mut Context<Self>,
+    ) -> ChunkOutcome {
+        if generation != self.generation || !workspaces::is_token_current(cx, workspace_token) {
+            return ChunkOutcome::Stop;
+        }
+        let Some(col) = self.columns.iter_mut().find(|c| c.id == id) else {
+            return ChunkOutcome::Stop;
+        };
+        let (Some(builder), Some(started)) = (col.builder.as_mut(), col.started) else {
+            return ChunkOutcome::Stop;
+        };
+        let prev_len = builder.text().len();
+        let prev_ttft = builder.ttft_ms();
+        builder.push_chunk(chunk, started.elapsed().as_millis() as u64);
+        let next_ttft = builder.ttft_ms();
+        if builder.text().len() == prev_len && next_ttft == prev_ttft {
+            return ChunkOutcome::Unchanged;
+        }
+        let now = Instant::now();
+        let first_ttft_arrived = prev_ttft.is_none() && next_ttft.is_some();
+        if !first_ttft_arrived && let Some(prev_flush) = col.last_ui_flush {
+            let elapsed = now.saturating_duration_since(prev_flush);
+            if elapsed < STREAM_UI_FLUSH_INTERVAL {
+                return ChunkOutcome::Deferred(STREAM_UI_FLUSH_INTERVAL - elapsed);
+            }
+        }
+        col.last_ui_flush = Some(now);
+        col.run = ColumnRun::Running {
+            text: SharedString::from(builder.text().to_string()),
+            ttft_ms: next_ttft,
+        };
+        cx.notify();
+        ChunkOutcome::Flushed
+    }
+
+    fn flush_column_stream(
+        &mut self,
+        generation: u64,
+        workspace_token: WorkspaceToken,
+        id: Ulid,
+        cx: &mut Context<Self>,
     ) -> bool {
         if generation != self.generation || !workspaces::is_token_current(cx, workspace_token) {
             return false;
@@ -362,19 +481,13 @@ impl ModelCompareSheet {
         let Some(col) = self.columns.iter_mut().find(|c| c.id == id) else {
             return false;
         };
-        let (Some(builder), Some(started)) = (col.builder.as_mut(), col.started) else {
+        let Some(builder) = col.builder.as_ref() else {
             return false;
         };
-        let prev_len = builder.text().len();
-        let prev_ttft = builder.ttft_ms();
-        builder.push_chunk(chunk, started.elapsed().as_millis() as u64);
-        let next_ttft = builder.ttft_ms();
-        if builder.text().len() == prev_len && next_ttft == prev_ttft {
-            return true;
-        }
+        col.last_ui_flush = Some(Instant::now());
         col.run = ColumnRun::Running {
             text: SharedString::from(builder.text().to_string()),
-            ttft_ms: next_ttft,
+            ttft_ms: builder.ttft_ms(),
         };
         cx.notify();
         true
