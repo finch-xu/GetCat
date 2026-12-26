@@ -76,6 +76,15 @@ use crate::i18n::tr;
 
 use crate::theme::palette;
 
+fn omitted_history(count: usize, cx: &App) -> Option<Div> {
+    (count > 0).then(|| {
+        div()
+            .text_xs()
+            .text_color(cx.theme().warning)
+            .child(tr!("common.history_omitted", count = count.to_string()))
+    })
+}
+
 pub fn format_bytes(n: u64) -> String {
     const UNITS: [&str; 4] = ["KB", "MB", "GB", "TB"];
     if n < 1024 {

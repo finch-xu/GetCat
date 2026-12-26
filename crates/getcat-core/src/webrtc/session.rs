@@ -15,7 +15,7 @@ use str0m::media::{Direction, Frequency, MediaKind, MediaTime, Mid};
 use str0m::net::{Protocol, Receive};
 use str0m::{Candidate, Event, Input, Output, Rtc};
 use tokio::net::UdpSocket;
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, watch};
 
 use crate::http::tls_config;
 use crate::model::{KeyValue, WebRtcManualRole, WebRtcMode, WebRtcSettings};
@@ -125,6 +125,7 @@ const WEBRTC_EVENT_CHANNEL_CAPACITY: usize = 256;
 #[derive(Clone)]
 pub struct WebRtcSessionHandle {
     cmd_tx: mpsc::Sender<WebRtcCommand>,
+    stop: watch::Sender<()>,
 }
 
 impl WebRtcSessionHandle {
@@ -157,7 +158,8 @@ impl WebRtcSessionHandle {
     }
 
     pub fn disconnect(&self) {
-        let _ = self.cmd_tx.try_send(WebRtcCommand::Disconnect);
+        // Shutdown must bypass both a full command queue and a blocked event send.
+        self.stop.send_replace(());
     }
 }
 
@@ -171,36 +173,50 @@ pub fn connect(
 ) {
     let (cmd_tx, cmd_rx) = mpsc::channel(WEBRTC_CMD_CHANNEL_CAPACITY);
     let (ev_tx, ev_rx) = mpsc::channel(WEBRTC_EVENT_CHANNEL_CAPACITY);
-    let handle = WebRtcSessionHandle { cmd_tx };
+    let (stop, mut stop_rx) = watch::channel(());
+    let handle = WebRtcSessionHandle { cmd_tx, stop };
 
     let task = tokio::spawn(async move {
-        let outcome = AssertUnwindSafe(run_session(config, cmd_rx, ev_tx.clone()))
-            .catch_unwind()
+        // The driver can block on a full event queue. Keep shutdown independent
+        // and reserve space for the final error and disconnect notifications.
+        let Ok(mut terminal) = ev_tx.reserve_many(2).await else {
+            return;
+        };
+        let mut resource = None;
+        let outcome = tokio::select! {
+            biased;
+            _ = stop_rx.changed() => Ok(Ok(Some("Disconnected by user".to_string()))),
+            _ = ev_tx.closed() => Ok(Ok(None)),
+            result = AssertUnwindSafe(run_session(&config, cmd_rx, ev_tx.clone(), &mut resource)).catch_unwind() => result,
+        };
+        if let Some((client, url)) = resource {
+            delete_resource(
+                &client,
+                &url,
+                &config.settings.bearer_token,
+                &config.headers,
+            )
             .await;
-        match outcome {
-            Ok(Ok(())) => {}
-            Ok(Err(e)) => {
-                let _ = ev_tx.send(WebRtcEvent::Error(e.to_string())).await;
-                let _ = ev_tx
-                    .send(WebRtcEvent::Disconnected {
-                        reason: Some(e.to_string()),
-                    })
-                    .await;
+        }
+        let result = outcome.unwrap_or_else(|payload| {
+            let msg = payload
+                .downcast_ref::<&str>()
+                .copied()
+                .or_else(|| payload.downcast_ref::<String>().map(String::as_str))
+                .unwrap_or("unknown panic");
+            Err(WebRtcError::Panicked(msg.to_string()))
+        });
+        let reason = match result {
+            Ok(reason) => reason,
+            Err(e) => {
+                if let Some(permit) = terminal.next() {
+                    permit.send(WebRtcEvent::Error(e.to_string()));
+                }
+                Some(e.to_string())
             }
-            Err(payload) => {
-                let msg = payload
-                    .downcast_ref::<&str>()
-                    .copied()
-                    .or_else(|| payload.downcast_ref::<String>().map(String::as_str))
-                    .unwrap_or("unknown panic");
-                let err = WebRtcError::Panicked(msg.to_string());
-                let _ = ev_tx.send(WebRtcEvent::Error(err.to_string())).await;
-                let _ = ev_tx
-                    .send(WebRtcEvent::Disconnected {
-                        reason: Some(err.to_string()),
-                    })
-                    .await;
-            }
+        };
+        if let Some(permit) = terminal.next() {
+            permit.send(WebRtcEvent::Disconnected { reason });
         }
     });
 
@@ -215,7 +231,7 @@ pub async fn whip_health_check(config: WebRtcSessionConfig) -> WebRtcCheckReport
     let timeout = config
         .timeout
         .clamp(Duration::from_secs(1), Duration::from_secs(60));
-    let (handle, mut ev_rx, task) = connect(config.clone());
+    let (handle, mut ev_rx, mut task) = connect(config.clone());
 
     let mut report = WebRtcCheckReport {
         url,
@@ -287,8 +303,15 @@ pub async fn whip_health_check(config: WebRtcSessionConfig) -> WebRtcCheckReport
         }
     }
 
+    drop(ev_rx);
     handle.disconnect();
-    let _ = tokio::time::timeout(Duration::from_secs(2), task).await;
+    if tokio::time::timeout(Duration::from_secs(2), &mut task)
+        .await
+        .is_err()
+    {
+        task.abort();
+        let _ = task.await;
+    }
     report
 }
 
@@ -334,8 +357,13 @@ impl SessionState {
     }
 }
 
-fn emit_event(tx: &mpsc::Sender<WebRtcEvent>, ev: WebRtcEvent) {
-    let _ = tx.try_send(ev);
+async fn emit_event(tx: &mpsc::Sender<WebRtcEvent>, ev: WebRtcEvent) {
+    // Stats are replaceable snapshots. Preserve transitions and DataChannel ordering.
+    if matches!(ev, WebRtcEvent::StatsUpdated(_)) {
+        let _ = tx.try_send(ev);
+    } else {
+        let _ = tx.send(ev).await;
+    }
 }
 
 fn emit_log(tx: &mpsc::Sender<WebRtcEvent>, level: &str, message: impl Into<String>) {
@@ -356,10 +384,11 @@ fn build_http_client(verify_tls: bool) -> Result<reqwest::Client, WebRtcError> {
 }
 
 async fn run_session(
-    config: WebRtcSessionConfig,
+    config: &WebRtcSessionConfig,
     mut cmd_rx: mpsc::Receiver<WebRtcCommand>,
     ev_tx: mpsc::Sender<WebRtcEvent>,
-) -> Result<(), WebRtcError> {
+    resource: &mut Option<(reqwest::Client, String)>,
+) -> Result<Option<String>, WebRtcError> {
     if matches!(config.settings.mode, WebRtcMode::Whip | WebRtcMode::Whep)
         && config.url.trim().is_empty()
     {
@@ -430,13 +459,6 @@ async fn run_session(
     let mut state = SessionState::new();
     let local_socket_addr = lan_addr;
     let mut pending_offer: Option<SdpPendingOffer> = None;
-    let mut whip_resource_url: Option<String> = None;
-    let http_client = if matches!(config.settings.mode, WebRtcMode::Whip | WebRtcMode::Whep) {
-        Some(build_http_client(config.verify_tls)?)
-    } else {
-        None
-    };
-
     // Perform initial SDP negotiation per mode.
     match config.settings.mode {
         WebRtcMode::Whip | WebRtcMode::Whep => {
@@ -494,11 +516,9 @@ async fn run_session(
                 ),
             );
 
-            let client = http_client
-                .as_ref()
-                .ok_or_else(|| WebRtcError::Signaling("missing HTTP client".into()))?;
+            let client = build_http_client(config.verify_tls)?;
             let whip_resp = exchange_sdp(
-                client,
+                &client,
                 &config.url,
                 &offer_sdp,
                 &config.settings.bearer_token,
@@ -507,7 +527,7 @@ async fn run_session(
             .await?;
 
             if let Some(res_url) = &whip_resp.resource_url {
-                whip_resource_url = Some(res_url.clone());
+                *resource = Some((client, res_url.clone()));
                 let _ = ev_tx
                     .send(WebRtcEvent::ResourceCreated {
                         resource_url: res_url.clone(),
@@ -840,22 +860,7 @@ async fn run_session(
         }
     }
 
-    if let (Some(client), Some(res_url)) = (http_client.as_ref(), whip_resource_url.as_deref()) {
-        delete_resource(
-            client,
-            res_url,
-            &config.settings.bearer_token,
-            &config.headers,
-        )
-        .await;
-    }
-
-    let _ = ev_tx
-        .send(WebRtcEvent::Disconnected {
-            reason: disconnect_reason,
-        })
-        .await;
-    Ok(())
+    Ok(disconnect_reason)
 }
 
 /// Drain every `Output` from `rtc` until `Output::Timeout` (required after every `Rtc` mutation).
@@ -872,14 +877,14 @@ async fn drain_rtc(
                 let _ = socket.send_to(&pkt.contents, pkt.destination).await;
             }
             Ok(Output::Event(ev)) => {
-                handle_rtc_event(rtc, ev, ev_tx, state);
+                handle_rtc_event(rtc, ev, ev_tx, state).await;
             }
             Err(e) => return Err(WebRtcError::Connection(e.to_string())),
         }
     }
 }
 
-fn handle_rtc_event(
+async fn handle_rtc_event(
     rtc: &mut Rtc,
     ev: Event,
     ev_tx: &mpsc::Sender<WebRtcEvent>,
@@ -894,12 +899,13 @@ fn handle_rtc_event(
                 WebRtcEvent::Connected {
                     dtls_fingerprint: fp,
                 },
-            );
+            )
+            .await;
             emit_log(ev_tx, "info", "ICE + DTLS connected");
         }
         Event::IceConnectionStateChange(ice_state) => {
             let label = format!("{ice_state:?}");
-            emit_event(ev_tx, WebRtcEvent::IceStateChanged(label.clone()));
+            emit_event(ev_tx, WebRtcEvent::IceStateChanged(label.clone())).await;
             emit_log(ev_tx, "info", format!("ICE state -> {label}"));
         }
         Event::MediaAdded(m) => {
@@ -922,7 +928,8 @@ fn handle_rtc_event(
                     kind: format!("{:?}", m.kind),
                     direction: format!("{:?}", m.direction),
                 },
-            );
+            )
+            .await;
         }
         Event::MediaChanged(m) => {
             emit_log(
@@ -955,7 +962,8 @@ fn handle_rtc_event(
                     channel_id: h,
                     label: label.clone(),
                 },
-            );
+            )
+            .await;
             emit_log(
                 ev_tx,
                 "info",
@@ -981,11 +989,14 @@ fn handle_rtc_event(
                     binary: cd.binary,
                     payload: cd.data,
                 },
-            );
+            )
+            .await;
         }
         Event::ChannelClose(id) => {
-            if let Some(&h) = state.id_to_handle.get(&id) {
-                emit_event(ev_tx, WebRtcEvent::ChannelClosed { channel_id: h });
+            if let Some(h) = state.id_to_handle.remove(&id) {
+                state.handle_to_id.remove(&h);
+                state.channel_labels.remove(&h);
+                emit_event(ev_tx, WebRtcEvent::ChannelClosed { channel_id: h }).await;
                 emit_log(ev_tx, "info", format!("DataChannel #{h} closed"));
             }
         }
@@ -1011,7 +1022,7 @@ fn handle_rtc_event(
                 state.stats.candidate_pair_protocol = Some(format!("{:?}", pair.protocol));
             }
             state.stats.tracks = state.track_stats.values().cloned().collect();
-            emit_event(ev_tx, WebRtcEvent::StatsUpdated(state.stats.clone()));
+            emit_event(ev_tx, WebRtcEvent::StatsUpdated(state.stats.clone())).await;
         }
         Event::MediaIngressStats(ms) => {
             let key = (ms.mid.to_string(), "ingress".to_string());
@@ -1030,7 +1041,7 @@ fn handle_rtc_event(
                 },
             );
             state.stats.tracks = state.track_stats.values().cloned().collect();
-            emit_event(ev_tx, WebRtcEvent::StatsUpdated(state.stats.clone()));
+            emit_event(ev_tx, WebRtcEvent::StatsUpdated(state.stats.clone())).await;
         }
         Event::MediaEgressStats(ms) => {
             let key = (ms.mid.to_string(), "egress".to_string());
@@ -1049,12 +1060,109 @@ fn handle_rtc_event(
                 },
             );
             state.stats.tracks = state.track_stats.values().cloned().collect();
-            emit_event(ev_tx, WebRtcEvent::StatsUpdated(state.stats.clone()));
+            emit_event(ev_tx, WebRtcEvent::StatsUpdated(state.stats.clone())).await;
         }
         Event::Closed => {
             state.closed = true;
             emit_log(ev_tx, "info", "Remote closed WebRTC session");
         }
         _ => {}
+    }
+}
+
+#[cfg(test)]
+mod delivery_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn closed_channels_release_all_mappings() {
+        let mut rtc = Rtc::builder()
+            .set_crypto_provider(shared_crypto_provider())
+            .build(Instant::now());
+        let mut state = SessionState::new();
+        let (tx, mut rx) = mpsc::channel(4);
+        let id = rtc.direct_api().create_data_channel(Default::default());
+        let handle = state.register_channel(id, "chat".to_string());
+        handle_rtc_event(&mut rtc, Event::ChannelClose(id), &tx, &mut state).await;
+        assert!(
+            matches!(rx.recv().await, Some(WebRtcEvent::ChannelClosed {channel_id}) if channel_id == handle)
+        );
+        assert!(state.id_to_handle.is_empty());
+        assert!(state.handle_to_id.is_empty());
+        assert!(state.channel_labels.is_empty());
+    }
+
+    #[tokio::test]
+    async fn disconnect_bypasses_saturated_command_queue() {
+        let (handle, mut events, task) = connect(WebRtcSessionConfig {
+            url: String::new(),
+            settings: WebRtcSettings {
+                mode: WebRtcMode::ManualSdp,
+                manual_role: WebRtcManualRole::Answerer,
+                ..Default::default()
+            },
+            headers: Vec::new(),
+            verify_tls: true,
+            timeout: Duration::from_secs(2),
+        });
+        // On the current-thread runtime the task cannot drain commands before our first await.
+        for _ in 0..WEBRTC_CMD_CHANNEL_CAPACITY {
+            assert!(handle.apply_remote_sdp("invalid".into()));
+        }
+        assert!(!handle.apply_remote_sdp("invalid".into()));
+        handle.disconnect();
+        tokio::time::timeout(Duration::from_secs(2), task)
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(matches!(
+            events.recv().await,
+            Some(WebRtcEvent::Disconnected { .. })
+        ));
+    }
+
+    #[tokio::test]
+    async fn critical_events_survive_a_full_queue_in_order() {
+        let (tx, mut rx) = mpsc::channel(1);
+        emit_log(&tx, "info", "first");
+        let producer = async move {
+            for event in [
+                WebRtcEvent::Connected {
+                    dtls_fingerprint: String::new(),
+                },
+                WebRtcEvent::ChannelOpen {
+                    channel_id: 7,
+                    label: "chat".into(),
+                },
+                WebRtcEvent::ChannelData {
+                    channel_id: 7,
+                    label: "chat".into(),
+                    binary: false,
+                    payload: b"hello".to_vec(),
+                },
+                WebRtcEvent::ChannelClosed { channel_id: 7 },
+            ] {
+                emit_event(&tx, event).await;
+            }
+        };
+        let consumer = async move {
+            assert!(matches!(rx.recv().await, Some(WebRtcEvent::Log { .. })));
+            assert!(matches!(
+                rx.recv().await,
+                Some(WebRtcEvent::Connected { .. })
+            ));
+            assert!(matches!(
+                rx.recv().await,
+                Some(WebRtcEvent::ChannelOpen { channel_id: 7, .. })
+            ));
+            assert!(
+                matches!(rx.recv().await,Some(WebRtcEvent::ChannelData{payload,..}) if payload==b"hello")
+            );
+            assert!(matches!(
+                rx.recv().await,
+                Some(WebRtcEvent::ChannelClosed { channel_id: 7 })
+            ));
+        };
+        tokio::join!(biased; producer,consumer);
     }
 }

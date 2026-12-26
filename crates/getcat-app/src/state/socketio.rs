@@ -70,7 +70,7 @@ pub struct SocketIoItem {
 pub struct SocketIoState {
     pub phase: SocketIoPhase,
     pub items: Vec<SocketIoItem>,
-    buffered_bytes: usize,
+    pub(super) buffered_bytes: super::buffer::BufferBudget,
     pub selected: Option<usize>,
     pub expect_ack: bool,
     pub started_at: Option<Instant>,
@@ -95,16 +95,24 @@ pub struct SocketIoState {
 }
 
 impl SocketIoState {
+    pub(crate) fn omitted(&self) -> usize {
+        self.buffered_bytes.omitted
+    }
+
+    pub(crate) fn clear_messages(&mut self) {
+        self.items.clear();
+        self.buffered_bytes.clear();
+        self.selected = None;
+        self.detail_prepared = None;
+        self.detail_synced = false;
+    }
+
     pub fn reset(&mut self) {
         self.generation = self.generation.wrapping_add(1);
         self.outgoing = None;
         self.task = None;
         self.phase = SocketIoPhase::Idle;
-        self.items.clear();
-        self.buffered_bytes = 0;
-        self.selected = None;
-        self.detail_prepared = None;
-        self.detail_synced = false;
+        self.clear_messages();
         self.started_at = None;
         self.history_ctx = None;
     }
@@ -122,29 +130,15 @@ impl SocketIoState {
     }
 
     pub(crate) fn push_with_budget(&mut self, item: SocketIoItem, max_bytes: usize) {
-        self.buffered_bytes = self.buffered_bytes.saturating_add(Self::item_bytes(&item));
-        self.items.push(item);
-        let mut cut = if self.items.len() > MAX_MESSAGES {
-            MAX_MESSAGES / 10
-        } else {
-            0
-        };
-        let mut remaining_bytes = self.buffered_bytes;
-        if cut > 0 {
-            for it in &self.items[..cut] {
-                remaining_bytes = remaining_bytes.saturating_sub(Self::item_bytes(it));
-            }
-        }
-        while remaining_bytes > max_bytes && self.items.len().saturating_sub(cut) > 1 {
-            remaining_bytes = remaining_bytes.saturating_sub(Self::item_bytes(&self.items[cut]));
-            cut += 1;
-        }
-        if cut > 0 {
-            for evicted in self.items.drain(..cut) {
-                self.buffered_bytes = self
-                    .buffered_bytes
-                    .saturating_sub(Self::item_bytes(&evicted));
-            }
+        if let Some(cut) = self.buffered_bytes.admit(
+            &self.items,
+            &item,
+            MAX_MESSAGES,
+            max_bytes,
+            Self::item_bytes,
+        ) {
+            self.items.drain(..cut);
+            self.items.push(item);
             self.selected = self.selected.and_then(|ix| ix.checked_sub(cut));
         }
     }
@@ -328,10 +322,7 @@ impl RequestTab {
         };
         self.socketio_state.generation = self.socketio_state.generation.wrapping_add(1);
         let generation = self.socketio_state.generation;
-        self.socketio_state.items.clear();
-        self.socketio_state.selected = None;
-        self.socketio_state.detail_prepared = None;
-        self.socketio_state.detail_synced = false;
+        self.socketio_state.clear_messages();
         self.socketio_state.phase = SocketIoPhase::Connecting;
         self.socketio_state.started_at = Some(Instant::now());
         self.socketio_state.history_ctx = Some(history_ctx);

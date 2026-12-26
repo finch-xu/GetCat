@@ -339,3 +339,27 @@ async fn http3_rejects_what_it_cannot_do() {
     .unwrap_err();
     assert!(matches!(err, RequestError::Unsupported(_)), "{err:?}");
 }
+
+#[tokio::test]
+async fn h3_retry_after_cancel_reuses_client() {
+    let port = h3_server().await;
+    let clients = build_clients_with(&settings());
+    let client = clients.get(h3_key(|_| {}));
+    let draft = get(format!("https://127.0.0.1:{port}/hello"));
+    // Keep the first dial pending until its caller cancels it.
+    let lock = super::tls_config::QUIC_SINK.handshake.lock().await;
+    let mut leader = Box::pin(send(&client, draft.clone()));
+    let mut follower = Box::pin(send(&client, draft.clone()));
+    assert!(futures::poll!(&mut leader).is_pending());
+    assert!(futures::poll!(&mut follower).is_pending());
+    drop(leader);
+    drop(lock);
+
+    let retry = tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        tokio::join!(follower, send(&client, draft))
+    })
+    .await
+    .expect("both an existing waiter and a new request should recover");
+    assert_eq!(retry.0.unwrap().meta.status, 200);
+    assert_eq!(retry.1.unwrap().meta.status, 200);
+}

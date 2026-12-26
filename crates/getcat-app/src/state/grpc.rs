@@ -107,7 +107,7 @@ pub struct GrpcState {
     pub resp_tab: GrpcRespTab,
     pub unary: Option<GrpcUnaryResponse>,
     pub stream_items: Vec<GrpcStreamItem>,
-    stream_bytes: usize,
+    pub(super) stream_bytes: super::buffer::BufferBudget,
     pub stream_scroll: ScrollHandle,
     pub started_at: Option<Instant>,
     pub outgoing: Option<mpsc::Sender<GrpcStreamCmd>>,
@@ -126,6 +126,15 @@ pub struct GrpcState {
 }
 
 impl GrpcState {
+    pub(crate) fn omitted(&self) -> usize {
+        self.stream_bytes.omitted
+    }
+
+    pub(crate) fn clear_messages(&mut self) {
+        self.stream_items.clear();
+        self.stream_bytes.clear();
+    }
+
     pub fn reset(&mut self) {
         self.call_gen = self.call_gen.wrapping_add(1);
         self.schema_gen = self.schema_gen.wrapping_add(1);
@@ -134,8 +143,7 @@ impl GrpcState {
         self.outgoing = None;
         self.phase = GrpcPhase::Idle;
         self.unary = None;
-        self.stream_items.clear();
-        self.stream_bytes = 0;
+        self.clear_messages();
         self.response_prepared = None;
         self.response_synced = false;
         self.started_at = None;
@@ -157,29 +165,15 @@ impl GrpcState {
     }
 
     pub(crate) fn push_stream_item_with_budget(&mut self, item: GrpcStreamItem, max_bytes: usize) {
-        let item_bytes = item.text.len() + 32;
-        self.stream_bytes = self.stream_bytes.saturating_add(item_bytes);
-        self.stream_items.push(item);
-        let mut cut = if self.stream_items.len() > MAX_STREAM_ITEMS {
-            MAX_STREAM_ITEMS / 10
-        } else {
-            0
-        };
-        let mut remaining_bytes = self.stream_bytes;
-        if cut > 0 {
-            for it in &self.stream_items[..cut] {
-                remaining_bytes = remaining_bytes.saturating_sub(it.text.len() + 32);
-            }
-        }
-        while remaining_bytes > max_bytes && self.stream_items.len().saturating_sub(cut) > 1 {
-            remaining_bytes =
-                remaining_bytes.saturating_sub(self.stream_items[cut].text.len() + 32);
-            cut += 1;
-        }
-        if cut > 0 {
-            for evicted in self.stream_items.drain(..cut) {
-                self.stream_bytes = self.stream_bytes.saturating_sub(evicted.text.len() + 32);
-            }
+        if let Some(cut) = self.stream_bytes.admit(
+            &self.stream_items,
+            &item,
+            MAX_STREAM_ITEMS,
+            max_bytes,
+            |m| m.text.len() + 32,
+        ) {
+            self.stream_items.drain(..cut);
+            self.stream_items.push(item);
         }
     }
 }
@@ -494,7 +488,7 @@ impl RequestTab {
         self.grpc_state.call_gen = self.grpc_state.call_gen.wrapping_add(1);
         let generation = self.grpc_state.call_gen;
         self.grpc_state.unary = None;
-        self.grpc_state.stream_items.clear();
+        self.grpc_state.clear_messages();
         self.grpc_state.outgoing = None;
         self.grpc_state.response_prepared = None;
         self.grpc_state.response_synced = false;

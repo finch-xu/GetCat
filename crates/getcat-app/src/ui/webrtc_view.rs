@@ -392,6 +392,7 @@ impl RequestTab {
                     .text_color(muted)
                     .child(tr!("webrtc.open_channels")),
             )
+            .children(super::omitted_history(self.webrtc_state.omitted(), cx))
             .children(self.webrtc_state.channels.iter().map(|ch| {
                 let selected = self.webrtc_state.selected_channel == Some(ch.id);
                 let id = ch.id;
@@ -815,6 +816,7 @@ impl RequestTab {
                     .track_scroll(&scroll)
                     .p_3()
                     .gap_1()
+                    .children(super::omitted_history(self.webrtc_state.omitted_logs(), cx))
                     .when(self.webrtc_state.logs.is_empty(), |v| {
                         v.child(
                             div()

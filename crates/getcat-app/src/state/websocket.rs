@@ -68,9 +68,7 @@ pub struct WsConn {
     pub phase: WsPhase,
     pub dir_filter: WsDirFilter,
     pub messages: Vec<WsMessage>,
-    buffered_bytes: usize,
-    /// 因超出上限被丢掉的早期消息条数
-    pub dropped: usize,
+    pub(super) buffered_bytes: super::buffer::BufferBudget,
     pub selected: Option<usize>,
     stats: WsStats,
     /// When the current connection attempt began; `Some` while the session is active.
@@ -84,6 +82,10 @@ pub struct WsConn {
 }
 
 impl WsConn {
+    pub(crate) fn omitted(&self) -> usize {
+        self.buffered_bytes.omitted
+    }
+
     /// Indexes of the messages the timeline shows. Text matches case-insensitively; binary
     /// messages have no text, so any search hides them.
     pub fn visible_messages(&self, dir: WsDirFilter, needle: &str) -> Vec<usize> {
@@ -183,8 +185,7 @@ impl WsConn {
 
     pub(crate) fn clear_messages(&mut self) {
         self.messages.clear();
-        self.buffered_bytes = 0;
-        self.dropped = 0;
+        self.buffered_bytes.clear();
         self.selected = None;
         self.stats = WsStats::default();
     }
@@ -194,6 +195,14 @@ impl WsConn {
     }
 
     pub(crate) fn push_with_budget(&mut self, msg: WsMessage, max_bytes: usize) -> usize {
+        let Some(cut) =
+            self.buffered_bytes
+                .admit(&self.messages, &msg, MAX_MESSAGES, max_bytes, |m| {
+                    m.data.len()
+                })
+        else {
+            return 0;
+        };
         let len = msg.data.len();
         match msg.dir {
             WsDir::Sent => {
@@ -205,28 +214,10 @@ impl WsConn {
                 self.stats.received_bytes += len as u64;
             }
         }
-        self.buffered_bytes = self.buffered_bytes.saturating_add(len);
         self.messages.push(msg);
-
-        let mut cut = if self.messages.len() > MAX_MESSAGES {
-            MAX_MESSAGES / 10
-        } else {
-            0
-        };
-        let mut remaining_bytes = self.buffered_bytes;
-        if cut > 0 {
-            for m in &self.messages[..cut] {
-                remaining_bytes = remaining_bytes.saturating_sub(m.data.len());
-            }
-        }
-        while remaining_bytes > max_bytes && self.messages.len().saturating_sub(cut) > 1 {
-            remaining_bytes = remaining_bytes.saturating_sub(self.messages[cut].data.len());
-            cut += 1;
-        }
         if cut > 0 {
             for evicted in self.messages.drain(..cut) {
                 let evicted_len = evicted.data.len();
-                self.buffered_bytes = self.buffered_bytes.saturating_sub(evicted_len);
                 match evicted.dir {
                     WsDir::Sent => {
                         self.stats.sent = self.stats.sent.saturating_sub(1);
@@ -240,7 +231,6 @@ impl WsConn {
                     }
                 }
             }
-            self.dropped += cut;
             self.selected = self.selected.and_then(|ix| ix.checked_sub(cut));
             cut
         } else {
@@ -790,7 +780,7 @@ mod tests {
         conn.selected = Some(MAX_MESSAGES - 1);
         conn.push(msg(1));
         assert_eq!(conn.messages.len(), MAX_MESSAGES + 1 - MAX_MESSAGES / 10);
-        assert_eq!(conn.dropped, MAX_MESSAGES / 10);
+        assert_eq!(conn.omitted(), MAX_MESSAGES / 10);
         assert_eq!(conn.selected, Some(MAX_MESSAGES - 1 - MAX_MESSAGES / 10));
         conn.selected = Some(0);
         for _ in 0..MAX_MESSAGES {

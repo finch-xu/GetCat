@@ -55,8 +55,8 @@ fn scan_key_values(prefix: &str, items: &[KeyValue], findings: &mut Vec<LeakFind
 pub fn scan_request_draft(draft: &RequestDraft) -> Vec<LeakFinding> {
     let mut findings = Vec::new();
     scan_text("URL", &draft.url, "API_KEY", &mut findings);
-    if let Ok(parsed) = url::Url::parse(&draft.url) {
-        for (k, v) in parsed.query_pairs() {
+    if let Some((_, query, _)) = split_query(&draft.url) {
+        for (k, v) in url::form_urlencoded::parse(query.as_bytes()) {
             let loc = format!("Query: {k}");
             let lower = k.to_ascii_lowercase();
             let suggested = suggest_var_name(&k);
@@ -200,55 +200,50 @@ fn capped_slice(text: &str) -> &str {
     }
 }
 
-/// Masks sensitive query parameter values in a URL for safe UI display while leaving the actual
-/// forwarded wire bytes and stored request URL unchanged.
-pub fn redact_sensitive_url_query(raw_url: &str) -> String {
-    let Some((base, query_and_frag)) = raw_url.split_once('?') else {
-        return raw_url.to_string();
+/// Query values may contain literal GetCat templates and the host may itself be a variable.
+fn split_query(raw: &str) -> Option<(&str, &str, &str)> {
+    let (url, fragment) = raw.split_at(raw.find('#').unwrap_or(raw.len()));
+    let (base, query) = url.split_once('?')?;
+    Some((base, query, fragment))
+}
+
+/// Decode only for classification. Serializing an entire URL would encode template braces,
+/// change pre-escaped bytes and normalize unrelated flags, separators and duplicate keys.
+fn rewrite_query(raw: &str, replace: impl Fn(&str, &str) -> Option<String>) -> String {
+    let Some((base, query, fragment)) = split_query(raw) else {
+        return raw.to_owned();
     };
-    let (query, frag) = match query_and_frag.split_once('#') {
-        Some((q, f)) => (q, Some(f)),
-        None => (query_and_frag, None),
-    };
-    if query.is_empty() {
-        return raw_url.to_string();
+    let mut out = String::with_capacity(raw.len());
+    out.push_str(base);
+    out.push('?');
+    for (index, pair) in query.split('&').enumerate() {
+        if index != 0 {
+            out.push('&');
+        }
+        if let Some((raw_key, _)) = pair.split_once('=')
+            && let Some((key, value)) = url::form_urlencoded::parse(pair.as_bytes()).next()
+            && let Some(replacement) = replace(&key, &value)
+        {
+            out.push_str(raw_key);
+            out.push('=');
+            out.push_str(&replacement);
+        } else {
+            out.push_str(pair);
+        }
     }
-    let mut changed = false;
-    let parts: Vec<String> = query
-        .split('&')
-        .map(|pair| {
-            let Some((k, v)) = pair.split_once('=') else {
-                return pair.to_string();
-            };
-            let decoded_k = url::form_urlencoded::parse(k.as_bytes())
-                .next()
-                .map(|(dk, _)| dk.into_owned())
-                .unwrap_or_else(|| k.to_string());
-            let decoded_v = url::form_urlencoded::parse(format!("x={v}").as_bytes())
-                .next()
-                .map(|(_, dv)| dv.into_owned())
-                .unwrap_or_else(|| v.to_string());
-            let sensitive_key = is_sensitive_key_name(&decoded_k.to_ascii_lowercase());
-            let sensitive_val = !decoded_v.is_empty()
-                && !is_variable_placeholder(&decoded_v)
-                && (sensitive_key || detect_token_secret(&decoded_v).is_some());
-            if sensitive_val {
-                changed = true;
-                format!("{k}=••••••")
-            } else {
-                pair.to_string()
-            }
-        })
-        .collect();
-    if !changed {
-        return raw_url.to_string();
-    }
-    let mut out = format!("{base}?{}", parts.join("&"));
-    if let Some(f) = frag {
-        out.push('#');
-        out.push_str(f);
-    }
+    out.push_str(fragment);
     out
+}
+
+/// Masks sensitive query values for display without changing the forwarded request.
+pub fn redact_sensitive_url_query(raw_url: &str) -> String {
+    rewrite_query(raw_url, |key, value| {
+        (!value.is_empty()
+            && !is_variable_placeholder(value)
+            && (is_sensitive_key_name(&key.to_ascii_lowercase())
+                || detect_token_secret(value).is_some()))
+        .then(|| "••••••".to_owned())
+    })
 }
 
 /// Returns a copy of `draft` with detected hardcoded credentials replaced by `{{VARIABLE}}`
@@ -256,35 +251,9 @@ pub fn redact_sensitive_url_query(raw_url: &str) -> String {
 pub fn redact_request_draft_to_placeholders(draft: &RequestDraft) -> RequestDraft {
     let mut out = draft.clone();
 
-    if let Ok(mut parsed) = url::Url::parse(&out.url)
-        && parsed.query().is_some()
-    {
-        let pairs: Vec<(String, String)> = parsed
-            .query_pairs()
-            .map(|(k, v)| (k.into_owned(), v.into_owned()))
-            .collect();
-        let mut modified = false;
-        let updated: Vec<(String, String)> = pairs
-            .into_iter()
-            .map(|(k, v)| {
-                if field_has_secret(&k, &v) {
-                    modified = true;
-                    (k.clone(), format!("{{{{{}}}}}", suggest_var_name(&k)))
-                } else {
-                    (k, v)
-                }
-            })
-            .collect();
-        if modified {
-            let mut qs = parsed.query_pairs_mut();
-            qs.clear();
-            for (k, v) in updated {
-                qs.append_pair(&k, &v);
-            }
-            drop(qs);
-            out.url = parsed.to_string();
-        }
-    }
+    out.url = rewrite_query(&draft.url, |key, value| {
+        field_has_secret(key, value).then(|| format!("{{{{{}}}}}", suggest_var_name(key)))
+    });
 
     for kv in out.headers.iter_mut().filter(|h| h.enabled) {
         if field_has_secret(&kv.key, &kv.value) {
@@ -750,5 +719,31 @@ mod tests {
             display_url,
             "https://api.example.com/v1/items?page=1&api_key=••••••&token={{TOK}}#sec"
         );
+    }
+
+    #[test]
+    fn redacted_query_round_trips_without_reencoding_templates_or_other_pairs() {
+        use crate::model::Variable;
+        use crate::vars::{VarContext, resolve_draft};
+        for base in ["https://example.test", "{{BASE}}", ""] {
+            let draft = RequestDraft {
+                url: format!(
+                    "{base}/v1?q={{{{TERM}}}}&api%5Fkey=sample_value_123456&x=%2f+a&x=&flag#ref"
+                ),
+                ..Default::default()
+            };
+            assert!(!scan_request_draft(&draft).is_empty());
+            let out = redact_request_draft_to_placeholders(&draft);
+            assert_eq!(
+                out.url,
+                format!("{base}/v1?q={{{{TERM}}}}&api%5Fkey={{{{API_KEY}}}}&x=%2f+a&x=&flag#ref")
+            );
+            let vars = [
+                Variable::new("TERM", "hello"),
+                Variable::new("API_KEY", "test"),
+            ];
+            let resolved = resolve_draft(out, &VarContext::new(&vars, &[], &[]));
+            assert!(resolved.draft.url.contains("q=hello&api%5Fkey=test"));
+        }
     }
 }

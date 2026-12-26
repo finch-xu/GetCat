@@ -395,9 +395,10 @@ impl RequestTab {
                     .text_color(cx.theme().muted_foreground)
                     .child(tr!(
                         "ws.message_count",
-                        count = (count + self.ws.dropped).to_string()
+                        count = (count.saturating_add(self.ws.omitted())).to_string()
                     )),
             )
+            .children(super::omitted_history(self.ws.omitted(), cx))
             .child(
                 Button::new("ws-scroll-bottom")
                     .ghost()
@@ -414,7 +415,7 @@ impl RequestTab {
                     .xsmall()
                     .label(tr!("ws.clear"))
                     .accessibility_label(tr!("ws.clear"))
-                    .disabled(count == 0)
+                    .disabled(count == 0 && self.ws.omitted() == 0)
                     .on_click(cx.listener(|this, _, _, cx| this.ws_clear_messages(cx))),
             )
             .into_any_element()

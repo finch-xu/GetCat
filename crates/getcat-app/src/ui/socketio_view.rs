@@ -410,16 +410,17 @@ impl RequestTab {
                     ),
                 )
             })
+            .children(super::omitted_history(self.socketio_state.omitted(), cx))
             .child(
                 Button::new("sio-clear")
                     .ghost()
                     .small()
                     .label(tr!("common.clear"))
-                    .disabled(self.socketio_state.items.is_empty())
+                    .disabled(
+                        self.socketio_state.items.is_empty() && self.socketio_state.omitted() == 0,
+                    )
                     .on_click(cx.listener(|this, _, _, cx| {
-                        this.socketio_state.items.clear();
-                        this.socketio_state.selected = None;
-                        this.socketio_state.detail_prepared = None;
+                        this.socketio_state.clear_messages();
                         cx.notify();
                     })),
             );

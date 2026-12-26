@@ -122,9 +122,9 @@ pub struct WebRtcSession {
     pub channels: Vec<WebRtcOpenChannel>,
     pub selected_channel: Option<u64>,
     pub messages: Vec<WebRtcDataMessage>,
-    message_bytes: usize,
+    pub(super) message_bytes: super::buffer::BufferBudget,
     pub logs: Vec<WebRtcLogEntry>,
-    log_bytes: usize,
+    pub(super) log_bytes: super::buffer::BufferBudget,
     pub stats: WebRtcStatsSnapshot,
     pub send_binary: bool,
     pub sidebar_scroll: ScrollHandle,
@@ -144,6 +144,14 @@ pub struct WebRtcSession {
 }
 
 impl WebRtcSession {
+    pub(crate) fn omitted(&self) -> usize {
+        self.message_bytes.omitted
+    }
+
+    pub(crate) fn omitted_logs(&self) -> usize {
+        self.log_bytes.omitted
+    }
+
     pub fn reset(&mut self) {
         if let Some(h) = self.handle.take() {
             h.disconnect();
@@ -163,9 +171,9 @@ impl WebRtcSession {
         self.channels.clear();
         self.selected_channel = None;
         self.messages.clear();
-        self.message_bytes = 0;
+        self.message_bytes.clear();
         self.logs.clear();
-        self.log_bytes = 0;
+        self.log_bytes.clear();
         self.stats = WebRtcStatsSnapshot::default();
         self.history_ctx = None;
         self.generation = self.generation.wrapping_add(1);
@@ -176,33 +184,14 @@ impl WebRtcSession {
     }
 
     pub(crate) fn push_message_with_budget(&mut self, msg: WebRtcDataMessage, max_bytes: usize) {
-        let entry_bytes = msg.channel_label.len() + msg.payload.len() + 32;
-        self.message_bytes = self.message_bytes.saturating_add(entry_bytes);
-        self.messages.push(msg);
-        let mut cut = if self.messages.len() > MAX_MESSAGES {
-            MAX_MESSAGES / 10
-        } else {
-            0
-        };
-        let mut remaining_bytes = self.message_bytes;
-        if cut > 0 {
-            for m in &self.messages[..cut] {
-                remaining_bytes =
-                    remaining_bytes.saturating_sub(m.channel_label.len() + m.payload.len() + 32);
-            }
-        }
-        while remaining_bytes > max_bytes && self.messages.len().saturating_sub(cut) > 1 {
-            let m = &self.messages[cut];
-            remaining_bytes =
-                remaining_bytes.saturating_sub(m.channel_label.len() + m.payload.len() + 32);
-            cut += 1;
-        }
-        if cut > 0 {
-            for evicted in self.messages.drain(..cut) {
-                self.message_bytes = self
-                    .message_bytes
-                    .saturating_sub(evicted.channel_label.len() + evicted.payload.len() + 32);
-            }
+        if let Some(cut) =
+            self.message_bytes
+                .admit(&self.messages, &msg, MAX_MESSAGES, max_bytes, |m| {
+                    m.channel_label.len() + m.payload.len() + 32
+                })
+        {
+            self.messages.drain(..cut);
+            self.messages.push(msg);
         }
     }
 
@@ -211,32 +200,14 @@ impl WebRtcSession {
             level: level.into(),
             message: message.into(),
         };
-        let entry_bytes = entry.level.len() + entry.message.len() + 32;
-        self.log_bytes = self.log_bytes.saturating_add(entry_bytes);
-        self.logs.push(entry);
-        let mut cut = if self.logs.len() > MAX_LOGS {
-            MAX_LOGS / 10
-        } else {
-            0
-        };
-        let mut remaining_bytes = self.log_bytes;
-        if cut > 0 {
-            for l in &self.logs[..cut] {
-                remaining_bytes =
-                    remaining_bytes.saturating_sub(l.level.len() + l.message.len() + 32);
-            }
-        }
-        while remaining_bytes > MAX_LOG_BYTES && self.logs.len().saturating_sub(cut) > 1 {
-            let l = &self.logs[cut];
-            remaining_bytes = remaining_bytes.saturating_sub(l.level.len() + l.message.len() + 32);
-            cut += 1;
-        }
-        if cut > 0 {
-            for evicted in self.logs.drain(..cut) {
-                self.log_bytes = self
-                    .log_bytes
-                    .saturating_sub(evicted.level.len() + evicted.message.len() + 32);
-            }
+        if let Some(cut) = self
+            .log_bytes
+            .admit(&self.logs, &entry, MAX_LOGS, MAX_LOG_BYTES, |l| {
+                l.level.len() + l.message.len() + 32
+            })
+        {
+            self.logs.drain(..cut);
+            self.logs.push(entry);
         }
     }
 

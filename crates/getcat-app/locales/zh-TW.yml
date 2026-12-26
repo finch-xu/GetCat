@@ -1,5 +1,6 @@
 _version: 1
 common:
+  history_omitted: "已省略 %{count} 筆"
   cancel: 取消
   close: 關閉
   save: 儲存

@@ -45,7 +45,8 @@ const MAX_LOG_ENTRIES: usize = 500;
 /// Maximum retained byte budget across all captured exchanges in the UI list (headers, previews,
 /// and stored drafts combined). Whichever limit (`MAX_LOG_ENTRIES` or `MAX_CAPTURED_BYTES`) is
 /// reached first triggers oldest-entry eviction.
-pub(crate) const MAX_CAPTURED_BYTES: usize = 64 * 1024 * 1024;
+pub(crate) const MAX_CAPTURED_BYTES: usize =
+    64 * 1024 * 1024 - getcat_core::capture_proxy::MAX_QUEUED_BYTES;
 /// Maximum events drained per UI batch so bursts cannot stall frame rendering.
 const MAX_EVENT_BATCH: usize = 64;
 const COPY_FEEDBACK_DURATION: Duration = Duration::from_secs(2);
@@ -397,7 +398,7 @@ impl MockProxySheet {
                 }
                 let alive = this.update(cx, |s, cx| {
                     for ev in batch {
-                        s.push_captured(ev);
+                        s.push_captured(ev.into_exchange());
                     }
                     if let Some(counter) = &s.proxy_dropped_counter {
                         s.proxy_dropped_events = counter.load(Ordering::Relaxed);
@@ -435,10 +436,12 @@ impl MockProxySheet {
 
     fn push_captured(&mut self, ev: CapturedExchange) {
         let entry_bytes = ev.estimated_bytes();
+        if entry_bytes > self.max_captured_bytes {
+            return;
+        }
         self.captured.push_front(ev);
         self.captured_bytes = self.captured_bytes.saturating_add(entry_bytes);
-        while self.captured.len() > MAX_LOG_ENTRIES
-            || (self.captured.len() > 1 && self.captured_bytes > self.max_captured_bytes)
+        while self.captured.len() > MAX_LOG_ENTRIES || self.captured_bytes > self.max_captured_bytes
         {
             if let Some(evicted) = self.captured.pop_back() {
                 self.captured_bytes = self

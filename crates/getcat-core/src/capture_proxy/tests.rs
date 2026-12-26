@@ -196,6 +196,7 @@ async fn capture_proxy_forwards_http_to_wiremock_and_emits_request_draft() {
     );
 
     let draft = exchange
+        .into_exchange()
         .draft
         .expect("HTTP exchange should synthesize RequestDraft");
     assert_eq!(draft.method, Method::Post);
@@ -527,5 +528,67 @@ async fn capture_proxy_omits_oversized_or_binary_drafts_and_counts_dropped_event
         "bounded channel must drop overflow events without blocking forwarding"
     );
 
+    proxy.shutdown().await;
+}
+
+#[tokio::test]
+async fn capture_queue_bounds_bytes_before_count_and_releases_capacity() {
+    let origin = WireMockServer::builder()
+        .disable_request_recording()
+        .start()
+        .await;
+    Mock::given(method("POST"))
+        .respond_with(ResponseTemplate::new(200))
+        .mount(&origin)
+        .await;
+    let (proxy, mut events) = CaptureProxy::start(CaptureProxyConfig {
+        port: 0,
+        ..Default::default()
+    })
+    .await
+    .unwrap();
+    let client = reqwest::Client::builder()
+        .proxy(reqwest::Proxy::http(proxy.proxy_url()).unwrap())
+        .build()
+        .unwrap();
+    let send = || {
+        client
+            .post(origin.uri())
+            .body("x".repeat(512 * 1024))
+            .send()
+    };
+    for _ in 0..40 {
+        send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap()
+            .bytes()
+            .await
+            .unwrap();
+    }
+    let mut bytes = 0;
+    while let Ok(ev) = events.try_recv() {
+        bytes += ev.estimated_bytes();
+    }
+    assert!(
+        bytes > 0 && bytes <= super::MAX_QUEUED_BYTES,
+        "queued {bytes} bytes"
+    );
+    assert!(proxy.dropped_events() > 0);
+    send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .bytes()
+        .await
+        .unwrap();
+    assert!(
+        tokio::time::timeout(Duration::from_secs(2), events.recv())
+            .await
+            .unwrap()
+            .is_some()
+    );
     proxy.shutdown().await;
 }

@@ -1,5 +1,6 @@
 _version: 1
 common:
+  history_omitted: "%{count} éléments omis"
   cancel: Annuler
   close: Fermer
   save: Enregistrer

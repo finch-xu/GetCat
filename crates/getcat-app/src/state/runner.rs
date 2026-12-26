@@ -402,7 +402,7 @@ impl RunnerState {
 
     /// 快照集合、变量、client 与令牌，在 tokio 上跑；运行中改环境 / 变量不影响这次运行。
     pub fn start(&mut self, saved: &[SavedRequest], cx: &mut Context<Self>) {
-        if self.is_running() || workspaces::is_switching(cx) {
+        if self.is_running() || self.data_loading || workspaces::is_switching(cx) {
             return;
         }
         self.sync(saved, cx);

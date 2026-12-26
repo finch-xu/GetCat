@@ -1,5 +1,6 @@
 _version: 1
 common:
+  history_omitted: "%{count} 件を省略"
   cancel: キャンセル
   close: 閉じる
   save: 保存

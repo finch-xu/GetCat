@@ -397,16 +397,15 @@ impl RequestTab {
                     ),
                 )
             })
+            .children(super::omitted_history(self.mqtt_state.omitted(), cx))
             .child(
                 Button::new("mqtt-clear")
                     .ghost()
                     .small()
                     .label(tr!("common.clear"))
-                    .disabled(self.mqtt_state.messages.is_empty())
+                    .disabled(self.mqtt_state.messages.is_empty() && self.mqtt_state.omitted() == 0)
                     .on_click(cx.listener(|this, _, _, cx| {
-                        this.mqtt_state.messages.clear();
-                        this.mqtt_state.selected = None;
-                        this.mqtt_state.detail_prepared = None;
+                        this.mqtt_state.clear_messages();
                         cx.notify();
                     })),
             );

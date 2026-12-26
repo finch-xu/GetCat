@@ -853,7 +853,7 @@ impl RequestTab {
         ];
         // body 编辑器内的 ⌘⏎ 由全局 SendRequest 动作处理（见 main.rs 的 bind_keys），不在此订阅
 
-        Self {
+        let mut tab = Self {
             id,
             saved_id: None,
             saved_name: None,
@@ -986,7 +986,15 @@ impl RequestTab {
             focus_handle: cx.focus_handle(),
             pane_width: Rc::new(Cell::new(0.)),
             _subs: subs,
-        }
+        };
+        let pool = cx.default_global::<super::buffer::ProtocolPool>();
+        tab.ws.buffered_bytes = pool.budget();
+        tab.mqtt_state.buffered_bytes = pool.budget();
+        tab.socketio_state.buffered_bytes = pool.budget();
+        tab.grpc_state.stream_bytes = pool.budget();
+        tab.webrtc_state.message_bytes = pool.budget();
+        tab.webrtc_state.log_bytes = pool.budget();
+        tab
     }
 
     pub(crate) fn on_url_event(
@@ -4106,7 +4114,7 @@ impl RequestTab {
         let msg = self.ws.messages.get(ix)?;
         Some(WsDetailKey {
             ix,
-            dropped: self.ws.dropped,
+            dropped: self.ws.omitted(),
             generation: self.ws.generation(),
             mode: self.ws_detail_mode,
             at_ms: msg.at_ms,

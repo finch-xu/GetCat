@@ -20138,6 +20138,12 @@ fn mock_proxy_sheet_enforces_byte_budget_and_syncs_saved_markers_on_eviction(
                     draft_body_omitted: false,
                     request_body_bytes: 1200,
                 };
+                if i == 0 {
+                    let mut oversized = ex.clone();
+                    oversized.response_body_preview = "x".repeat(budget);
+                    s.push_captured_for_test(oversized, cx);
+                    assert_eq!(s.captured_len(), 0);
+                }
                 s.push_captured_for_test(ex, cx);
                 s.mark_captured_saved(id, cx);
             }
@@ -20197,7 +20203,7 @@ fn protocol_buffers_enforce_byte_budgets_and_model_compare_prunes_deleted_caches
         );
     }
     assert!(ws_conn.messages.len() <= 3);
-    assert!(ws_conn.dropped >= 7);
+    assert!(ws_conn.omitted() >= 7);
 
     let mut mqtt = MqttState::default();
     for _ in 0..10 {
@@ -20257,6 +20263,71 @@ fn protocol_buffers_enforce_byte_budgets_and_model_compare_prunes_deleted_caches
         );
     }
     assert!(rtc.messages.len() <= 3);
+
+    // A single oversized message must never defeat a tab's budget.
+    ws_conn.push_with_budget(
+        WsMessage {
+            dir: WsDir::Received,
+            kind: WsKind::Text,
+            data: vec![0; 3001],
+            at_ms: 0,
+        },
+        3000,
+    );
+    assert_eq!(ws_conn.messages.len(), 3);
+    assert_eq!(ws_conn.stats().received_bytes, 3000);
+    mqtt.push_with_budget(
+        MqttMessage {
+            dir: MqttDir::Received,
+            topic: "a".into(),
+            payload: vec![0; 3001],
+            qos: MqttQos::AtMostOnce,
+            retain: false,
+            at_ms: 0,
+        },
+        3000,
+    );
+    assert_eq!(mqtt.messages.len(), 2);
+    sio.push_with_budget(
+        SocketIoItem {
+            dir: SocketIoDir::Received,
+            namespace: "/".into(),
+            event: "msg".into(),
+            args_json: "a".repeat(3001),
+            ack_id: None,
+            at_ms: 0,
+        },
+        3000,
+    );
+    assert_eq!(sio.items.len(), 2);
+    grpc.push_stream_item_with_budget(
+        GrpcStreamItem {
+            dir: GrpcStreamDir::Received,
+            text: "a".repeat(3001),
+            at_ms: 0,
+        },
+        3000,
+    );
+    assert_eq!(grpc.stream_items.len(), 2);
+    rtc.push_message_with_budget(
+        WebRtcDataMessage {
+            dir: DataDir::Received,
+            channel_label: "ch".into(),
+            binary: false,
+            payload: vec![0; 3001],
+        },
+        3000,
+    );
+    assert_eq!(rtc.messages.len(), 2);
+    assert_eq!(ws_conn.omitted(), 8);
+    assert_eq!(mqtt.omitted(), 9);
+    assert_eq!(sio.omitted(), 9);
+    assert_eq!(rtc.omitted(), 9);
+    assert_eq!(grpc.omitted(), 9);
+    mqtt.clear_messages();
+    sio.clear_messages();
+    grpc.clear_messages();
+    assert_eq!((mqtt.omitted(), sio.omitted(), grpc.omitted()), (0, 0, 0));
 
     // 2. ModelCompareSheet prunes cached price inputs & subscriptions for deleted requests.
     let cx = init(cx);
@@ -20592,5 +20663,96 @@ fn large_xml_async_rehydrate_and_lazy_json_table_cancellation_and_dehydration(
         assert!(!view.has_json_table());
         assert!(view.json_table.is_none());
         assert_eq!(view.json_mode, JsonBodyMode::Text);
+    });
+}
+
+#[gpui_kit::test]
+fn runner_load_blocks_start(cx: &mut TestAppContext) {
+    cx.executor().allow_parking();
+    let cx = init(cx);
+    let (url, seen) = recording_json_server("{}");
+    let (folder, saved) = runner_fixture(cx, &[("test", url)]);
+    let runner = new_runner(cx);
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("rows.csv");
+    std::fs::write(&path, "id\n1\n2\n3\n").unwrap();
+    cx.update(|_, cx| {
+        runner.update(cx, |r, cx| {
+            r.select_folder(folder, &saved, cx);
+            r.load_data_file(&path, cx);
+            assert!(r.data_loading);
+            r.start(&saved, cx);
+            let started = r.is_running();
+            let iterations = r.iteration_count();
+            assert!(
+                !started,
+                "runner started with {iterations} iteration(s) before the three-row file was ready"
+            );
+        })
+    });
+    wait_until(cx, |cx| cx.read(|app| !runner.read(app).data_loading));
+    cx.update(|_, cx| runner.update(cx, |r, cx| r.start(&saved, cx)));
+    wait_runner_done(&runner, cx);
+    assert_eq!(seen.lock().unwrap().len(), 3);
+}
+
+#[gpui_kit::test]
+fn protocol_buffers_share_capacity_across_tabs_and_reclaim_on_clear_and_drop(
+    cx: &mut TestAppContext,
+) {
+    use super::buffer::ProtocolPool;
+    use super::grpc::{GrpcStreamDir, GrpcStreamItem};
+    use getcat_core::ws::{WsDir, WsKind, WsMessage};
+    let cx = init(cx);
+    cx.update(|_, cx| cx.set_global(ProtocolPool::new(4096)));
+    let first = new_tab(cx);
+    let second = new_tab(cx);
+    let fill = |tab: &mut RequestTab| {
+        tab.grpc_state.push_stream_item_with_budget(
+            GrpcStreamItem {
+                dir: GrpcStreamDir::Received,
+                text: "x".repeat(4064),
+                at_ms: 0,
+            },
+            8192,
+        );
+        assert_eq!(tab.grpc_state.stream_items.len(), 1);
+    };
+    let append = |tab: &mut RequestTab| {
+        tab.ws.push_with_budget(
+            WsMessage {
+                dir: WsDir::Received,
+                kind: WsKind::Text,
+                data: vec![0; 1024],
+                at_ms: 0,
+            },
+            8192,
+        );
+    };
+    cx.update(|_, cx| {
+        first.update(cx, |t, _| fill(t));
+        second.update(cx, |t, _| {
+            append(t);
+            assert!(t.ws.messages.is_empty());
+            assert_eq!(t.ws.omitted(), 1);
+        });
+        first.update(cx, |t, _| t.grpc_state.clear_messages());
+        second.update(cx, |t, _| {
+            for _ in 0..10000 {
+                append(t);
+            }
+            assert_eq!(t.ws.messages.len(), 4);
+            assert_eq!(t.ws.stats().received_bytes, 4096);
+            t.ws.clear_messages();
+        });
+        first.update(cx, |t, _| fill(t));
+    });
+    // GPUI releases dropped entities at the end of an update cycle.
+    cx.update(|_, _| drop(first));
+    cx.update(|_, cx| {
+        second.update(cx, |t, _| {
+            append(t);
+            assert_eq!(t.ws.messages.len(), 1);
+        })
     });
 }

@@ -432,6 +432,8 @@ impl RunnerSheet {
                             .outline()
                             .xsmall()
                             .label(tr!("runner.choose_data"))
+                            .accessibility_label(tr!("runner.choose_data"))
+                            .loading(state.data_loading)
                             .disabled(running)
                             .on_click(
                                 cx.listener(|this, _, window, cx| {
@@ -885,6 +887,7 @@ impl Render for RunnerSheet {
         let has_folder = state.folder.is_some();
         let has_rows = !state.rows.is_empty();
         let enabled = state.enabled_count();
+        let data_loading = state.data_loading;
         let total_rows = state.rows.len();
         let has_summary = state.has_exportable_report();
         let muted = cx.theme().muted_foreground;
@@ -1004,7 +1007,7 @@ impl Render for RunnerSheet {
                             .icon(Icon::new(IconName::Play))
                             .label(label.clone())
                             .accessibility_label(label)
-                            .disabled(enabled == 0)
+                            .disabled(enabled == 0 || data_loading)
                             .on_click(cx.listener(|_, _, _, cx| cx.emit(RunnerSheetEvent::Start)))
                     })
                     .child(div().flex_1())

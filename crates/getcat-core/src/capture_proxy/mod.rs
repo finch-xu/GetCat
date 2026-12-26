@@ -26,7 +26,7 @@ use hyper::service::service_fn;
 use hyper_util::rt::TokioIo;
 use serde::{Deserialize, Serialize};
 use tokio::net::{TcpListener, TcpStream};
-use tokio::sync::{Notify, mpsc, watch};
+use tokio::sync::{Notify, OwnedSemaphorePermit, Semaphore, mpsc, watch};
 use tokio::task::{AbortHandle, JoinHandle};
 use url::Url;
 
@@ -44,6 +44,28 @@ pub const DEFAULT_MAX_REQUEST_BODY_BYTES: usize = 16 * 1024 * 1024;
 pub const DEFAULT_MAX_DRAFT_BODY_BYTES: usize = 512 * 1024;
 /// Default capacity for the bounded capture event channel.
 pub const DEFAULT_EVENT_CHANNEL_CAPACITY: usize = 256;
+/// Estimated bytes held by queued captures, including batches awaiting a UI update.
+pub const MAX_QUEUED_BYTES: usize = 16 * 1024 * 1024;
+
+/// Keep the charge until a capture enters history or is discarded.
+#[derive(Debug)]
+pub struct QueuedCapture {
+    exchange: CapturedExchange,
+    _permit: OwnedSemaphorePermit,
+}
+
+impl QueuedCapture {
+    pub fn into_exchange(self) -> CapturedExchange {
+        self.exchange
+    }
+}
+
+impl std::ops::Deref for QueuedCapture {
+    type Target = CapturedExchange;
+    fn deref(&self) -> &Self::Target {
+        &self.exchange
+    }
+}
 /// Default grace window given to active proxy connections/tunnels on shutdown before aborting.
 pub const DEFAULT_SHUTDOWN_GRACE: Duration = Duration::from_secs(2);
 
@@ -351,7 +373,7 @@ impl CaptureProxy {
     /// Binds `127.0.0.1:<config.port>` and begins proxying and capturing traffic.
     pub async fn start(
         config: CaptureProxyConfig,
-    ) -> Result<(CaptureProxyHandle, mpsc::Receiver<CapturedExchange>), CaptureProxyError> {
+    ) -> Result<(CaptureProxyHandle, mpsc::Receiver<QueuedCapture>), CaptureProxyError> {
         // Always disable system proxy detection on the proxy's own outbound client to prevent
         // proxy loops when the user sets HTTP_PROXY to point at this server.
         let client = reqwest::Client::builder()
@@ -384,6 +406,7 @@ impl CaptureProxy {
             client,
             config,
             event_tx,
+            queued_bytes: Arc::new(Semaphore::new(MAX_QUEUED_BYTES)),
             dropped_events: Arc::clone(&dropped_events),
             shutdown_rx: shutdown_rx.clone(),
             tasks: Arc::clone(&tasks),
@@ -468,7 +491,8 @@ async fn wait_shutdown(rx: &mut watch::Receiver<bool>) {
 struct ProxyState {
     client: reqwest::Client,
     config: CaptureProxyConfig,
-    event_tx: mpsc::Sender<CapturedExchange>,
+    event_tx: mpsc::Sender<QueuedCapture>,
+    queued_bytes: Arc<Semaphore>,
     dropped_events: Arc<AtomicU64>,
     shutdown_rx: watch::Receiver<bool>,
     tasks: Arc<TaskRegistry>,
@@ -476,7 +500,15 @@ struct ProxyState {
 
 impl ProxyState {
     fn emit_event(&self, event: CapturedExchange) {
-        if let Err(mpsc::error::TrySendError::Full(_)) = self.event_tx.try_send(event) {
+        let bytes = u32::try_from(event.estimated_bytes()).unwrap_or(u32::MAX);
+        let Ok(permit) = self.queued_bytes.clone().try_acquire_many_owned(bytes) else {
+            self.dropped_events.fetch_add(1, Ordering::Relaxed);
+            return;
+        };
+        if let Err(mpsc::error::TrySendError::Full(_)) = self.event_tx.try_send(QueuedCapture {
+            exchange: event,
+            _permit: permit,
+        }) {
             self.dropped_events.fetch_add(1, Ordering::Relaxed);
         }
     }

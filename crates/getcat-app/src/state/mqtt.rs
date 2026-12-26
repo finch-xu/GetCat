@@ -47,7 +47,7 @@ impl MqttPhase {
 pub struct MqttState {
     pub phase: MqttPhase,
     pub messages: Vec<MqttMessage>,
-    buffered_bytes: usize,
+    pub(super) buffered_bytes: super::buffer::BufferBudget,
     pub selected: Option<usize>,
     pub sub_qos: MqttQos,
     pub pub_qos: MqttQos,
@@ -76,16 +76,24 @@ pub struct MqttState {
 }
 
 impl MqttState {
+    pub(crate) fn omitted(&self) -> usize {
+        self.buffered_bytes.omitted
+    }
+
+    pub(crate) fn clear_messages(&mut self) {
+        self.messages.clear();
+        self.buffered_bytes.clear();
+        self.selected = None;
+        self.detail_prepared = None;
+        self.detail_synced = false;
+    }
+
     pub fn reset(&mut self) {
         self.generation = self.generation.wrapping_add(1);
         self.outgoing = None;
         self.task = None;
         self.phase = MqttPhase::Idle;
-        self.messages.clear();
-        self.buffered_bytes = 0;
-        self.selected = None;
-        self.detail_prepared = None;
-        self.detail_synced = false;
+        self.clear_messages();
         self.started_at = None;
         self.history_ctx = None;
     }
@@ -99,32 +107,14 @@ impl MqttState {
     }
 
     pub(crate) fn push_with_budget(&mut self, msg: MqttMessage, max_bytes: usize) {
-        let entry_bytes = msg.topic.len() + msg.payload.len() + 64;
-        self.buffered_bytes = self.buffered_bytes.saturating_add(entry_bytes);
-        self.messages.push(msg);
-        let mut cut = if self.messages.len() > MAX_MESSAGES {
-            MAX_MESSAGES / 10
-        } else {
-            0
-        };
-        let mut remaining_bytes = self.buffered_bytes;
-        if cut > 0 {
-            for m in &self.messages[..cut] {
-                remaining_bytes =
-                    remaining_bytes.saturating_sub(m.topic.len() + m.payload.len() + 64);
-            }
-        }
-        while remaining_bytes > max_bytes && self.messages.len().saturating_sub(cut) > 1 {
-            let m = &self.messages[cut];
-            remaining_bytes = remaining_bytes.saturating_sub(m.topic.len() + m.payload.len() + 64);
-            cut += 1;
-        }
-        if cut > 0 {
-            for evicted in self.messages.drain(..cut) {
-                self.buffered_bytes = self
-                    .buffered_bytes
-                    .saturating_sub(evicted.topic.len() + evicted.payload.len() + 64);
-            }
+        if let Some(cut) =
+            self.buffered_bytes
+                .admit(&self.messages, &msg, MAX_MESSAGES, max_bytes, |m| {
+                    m.topic.len() + m.payload.len() + 64
+                })
+        {
+            self.messages.drain(..cut);
+            self.messages.push(msg);
             self.selected = self.selected.and_then(|ix| ix.checked_sub(cut));
         }
     }
@@ -316,10 +306,7 @@ impl RequestTab {
 
         self.mqtt_state.generation = self.mqtt_state.generation.wrapping_add(1);
         let generation = self.mqtt_state.generation;
-        self.mqtt_state.messages.clear();
-        self.mqtt_state.selected = None;
-        self.mqtt_state.detail_prepared = None;
-        self.mqtt_state.detail_synced = false;
+        self.mqtt_state.clear_messages();
         self.mqtt_state.phase = MqttPhase::Connecting;
         self.mqtt_state.started_at = Some(Instant::now());
         self.mqtt_state.history_ctx = Some(history_ctx);

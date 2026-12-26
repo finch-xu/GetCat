@@ -15,7 +15,7 @@
 
 use std::collections::HashMap;
 use std::net::SocketAddr;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use tokio::sync::Notify;
@@ -81,7 +81,28 @@ pub(crate) struct H3Client {
     /// scheme://host:port → 可复用的连接（带容量与过期淘汰，关闭时按 stable_id 精准清理）
     conns: Arc<tokio::sync::Mutex<HashMap<String, CachedH3Conn>>>,
     /// Per-authority single-flight waiters so concurrent first requests coalesce connection setup.
-    inflight_connects: tokio::sync::Mutex<HashMap<String, Arc<Notify>>>,
+    inflight_connects: Mutex<HashMap<String, Arc<Notify>>>,
+}
+
+/// The dialing future can be dropped at any await, including while waiting for the QUIC lock.
+/// Keep registration synchronous so cancellation releases the slot and wakes all followers.
+struct DialGuard<'a> {
+    client: &'a H3Client,
+    key: &'a str,
+}
+
+impl Drop for DialGuard<'_> {
+    fn drop(&mut self) {
+        let notify = self
+            .client
+            .inflight_connects
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(self.key);
+        if let Some(notify) = notify {
+            notify.notify_waiters();
+        }
+    }
 }
 
 impl std::fmt::Debug for H3Client {
@@ -271,37 +292,40 @@ impl H3Client {
     /// 取（或新建）到 `url` 主机的连接。新建时记下 DNS / 握手阶段与协商参数。
     async fn connection(&self, url: &Url) -> Result<Conn, RequestError> {
         let key = super::authority(url);
-        let mut leader_notify: Option<Arc<Notify>> = None;
-        if !self.settings.fresh_connection {
-            loop {
-                if let Some(conn) = self.take_live_cached_conn(&key).await {
-                    return Ok(conn);
-                }
-                let waiter = {
-                    let mut inflight = self.inflight_connects.lock().await;
-                    if let Some(existing) = inflight.get(&key) {
-                        Some(Arc::clone(existing))
-                    } else {
-                        let notify = Arc::new(Notify::new());
-                        inflight.insert(key.clone(), Arc::clone(&notify));
-                        leader_notify = Some(notify);
-                        None
-                    }
-                };
-                match waiter {
-                    Some(notify) => notify.notified().await,
-                    None => break,
-                }
+        if self.settings.fresh_connection {
+            return self.dial_connection(url, &key).await;
+        }
+        loop {
+            if let Some(conn) = self.take_live_cached_conn(&key).await {
+                return Ok(conn);
             }
+            let waiter = {
+                let mut inflight = self
+                    .inflight_connects
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner());
+                // Subscribe before releasing the lock so a fast dial cannot race the waiter.
+                if let Some(existing) = inflight.get(&key) {
+                    Some(Arc::clone(existing).notified_owned())
+                } else {
+                    inflight.insert(key.clone(), Arc::new(Notify::new()));
+                    None
+                }
+            };
+            if let Some(waiter) = waiter {
+                waiter.await;
+                continue;
+            }
+            let _guard = DialGuard {
+                client: self,
+                key: &key,
+            };
+            // A previous leader may have populated the cache between lookup and registration.
+            if let Some(conn) = self.take_live_cached_conn(&key).await {
+                return Ok(conn);
+            }
+            return self.dial_connection(url, &key).await;
         }
-        let result = self.dial_connection(url, &key).await;
-        if let Some(notify) = leader_notify {
-            let mut inflight = self.inflight_connects.lock().await;
-            inflight.remove(&key);
-            drop(inflight);
-            notify.notify_waiters();
-        }
-        result
     }
 
     async fn take_live_cached_conn(&self, key: &str) -> Option<Conn> {
@@ -382,14 +406,14 @@ impl H3Client {
             .await
             .map_err(|e| RequestError::Other(format!("HTTP/3: {e}")))?;
         let stable_id = quic.stable_id();
-        let conns_for_close = Arc::clone(&self.conns);
+        let conns_for_close = Arc::downgrade(&self.conns);
         let key_for_close = key.to_string();
         let reusable = !self.settings.fresh_connection;
         // 连接级的控制流要有人一直驱动；连接关闭时按连接身份精准清理缓存项，避免旧回调误删新连接
         tokio::spawn(async move {
             let _ = std::future::poll_fn(|cx| driver.poll_close(cx)).await;
-            if reusable {
-                let mut map = conns_for_close.lock().await;
+            if reusable && let Some(conns) = conns_for_close.upgrade() {
+                let mut map = conns.lock().await;
                 if map
                     .get(&key_for_close)
                     .is_some_and(|c| c.conn.quic.stable_id() == stable_id)

@@ -1,5 +1,6 @@
 _version: 1
 common:
+  history_omitted: "%{count} omitted"
   cancel: Cancel
   close: Close
   save: Save

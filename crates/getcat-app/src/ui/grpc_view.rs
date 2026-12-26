@@ -438,6 +438,7 @@ impl RequestTab {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         if !self.grpc_state.stream_items.is_empty()
+            || self.grpc_state.omitted() > 0
             || matches!(self.grpc_state.phase, GrpcPhase::Streaming)
         {
             return self.render_grpc_stream_response(cx);
@@ -700,13 +701,14 @@ impl RequestTab {
                         "grpc.stream_count",
                         count = self.grpc_state.stream_items.len().to_string()
                     )))
+                    .children(super::omitted_history(self.grpc_state.omitted(), cx))
                     .child(
                         Button::new("grpc-stream-clear")
                             .ghost()
                             .xsmall()
                             .label(tr!("common.clear"))
                             .on_click(cx.listener(|this, _, _, cx| {
-                                this.grpc_state.stream_items.clear();
+                                this.grpc_state.clear_messages();
                                 cx.notify();
                             })),
                     ),
