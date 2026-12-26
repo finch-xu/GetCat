@@ -452,8 +452,8 @@ fn decode_plus(s: &str) -> String {
     s.replace('+', " ")
 }
 
-/// 把 URL 自带的 query 拆进参数表（与手输 URL 的行为一致），
-/// 再接上 `-G` 挪过来的那些。
+/// Splits inline URL query pairs into the Params table alongside `-G` params so imported cURL
+/// parameters are immediately editable in the table.
 fn split_query(raw: &str, extra: &[String]) -> (String, Vec<KeyValue>) {
     let (base, query) = match raw.split_once('?') {
         Some((b, q)) => (b.to_string(), q.to_string()),

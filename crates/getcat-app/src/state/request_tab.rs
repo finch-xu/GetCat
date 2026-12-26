@@ -832,11 +832,33 @@ impl RequestTab {
         let form = cx.new(|cx| KvTable::new_empty(KvPlaceholder::Field, window, cx));
         let form_data =
             cx.new(|cx| KvTable::new_empty(KvPlaceholder::Field, window, cx).file_capable(true));
-        let pre_ops = cx.new(|cx| OpsTable::new_empty(OpsMode::Pre, window, cx));
-        let post_ops = cx.new(|cx| OpsTable::new_empty(OpsMode::Post, window, cx));
+        let me = cx.entity().downgrade();
+        let me_for_pre_ops = me.clone();
+        let me_for_post_ops = me.clone();
+        let pre_ops = cx.new(|cx| {
+            OpsTable::new_empty(OpsMode::Pre, window, cx).scope_availability(move |cx| {
+                me_for_pre_ops.upgrade().map_or((true, true), |t| {
+                    let tab = t.read(cx);
+                    (
+                        tab.effective_environment(cx).is_some(),
+                        tab.saved_folder.is_some(),
+                    )
+                })
+            })
+        });
+        let post_ops = cx.new(|cx| {
+            OpsTable::new_empty(OpsMode::Post, window, cx).scope_availability(move |cx| {
+                me_for_post_ops.upgrade().map_or((true, true), |t| {
+                    let tab = t.read(cx);
+                    (
+                        tab.effective_environment(cx).is_some(),
+                        tab.saved_folder.is_some(),
+                    )
+                })
+            })
+        });
         let wrap = wrap_prefs(cx);
         // 「继承」说明与「手写头顶掉鉴权」都要读本 Tab 的状态：闭包里拿弱引用回读
-        let me = cx.entity().downgrade();
         let me_for_headers = me.clone();
         let auth = cx.new(|cx| {
             AuthEditor::new(window, cx)
@@ -4410,6 +4432,30 @@ impl RequestTab {
             self.header_presets_open = false;
         }
         cx.notify();
+    }
+
+    /// Moves URL-embedded query parameters to the front of the Params table while preserving wire
+    /// order and `#fragment`. Returns `false` if migration could alter raw encoding or split
+    /// `{{var}}` placeholders (the URL is left untouched).
+    pub fn move_url_query_params_to_table(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let raw_url = self.url.read(cx).value().to_string();
+        let table = self.params.read(cx).values(cx);
+        let Some((next_url, next_params)) =
+            getcat_core::url::move_url_query_to_table(&raw_url, &table, self.options.encode_url)
+        else {
+            return false;
+        };
+        self.url
+            .update(cx, |input, cx| input.set_value(next_url, window, cx));
+        self.params
+            .update(cx, |params, cx| params.set_values(&next_params, window, cx));
+        self.mark_dirty(cx);
+        cx.notify();
+        true
     }
 
     /// Zero-size probe measuring the response pane card's width and height so compact mode

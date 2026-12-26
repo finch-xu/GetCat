@@ -123,6 +123,7 @@ tools:
     input_aria: Commande cURL
     import: Importer dans un nouvel onglet
     summary: "%{method} · %{headers} en-têtes · %{body}"
+    summary_with_params: "%{method} · %{params} paramètres · %{headers} en-têtes · %{body}"
     body_none: sans corps
     body_raw: corps %{format}
     body_form_data: form-data (%{count} champs)
@@ -509,6 +510,16 @@ url_bar:
 request:
   path_params: Paramètres de chemin
   query_params: Paramètres de requête
+  url_query_params: Depuis l’URL
+  url_query_summary: "URL %{url} · Tableau %{table}"
+  url_query_locate: Localiser dans l’URL
+  url_query_move_to_table: Déplacer dans le tableau
+  url_query_move_tooltip: Déplacer les paramètres d’URL dans le tableau en conservant l’ordre d’envoi
+  url_query_move_disabled_tooltip: Conservé dans l’URL pour préserver l’encodage brut, le mode non encodé ou les variables
+  url_query_dup_warning: "La clé en double %{keys} sera envoyée deux fois (URL puis tableau)"
+  url_query_send_order: "Ordre d’envoi : %{query}"
+  url_query_dup_badge: Doublon
+  url_query_source_badge: URL
   format_json: Formater
   format_json_tooltip: Réindenter le corps JSON
   wrap_lines: Retour à la ligne automatique
@@ -669,6 +680,11 @@ ops:
   post_title: Après la réponse
   pre_hint: Définissez des variables avant l’envoi de la requête. Les valeurs peuvent utiliser {{var}} et {{$timestamp}}.
   post_hint: Extrayez des valeurs de la réponse vers des variables, ou faites des assertions. Les valeurs attendues sont résolues à l’envoi.
+  inactive_env_hint: "%{count} règle(s) ciblent l’environnement, mais aucun n’est actif — ignorée(s) à l’envoi"
+  inactive_folder_hint: "%{count} règle(s) ciblent un dossier, mais la requête n’est dans aucun dossier — ignorée(s) à l’envoi"
+  status_failed_badge: "%{count} échec(s)"
+  status_skipped_badge: "%{count} ignorée(s)"
+  edit_rule: Modifier la règle
   kind_extract_json: Extraire un chemin JSON
   kind_extract_header: Extraire un en-tête
   kind_extract_cookie: Extraire un cookie
@@ -759,6 +775,15 @@ response:
   filter_not_json: Le filtrage ne fonctionne que sur les réponses JSON
   filter_no_response: Envoyez la requête pour filtrer sa réponse
   extract_variable: Extraire en variable
+  add_extract_rule: Ajouter une règle d’extraction
+  extract_path_label: Chemin
+  extract_value_label: Valeur
+  extract_timing_hint: Enregistrée comme règle post-réponse ; écriture automatique à la prochaine réponse
+  extract_no_env_warning: Aucun environnement actif — cette règle restera inactive et sera ignorée à l’envoi
+  extract_no_folder_warning: La requête n’appartient à aucun dossier — cette règle restera inactive et sera ignorée à l’envoi
+  extract_select_env: Choisir un environnement…
+  extract_use_global: Utiliser Global
+  extract_write_now: Écrire aussi immédiatement la valeur de cette réponse
   extract_variable_tooltip: Ajoute une étape après réponse qui enregistre cette valeur dans une variable
   extract_variable_unavailable: Seuls les chemins simples peuvent être extraits, comme $.data.token ou $.items[0].id
   extract_title: Extraire en variable

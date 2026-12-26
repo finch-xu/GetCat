@@ -21028,3 +21028,129 @@ fn response_maximize_and_ws_compact_detail_preserve_state(cx: &mut TestAppContex
         });
     });
 }
+
+#[gpui_kit::test]
+fn move_url_query_params_to_table_preserves_wire_order_and_allows_dedup_edit(
+    cx: &mut TestAppContext,
+) {
+    let cx = init(cx);
+    let tab = new_tab(cx);
+
+    cx.update(|window, cx| {
+        tab.update(cx, |t, cx| {
+            t.url.update(cx, |u, cx| {
+                u.set_value("http://127.0.0.1:18765/slow?delay=2&type=json", window, cx)
+            });
+            t.params.update(cx, |p, cx| {
+                p.set_values(&[KeyValue::new("delay", "0.1")], window, cx)
+            });
+            assert!(t.move_url_query_params_to_table(window, cx));
+            assert_eq!(
+                t.url.read(cx).value().as_ref(),
+                "http://127.0.0.1:18765/slow"
+            );
+            let kvs = t.params.read(cx).values(cx);
+            assert_eq!(kvs.len(), 3);
+            assert_eq!((kvs[0].key.as_str(), kvs[0].value.as_str()), ("delay", "2"));
+            assert_eq!(
+                (kvs[1].key.as_str(), kvs[1].value.as_str()),
+                ("type", "json")
+            );
+            assert_eq!(
+                (kvs[2].key.as_str(), kvs[2].value.as_str()),
+                ("delay", "0.1")
+            );
+        });
+    });
+}
+
+#[gpui_kit::test]
+fn write_extracted_variable_now_guards_missing_scopes_and_writes_explicit_target(
+    cx: &mut TestAppContext,
+) {
+    let cx = init(cx);
+    let tab = new_tab(cx);
+
+    // Without active env or folder, neither Environment nor Folder silently falls back to Global.
+    cx.update(|_, cx| {
+        tab.update(cx, |t, cx| {
+            assert_eq!(
+                t.write_extracted_variable_now("lastDelay", "2.0", VarScope::Environment, cx),
+                Err(OpSkip::NoActiveEnvironment)
+            );
+            assert_eq!(
+                t.write_extracted_variable_now("lastDelay", "2.0", VarScope::Folder, cx),
+                Err(OpSkip::NoFolder)
+            );
+            assert!(variables::variables(cx).globals.is_empty());
+
+            // Explicit Global writes directly into globals.
+            assert_eq!(
+                t.write_extracted_variable_now("lastDelay", "2.0", VarScope::Global, cx),
+                Ok(())
+            );
+            assert_eq!(variables::variables(cx).globals[0].key, "lastDelay");
+            assert_eq!(variables::variables(cx).globals[0].value, "2.0");
+        });
+    });
+
+    // With an active environment, Environment scope writes only to that environment.
+    let env_id = cx.update(|_, cx| {
+        let env = Environment::new("dev");
+        let id = env.id;
+        variables::update(cx, |s| {
+            s.environments.push(env);
+            s.active_environment = Some(id);
+        });
+        tab.update(cx, |t, cx| {
+            assert_eq!(
+                t.write_extracted_variable_now("envDelay", "2.0", VarScope::Environment, cx),
+                Ok(())
+            );
+        });
+        id
+    });
+    cx.read(|cx| {
+        let env = variables::variables(cx).env(Some(env_id)).unwrap();
+        assert_eq!(env.variables[0].key, "envDelay");
+        assert_eq!(env.variables[0].value, "2.0");
+    });
+}
+
+#[test]
+fn ops_report_counts_failed_and_scope_skips_excluding_request_failed() {
+    use super::response::OpsReport;
+    use getcat_core::model::{PostOp, PostOpKind, ResponseSource};
+    use getcat_core::ops::PostReport;
+
+    let dummy = PostOp {
+        enabled: true,
+        kind: PostOpKind::Extract {
+            scope: VarScope::Environment,
+            key: "k".into(),
+            source: ResponseSource::JsonPath {
+                path: "$.delay".into(),
+            },
+        },
+    };
+    let report = OpsReport {
+        pre: Vec::new(),
+        pre_scripts: Vec::new(),
+        post: PostReport {
+            results: vec![
+                (
+                    dummy.clone(),
+                    OpOutcome::Skipped(OpSkip::NoActiveEnvironment),
+                ),
+                (dummy.clone(), OpOutcome::Skipped(OpSkip::RequestFailed)),
+                (dummy, OpOutcome::Failed(OpFailure::Missing)),
+            ],
+            extracted: Vec::new(),
+            script_outcomes: Vec::new(),
+            script_mutations: Vec::new(),
+        },
+    };
+    assert_eq!(report.passed(), 0);
+    assert_eq!(report.failed(), 1);
+    assert_eq!(report.skipped_scope(), 1);
+}

@@ -93,7 +93,10 @@ impl RequestTab {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
-        let params_count = self.params.read(cx).count(cx) + self.path_params.read(cx).count(cx);
+        let url_query_count =
+            getcat_core::url::parse_raw_query_pairs(&self.url.read(cx).value()).len();
+        let params_count =
+            url_query_count + self.params.read(cx).count(cx) + self.path_params.read(cx).count(cx);
         let headers_count = self.headers.read(cx).count(cx);
         let scripts_count = usize::from(
             self.pre_script_enabled
@@ -290,6 +293,7 @@ impl RequestTab {
                     v.child(section_label(tr!("request.path_params"), cx))
                         .child(self.path_params.clone())
                 })
+                .children(self.render_url_query_params_section(cx))
                 .child(section_label(tr!("request.query_params"), cx))
                 .child(self.params.clone())
                 .into_any_element(),
@@ -339,6 +343,170 @@ impl RequestTab {
             | RequestSection::Docs
             | RequestSection::Settings => div().into_any_element(),
         }
+    }
+
+    /// Read-only view of query parameters embedded in the URL string alongside cross-source
+    /// duplicate warnings and wire-order preview, so users always see every parameter sent.
+    fn render_url_query_params_section(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let raw_url = self.url.read(cx).value();
+        let table = self.params.read(cx).values(cx);
+        let preview =
+            getcat_core::url::preview_query_params(&raw_url, &table, self.options.encode_url);
+        if preview.url_params.is_empty() {
+            return None;
+        }
+        let muted = cx.theme().muted_foreground;
+        let warning = cx.theme().warning;
+        let mono = cx.theme().mono_font_family.clone();
+        let row_border = cx.theme().table_row_border;
+        let last = preview.url_params.len().saturating_sub(1);
+        let wire_preview = getcat_core::url::format_wire_query_preview(&raw_url, &table);
+        let dup_keys = preview.cross_source_duplicates.clone();
+
+        Some(
+            v_flex()
+                .id("url-query-params")
+                .debug_selector(|| "url-query-params".into())
+                .gap_2()
+                .child(
+                    h_flex()
+                        .items_center()
+                        .justify_between()
+                        .gap_2()
+                        .child(
+                            h_flex()
+                                .gap_2()
+                                .items_center()
+                                .min_w_0()
+                                .child(section_label(tr!("request.url_query_params"), cx))
+                                .child(div().text_xs().text_color(muted).truncate().child(tr!(
+                                    "request.url_query_summary",
+                                    url = preview.url_params.len(),
+                                    table = preview.enabled_table_count
+                                ))),
+                        )
+                        .child(
+                            h_flex()
+                                .flex_none()
+                                .gap_1()
+                                .items_center()
+                                .child(
+                                    Button::new("locate-url-params")
+                                        .ghost()
+                                        .xsmall()
+                                        .label(tr!("request.url_query_locate"))
+                                        .accessibility_label(tr!("request.url_query_locate"))
+                                        .on_click(cx.listener(|this, _, window, cx| {
+                                            this.focus_url(window, cx);
+                                        })),
+                                )
+                                .child({
+                                    let can_move = preview.can_move_safely;
+                                    let btn = Button::new("move-url-params-to-table")
+                                        .outline()
+                                        .xsmall()
+                                        .label(tr!("request.url_query_move_to_table"))
+                                        .accessibility_label(tr!("request.url_query_move_to_table"))
+                                        .disabled(!can_move)
+                                        .on_click(cx.listener(|this, _, window, cx| {
+                                            this.move_url_query_params_to_table(window, cx);
+                                        }));
+                                    if can_move {
+                                        btn.tooltip(tr!("request.url_query_move_tooltip"))
+                                    } else {
+                                        btn.tooltip(tr!("request.url_query_move_disabled_tooltip"))
+                                    }
+                                }),
+                        ),
+                )
+                .when(!dup_keys.is_empty(), |v| {
+                    let keys_str = dup_keys.join(", ");
+                    v.child(
+                        v_flex()
+                            .id("url-query-duplicate-warning")
+                            .debug_selector(|| "url-query-duplicate-warning".into())
+                            .px_2p5()
+                            .py_1p5()
+                            .gap_0p5()
+                            .rounded(cx.theme().radius)
+                            .border_1()
+                            .border_color(warning.opacity(0.4))
+                            .bg(warning.opacity(0.08))
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(warning)
+                                    .child(tr!("request.url_query_dup_warning", keys = keys_str)),
+                            )
+                            .when(!wire_preview.is_empty(), |w| {
+                                w.child(
+                                    div()
+                                        .text_xs()
+                                        .font_family(mono.clone())
+                                        .text_color(muted)
+                                        .truncate()
+                                        .child(tr!(
+                                            "request.url_query_send_order",
+                                            query = wire_preview.clone()
+                                        )),
+                                )
+                            }),
+                    )
+                })
+                .child(
+                    v_flex()
+                        .w_full()
+                        .rounded(cx.theme().radius)
+                        .border_1()
+                        .border_color(cx.theme().border)
+                        .bg(cx.theme().table)
+                        .overflow_hidden()
+                        .children(preview.url_params.into_iter().enumerate().map(|(ix, p)| {
+                            let is_dup = dup_keys.iter().any(|k| k == &p.key);
+                            h_flex()
+                                .id(("url-query-row", ix))
+                                .min_h(TABLE_SIZE.table_row_height())
+                                .px_2p5()
+                                .py_1()
+                                .gap_2()
+                                .items_center()
+                                .when(ix < last, |h| h.border_b_1().border_color(row_border))
+                                .child(
+                                    div()
+                                        .w(relative(DEFAULT_COLUMN_FRACTIONS[0]))
+                                        .min_w_0()
+                                        .truncate()
+                                        .font_family(mono.clone())
+                                        .text_xs()
+                                        .child(p.key),
+                                )
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .truncate()
+                                        .font_family(mono.clone())
+                                        .text_xs()
+                                        .text_color(muted)
+                                        .child(p.value),
+                                )
+                                .when(is_dup, |h| {
+                                    h.child(
+                                        Tag::custom(warning, warning, warning)
+                                            .outline()
+                                            .xsmall()
+                                            .child(tr!("request.url_query_dup_badge")),
+                                    )
+                                })
+                                .child(
+                                    Tag::secondary()
+                                        .xsmall()
+                                        .child(tr!("request.url_query_source_badge")),
+                                )
+                        })),
+                )
+                .into_any_element(),
+        )
     }
 
     /// 从文件夹继承、且没被本请求同名头覆盖的请求头：只读列出，注明来源文件夹。

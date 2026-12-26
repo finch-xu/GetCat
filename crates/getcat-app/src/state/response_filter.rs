@@ -10,12 +10,14 @@ use getcat_core::detect::ContentKind;
 use getcat_core::jsonpath;
 use getcat_core::jsonpath::Value;
 use getcat_core::model::{PostOp, PostOpKind, ResponseSource, VarScope};
+use getcat_core::ops::OpSkip;
 use gpui_kit::component::input::{EditorState, InputEvent, InputState};
 use gpui_kit::{AppContext as _, Context, Entity, SharedString, Subscription, Window};
 
 use crate::i18n::tr;
 use crate::state::request_tab::RequestTab;
 use crate::state::response::ResponseState;
+use crate::state::variables;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum FilterStatus {
@@ -215,6 +217,48 @@ impl RequestTab {
         // 响应每次变化（到达、清空）都会 reset_filter_source，缓存不会跨响应
         self.filter.source = Some(parsed.clone());
         parsed
+    }
+
+    /// Evaluates the current simple JSONPath against the cached response JSON and returns
+    /// `(simple_path, scalar_value)` using the exact same serialization as post-op extraction.
+    pub fn current_filter_extract_preview(
+        &mut self,
+        cx: &gpui_kit::App,
+    ) -> Option<(String, String)> {
+        let path = self.filter.simple_path(cx)?;
+        let root = self.filter_source().ok()?;
+        let value = getcat_core::ops::json_path::get(&root, &path)
+            .map(getcat_core::ops::json_path::value_to_string)?;
+        Some((path, value))
+    }
+
+    /// Writes an extracted value immediately into `scope` without re-sending the request.
+    /// Never silently widens the scope: returns `Err(OpSkip::...)` when the target scope is
+    /// unavailable (no active environment or request not in a folder).
+    pub fn write_extracted_variable_now(
+        &self,
+        name: &str,
+        value: &str,
+        scope: VarScope,
+        cx: &mut gpui_kit::App,
+    ) -> Result<(), OpSkip> {
+        let name = name.trim();
+        if name.is_empty() {
+            return Ok(());
+        }
+        let env_id = self.effective_environment(cx);
+        let folder = self.saved_folder;
+        match scope {
+            VarScope::Environment if env_id.is_none() => return Err(OpSkip::NoActiveEnvironment),
+            VarScope::Folder if folder.is_none() => return Err(OpSkip::NoFolder),
+            _ => {}
+        }
+        let key = name.to_string();
+        let val = value.to_string();
+        variables::update(cx, |sets| {
+            let _ = sets.set_var_for_env(scope, folder, env_id, &key, &val);
+        });
+        Ok(())
     }
 
     /// 把当前过滤表达式追加成一条「提取」后置操作；表达式不能落进简单路径或变量名为空时返回 false。

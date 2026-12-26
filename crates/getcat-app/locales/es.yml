@@ -123,6 +123,7 @@ tools:
     input_aria: Comando cURL
     import: Importar en nueva pestaña
     summary: "%{method} · %{headers} encabezados · %{body}"
+    summary_with_params: "%{method} · %{params} parámetros · %{headers} encabezados · %{body}"
     body_none: sin cuerpo
     body_raw: cuerpo %{format}
     body_form_data: form-data (%{count} campos)
@@ -509,6 +510,16 @@ url_bar:
 request:
   path_params: Parámetros de ruta
   query_params: Parámetros de consulta
+  url_query_params: Desde la URL
+  url_query_summary: "URL %{url} · Tabla %{table}"
+  url_query_locate: Ir a la URL
+  url_query_move_to_table: Mover a la tabla
+  url_query_move_tooltip: Mover los parámetros de la URL a la tabla conservando el orden de envío
+  url_query_move_disabled_tooltip: Se mantiene en la URL para conservar la codificación, el modo sin codificar o las variables
+  url_query_dup_warning: "La clave duplicada %{keys} se enviará dos veces (URL primero, tabla después)"
+  url_query_send_order: "Orden de envío: %{query}"
+  url_query_dup_badge: Duplicada
+  url_query_source_badge: URL
   format_json: Formatear
   format_json_tooltip: Reindentar el cuerpo JSON
   wrap_lines: Ajustar líneas largas
@@ -669,6 +680,11 @@ ops:
   post_title: Después de la respuesta
   pre_hint: Define variables antes de enviar la solicitud. Los valores pueden usar {{var}} y {{$timestamp}}.
   post_hint: Extrae valores de la respuesta a variables o realiza aserciones sobre ella. Los valores esperados se resuelven al enviar.
+  inactive_env_hint: "%{count} regla(s) apuntan al entorno, pero no hay entorno activo — se omitirán al enviar"
+  inactive_folder_hint: "%{count} regla(s) apuntan a carpeta, pero la solicitud no está en una carpeta — se omitirán al enviar"
+  status_failed_badge: "%{count} fallida(s)"
+  status_skipped_badge: "%{count} omitida(s)"
+  edit_rule: Editar regla
   kind_extract_json: Extraer ruta JSON
   kind_extract_header: Extraer encabezado
   kind_extract_cookie: Extraer cookie
@@ -759,6 +775,15 @@ response:
   filter_not_json: El filtrado solo funciona con respuestas JSON
   filter_no_response: Envía la solicitud para filtrar su respuesta
   extract_variable: Extraer como variable
+  add_extract_rule: Añadir regla de extracción
+  extract_path_label: Ruta
+  extract_value_label: Valor
+  extract_timing_hint: Se guarda como regla posterior; escribe automáticamente al recibir la próxima respuesta
+  extract_no_env_warning: No hay entorno activo — la regla se guardará inactiva y se omitirá al enviar
+  extract_no_folder_warning: La solicitud no está en una carpeta — la regla se guardará inactiva y se omitirá al enviar
+  extract_select_env: Elegir entorno…
+  extract_use_global: Usar Global
+  extract_write_now: Escribir también ahora el valor de esta respuesta
   extract_variable_tooltip: Añadir un paso posterior a la respuesta que guarde este valor en una variable
   extract_variable_unavailable: Solo se pueden extraer rutas simples, como $.data.token o $.items[0].id
   extract_title: Extraer como variable

@@ -123,6 +123,7 @@ tools:
     input_aria: cURL 命令
     import: 导入为新 Tab
     summary: "%{method} · %{headers} 个请求头 · %{body}"
+    summary_with_params: "%{method} · %{params} 个参数 · %{headers} 个请求头 · %{body}"
     body_none: 无请求体
     body_raw: "%{format} 请求体"
     body_form_data: form-data（%{count} 个字段）
@@ -509,6 +510,16 @@ url_bar:
 request:
   path_params: Path 参数
   query_params: Query 参数
+  url_query_params: 来自 URL 的参数
+  url_query_summary: "URL %{url} 项 · 表格 %{table} 项"
+  url_query_locate: 定位到 URL
+  url_query_move_to_table: 移入表格
+  url_query_move_tooltip: 按原发送顺序将 URL 查询参数移入表格，方便直接修改或删去重复项
+  url_query_move_disabled_tooltip: 含原始编码、已关闭 URL 编码或跨分隔符变量，保留原串以免改变请求
+  url_query_dup_warning: "同名参数 %{keys} 将发送两次（URL 在前，表格在后）"
+  url_query_send_order: "实际发送顺序：%{query}"
+  url_query_dup_badge: 同名
+  url_query_source_badge: URL
   format_json: 格式化
   format_json_tooltip: 重新缩进 JSON 请求体
   wrap_lines: 长行自动换行
@@ -669,6 +680,11 @@ ops:
   post_title: 响应后
   pre_hint: 发送前设置变量；值里可以写 {{var}} 与 {{$timestamp}}。
   post_hint: 从响应提取值到变量，或做断言；期望值在发送时替换。
+  inactive_env_hint: "有 %{count} 条规则指向当前环境，但尚未激活环境，发送时将被跳过"
+  inactive_folder_hint: "有 %{count} 条规则指向文件夹，但当前请求未归属文件夹，发送时将被跳过"
+  status_failed_badge: "失败 %{count} 项"
+  status_skipped_badge: "跳过 %{count} 项"
+  edit_rule: 编辑规则
   kind_extract_json: 提取 JSON 路径
   kind_extract_header: 提取响应头
   kind_extract_cookie: 提取 Cookie
@@ -759,6 +775,15 @@ response:
   filter_not_json: 只能过滤 JSON 响应
   filter_no_response: 发送请求后才能过滤响应
   extract_variable: 提取为变量
+  add_extract_rule: 添加提取规则
+  extract_path_label: 路径
+  extract_value_label: 当前命中
+  extract_timing_hint: 保存为后置规则，下次收到响应时自动写入
+  extract_no_env_warning: 尚未选择激活环境：规则将保存为未激活状态，下次发送时会跳过
+  extract_no_folder_warning: 当前请求未归属文件夹：规则将保存为未激活状态，下次发送时会跳过
+  extract_select_env: 选择环境…
+  extract_use_global: 改用全局
+  extract_write_now: 同时立即写入本次响应的命中值
   extract_variable_tooltip: 加一条后置操作，把这个值存进变量
   extract_variable_unavailable: 只有简单路径能提取，例如 $.data.token 或 $.items[0].id
   extract_title: 提取为变量

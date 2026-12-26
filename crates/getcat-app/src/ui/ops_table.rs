@@ -3,6 +3,8 @@
 //! 前置模式一行 = 一条「设置变量」；后置模式的类型下拉决定这一行是提取还是断言、
 //! 读响应的哪一部分。行内两个输入框的含义随类型变（见 `OpsTable::placeholders`）。
 
+use std::rc::Rc;
+
 use getcat_core::model::{
     AssertOp, PostOp, PostOpKind, PreOp, PreOpKind, ResponseSource, VarScope,
 };
@@ -301,12 +303,17 @@ struct OpsRow {
     _subs: Vec<Subscription>,
 }
 
+type ScopeAvailabilityFn = Rc<dyn Fn(&App) -> (bool, bool)>;
+
 pub struct OpsTable {
     mode: OpsMode,
     rows: Vec<OpsRow>,
     /// When true, defer creating the trailing editable empty row until the table is first
     /// rendered or populated with non-empty data.
     defer_empty_row: bool,
+    /// Optional live callback returning `(has_active_env, has_folder)` so rows targeting an
+    /// inactive scope show an upfront inline warning before sending.
+    scope_availability: Option<ScopeAvailabilityFn>,
     /// Input placeholders are cached on each `InputState`; refresh them on locale switch.
     _locale_sub: Subscription,
 }
@@ -331,8 +338,14 @@ impl OpsTable {
             mode,
             rows: Vec::new(),
             defer_empty_row: true,
+            scope_availability: None,
             _locale_sub: locale_sub,
         }
+    }
+
+    pub fn scope_availability(mut self, f: impl Fn(&App) -> (bool, bool) + 'static) -> Self {
+        self.scope_availability = Some(Rc::new(f));
+        self
     }
 
     /// Refreshes cached input placeholders when the UI locale changes; dropdown labels are
@@ -893,6 +906,27 @@ impl Render for OpsTable {
             OpsMode::Pre => tr!("ops.pre_hint"),
             OpsMode::Post => tr!("ops.post_hint"),
         };
+        let (has_env, has_folder) = self
+            .scope_availability
+            .as_ref()
+            .map_or((true, true), |f| f(cx));
+        let mut missing_env_rows = 0usize;
+        let mut missing_folder_rows = 0usize;
+        for row in &self.rows {
+            if !row.enabled || self.row_is_empty(row, cx) {
+                continue;
+            }
+            let writes_var = self.mode == OpsMode::Pre || !row.kind.is_assert();
+            if !writes_var {
+                continue;
+            }
+            if row.scope == VarScope::Environment && !has_env {
+                missing_env_rows += 1;
+            } else if row.scope == VarScope::Folder && !has_folder {
+                missing_folder_rows += 1;
+            }
+        }
+        let warning = cx.theme().warning;
         v_flex()
             .w_full()
             .gap_1()
@@ -918,6 +952,22 @@ impl Render for OpsTable {
                             .collect::<Vec<_>>(),
                     ),
             )
+            .when(missing_env_rows > 0, |v| {
+                v.child(
+                    div()
+                        .text_xs()
+                        .text_color(warning)
+                        .child(tr!("ops.inactive_env_hint", count = missing_env_rows)),
+                )
+            })
+            .when(missing_folder_rows > 0, |v| {
+                v.child(
+                    div()
+                        .text_xs()
+                        .text_color(warning)
+                        .child(tr!("ops.inactive_folder_hint", count = missing_folder_rows)),
+                )
+            })
     }
 }
 

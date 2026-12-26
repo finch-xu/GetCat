@@ -123,6 +123,7 @@ tools:
     input_aria: cURL 指令
     import: 匯入為新 Tab
     summary: "%{method} · %{headers} 個請求標頭 · %{body}"
+    summary_with_params: "%{method} · %{params} 個參數 · %{headers} 個請求標頭 · %{body}"
     body_none: 無請求主體
     body_raw: "%{format} 請求主體"
     body_form_data: form-data（%{count} 個欄位）
@@ -509,6 +510,16 @@ url_bar:
 request:
   path_params: Path 參數
   query_params: Query 參數
+  url_query_params: 來自 URL 的參數
+  url_query_summary: "URL %{url} 項 · 表格 %{table} 項"
+  url_query_locate: 定位到 URL
+  url_query_move_to_table: 移入表格
+  url_query_move_tooltip: 依原傳送順序將 URL 查詢參數移入表格，方便直接修改或移除重複項
+  url_query_move_disabled_tooltip: 含原始編碼、已關閉 URL 編碼或跨分隔符變數，保留原字串以免改變請求
+  url_query_dup_warning: "同名參數 %{keys} 將傳送兩次（URL 在前，表格在後）"
+  url_query_send_order: "實際傳送順序：%{query}"
+  url_query_dup_badge: 同名
+  url_query_source_badge: URL
   format_json: 格式化
   format_json_tooltip: 重新縮排 JSON 請求主體
   wrap_lines: 長行自動換行
@@ -669,6 +680,11 @@ ops:
   post_title: 回應後
   pre_hint: 傳送前設定變數；值裡可以寫 {{var}} 與 {{$timestamp}}。
   post_hint: 從回應擷取值到變數，或做斷言；預期值在傳送時替換。
+  inactive_env_hint: "有 %{count} 條規則指向目前環境，但尚未啟用環境，傳送時將被略過"
+  inactive_folder_hint: "有 %{count} 條規則指向資料夾，但目前請求未歸屬資料夾，傳送時將被略過"
+  status_failed_badge: "失敗 %{count} 項"
+  status_skipped_badge: "略過 %{count} 項"
+  edit_rule: 編輯規則
   kind_extract_json: 擷取 JSON 路徑
   kind_extract_header: 擷取回應標頭
   kind_extract_cookie: 擷取 Cookie
@@ -759,6 +775,15 @@ response:
   filter_not_json: 只能篩選 JSON 回應
   filter_no_response: 送出請求後才能篩選回應
   extract_variable: 擷取為變數
+  add_extract_rule: 新增擷取規則
+  extract_path_label: 路徑
+  extract_value_label: 目前命中
+  extract_timing_hint: 儲存為後置規則，下次收到回應時自動寫入
+  extract_no_env_warning: 尚未選擇啟用環境：規則將儲存為未啟用狀態，下次傳送時會略過
+  extract_no_folder_warning: 目前請求未歸屬資料夾：規則將儲存為未啟用狀態，下次傳送時會略過
+  extract_select_env: 選擇環境…
+  extract_use_global: 改用全域
+  extract_write_now: 同時立即寫入本次回應的命中值
   extract_variable_tooltip: 新增一條後置操作，將這個值存入變數
   extract_variable_unavailable: 只有簡單路徑能擷取，例如 $.data.token 或 $.items[0].id
   extract_title: 擷取為變數

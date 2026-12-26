@@ -52,6 +52,7 @@ actions!(
         ToggleResponsePretty,
         OpenSettings,
         OpenGlobalHeaders,
+        OpenEnvironments,
         OpenCommandPalette,
         OpenHistory,
         OpenClearHistory,

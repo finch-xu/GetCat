@@ -123,6 +123,7 @@ tools:
     input_aria: cURL command
     import: Import as new tab
     summary: "%{method} · %{headers} headers · %{body}"
+    summary_with_params: "%{method} · %{params} params · %{headers} headers · %{body}"
     body_none: no body
     body_raw: "%{format} body"
     body_form_data: form-data (%{count} fields)
@@ -509,6 +510,16 @@ url_bar:
 request:
   path_params: Path parameters
   query_params: Query parameters
+  url_query_params: From URL
+  url_query_summary: "URL %{url} · Table %{table}"
+  url_query_locate: Locate in URL
+  url_query_move_to_table: Move to table
+  url_query_move_tooltip: Move URL query parameters into the Params table in the same send order
+  url_query_move_disabled_tooltip: Kept in URL to preserve raw percent-encoding, unencoded mode, or template syntax
+  url_query_dup_warning: "Duplicate key %{keys} will be sent twice (URL first, table second)"
+  url_query_send_order: "Send order: %{query}"
+  url_query_dup_badge: Duplicate
+  url_query_source_badge: URL
   format_json: Format
   format_json_tooltip: Re-indent the JSON body
   wrap_lines: Wrap long lines
@@ -669,6 +680,11 @@ ops:
   post_title: After response
   pre_hint: Set variables before the request goes out. Values may use {{var}} and {{$timestamp}}.
   post_hint: Extract values from the response into variables, or assert on it. Expected values are resolved when sending.
+  inactive_env_hint: "%{count} rule(s) target Environment, but no environment is active — will be skipped on send"
+  inactive_folder_hint: "%{count} rule(s) target Folder, but this request is not in a folder — will be skipped on send"
+  status_failed_badge: "%{count} failed"
+  status_skipped_badge: "%{count} skipped"
+  edit_rule: Edit rule
   kind_extract_json: Extract JSON path
   kind_extract_header: Extract header
   kind_extract_cookie: Extract cookie
@@ -759,6 +775,15 @@ response:
   filter_not_json: Filtering only works on JSON responses
   filter_no_response: Send the request to filter its response
   extract_variable: Extract as variable
+  add_extract_rule: Add extract rule
+  extract_path_label: Path
+  extract_value_label: Matched
+  extract_timing_hint: Saved as a post-response rule; writes automatically on the next response
+  extract_no_env_warning: No active environment selected — this rule will be saved as inactive and skipped on send
+  extract_no_folder_warning: Request is not in a folder — this rule will be saved as inactive and skipped on send
+  extract_select_env: Choose environment…
+  extract_use_global: Use Global
+  extract_write_now: Also write matched value from this response now
   extract_variable_tooltip: Add a post-response step that saves this value into a variable
   extract_variable_unavailable: Only simple paths can be extracted, like $.data.token or $.items[0].id
   extract_title: Extract as variable

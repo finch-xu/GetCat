@@ -109,8 +109,9 @@ use crate::ui::tab_strip::{
 use crate::ui::variables_sheet::{SheetScope, VariablesSheet};
 use crate::{
     CloseTab, CopyResponse, DiagnoseActiveTab, DuplicateTab, FindInResponse, NewTab,
-    OpenClearHistory, OpenCommandPalette, OpenGlobalHeaders, OpenHistory, OpenSettings,
-    SaveRequest, SendRequest, ToggleResponsePretty, ToggleResponseWrap, ToggleSidebar,
+    OpenClearHistory, OpenCommandPalette, OpenEnvironments, OpenGlobalHeaders, OpenHistory,
+    OpenSettings, SaveRequest, SendRequest, ToggleResponsePretty, ToggleResponseWrap,
+    ToggleSidebar,
 };
 #[cfg(target_os = "macos")]
 use crate::{CloseWindow, Minimize, ToggleFullScreen, Zoom};
@@ -9302,6 +9303,9 @@ impl Render for Workspace {
             )
             .on_action(cx.listener(|this, _: &OpenGlobalHeaders, window, cx| {
                 this.open_global_headers(window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &OpenEnvironments, window, cx| {
+                this.open_variables_sheet(SheetScope::Environment, None, window, cx)
             }))
             .on_action(cx.listener(|this, _: &OpenCommandPalette, window, cx| {
                 this.open_command_palette(window, cx)

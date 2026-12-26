@@ -194,12 +194,22 @@ impl CurlSheet {
                     .px_1()
                     .text_xs()
                     .text_color(cx.theme().muted_foreground)
-                    .child(tr!(
-                        "tools.import_curl.summary",
-                        method = parsed.draft.method.as_str(),
-                        headers = parsed.draft.headers.len(),
-                        body = body_label(&parsed.draft.body)
-                    )),
+                    .child(if parsed.draft.params.is_empty() {
+                        tr!(
+                            "tools.import_curl.summary",
+                            method = parsed.draft.method.as_str(),
+                            headers = parsed.draft.headers.len(),
+                            body = body_label(&parsed.draft.body)
+                        )
+                    } else {
+                        tr!(
+                            "tools.import_curl.summary_with_params",
+                            method = parsed.draft.method.as_str(),
+                            params = parsed.draft.params.len(),
+                            headers = parsed.draft.headers.len(),
+                            body = body_label(&parsed.draft.body)
+                        )
+                    }),
             )
             .when(!parsed.warnings.is_empty(), |v| {
                 // 没搬过来的东西必须显式列出来：用户拿这条命令是要复现某个请求的，

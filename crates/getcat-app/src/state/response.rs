@@ -1240,6 +1240,50 @@ impl OpsReport {
             + self.post.passed()
     }
 
+    pub fn failed(&self) -> usize {
+        self.pre
+            .iter()
+            .filter(|(_, o)| matches!(o, OpOutcome::Failed(_)))
+            .count()
+            + self
+                .pre_scripts
+                .iter()
+                .filter(|s| s.error.is_some())
+                .count()
+            + self
+                .post
+                .results
+                .iter()
+                .filter(|(_, o)| matches!(o, OpOutcome::Failed(_)))
+                .count()
+            + self
+                .post
+                .script_outcomes
+                .iter()
+                .map(|s| {
+                    s.tests.iter().filter(|t| !t.passed).count() + usize::from(s.error.is_some())
+                })
+                .sum::<usize>()
+    }
+
+    /// Counts ops skipped due to missing variable scopes (`NoActiveEnvironment` / `NoFolder`),
+    /// excluding `RequestFailed` skips so transport errors aren't echoed as op warnings.
+    pub fn skipped_scope(&self) -> usize {
+        let is_scope_skip = |o: &OpOutcome| {
+            matches!(
+                o,
+                OpOutcome::Skipped(ops::OpSkip::NoActiveEnvironment | ops::OpSkip::NoFolder)
+            )
+        };
+        self.pre.iter().filter(|(_, o)| is_scope_skip(o)).count()
+            + self
+                .post
+                .results
+                .iter()
+                .filter(|(_, o)| is_scope_skip(o))
+                .count()
+    }
+
     pub fn has_content(&self) -> bool {
         !self.pre.is_empty() || !self.pre_scripts.is_empty() || self.post.has_content()
     }

@@ -123,6 +123,7 @@ tools:
     input_aria: cURL-Befehl
     import: Als neuen Tab importieren
     summary: "%{method} · %{headers} Header · %{body}"
+    summary_with_params: "%{method} · %{params} Parameter · %{headers} Header · %{body}"
     body_none: kein Body
     body_raw: "%{format}-Body"
     body_form_data: form-data (%{count} Felder)
@@ -509,6 +510,16 @@ url_bar:
 request:
   path_params: Pfadparameter
   query_params: Query-Parameter
+  url_query_params: Aus der URL
+  url_query_summary: "URL %{url} · Tabelle %{table}"
+  url_query_locate: In URL fokussieren
+  url_query_move_to_table: In Tabelle übernehmen
+  url_query_move_tooltip: URL-Query-Parameter in gleicher Sendereihenfolge in die Tabelle übernehmen
+  url_query_move_disabled_tooltip: Bleibt in der URL, um Prozent-Kodierung, Rohmodus oder Vorlagensyntax zu bewahren
+  url_query_dup_warning: "Doppelter Schlüssel %{keys} wird zweimal gesendet (erst URL, dann Tabelle)"
+  url_query_send_order: "Sendereihenfolge: %{query}"
+  url_query_dup_badge: Doppelt
+  url_query_source_badge: URL
   format_json: Formatieren
   format_json_tooltip: JSON-Body neu einrücken
   wrap_lines: Lange Zeilen umbrechen
@@ -669,6 +680,11 @@ ops:
   post_title: Nach der Antwort
   pre_hint: Variablen vor dem Senden der Anfrage setzen. Werte können {{var}} und {{$timestamp}} verwenden.
   post_hint: Werte aus der Antwort in Variablen extrahieren oder prüfen. Erwartete Werte werden beim Senden aufgelöst.
+  inactive_env_hint: "%{count} Regel(n) zielen auf die Umgebung, aber keine Umgebung ist aktiv — beim Senden übersprungen"
+  inactive_folder_hint: "%{count} Regel(n) zielen auf einen Ordner, aber die Anfrage liegt in keinem Ordner — übersprungen"
+  status_failed_badge: "%{count} fehlgeschlagen"
+  status_skipped_badge: "%{count} übersprungen"
+  edit_rule: Regel bearbeiten
   kind_extract_json: JSON-Pfad extrahieren
   kind_extract_header: Header extrahieren
   kind_extract_cookie: Cookie extrahieren
@@ -759,6 +775,15 @@ response:
   filter_not_json: Filtern funktioniert nur bei JSON-Antworten
   filter_no_response: Sende die Anfrage, um die Antwort zu filtern
   extract_variable: Als Variable extrahieren
+  add_extract_rule: Extraktionsregel hinzufügen
+  extract_path_label: Pfad
+  extract_value_label: Treffer
+  extract_timing_hint: Wird als Post-Response-Regel gespeichert und bei der nächsten Antwort geschrieben
+  extract_no_env_warning: Keine aktive Umgebung ausgewählt — Regel wird inaktiv gespeichert und beim Senden übersprungen
+  extract_no_folder_warning: Anfrage liegt in keinem Ordner — Regel wird inaktiv gespeichert und beim Senden übersprungen
+  extract_select_env: Umgebung wählen…
+  extract_use_global: Global verwenden
+  extract_write_now: Treffer aus dieser Antwort zusätzlich sofort schreiben
   extract_variable_tooltip: Post-Response-Schritt hinzufügen, der diesen Wert in einer Variable speichert
   extract_variable_unavailable: Nur einfache Pfade können extrahiert werden, z. B. $.data.token oder $.items[0].id
   extract_title: Als Variable extrahieren

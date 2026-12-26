@@ -1,9 +1,177 @@
 //! 把 RequestDraft 的 URL、Path 参数、Query 参数合成最终 `url::Url`。
 
+use std::ops::Range;
+
 use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, utf8_percent_encode};
 use url::Url;
 
 use crate::model::{KeyValue, RequestDraft};
+
+/// One query key/value pair parsed directly from the raw URL string without expanding
+/// `{{var}}` templates or re-encoding bytes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RawQueryParam {
+    pub key: String,
+    pub value: String,
+    /// Byte range of this `key=value` (or bare `key`) slice within the raw URL string.
+    pub byte_range: Range<usize>,
+    /// True when the raw slice contains `%` or `+`, which could change wire encoding if moved
+    /// into the Params table with `encode_url = true`.
+    pub has_raw_encoding: bool,
+}
+
+/// Effective query-parameter summary combining raw URL query pairs and enabled Params table rows
+/// in exact wire send order (`url` first, then `table`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct QueryPreview {
+    pub url_params: Vec<RawQueryParam>,
+    /// Enabled non-empty table rows.
+    pub enabled_table_count: usize,
+    /// Exact keys appearing in BOTH the URL query string and enabled table rows (first-seen order).
+    pub cross_source_duplicates: Vec<String>,
+    /// Total effective query pairs sent (`url_params.len() + enabled_table_count`).
+    pub total_count: usize,
+    /// True when all URL query pairs can be moved into the Params table without altering wire
+    /// encoding, splitting a `{{var}}` placeholder, or dropping empty-key pairs.
+    pub can_move_safely: bool,
+}
+
+fn has_balanced_template_braces(s: &str) -> bool {
+    let mut rest = s;
+    while let Some(open) = rest.find("{{") {
+        let after = &rest[open + 2..];
+        let Some(close) = after.find("}}") else {
+            return false;
+        };
+        if after[..close].contains("{{") {
+            return false;
+        }
+        rest = &after[close + 2..];
+    }
+    !rest.contains("}}")
+}
+
+/// Parses raw query pairs from `raw_url` (between the first `?` and optional `#fragment`) without
+/// expanding variables or percent-decoding values.
+pub fn parse_raw_query_pairs(raw_url: &str) -> Vec<RawQueryParam> {
+    let before_frag = &raw_url[..raw_url.find('#').unwrap_or(raw_url.len())];
+    let Some(q_pos) = before_frag.find('?') else {
+        return Vec::new();
+    };
+    let query_start = q_pos + 1;
+    let query = &before_frag[query_start..];
+    if query.is_empty() {
+        return Vec::new();
+    }
+    let mut out = Vec::new();
+    let mut offset = 0usize;
+    for pair in query.split('&') {
+        let pair_start = query_start + offset;
+        let pair_end = pair_start + pair.len();
+        offset += pair.len() + 1;
+        if pair.is_empty() {
+            continue;
+        }
+        let (key, value) = pair.split_once('=').unwrap_or((pair, ""));
+        let has_raw_encoding =
+            key.contains('%') || key.contains('+') || value.contains('%') || value.contains('+');
+        out.push(RawQueryParam {
+            key: key.to_string(),
+            value: value.to_string(),
+            byte_range: pair_start..pair_end,
+            has_raw_encoding,
+        });
+    }
+    out
+}
+
+/// Summarizes URL-embedded query params and enabled Params table rows, flagging cross-source
+/// duplicate keys and checking whether migrating URL query params into the table is lossless.
+pub fn preview_query_params(
+    raw_url: &str,
+    table_params: &[KeyValue],
+    encode_url: bool,
+) -> QueryPreview {
+    let url_params = parse_raw_query_pairs(raw_url);
+    let enabled_table: Vec<&KeyValue> = table_params
+        .iter()
+        .filter(|p| p.enabled && !p.key.is_empty())
+        .collect();
+    let mut cross_source_duplicates = Vec::new();
+    for u in &url_params {
+        if !u.key.is_empty()
+            && enabled_table.iter().any(|t| t.key == u.key)
+            && !cross_source_duplicates.iter().any(|k| k == &u.key)
+        {
+            cross_source_duplicates.push(u.key.clone());
+        }
+    }
+    let can_move_safely = !url_params.is_empty()
+        && encode_url
+        && url_params.iter().all(|p| {
+            !p.key.is_empty()
+                && !p.has_raw_encoding
+                && has_balanced_template_braces(&p.key)
+                && has_balanced_template_braces(&p.value)
+        });
+    QueryPreview {
+        total_count: url_params.len() + enabled_table.len(),
+        enabled_table_count: enabled_table.len(),
+        url_params,
+        cross_source_duplicates,
+        can_move_safely,
+    }
+}
+
+/// Builds a non-secret wire-order query preview string (e.g. `?delay=2&type=json&delay=0.1`)
+/// directly from raw URL query pairs followed by enabled table rows, never expanding `{{var}}`.
+pub fn format_wire_query_preview(raw_url: &str, table_params: &[KeyValue]) -> String {
+    let url_params = parse_raw_query_pairs(raw_url);
+    let enabled_table = table_params
+        .iter()
+        .filter(|p| p.enabled && !p.key.is_empty());
+    let mut parts: Vec<String> = Vec::new();
+    for p in url_params {
+        parts.push(format!("{}={}", p.key, p.value));
+    }
+    for p in enabled_table {
+        parts.push(format!("{}={}", p.key, p.value));
+    }
+    if parts.is_empty() {
+        String::new()
+    } else {
+        format!("?{}", parts.join("&"))
+    }
+}
+
+/// Moves URL query parameters to the front of `table_params` while stripping `?query` (and
+/// preserving `#fragment`), keeping exact wire send order. Returns `None` if the migration
+/// could change encoding or split template placeholders.
+pub fn move_url_query_to_table(
+    raw_url: &str,
+    table_params: &[KeyValue],
+    encode_url: bool,
+) -> Option<(String, Vec<KeyValue>)> {
+    let preview = preview_query_params(raw_url, table_params, encode_url);
+    if !preview.can_move_safely {
+        return None;
+    }
+    let frag_pos = raw_url.find('#').unwrap_or(raw_url.len());
+    let before_frag = &raw_url[..frag_pos];
+    let fragment = &raw_url[frag_pos..];
+    let q_pos = before_frag.find('?')?;
+    let mut next_url = String::with_capacity(q_pos + fragment.len());
+    next_url.push_str(&before_frag[..q_pos]);
+    next_url.push_str(fragment);
+
+    let mut next_params: Vec<KeyValue> = preview
+        .url_params
+        .into_iter()
+        .map(|p| KeyValue::new(p.key, p.value))
+        .collect();
+    next_params.extend(table_params.iter().cloned());
+    Some((next_url, next_params))
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum UrlError {
@@ -254,5 +422,65 @@ mod tests {
         let raw = build_url(&d).unwrap();
         assert_eq!(raw.path(), "/files/a%2Fb");
         assert_eq!(raw.query(), Some("q=hello%20world"));
+    }
+
+    #[test]
+    fn query_preview_detects_cross_source_duplicates_and_preserves_wire_order() {
+        let table = vec![
+            KeyValue::new("delay", "0.1"),
+            KeyValue {
+                enabled: false,
+                ..KeyValue::new("type", "disabled")
+            },
+        ];
+        let preview = preview_query_params(
+            "http://127.0.0.1:18765/slow?delay=2&type=json",
+            &table,
+            true,
+        );
+        assert_eq!(preview.url_params.len(), 2);
+        assert_eq!(preview.enabled_table_count, 1);
+        assert_eq!(preview.total_count, 3);
+        assert_eq!(preview.cross_source_duplicates, vec!["delay".to_string()]);
+        assert!(preview.can_move_safely);
+        assert_eq!(
+            format_wire_query_preview("http://127.0.0.1:18765/slow?delay=2&type=json", &table),
+            "?delay=2&type=json&delay=0.1"
+        );
+
+        let (moved_url, moved_params) = move_url_query_to_table(
+            "http://127.0.0.1:18765/slow?delay=2&type=json#top",
+            &table,
+            true,
+        )
+        .unwrap();
+        assert_eq!(moved_url, "http://127.0.0.1:18765/slow#top");
+        assert_eq!(moved_params.len(), 4);
+        assert_eq!(
+            (moved_params[0].key.as_str(), moved_params[0].value.as_str()),
+            ("delay", "2")
+        );
+        assert_eq!(
+            (moved_params[1].key.as_str(), moved_params[1].value.as_str()),
+            ("type", "json")
+        );
+        assert_eq!(
+            (moved_params[2].key.as_str(), moved_params[2].value.as_str()),
+            ("delay", "0.1")
+        );
+        assert!(!moved_params[3].enabled);
+    }
+
+    #[test]
+    fn query_move_refuses_pre_encoded_unencoded_mode_or_split_templates() {
+        assert!(!preview_query_params("https://x.com/s?q=a%20b", &[], true).can_move_safely);
+        assert!(!preview_query_params("https://x.com/s?q=a+b", &[], true).can_move_safely);
+        assert!(!preview_query_params("https://x.com/s?q=1", &[], false).can_move_safely);
+        assert!(!preview_query_params("https://x.com/s?=onlyval", &[], true).can_move_safely);
+        assert!(!preview_query_params("https://x.com/s?a={{x&b=y}}", &[], true).can_move_safely);
+        // Balanced template values are safe to move without expanding secrets.
+        let ok = preview_query_params("https://x.com/s?token={{api_key}}", &[], true);
+        assert!(ok.can_move_safely);
+        assert_eq!(ok.url_params[0].value, "{{api_key}}");
     }
 }

@@ -26,15 +26,15 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::base::{Presence, Transition};
 use gpui_kit::{
     Anchor, Animation, AnimationExt as _, AnyElement, App, AppContext as _, Context,
-    DefiniteLength, Div, ElementId, Entity, FontWeight, InteractiveElement, IntoElement, ObjectFit,
-    ParentElement, Render, Role, ScrollHandle, ScrollStrategy, SharedString,
-    StatefulInteractiveElement, Styled, StyledImage as _, WeakEntity, Window, bounce, div,
-    ease_in_out, img, point, px, relative, rems,
+    DefiniteLength, Div, ElementId, Entity, Focusable as _, FontWeight, InteractiveElement,
+    IntoElement, ObjectFit, ParentElement, Render, Role, ScrollHandle, ScrollStrategy,
+    SharedString, StatefulInteractiveElement, Styled, StyledImage as _, WeakEntity, Window, bounce,
+    div, ease_in_out, img, point, px, relative, rems,
 };
 
 use crate::assets::ICON_WRAP_TEXT;
 use crate::i18n::tr;
-use crate::state::request_tab::{RequestTab, ResponseSection, SseBodyMode};
+use crate::state::request_tab::{RequestSection, RequestTab, ResponseSection, SseBodyMode};
 use crate::state::response::{
     ImageView, JsonBodyMode, MediaViewMode, OpsReport, PreparedDoc, ResponseState, ResponseView,
     SseLive, SseView,
@@ -54,9 +54,9 @@ use crate::ui::text::{
     tier_notice,
 };
 use crate::ui::{format_bytes, format_duration, format_live_elapsed_for, status_color};
-use crate::{DiagnoseActiveTab, FindInResponse, SendRequest, ToggleResponseWrap};
+use crate::{DiagnoseActiveTab, FindInResponse, OpenEnvironments, SendRequest, ToggleResponseWrap};
 use getcat_core::model::{PreOpKind, RenderMode, ResponseExample, Ulid, VarScope, VariableSets};
-use getcat_core::ops::OpOutcome;
+use getcat_core::ops::{OpOutcome, OpSkip};
 use getcat_core::script::ConsoleLevel;
 
 /// Isolated child view for live SSE streaming.
@@ -406,47 +406,94 @@ fn render_ops_report(
     report: &OpsReport,
     folder: Option<Ulid>,
     env_id: Option<Ulid>,
+    tab: WeakEntity<RequestTab>,
+    focus_handle: gpui_kit::FocusHandle,
     cx: &App,
 ) -> AnyElement {
     let sets = variables::variables(cx);
     // 每次渲染只算一遍、排一次序，逐行复用——secret 列表与行数无关
     let secrets = secret_values(sets);
-    let line =
-        |ix: usize, title: SharedString, outcome: &OpOutcome, extra: Option<SharedString>| {
-            let (tone, color) = match outcome {
-                OpOutcome::Passed => (crate::ui::StatusTone::Success, cx.theme().success),
-                OpOutcome::Failed(_) => (crate::ui::StatusTone::Danger, cx.theme().danger),
-                OpOutcome::Skipped(_) => (crate::ui::StatusTone::Warning, cx.theme().warning),
-            };
-            let detail =
-                op_detail(outcome).map(|text| SharedString::from(mask_with(&text, &secrets)));
-            v_flex()
-                .id(("op-result", ix))
-                .py_1()
-                .gap_0p5()
-                .child(
+    let line = |ix: usize,
+                title: SharedString,
+                outcome: &OpOutcome,
+                extra: Option<SharedString>| {
+        let (tone, color) = match outcome {
+            OpOutcome::Passed => (crate::ui::StatusTone::Success, cx.theme().success),
+            OpOutcome::Failed(_) => (crate::ui::StatusTone::Danger, cx.theme().danger),
+            OpOutcome::Skipped(_) => (crate::ui::StatusTone::Warning, cx.theme().warning),
+        };
+        let detail = op_detail(outcome).map(|text| SharedString::from(mask_with(&text, &secrets)));
+        let is_no_env = matches!(outcome, OpOutcome::Skipped(OpSkip::NoActiveEnvironment));
+        let is_scope_skip = matches!(
+            outcome,
+            OpOutcome::Skipped(OpSkip::NoActiveEnvironment | OpSkip::NoFolder)
+        );
+        let edit_tab = tab.clone();
+        let env_focus = focus_handle.clone();
+        v_flex()
+            .id(("op-result", ix))
+            .py_1()
+            .gap_0p5()
+            .child(
+                h_flex()
+                    .gap_2()
+                    .items_center()
+                    .child(crate::ui::status_indicator(tone, color, cx))
+                    .child(div().text_sm().child(title))
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(color)
+                            .child(op_outcome_label(outcome)),
+                    ),
+            )
+            .when_some(detail.or(extra), |v, text| {
+                v.child(
+                    div()
+                        .pl_4()
+                        .text_xs()
+                        .text_color(cx.theme().muted_foreground)
+                        .child(text),
+                )
+            })
+            .when(is_scope_skip, |v| {
+                v.child(
                     h_flex()
-                        .gap_2()
+                        .pl_4()
+                        .pt_0p5()
+                        .gap_1p5()
                         .items_center()
-                        .child(crate::ui::status_indicator(tone, color, cx))
-                        .child(div().text_sm().child(title))
+                        .when(is_no_env, |h| {
+                            h.child(
+                                Button::new(("op-fix-env", ix))
+                                    .outline()
+                                    .xsmall()
+                                    .label(tr!("response.extract_select_env"))
+                                    .accessibility_label(tr!("response.extract_select_env"))
+                                    .on_click(move |_, window, cx| {
+                                        env_focus.dispatch_action(&OpenEnvironments, window, cx);
+                                    }),
+                            )
+                        })
                         .child(
-                            div()
-                                .text_xs()
-                                .text_color(color)
-                                .child(op_outcome_label(outcome)),
+                            Button::new(("op-edit-rule", ix))
+                                .ghost()
+                                .xsmall()
+                                .label(tr!("ops.edit_rule"))
+                                .accessibility_label(tr!("ops.edit_rule"))
+                                .on_click(move |_, _, cx| {
+                                    if let Some(t) = edit_tab.upgrade() {
+                                        t.update(cx, |tab, cx| {
+                                            tab.response_maximized = false;
+                                            tab.request_section = RequestSection::Ops;
+                                            cx.notify();
+                                        });
+                                    }
+                                }),
                         ),
                 )
-                .when_some(detail.or(extra), |v, text| {
-                    v.child(
-                        div()
-                            .pl_4()
-                            .text_xs()
-                            .text_color(cx.theme().muted_foreground)
-                            .child(text),
-                    )
-                })
-        };
+            })
+    };
     let mut rows: Vec<AnyElement> = Vec::new();
     let mut row_ix = 0usize;
     let mut next_ix = || {
@@ -1335,6 +1382,8 @@ impl RequestTab {
                         report,
                         self.saved_folder,
                         self.effective_environment(cx),
+                        cx.entity().downgrade(),
+                        self.focus_handle(cx),
                         cx,
                     );
                 }
@@ -1396,6 +1445,8 @@ impl RequestTab {
                         report,
                         self.saved_folder,
                         self.effective_environment(cx),
+                        cx.entity().downgrade(),
+                        self.focus_handle(cx),
                         cx,
                     ),
                     // 没有报告时页签本就不出现，防御性地回落到 Body
@@ -2271,7 +2322,9 @@ impl RequestTab {
                     })
                     .into_any_element()
             }
-            ResponseState::Done { view, .. } => {
+            ResponseState::Done { view, ops, .. } => {
+                let ops_failed = ops.as_deref().map_or(0, OpsReport::failed);
+                let ops_skipped = ops.as_deref().map_or(0, OpsReport::skipped_scope);
                 let color = status_color(view.meta.status, cx);
                 // Response arrival: fade in and slide up by theme `distance_short` using `motion.duration_normal`.
                 // Keying on `generation` replays for each new response; `Presence` handles `reduce_motion`.
@@ -2369,6 +2422,38 @@ impl RequestTab {
                             .text_color(muted)
                             .child(format_bytes(view.meta.body_len)),
                     )
+                    .when(ops_failed > 0, |h| {
+                        let danger = cx.theme().danger;
+                        let label = tr!("ops.status_failed_badge", count = ops_failed);
+                        h.child(
+                            Button::new("ops-failed-badge")
+                                .ghost()
+                                .xsmall()
+                                .text_color(danger)
+                                .label(label.clone())
+                                .accessibility_label(label)
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.response_section = ResponseSection::Ops;
+                                    cx.notify();
+                                })),
+                        )
+                    })
+                    .when(ops_skipped > 0, |h| {
+                        let warning = cx.theme().warning;
+                        let label = tr!("ops.status_skipped_badge", count = ops_skipped);
+                        h.child(
+                            Button::new("ops-skipped-badge")
+                                .ghost()
+                                .xsmall()
+                                .text_color(warning)
+                                .label(label.clone())
+                                .accessibility_label(label)
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.response_section = ResponseSection::Ops;
+                                    cx.notify();
+                                })),
+                        )
+                    })
                     .child(div().text_color(muted).child(content_kind_label(view.kind)))
                     // 选了 Auto 时，这是唯一能看出到底走了 h1 还是 h2 的地方
                     .when_some(view.meta.http_version.clone(), |h, version| {

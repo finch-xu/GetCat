@@ -123,6 +123,7 @@ tools:
     input_aria: cURL コマンド
     import: 新しいタブとしてインポート
     summary: "%{method} · ヘッダー %{headers} 件 · %{body}"
+    summary_with_params: "%{method} · パラメータ %{params} 件 · ヘッダー %{headers} 件 · %{body}"
     body_none: ボディなし
     body_raw: "%{format} ボディ"
     body_form_data: form-data（%{count} フィールド）
@@ -509,6 +510,16 @@ url_bar:
 request:
   path_params: パスパラメータ
   query_params: クエリパラメータ
+  url_query_params: URL 内のパラメータ
+  url_query_summary: "URL %{url} 件 · テーブル %{table} 件"
+  url_query_locate: URL に移動
+  url_query_move_to_table: テーブルへ移動
+  url_query_move_tooltip: 送信順を保ったまま URL のクエリパラメータをテーブルへ移動します
+  url_query_move_disabled_tooltip: 生のパーセントエンコード・未エンコード設定・テンプレート構文を保持するため URL 内に残します
+  url_query_dup_warning: "重複キー %{keys} は 2 回送信されます（URL が先、テーブルが後）"
+  url_query_send_order: "送信順：%{query}"
+  url_query_dup_badge: 重複
+  url_query_source_badge: URL
   format_json: 整形
   format_json_tooltip: JSON ボディのインデントを整え直します
   wrap_lines: 長い行を折り返す
@@ -669,6 +680,11 @@ ops:
   post_title: レスポンス後
   pre_hint: 送信前に変数を設定します。値には {{var}} や {{$timestamp}} を使えます。
   post_hint: レスポンスから値を変数に取り出す、または検証します。期待値は送信時に展開されます。
+  inactive_env_hint: "%{count} 件のルールが環境スコープですが、アクティブな環境がないため送信時にスキップされます"
+  inactive_folder_hint: "%{count} 件のルールがフォルダースコープですが、フォルダー未所属のため送信時にスキップされます"
+  status_failed_badge: "失敗 %{count} 件"
+  status_skipped_badge: "スキップ %{count} 件"
+  edit_rule: ルールを編集
   kind_extract_json: JSON パスを抽出
   kind_extract_header: ヘッダーを抽出
   kind_extract_cookie: Cookie を抽出
@@ -759,6 +775,15 @@ response:
   filter_not_json: 絞り込みは JSON レスポンスのみ対応しています
   filter_no_response: リクエストを送信するとレスポンスを絞り込めます
   extract_variable: 変数として抽出
+  add_extract_rule: 抽出ルールを追加
+  extract_path_label: パス
+  extract_value_label: 一致値
+  extract_timing_hint: 後処理ルールとして保存され、次回のレスポンス受信時に自動書き込みされます
+  extract_no_env_warning: アクティブな環境が未選択です。ルールは無効状態で保存され、送信時にスキップされます
+  extract_no_folder_warning: リクエストがフォルダーに属していません。ルールは無効状態で保存され、送信時にスキップされます
+  extract_select_env: 環境を選択…
+  extract_use_global: グローバルを使う
+  extract_write_now: 今回のレスポンスの一致値も今すぐ書き込む
   extract_variable_tooltip: この値を変数に保存する後処理を追加します
   extract_variable_unavailable: 抽出できるのは $.data.token や $.items[0].id のような単純なパスのみです
   extract_title: 変数として抽出
