@@ -168,6 +168,8 @@ variables:
   table_aria: 変数テーブル
 sidebar:
   rail_aria: ナビゲーションバー
+  home: ホーム
+  logo_home_tooltip: "%{app} · ホームへ戻る"
   settings: 設定…
   collapse: 折りたたむ
   theme_tooltip: テーマ：%{theme}（クリックで切り替え）

@@ -168,6 +168,8 @@ variables:
   table_aria: Variablentabelle
 sidebar:
   rail_aria: Navigationsleiste
+  home: Startansicht
+  logo_home_tooltip: "%{app} · Zur Startansicht"
   settings: Einstellungen…
   collapse: Einklappen
   theme_tooltip: "Theme: %{theme} (zum Wechseln klicken)"

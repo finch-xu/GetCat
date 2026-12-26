@@ -21226,3 +21226,144 @@ fn empty_url_send_uses_structured_localized_prompt_and_clears_on_edit(cx: &mut T
         assert!(tab.read(app).prepare_error.is_none());
     });
 }
+
+#[gpui_kit::test]
+fn logo_and_rail_home_reset_to_clean_main_view_across_themes(cx: &mut TestAppContext) {
+    use crate::state::workspace::{MainViewMode, ToolSection};
+    use gpui_kit::component::{Theme, ThemeMode};
+
+    cx.executor().allow_parking();
+    let (ws, cx, _store, _dir) = workspace_in_root_window(cx);
+
+    for mode in [ThemeMode::Light, ThemeMode::Dark] {
+        cx.update(|_, cx| Theme::change(mode, None, cx));
+        draw_window(cx);
+
+        let rail = cx
+            .debug_bounds("sidebar-rail")
+            .expect("sidebar rail must render");
+        let logo = cx.debug_bounds("logo").expect("logo button must render");
+        let rail_home = cx
+            .debug_bounds("rail-home")
+            .expect("home rail button must render");
+        let rail_overview = cx
+            .debug_bounds("rail-workspace-overview")
+            .expect("workspace overview rail button must render");
+
+        for (name, b) in [
+            ("logo", logo),
+            ("rail-home", rail_home),
+            ("rail-workspace-overview", rail_overview),
+        ] {
+            assert!(
+                b.size.width > px(0.) && b.size.height > px(0.),
+                "{name} collapsed in {mode:?}: {:?}",
+                b.size
+            );
+            assert!(
+                b.left() >= rail.left()
+                    && b.right() <= rail.right()
+                    && b.top() >= rail.top()
+                    && b.bottom() <= rail.bottom(),
+                "{name} ({b:?}) must sit inside sidebar-rail ({rail:?}) in {mode:?}"
+            );
+        }
+        assert!(
+            logo.bottom() <= rail_home.top() && rail_home.bottom() <= rail_overview.top(),
+            "top rail controls must stack without overlap: logo={logo:?}, home={rail_home:?}, overview={rail_overview:?}"
+        );
+    }
+
+    cx.read(|app| {
+        assert!(ws.read(app).is_clean_main_view());
+    });
+
+    // Click Workspace Overview and open Saved sidebar, then click rail-home to reset cleanly.
+    let rail_overview = cx
+        .debug_bounds("rail-workspace-overview")
+        .expect("workspace overview button");
+    cx.simulate_click(rail_overview.center(), Modifiers::none());
+    cx.update(|window, cx| {
+        ws.update(cx, |w, cx| {
+            w.open_sidebar_section_in(SidebarSection::Saved, window, cx)
+        });
+    });
+    draw_window(cx);
+    cx.read(|app| {
+        let w = ws.read(app);
+        assert_eq!(w.main_view(), MainViewMode::WorkspaceOverview);
+        assert!(!w.sidebar_collapsed());
+        assert!(!w.is_clean_main_view());
+    });
+
+    let rail_home = cx.debug_bounds("rail-home").expect("home button");
+    cx.simulate_click(rail_home.center(), Modifiers::none());
+    draw_window(cx);
+    cx.read(|app| {
+        let w = ws.read(app);
+        assert_eq!(w.main_view(), MainViewMode::Requests);
+        assert!(w.sidebar_collapsed());
+        assert!(w.is_clean_main_view());
+    });
+
+    // Open Overview, History sidebar, and MCP drawer, then click Logo to reset everything.
+    cx.update(|window, cx| {
+        ws.update(cx, |w, cx| {
+            w.open_workspace_overview(cx);
+            w.open_sidebar_section_in(SidebarSection::History, window, cx);
+            w.toggle_mcp_server_drawer(window, cx);
+        });
+    });
+    draw_window(cx);
+    cx.read(|app| {
+        let w = ws.read(app);
+        assert_eq!(w.main_view(), MainViewMode::WorkspaceOverview);
+        assert!(!w.sidebar_collapsed());
+        assert!(w.is_mcp_server_open());
+        assert!(!w.is_clean_main_view());
+    });
+
+    let logo = cx.debug_bounds("logo").expect("logo button");
+    cx.simulate_click(logo.center(), Modifiers::none());
+    draw_window(cx);
+    cx.read(|app| {
+        let w = ws.read(app);
+        assert_eq!(w.main_view(), MainViewMode::Requests);
+        assert!(!w.is_mcp_server_open());
+        assert!(w.sidebar_collapsed());
+        assert!(w.is_clean_main_view());
+    });
+
+    // Open a right-hand tool drawer in Requests, click Overview to dismiss it and reveal Overview,
+    // then click rail-home to return cleanly to Requests.
+    cx.update(|window, cx| {
+        ws.update(cx, |w, cx| {
+            w.open_tool_section(ToolSection::Variables, window, cx)
+        });
+    });
+    draw_window(cx);
+    cx.read(|app| {
+        let w = ws.read(app);
+        assert_eq!(w.open_tool(), Some(ToolSection::Variables));
+        assert!(!w.is_clean_main_view());
+    });
+
+    let rail_overview = cx
+        .debug_bounds("rail-workspace-overview")
+        .expect("workspace overview button");
+    cx.simulate_click(rail_overview.center(), Modifiers::none());
+    draw_window(cx);
+    cx.read(|app| {
+        let w = ws.read(app);
+        assert_eq!(w.open_tool(), None);
+        assert_eq!(w.main_view(), MainViewMode::WorkspaceOverview);
+        assert!(!w.is_clean_main_view());
+    });
+
+    let rail_home = cx.debug_bounds("rail-home").expect("home button");
+    cx.simulate_click(rail_home.center(), Modifiers::none());
+    draw_window(cx);
+    cx.read(|app| {
+        assert!(ws.read(app).is_clean_main_view());
+    });
+}

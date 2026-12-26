@@ -168,6 +168,8 @@ variables:
   table_aria: 變數表
 sidebar:
   rail_aria: 功能列
+  home: 主畫面
+  logo_home_tooltip: "%{app} · 返回主畫面"
   settings: 設定…
   collapse: 收合
   theme_tooltip: 主題：%{theme}（按一下切換）

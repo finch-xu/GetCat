@@ -54,10 +54,10 @@ use gpui_kit::component::{
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AnyElement, App, AppContext, Axis, Context, Decorations, Entity, FocusHandle, FontWeight,
-    InteractiveElement, IntoElement, MAX_BUTTONS_PER_SIDE, MouseButton, ParentElement, Pixels,
-    Render, Role, ScrollHandle, SharedString, StatefulInteractiveElement, Styled, Subscription,
-    Task, UniformListScrollHandle, WeakEntity, WeakFocusHandle, Window, WindowButton,
+    AnyElement, App, AppContext, Axis, Context, Decorations, Entity, FocusHandle, Focusable,
+    FontWeight, InteractiveElement, IntoElement, MAX_BUTTONS_PER_SIDE, MouseButton, ParentElement,
+    Pixels, Render, Role, ScrollHandle, SharedString, StatefulInteractiveElement, Styled,
+    Subscription, Task, UniformListScrollHandle, WeakEntity, WeakFocusHandle, Window, WindowButton,
     WindowButtonLayout, WindowControls, div, point, px, relative,
 };
 use gpui_updater_core::UpdateStatus;
@@ -1492,13 +1492,107 @@ impl Workspace {
         self.main_view
     }
 
+    /// Returns `true` when the workspace shows the unobstructed main Requests view with the left
+    /// sidebar panel and all slide-over drawers collapsed (matching the initial startup state).
+    pub fn is_clean_main_view(&self) -> bool {
+        self.main_view == MainViewMode::Requests
+            && self.sidebar_collapsed
+            && !self.git_drawer_open
+            && !self.mcp_server_open
+            && self.open_tool.is_none()
+    }
+
+    /// Resets the window to the clean initial Requests interface: closes any open slide-over
+    /// drawers, collapses the left sidebar panel (overlay or docked), switches `main_view` back to
+    /// `MainViewMode::Requests`, and ensures keyboard focus stays inside the main workspace.
+    pub fn return_to_main_view(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let mut changed = false;
+
+        if self.open_tool.is_some() {
+            self.close_tool_sheet(window, cx);
+            changed = true;
+        }
+        if self.git_drawer_open {
+            self.close_git_drawer(window, cx);
+            changed = true;
+        }
+        if self.mcp_server_open {
+            self.close_mcp_server_drawer(window, cx);
+            changed = true;
+        }
+
+        if !self.sidebar_collapsed {
+            if self.sidebar_uses_overlay() {
+                self.close_sidebar_overlay(window, cx);
+            } else {
+                let sidebar_input_focused = [
+                    &self.saved_search,
+                    &self.history_search,
+                    &self.templates_search,
+                ]
+                .into_iter()
+                .any(|input| input.read(cx).focus_handle(cx).is_focused(window));
+                self.sidebar_collapsed = true;
+                self.sidebar_overlay_prev_focus = None;
+                if sidebar_input_focused {
+                    self.focus_handle.focus(window, cx);
+                }
+                self.sync_activity_ticker(cx);
+                self.persist_workspace(cx);
+            }
+            changed = true;
+        }
+
+        if self.main_view != MainViewMode::Requests {
+            self.main_view = MainViewMode::Requests;
+            self.focus_handle.focus(window, cx);
+            changed = true;
+        } else if !window
+            .focused(cx)
+            .is_some_and(|h| h.is_rendered(window) && self.focus_handle.contains(&h, window))
+        {
+            self.focus_handle.focus(window, cx);
+        }
+
+        if changed {
+            cx.notify();
+        }
+    }
+
     /// Toggles between the main Requests workspace and the Workspace Overview page without
     /// altering open request tabs or dock splits.
+    #[cfg(test)]
     pub fn toggle_workspace_overview(&mut self, cx: &mut Context<Self>) {
         if self.main_view == MainViewMode::WorkspaceOverview {
             self.show_requests_view(cx);
         } else {
             self.open_workspace_overview(cx);
+        }
+    }
+
+    /// Window-aware variant of [`Self::toggle_workspace_overview`] for the left-rail button:
+    /// dismisses any covering slide-over drawers first so Workspace Overview is never opened
+    /// behind an opaque drawer backdrop.
+    pub fn toggle_workspace_overview_in(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let had_covering_drawer = self.open_tool.is_some()
+            || self.git_drawer_open
+            || self.mcp_server_open
+            || (!self.sidebar_collapsed && self.sidebar_uses_overlay());
+        if self.open_tool.is_some() {
+            self.close_tool_sheet(window, cx);
+        }
+        if self.git_drawer_open {
+            self.close_git_drawer(window, cx);
+        }
+        if self.mcp_server_open {
+            self.close_mcp_server_drawer(window, cx);
+        }
+        self.collapse_sidebar_if_overlay(window, cx);
+
+        if self.main_view != MainViewMode::WorkspaceOverview {
+            self.open_workspace_overview(cx);
+        } else if !had_covering_drawer {
+            self.show_requests_view(cx);
         }
     }
 

@@ -117,7 +117,9 @@ impl Workspace {
         let saved_count = self.saved().len();
         let history_count = self.history().len();
         let running_count = self.running_activity_count(cx);
+        let home_active = self.is_clean_main_view();
         let overview_active = self.main_view() == MainViewMode::WorkspaceOverview;
+        let logo_label = tr!("sidebar.logo_home_tooltip", app = APP_NAME);
         v_flex()
             .id("sidebar-rail")
             .debug_selector(|| "sidebar-rail".into())
@@ -133,15 +135,28 @@ impl Workspace {
             // 与标题栏、卡片间的缝同属窗口底，不画分隔线（2026-10 重设计）
             .bg(cx.theme().sidebar)
             .child(
+                // Kept as a square `div` rather than `Button::new().child(...)` because
+                // `gpui-component`'s `Button` switches non-empty children to padded text layout.
                 div()
                     .id("logo")
+                    .debug_selector(|| "logo".into())
+                    .role(Role::Button)
+                    .aria_label(logo_label.clone())
                     .size_9()
+                    .rounded(cx.theme().radius)
                     .flex()
                     .items_center()
                     .justify_center()
-                    .tooltip(|window, cx| {
-                        gpui_kit::component::tooltip::Tooltip::new(APP_NAME).build(window, cx)
+                    .cursor_pointer()
+                    .hover(|s| s.bg(cx.theme().list_hover))
+                    .active(|s| s.bg(cx.theme().list_active))
+                    .tooltip(move |window, cx| {
+                        gpui_kit::component::tooltip::Tooltip::new(logo_label.clone())
+                            .build(window, cx)
                     })
+                    .on_click(
+                        cx.listener(|this, _, window, cx| this.return_to_main_view(window, cx)),
+                    )
                     .child(render_logo(cx)),
             )
             .child(
@@ -149,17 +164,32 @@ impl Workspace {
                 div().h(px(1.)).w_6().my_1().bg(cx.theme().sidebar_border),
             )
             .child(
+                Button::new("rail-home")
+                    .debug_selector(|| "rail-home".into())
+                    .ghost()
+                    .selected(home_active)
+                    .icon(Icon::new(gpui_kit::assets::IconName::House).size_4())
+                    .accessibility_label(tr!("sidebar.home"))
+                    .tooltip(tr!("sidebar.home"))
+                    .on_click(
+                        cx.listener(|this, _, window, cx| this.return_to_main_view(window, cx)),
+                    ),
+            )
+            .child(
                 Button::new("rail-workspace-overview")
+                    .debug_selector(|| "rail-workspace-overview".into())
                     .ghost()
                     .selected(overview_active)
-                    .icon(
-                        Icon::empty()
-                            .path(gpui_kit::assets::IconName::House.path())
-                            .size_4(),
-                    )
+                    .icon(Icon::new(gpui_kit::assets::IconName::Gauge).size_4())
                     .accessibility_label(tr!("workspaces.overview_title"))
                     .tooltip(tr!("workspaces.overview_title"))
-                    .on_click(cx.listener(|this, _, _, cx| this.toggle_workspace_overview(cx))),
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.toggle_workspace_overview_in(window, cx)
+                    })),
+            )
+            .child(
+                // Separate main-view switchers from collapsible left-sidebar panels.
+                div().h(px(1.)).w_6().my_1().bg(cx.theme().sidebar_border),
             )
             .children(SidebarSection::ALL.iter().map(|section| {
                 let section = *section;

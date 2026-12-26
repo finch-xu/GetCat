@@ -168,6 +168,8 @@ variables:
   table_aria: Variables table
 sidebar:
   rail_aria: Navigation rail
+  home: Home
+  logo_home_tooltip: "%{app} · Return to Home"
   settings: Settings…
   collapse: Collapse
   theme_tooltip: "Theme: %{theme} (click to switch)"
