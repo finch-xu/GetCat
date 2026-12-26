@@ -681,7 +681,7 @@ impl RequestTab {
                         div()
                             .font_family(theme.mono_font_family.clone())
                             .text_xs()
-                            .child(item.text.clone()),
+                            .child(item.text.to_string()),
                     )
                     .into_any_element()
             })

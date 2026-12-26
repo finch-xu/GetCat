@@ -2631,6 +2631,7 @@ version = "1.8.0"
 dependencies = [
  "anyhow",
  "block2 0.6.2",
+ "bytes",
  "embed-resource",
  "fontdb 0.24.0",
  "futures",
@@ -2641,6 +2642,7 @@ dependencies = [
  "image",
  "jiff 1.1.1",
  "lsp-types",
+ "memmap2",
  "objc2 0.6.5",
  "objc2-app-kit 0.3.2",
  "objc2-core-foundation",

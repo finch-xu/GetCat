@@ -550,7 +550,7 @@ impl RunnerState {
         self.current_iteration = 0;
 
         let run = Tokio::spawn_result(cx, async move {
-            Ok(loadtest::run_load_test(&items, &opts, &env, cancel).await)
+            Ok(loadtest::run_load_test(&items, &opts, &env, cancel).await?)
         });
         self.task = Some(cx.spawn(async move |this, cx| {
             let outcome = run.await;

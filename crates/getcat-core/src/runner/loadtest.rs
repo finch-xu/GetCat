@@ -1,6 +1,8 @@
 //! Native Tokio concurrent load testing engine with latency percentiles, RPS throughput,
 //! status/error distribution, and self-contained HTML / JSON / JUnit / CLI formatters.
 
+mod latency;
+
 use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -58,7 +60,6 @@ pub struct LoadTestSummary {
 
 #[derive(Default)]
 struct WorkerStats {
-    latencies: Vec<f64>,
     succeeded: u64,
     failed: u64,
     bytes_received: u64,
@@ -66,16 +67,18 @@ struct WorkerStats {
     error_counts: BTreeMap<String, u64>,
 }
 
-/// Runs a concurrent load test over `items` using Tokio worker tasks without mutating disk or
+/// Runs a concurrent load test over `items` using Tokio worker tasks without mutating
 /// the caller's `env`. Reuses `env.clients` connection pools and variable resolution.
+/// Large runs store only latency values in an automatically deleted temporary file.
+/// Returns an error if a worker fails or the timing data cannot be written or read.
 pub async fn run_load_test(
     items: &[RunItem],
     opts: &LoadTestOptions,
     env: &RunEnv,
     cancel: Arc<AtomicBool>,
-) -> LoadTestSummary {
+) -> std::io::Result<LoadTestSummary> {
     if items.is_empty() {
-        return LoadTestSummary::default();
+        return Ok(LoadTestSummary::default());
     }
 
     let concurrency = opts.concurrency.max(1) as usize;
@@ -112,7 +115,8 @@ pub async fn run_load_test(
     // the parent future aborts all worker tasks automatically.
     let (cancel_tx, cancel_rx) = tokio::sync::watch::channel(cancel.load(Ordering::Relaxed));
     let cancel_for_poll = Arc::clone(&cancel);
-    let mut workers: tokio::task::JoinSet<WorkerStats> = tokio::task::JoinSet::new();
+    let mut workers = tokio::task::JoinSet::new();
+    let samples = Arc::new(tokio::sync::Mutex::new(latency::Samples::default()));
     let cancel_watcher = tokio::spawn(async move {
         while !cancel_for_poll.load(Ordering::Relaxed) {
             tokio::time::sleep(Duration::from_millis(20)).await;
@@ -134,9 +138,11 @@ pub async fn run_load_test(
         let dispatched = Arc::clone(&dispatched);
         let cancel = Arc::clone(&cancel);
         let mut cancel_rx = cancel_rx.clone();
+        let samples = Arc::clone(&samples);
 
         workers.spawn(async move {
             let mut stats = WorkerStats::default();
+            let mut batch = Vec::new();
             loop {
                 if cancel.load(Ordering::Relaxed) || *cancel_rx.borrow() {
                     break;
@@ -203,7 +209,11 @@ pub async fn run_load_test(
                 let secrets = secret_values(&env.sets, &env.collections.chain(item.folder));
                 mask_result(&mut result, secrets);
 
-                stats.latencies.push(exec.latency_ms);
+                batch.push(exec.latency_ms);
+                // Batch the synchronization, especially for very short requests.
+                if batch.len() == 512 {
+                    samples.lock().await.append(&mut batch).await?;
+                }
                 if let Some(status) = result.status {
                     *stats.status_counts.entry(status).or_insert(0) += 1;
                 }
@@ -219,11 +229,13 @@ pub async fn run_load_test(
                     *stats.error_counts.entry(reason).or_insert(0) += 1;
                 }
             }
-            stats
+            if !batch.is_empty() {
+                samples.lock().await.append(&mut batch).await?;
+            }
+            Ok::<_, std::io::Error>(stats)
         });
     }
 
-    let mut all_latencies = Vec::new();
     let mut succeeded = 0u64;
     let mut failed = 0u64;
     let mut bytes_received = 0u64;
@@ -231,17 +243,15 @@ pub async fn run_load_test(
     let mut error_counts: BTreeMap<String, u64> = BTreeMap::new();
 
     while let Some(res) = workers.join_next().await {
-        if let Ok(stats) = res {
-            all_latencies.extend(stats.latencies);
-            succeeded = succeeded.saturating_add(stats.succeeded);
-            failed = failed.saturating_add(stats.failed);
-            bytes_received = bytes_received.saturating_add(stats.bytes_received);
-            for (code, count) in stats.status_counts {
-                *status_counts.entry(code).or_insert(0) += count;
-            }
-            for (err, count) in stats.error_counts {
-                *error_counts.entry(err).or_insert(0) += count;
-            }
+        let stats = res??;
+        succeeded = succeeded.saturating_add(stats.succeeded);
+        failed = failed.saturating_add(stats.failed);
+        bytes_received = bytes_received.saturating_add(stats.bytes_received);
+        for (code, count) in stats.status_counts {
+            *status_counts.entry(code).or_insert(0) += count;
+        }
+        for (err, count) in stats.error_counts {
+            *error_counts.entry(err).or_insert(0) += count;
         }
     }
 
@@ -255,7 +265,8 @@ pub async fn run_load_test(
         0.0
     };
 
-    all_latencies.sort_by(|a, b| a.total_cmp(b));
+    let samples = std::mem::take(&mut *samples.lock().await);
+    let latencies = tokio::task::spawn_blocking(move || samples.finish()).await??;
     let (
         latency_min_ms,
         latency_avg_ms,
@@ -264,9 +275,9 @@ pub async fn run_load_test(
         latency_p95_ms,
         latency_p99_ms,
         latency_max_ms,
-    ) = compute_latency_stats(&all_latencies);
+    ) = latencies;
 
-    LoadTestSummary {
+    Ok(LoadTestSummary {
         total_requests,
         succeeded,
         failed,
@@ -282,7 +293,7 @@ pub async fn run_load_test(
         latency_p95_ms,
         latency_p99_ms,
         latency_max_ms,
-    }
+    })
 }
 
 fn failure_reason(result: &crate::runner::RequestResult) -> String {
@@ -745,7 +756,8 @@ mod tests {
             &test_env(),
             Arc::new(AtomicBool::new(false)),
         )
-        .await;
+        .await
+        .unwrap();
 
         assert_eq!(summary.total_requests, 24);
         assert_eq!(summary.succeeded, 24);
@@ -790,7 +802,8 @@ mod tests {
             &test_env(),
             Arc::new(AtomicBool::new(false)),
         )
-        .await;
+        .await
+        .unwrap();
         assert!(summary.total_requests > 0);
         assert_eq!(summary.failed, 0);
         assert!(summary.rps > 0.0);
@@ -818,7 +831,9 @@ mod tests {
             total_requests: Some(4),
             duration: None,
         };
-        let summary = run_load_test(&[bad], &opts, &env, Arc::new(AtomicBool::new(false))).await;
+        let summary = run_load_test(&[bad], &opts, &env, Arc::new(AtomicBool::new(false)))
+            .await
+            .unwrap();
         assert_eq!(summary.total_requests, 4);
         assert_eq!(summary.failed, 4);
         assert_eq!(summary.succeeded, 0);
@@ -875,7 +890,8 @@ mod tests {
             &test_env(),
             cancel,
         )
-        .await;
+        .await
+        .unwrap();
         assert!(
             started.elapsed() < Duration::from_secs(1),
             "mid-flight load test cancel must abort slow requests promptly: {:?}",
@@ -903,7 +919,8 @@ mod tests {
             &test_env(),
             Arc::new(AtomicBool::new(false)),
         )
-        .await;
+        .await
+        .unwrap();
         assert_eq!(sum_stream.succeeded, 4);
         assert_eq!(sum_stream.bytes_received, (payload.len() as u64) * 4);
 
@@ -935,7 +952,8 @@ mod tests {
             &test_env(),
             Arc::new(AtomicBool::new(false)),
         )
-        .await;
+        .await
+        .unwrap();
         assert_eq!(sum_assert.succeeded, 2);
         assert_eq!(sum_assert.failed, 0);
     }

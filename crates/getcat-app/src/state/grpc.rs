@@ -91,9 +91,9 @@ pub enum GrpcStreamDir {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct GrpcStreamItem {
+pub struct GrpcStreamItem<B = String> {
     pub dir: GrpcStreamDir,
-    pub text: String,
+    pub text: B,
     pub at_ms: u64,
 }
 
@@ -106,7 +106,7 @@ pub struct GrpcState {
     pub req_tab: GrpcReqTab,
     pub resp_tab: GrpcRespTab,
     pub unary: Option<GrpcUnaryResponse>,
-    pub stream_items: Vec<GrpcStreamItem>,
+    pub stream_items: Vec<GrpcStreamItem<super::buffer::HistoryText>>,
     pub(super) stream_bytes: super::buffer::BufferBudget,
     pub stream_scroll: ScrollHandle,
     pub started_at: Option<Instant>,
@@ -123,6 +123,12 @@ pub struct GrpcState {
     call_gen: u64,
     history_ctx: Option<HistoryContext>,
     history_detail: Option<String>,
+}
+
+impl<B: AsRef<[u8]>> super::buffer::HistoryItem for GrpcStreamItem<B> {
+    fn retained_bytes(&self) -> usize {
+        self.text.as_ref().len() + 32
+    }
 }
 
 impl GrpcState {
@@ -165,15 +171,16 @@ impl GrpcState {
     }
 
     pub(crate) fn push_stream_item_with_budget(&mut self, item: GrpcStreamItem, max_bytes: usize) {
-        if let Some(cut) = self.stream_bytes.admit(
-            &self.stream_items,
-            &item,
-            MAX_STREAM_ITEMS,
-            max_bytes,
-            |m| m.text.len() + 32,
-        ) {
+        if let Some(cut) =
+            self.stream_bytes
+                .admit(&self.stream_items, &item, MAX_STREAM_ITEMS, max_bytes)
+        {
             self.stream_items.drain(..cut);
-            self.stream_items.push(item);
+            self.stream_items.push(GrpcStreamItem {
+                text: item.text.into(),
+                dir: item.dir,
+                at_ms: item.at_ms,
+            });
         }
     }
 }

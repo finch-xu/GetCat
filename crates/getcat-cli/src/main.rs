@@ -610,7 +610,7 @@ fn run(args: RunArgs) -> Result<ExitCode, UsageError> {
         let cancel = Arc::new(AtomicBool::new(false));
         let summary = runtime.block_on(Box::pin(runner::run_load_test(
             &items, &load_opts, &env, cancel,
-        )));
+        )))?;
 
         let rendered = match args.reporter {
             Reporter::Cli => loadtest::format_cli(&summary, &label),

@@ -11272,7 +11272,7 @@ fn ws_tab_connects_sends_and_receives(cx: &mut TestAppContext) {
         let msgs = &t.ws.messages;
         assert_eq!(msgs[0].dir, getcat_core::ws::WsDir::Sent);
         assert_eq!(msgs[1].dir, getcat_core::ws::WsDir::Received);
-        assert_eq!(msgs[1].data, b"hello");
+        assert_eq!(msgs[1].data.as_ref(), b"hello");
     });
     // 连接中再点「发送」（⌘⏎）发的是消息，不会重复连接，发完同样清空输入框
     cx.update(|window, cx| {
@@ -11294,7 +11294,7 @@ fn ws_tab_connects_sends_and_receives(cx: &mut TestAppContext) {
                 .to_string()
                 .is_empty()
         );
-        assert_eq!(t.ws.messages[3].data, b"world");
+        assert_eq!(t.ws.messages[3].data.as_ref(), b"world");
     });
     // 主动断开：收到服务器的关闭回应后进入 Closed
     cx.update(|_, cx| tab.update(cx, |t, cx| t.ws_toggle(cx)));
@@ -11401,19 +11401,19 @@ fn ws_msg(
     dir: getcat_core::ws::WsDir,
     text: Option<&str>,
     len: usize,
-) -> getcat_core::ws::WsMessage {
+) -> getcat_core::ws::WsMessage<bytes::Bytes> {
     use getcat_core::ws::{WsKind, WsMessage};
     match text {
         Some(t) => WsMessage {
             dir,
             kind: WsKind::Text,
-            data: t.as_bytes().to_vec(),
+            data: bytes::Bytes::copy_from_slice(t.as_bytes()),
             at_ms: 0,
         },
         None => WsMessage {
             dir,
             kind: WsKind::Binary,
-            data: vec![0; len],
+            data: vec![0; len].into(),
             at_ms: 0,
         },
     }
@@ -12877,7 +12877,7 @@ fn cross_protocol_shortcuts_copy_wrap_and_pretty_work_uniformly(cx: &mut TestApp
             t.ws.messages.push(WsMessage {
                 dir: WsDir::Received,
                 kind: WsKind::Text,
-                data: br#"{"z":1,"a":2}"#.to_vec(),
+                data: bytes::Bytes::from_static(br#"{"z":1,"a":2}"#),
                 at_ms: 42,
             });
             t.ws_select(0, cx);
@@ -13114,7 +13114,7 @@ fn ws_detail_close_hides_detail_panel(cx: &mut TestAppContext) {
             t.ws.messages.push(WsMessage {
                 dir: WsDir::Received,
                 kind: WsKind::Text,
-                data: br#"{"ok":true}"#.to_vec(),
+                data: bytes::Bytes::from_static(br#"{"ok":true}"#),
                 at_ms: 10,
             });
             t.ws_select(0, cx);
@@ -13385,7 +13385,7 @@ fn ws_composer_and_timeline_support_long_lines_with_scrollbars(cx: &mut TestAppC
                         WsDir::Received
                     },
                     kind: WsKind::Text,
-                    data: wide_payload.as_bytes().to_vec(),
+                    data: bytes::Bytes::copy_from_slice(wide_payload.as_bytes()),
                     at_ms: i * 10,
                 });
             }
@@ -20755,4 +20755,60 @@ fn protocol_buffers_share_capacity_across_tabs_and_reclaim_on_clear_and_drop(
             assert_eq!(t.ws.messages.len(), 1);
         })
     });
+}
+
+#[gpui_kit::test]
+fn large_protocol_histories_reuse_the_pool_after_eviction_clear_and_drop(cx: &mut TestAppContext) {
+    use super::buffer::ProtocolPool;
+    use super::grpc::{GrpcStreamDir, GrpcStreamItem};
+    use getcat_core::ws::{WsDir, WsKind, WsMessage};
+
+    const SIZE: usize = 256 * 1024;
+    let cx = init(cx);
+    cx.update(|_, cx| cx.set_global(ProtocolPool::new(SIZE)));
+    let first = new_tab(cx);
+    let second = new_tab(cx);
+    let append = |t: &mut RequestTab, byte| {
+        let data = vec![byte; SIZE];
+        let ptr = data.as_ptr();
+        t.ws.push_with_budget(
+            WsMessage {
+                dir: WsDir::Received,
+                kind: WsKind::Binary,
+                data,
+                at_ms: 0,
+            },
+            SIZE,
+        );
+        assert_eq!(t.ws.messages.len(), 1);
+        let retained = &t.ws.messages[0].data;
+        assert_ne!(retained.as_ptr(), ptr);
+        assert_eq!(retained.len(), SIZE);
+        assert_eq!(retained[SIZE - 1], byte);
+    };
+
+    cx.update(|_, cx| {
+        first.update(cx, |t, _| {
+            for byte in 0..8 {
+                append(t, byte);
+            }
+            assert_eq!(t.ws.omitted(), 7);
+            assert_eq!(t.ws.stats().received_bytes, SIZE as u64);
+            t.ws.clear_messages();
+        });
+        second.update(cx, |t, _| {
+            let text = "猫".repeat((SIZE - 32) / 3);
+            t.grpc_state.push_stream_item_with_budget(
+                GrpcStreamItem {
+                    dir: GrpcStreamDir::Received,
+                    text: text.clone(),
+                    at_ms: 0,
+                },
+                SIZE,
+            );
+            assert_eq!(&*t.grpc_state.stream_items[0].text, text);
+        });
+    });
+    cx.update(|_, _| drop(second));
+    cx.update(|_, cx| first.update(cx, |t, _| append(t, 42)));
 }

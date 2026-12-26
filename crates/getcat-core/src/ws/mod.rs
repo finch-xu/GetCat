@@ -36,10 +36,10 @@ pub enum WsKind {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct WsMessage {
+pub struct WsMessage<B = Vec<u8>> {
     pub dir: WsDir,
     pub kind: WsKind,
-    pub data: Vec<u8>,
+    pub data: B,
     /// 距连接建立的毫秒数
     pub at_ms: u64,
 }

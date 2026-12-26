@@ -46,7 +46,7 @@ impl MqttPhase {
 #[derive(Default)]
 pub struct MqttState {
     pub phase: MqttPhase,
-    pub messages: Vec<MqttMessage>,
+    pub messages: Vec<MqttMessage<bytes::Bytes>>,
     pub(super) buffered_bytes: super::buffer::BufferBudget,
     pub selected: Option<usize>,
     pub sub_qos: MqttQos,
@@ -73,6 +73,12 @@ pub struct MqttState {
     task: Option<Task<()>>,
     history_ctx: Option<HistoryContext>,
     generation: u64,
+}
+
+impl<B: AsRef<[u8]>> super::buffer::HistoryItem for MqttMessage<B> {
+    fn retained_bytes(&self) -> usize {
+        self.topic.len() + self.payload.as_ref().len() + 64
+    }
 }
 
 impl MqttState {
@@ -107,14 +113,19 @@ impl MqttState {
     }
 
     pub(crate) fn push_with_budget(&mut self, msg: MqttMessage, max_bytes: usize) {
-        if let Some(cut) =
-            self.buffered_bytes
-                .admit(&self.messages, &msg, MAX_MESSAGES, max_bytes, |m| {
-                    m.topic.len() + m.payload.len() + 64
-                })
+        if let Some(cut) = self
+            .buffered_bytes
+            .admit(&self.messages, &msg, MAX_MESSAGES, max_bytes)
         {
             self.messages.drain(..cut);
-            self.messages.push(msg);
+            self.messages.push(MqttMessage {
+                payload: super::buffer::history_bytes(msg.payload),
+                dir: msg.dir,
+                topic: msg.topic,
+                qos: msg.qos,
+                retain: msg.retain,
+                at_ms: msg.at_ms,
+            });
             self.selected = self.selected.and_then(|ix| ix.checked_sub(cut));
         }
     }

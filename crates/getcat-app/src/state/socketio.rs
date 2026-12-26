@@ -57,11 +57,11 @@ pub enum SocketIoDir {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct SocketIoItem {
+pub struct SocketIoItem<B = String> {
     pub dir: SocketIoDir,
     pub namespace: String,
     pub event: String,
-    pub args_json: String,
+    pub args_json: B,
     pub ack_id: Option<u64>,
     pub at_ms: u64,
 }
@@ -69,7 +69,7 @@ pub struct SocketIoItem {
 #[derive(Default)]
 pub struct SocketIoState {
     pub phase: SocketIoPhase,
-    pub items: Vec<SocketIoItem>,
+    pub items: Vec<SocketIoItem<super::buffer::HistoryText>>,
     pub(super) buffered_bytes: super::buffer::BufferBudget,
     pub selected: Option<usize>,
     pub expect_ack: bool,
@@ -92,6 +92,12 @@ pub struct SocketIoState {
     task: Option<Task<()>>,
     history_ctx: Option<HistoryContext>,
     generation: u64,
+}
+
+impl<B: AsRef<[u8]>> super::buffer::HistoryItem for SocketIoItem<B> {
+    fn retained_bytes(&self) -> usize {
+        self.namespace.len() + self.event.len() + self.args_json.as_ref().len() + 64
+    }
 }
 
 impl SocketIoState {
@@ -121,24 +127,24 @@ impl SocketIoState {
         self.outgoing.is_some() && matches!(self.phase, SocketIoPhase::Connected { .. })
     }
 
-    fn item_bytes(item: &SocketIoItem) -> usize {
-        item.namespace.len() + item.event.len() + item.args_json.len() + 64
-    }
-
     fn push(&mut self, item: SocketIoItem) {
         self.push_with_budget(item, MAX_BUFFER_BYTES);
     }
 
     pub(crate) fn push_with_budget(&mut self, item: SocketIoItem, max_bytes: usize) {
-        if let Some(cut) = self.buffered_bytes.admit(
-            &self.items,
-            &item,
-            MAX_MESSAGES,
-            max_bytes,
-            Self::item_bytes,
-        ) {
+        if let Some(cut) = self
+            .buffered_bytes
+            .admit(&self.items, &item, MAX_MESSAGES, max_bytes)
+        {
             self.items.drain(..cut);
-            self.items.push(item);
+            self.items.push(SocketIoItem {
+                args_json: item.args_json.into(),
+                dir: item.dir,
+                namespace: item.namespace,
+                event: item.event,
+                ack_id: item.ack_id,
+                at_ms: item.at_ms,
+            });
             self.selected = self.selected.and_then(|ix| ix.checked_sub(cut));
         }
     }

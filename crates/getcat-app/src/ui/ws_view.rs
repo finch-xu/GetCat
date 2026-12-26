@@ -38,7 +38,7 @@ const PREVIEW_CHARS: usize = 4096;
 /// 详情区最多展示的字节（二进制按十六进制展示，再大就截断）
 const DETAIL_MAX_BYTES: usize = 64 * 1024;
 
-fn preview(msg: &WsMessage) -> SharedString {
+fn preview(msg: &WsMessage<bytes::Bytes>) -> SharedString {
     match msg.kind {
         WsKind::Text => {
             let mut end = msg.data.len().min(PREVIEW_CHARS * 4);
@@ -63,7 +63,7 @@ fn preview(msg: &WsMessage) -> SharedString {
     }
 }
 
-pub(crate) fn detail(msg: &WsMessage) -> String {
+pub(crate) fn detail(msg: &WsMessage<bytes::Bytes>) -> String {
     const HEX: &[u8; 16] = b"0123456789abcdef";
     let shown = &msg.data[..msg.data.len().min(DETAIL_MAX_BYTES)];
     let mut out = match msg.kind {
@@ -772,7 +772,7 @@ mod tests {
         assert_eq!(format_at(1234), "1.234s");
         let big = WsMessage {
             kind: WsKind::Text,
-            data: vec![b'a'; DETAIL_MAX_BYTES + 10],
+            data: vec![b'a'; DETAIL_MAX_BYTES + 10].into(),
             ..msg
         };
         assert!(detail(&big).ends_with('…'));
@@ -783,7 +783,7 @@ mod tests {
         let msg = WsMessage {
             dir: WsDir::Sent,
             kind: WsKind::Text,
-            data: b"a\nb\tc".to_vec(),
+            data: bytes::Bytes::from_static(b"a\nb\tc"),
             at_ms: 0,
         };
         assert_eq!(preview(&msg).as_ref(), "a b c");

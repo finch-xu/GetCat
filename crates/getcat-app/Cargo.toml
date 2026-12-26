@@ -16,6 +16,8 @@ path = "src/main.rs"
 inspector = ["gpui-kit/inspector"]
 
 [dependencies]
+bytes.workspace = true
+memmap2 = "0.9.12"
 getcat-core.workspace = true
 # 连接安全检测：把最终 URL 解析成探测目标
 url.workspace = true

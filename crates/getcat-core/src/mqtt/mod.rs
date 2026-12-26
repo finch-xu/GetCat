@@ -33,10 +33,10 @@ pub enum MqttDir {
 
 /// One published or received MQTT message.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct MqttMessage {
+pub struct MqttMessage<B = Vec<u8>> {
     pub dir: MqttDir,
     pub topic: String,
-    pub payload: Vec<u8>,
+    pub payload: B,
     pub qos: MqttQos,
     pub retain: bool,
     pub at_ms: u64,

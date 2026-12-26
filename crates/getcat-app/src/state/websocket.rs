@@ -67,7 +67,7 @@ pub struct WsStats {
 pub struct WsConn {
     pub phase: WsPhase,
     pub dir_filter: WsDirFilter,
-    pub messages: Vec<WsMessage>,
+    pub messages: Vec<WsMessage<bytes::Bytes>>,
     pub(super) buffered_bytes: super::buffer::BufferBudget,
     pub selected: Option<usize>,
     stats: WsStats,
@@ -79,6 +79,12 @@ pub struct WsConn {
     task: Option<Task<()>>,
     history_ctx: Option<HistoryContext>,
     generation: u64,
+}
+
+impl<B: AsRef<[u8]>> super::buffer::HistoryItem for WsMessage<B> {
+    fn retained_bytes(&self) -> usize {
+        self.data.as_ref().len()
+    }
 }
 
 impl WsConn {
@@ -102,7 +108,7 @@ impl WsConn {
             .collect()
     }
 
-    fn matches_filter(m: &WsMessage, dir: WsDirFilter, needle_lower: &str) -> bool {
+    fn matches_filter(m: &WsMessage<bytes::Bytes>, dir: WsDirFilter, needle_lower: &str) -> bool {
         let dir_ok = match dir {
             WsDirFilter::All => true,
             WsDirFilter::Sent => m.dir == WsDir::Sent,
@@ -195,11 +201,9 @@ impl WsConn {
     }
 
     pub(crate) fn push_with_budget(&mut self, msg: WsMessage, max_bytes: usize) -> usize {
-        let Some(cut) =
-            self.buffered_bytes
-                .admit(&self.messages, &msg, MAX_MESSAGES, max_bytes, |m| {
-                    m.data.len()
-                })
+        let Some(cut) = self
+            .buffered_bytes
+            .admit(&self.messages, &msg, MAX_MESSAGES, max_bytes)
         else {
             return 0;
         };
@@ -214,7 +218,12 @@ impl WsConn {
                 self.stats.received_bytes += len as u64;
             }
         }
-        self.messages.push(msg);
+        self.messages.push(WsMessage {
+            data: super::buffer::history_bytes(msg.data),
+            dir: msg.dir,
+            kind: msg.kind,
+            at_ms: msg.at_ms,
+        });
         if cut > 0 {
             for evicted in self.messages.drain(..cut) {
                 let evicted_len = evicted.data.len();

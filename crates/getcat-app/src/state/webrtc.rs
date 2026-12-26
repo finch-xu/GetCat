@@ -86,11 +86,11 @@ pub enum DataDir {
 }
 
 #[derive(Debug, Clone)]
-pub struct WebRtcDataMessage {
+pub struct WebRtcDataMessage<B = Vec<u8>> {
     pub dir: DataDir,
     pub channel_label: String,
     pub binary: bool,
-    pub payload: Vec<u8>,
+    pub payload: B,
 }
 
 #[derive(Debug, Clone)]
@@ -121,7 +121,7 @@ pub struct WebRtcSession {
     pub media_tracks: Vec<(String, String, String)>,
     pub channels: Vec<WebRtcOpenChannel>,
     pub selected_channel: Option<u64>,
-    pub messages: Vec<WebRtcDataMessage>,
+    pub messages: Vec<WebRtcDataMessage<bytes::Bytes>>,
     pub(super) message_bytes: super::buffer::BufferBudget,
     pub logs: Vec<WebRtcLogEntry>,
     pub(super) log_bytes: super::buffer::BufferBudget,
@@ -141,6 +141,18 @@ pub struct WebRtcSession {
     task: Option<Task<()>>,
     history_ctx: Option<HistoryContext>,
     pub generation: u64,
+}
+
+impl<B: AsRef<[u8]>> super::buffer::HistoryItem for WebRtcDataMessage<B> {
+    fn retained_bytes(&self) -> usize {
+        self.channel_label.len() + self.payload.as_ref().len() + 32
+    }
+}
+
+impl super::buffer::HistoryItem for WebRtcLogEntry {
+    fn retained_bytes(&self) -> usize {
+        self.level.len() + self.message.len() + 32
+    }
 }
 
 impl WebRtcSession {
@@ -184,14 +196,17 @@ impl WebRtcSession {
     }
 
     pub(crate) fn push_message_with_budget(&mut self, msg: WebRtcDataMessage, max_bytes: usize) {
-        if let Some(cut) =
-            self.message_bytes
-                .admit(&self.messages, &msg, MAX_MESSAGES, max_bytes, |m| {
-                    m.channel_label.len() + m.payload.len() + 32
-                })
+        if let Some(cut) = self
+            .message_bytes
+            .admit(&self.messages, &msg, MAX_MESSAGES, max_bytes)
         {
             self.messages.drain(..cut);
-            self.messages.push(msg);
+            self.messages.push(WebRtcDataMessage {
+                payload: super::buffer::history_bytes(msg.payload),
+                dir: msg.dir,
+                channel_label: msg.channel_label,
+                binary: msg.binary,
+            });
         }
     }
 
@@ -202,9 +217,7 @@ impl WebRtcSession {
         };
         if let Some(cut) = self
             .log_bytes
-            .admit(&self.logs, &entry, MAX_LOGS, MAX_LOG_BYTES, |l| {
-                l.level.len() + l.message.len() + 32
-            })
+            .admit(&self.logs, &entry, MAX_LOGS, MAX_LOG_BYTES)
         {
             self.logs.drain(..cut);
             self.logs.push(entry);
