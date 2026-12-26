@@ -1118,6 +1118,7 @@ impl Workspace {
                                 d.border_color(border.opacity(0.6)).bg(card_bg)
                             })
                             .cursor_pointer()
+                            .role(Role::Button)
                             .hover(move |style| {
                                 style.bg(hover_bg).border_color(primary.opacity(0.35))
                             })
@@ -1126,6 +1127,12 @@ impl Workspace {
                                 method = badge.label(),
                                 url = display_url.clone()
                             ))
+                            .tooltip(|window, cx| {
+                                gpui_kit::component::tooltip::Tooltip::new(tr!(
+                                    "sidebar.history.row_open_tooltip"
+                                ))
+                                .build(window, cx)
+                            })
                             .on_click(move |_, window, cx| {
                                 if let Some(ws) = open.upgrade() {
                                     ws.update(cx, |ws, cx| ws.open_history_entry(id, window, cx));

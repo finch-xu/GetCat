@@ -791,7 +791,10 @@ fn version_label(version: reqwest::Version) -> String {
 }
 
 pub fn prepare(draft: &RequestDraft) -> Result<HttpRequest, RequestError> {
-    let mut url = build_url(draft).map_err(|e| RequestError::InvalidUrl(e.to_string()))?;
+    let mut url = build_url(draft).map_err(|e| match e {
+        crate::url::UrlError::Empty => RequestError::EmptyUrl,
+        crate::url::UrlError::Invalid(msg) => RequestError::InvalidUrl(msg),
+    })?;
 
     let mut headers = Vec::new();
     for h in draft
@@ -3163,6 +3166,8 @@ mod tests {
         d.headers = vec![KeyValue::new("bad header", "x")];
         assert!(matches!(prepare(&d), Err(RequestError::InvalidHeader(_))));
         let d = draft(Method::Get, "".into());
+        assert!(matches!(prepare(&d), Err(RequestError::EmptyUrl)));
+        let d = draft(Method::Get, "ftp://x.com".into());
         assert!(matches!(prepare(&d), Err(RequestError::InvalidUrl(_))));
     }
 

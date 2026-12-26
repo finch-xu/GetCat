@@ -237,6 +237,7 @@ sidebar:
     clear_all: Vider l’historique
     delete: Retirer de l’historique
     row_aria: "Historique : %{method} %{url}"
+    row_open_tooltip: Cliquer pour ouvrir une copie de la requête dans un nouvel onglet
     failed: Échec
     menu_open: Ouvrir dans un nouvel onglet
     compare_current: Comparer avec la réponse actuelle
@@ -436,6 +437,8 @@ tab:
   menu_split_down: Déplacer dans un volet en dessous
   zoom_in: Agrandir ce volet
   zoom_out: Restaurer les volets
+  from_history: "De l’historique · %{time}"
+  from_history_status: "De l’historique · %{time} · %{status}"
   pane_new_tab: Nouvel onglet dans ce volet
   menu_close_others: Fermer les autres onglets
   menu_close_all: Fermer tous les onglets
@@ -790,6 +793,8 @@ response:
   extract_name: Nom de la variable
   extract_ok: Ajouter
   idle_prefix: Saisissez une URL puis cliquez sur Envoyer, ou appuyez sur
+  idle_pick_template: Choisir un modèle
+  history_snapshot_idle: "Instantané de requête chargé (%{origin}) — pas encore renvoyé"
   in_flight: Envoi… %{received} / %{total} reçus
   in_flight_unknown: Envoi… %{received} reçus
   cancelled: Requête annulée
@@ -877,6 +882,7 @@ error:
     client_cert: Erreur de certificat client
     oauth: Erreur de jeton OAuth 2.0
     pre_script: Erreur de script pré-requête
+    empty_url: Veuillez saisir une URL de requête
     invalid_url: URL non valide
     invalid_header: En-tête non valide
     unsupported: Non pris en charge

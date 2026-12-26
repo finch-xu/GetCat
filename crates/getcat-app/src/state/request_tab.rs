@@ -462,6 +462,15 @@ pub(crate) fn use_detail_replace_mode(height: f32) -> bool {
     height > 0. && height < PROTOCOL_COMPACT_TIMELINE_HEIGHT
 }
 
+/// Lightweight provenance metadata for a tab opened from a history record; cleared once the
+/// user re-sends or saves the request.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HistoryOrigin {
+    pub timestamp_ms: i64,
+    pub status: Option<u16>,
+    pub status_label: Option<String>,
+}
+
 /// Bumped whenever something that counts as "running" starts or stops (a request goes in flight
 /// or finishes, a WebSocket / MCP session opens or closes, diagnostics start or stop). The
 /// workspace observes it to refresh the sidebar's running list and its elapsed-time ticker.
@@ -595,6 +604,8 @@ pub struct RequestTab {
     pub saved_id: Option<Ulid>,
     /// 已保存请求的名字：有则作为 Tab 标题。
     pub saved_name: Option<SharedString>,
+    /// Set when this tab was opened as a snapshot copy from the History list; cleared on send/save.
+    pub history_origin: Option<HistoryOrigin>,
     /// 还没保存的请求在标题行里起的名字：只记在这个 Tab 上（不落盘），
     /// 有则作为 Tab 标题，首次保存时作为名字对话框的默认值；保存后清空。
     pub pending_name: Option<SharedString>,
@@ -952,6 +963,7 @@ impl RequestTab {
             saved_name: None,
             pending_name: None,
             saved_folder: None,
+            history_origin: None,
             environment: TabEnvironment::Inherit,
             dirty: false,
             method: Method::Get,
@@ -2378,17 +2390,40 @@ impl RequestTab {
             && url_title_segment(&self.url.read(cx).value()).is_some()
     }
 
+    /// Short badge text identifying a tab opened from history (e.g. `"From history · 14:23 · 404"`).
+    pub fn history_origin_badge(&self) -> Option<SharedString> {
+        let origin = self.history_origin.as_ref()?;
+        let (time, _) =
+            crate::ui::format_history_time(origin.timestamp_ms, getcat_core::model::now_ms());
+        let status = origin
+            .status
+            .map(|code| code.to_string())
+            .or_else(|| origin.status_label.clone());
+        Some(match status {
+            Some(s) => tr!("tab.from_history_status", time = time, status = s),
+            None => tr!("tab.from_history", time = time),
+        })
+    }
+
     /// Tooltip text for tab strips: shows the full trimmed URL when unnamed so truncated long
-    /// endpoints remain inspectable on hover; otherwise returns the tab title.
+    /// endpoints remain inspectable on hover; appends history provenance when opened from History.
     pub fn tab_tooltip(&self, cx: &App) -> SharedString {
-        if self.saved_name.is_none() && self.pending_name.is_none() {
+        let base = if self.saved_name.is_none() && self.pending_name.is_none() {
             let url = self.url.read(cx).value();
             let trimmed = url.trim();
             if !trimmed.is_empty() && url_title_segment(trimmed).is_some() {
-                return trimmed.to_string().into();
+                SharedString::from(trimmed.to_string())
+            } else {
+                self.title(cx)
             }
+        } else {
+            self.title(cx)
+        };
+        if let Some(origin) = self.history_origin_badge() {
+            format!("{base} · {origin}").into()
+        } else {
+            base
         }
-        self.title(cx)
     }
 
     pub fn set_pretty(&mut self, pretty: bool, window: &mut Window, cx: &mut Context<Self>) {
@@ -3050,11 +3085,16 @@ impl RequestTab {
                     self.sent_draft = None;
                     self.sent_env = None;
                     self.sent_at = None;
+                    let empty_url = matches!(e, RequestError::EmptyUrl);
                     self.prepare_error = Some(e);
+                    if empty_url {
+                        self.focus_url(window, cx);
+                    }
                     cx.notify();
                     return;
                 }
             };
+            self.history_origin = None;
             self.probe = ProbeState::Idle;
             // 请求确定会发出：提交前置操作的写入（值没变时 update 不写盘）
             if let Some(next) = prepared.next {
@@ -3196,13 +3236,18 @@ impl RequestTab {
                         this.sent_draft = None;
                         this.sent_env = None;
                         this.sent_at = None;
+                        let empty_url = matches!(e, RequestError::EmptyUrl);
                         this.prepare_error = Some(e);
                         this.response = ResponseState::Idle;
+                        if empty_url {
+                            this.focus_url(window, cx);
+                        }
                         bump_activity_pulse(cx);
                         cx.notify();
                         return;
                     }
                 };
+                this.history_origin = None;
                 if let Some(next) = prepared.next {
                     variables::update(cx, |sets| *sets = next);
                 }

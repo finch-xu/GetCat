@@ -237,6 +237,7 @@ sidebar:
     clear_all: Limpiar historial
     delete: Quitar del historial
     row_aria: "Historial: %{method} %{url}"
+    row_open_tooltip: Haz clic para abrir una copia de la solicitud en una pestaña nueva
     failed: Fallida
     menu_open: Abrir en una pestaña nueva
     compare_current: Comparar con la respuesta actual
@@ -436,6 +437,8 @@ tab:
   menu_split_down: Mover a un panel abajo
   zoom_in: Ampliar este panel
   zoom_out: Restaurar los paneles
+  from_history: "Del historial · %{time}"
+  from_history_status: "Del historial · %{time} · %{status}"
   pane_new_tab: Nueva pestaña en este panel
   menu_close_others: Cerrar las demás pestañas
   menu_close_all: Cerrar todas las pestañas
@@ -790,6 +793,8 @@ response:
   extract_name: Nombre de la variable
   extract_ok: Añadir
   idle_prefix: Introduce una URL y haz clic en Enviar, o pulsa
+  idle_pick_template: Elegir plantilla
+  history_snapshot_idle: "Instantánea de solicitud cargada (%{origin}) — aún no reenviada"
   in_flight: Enviando… recibido %{received} / %{total}
   in_flight_unknown: Enviando… recibido %{received}
   cancelled: Solicitud cancelada
@@ -877,6 +882,7 @@ error:
     client_cert: Error de certificado de cliente
     oauth: Error de Token OAuth 2.0
     pre_script: Error en el script pre-solicitud
+    empty_url: Introduce una URL de solicitud
     invalid_url: URL no válida
     invalid_header: Encabezado no válido
     unsupported: No compatible

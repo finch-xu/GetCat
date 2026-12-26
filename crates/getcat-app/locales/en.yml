@@ -237,6 +237,7 @@ sidebar:
     clear_all: Clear history
     delete: Remove from history
     row_aria: "History: %{method} %{url}"
+    row_open_tooltip: Click to open a request copy in a new tab
     failed: Failed
     menu_open: Open in new tab
     compare_current: Compare with current response
@@ -436,6 +437,8 @@ tab:
   menu_split_down: Move to a pane below
   zoom_in: Zoom in this pane
   zoom_out: Restore the panes
+  from_history: "From history · %{time}"
+  from_history_status: "From history · %{time} · %{status}"
   pane_new_tab: New tab in this pane
   menu_close_others: Close other tabs
   menu_close_all: Close all tabs
@@ -790,6 +793,8 @@ response:
   extract_name: Variable name
   extract_ok: Add
   idle_prefix: Enter a URL and click Send, or press
+  idle_pick_template: Choose template
+  history_snapshot_idle: "Loaded request snapshot (%{origin}) — not sent yet"
   in_flight: Sending… received %{received} / %{total}
   in_flight_unknown: Sending… received %{received}
   cancelled: Request cancelled
@@ -877,6 +882,7 @@ error:
     client_cert: Client certificate error
     oauth: OAuth 2.0 token error
     pre_script: Pre-request script error
+    empty_url: Please enter a request URL
     invalid_url: Invalid URL
     invalid_header: Invalid header
     unsupported: Unsupported

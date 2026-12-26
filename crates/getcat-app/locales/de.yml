@@ -237,6 +237,7 @@ sidebar:
     clear_all: Verlauf leeren
     delete: Aus Verlauf entfernen
     row_aria: "Verlauf: %{method} %{url}"
+    row_open_tooltip: Klicken, um eine Kopie der Anfrage in einem neuen Tab zu öffnen
     failed: Fehlgeschlagen
     menu_open: In neuem Tab öffnen
     compare_current: Mit aktueller Antwort vergleichen
@@ -436,6 +437,8 @@ tab:
   menu_split_down: In unteren Bereich verschieben
   zoom_in: Diesen Bereich vergrößern
   zoom_out: Bereiche wiederherstellen
+  from_history: "Aus Verlauf · %{time}"
+  from_history_status: "Aus Verlauf · %{time} · %{status}"
   pane_new_tab: Neuer Tab in diesem Bereich
   menu_close_others: Andere Tabs schließen
   menu_close_all: Alle Tabs schließen
@@ -790,6 +793,8 @@ response:
   extract_name: Variablenname
   extract_ok: Hinzufügen
   idle_prefix: Gib eine URL ein und klicke auf Senden oder drücke
+  idle_pick_template: Vorlage wählen
+  history_snapshot_idle: "Anfrage-Schnappschuss geladen (%{origin}) — noch nicht erneut gesendet"
   in_flight: Sende… %{received} / %{total} empfangen
   in_flight_unknown: Sende… %{received} empfangen
   cancelled: Anfrage abgebrochen
@@ -877,6 +882,7 @@ error:
     client_cert: Client-Zertifikatsfehler
     oauth: OAuth 2.0-Token-Fehler
     pre_script: Fehler im Pre-Request-Skript
+    empty_url: Bitte eine Anfrage-URL eingeben
     invalid_url: Ungültige URL
     invalid_header: Ungültiger Header
     unsupported: Nicht unterstützt

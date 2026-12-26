@@ -45,7 +45,7 @@ use gpui_kit::{
 use getcat_core::model::{MAX_TAB_ROWS, RequestBadge, TabEnvironment, TabId};
 
 use crate::NewTab;
-use crate::assets::ICON_ROWS_3;
+use crate::assets::{ICON_HISTORY, ICON_ROWS_3};
 use crate::i18n::tr;
 use crate::state::request_tab::RequestTab;
 use crate::state::variables;
@@ -491,6 +491,7 @@ impl Workspace {
                 tooltip: snap.tooltip,
                 dirty: snap.dirty,
                 pinned: snap.pinned,
+                from_history: snap.from_history,
                 selected: ix == selected_ix,
                 ix,
                 draggable,
@@ -758,6 +759,15 @@ impl Workspace {
                         .size_3()
                         .flex_none()
                         .text_color(cx.theme().primary),
+                )
+            })
+            .when(tab.from_history, |d| {
+                d.child(
+                    Icon::empty()
+                        .path(ICON_HISTORY)
+                        .size_3()
+                        .flex_none()
+                        .text_color(cx.theme().muted_foreground),
                 )
             })
             .child(
@@ -1299,6 +1309,7 @@ struct TabMeta {
     tooltip: SharedString,
     dirty: bool,
     pinned: bool,
+    from_history: bool,
     selected: bool,
     /// Position within the primary strip (a drop on this tab inserts at it).
     ix: usize,

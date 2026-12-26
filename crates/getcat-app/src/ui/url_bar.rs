@@ -7,6 +7,7 @@ use gpui_kit::component::{
     h_flex,
     input::Input,
     menu::{DropdownMenu as _, PopupMenuItem},
+    tag::Tag,
     v_flex,
 };
 use gpui_kit::prelude::FluentBuilder as _;
@@ -84,6 +85,13 @@ impl RequestTab {
                         .text_xs()
                         .text_color(muted)
                         .child(tr!("url_bar.base_url_hint", base = base)),
+                )
+            })
+            .when_some(self.history_origin_badge(), |h, badge| {
+                h.child(
+                    div()
+                        .flex_none()
+                        .child(Tag::secondary().xsmall().child(badge)),
                 )
             })
             .when(self.dirty, |h| {

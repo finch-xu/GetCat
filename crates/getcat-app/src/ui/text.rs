@@ -33,6 +33,7 @@ pub fn cert_warning_label(warning: CertWarning) -> SharedString {
 /// 错误种类的短标签（状态行、失败页标题）。
 pub fn error_kind(error: &RequestError) -> SharedString {
     match error {
+        RequestError::EmptyUrl => tr!("error.kind.empty_url"),
         RequestError::InvalidUrl(_) => tr!("error.kind.invalid_url"),
         RequestError::InvalidHeader(_) => tr!("error.kind.invalid_header"),
         RequestError::Unsupported(_) => tr!("error.kind.unsupported"),
@@ -74,6 +75,7 @@ pub fn error_detail(error: &RequestError) -> SharedString {
             .map(|rest| rest.trim_start_matches([':', ' ']).to_string())
             .unwrap_or_else(|| s.clone())
             .into(),
+        RequestError::EmptyUrl => SharedString::default(),
         RequestError::Timeout => tr!("error.detail.timeout"),
         RequestError::Cancelled => tr!("error.kind.cancelled"),
         RequestError::OAuth(err) => oauth_error_text(err),

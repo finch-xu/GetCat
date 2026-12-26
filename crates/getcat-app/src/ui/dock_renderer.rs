@@ -34,6 +34,7 @@ use gpui_kit::{
     StatefulInteractiveElement, Styled, WeakEntity, Window, div, px, size,
 };
 
+use crate::assets::ICON_HISTORY;
 use crate::i18n::tr;
 use crate::state::request_tab::RequestTab;
 use crate::state::workspace::Workspace;
@@ -336,12 +337,13 @@ fn secondary_tab(
     cx: &mut App,
 ) -> Option<AnyElement> {
     let tab: Entity<RequestTab> = panel.view().downcast().ok()?;
-    let (id, badge, title, title_is_url, tooltip, dirty): (
+    let (id, badge, title, title_is_url, tooltip, dirty, from_history): (
         TabId,
         RequestBadge,
         SharedString,
         bool,
         SharedString,
+        bool,
         bool,
     ) = {
         let t = tab.read(cx);
@@ -352,6 +354,7 @@ fn secondary_tab(
             t.is_url_derived_title(cx),
             t.tab_tooltip(cx),
             t.dirty,
+            t.history_origin.is_some(),
         )
     };
     let node = group.node();
@@ -430,6 +433,15 @@ fn secondary_tab(
                 cx.stop_propagation();
                 group.drop_panel(drag.clone(), Some(ix), true, window, cx);
             })
+        })
+        .when(from_history, |d| {
+            d.child(
+                Icon::empty()
+                    .path(ICON_HISTORY)
+                    .size_3()
+                    .flex_none()
+                    .text_color(cx.theme().muted_foreground),
+            )
         })
         .child(
             div()

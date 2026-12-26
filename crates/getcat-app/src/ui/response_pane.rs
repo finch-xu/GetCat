@@ -54,7 +54,10 @@ use crate::ui::text::{
     tier_notice,
 };
 use crate::ui::{format_bytes, format_duration, format_live_elapsed_for, status_color};
-use crate::{DiagnoseActiveTab, FindInResponse, OpenEnvironments, SendRequest, ToggleResponseWrap};
+use crate::{
+    DiagnoseActiveTab, FindInResponse, OpenEnvironments, OpenImportCurl, OpenTemplates,
+    SendRequest, ToggleResponseWrap,
+};
 use getcat_core::model::{PreOpKind, RenderMode, ResponseExample, Ulid, VarScope, VariableSets};
 use getcat_core::ops::{OpOutcome, OpSkip};
 use getcat_core::script::ConsoleLevel;
@@ -1332,13 +1335,73 @@ impl RequestTab {
         match &self.response {
             ResponseState::Idle => {
                 let send_key = Kbd::binding_for_action(&SendRequest, None, window);
-                empty_state_frame(cx)
+                if let Some(origin_badge) = self.history_origin_badge() {
+                    return v_flex()
+                        .size_full()
+                        .items_center()
+                        .justify_center()
+                        .gap_1p5()
+                        .px_4()
+                        .text_center()
+                        .child(
+                            div().text_sm().text_color(cx.theme().foreground).child(tr!(
+                                "response.history_snapshot_idle",
+                                origin = origin_badge
+                            )),
+                        )
+                        .child(
+                            h_flex()
+                                .gap_1()
+                                .items_center()
+                                .text_xs()
+                                .text_color(cx.theme().muted_foreground)
+                                .child(tr!("response.idle_prefix"))
+                                .children(send_key),
+                        )
+                        .into_any_element();
+                }
+                let curl_focus = self.focus_handle(cx);
+                let tpl_focus = self.focus_handle(cx);
+                v_flex()
+                    .size_full()
+                    .items_center()
+                    .justify_center()
+                    .gap_2p5()
+                    .px_4()
+                    .text_center()
                     .child(
                         h_flex()
                             .gap_1()
                             .items_center()
+                            .text_sm()
+                            .text_color(cx.theme().muted_foreground)
                             .child(tr!("response.idle_prefix"))
                             .children(send_key),
+                    )
+                    .child(
+                        h_flex()
+                            .gap_2()
+                            .items_center()
+                            .child(
+                                Button::new("idle-import-curl")
+                                    .outline()
+                                    .xsmall()
+                                    .label(tr!("tools.import_curl.title"))
+                                    .accessibility_label(tr!("tools.import_curl.title"))
+                                    .on_click(move |_, window, cx| {
+                                        curl_focus.dispatch_action(&OpenImportCurl, window, cx);
+                                    }),
+                            )
+                            .child(
+                                Button::new("idle-open-templates")
+                                    .outline()
+                                    .xsmall()
+                                    .label(tr!("response.idle_pick_template"))
+                                    .accessibility_label(tr!("response.idle_pick_template"))
+                                    .on_click(move |_, window, cx| {
+                                        tpl_focus.dispatch_action(&OpenTemplates, window, cx);
+                                    }),
+                            ),
                     )
                     .into_any_element()
             }

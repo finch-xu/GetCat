@@ -237,6 +237,7 @@ sidebar:
     clear_all: 清空历史
     delete: 从历史中移除
     row_aria: 历史记录：%{method} %{url}
+    row_open_tooltip: 点击在新标签打开请求副本
     failed: 失败
     menu_open: 在新 Tab 中打开
     compare_current: 与当前响应对比
@@ -436,6 +437,8 @@ tab:
   menu_split_down: 移到下方窗格
   zoom_in: 放大此窗格
   zoom_out: 还原窗格
+  from_history: "来自历史 · %{time}"
+  from_history_status: "来自历史 · %{time} · %{status}"
   pane_new_tab: 在此窗格新建标签
   menu_close_others: 关闭其他 Tab
   menu_close_all: 关闭所有 Tab
@@ -790,6 +793,8 @@ response:
   extract_name: 变量名
   extract_ok: 添加
   idle_prefix: 输入 URL 后点击发送，或按
+  idle_pick_template: 选择模板
+  history_snapshot_idle: "已载入请求快照（%{origin}），尚未重新发送"
   in_flight: 发送中… 已接收 %{received} / %{total}
   in_flight_unknown: 发送中… 已接收 %{received}
   cancelled: 请求已取消
@@ -877,6 +882,7 @@ error:
     client_cert: 客户端证书错误
     oauth: OAuth 2.0 令牌错误
     pre_script: 前置脚本错误
+    empty_url: 请输入请求地址
     invalid_url: URL 无效
     invalid_header: Header 无效
     unsupported: 暂不支持

@@ -53,6 +53,8 @@ actions!(
         OpenSettings,
         OpenGlobalHeaders,
         OpenEnvironments,
+        OpenImportCurl,
+        OpenTemplates,
         OpenCommandPalette,
         OpenHistory,
         OpenClearHistory,

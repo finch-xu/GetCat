@@ -4,6 +4,8 @@
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum RequestError {
+    #[error("URL must not be empty")]
+    EmptyUrl,
     #[error("Invalid URL: {0}")]
     InvalidUrl(String),
     #[error("Invalid header: {0}")]

@@ -237,6 +237,7 @@ sidebar:
     clear_all: 清空歷史
     delete: 從歷史中移除
     row_aria: 歷史紀錄：%{method} %{url}
+    row_open_tooltip: 按一下在新分頁開啟請求副本
     failed: 失敗
     menu_open: 在新 Tab 中開啟
     compare_current: 與目前回應比對
@@ -436,6 +437,8 @@ tab:
   menu_split_down: 移到下方窗格
   zoom_in: 放大此窗格
   zoom_out: 還原窗格
+  from_history: "來自歷史 · %{time}"
+  from_history_status: "來自歷史 · %{time} · %{status}"
   pane_new_tab: 在此窗格新增標籤
   menu_close_others: 關閉其他 Tab
   menu_close_all: 關閉所有 Tab
@@ -790,6 +793,8 @@ response:
   extract_name: 變數名稱
   extract_ok: 新增
   idle_prefix: 輸入 URL 後按一下傳送，或按
+  idle_pick_template: 選擇範本
+  history_snapshot_idle: "已載入請求快照（%{origin}），尚未重新傳送"
   in_flight: 傳送中… 已接收 %{received} / %{total}
   in_flight_unknown: 傳送中… 已接收 %{received}
   cancelled: 請求已取消
@@ -877,6 +882,7 @@ error:
     client_cert: 用戶端憑證錯誤
     oauth: OAuth 2.0 權杖錯誤
     pre_script: 前置指令碼錯誤
+    empty_url: 請輸入請求位址
     invalid_url: URL 無效
     invalid_header: Header 無效
     unsupported: 暫不支援

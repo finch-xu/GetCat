@@ -21154,3 +21154,75 @@ fn ops_report_counts_failed_and_scope_skips_excluding_request_failed() {
     assert_eq!(report.failed(), 1);
     assert_eq!(report.skipped_scope(), 1);
 }
+
+#[gpui_kit::test]
+fn open_history_entry_tracks_origin_without_sending_and_clears_on_save(cx: &mut TestAppContext) {
+    let _guard = crate::i18n::locale_test_lock();
+    let cx = init(cx);
+    let mut loaded = getcat_core::store::Loaded::default();
+    let mut entry = history_entry_with(|e| {
+        e.draft.method = Method::Post;
+        e.draft.url = "http://127.0.0.1:18765/status/404?order=42".into();
+        e.status = Some(404);
+    });
+    entry.timestamp = getcat_core::model::now_ms();
+    let entry_id = entry.id;
+    loaded.history = vec![entry];
+
+    let ws = cx.update(|window, cx| cx.new(|cx| Workspace::restore(loaded, window, cx)));
+    cx.update(|window, cx| {
+        ws.update(cx, |ws, cx| ws.open_history_entry(entry_id, window, cx));
+    });
+    let tab = cx.read(|app| ws.read(app).active_tab());
+    cx.read(|app| {
+        let t = tab.read(app);
+        assert!(t.history_origin.is_some());
+        assert_eq!(t.history_origin.as_ref().unwrap().status, Some(404));
+        assert!(matches!(t.response, ResponseState::Idle));
+        assert!(t.tab_tooltip(app).contains("404"));
+        assert!(t.history_origin_badge().unwrap().contains("404"));
+    });
+
+    // Saving clears the history provenance badge.
+    cx.update(|_, cx| {
+        ws.update(cx, |ws, cx| {
+            ws.finish_save(tab.clone(), "Saved 404".into(), None, cx);
+        });
+    });
+    cx.read(|app| {
+        assert!(tab.read(app).history_origin.is_none());
+    });
+}
+
+#[gpui_kit::test]
+fn empty_url_send_uses_structured_localized_prompt_and_clears_on_edit(cx: &mut TestAppContext) {
+    let _guard = crate::i18n::locale_test_lock();
+    let cx = init(cx);
+    let tab = new_tab(cx);
+
+    cx.update(|window, cx| {
+        tab.update(cx, |t, cx| t.send(window, cx));
+    });
+    cx.read(|app| {
+        let t = tab.read(app);
+        assert_eq!(t.prepare_error, Some(RequestError::EmptyUrl));
+        assert_eq!(
+            crate::ui::text::prepare_error_line(&RequestError::EmptyUrl).as_ref(),
+            "Please enter a request URL"
+        );
+    });
+
+    // Chinese locale has zero raw English "URL must not be empty" jargon.
+    rust_i18n::set_locale(crate::i18n::ZH_CN);
+    assert_eq!(
+        crate::ui::text::prepare_error_line(&RequestError::EmptyUrl).as_ref(),
+        "请输入请求地址"
+    );
+    rust_i18n::set_locale(crate::i18n::EN);
+
+    // Typing a URL clears the empty-URL error automatically.
+    change_url(&tab, "https://example.com", cx);
+    cx.read(|app| {
+        assert!(tab.read(app).prepare_error.is_none());
+    });
+}

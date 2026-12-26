@@ -73,8 +73,8 @@ use crate::state::mcp::{CallState, McpPhase};
 use crate::state::oauth;
 use crate::state::palette::{Candidate, PaletteCommand, PaletteGroup, PaletteItem};
 use crate::state::request_tab::{
-    ActivityPulse, CompletedRequest, ExampleAction, ExampleActionQueue, PaneLayoutPulse,
-    RequestTab, SendPulse,
+    ActivityPulse, CompletedRequest, ExampleAction, ExampleActionQueue, HistoryOrigin,
+    PaneLayoutPulse, RequestTab, SendPulse,
 };
 use crate::state::response::ResponseState;
 use crate::state::runner::RunPhase;
@@ -110,8 +110,8 @@ use crate::ui::variables_sheet::{SheetScope, VariablesSheet};
 use crate::{
     CloseTab, CopyResponse, DiagnoseActiveTab, DuplicateTab, FindInResponse, NewTab,
     OpenClearHistory, OpenCommandPalette, OpenEnvironments, OpenGlobalHeaders, OpenHistory,
-    OpenSettings, SaveRequest, SendRequest, ToggleResponsePretty, ToggleResponseWrap,
-    ToggleSidebar,
+    OpenImportCurl, OpenSettings, OpenTemplates, SaveRequest, SendRequest, ToggleResponsePretty,
+    ToggleResponseWrap, ToggleSidebar,
 };
 #[cfg(target_os = "macos")]
 use crate::{CloseWindow, Minimize, ToggleFullScreen, Zoom};
@@ -667,6 +667,7 @@ pub(crate) struct PrimaryTabSnapshot {
     pub(crate) tooltip: SharedString,
     pub(crate) dirty: bool,
     pub(crate) pinned: bool,
+    pub(crate) from_history: bool,
 }
 
 impl Workspace {
@@ -2613,6 +2614,7 @@ impl Workspace {
                     tooltip: t.tab_tooltip(cx),
                     dirty: t.dirty,
                     pinned: self.pinned_tabs.contains(&t.id),
+                    from_history: t.history_origin.is_some(),
                 })
             })
             .collect();
@@ -3079,11 +3081,17 @@ impl Workspace {
         let folder = entry
             .folder
             .filter(|id| collections::collections(cx).get(*id).is_some());
+        let origin = HistoryOrigin {
+            timestamp_ms: entry.timestamp,
+            status: entry.status,
+            status_label: entry.status_label.clone(),
+        };
         self.open_tab_with_draft(
             &entry.draft,
             |t, _, _| {
                 t.saved_id = None;
                 t.saved_folder = folder;
+                t.history_origin = Some(origin);
                 t.dirty = true;
             },
             window,
@@ -5705,6 +5713,7 @@ impl Workspace {
             t.saved_name = Some(name.into());
             t.pending_name = None;
             t.saved_folder = folder;
+            t.history_origin = None;
             t.mark_clean(cx);
             t.save_draft_now(cx);
         });
@@ -9306,6 +9315,12 @@ impl Render for Workspace {
             }))
             .on_action(cx.listener(|this, _: &OpenEnvironments, window, cx| {
                 this.open_variables_sheet(SheetScope::Environment, None, window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &OpenImportCurl, window, cx| {
+                this.open_tool_section(ToolSection::ImportCurl, window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &OpenTemplates, window, cx| {
+                this.open_sidebar_section_in(SidebarSection::Templates, window, cx)
             }))
             .on_action(cx.listener(|this, _: &OpenCommandPalette, window, cx| {
                 this.open_command_palette(window, cx)

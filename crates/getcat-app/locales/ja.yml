@@ -237,6 +237,7 @@ sidebar:
     clear_all: 履歴をクリア
     delete: 履歴から削除
     row_aria: 履歴：%{method} %{url}
+    row_open_tooltip: クリックして新しいタブでリクエストのコピーを開く
     failed: 失敗
     menu_open: 新しいタブで開く
     compare_current: 現在のレスポンスと比較
@@ -436,6 +437,8 @@ tab:
   menu_split_down: 下のペインへ移動
   zoom_in: このペインを拡大
   zoom_out: ペインを元に戻す
+  from_history: "履歴から · %{time}"
+  from_history_status: "履歴から · %{time} · %{status}"
   pane_new_tab: このペインに新しいタブ
   menu_close_others: 他のタブを閉じる
   menu_close_all: すべてのタブを閉じる
@@ -790,6 +793,8 @@ response:
   extract_name: 変数名
   extract_ok: 追加
   idle_prefix: URL を入力して「送信」をクリック、または
+  idle_pick_template: テンプレートを選択
+  history_snapshot_idle: "リクエストのスナップショットを読み込みました（%{origin}）— まだ送信されていません"
   in_flight: 送信中… %{received} / %{total} 受信
   in_flight_unknown: 送信中… %{received} 受信
   cancelled: リクエストをキャンセルしました
@@ -877,6 +882,7 @@ error:
     client_cert: クライアント証明書エラー
     oauth: OAuth 2.0 トークンエラー
     pre_script: リクエスト前スクリプトエラー
+    empty_url: リクエスト URL を入力してください
     invalid_url: URL が無効です
     invalid_header: ヘッダーが無効です
     unsupported: 未対応
