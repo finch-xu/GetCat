@@ -746,6 +746,11 @@ ops:
 response:
   filter_placeholder: JSONPath-Filter, z. B. $.data[*].id
   filter_aria: Antwort mit JSONPath filtern
+  filter_toggle: Filtern
+  filter_toggle_tooltip: JSONPath-Filterleiste ein- oder ausblenden
+  maximize_pane: Antwort vergrößern
+  restore_pane: Zurück zur Bearbeitung
+  timeline_popover_aria: Zeitaufschlüsselung anzeigen
   filter_result_aria: Gefilterte Antwort
   filter_matches: "%{count} Treffer"
   filter_error: "Ungültiger JSONPath: %{error}"
@@ -1322,6 +1327,10 @@ ws:
   template_use_aria: Gespeicherte Nachricht %{name} einfügen
   template_delete_aria: Gespeicherte Nachricht %{name} löschen
   composer_aria: WebSocket-Nachricht
+  back_to_messages: Zurück zu Nachrichten
+  collapse_composer: Eingabefeld einklappen
+  expand_composer: Eingabefeld ausklappen
+  composer_collapsed_hint: Eingabefeld eingeklappt (Entwurf bleibt erhalten)
   hint: "{{variables}} werden beim Senden aufgelöst. Proxys und Client-Zertifikate werden für WebSocket nicht verwendet."
   busy: Die Verbindung kommt nicht hinterher; Nachricht nicht gesendet
   status_idle: Nicht verbunden

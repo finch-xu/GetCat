@@ -1,5 +1,7 @@
 //! Socket.IO session state and Tokio task lifecycle for Socket.IO request tabs.
 
+use std::cell::Cell;
+use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use getcat_core::model::{RequestKind, SocketIoTemplate, SocketIoTransport, SocketIoVersion};
@@ -87,6 +89,9 @@ pub struct SocketIoState {
     pub detail_prepared: Option<PreparedResult>,
     pub detail_mode: ViewMode,
     pub detail_synced: bool,
+    pub detail_open: bool,
+    pub composer_collapsed: bool,
+    pub timeline_height: Rc<Cell<f32>>,
     subs: Vec<Subscription>,
     outgoing: Option<mpsc::Sender<SocketIoCmd>>,
     task: Option<Task<()>>,
@@ -111,6 +116,7 @@ impl SocketIoState {
         self.selected = None;
         self.detail_prepared = None;
         self.detail_synced = false;
+        self.detail_open = false;
     }
 
     pub fn reset(&mut self) {
@@ -602,6 +608,7 @@ impl RequestTab {
     pub fn socketio_select(&mut self, ix: usize, cx: &mut Context<Self>) {
         if let Some(item) = self.socketio_state.items.get(ix) {
             self.socketio_state.selected = Some(ix);
+            self.socketio_state.detail_open = true;
             self.socketio_state.detail_mode = if try_pretty_json(&item.args_json).is_some() {
                 ViewMode::Formatted
             } else {

@@ -746,6 +746,11 @@ ops:
 response:
   filter_placeholder: JSONPath filter, e.g. $.data[*].id
   filter_aria: Filter the response with JSONPath
+  filter_toggle: Filter
+  filter_toggle_tooltip: Show or hide JSONPath filter bar
+  maximize_pane: Maximize response
+  restore_pane: Back to edit
+  timeline_popover_aria: View request timing breakdown
   filter_result_aria: Filtered response
   filter_matches: "%{count} match(es)"
   filter_error: "Invalid JSONPath: %{error}"
@@ -1322,6 +1327,10 @@ ws:
   template_use_aria: Fill in saved message %{name}
   template_delete_aria: Delete saved message %{name}
   composer_aria: WebSocket message
+  back_to_messages: Back to messages
+  collapse_composer: Collapse composer
+  expand_composer: Expand composer
+  composer_collapsed_hint: Composer collapsed (draft preserved)
   hint: "{{variables}} are expanded when sent. Proxies and client certificates are not used for WebSocket."
   busy: The connection is not keeping up; message not sent
   status_idle: Not connected

@@ -1,5 +1,7 @@
 //! MQTT 3.1.1 & 5.0 session state and Tokio task lifecycle for MQTT request tabs.
 
+use std::cell::Cell;
+use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use getcat_core::model::{MqttQos, MqttSubscription, MqttTemplate, MqttVersion, RequestKind};
@@ -68,6 +70,9 @@ pub struct MqttState {
     pub detail_prepared: Option<PreparedResult>,
     pub detail_mode: ViewMode,
     pub detail_synced: bool,
+    pub detail_open: bool,
+    pub composer_collapsed: bool,
+    pub timeline_height: Rc<Cell<f32>>,
     subs: Vec<Subscription>,
     outgoing: Option<mpsc::Sender<MqttCmd>>,
     task: Option<Task<()>>,
@@ -92,6 +97,7 @@ impl MqttState {
         self.selected = None;
         self.detail_prepared = None;
         self.detail_synced = false;
+        self.detail_open = false;
     }
 
     pub fn reset(&mut self) {
@@ -573,6 +579,7 @@ impl RequestTab {
     pub fn mqtt_select(&mut self, ix: usize, cx: &mut Context<Self>) {
         if let Some(msg) = self.mqtt_state.messages.get(ix) {
             self.mqtt_state.selected = Some(ix);
+            self.mqtt_state.detail_open = true;
             let raw = String::from_utf8_lossy(&msg.payload).into_owned();
             let is_json = try_pretty_json(&raw).is_some();
             self.mqtt_state.detail_mode = if is_json {

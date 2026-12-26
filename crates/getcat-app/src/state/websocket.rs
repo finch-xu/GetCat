@@ -651,6 +651,7 @@ impl RequestTab {
     pub fn ws_select(&mut self, ix: usize, cx: &mut Context<Self>) {
         if let Some(msg) = self.ws.messages.get(ix) {
             self.ws.selected = Some(ix);
+            self.ws_detail_open = true;
             let raw = crate::ui::ws_view::detail(msg);
             self.ws_detail_mode = if msg.kind == WsKind::Text
                 && crate::ui::result_viewer::try_pretty_json(&raw).is_some()
@@ -661,14 +662,31 @@ impl RequestTab {
             };
         } else {
             self.ws.selected = None;
+            self.ws_detail_open = false;
         }
         cx.notify();
     }
 
     pub fn ws_clear_selection(&mut self, cx: &mut Context<Self>) {
-        if self.ws.selected.take().is_some() {
+        let changed = self.ws.selected.take().is_some() || self.ws_detail_open;
+        self.ws_detail_open = false;
+        if changed {
             cx.notify();
         }
+    }
+
+    /// Closes the full-area compact detail view while keeping the message row highlighted
+    /// in the timeline so the user remembers where they were.
+    pub fn ws_back_to_list(&mut self, cx: &mut Context<Self>) {
+        if self.ws_detail_open {
+            self.ws_detail_open = false;
+            cx.notify();
+        }
+    }
+
+    pub fn ws_toggle_composer_collapsed(&mut self, cx: &mut Context<Self>) {
+        self.ws_composer_collapsed = !self.ws_composer_collapsed;
+        cx.notify();
     }
 
     /// Re-indent JSON in the WebSocket composer without reordering keys. Invalid JSON leaves
@@ -708,6 +726,7 @@ impl RequestTab {
         let follow = self.ws_is_at_bottom(cx);
         self.ws.dir_filter = filter;
         self.ws.selected = None;
+        self.ws_detail_open = false;
         if follow {
             self.ws_scroll_to_bottom_inner(cx);
         }

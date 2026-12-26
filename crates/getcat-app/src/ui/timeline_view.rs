@@ -322,6 +322,137 @@ pub fn render_timeline(
     root.into_any_element()
 }
 
+/// Popover body for the compact response status bar: renders the full phase bar, waterfall rows,
+/// connection status, and remote address without consuming vertical height inside the response pane.
+pub fn render_timeline_popover_card(
+    timeline: &Timeline,
+    now: Option<Duration>,
+    remote_addr: Option<SharedString>,
+    cx: &App,
+) -> AnyElement {
+    let d = drawn(timeline, now);
+    let muted = cx.theme().muted_foreground;
+    let danger = cx.theme().danger;
+    let failed = timeline.failed_at;
+    let failed_ix = failed.and_then(|kind| d.phases.iter().rposition(|p| p.kind == kind));
+    let color_of = |ix: usize, p: &Phase| {
+        if Some(ix) == failed_ix {
+            danger
+        } else {
+            phase_color(p.kind, cx)
+        }
+    };
+    let render_mode = crate::state::settings::current(cx).render_mode;
+    let fmt_dur = |dur: Duration| {
+        if now.is_some() {
+            format_live_elapsed_for(dur, render_mode)
+        } else {
+            format_duration(dur)
+        }
+    };
+    let totals = sums(&d);
+    let summary: Vec<String> = totals
+        .iter()
+        .map(|&(kind, sum)| format!("{} {}", phase_label(kind), fmt_dur(sum)))
+        .collect();
+    let status = if let Some(kind) = failed {
+        Some((tr!("timeline.failed_at", phase = phase_label(kind)), danger))
+    } else if timeline.finished && timeline.reused() {
+        Some((tr!("timeline.reused"), muted))
+    } else if timeline.finished {
+        Some((tr!("timeline.new_connection"), muted))
+    } else {
+        None
+    };
+    let multi_hop = timeline.hops.len() > 1;
+    v_flex()
+        .id("timeline-popover-card")
+        .debug_selector(|| "timeline-popover-card".into())
+        .w(px(340.))
+        .p_3()
+        .gap_2()
+        .child(
+            h_flex()
+                .w_full()
+                .gap_2()
+                .items_center()
+                .child(
+                    div()
+                        .id("timeline-popover-bar")
+                        .role(Role::Image)
+                        .aria_label(tr!("timeline.aria", summary = summary.join(", ")))
+                        .relative()
+                        .flex_1()
+                        .h(px(6.))
+                        .rounded_full()
+                        .overflow_hidden()
+                        .bg(cx.theme().muted)
+                        .children(
+                            d.phases
+                                .iter()
+                                .enumerate()
+                                .map(|(ix, p)| segment(p, d.total, color_of(ix, p))),
+                        ),
+                )
+                .child(
+                    div()
+                        .flex_none()
+                        .text_xs()
+                        .font_family(cx.theme().mono_font_family.clone())
+                        .text_color(muted)
+                        .child(fmt_dur(d.total)),
+                ),
+        )
+        .child(
+            v_flex()
+                .gap_1()
+                .children(d.phases.iter().enumerate().map(|(ix, p)| {
+                    let label = if multi_hop && p.kind != PhaseKind::Prepare {
+                        format!("#{} {}", p.hop + 1, phase_label(p.kind))
+                    } else {
+                        phase_label(p.kind).to_string()
+                    };
+                    h_flex()
+                        .id(("timeline-pop-row", ix))
+                        .gap_2()
+                        .items_center()
+                        .text_xs()
+                        .child(
+                            div()
+                                .w(rems(7.))
+                                .flex_none()
+                                .truncate()
+                                .text_color(muted)
+                                .child(label),
+                        )
+                        .child(div().relative().flex_1().h(px(8.)).child(segment(
+                            p,
+                            d.total,
+                            color_of(ix, p),
+                        )))
+                        .child(
+                            div()
+                                .w(rems(4.5))
+                                .flex_none()
+                                .text_right()
+                                .font_family(cx.theme().mono_font_family.clone())
+                                .child(fmt_dur(p.duration)),
+                        )
+                })),
+        )
+        .child(
+            h_flex()
+                .gap_2()
+                .text_xs()
+                .text_color(muted)
+                .when_some(status, |h, (text, color)| {
+                    h.child(div().text_color(color).child(text))
+                })
+                .when_some(remote_addr, |h, addr| h.child(addr)),
+        )
+        .into_any_element()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

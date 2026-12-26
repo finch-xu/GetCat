@@ -19,7 +19,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use crate::i18n::tr;
-use crate::state::request_tab::{RequestSection, RequestTab};
+use crate::state::request_tab::{RequestSection, RequestTab, use_detail_replace_mode};
 use crate::state::settings;
 use crate::state::websocket::{WsDirFilter, WsPhase};
 use crate::ui::format_bytes;
@@ -143,24 +143,28 @@ impl RequestTab {
                         .child(
                             resizable_panel()
                                 .size(px(SIDEBAR_WIDTH))
-                                .size_range(px(200.)..px(460.))
-                                .child(sidebar),
+                                .size_range(px(180.)..px(460.))
+                                .child(
+                                    div().size_full().min_w_0().overflow_hidden().child(sidebar),
+                                ),
                         )
                         .child(
                             resizable_panel()
                                 .flex_basis(px(0.))
-                                .size_range(px(320.)..px(4000.))
+                                .size_range(px(260.)..px(4000.))
                                 .child(
                                     div()
                                         .relative()
                                         .size_full()
                                         .min_w_0()
                                         .min_h_0()
+                                        .overflow_hidden()
                                         .child(
                                             v_flex()
                                                 .size_full()
                                                 .min_w_0()
                                                 .min_h_0()
+                                                .overflow_hidden()
                                                 .child(toolbar)
                                                 .child(timeline)
                                                 .child(composer_el),
@@ -421,7 +425,7 @@ impl RequestTab {
             .into_any_element()
     }
 
-    /// Composer docked under the timeline.
+    /// Composer docked under the timeline; collapsible while preserving any unsent draft.
     fn render_ws_composer(
         &self,
         composer: &Entity<gpui_kit::component::input::EditorState>,
@@ -429,60 +433,85 @@ impl RequestTab {
     ) -> AnyElement {
         let muted = cx.theme().muted_foreground;
         let can_send = self.ws.can_send();
+        let collapsed = self.ws_composer_collapsed;
+        let toggle_label = if collapsed {
+            tr!("ws.expand_composer")
+        } else {
+            tr!("ws.collapse_composer")
+        };
         v_flex()
             .flex_none()
-            .p_3()
-            .gap_2()
+            .when(collapsed, |v| v.px_3().py_1p5())
+            .when(!collapsed, |v| v.p_3().gap_2())
             .border_t_1()
             .border_color(cx.theme().border)
-            .child(
-                div()
-                    .h(px(110.))
-                    .min_w_0()
-                    .rounded(cx.theme().radius)
-                    .border_1()
-                    .border_color(cx.theme().border)
-                    .overflow_hidden()
-                    .child(
-                        Editor::new(composer)
-                            .bordered(false)
-                            .aria_label(tr!("ws.composer_aria"))
-                            .font_family(cx.theme().mono_font_family.clone())
-                            .text_size(cx.theme().mono_font_size)
-                            .size_full(),
-                    ),
-            )
-            .when(self.ws_composer_invalid_json, |v| {
+            .when(!collapsed, |v| {
                 v.child(
                     div()
-                        .text_xs()
-                        .text_color(cx.theme().warning)
-                        .child(tr!("request.hint_invalid_json")),
+                        .h(px(110.))
+                        .min_w_0()
+                        .rounded(cx.theme().radius)
+                        .border_1()
+                        .border_color(cx.theme().border)
+                        .overflow_hidden()
+                        .child(
+                            Editor::new(composer)
+                                .bordered(false)
+                                .aria_label(tr!("ws.composer_aria"))
+                                .font_family(cx.theme().mono_font_family.clone())
+                                .text_size(cx.theme().mono_font_size)
+                                .size_full(),
+                        ),
                 )
+                .when(self.ws_composer_invalid_json, |v| {
+                    v.child(
+                        div()
+                            .text_xs()
+                            .text_color(cx.theme().warning)
+                            .child(tr!("request.hint_invalid_json")),
+                    )
+                })
             })
             .child(
                 h_flex()
                     .gap_2()
                     .items_center()
                     .child(
-                        Button::new("ws-save-template")
-                            .outline()
-                            .small()
-                            .label(tr!("ws.save_template"))
-                            .accessibility_label(tr!("ws.save_template"))
-                            .on_click(cx.listener(|this, _, _, cx| this.ws_save_template(cx))),
+                        Button::new("ws-composer-toggle")
+                            .ghost()
+                            .xsmall()
+                            .icon(if collapsed {
+                                IconName::ChevronUp
+                            } else {
+                                IconName::ChevronDown
+                            })
+                            .accessibility_label(toggle_label.clone())
+                            .tooltip(toggle_label)
+                            .on_click(
+                                cx.listener(|this, _, _, cx| this.ws_toggle_composer_collapsed(cx)),
+                            ),
                     )
-                    .child(
-                        Button::new("ws-format-json")
-                            .outline()
-                            .small()
-                            .label(tr!("request.format_json"))
-                            .accessibility_label(tr!("request.format_json"))
-                            .tooltip(tr!("ws.format_json_tooltip"))
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                this.ws_format_composer(window, cx)
-                            })),
-                    )
+                    .when(!collapsed, |h| {
+                        h.child(
+                            Button::new("ws-save-template")
+                                .outline()
+                                .small()
+                                .label(tr!("ws.save_template"))
+                                .accessibility_label(tr!("ws.save_template"))
+                                .on_click(cx.listener(|this, _, _, cx| this.ws_save_template(cx))),
+                        )
+                        .child(
+                            Button::new("ws-format-json")
+                                .outline()
+                                .small()
+                                .label(tr!("request.format_json"))
+                                .accessibility_label(tr!("request.format_json"))
+                                .tooltip(tr!("ws.format_json_tooltip"))
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    this.ws_format_composer(window, cx)
+                                })),
+                        )
+                    })
                     .child(
                         div()
                             .flex_1()
@@ -490,7 +519,11 @@ impl RequestTab {
                             .truncate()
                             .text_xs()
                             .text_color(muted)
-                            .child(tr!("ws.hint")),
+                            .child(if collapsed {
+                                tr!("ws.composer_collapsed_hint")
+                            } else {
+                                tr!("ws.hint")
+                            }),
                     )
                     .child(
                         Button::new("ws-send")
@@ -584,9 +617,33 @@ impl RequestTab {
         .track_scroll(&self.ws_timeline_scroll)
         .size_full();
 
-        let selected_detail = selected
+        let selected_detail = self
+            .ws_detail_open
+            .then_some(selected)
+            .flatten()
             .and_then(|ix| self.ws.messages.get(ix))
             .and_then(|msg| self.ws_selected_prepared().map(|prep| (msg, prep)));
+        let replace_list_mode = use_detail_replace_mode(self.ws_timeline_height.get());
+        let height_cell = self.ws_timeline_height.clone();
+        let tab_weak = cx.entity().downgrade();
+        let height_probe = canvas(
+            move |bounds, window, cx| {
+                let next: f32 = bounds.size.height.into();
+                let prev = height_cell.get();
+                height_cell.set(next);
+                if use_detail_replace_mode(prev) != use_detail_replace_mode(next) {
+                    let tab_weak = tab_weak.clone();
+                    window.defer(cx, move |_, cx| {
+                        let _ = tab_weak.update(cx, |_, cx| cx.notify());
+                    });
+                }
+            },
+            |_, _, _, _| {},
+        )
+        .absolute()
+        .top_0()
+        .left_0()
+        .size_full();
         let body = if let Some(empty) = empty_state {
             empty
         } else if visible.is_empty() {
@@ -631,6 +688,17 @@ impl RequestTab {
                 .gap_2()
                 .items_center()
                 .text_xs()
+                .when(replace_list_mode, |h| {
+                    h.child(
+                        Button::new("ws-detail-back")
+                            .outline()
+                            .xsmall()
+                            .icon(IconName::ArrowLeft)
+                            .label(tr!("ws.back_to_messages"))
+                            .accessibility_label(tr!("ws.back_to_messages"))
+                            .on_click(cx.listener(|this, _, _, cx| this.ws_back_to_list(cx))),
+                    )
+                })
                 .child(
                     div()
                         .font_weight(FontWeight::SEMIBOLD)
@@ -697,9 +765,22 @@ impl RequestTab {
                         cx,
                     ),
                 ));
+            if replace_list_mode {
+                return div()
+                    .relative()
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_hidden()
+                    .child(height_probe)
+                    .child(detail_panel)
+                    .into_any_element();
+            }
             return div()
+                .relative()
                 .flex_1()
                 .min_h_0()
+                .overflow_hidden()
+                .child(height_probe)
                 .child(
                     v_resizable(SharedString::from(format!("ws-timeline-v-{}", self.id)))
                         .child(
@@ -717,7 +798,14 @@ impl RequestTab {
                 )
                 .into_any_element();
         }
-        v_flex().flex_1().min_h_0().child(body).into_any_element()
+        v_flex()
+            .relative()
+            .flex_1()
+            .min_h_0()
+            .overflow_hidden()
+            .child(height_probe)
+            .child(body)
+            .into_any_element()
     }
 
     /// Not connected and nothing to show yet: explain what this area is and offer to connect.

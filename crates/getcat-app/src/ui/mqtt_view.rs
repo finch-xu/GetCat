@@ -19,7 +19,7 @@ use gpui_kit::*;
 
 use crate::i18n::tr;
 use crate::state::mqtt::MqttPhase;
-use crate::state::request_tab::RequestTab;
+use crate::state::request_tab::{RequestTab, use_detail_replace_mode};
 use crate::state::settings;
 use crate::ui::result_viewer::{ResultViewerState, render_result_toolbar};
 use crate::ui::section_label;
@@ -494,7 +494,30 @@ impl RequestTab {
                 .into_any_element()
         };
 
-        let timeline_section = if let (Some(viewer), Some(prep)) = (
+        let replace_list_mode = use_detail_replace_mode(self.mqtt_state.timeline_height.get());
+        let height_cell = self.mqtt_state.timeline_height.clone();
+        let tab_weak = cx.entity().downgrade();
+        let height_probe = canvas(
+            move |bounds, window, cx| {
+                let next: f32 = bounds.size.height.into();
+                let prev = height_cell.get();
+                height_cell.set(next);
+                if use_detail_replace_mode(prev) != use_detail_replace_mode(next) {
+                    let tab_weak = tab_weak.clone();
+                    window.defer(cx, move |_, cx| {
+                        let _ = tab_weak.update(cx, |_, cx| cx.notify());
+                    });
+                }
+            },
+            |_, _, _, _| {},
+        )
+        .absolute()
+        .top_0()
+        .left_0()
+        .size_full();
+
+        let timeline_section = if let (true, Some(viewer), Some(prep)) = (
+            self.mqtt_state.detail_open,
             &self.mqtt_state.detail_viewer,
             &self.mqtt_state.detail_prepared,
         ) {
@@ -502,6 +525,19 @@ impl RequestTab {
             let tab_mode = cx.entity().downgrade();
             let tab_find = cx.entity().downgrade();
             let tab_wrap = cx.entity().downgrade();
+            let leading = replace_list_mode.then(|| {
+                Button::new("mqtt-detail-back")
+                    .outline()
+                    .xsmall()
+                    .icon(IconName::ArrowLeft)
+                    .label(tr!("ws.back_to_messages"))
+                    .accessibility_label(tr!("ws.back_to_messages"))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.mqtt_state.detail_open = false;
+                        cx.notify();
+                    }))
+                    .into_any_element()
+            });
             let close_btn = Button::new("mqtt-detail-close")
                 .ghost()
                 .xsmall()
@@ -510,10 +546,12 @@ impl RequestTab {
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.mqtt_state.selected = None;
                     this.mqtt_state.detail_prepared = None;
+                    this.mqtt_state.detail_open = false;
                     cx.notify();
                 }))
                 .into_any_element();
             let detail_panel = v_flex()
+                .debug_selector(|| "mqtt-detail-panel".into())
                 .size_full()
                 .min_h_0()
                 .child(render_result_toolbar(
@@ -521,7 +559,7 @@ impl RequestTab {
                     Some(prep),
                     self.mqtt_state.detail_mode,
                     wrap,
-                    None,
+                    leading,
                     Some(close_btn),
                     move |mode, _, cx| {
                         if let Some(t) = tab_mode.upgrade() {
@@ -558,40 +596,85 @@ impl RequestTab {
                     tr!("ws.detail_aria"),
                     cx,
                 )));
-            div()
+            if replace_list_mode {
+                div()
+                    .relative()
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_hidden()
+                    .child(height_probe)
+                    .child(detail_panel)
+                    .into_any_element()
+            } else {
+                div()
+                    .relative()
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_hidden()
+                    .child(height_probe)
+                    .child(
+                        v_resizable(SharedString::from(format!("mqtt-v-{}", self.id)))
+                            .child(
+                                resizable_panel()
+                                    .flex_basis(px(0.))
+                                    .size_range(px(120.)..px(4000.))
+                                    .child(timeline_body),
+                            )
+                            .child(
+                                resizable_panel()
+                                    .size(px(170.))
+                                    .size_range(px(100.)..px(500.))
+                                    .child(detail_panel),
+                            ),
+                    )
+                    .into_any_element()
+            }
+        } else {
+            v_flex()
+                .relative()
                 .flex_1()
                 .min_h_0()
-                .child(
-                    v_resizable(SharedString::from(format!("mqtt-v-{}", self.id)))
-                        .child(
-                            resizable_panel()
-                                .flex_basis(px(0.))
-                                .size_range(px(120.)..px(4000.))
-                                .child(timeline_body),
-                        )
-                        .child(
-                            resizable_panel()
-                                .size(px(170.))
-                                .size_range(px(100.)..px(500.))
-                                .child(detail_panel),
-                        ),
-                )
+                .overflow_hidden()
+                .child(height_probe)
+                .child(timeline_body)
                 .into_any_element()
-        } else {
-            timeline_body
         };
 
         let cur_pub_qos = self.mqtt_state.pub_qos;
         let pub_qos_tab = cx.entity().downgrade();
+        let composer_collapsed = self.mqtt_state.composer_collapsed;
+        let composer_toggle_label = if composer_collapsed {
+            tr!("ws.expand_composer")
+        } else {
+            tr!("ws.collapse_composer")
+        };
         let composer = v_flex()
-            .p_3()
-            .gap_2()
+            .flex_none()
+            .when(composer_collapsed, |v| v.px_3().py_1p5())
+            .when(!composer_collapsed, |v| v.p_3().gap_2())
             .border_t_1()
             .border_color(theme.border)
             .child(
                 h_flex()
                     .gap_2()
                     .items_center()
+                    .child(
+                        Button::new("mqtt-composer-toggle")
+                            .ghost()
+                            .xsmall()
+                            .icon(if composer_collapsed {
+                                IconName::ChevronUp
+                            } else {
+                                IconName::ChevronDown
+                            })
+                            .accessibility_label(composer_toggle_label.clone())
+                            .tooltip(composer_toggle_label)
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.mqtt_state.composer_collapsed =
+                                    !this.mqtt_state.composer_collapsed;
+                                cx.notify();
+                            })),
+                    )
                     .when_some(self.mqtt_state.pub_topic_input.as_ref(), |h, inp| {
                         h.child(
                             div()
@@ -651,27 +734,30 @@ impl RequestTab {
                             ),
                     ),
             )
-            .when_some(self.mqtt_state.pub_payload_editor.as_ref(), |v, ed| {
-                v.child(
-                    div()
-                        .h(px(84.))
-                        .rounded(theme.radius)
-                        .border_1()
-                        .border_color(theme.border)
-                        .overflow_hidden()
-                        .child(
-                            Editor::new(ed)
-                                .aria_label(tr!("mqtt.payload_aria"))
-                                .font_family(theme.mono_font_family.clone())
-                                .text_size(theme.mono_font_size)
-                                .size_full(),
-                        ),
-                )
+            .when(!composer_collapsed, |v| {
+                v.when_some(self.mqtt_state.pub_payload_editor.as_ref(), |v, ed| {
+                    v.child(
+                        div()
+                            .h(px(84.))
+                            .rounded(theme.radius)
+                            .border_1()
+                            .border_color(theme.border)
+                            .overflow_hidden()
+                            .child(
+                                Editor::new(ed)
+                                    .aria_label(tr!("mqtt.payload_aria"))
+                                    .font_family(theme.mono_font_family.clone())
+                                    .text_size(theme.mono_font_size)
+                                    .size_full(),
+                            ),
+                    )
+                })
             });
 
         v_flex()
             .size_full()
             .min_h_0()
+            .overflow_hidden()
             .child(toolbar)
             .child(timeline_section)
             .child(composer)

@@ -746,6 +746,11 @@ ops:
 response:
   filter_placeholder: Filtre JSONPath, p. ex. $.data[*].id
   filter_aria: Filtrer la réponse avec JSONPath
+  filter_toggle: Filtrer
+  filter_toggle_tooltip: Afficher ou masquer la barre de filtre JSONPath
+  maximize_pane: Agrandir la réponse
+  restore_pane: Retour à l’édition
+  timeline_popover_aria: Voir le détail des temps de requête
   filter_result_aria: Réponse filtrée
   filter_matches: "%{count} résultat(s)"
   filter_error: "JSONPath invalide : %{error}"
@@ -1322,6 +1327,10 @@ ws:
   template_use_aria: Insérer le message enregistré %{name}
   template_delete_aria: Supprimer le message enregistré %{name}
   composer_aria: Message WebSocket
+  back_to_messages: Retour aux messages
+  collapse_composer: Réduire la zone de saisie
+  expand_composer: Déplier la zone de saisie
+  composer_collapsed_hint: Zone de saisie réduite (brouillon conservé)
   hint: Les {{variables}} sont remplacées à l'envoi. Les proxys et certificats client ne sont pas utilisés pour WebSocket.
   busy: La connexion ne suit pas ; message non envoyé
   status_idle: Non connecté

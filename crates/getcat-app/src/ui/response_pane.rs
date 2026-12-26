@@ -769,8 +769,14 @@ impl RequestTab {
             ),
         };
         let section = self.response_section;
-        let filter_bar = (is_json && section == ResponseSection::Body)
-            .then(|| self.render_filter_bar(window, cx));
+        let compact = self.is_response_compact();
+        let narrow = self.is_response_narrow();
+        let has_filter_expr = !self.filter.expression(cx).is_empty();
+        let show_filter_bar = is_json
+            && section == ResponseSection::Body
+            && (!compact || self.filter_bar_expanded || has_filter_expr);
+        let show_compact_filter_toggle = compact && is_json && section == ResponseSection::Body;
+        let filter_bar = show_filter_bar.then(|| self.render_filter_bar(window, cx));
         let filter_output = (matches!(self.response, ResponseState::Done { .. })
             && section == ResponseSection::Body
             && matches!(
@@ -794,16 +800,18 @@ impl RequestTab {
         let tab = cx.entity();
 
         v_flex()
+            .relative()
             .size_full()
             .min_h_0()
+            .child(self.measure_response_pane_size(cx))
             // 顶栏拆成两行：状态元数据与操作一行、页签与 Pretty/Raw 一行。全挤在一行时，
             // 右侧按钮组 flex_none 不收缩、左侧又没裁剪，窄面板下状态文字会直接画到按钮上。
             // 请求侧的 Body 工具条早就是这么拆的（见 request_pane::render_body_section）。
             .child(
                 h_flex()
-                    .h_9()
+                    .map(|h| if compact { h.h_8() } else { h.h_9() })
                     .px_3()
-                    .gap_3()
+                    .gap_2()
                     .items_center()
                     .justify_between()
                     // 可压缩 + 裁剪：再窄也只是把 HTTP 版本这类次要信息切掉，不会溢出压到按钮上
@@ -846,6 +854,7 @@ impl RequestTab {
                                         .ghost()
                                         .xsmall()
                                         .icon(IconName::Search)
+                                        .accessibility_label(tr!("response.find"))
                                         .tooltip_with_action(
                                             tr!("response.find"),
                                             &FindInResponse,
@@ -863,6 +872,7 @@ impl RequestTab {
                                         .ghost()
                                         .xsmall()
                                         .icon(Icon::empty().path(ICON_WRAP_TEXT))
+                                        .accessibility_label(tr!("response.wrap_lines"))
                                         .selected(wrap_response && wrap_available)
                                         .disabled(!wrap_available)
                                         .on_click(cx.listener(|this, _, _, cx| {
@@ -883,6 +893,7 @@ impl RequestTab {
                                         .ghost()
                                         .xsmall()
                                         .icon(IconName::HardDrive)
+                                        .accessibility_label(tr!("response.save_to_file"))
                                         .tooltip(tr!("response.save_to_file"))
                                         .on_click(cx.listener(|this, _, window, cx| {
                                             this.save_body(window, cx)
@@ -891,22 +902,21 @@ impl RequestTab {
                                 .when(
                                     self.saved_id.is_some(),
                                     |h| {
-                                        h.child(
-                                            Button::new("save-as-example")
-                                                .ghost()
-                                                .xsmall()
-                                                .icon(Icon::new(
-                                                    gpui_kit::assets::IconName::Bookmark,
-                                                ))
-                                                .label(tr!("docs_auth_ui.save_as_example"))
-                                                .accessibility_label(tr!(
-                                                    "docs_auth_ui.save_as_example"
-                                                ))
-                                                .tooltip(tr!("docs_auth_ui.save_as_example"))
-                                                .on_click(cx.listener(|this, _, window, cx| {
-                                                    this.prompt_save_example(window, cx);
-                                                })),
-                                        )
+                                        let mut btn = Button::new("save-as-example")
+                                            .ghost()
+                                            .xsmall()
+                                            .icon(Icon::new(gpui_kit::assets::IconName::Bookmark))
+                                            .accessibility_label(tr!(
+                                                "docs_auth_ui.save_as_example"
+                                            ))
+                                            .tooltip(tr!("docs_auth_ui.save_as_example"))
+                                            .on_click(cx.listener(|this, _, window, cx| {
+                                                this.prompt_save_example(window, cx);
+                                            }));
+                                        if !compact && !narrow {
+                                            btn = btn.label(tr!("docs_auth_ui.save_as_example"));
+                                        }
+                                        h.child(btn)
                                     },
                                 )
                             })
@@ -914,12 +924,39 @@ impl RequestTab {
                                 self.saved_id.is_some() && !self.saved_examples.is_empty(),
                                 |h| h.child(self.render_examples_popover(is_done, cx)),
                             )
+                            .child({
+                                let maximized = self.response_maximized;
+                                let label = if maximized {
+                                    tr!("response.restore_pane")
+                                } else {
+                                    tr!("response.maximize_pane")
+                                };
+                                let icon = if maximized {
+                                    gpui_kit::assets::IconName::Minimize
+                                } else {
+                                    gpui_kit::assets::IconName::Maximize
+                                };
+                                let mut btn = Button::new("response-maximize")
+                                    .ghost()
+                                    .xsmall()
+                                    .icon(Icon::new(icon))
+                                    .accessibility_label(label.clone())
+                                    .tooltip(label.clone())
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.toggle_response_maximized(cx)
+                                    }));
+                                if maximized {
+                                    btn = btn.label(label);
+                                }
+                                btn
+                            })
                             .when(can_clear, |h| {
                                 h.child(
                                     Button::new("clear-response")
                                         .ghost()
                                         .xsmall()
                                         .icon(IconName::Delete)
+                                        .accessibility_label(tr!("response.clear"))
                                         .tooltip(tr!("response.clear"))
                                         .on_click(cx.listener(|this, _, window, cx| {
                                             this.clear_response(window, cx)
@@ -928,15 +965,17 @@ impl RequestTab {
                             }),
                     ),
             )
-            // 时间轴：状态行之下、页签之上，DNS → 下载一眼看全；进行中实时增长，失败时标出停在哪
-            .when_some(self.render_timeline_strip(window, cx), |v, strip| {
-                v.child(strip)
+            // 时间轴：状态行之下、页签之上，DNS → 下载一眼看全；紧凑模式下收进状态行耗时 Popover
+            .when(!compact, |v| {
+                v.when_some(self.render_timeline_strip(window, cx), |v, strip| {
+                    v.child(strip)
+                })
             })
             .child(
                 h_flex()
-                    .h_9()
+                    .map(|h| if compact { h.h_8() } else { h.h_9() })
                     .px_3()
-                    .gap_3()
+                    .gap_2()
                     .items_center()
                     .justify_between()
                     .border_b_1()
@@ -968,167 +1007,216 @@ impl RequestTab {
                                 }),
                             })),
                     )
-                    // Image / SVG responses: Preview | Hex (raster) or Preview | Pretty | Raw (SVG)
-                    .when(has_image && !sse_done, |h| {
-                        if is_svg_image {
-                            let selected = if media_mode == MediaViewMode::Preview {
-                                0
-                            } else if self.pretty {
-                                1
-                            } else {
-                                2
-                            };
-                            h.child(
-                                TabBar::new("svg-media-mode")
+                    .child(
+                        h_flex()
+                            .flex_none()
+                            .gap_1p5()
+                            .items_center()
+                            .when(show_compact_filter_toggle, |h| {
+                                h.child(
+                                    Button::new("toggle-response-filter")
+                                        .ghost()
+                                        .xsmall()
+                                        .selected(show_filter_bar)
+                                        .label(tr!("response.filter_toggle"))
+                                        .accessibility_label(tr!("response.filter_toggle_tooltip"))
+                                        .tooltip(tr!("response.filter_toggle_tooltip"))
+                                        .on_click(cx.listener(|this, _, window, cx| {
+                                            if !this.filter.expression(cx).is_empty() {
+                                                let input = this.ensure_filter_input(window, cx);
+                                                input.update(cx, |s, cx| s.focus(window, cx));
+                                            } else {
+                                                this.filter_bar_expanded =
+                                                    !this.filter_bar_expanded;
+                                                if this.filter_bar_expanded {
+                                                    let input =
+                                                        this.ensure_filter_input(window, cx);
+                                                    input.update(cx, |s, cx| s.focus(window, cx));
+                                                }
+                                                cx.notify();
+                                            }
+                                        })),
+                                )
+                            })
+                            // Image / SVG responses: Preview | Hex (raster) or Preview | Pretty | Raw (SVG)
+                            .when(has_image && !sse_done, |h| {
+                                if is_svg_image {
+                                    let selected = if media_mode == MediaViewMode::Preview {
+                                        0
+                                    } else if self.pretty {
+                                        1
+                                    } else {
+                                        2
+                                    };
+                                    h.child(
+                                        TabBar::new("svg-media-mode")
+                                            .segmented()
+                                            .xsmall()
+                                            .selected_index(selected)
+                                            .on_click(cx.listener(
+                                                |this, ix: &usize, window, cx| {
+                                                    if let ResponseState::Done { view, .. } =
+                                                        &mut this.response
+                                                    {
+                                                        if *ix == 0 {
+                                                            view.media_mode =
+                                                                MediaViewMode::Preview;
+                                                            this.md_scroll
+                                                                .set_offset(point(px(0.), px(0.)));
+                                                            cx.notify();
+                                                        } else {
+                                                            view.media_mode = MediaViewMode::Source;
+                                                            this.set_pretty(*ix == 1, window, cx);
+                                                            cx.notify();
+                                                        }
+                                                    }
+                                                },
+                                            ))
+                                            .child(tr!("media_view.preview_mode"))
+                                            .child(tr!("media_view.pretty_mode"))
+                                            .child(tr!("media_view.raw_mode")),
+                                    )
+                                } else {
+                                    let selected = if media_mode == MediaViewMode::Preview {
+                                        0
+                                    } else {
+                                        1
+                                    };
+                                    h.child(
+                                        TabBar::new("image-media-mode")
+                                            .segmented()
+                                            .xsmall()
+                                            .selected_index(selected)
+                                            .on_click(cx.listener(|this, ix: &usize, _, cx| {
+                                                if let ResponseState::Done { view, .. } =
+                                                    &mut this.response
+                                                {
+                                                    view.media_mode = if *ix == 0 {
+                                                        MediaViewMode::Preview
+                                                    } else {
+                                                        MediaViewMode::Source
+                                                    };
+                                                    this.body_scroll
+                                                        .scroll_to_item(0, ScrollStrategy::Top);
+                                                    this.md_scroll
+                                                        .set_offset(point(px(0.), px(0.)));
+                                                    cx.notify();
+                                                }
+                                            }))
+                                            .child(tr!("media_view.preview_mode"))
+                                            .child(tr!("media_view.hex_mode")),
+                                    )
+                                }
+                            })
+                            // 只有存在美化文本时才提供 Pretty/Raw(/Table) 切换（SSE 与 SVG 有独立段控）
+                            .when(has_pretty && !has_image && !sse_done, |h| {
+                                let formatting =
+                                    self.is_pretty_formatting() || self.is_json_table_loading();
+                                let selected = if has_json_table && json_mode == JsonBodyMode::Table
+                                {
+                                    2
+                                } else if self.pretty {
+                                    0
+                                } else {
+                                    1
+                                };
+                                let mut bar = TabBar::new("pretty-raw")
                                     .segmented()
                                     .xsmall()
                                     .selected_index(selected)
                                     .on_click(cx.listener(|this, ix: &usize, window, cx| {
-                                        if let ResponseState::Done { view, .. } = &mut this.response
-                                        {
-                                            if *ix == 0 {
-                                                view.media_mode = MediaViewMode::Preview;
-                                                this.md_scroll.set_offset(point(px(0.), px(0.)));
-                                                cx.notify();
-                                            } else {
-                                                view.media_mode = MediaViewMode::Source;
-                                                this.set_pretty(*ix == 1, window, cx);
-                                                cx.notify();
-                                            }
+                                        if *ix == 2 {
+                                            this.set_json_mode(JsonBodyMode::Table, window, cx);
+                                        } else {
+                                            this.set_json_mode(JsonBodyMode::Text, window, cx);
+                                            this.set_pretty(*ix == 0, window, cx);
                                         }
                                     }))
-                                    .child(tr!("media_view.preview_mode"))
                                     .child(tr!("media_view.pretty_mode"))
-                                    .child(tr!("media_view.raw_mode")),
-                            )
-                        } else {
-                            let selected = if media_mode == MediaViewMode::Preview {
-                                0
-                            } else {
-                                1
-                            };
-                            h.child(
-                                TabBar::new("image-media-mode")
-                                    .segmented()
-                                    .xsmall()
-                                    .selected_index(selected)
-                                    .on_click(cx.listener(|this, ix: &usize, _, cx| {
-                                        if let ResponseState::Done { view, .. } = &mut this.response
-                                        {
-                                            view.media_mode = if *ix == 0 {
-                                                MediaViewMode::Preview
-                                            } else {
-                                                MediaViewMode::Source
-                                            };
-                                            this.body_scroll.scroll_to_item(0, ScrollStrategy::Top);
-                                            this.md_scroll.set_offset(point(px(0.), px(0.)));
-                                            cx.notify();
-                                        }
-                                    }))
-                                    .child(tr!("media_view.preview_mode"))
-                                    .child(tr!("media_view.hex_mode")),
-                            )
-                        }
-                    })
-                    // 只有存在美化文本时才提供 Pretty/Raw(/Table) 切换（SSE 与 SVG 有独立段控）
-                    .when(has_pretty && !has_image && !sse_done, |h| {
-                        let formatting =
-                            self.is_pretty_formatting() || self.is_json_table_loading();
-                        let selected = if has_json_table && json_mode == JsonBodyMode::Table {
-                            2
-                        } else if self.pretty {
-                            0
-                        } else {
-                            1
-                        };
-                        let mut bar = TabBar::new("pretty-raw")
-                            .segmented()
-                            .xsmall()
-                            .selected_index(selected)
-                            .on_click(cx.listener(|this, ix: &usize, window, cx| {
-                                if *ix == 2 {
-                                    this.set_json_mode(JsonBodyMode::Table, window, cx);
-                                } else {
-                                    this.set_json_mode(JsonBodyMode::Text, window, cx);
-                                    this.set_pretty(*ix == 0, window, cx);
+                                    .child(tr!("media_view.raw_mode"));
+                                if has_json_table {
+                                    bar = bar.child(tr!("media_view.table_mode"));
                                 }
-                            }))
-                            .child(tr!("media_view.pretty_mode"))
-                            .child(tr!("media_view.raw_mode"));
-                        if has_json_table {
-                            bar = bar.child(tr!("media_view.table_mode"));
-                        }
-                        h.child(
-                            h_flex()
-                                .gap_1p5()
-                                .items_center()
-                                .when(formatting, |inner| {
-                                    inner.child(
-                                        h_flex()
-                                            .gap_1()
-                                            .items_center()
-                                            .text_xs()
-                                            .text_color(cx.theme().muted_foreground)
-                                            .child(crate::ui::animated_spinner(cx))
-                                            .child(tr!("response.formatting_pretty")),
-                                    )
-                                })
-                                .child(bar),
-                        )
-                    })
-                    .when(is_markdown, |h| {
-                        h.child(
-                            TabBar::new("md-raw")
-                                .segmented()
-                                .xsmall()
-                                .selected_index(if self.pretty { 0 } else { 1 })
-                                .on_click(cx.listener(|this, ix: &usize, window, cx| {
-                                    this.set_pretty(*ix == 0, window, cx)
-                                }))
-                                .child(tr!("response.markdown_mode"))
-                                .child(tr!("response.raw_mode")),
-                        )
-                    })
-                    .when(sse_done, |h| {
-                        h.child(
-                            h_flex()
-                                .gap_1p5()
-                                .items_center()
-                                .when(sse_text_mode, |inner| {
-                                    inner.child(
-                                        TabBar::new("sse-markdown-toggle")
-                                            .segmented()
-                                            .xsmall()
-                                            .selected_index(if self.sse_markdown { 0 } else { 1 })
-                                            .on_click(cx.listener(
-                                                |this, ix: &usize, window, cx| {
-                                                    this.set_done_sse_markdown(
-                                                        *ix == 0,
-                                                        window,
-                                                        cx,
-                                                    );
-                                                },
-                                            ))
-                                            .child(tr!("response.markdown_mode"))
-                                            .child(tr!("response.raw_mode")),
-                                    )
-                                })
-                                .child(
-                                    TabBar::new("sse-mode")
+                                h.child(
+                                    h_flex()
+                                        .gap_1p5()
+                                        .items_center()
+                                        .when(formatting, |inner| {
+                                            inner.child(
+                                                h_flex()
+                                                    .gap_1()
+                                                    .items_center()
+                                                    .text_xs()
+                                                    .text_color(cx.theme().muted_foreground)
+                                                    .child(crate::ui::animated_spinner(cx))
+                                                    .child(tr!("response.formatting_pretty")),
+                                            )
+                                        })
+                                        .child(bar),
+                                )
+                            })
+                            .when(is_markdown, |h| {
+                                h.child(
+                                    TabBar::new("md-raw")
                                         .segmented()
                                         .xsmall()
-                                        .selected_index(self.sse_mode.index())
+                                        .selected_index(if self.pretty { 0 } else { 1 })
                                         .on_click(cx.listener(|this, ix: &usize, window, cx| {
-                                            this.set_sse_mode(
-                                                SseBodyMode::from_index(*ix),
-                                                window,
-                                                cx,
-                                            )
+                                            this.set_pretty(*ix == 0, window, cx)
                                         }))
-                                        .children(SseBodyMode::ALL.iter().map(|m| m.label())),
-                                ),
-                        )
-                    }),
+                                        .child(tr!("response.markdown_mode"))
+                                        .child(tr!("response.raw_mode")),
+                                )
+                            })
+                            .when(sse_done, |h| {
+                                h.child(
+                                    h_flex()
+                                        .gap_1p5()
+                                        .items_center()
+                                        .when(sse_text_mode, |inner| {
+                                            inner.child(
+                                                TabBar::new("sse-markdown-toggle")
+                                                    .segmented()
+                                                    .xsmall()
+                                                    .selected_index(if self.sse_markdown {
+                                                        0
+                                                    } else {
+                                                        1
+                                                    })
+                                                    .on_click(cx.listener(
+                                                        |this, ix: &usize, window, cx| {
+                                                            this.set_done_sse_markdown(
+                                                                *ix == 0,
+                                                                window,
+                                                                cx,
+                                                            );
+                                                        },
+                                                    ))
+                                                    .child(tr!("response.markdown_mode"))
+                                                    .child(tr!("response.raw_mode")),
+                                            )
+                                        })
+                                        .child(
+                                            TabBar::new("sse-mode")
+                                                .segmented()
+                                                .xsmall()
+                                                .selected_index(self.sse_mode.index())
+                                                .on_click(cx.listener(
+                                                    |this, ix: &usize, window, cx| {
+                                                        this.set_sse_mode(
+                                                            SseBodyMode::from_index(*ix),
+                                                            window,
+                                                            cx,
+                                                        )
+                                                    },
+                                                ))
+                                                .children(
+                                                    SseBodyMode::ALL.iter().map(|m| m.label()),
+                                                ),
+                                        ),
+                                )
+                            }),
+                    ),
             )
             // 搜索提示原本挤在顶栏右侧（max_w_96），是把那一行撑爆的主因之一。
             // 挪成横幅后既不再抢顶栏的宽度，文字也不用截断了。
@@ -2197,10 +2285,50 @@ impl RequestTab {
                     Transition::new(motion.duration_normal).easing(motion.easing_enter.clone()),
                 )
                 .sample(window, cx);
-                // 耗时只写总数：分阶段的拆解在下方的时间轴里
-                let duration_view = div()
-                    .text_color(muted)
-                    .child(format_duration(view.meta.duration));
+                // 耗时只写总数；紧凑模式下隐藏了下方两行时间轴，点耗时弹出阶段瀑布 Popover。
+                let duration_view: AnyElement =
+                    if self.is_response_compact() && view.meta.timeline.is_some() {
+                        let tab = cx.entity().downgrade();
+                        let label = format_duration(view.meta.duration);
+                        Popover::new("compact-timeline-popover")
+                            .anchor(Anchor::TopLeft)
+                            .trigger(
+                                Button::new("compact-timeline-trigger")
+                                    .ghost()
+                                    .xsmall()
+                                    .label(label)
+                                    .dropdown_caret(true)
+                                    .accessibility_label(tr!("response.timeline_popover_aria"))
+                                    .tooltip(tr!("response.timeline_popover_aria")),
+                            )
+                            .content(move |_, _, cx| {
+                                let Some(tab) = tab.upgrade() else {
+                                    return div().into_any_element();
+                                };
+                                let t = tab.read(cx);
+                                let Some(timeline) = t.response.timeline() else {
+                                    return div().into_any_element();
+                                };
+                                let remote = match &t.response {
+                                    ResponseState::Done { view, .. } => view
+                                        .meta
+                                        .connection
+                                        .as_ref()
+                                        .and_then(|c| c.remote_addr.clone())
+                                        .map(SharedString::from),
+                                    _ => None,
+                                };
+                                crate::ui::timeline_view::render_timeline_popover_card(
+                                    timeline, None, remote, cx,
+                                )
+                            })
+                            .into_any_element()
+                    } else {
+                        div()
+                            .text_color(muted)
+                            .child(format_duration(view.meta.duration))
+                            .into_any_element()
+                    };
                 let tls = view.meta.connection.as_ref().and_then(|c| c.tls.clone());
                 h_flex()
                     .relative()

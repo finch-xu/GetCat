@@ -746,6 +746,11 @@ ops:
 response:
   filter_placeholder: JSONPath 过滤，例如 $.data[*].id
   filter_aria: 用 JSONPath 过滤响应
+  filter_toggle: 过滤
+  filter_toggle_tooltip: 展开或收起 JSONPath 过滤栏
+  maximize_pane: 放大响应
+  restore_pane: 还原编辑
+  timeline_popover_aria: 查看耗时阶段详情
   filter_result_aria: 过滤结果
   filter_matches: 命中 %{count} 项
   filter_error: JSONPath 有误：%{error}
@@ -1322,6 +1327,10 @@ ws:
   template_use_aria: 填入已保存的消息 %{name}
   template_delete_aria: 删除已保存的消息 %{name}
   composer_aria: WebSocket 消息
+  back_to_messages: 返回消息
+  collapse_composer: 收起输入区
+  expand_composer: 展开输入区
+  composer_collapsed_hint: 输入区已收起（草稿已保留）
   hint: 发送时展开 {{变量}}。WebSocket 不走代理，也不使用客户端证书。
   busy: 连接发送不过来，消息未发出
   status_idle: 未连接

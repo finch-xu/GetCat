@@ -746,6 +746,11 @@ ops:
 response:
   filter_placeholder: "JSONPath フィルター（例: $.data[*].id）"
   filter_aria: JSONPath でレスポンスを絞り込む
+  filter_toggle: フィルター
+  filter_toggle_tooltip: JSONPath フィルターバーを表示 / 非表示
+  maximize_pane: レスポンスを拡大
+  restore_pane: 編集に戻る
+  timeline_popover_aria: 所要時間の内訳を表示
   filter_result_aria: 絞り込み結果
   filter_matches: "%{count} 件一致"
   filter_error: "JSONPath が正しくありません: %{error}"
@@ -1322,6 +1327,10 @@ ws:
   template_use_aria: 保存済みメッセージ %{name} を入力
   template_delete_aria: 保存済みメッセージ %{name} を削除
   composer_aria: WebSocket メッセージ
+  back_to_messages: メッセージ一覧に戻る
+  collapse_composer: 入力欄を折りたたむ
+  expand_composer: 入力欄を展開
+  composer_collapsed_hint: 入力欄を折りたたみ中（下書きを保持）
   hint: 送信時に {{変数}} を展開します。WebSocket ではプロキシとクライアント証明書は使われません。
   busy: 送信が追いつかないため、メッセージは送信されませんでした
   status_idle: 未接続

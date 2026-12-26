@@ -20957,3 +20957,74 @@ fn auto_stacked_state_updates_on_narrow_pane_threshold(cx: &mut TestAppContext) 
         assert_eq!(t.effective_split(), SplitDirection::Horizontal);
     });
 }
+
+#[test]
+fn response_compact_and_protocol_detail_thresholds() {
+    use super::request_tab::{is_response_compact, is_response_narrow, use_detail_replace_mode};
+
+    assert!(!is_response_compact(0.));
+    assert!(is_response_compact(164.));
+    assert!(!is_response_compact(320.));
+
+    assert!(!is_response_narrow(0.));
+    assert!(is_response_narrow(480.));
+    assert!(!is_response_narrow(700.));
+
+    assert!(!use_detail_replace_mode(0.));
+    assert!(use_detail_replace_mode(180.));
+    assert!(!use_detail_replace_mode(320.));
+}
+
+#[gpui_kit::test]
+fn response_maximize_and_ws_compact_detail_preserve_state(cx: &mut TestAppContext) {
+    use getcat_core::ws::{WsDir, WsKind, WsMessage};
+
+    let cx = init(cx);
+    let tab = new_tab(cx);
+
+    // Compact response sizing and maximize toggle keep state intact.
+    cx.update(|_, cx| {
+        tab.update(cx, |t, cx| {
+            t.set_response_pane_size_for_test(720., 164.);
+            assert!(t.is_response_compact());
+            assert!(!t.is_response_narrow());
+            assert!(!t.response_maximized);
+            t.toggle_response_maximized(cx);
+            assert!(t.response_maximized);
+            t.toggle_response_maximized(cx);
+            assert!(!t.response_maximized);
+        });
+    });
+
+    // WebSocket compact detail + collapsible composer preserve draft text and row selection.
+    cx.update(|window, cx| {
+        tab.update(cx, |t, cx| {
+            let composer = t.ensure_ws_composer(window, cx);
+            composer.update(cx, |e, cx| e.set_value(r#"{"ping":"GetCat"}"#, window, cx));
+            t.ws_toggle_composer_collapsed(cx);
+            assert!(t.ws_composer_collapsed);
+            assert_eq!(
+                t.ws_composer.as_ref().unwrap().read(cx).text().to_string(),
+                r#"{"ping":"GetCat"}"#
+            );
+            t.ws.messages.push(WsMessage {
+                dir: WsDir::Received,
+                kind: WsKind::Text,
+                data: bytes::Bytes::from_static(br#"{"welcome":true}"#),
+                at_ms: 10,
+            });
+            t.ws_select(0, cx);
+            assert_eq!(t.ws.selected, Some(0));
+            assert!(t.ws_detail_open);
+            t.ws_back_to_list(cx);
+            assert!(!t.ws_detail_open);
+            assert_eq!(
+                t.ws.selected,
+                Some(0),
+                "returning to list should preserve row highlight"
+            );
+            t.ws_clear_selection(cx);
+            assert_eq!(t.ws.selected, None);
+        });
+    });
+}

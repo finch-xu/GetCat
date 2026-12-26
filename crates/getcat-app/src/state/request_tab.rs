@@ -441,6 +441,27 @@ pub(crate) fn url_bar_density_for(width: f32) -> UrlBarDensity {
     }
 }
 
+/// Below this measured response-pane height, hide the inline 2-line timeline strip and empty
+/// JSONPath filter bar so at least 4+ body lines stay visible on 800×520 windows.
+pub(crate) const RESPONSE_COMPACT_HEIGHT: f32 = 260.;
+/// Below this measured response-pane width, collapse verbose secondary labels (like "Save as Example").
+pub(crate) const RESPONSE_NARROW_WIDTH: f32 = 560.;
+/// Below this measured message-timeline height (WebSocket / MQTT / Socket.IO), opening a message
+/// replaces the timeline list in-place instead of splitting vertically and colliding with the composer.
+pub(crate) const PROTOCOL_COMPACT_TIMELINE_HEIGHT: f32 = 250.;
+
+pub(crate) fn is_response_compact(height: f32) -> bool {
+    height > 0. && height < RESPONSE_COMPACT_HEIGHT
+}
+
+pub(crate) fn is_response_narrow(width: f32) -> bool {
+    width > 0. && width < RESPONSE_NARROW_WIDTH
+}
+
+pub(crate) fn use_detail_replace_mode(height: f32) -> bool {
+    height > 0. && height < PROTOCOL_COMPACT_TIMELINE_HEIGHT
+}
+
 /// Bumped whenever something that counts as "running" starts or stops (a request goes in flight
 /// or finishes, a WebSocket / MCP session opens or closes, diagnostics start or stop). The
 /// workspace observes it to refresh the sidebar's running list and its elapsed-time ticker.
@@ -725,6 +746,13 @@ pub struct RequestTab {
     /// Read-only result viewer for the selected WebSocket message.
     pub ws_detail_viewer: ResultViewerState,
     pub ws_detail_mode: ViewMode,
+    /// Whether the WebSocket message detail pane is open (kept separate from `ws.selected` so
+    /// "Back to messages" in compact mode preserves the highlighted row in the list).
+    pub ws_detail_open: bool,
+    /// Whether the WebSocket composer editor is collapsed (draft text is preserved).
+    pub ws_composer_collapsed: bool,
+    /// Measured height of the WebSocket timeline/detail region; drives replace-list mode.
+    pub ws_timeline_height: Rc<Cell<f32>>,
     pub(crate) ws_detail_cache: RefCell<Option<(WsDetailKey, PreparedResult)>>,
     ws_detail_synced: Option<(Option<WsDetailKey>, bool)>,
     body_editor: Option<Entity<EditorState>>,
@@ -786,6 +814,12 @@ pub struct RequestTab {
     /// Width of the request pane card inside this tab; written during prepaint so section tabs
     /// can fold deterministically into a "More" menu when squeezed (e.g., side-by-side split).
     request_pane_width: Rc<Cell<f32>>,
+    /// Last measured `(width, height)` of the response pane card; drives compact layout mode.
+    response_pane_size: Rc<Cell<(f32, f32)>>,
+    /// When true, the HTTP response card expands to fill the tab while hiding the request card.
+    pub(crate) response_maximized: bool,
+    /// When true in compact response mode, keeps the empty JSONPath filter bar expanded.
+    pub(crate) filter_bar_expanded: bool,
     _subs: Vec<Subscription>,
 }
 
@@ -989,6 +1023,9 @@ impl RequestTab {
             ws_templates: Vec::new(),
             ws_detail_viewer,
             ws_detail_mode: ViewMode::Formatted,
+            ws_detail_open: false,
+            ws_composer_collapsed: false,
+            ws_timeline_height: Rc::new(Cell::new(0.)),
             ws_detail_cache: RefCell::new(None),
             ws_detail_synced: None,
             body_editor: None,
@@ -1023,6 +1060,9 @@ impl RequestTab {
             focus_handle: cx.focus_handle(),
             pane_width: Rc::new(Cell::new(0.)),
             request_pane_width: Rc::new(Cell::new(0.)),
+            response_pane_size: Rc::new(Cell::new((0., 0.))),
+            response_maximized: false,
+            filter_bar_expanded: false,
             _subs: subs,
         };
         let pool = cx.default_global::<super::buffer::ProtocolPool>();
@@ -4356,6 +4396,54 @@ impl RequestTab {
         self.request_pane_width.get()
     }
 
+    pub(crate) fn is_response_compact(&self) -> bool {
+        is_response_compact(self.response_pane_size.get().1)
+    }
+
+    pub(crate) fn is_response_narrow(&self) -> bool {
+        is_response_narrow(self.response_pane_size.get().0)
+    }
+
+    pub(crate) fn toggle_response_maximized(&mut self, cx: &mut Context<Self>) {
+        self.response_maximized = !self.response_maximized;
+        if self.response_maximized {
+            self.header_presets_open = false;
+        }
+        cx.notify();
+    }
+
+    /// Zero-size probe measuring the response pane card's width and height so compact mode
+    /// hides the 2-line timeline and empty filter bar when vertical space is tight.
+    pub(crate) fn measure_response_pane_size(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let size_cell = self.response_pane_size.clone();
+        let weak = cx.entity().downgrade();
+        canvas(
+            move |bounds, window, cx| {
+                let next = (bounds.size.width.into(), bounds.size.height.into());
+                let prev = size_cell.get();
+                let changed = is_response_compact(prev.1) != is_response_compact(next.1)
+                    || is_response_narrow(prev.0) != is_response_narrow(next.0);
+                size_cell.set(next);
+                if changed {
+                    let weak = weak.clone();
+                    window.defer(cx, move |_, cx| {
+                        let _ = weak.update(cx, |_, cx| cx.notify());
+                    });
+                }
+            },
+            |_, _, _, _| {},
+        )
+        .absolute()
+        .top_0()
+        .left_0()
+        .size_full()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_response_pane_size_for_test(&self, width: f32, height: f32) {
+        self.response_pane_size.set((width, height));
+    }
+
     #[cfg(test)]
     pub(crate) fn set_pane_width_for_test(&self, width: f32) {
         self.pane_width.set(width);
@@ -4439,13 +4527,15 @@ impl Render for RequestTab {
         // 请求 / 响应默认各占一半：两块面板都不给初始像素尺寸，而是把 flex-basis 压到 0，
         // 剩余空间由同为 flex-grow 1 的两者均分（basis 留 auto 时会按内容宽度分，不均）。
         // 首帧量到的尺寸会被 ResizableState 记下，之后拖动与等比缩放照旧。
+        // 垂直分栏下限放宽到 96 px，小窗口拖动分隔条时能为响应正文让出更多高度。
+        let horizontal = split == SplitDirection::Horizontal;
+        let min_extent = if horizontal { px(140.) } else { px(96.) };
         let half = || {
             resizable_panel()
                 .flex_basis(px(0.))
-                .size_range(px(140.)..px(4000.))
+                .size_range(min_extent..px(4000.))
         };
         // 两张卡片之间的缝（12 px）由各自朝对方那侧的半缝拼成，分栏手柄正好落在缝的中线上
-        let horizontal = split == SplitDirection::Horizontal;
         let first_gap = |d: Div| if horizontal { d.pr_1p5() } else { d.pb_1p5() };
         let second_gap = |d: Div| if horizontal { d.pl_1p5() } else { d.pt_1p5() };
         let main_content: AnyElement =
@@ -4581,6 +4671,14 @@ impl Render for RequestTab {
                                 ),
                             ),
                     )
+                    .into_any_element()
+            } else if self.response_maximized {
+                let response_pane = self.render_response_pane(window, cx);
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .min_w_0()
+                    .child(card(cx).relative().child(response_pane))
                     .into_any_element()
             } else {
                 let request_pane = self.render_request_pane(window, cx);
