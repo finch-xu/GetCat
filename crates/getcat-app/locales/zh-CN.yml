@@ -2597,6 +2597,7 @@ collab_tools_ui:
     copy_url: 复制 Mock 服务地址
     running_routes: "运行中 · %{count} 条路由"
     hit_log_title: "命中日志 (%{count})"
+    dropped_events: "已丢弃 %{count} 条"
     hit_log_aria: Mock 服务命中日志
     hit_log_empty: 尚未收到请求，请向上述 Mock 地址发送 HTTP 请求。
     unmatched: 未匹配 (404)
@@ -2610,6 +2611,8 @@ collab_tools_ui:
     list_aria: 已捕获 HTTP 请求列表
     empty: 尚未捕获流量，请将 HTTP_PROXY 指向上述地址以记录请求。
     tunnel_badge: 隧道
+    dropped_events: "已丢弃 %{count} 条"
+    body_omitted_badge: 已省略正文
     open_in_tab: 在标签页打开
     save_to_collection: 保存到集合
     saved: 已保存

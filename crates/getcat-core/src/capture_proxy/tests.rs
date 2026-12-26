@@ -381,3 +381,151 @@ async fn capture_proxy_streams_large_body_with_capped_preview_and_handles_unreac
 
     proxy.shutdown().await;
 }
+
+#[tokio::test]
+async fn capture_proxy_shutdown_reaps_keepalive_tunnel_and_allows_rapid_restart() {
+    // Upstream echo server that stays open indefinitely until closed.
+    let tunnel_target = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let target_addr = tunnel_target.local_addr().unwrap();
+    let _target_task = tokio::spawn(async move {
+        while let Ok((mut s, _)) = tunnel_target.accept().await {
+            tokio::spawn(async move {
+                let mut buf = [0u8; 256];
+                let _ = s.read(&mut buf).await;
+                tokio::time::sleep(Duration::from_secs(30)).await;
+            });
+        }
+    });
+
+    let origin = WireMockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/keep"))
+        .respond_with(ResponseTemplate::new(200).set_body_string("ok"))
+        .mount(&origin)
+        .await;
+
+    let (proxy, _events) = CaptureProxy::start(CaptureProxyConfig {
+        port: 0,
+        shutdown_grace: Duration::from_millis(120),
+        ..CaptureProxyConfig::default()
+    })
+    .await
+    .unwrap();
+    let proxy_addr = proxy.addr();
+
+    // 1. Open an HTTP/1.1 keep-alive connection and leave it idle.
+    let mut keep_alive = TcpStream::connect(proxy_addr).await.unwrap();
+    let req_raw = format!(
+        "GET {}/keep HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: keep-alive\r\n\r\n",
+        origin.uri()
+    );
+    keep_alive.write_all(req_raw.as_bytes()).await.unwrap();
+    let mut reader = BufReader::new(keep_alive);
+    let mut status_line = String::new();
+    reader.read_line(&mut status_line).await.unwrap();
+    assert!(status_line.contains("200"), "{status_line}");
+
+    // 2. Open an active CONNECT tunnel and keep it open.
+    let mut tunnel = TcpStream::connect(proxy_addr).await.unwrap();
+    let connect_req = format!("CONNECT {target_addr} HTTP/1.1\r\nHost: {target_addr}\r\n\r\n");
+    tunnel.write_all(connect_req.as_bytes()).await.unwrap();
+    let mut resp_buf = [0u8; 128];
+    let n = tunnel.read(&mut resp_buf).await.unwrap();
+    assert!(String::from_utf8_lossy(&resp_buf[..n]).contains("200"));
+    assert!(proxy.active_tasks() >= 2);
+
+    // Shutdown must reap both the idle keep-alive connection and active tunnel promptly.
+    let started = std::time::Instant::now();
+    proxy.shutdown().await;
+    assert!(
+        started.elapsed() < Duration::from_secs(2),
+        "shutdown should finish within grace window"
+    );
+
+    // Rapid restart on the exact same port succeeds cleanly.
+    let (proxy2, _events2) = CaptureProxy::start(CaptureProxyConfig {
+        port: proxy_addr.port(),
+        shutdown_grace: Duration::from_millis(100),
+        ..CaptureProxyConfig::default()
+    })
+    .await
+    .unwrap();
+    proxy2.shutdown().await;
+}
+
+#[tokio::test]
+async fn capture_proxy_omits_oversized_or_binary_drafts_and_counts_dropped_events() {
+    let origin = WireMockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/upload"))
+        .respond_with(ResponseTemplate::new(200).set_body_string("stored"))
+        .mount(&origin)
+        .await;
+
+    let (proxy, mut events) = CaptureProxy::start(CaptureProxyConfig {
+        port: 0,
+        max_draft_body_bytes: 64,
+        event_channel_capacity: 2,
+        shutdown_grace: Duration::from_millis(100),
+        ..CaptureProxyConfig::default()
+    })
+    .await
+    .unwrap();
+
+    let client = reqwest::Client::builder()
+        .proxy(reqwest::Proxy::http(proxy.proxy_url()).unwrap())
+        .build()
+        .unwrap();
+
+    // Oversized text body (> 64 bytes) omits draft and marks draft_body_omitted = true.
+    let big_body = "x".repeat(256);
+    let r1 = client
+        .post(format!("{}/upload", origin.uri()))
+        .body(big_body.clone())
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r1.status(), 200);
+    let ev1 = tokio::time::timeout(Duration::from_secs(2), events.recv())
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(ev1.draft.is_none());
+    assert!(ev1.draft_body_omitted);
+    assert_eq!(ev1.request_body_bytes, 256);
+
+    // Binary payload also omits draft without corrupting bytes via from_utf8_lossy.
+    let r2 = client
+        .post(format!("{}/upload", origin.uri()))
+        .header("Content-Type", "application/octet-stream")
+        .body(vec![0u8, 0xff, 0xfe, 0x01])
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r2.status(), 200);
+    let ev2 = tokio::time::timeout(Duration::from_secs(2), events.recv())
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(ev2.draft.is_none());
+    assert!(ev2.draft_body_omitted);
+    assert_eq!(ev2.request_body_bytes, 4);
+
+    // Flood without reading `events`: forwarding must never block and dropped_events must count.
+    for _ in 0..8 {
+        let r = client
+            .post(format!("{}/upload", origin.uri()))
+            .body("hi")
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(r.status(), 200);
+    }
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    assert!(
+        proxy.dropped_events() > 0,
+        "bounded channel must drop overflow events without blocking forwarding"
+    );
+
+    proxy.shutdown().await;
+}

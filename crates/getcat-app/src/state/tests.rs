@@ -19945,6 +19945,8 @@ fn unified_save_import_capture_guards_and_read_only_feedback(cx: &mut TestAppCon
                     response_body_preview: String::new(),
                     duration_ms: 12,
                     draft: Some(synthetic_secret_draft.clone()),
+                    draft_body_omitted: false,
+                    request_body_bytes: 0,
                 },
                 cx,
             );
@@ -20045,5 +20047,80 @@ fn unified_save_import_capture_guards_and_read_only_feedback(cx: &mut TestAppCon
             mock_sheet.read(cx).is_captured_saved(capture_id),
             "capture row must be marked saved once accepted"
         );
+    });
+}
+
+#[gpui_kit::test]
+fn mock_proxy_sheet_enforces_byte_budget_and_syncs_saved_markers_on_eviction(
+    cx: &mut TestAppContext,
+) {
+    use getcat_core::capture_proxy::CapturedExchange;
+    use getcat_core::model::{BodyKind, RawFormat};
+
+    let (cx, _store, _dir) = init_with_store(cx);
+    let ws = cx.update(|window, cx| cx.new(|cx| Workspace::new(window, cx)));
+    let sheet =
+        cx.update(|window, cx| ws.update(cx, |w, cx| w.ensure_mock_proxy_sheet(window, cx)));
+
+    cx.update(|_, cx| {
+        // Set a small 16 KiB budget and push 10 captured entries (~5 KiB each including struct size).
+        let budget = 16 * 1024;
+        sheet.update(cx, |s, cx| {
+            s.set_max_captured_bytes_for_test(budget);
+            let mut ids = Vec::new();
+            for i in 0..10 {
+                let id = Ulid::generate();
+                ids.push(id);
+                let ex = CapturedExchange {
+                    id,
+                    timestamp_ms: getcat_core::model::now_ms(),
+                    is_connect_tunnel: false,
+                    method: "POST".into(),
+                    url: format!("http://127.0.0.1/item/{i}"),
+                    request_headers: vec![],
+                    request_body_preview: String::new(),
+                    status: 200,
+                    response_headers: vec![],
+                    response_body_preview: String::new(),
+                    duration_ms: 5,
+                    draft: Some(RequestDraft {
+                        url: format!("http://127.0.0.1/item/{i}"),
+                        body: BodyKind::Raw {
+                            format: RawFormat::Text,
+                            text: "a".repeat(1200),
+                        },
+                        ..Default::default()
+                    }),
+                    draft_body_omitted: false,
+                    request_body_bytes: 1200,
+                };
+                s.push_captured_for_test(ex, cx);
+                s.mark_captured_saved(id, cx);
+            }
+            assert!(
+                s.captured_bytes() <= budget,
+                "retained bytes ({}) must stay within budget ({budget})",
+                s.captured_bytes()
+            );
+            assert!(
+                s.captured_len() < 10,
+                "older entries must be evicted under byte budget"
+            );
+            assert!(
+                s.saved_capture_ids_len() <= s.captured_len(),
+                "saved_capture_ids ({}) must never outgrow retained rows ({})",
+                s.saved_capture_ids_len(),
+                s.captured_len()
+            );
+            assert!(
+                !s.is_captured_saved(ids[0]),
+                "evicted row's saved marker must be cleaned up"
+            );
+
+            s.clear_captured_for_test(cx);
+            assert_eq!(s.captured_len(), 0);
+            assert_eq!(s.captured_bytes(), 0);
+            assert_eq!(s.saved_capture_ids_len(), 0);
+        });
     });
 }

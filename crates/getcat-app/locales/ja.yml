@@ -2597,6 +2597,7 @@ collab_tools_ui:
     copy_url: モックサーバー URL をコピー
     running_routes: "実行中 · %{count} ルート"
     hit_log_title: "ヒットログ (%{count})"
+    dropped_events: "%{count} 件ドロップ"
     hit_log_aria: モックサーバーヒットログ
     hit_log_empty: まだリクエストを受信していません。上記のモック URL に HTTP リクエストを送信してください。
     unmatched: 一致なし (404)
@@ -2610,6 +2611,8 @@ collab_tools_ui:
     list_aria: キャプチャ済み HTTP 通信一覧
     empty: まだ通信が記録されていません。上記のアドレスを HTTP_PROXY に設定してください。
     tunnel_badge: トンネル
+    dropped_events: "%{count} 件ドロップ"
+    body_omitted_badge: 本文省略
     open_in_tab: タブで開く
     save_to_collection: コレクションに保存
     saved: 保存済み

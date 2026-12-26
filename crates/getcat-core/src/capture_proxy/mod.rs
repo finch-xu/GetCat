@@ -4,11 +4,13 @@
 #[cfg(test)]
 mod tests;
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::convert::Infallible;
+use std::future::Future;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::pin::Pin;
-use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 use std::task::{Context, Poll};
 use std::time::{Duration, Instant};
 
@@ -24,8 +26,8 @@ use hyper::service::service_fn;
 use hyper_util::rt::TokioIo;
 use serde::{Deserialize, Serialize};
 use tokio::net::{TcpListener, TcpStream};
-use tokio::sync::{mpsc, oneshot};
-use tokio::task::JoinHandle;
+use tokio::sync::{Notify, mpsc, watch};
+use tokio::task::{AbortHandle, JoinHandle};
 use url::Url;
 
 use crate::model::{AuthConfig, BodyKind, KeyValue, Method, RawFormat, RequestDraft, Ulid, now_ms};
@@ -36,6 +38,14 @@ pub const DEFAULT_PROXY_PORT: u16 = 8888;
 pub const DEFAULT_MAX_PREVIEW_BYTES: usize = 64 * 1024;
 /// Default maximum inbound request body size buffered before forwarding.
 pub const DEFAULT_MAX_REQUEST_BODY_BYTES: usize = 16 * 1024 * 1024;
+/// Default maximum request body size embedded inside [`CapturedExchange::draft`].
+/// Larger or binary bodies keep a flagged summary (`draft = None`, `draft_body_omitted = true`)
+/// so the UI never replays truncated or corrupted payloads.
+pub const DEFAULT_MAX_DRAFT_BODY_BYTES: usize = 512 * 1024;
+/// Default capacity for the bounded capture event channel.
+pub const DEFAULT_EVENT_CHANNEL_CAPACITY: usize = 256;
+/// Default grace window given to active proxy connections/tunnels on shutdown before aborting.
+pub const DEFAULT_SHUTDOWN_GRACE: Duration = Duration::from_secs(2);
 
 /// Errors raised while configuring or starting [`CaptureProxy`].
 #[derive(Debug, thiserror::Error)]
@@ -61,6 +71,12 @@ pub struct CaptureProxyConfig {
     pub max_preview_bytes: usize,
     /// Maximum request body bytes accepted from proxy clients.
     pub max_request_body_bytes: usize,
+    /// Maximum request body bytes retained inside [`CapturedExchange::draft`].
+    pub max_draft_body_bytes: usize,
+    /// Bounded capacity of the observer event channel.
+    pub event_channel_capacity: usize,
+    /// Grace window for active connections/tunnels during shutdown before aborting.
+    pub shutdown_grace: Duration,
     /// Whether outbound HTTPS requests (when forwarded in plain HTTP proxy form) verify TLS certs.
     pub verify_tls: bool,
     /// Timeout for upstream connect / response headers.
@@ -73,6 +89,9 @@ impl Default for CaptureProxyConfig {
             port: DEFAULT_PROXY_PORT,
             max_preview_bytes: DEFAULT_MAX_PREVIEW_BYTES,
             max_request_body_bytes: DEFAULT_MAX_REQUEST_BODY_BYTES,
+            max_draft_body_bytes: DEFAULT_MAX_DRAFT_BODY_BYTES,
+            event_channel_capacity: DEFAULT_EVENT_CHANNEL_CAPACITY,
+            shutdown_grace: DEFAULT_SHUTDOWN_GRACE,
             verify_tls: true,
             request_timeout: Duration::from_secs(60),
         }
@@ -94,13 +113,164 @@ pub struct CapturedExchange {
     pub response_body_preview: String,
     pub duration_ms: u64,
     pub draft: Option<RequestDraft>,
+    /// True when the request body was omitted from `draft` (oversized or binary) so the UI does
+    /// not offer replaying a truncated or corrupted body.
+    #[serde(default)]
+    pub draft_body_omitted: bool,
+    /// Actual request body length in bytes forwarded by the proxy.
+    #[serde(default)]
+    pub request_body_bytes: u64,
 }
 
-/// Handle to a running [`CaptureProxy`]. Dropping the handle signals graceful shutdown.
+impl CapturedExchange {
+    /// Approximate heap byte footprint of this exchange (headers, previews, and stored draft).
+    pub fn estimated_bytes(&self) -> usize {
+        let mut total = std::mem::size_of::<Self>()
+            + self.method.len()
+            + self.url.len()
+            + self.request_body_preview.len()
+            + self.response_body_preview.len();
+        for (k, v) in &self.request_headers {
+            total = total.saturating_add(k.len() + v.len() + 32);
+        }
+        for (k, v) in &self.response_headers {
+            total = total.saturating_add(k.len() + v.len() + 32);
+        }
+        if let Some(draft) = &self.draft {
+            total = total.saturating_add(estimate_draft_bytes(draft));
+        }
+        total
+    }
+}
+
+fn estimate_draft_bytes(draft: &RequestDraft) -> usize {
+    let mut total = std::mem::size_of::<RequestDraft>() + draft.url.len();
+    for kv in &draft.params {
+        total = total.saturating_add(kv.key.len() + kv.value.len() + 32);
+    }
+    for kv in &draft.headers {
+        total = total.saturating_add(kv.key.len() + kv.value.len() + 32);
+    }
+    match &draft.body {
+        BodyKind::None => {}
+        BodyKind::Raw { text, .. } => total = total.saturating_add(text.len()),
+        BodyKind::FormUrlEncoded { fields } => {
+            for kv in fields {
+                total = total.saturating_add(kv.key.len() + kv.value.len() + 32);
+            }
+        }
+        BodyKind::FormData { fields } => {
+            for f in fields {
+                total = total.saturating_add(f.key.len() + 32);
+                if let crate::model::FormValue::Text { value } = &f.value {
+                    total = total.saturating_add(value.len());
+                }
+            }
+        }
+        BodyKind::Binary { path, content_type } => {
+            total = total.saturating_add(
+                path.as_os_str().len() + content_type.as_ref().map_or(0, String::len),
+            );
+        }
+        BodyKind::GraphQl {
+            query,
+            variables,
+            operation_name,
+        } => {
+            total = total.saturating_add(query.len() + variables.len() + operation_name.len());
+        }
+    }
+    total
+}
+
+/// Tracks child tasks (connections, tunnels, response forwarders) so completed tasks reap
+/// themselves immediately while shutdown can await drain and abort any stragglers.
+#[derive(Default)]
+struct TaskRegistry {
+    next_id: AtomicU64,
+    active: AtomicUsize,
+    handles: Mutex<HashMap<u64, AbortHandle>>,
+    drained: Notify,
+}
+
+impl TaskRegistry {
+    fn spawn<F>(self: &Arc<Self>, fut: F)
+    where
+        F: Future<Output = ()> + Send + 'static,
+    {
+        let id = self.next_id.fetch_add(1, Ordering::Relaxed);
+        self.active.fetch_add(1, Ordering::SeqCst);
+        let reg = Arc::clone(self);
+        let handle = tokio::spawn(async move {
+            let _guard = TaskGuard {
+                id,
+                registry: Arc::clone(&reg),
+            };
+            fut.await;
+        });
+        let abort = handle.abort_handle();
+        let mut map = self.handles.lock().unwrap_or_else(|e| e.into_inner());
+        if !handle.is_finished() {
+            map.insert(id, abort);
+        }
+    }
+
+    fn active_count(&self) -> usize {
+        self.active.load(Ordering::SeqCst)
+    }
+
+    fn abort_all(&self) {
+        let aborts: Vec<AbortHandle> = {
+            let mut map = self.handles.lock().unwrap_or_else(|e| e.into_inner());
+            map.drain().map(|(_, h)| h).collect()
+        };
+        for h in aborts {
+            h.abort();
+        }
+    }
+
+    async fn wait_drained(&self) {
+        loop {
+            let notified = self.drained.notified();
+            if self.active.load(Ordering::SeqCst) == 0 {
+                return;
+            }
+            notified.await;
+        }
+    }
+}
+
+struct TaskGuard {
+    id: u64,
+    registry: Arc<TaskRegistry>,
+}
+
+impl Drop for TaskGuard {
+    fn drop(&mut self) {
+        {
+            let mut map = self
+                .registry
+                .handles
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            map.remove(&self.id);
+        }
+        if self.registry.active.fetch_sub(1, Ordering::SeqCst) == 1 {
+            self.registry.drained.notify_waiters();
+        }
+    }
+}
+
+/// Handle to a running [`CaptureProxy`]. Dropping the handle signals graceful shutdown and reaps
+/// straggler tasks after `shutdown_grace`.
 pub struct CaptureProxyHandle {
     pub addr: SocketAddr,
-    shutdown: Option<oneshot::Sender<()>>,
+    shutdown: watch::Sender<bool>,
     join: Option<JoinHandle<()>>,
+    tasks: Arc<TaskRegistry>,
+    dropped_events: Arc<AtomicU64>,
+    shutdown_grace: Duration,
+    reaper_scheduled: bool,
 }
 
 impl CaptureProxyHandle {
@@ -114,18 +284,56 @@ impl CaptureProxyHandle {
         format!("http://{}", self.addr)
     }
 
-    /// Signals the accept loop to stop without awaiting task completion.
+    /// Number of captured events dropped because the bounded observer channel was full.
+    pub fn dropped_events(&self) -> u64 {
+        self.dropped_events.load(Ordering::Relaxed)
+    }
+
+    /// Shared counter of dropped observer events (can be read without holding the handle).
+    pub fn dropped_events_counter(&self) -> Arc<AtomicU64> {
+        Arc::clone(&self.dropped_events)
+    }
+
+    /// Number of currently live proxy connection/tunnel/forwarder tasks.
+    pub fn active_tasks(&self) -> usize {
+        self.tasks.active_count()
+    }
+
+    /// Signals shutdown to the accept loop and all child tasks without blocking.
     pub fn trigger_shutdown(&mut self) {
-        if let Some(tx) = self.shutdown.take() {
-            let _ = tx.send(());
+        let _ = self.shutdown.send(true);
+        if !self.reaper_scheduled {
+            self.reaper_scheduled = true;
+            let tasks = Arc::clone(&self.tasks);
+            let grace = self.shutdown_grace;
+            if let Ok(rt) = tokio::runtime::Handle::try_current() {
+                rt.spawn(async move {
+                    if tokio::time::timeout(grace, tasks.wait_drained())
+                        .await
+                        .is_err()
+                    {
+                        tasks.abort_all();
+                    }
+                });
+            }
         }
     }
 
-    /// Signals the accept loop to stop and awaits its termination.
+    /// Signals shutdown, awaits accept loop termination, gives active connections/tunnels up to
+    /// `shutdown_grace` to finish, then aborts any remaining tasks and awaits full drain.
     pub async fn shutdown(mut self) {
-        self.trigger_shutdown();
+        self.reaper_scheduled = true;
+        let _ = self.shutdown.send(true);
         if let Some(join) = self.join.take() {
             let _ = join.await;
+        }
+        if tokio::time::timeout(self.shutdown_grace, self.tasks.wait_drained())
+            .await
+            .is_err()
+        {
+            self.tasks.abort_all();
+            let _ =
+                tokio::time::timeout(Duration::from_millis(500), self.tasks.wait_drained()).await;
         }
     }
 }
@@ -143,13 +351,7 @@ impl CaptureProxy {
     /// Binds `127.0.0.1:<config.port>` and begins proxying and capturing traffic.
     pub async fn start(
         config: CaptureProxyConfig,
-    ) -> Result<
-        (
-            CaptureProxyHandle,
-            mpsc::UnboundedReceiver<CapturedExchange>,
-        ),
-        CaptureProxyError,
-    > {
+    ) -> Result<(CaptureProxyHandle, mpsc::Receiver<CapturedExchange>), CaptureProxyError> {
         // Always disable system proxy detection on the proxy's own outbound client to prevent
         // proxy loops when the user sets HTTP_PROXY to point at this server.
         let client = reqwest::Client::builder()
@@ -172,25 +374,34 @@ impl CaptureProxy {
             .local_addr()
             .map_err(CaptureProxyError::LocalAddr)?;
 
-        let (event_tx, event_rx) = mpsc::unbounded_channel();
-        let (shutdown_tx, mut shutdown_rx) = oneshot::channel();
+        let channel_cap = config.event_channel_capacity.max(1);
+        let shutdown_grace = config.shutdown_grace;
+        let (event_tx, event_rx) = mpsc::channel(channel_cap);
+        let (shutdown_tx, mut shutdown_rx) = watch::channel(false);
+        let tasks = Arc::new(TaskRegistry::default());
+        let dropped_events = Arc::new(AtomicU64::new(0));
         let state = Arc::new(ProxyState {
             client,
             config,
             event_tx,
+            dropped_events: Arc::clone(&dropped_events),
+            shutdown_rx: shutdown_rx.clone(),
+            tasks: Arc::clone(&tasks),
         });
 
         let join = tokio::spawn(async move {
             loop {
                 tokio::select! {
-                    _ = &mut shutdown_rx => {
+                    _ = wait_shutdown(&mut shutdown_rx) => {
                         break;
                     }
                     accepted = listener.accept() => {
                         match accepted {
                             Ok((stream, _peer)) => {
                                 let state = Arc::clone(&state);
-                                tokio::spawn(async move {
+                                let tasks = Arc::clone(&state.tasks);
+                                let mut conn_shutdown = state.shutdown_rx.clone();
+                                tasks.spawn(async move {
                                     let io = TokioIo::new(stream);
                                     let service = service_fn(move |req| {
                                         let state = Arc::clone(&state);
@@ -199,20 +410,30 @@ impl CaptureProxy {
                                         }
                                     });
                                     // `with_upgrades` is required for HTTP CONNECT tunneling.
-                                    if let Err(err) = http1::Builder::new()
+                                    let conn = http1::Builder::new()
                                         .preserve_header_case(true)
                                         .title_case_headers(true)
                                         .serve_connection(io, service)
-                                        .with_upgrades()
-                                        .await
-                                    {
+                                        .with_upgrades();
+                                    tokio::pin!(conn);
+                                    let res = tokio::select! {
+                                        res = &mut conn => res,
+                                        _ = wait_shutdown(&mut conn_shutdown) => {
+                                            conn.as_mut().graceful_shutdown();
+                                            conn.await
+                                        }
+                                    };
+                                    if let Err(err) = res {
                                         tracing::debug!("capture proxy connection closed: {err}");
                                     }
                                 });
                             }
                             Err(err) => {
                                 tracing::warn!("capture proxy accept error: {err}");
-                                tokio::time::sleep(Duration::from_millis(25)).await;
+                                tokio::select! {
+                                    _ = wait_shutdown(&mut shutdown_rx) => break,
+                                    _ = tokio::time::sleep(Duration::from_millis(25)) => {}
+                                }
                             }
                         }
                     }
@@ -222,17 +443,43 @@ impl CaptureProxy {
 
         let handle = CaptureProxyHandle {
             addr,
-            shutdown: Some(shutdown_tx),
+            shutdown: shutdown_tx,
             join: Some(join),
+            tasks,
+            dropped_events,
+            shutdown_grace,
+            reaper_scheduled: false,
         };
         Ok((handle, event_rx))
+    }
+}
+
+async fn wait_shutdown(rx: &mut watch::Receiver<bool>) {
+    if *rx.borrow() {
+        return;
+    }
+    while rx.changed().await.is_ok() {
+        if *rx.borrow() {
+            return;
+        }
     }
 }
 
 struct ProxyState {
     client: reqwest::Client,
     config: CaptureProxyConfig,
-    event_tx: mpsc::UnboundedSender<CapturedExchange>,
+    event_tx: mpsc::Sender<CapturedExchange>,
+    dropped_events: Arc<AtomicU64>,
+    shutdown_rx: watch::Receiver<bool>,
+    tasks: Arc<TaskRegistry>,
+}
+
+impl ProxyState {
+    fn emit_event(&self, event: CapturedExchange) {
+        if let Err(mpsc::error::TrySendError::Full(_)) = self.event_tx.try_send(event) {
+            self.dropped_events.fetch_add(1, Ordering::Relaxed);
+        }
+    }
 }
 
 type ProxyBody = BoxBody<Bytes, std::io::Error>;
@@ -307,7 +554,7 @@ async fn handle_connect_tunnel(
         Ok(Ok(stream)) => stream,
         Ok(Err(err)) => {
             let msg = format!("CONNECT upstream error: {err}");
-            let _ = state.event_tx.send(CapturedExchange {
+            state.emit_event(CapturedExchange {
                 id: Ulid::generate(),
                 timestamp_ms,
                 is_connect_tunnel: true,
@@ -320,12 +567,14 @@ async fn handle_connect_tunnel(
                 response_body_preview: msg.clone(),
                 duration_ms: started.elapsed().as_millis() as u64,
                 draft: None,
+                draft_body_omitted: false,
+                request_body_bytes: 0,
             });
             return error_response(StatusCode::BAD_GATEWAY, &msg);
         }
         Err(_) => {
             let msg = "CONNECT upstream timed out".to_string();
-            let _ = state.event_tx.send(CapturedExchange {
+            state.emit_event(CapturedExchange {
                 id: Ulid::generate(),
                 timestamp_ms,
                 is_connect_tunnel: true,
@@ -338,25 +587,33 @@ async fn handle_connect_tunnel(
                 response_body_preview: msg.clone(),
                 duration_ms: started.elapsed().as_millis() as u64,
                 draft: None,
+                draft_body_omitted: false,
+                request_body_bytes: 0,
             });
             return error_response(StatusCode::GATEWAY_TIMEOUT, &msg);
         }
     };
 
-    let event_tx = state.event_tx.clone();
-    tokio::spawn(async move {
-        let status = match hyper::upgrade::on(req).await {
-            Ok(upgraded) => {
-                let mut client_io = TokioIo::new(upgraded);
-                let _ = tokio::io::copy_bidirectional(&mut client_io, &mut upstream).await;
-                StatusCode::OK.as_u16()
-            }
-            Err(err) => {
-                tracing::debug!("CONNECT upgrade failed for {target}: {err}");
-                StatusCode::BAD_GATEWAY.as_u16()
-            }
+    let state_for_tunnel = Arc::clone(&state);
+    let mut shutdown_rx = state.shutdown_rx.clone();
+    state.tasks.spawn(async move {
+        let status = tokio::select! {
+            res = async {
+                match hyper::upgrade::on(req).await {
+                    Ok(upgraded) => {
+                        let mut client_io = TokioIo::new(upgraded);
+                        let _ = tokio::io::copy_bidirectional(&mut client_io, &mut upstream).await;
+                        StatusCode::OK.as_u16()
+                    }
+                    Err(err) => {
+                        tracing::debug!("CONNECT upgrade failed for {target}: {err}");
+                        StatusCode::BAD_GATEWAY.as_u16()
+                    }
+                }
+            } => res,
+            _ = wait_shutdown(&mut shutdown_rx) => StatusCode::OK.as_u16(),
         };
-        let _ = event_tx.send(CapturedExchange {
+        state_for_tunnel.emit_event(CapturedExchange {
             id: Ulid::generate(),
             timestamp_ms,
             is_connect_tunnel: true,
@@ -369,6 +626,8 @@ async fn handle_connect_tunnel(
             response_body_preview: String::new(),
             duration_ms: started.elapsed().as_millis() as u64,
             draft: None,
+            draft_body_omitted: false,
+            request_body_bytes: 0,
         });
     });
 
@@ -406,8 +665,15 @@ async fn handle_http_forward(
         }
     };
 
+    let request_body_bytes = req_body_bytes.len() as u64;
     let request_body_preview = format_preview(&req_body_bytes, state.config.max_preview_bytes);
-    let draft = build_request_draft(&method_str, &target_url, &cleaned_headers, &req_body_bytes);
+    let (draft, draft_body_omitted) = build_captured_draft(
+        &method_str,
+        &target_url,
+        &cleaned_headers,
+        &req_body_bytes,
+        state.config.max_draft_body_bytes,
+    );
 
     let outbound_method = match reqwest::Method::from_bytes(method_str.as_bytes()) {
         Ok(m) => m,
@@ -440,7 +706,7 @@ async fn handle_http_forward(
         Ok(resp) => resp,
         Err(err) => {
             let msg = format!("upstream request failed: {err}");
-            let _ = state.event_tx.send(CapturedExchange {
+            state.emit_event(CapturedExchange {
                 id: Ulid::generate(),
                 timestamp_ms,
                 is_connect_tunnel: false,
@@ -452,7 +718,9 @@ async fn handle_http_forward(
                 response_headers: Vec::new(),
                 response_body_preview: msg.clone(),
                 duration_ms: started.elapsed().as_millis() as u64,
-                draft: Some(draft),
+                draft,
+                draft_body_omitted,
+                request_body_bytes,
             });
             return error_response(StatusCode::BAD_GATEWAY, &msg);
         }
@@ -477,13 +745,21 @@ async fn handle_http_forward(
 
     let (chunk_tx, chunk_rx) = mpsc::channel::<Result<Frame<Bytes>, std::io::Error>>(16);
     let max_preview = state.config.max_preview_bytes;
-    let event_tx = state.event_tx.clone();
+    let state_for_stream = Arc::clone(&state);
+    let mut shutdown_rx = state.shutdown_rx.clone();
 
-    tokio::spawn(async move {
+    state.tasks.spawn(async move {
         let mut stream = upstream_resp.bytes_stream();
         let mut preview_buf: Vec<u8> = Vec::new();
 
-        while let Some(item) = stream.next().await {
+        loop {
+            let next_item = tokio::select! {
+                item = stream.next() => item,
+                _ = wait_shutdown(&mut shutdown_rx) => None,
+            };
+            let Some(item) = next_item else {
+                break;
+            };
             match item {
                 Ok(chunk) => {
                     if preview_buf.len() < max_preview {
@@ -503,7 +779,7 @@ async fn handle_http_forward(
         }
 
         let response_body_preview = format_preview(&preview_buf, max_preview);
-        let _ = event_tx.send(CapturedExchange {
+        state_for_stream.emit_event(CapturedExchange {
             id: Ulid::generate(),
             timestamp_ms,
             is_connect_tunnel: false,
@@ -515,7 +791,9 @@ async fn handle_http_forward(
             response_headers,
             response_body_preview,
             duration_ms: started.elapsed().as_millis() as u64,
-            draft: Some(draft),
+            draft,
+            draft_body_omitted,
+            request_body_bytes,
         });
     });
 
@@ -572,6 +850,63 @@ fn is_hop_by_hop_header(lower_name: &str) -> bool {
             lower_name,
             "connection" | "keep-alive" | "te" | "trailers" | "transfer-encoding" | "upgrade"
         )
+}
+
+/// Builds a [`RequestDraft`] when the captured body fits within `max_draft_body_bytes` and is
+/// valid text/form data; otherwise omits the draft (`(None, true)`) so callers retain a flagged
+/// summary without risking truncated or binary-corrupted replay.
+fn build_captured_draft(
+    method_str: &str,
+    target_url: &str,
+    cleaned_headers: &[(String, String)],
+    body_bytes: &[u8],
+    max_draft_body_bytes: usize,
+) -> (Option<RequestDraft>, bool) {
+    if !body_bytes.is_empty()
+        && (body_bytes.len() > max_draft_body_bytes || is_binary_body(body_bytes, cleaned_headers))
+    {
+        return (None, true);
+    }
+    (
+        Some(build_request_draft(
+            method_str,
+            target_url,
+            cleaned_headers,
+            body_bytes,
+        )),
+        false,
+    )
+}
+
+fn is_binary_body(body_bytes: &[u8], headers: &[(String, String)]) -> bool {
+    let mime = headers
+        .iter()
+        .find(|(k, _)| k.eq_ignore_ascii_case("content-type"))
+        .map(|(_, v)| {
+            v.split(';')
+                .next()
+                .unwrap_or("")
+                .trim()
+                .to_ascii_lowercase()
+        })
+        .unwrap_or_default();
+    if mime.starts_with("image/")
+        || mime.starts_with("audio/")
+        || mime.starts_with("video/")
+        || matches!(
+            mime.as_str(),
+            "application/octet-stream"
+                | "application/pdf"
+                | "application/zip"
+                | "application/gzip"
+                | "application/protobuf"
+                | "application/grpc"
+                | "multipart/form-data"
+        )
+    {
+        return true;
+    }
+    body_bytes.contains(&0) || std::str::from_utf8(body_bytes).is_err()
 }
 
 /// Builds a ready-to-save [`RequestDraft`] from a captured HTTP proxy request, splitting query

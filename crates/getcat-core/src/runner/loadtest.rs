@@ -107,18 +107,38 @@ pub async fn run_load_test(
     let started = Instant::now();
     let deadline = opts.duration.map(|d| started + d);
 
-    let mut handles = Vec::with_capacity(concurrency);
+    // Bridge the caller's `AtomicBool` cancel flag into a `watch` signal so workers abort
+    // in-flight HTTP requests immediately on cancel, and use `JoinSet` so dropping/aborting
+    // the parent future aborts all worker tasks automatically.
+    let (cancel_tx, cancel_rx) = tokio::sync::watch::channel(cancel.load(Ordering::Relaxed));
+    let cancel_for_poll = Arc::clone(&cancel);
+    let mut workers: tokio::task::JoinSet<WorkerStats> = tokio::task::JoinSet::new();
+    let cancel_watcher = tokio::spawn(async move {
+        while !cancel_for_poll.load(Ordering::Relaxed) {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        let _ = cancel_tx.send(true);
+    });
+    struct AbortOnDrop(tokio::task::AbortHandle);
+    impl Drop for AbortOnDrop {
+        fn drop(&mut self) {
+            self.0.abort();
+        }
+    }
+    let _watcher_guard = AbortOnDrop(cancel_watcher.abort_handle());
+
     for _ in 0..concurrency {
         let items = Arc::clone(&shared_items);
         let env = Arc::clone(&shared_env);
         let schemas = Arc::clone(&shared_schemas);
         let dispatched = Arc::clone(&dispatched);
         let cancel = Arc::clone(&cancel);
+        let mut cancel_rx = cancel_rx.clone();
 
-        handles.push(tokio::spawn(async move {
+        workers.spawn(async move {
             let mut stats = WorkerStats::default();
             loop {
-                if cancel.load(Ordering::Relaxed) {
+                if cancel.load(Ordering::Relaxed) || *cancel_rx.borrow() {
                     break;
                 }
                 if let Some(end) = deadline
@@ -147,16 +167,36 @@ pub async fn run_load_test(
                     schema,
                 );
 
+                let cancelled = async {
+                    if *cancel_rx.borrow() {
+                        return;
+                    }
+                    while cancel_rx.changed().await.is_ok() {
+                        if *cancel_rx.borrow() {
+                            return;
+                        }
+                    }
+                    std::future::pending::<()>().await;
+                };
+
                 let exec = if let Some(end) = deadline {
                     let Some(remaining) = end.checked_duration_since(Instant::now()) else {
                         break;
                     };
-                    match tokio::time::timeout(remaining, exec_fut).await {
-                        Ok(out) => out,
-                        Err(_) => break,
+                    tokio::select! {
+                        biased;
+                        _ = cancelled => break,
+                        res = tokio::time::timeout(remaining, exec_fut) => match res {
+                            Ok(out) => out,
+                            Err(_) => break,
+                        }
                     }
                 } else {
-                    exec_fut.await
+                    tokio::select! {
+                        biased;
+                        _ = cancelled => break,
+                        out = exec_fut => out,
+                    }
                 };
 
                 let mut result = exec.result;
@@ -180,7 +220,7 @@ pub async fn run_load_test(
                 }
             }
             stats
-        }));
+        });
     }
 
     let mut all_latencies = Vec::new();
@@ -190,8 +230,8 @@ pub async fn run_load_test(
     let mut status_counts: BTreeMap<u16, u64> = BTreeMap::new();
     let mut error_counts: BTreeMap<String, u64> = BTreeMap::new();
 
-    for handle in handles {
-        if let Ok(stats) = handle.await {
+    while let Some(res) = workers.join_next().await {
+        if let Ok(stats) = res {
             all_latencies.extend(stats.latencies);
             succeeded = succeeded.saturating_add(stats.succeeded);
             failed = failed.saturating_add(stats.failed);
@@ -785,6 +825,119 @@ mod tests {
         assert!(!summary.error_counts.is_empty());
         let json = to_json(&summary);
         assert!(!json.contains("super-secret-val"), "{json}");
+    }
+
+    #[tokio::test]
+    async fn load_test_cancels_slow_in_flight_requests_and_streams_body_count() {
+        use crate::model::{AssertOp, PostOp, PostOpKind, ResponseSource};
+
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/slow"))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .set_delay(Duration::from_secs(5))
+                    .set_body_string("delayed"),
+            )
+            .mount(&server)
+            .await;
+        let payload = "0123456789abcdef".repeat(64); // 1024 bytes
+        Mock::given(method("GET"))
+            .and(path("/fast"))
+            .respond_with(ResponseTemplate::new(200).set_body_string(payload.clone()))
+            .mount(&server)
+            .await;
+
+        // 1. Mid-flight cancel aborts slow 5s requests in well under 1s.
+        let slow_item = RunItem {
+            id: Ulid::generate(),
+            name: "Slow".into(),
+            draft: RequestDraft {
+                url: format!("{}/slow", server.uri()),
+                ..Default::default()
+            },
+            folder: None,
+        };
+        let cancel = Arc::new(AtomicBool::new(false));
+        let cancel_trigger = Arc::clone(&cancel);
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(80)).await;
+            cancel_trigger.store(true, Ordering::Relaxed);
+        });
+        let started = Instant::now();
+        let _ = run_load_test(
+            &[slow_item],
+            &LoadTestOptions {
+                concurrency: 4,
+                total_requests: Some(20),
+                duration: None,
+            },
+            &test_env(),
+            cancel,
+        )
+        .await;
+        assert!(
+            started.elapsed() < Duration::from_secs(1),
+            "mid-flight load test cancel must abort slow requests promptly: {:?}",
+            started.elapsed()
+        );
+
+        // 2. Streaming count-only mode (no post_ops) counts exact bytes received;
+        //    body-dependent post_ops still receive the full body and pass assertions.
+        let fast_no_ops = RunItem {
+            id: Ulid::generate(),
+            name: "FastNoOps".into(),
+            draft: RequestDraft {
+                url: format!("{}/fast", server.uri()),
+                ..Default::default()
+            },
+            folder: None,
+        };
+        let sum_stream = run_load_test(
+            &[fast_no_ops],
+            &LoadTestOptions {
+                concurrency: 2,
+                total_requests: Some(4),
+                duration: None,
+            },
+            &test_env(),
+            Arc::new(AtomicBool::new(false)),
+        )
+        .await;
+        assert_eq!(sum_stream.succeeded, 4);
+        assert_eq!(sum_stream.bytes_received, (payload.len() as u64) * 4);
+
+        let mut body_draft = RequestDraft {
+            url: format!("{}/fast", server.uri()),
+            ..Default::default()
+        };
+        body_draft.post_ops.push(PostOp {
+            enabled: true,
+            kind: PostOpKind::Assert {
+                subject: ResponseSource::BodyText,
+                op: AssertOp::Contains,
+                expected: "0123456789abcdef".into(),
+            },
+        });
+        let fast_with_assert = RunItem {
+            id: Ulid::generate(),
+            name: "FastAssert".into(),
+            draft: body_draft,
+            folder: None,
+        };
+        let sum_assert = run_load_test(
+            &[fast_with_assert],
+            &LoadTestOptions {
+                concurrency: 2,
+                total_requests: Some(2),
+                duration: None,
+            },
+            &test_env(),
+            Arc::new(AtomicBool::new(false)),
+        )
+        .await;
+        assert_eq!(sum_assert.succeeded, 2);
+        assert_eq!(sum_assert.failed, 0);
     }
 
     #[test]

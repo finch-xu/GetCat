@@ -12,8 +12,9 @@ use crate::folders::effective::compose_with_globals;
 use crate::grpc::{self, GrpcCallRequest, GrpcSchema};
 use crate::http::{self, HttpResponse, RequestError};
 use crate::model::{
-    ApiKeyLocation, AuthConfig, KeyValue, Method, PostOp, PostOpKind, PreOp, PreOpKind,
-    ProxySettings, RequestDraft, RequestKind, ResponseMeta, Ulid, Variable, VariableSets,
+    ApiKeyLocation, AssertOp, AuthConfig, KeyValue, Method, PostOp, PostOpKind, PreOp, PreOpKind,
+    ProxySettings, RequestDraft, RequestKind, ResponseMeta, ResponseSource, Ulid, Variable,
+    VariableSets,
 };
 use crate::ops::{self, OpFailure, OpOutcome, PostReport};
 use crate::pipeline;
@@ -409,6 +410,28 @@ pub(crate) async fn execute_item(
     }
 }
 
+fn post_op_needs_body(op: &PostOp) -> bool {
+    if !op.enabled {
+        return false;
+    }
+    let source = match &op.kind {
+        PostOpKind::Extract { source, .. } => source,
+        PostOpKind::Assert { subject, op, .. } => {
+            if matches!(op, AssertOp::JsonSchema) {
+                return true;
+            }
+            subject
+        }
+    };
+    matches!(
+        source,
+        ResponseSource::JsonPath { .. }
+            | ResponseSource::BodyText
+            | ResponseSource::Regex { .. }
+            | ResponseSource::XPath { .. }
+    )
+}
+
 #[allow(clippy::too_many_arguments)]
 async fn execute_http_item(
     item: &RunItem,
@@ -501,17 +524,28 @@ async fn execute_http_item(
         }
     };
     let sent = Instant::now();
-    let outcome = http::execute(&client, req, None).await;
+    let needs_body = !post_scripts.is_empty() || post_ops.iter().any(post_op_needs_body);
+    let outcome: Result<(ResponseMeta, Option<crate::http::BodyStore>), RequestError> =
+        if needs_body {
+            http::execute(&client, req, None)
+                .await
+                .map(|HttpResponse { meta, body }| (meta, Some(body)))
+        } else {
+            http::execute_count_body(&client, req)
+                .await
+                .map(|meta| (meta, None))
+        };
     let elapsed = sent.elapsed();
     let latency_ms = elapsed.as_secs_f64() * 1000.0;
     result.duration_ms = elapsed.as_millis() as u64;
     let mut next_request = None;
     match outcome {
-        Ok(HttpResponse { meta, body }) => {
+        Ok((meta, body)) => {
             result.status = Some(meta.status);
             result.body_len = Some(meta.body_len);
+            let body_mem = body.as_ref().and_then(|b| b.memory());
             let mut report = if post_ops.iter().any(|o| o.enabled) {
-                ops::run_post_ops(&post_ops, &meta, body.memory())
+                ops::run_post_ops(&post_ops, &meta, body_mem)
             } else {
                 PostReport::default()
             };
@@ -522,7 +556,7 @@ async fn execute_http_item(
                 let script_report = script::run_post_scripts(
                     &post_scripts,
                     &meta,
-                    body.memory(),
+                    body_mem,
                     sets_snapshot,
                     &chain,
                     sets_snapshot.active_environment,

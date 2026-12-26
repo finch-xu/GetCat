@@ -2597,6 +2597,7 @@ collab_tools_ui:
     copy_url: 複製 Mock 伺服器網址
     running_routes: "執行中 · %{count} 條路由"
     hit_log_title: "命中日誌 (%{count})"
+    dropped_events: "已略過 %{count} 筆"
     hit_log_aria: Mock 伺服器命中日誌
     hit_log_empty: 尚未收到請求，請向上述 Mock 網址發送 HTTP 請求。
     unmatched: 未比對 (404)
@@ -2610,6 +2611,8 @@ collab_tools_ui:
     list_aria: 已擷取 HTTP 請求清單
     empty: 尚未擷取流量，請將 HTTP_PROXY 指向上述位址以記錄請求。
     tunnel_badge: 通道
+    dropped_events: "已略過 %{count} 筆"
+    body_omitted_badge: 已省略本文
     open_in_tab: 在分頁開啟
     save_to_collection: 儲存到集合
     saved: 已儲存

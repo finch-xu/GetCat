@@ -2597,6 +2597,7 @@ collab_tools_ui:
     copy_url: Copiar URL del servidor mock
     running_routes: "Activo · %{count} rutas"
     hit_log_title: "Registro de accesos (%{count})"
+    dropped_events: "%{count} descartados"
     hit_log_aria: Registro de accesos del servidor mock
     hit_log_empty: Aún no se han recibido solicitudes. Envía solicitudes HTTP a la URL mock superior.
     unmatched: Sin coincidencia (404)
@@ -2610,6 +2611,8 @@ collab_tools_ui:
     list_aria: Intercambios HTTP capturados
     empty: Aún no se ha capturado tráfico. Configura HTTP_PROXY con la dirección superior para registrar solicitudes.
     tunnel_badge: Túnel
+    dropped_events: "%{count} descartados"
+    body_omitted_badge: Cuerpo omitido
     open_in_tab: Abrir en pestaña
     save_to_collection: Guardar en colección
     saved: Guardado

@@ -5,7 +5,9 @@
 //! Workspace supplies the current saved requests when starting the mock server and handles
 //! "Open in Tab" / "Save to Collection" events for captured proxy requests.
 
-use std::collections::HashSet;
+use std::collections::{HashSet, VecDeque};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use getcat_core::capture_proxy::{
@@ -40,6 +42,12 @@ use crate::ui::{badge_color, format_duration, format_history_time, status_color}
 pub const MOCK_PROXY_SHEET_WIDTH: f32 = 560.;
 
 const MAX_LOG_ENTRIES: usize = 500;
+/// Maximum retained byte budget across all captured exchanges in the UI list (headers, previews,
+/// and stored drafts combined). Whichever limit (`MAX_LOG_ENTRIES` or `MAX_CAPTURED_BYTES`) is
+/// reached first triggers oldest-entry eviction.
+pub(crate) const MAX_CAPTURED_BYTES: usize = 64 * 1024 * 1024;
+/// Maximum events drained per UI batch so bursts cannot stall frame rendering.
+const MAX_EVENT_BATCH: usize = 64;
 const COPY_FEEDBACK_DURATION: Duration = Duration::from_secs(2);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -70,25 +78,37 @@ pub struct MockProxySheet {
     selected_folder: Option<Ulid>,
     mock_port_input: Entity<InputState>,
     mock_starting: bool,
+    mock_stopping: bool,
     mock_handle: Option<MockServerHandle>,
     mock_url: Option<String>,
     mock_route_count: usize,
     mock_error: Option<SharedString>,
-    mock_hits: Vec<MockHitEvent>,
+    mock_hits: VecDeque<MockHitEvent>,
+    mock_dropped_counter: Option<Arc<AtomicU64>>,
+    mock_dropped_events: u64,
+    mock_list_scroll: UniformListScrollHandle,
     mock_copied: bool,
     mock_copy_gen: u64,
     mock_task: Option<Task<()>>,
+    mock_stop_task: Option<Task<()>>,
     // Capture proxy state
     proxy_port_input: Entity<InputState>,
     proxy_starting: bool,
+    proxy_stopping: bool,
     proxy_handle: Option<CaptureProxyHandle>,
     proxy_url: Option<String>,
     proxy_error: Option<SharedString>,
-    captured: Vec<CapturedExchange>,
+    captured: VecDeque<CapturedExchange>,
+    captured_bytes: usize,
+    max_captured_bytes: usize,
+    proxy_dropped_counter: Option<Arc<AtomicU64>>,
+    proxy_dropped_events: u64,
+    proxy_list_scroll: UniformListScrollHandle,
     saved_capture_ids: HashSet<Ulid>,
     proxy_copied: bool,
     proxy_copy_gen: u64,
     proxy_task: Option<Task<()>>,
+    proxy_stop_task: Option<Task<()>>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -127,24 +147,36 @@ impl MockProxySheet {
             selected_folder: None,
             mock_port_input,
             mock_starting: false,
+            mock_stopping: false,
             mock_handle: None,
             mock_url: None,
             mock_route_count: 0,
             mock_error: None,
-            mock_hits: Vec::new(),
+            mock_hits: VecDeque::new(),
+            mock_dropped_counter: None,
+            mock_dropped_events: 0,
+            mock_list_scroll: UniformListScrollHandle::new(),
             mock_copied: false,
             mock_copy_gen: 0,
             mock_task: None,
+            mock_stop_task: None,
             proxy_port_input,
             proxy_starting: false,
+            proxy_stopping: false,
             proxy_handle: None,
             proxy_url: None,
             proxy_error: None,
-            captured: Vec::new(),
+            captured: VecDeque::new(),
+            captured_bytes: 0,
+            max_captured_bytes: MAX_CAPTURED_BYTES,
+            proxy_dropped_counter: None,
+            proxy_dropped_events: 0,
+            proxy_list_scroll: UniformListScrollHandle::new(),
             saved_capture_ids: HashSet::new(),
             proxy_copied: false,
             proxy_copy_gen: 0,
             proxy_task: None,
+            proxy_stop_task: None,
             _subscriptions: subs,
         };
         sheet.refresh_folders(window, cx);
@@ -180,7 +212,7 @@ impl MockProxySheet {
 
     /// Starts the local HTTP mock server compiled against the latest saved requests.
     pub fn start_mock(&mut self, saved: &[SavedRequest], cx: &mut Context<Self>) {
-        if self.mock_starting || self.mock_handle.is_some() {
+        if self.mock_starting || self.mock_stopping || self.mock_handle.is_some() {
             return;
         }
         let port_str = self.mock_port_input.read(cx).value();
@@ -207,6 +239,8 @@ impl MockProxySheet {
 
         self.mock_starting = true;
         self.mock_error = None;
+        self.mock_dropped_events = 0;
+        self.mock_dropped_counter = None;
         cx.notify();
 
         let start_fut = Tokio::spawn_result(cx, async move {
@@ -219,10 +253,12 @@ impl MockProxySheet {
             let rx = match started {
                 Ok((handle, rx)) => {
                     let url = handle.url();
+                    let dropped_counter = handle.dropped_events_counter();
                     let ok = this.update(cx, |s, cx| {
                         s.mock_starting = false;
                         s.mock_url = Some(url);
                         s.mock_route_count = route_count;
+                        s.mock_dropped_counter = Some(dropped_counter);
                         s.mock_handle = Some(handle);
                         s.mock_error = None;
                         cx.notify();
@@ -246,15 +282,21 @@ impl MockProxySheet {
             let mut rx = rx;
             while let Some(first) = rx.recv().await {
                 let mut batch = vec![first];
-                while let Ok(ev) = rx.try_recv() {
-                    batch.push(ev);
+                while batch.len() < MAX_EVENT_BATCH {
+                    match rx.try_recv() {
+                        Ok(ev) => batch.push(ev),
+                        Err(_) => break,
+                    }
                 }
                 let alive = this.update(cx, |s, cx| {
                     for ev in batch {
-                        s.mock_hits.insert(0, ev);
+                        s.mock_hits.push_front(ev);
+                        if s.mock_hits.len() > MAX_LOG_ENTRIES {
+                            s.mock_hits.pop_back();
+                        }
                     }
-                    if s.mock_hits.len() > MAX_LOG_ENTRIES {
-                        s.mock_hits.truncate(MAX_LOG_ENTRIES);
+                    if let Some(counter) = &s.mock_dropped_counter {
+                        s.mock_dropped_events = counter.load(Ordering::Relaxed);
                     }
                     cx.notify();
                 });
@@ -268,17 +310,28 @@ impl MockProxySheet {
     pub fn stop_mock(&mut self, cx: &mut Context<Self>) {
         self.mock_starting = false;
         self.mock_task = None;
-        if let Some(mut handle) = self.mock_handle.take() {
-            handle.trigger_shutdown();
-        }
         self.mock_url = None;
         self.mock_route_count = 0;
         self.mock_copied = false;
+        if let Some(handle) = self.mock_handle.take() {
+            self.mock_stopping = true;
+            let stop_fut = Tokio::spawn(cx, async move {
+                handle.shutdown().await;
+            });
+            self.mock_stop_task = Some(cx.spawn(async move |this, cx| {
+                let _ = stop_fut.await;
+                let _ = this.update(cx, |s, cx| {
+                    s.mock_stopping = false;
+                    s.mock_stop_task = None;
+                    cx.notify();
+                });
+            }));
+        }
         cx.notify();
     }
 
     pub fn start_proxy(&mut self, cx: &mut Context<Self>) {
-        if self.proxy_starting || self.proxy_handle.is_some() {
+        if self.proxy_starting || self.proxy_stopping || self.proxy_handle.is_some() {
             return;
         }
         let port_str = self.proxy_port_input.read(cx).value();
@@ -294,6 +347,8 @@ impl MockProxySheet {
 
         self.proxy_starting = true;
         self.proxy_error = None;
+        self.proxy_dropped_events = 0;
+        self.proxy_dropped_counter = None;
         cx.notify();
 
         let start_fut = Tokio::spawn_result(cx, async move {
@@ -306,9 +361,11 @@ impl MockProxySheet {
             let rx = match started {
                 Ok((handle, rx)) => {
                     let url = handle.proxy_url();
+                    let dropped_counter = handle.dropped_events_counter();
                     let ok = this.update(cx, |s, cx| {
                         s.proxy_starting = false;
                         s.proxy_url = Some(url);
+                        s.proxy_dropped_counter = Some(dropped_counter);
                         s.proxy_handle = Some(handle);
                         s.proxy_error = None;
                         cx.notify();
@@ -332,15 +389,18 @@ impl MockProxySheet {
             let mut rx = rx;
             while let Some(first) = rx.recv().await {
                 let mut batch = vec![first];
-                while let Ok(ev) = rx.try_recv() {
-                    batch.push(ev);
+                while batch.len() < MAX_EVENT_BATCH {
+                    match rx.try_recv() {
+                        Ok(ev) => batch.push(ev),
+                        Err(_) => break,
+                    }
                 }
                 let alive = this.update(cx, |s, cx| {
                     for ev in batch {
-                        s.captured.insert(0, ev);
+                        s.push_captured(ev);
                     }
-                    if s.captured.len() > MAX_LOG_ENTRIES {
-                        s.captured.truncate(MAX_LOG_ENTRIES);
+                    if let Some(counter) = &s.proxy_dropped_counter {
+                        s.proxy_dropped_events = counter.load(Ordering::Relaxed);
                     }
                     cx.notify();
                 });
@@ -354,12 +414,72 @@ impl MockProxySheet {
     pub fn stop_proxy(&mut self, cx: &mut Context<Self>) {
         self.proxy_starting = false;
         self.proxy_task = None;
-        if let Some(mut handle) = self.proxy_handle.take() {
-            handle.trigger_shutdown();
-        }
         self.proxy_url = None;
         self.proxy_copied = false;
+        if let Some(handle) = self.proxy_handle.take() {
+            self.proxy_stopping = true;
+            let stop_fut = Tokio::spawn(cx, async move {
+                handle.shutdown().await;
+            });
+            self.proxy_stop_task = Some(cx.spawn(async move |this, cx| {
+                let _ = stop_fut.await;
+                let _ = this.update(cx, |s, cx| {
+                    s.proxy_stopping = false;
+                    s.proxy_stop_task = None;
+                    cx.notify();
+                });
+            }));
+        }
         cx.notify();
+    }
+
+    fn push_captured(&mut self, ev: CapturedExchange) {
+        let entry_bytes = ev.estimated_bytes();
+        self.captured.push_front(ev);
+        self.captured_bytes = self.captured_bytes.saturating_add(entry_bytes);
+        while self.captured.len() > MAX_LOG_ENTRIES
+            || (self.captured.len() > 1 && self.captured_bytes > self.max_captured_bytes)
+        {
+            if let Some(evicted) = self.captured.pop_back() {
+                self.captured_bytes = self
+                    .captured_bytes
+                    .saturating_sub(evicted.estimated_bytes());
+                self.saved_capture_ids.remove(&evicted.id);
+            } else {
+                break;
+            }
+        }
+    }
+
+    fn clear_captured(&mut self, cx: &mut Context<Self>) {
+        self.captured.clear();
+        self.captured_bytes = 0;
+        self.saved_capture_ids.clear();
+        self.proxy_dropped_events = 0;
+        cx.notify();
+    }
+
+    fn open_captured_by_id(&self, id: Ulid, cx: &mut Context<Self>) {
+        if let Some(draft) = self
+            .captured
+            .iter()
+            .find(|ex| ex.id == id)
+            .and_then(|ex| ex.draft.clone())
+        {
+            cx.emit(MockProxySheetEvent::OpenCapturedDraft(draft));
+        }
+    }
+
+    fn save_captured_by_id(&self, id: Ulid, cx: &mut Context<Self>) {
+        if self.saved_capture_ids.contains(&id) {
+            return;
+        }
+        if let Some(ex) = self.captured.iter().find(|ex| ex.id == id)
+            && let Some(draft) = ex.draft.clone()
+        {
+            let name = captured_request_name(&ex.method, &ex.url);
+            cx.emit(MockProxySheetEvent::SaveCapturedDraft { id, name, draft });
+        }
     }
 
     /// Stops workspace-bound servers before switching away from the current workspace.
@@ -381,9 +501,34 @@ impl MockProxySheet {
     }
 
     #[cfg(test)]
+    pub fn captured_len(&self) -> usize {
+        self.captured.len()
+    }
+
+    #[cfg(test)]
+    pub fn captured_bytes(&self) -> usize {
+        self.captured_bytes
+    }
+
+    #[cfg(test)]
+    pub fn saved_capture_ids_len(&self) -> usize {
+        self.saved_capture_ids.len()
+    }
+
+    #[cfg(test)]
+    pub fn set_max_captured_bytes_for_test(&mut self, limit: usize) {
+        self.max_captured_bytes = limit;
+    }
+
+    #[cfg(test)]
     pub fn push_captured_for_test(&mut self, exchange: CapturedExchange, cx: &mut Context<Self>) {
-        self.captured.insert(0, exchange);
+        self.push_captured(exchange);
         cx.notify();
+    }
+
+    #[cfg(test)]
+    pub fn clear_captured_for_test(&mut self, cx: &mut Context<Self>) {
+        self.clear_captured(cx);
     }
 
     /// Clears captured exchanges, mock hit logs, and saved markers after reloading a new workspace.
@@ -391,8 +536,13 @@ impl MockProxySheet {
         self.stop_mock(cx);
         self.stop_proxy(cx);
         self.mock_hits.clear();
+        self.mock_dropped_events = 0;
+        self.mock_dropped_counter = None;
         self.mock_error = None;
         self.captured.clear();
+        self.captured_bytes = 0;
+        self.proxy_dropped_events = 0;
+        self.proxy_dropped_counter = None;
         self.saved_capture_ids.clear();
         self.proxy_error = None;
         self.selected_folder = None;
@@ -444,25 +594,28 @@ impl MockProxySheet {
 
     fn render_mock_tab(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let running = self.mock_handle.is_some();
-        let starting = self.mock_starting;
+        let busy = self.mock_starting || self.mock_stopping;
         let muted = cx.theme().muted_foreground;
         let border = cx.theme().border;
         let card_bg = cx.theme().group_box;
         let mono = cx.theme().mono_font_family.clone();
         let radius = cx.theme().radius;
-        let now = now_ms();
 
         v_flex()
+            .flex_1()
+            .min_h_0()
             .w_full()
             .gap_3()
             .child(
                 div()
+                    .flex_none()
                     .text_xs()
                     .text_color(muted)
                     .child(tr!("collab_tools_ui.mock.server_desc")),
             )
             .child(
                 h_flex()
+                    .flex_none()
                     .w_full()
                     .gap_2()
                     .items_end()
@@ -479,7 +632,7 @@ impl MockProxySheet {
                             .child(
                                 Select::new(&self.folder_select)
                                     .small()
-                                    .disabled(running || starting)
+                                    .disabled(running || busy)
                                     .accessibility_label(tr!("collab_tools_ui.mock.folder_label")),
                             ),
                     )
@@ -496,7 +649,7 @@ impl MockProxySheet {
                             .child(
                                 Input::new(&self.mock_port_input)
                                     .small()
-                                    .disabled(running || starting)
+                                    .disabled(running || busy)
                                     .aria_label(tr!("collab_tools_ui.mock.port_label")),
                             ),
                     )
@@ -512,7 +665,7 @@ impl MockProxySheet {
                         Button::new("mock-server-start")
                             .primary()
                             .small()
-                            .disabled(starting)
+                            .disabled(busy)
                             .icon(Icon::new(IconName::Play).size_3p5())
                             .label(tr!("collab_tools_ui.mock.start"))
                             .accessibility_label(tr!("collab_tools_ui.mock.start"))
@@ -527,6 +680,7 @@ impl MockProxySheet {
             .when_some(self.mock_url.clone(), |col, url| {
                 col.child(
                     v_flex()
+                        .flex_none()
                         .w_full()
                         .p_3()
                         .gap_2()
@@ -599,18 +753,30 @@ impl MockProxySheet {
             })
             .child(
                 h_flex()
+                    .flex_none()
                     .w_full()
                     .items_center()
                     .justify_between()
                     .child(
-                        div()
-                            .text_xs()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(muted)
-                            .child(tr!(
-                                "collab_tools_ui.mock.hit_log_title",
-                                count = self.mock_hits.len()
-                            )),
+                        h_flex()
+                            .gap_1p5()
+                            .items_center()
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(muted)
+                                    .child(tr!(
+                                        "collab_tools_ui.mock.hit_log_title",
+                                        count = self.mock_hits.len()
+                                    )),
+                            )
+                            .when(self.mock_dropped_events > 0, |row| {
+                                row.child(Tag::warning().xsmall().child(tr!(
+                                    "collab_tools_ui.mock.dropped_events",
+                                    count = self.mock_dropped_events
+                                )))
+                            }),
                     )
                     .when(!self.mock_hits.is_empty(), |row| {
                         row.child(
@@ -621,6 +787,7 @@ impl MockProxySheet {
                                 .accessibility_label(tr!("collab_tools_ui.mock.clear"))
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     this.mock_hits.clear();
+                                    this.mock_dropped_events = 0;
                                     cx.notify();
                                 })),
                         )
@@ -628,6 +795,7 @@ impl MockProxySheet {
             )
             .child(if self.mock_hits.is_empty() {
                 div()
+                    .flex_none()
                     .w_full()
                     .p_4()
                     .rounded(radius)
@@ -639,104 +807,137 @@ impl MockProxySheet {
                     .child(tr!("collab_tools_ui.mock.hit_log_empty"))
                     .into_any_element()
             } else {
-                v_flex()
-                    .id("mock-hit-log")
-                    .role(Role::List)
-                    .aria_label(tr!("collab_tools_ui.mock.hit_log_aria"))
-                    .w_full()
-                    .gap_1()
-                    .children(self.mock_hits.iter().enumerate().map(|(ix, hit)| {
-                        let badge_fg = Method::parse(&hit.method)
-                            .map(|m| badge_color(RequestBadge::Method(m), cx))
-                            .unwrap_or(muted);
-                        let s_color = status_color(hit.status, cx);
-                        let (time_label, _) = format_history_time(hit.timestamp_ms, now);
-                        let matched_label: SharedString = hit
-                            .matched_request_name
-                            .clone()
-                            .map(SharedString::from)
-                            .unwrap_or_else(|| tr!("collab_tools_ui.mock.unmatched"));
-                        v_flex()
-                            .id(("mock-hit", ix))
-                            .w_full()
-                            .px_2p5()
-                            .py_1p5()
-                            .gap_0p5()
-                            .rounded(radius)
-                            .border_1()
-                            .border_color(border)
-                            .bg(card_bg)
-                            .child(
-                                h_flex()
-                                    .w_full()
-                                    .gap_2()
-                                    .items_center()
-                                    .child(
-                                        div()
-                                            .w_11()
-                                            .flex_none()
-                                            .text_xs()
-                                            .font_weight(FontWeight::SEMIBOLD)
-                                            .text_color(badge_fg)
-                                            .child(hit.method.clone()),
-                                    )
-                                    .child(
-                                        div()
-                                            .flex_1()
-                                            .min_w_0()
-                                            .text_xs()
-                                            .font_family(mono.clone())
-                                            .truncate()
-                                            .child(hit.path.clone()),
-                                    )
-                                    .child(
-                                        div()
-                                            .flex_none()
-                                            .text_xs()
-                                            .font_weight(FontWeight::SEMIBOLD)
-                                            .text_color(s_color)
-                                            .child(hit.status.to_string()),
-                                    )
-                                    .child(div().flex_none().text_xs().text_color(muted).child(
-                                        format_duration(Duration::from_millis(hit.duration_ms)),
-                                    )),
-                            )
-                            .child(
-                                h_flex()
-                                    .w_full()
-                                    .justify_between()
-                                    .gap_2()
-                                    .text_xs()
-                                    .text_color(muted)
-                                    .child(div().min_w_0().truncate().child(matched_label))
-                                    .child(div().flex_none().child(time_label)),
-                            )
-                    }))
-                    .into_any_element()
+                uniform_list(
+                    "mock-hit-log",
+                    self.mock_hits.len(),
+                    cx.processor(move |this, range: std::ops::Range<usize>, _window, cx| {
+                        let muted = cx.theme().muted_foreground;
+                        let border = cx.theme().border;
+                        let card_bg = cx.theme().group_box;
+                        let mono = cx.theme().mono_font_family.clone();
+                        let radius = cx.theme().radius;
+                        let now = now_ms();
+                        range
+                            .filter_map(|ix| {
+                                let hit = this.mock_hits.get(ix)?;
+                                let badge_fg = Method::parse(&hit.method)
+                                    .map(|m| badge_color(RequestBadge::Method(m), cx))
+                                    .unwrap_or(muted);
+                                let s_color = status_color(hit.status, cx);
+                                let (time_label, _) = format_history_time(hit.timestamp_ms, now);
+                                let matched_label: SharedString = hit
+                                    .matched_request_name
+                                    .clone()
+                                    .map(SharedString::from)
+                                    .unwrap_or_else(|| tr!("collab_tools_ui.mock.unmatched"));
+                                Some(
+                                    div().w_full().pb_1().child(
+                                        v_flex()
+                                            .id(("mock-hit", ix))
+                                            .w_full()
+                                            .px_2p5()
+                                            .py_1p5()
+                                            .gap_0p5()
+                                            .rounded(radius)
+                                            .border_1()
+                                            .border_color(border)
+                                            .bg(card_bg)
+                                            .child(
+                                                h_flex()
+                                                    .w_full()
+                                                    .gap_2()
+                                                    .items_center()
+                                                    .child(
+                                                        div()
+                                                            .w_11()
+                                                            .flex_none()
+                                                            .text_xs()
+                                                            .font_weight(FontWeight::SEMIBOLD)
+                                                            .text_color(badge_fg)
+                                                            .child(hit.method.clone()),
+                                                    )
+                                                    .child(
+                                                        div()
+                                                            .flex_1()
+                                                            .min_w_0()
+                                                            .text_xs()
+                                                            .font_family(mono.clone())
+                                                            .truncate()
+                                                            .child(hit.path.clone()),
+                                                    )
+                                                    .child(
+                                                        div()
+                                                            .flex_none()
+                                                            .text_xs()
+                                                            .font_weight(FontWeight::SEMIBOLD)
+                                                            .text_color(s_color)
+                                                            .child(hit.status.to_string()),
+                                                    )
+                                                    .child(
+                                                        div()
+                                                            .flex_none()
+                                                            .text_xs()
+                                                            .text_color(muted)
+                                                            .child(format_duration(
+                                                                Duration::from_millis(
+                                                                    hit.duration_ms,
+                                                                ),
+                                                            )),
+                                                    ),
+                                            )
+                                            .child(
+                                                h_flex()
+                                                    .w_full()
+                                                    .justify_between()
+                                                    .gap_2()
+                                                    .text_xs()
+                                                    .text_color(muted)
+                                                    .child(
+                                                        div()
+                                                            .min_w_0()
+                                                            .truncate()
+                                                            .child(matched_label),
+                                                    )
+                                                    .child(div().flex_none().child(time_label)),
+                                            ),
+                                    ),
+                                )
+                            })
+                            .collect()
+                    }),
+                )
+                .flex_1()
+                .min_h(px(200.))
+                .w_full()
+                .track_scroll(&self.mock_list_scroll)
+                .into_any_element()
             })
     }
 
     fn render_proxy_tab(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let running = self.proxy_handle.is_some();
-        let starting = self.proxy_starting;
+        let busy = self.proxy_starting || self.proxy_stopping;
         let muted = cx.theme().muted_foreground;
         let border = cx.theme().border;
         let card_bg = cx.theme().group_box;
         let mono = cx.theme().mono_font_family.clone();
         let radius = cx.theme().radius;
-        let now = now_ms();
 
         v_flex()
+            .flex_1()
+            .min_h_0()
             .w_full()
             .gap_3()
             .child(
                 div()
+                    .flex_none()
                     .text_xs()
                     .text_color(muted)
                     .child(tr!("collab_tools_ui.proxy.desc")),
             )
             .child(
                 h_flex()
+                    .flex_none()
                     .w_full()
                     .gap_2()
                     .items_end()
@@ -753,7 +954,7 @@ impl MockProxySheet {
                             .child(
                                 Input::new(&self.proxy_port_input)
                                     .small()
-                                    .disabled(running || starting)
+                                    .disabled(running || busy)
                                     .aria_label(tr!("collab_tools_ui.mock.port_label")),
                             ),
                     )
@@ -769,7 +970,7 @@ impl MockProxySheet {
                         Button::new("capture-proxy-start")
                             .primary()
                             .small()
-                            .disabled(starting)
+                            .disabled(busy)
                             .icon(Icon::new(IconName::Play).size_3p5())
                             .label(tr!("collab_tools_ui.mock.start"))
                             .accessibility_label(tr!("collab_tools_ui.mock.start"))
@@ -783,6 +984,7 @@ impl MockProxySheet {
                 let env_cmd = format!("HTTP_PROXY={url} HTTPS_PROXY={url}");
                 col.child(
                     v_flex()
+                        .flex_none()
                         .w_full()
                         .p_3()
                         .gap_1p5()
@@ -852,18 +1054,30 @@ impl MockProxySheet {
             })
             .child(
                 h_flex()
+                    .flex_none()
                     .w_full()
                     .items_center()
                     .justify_between()
                     .child(
-                        div()
-                            .text_xs()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(muted)
-                            .child(tr!(
-                                "collab_tools_ui.proxy.captured_title",
-                                count = self.captured.len()
-                            )),
+                        h_flex()
+                            .gap_1p5()
+                            .items_center()
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(muted)
+                                    .child(tr!(
+                                        "collab_tools_ui.proxy.captured_title",
+                                        count = self.captured.len()
+                                    )),
+                            )
+                            .when(self.proxy_dropped_events > 0, |row| {
+                                row.child(Tag::warning().xsmall().child(tr!(
+                                    "collab_tools_ui.proxy.dropped_events",
+                                    count = self.proxy_dropped_events
+                                )))
+                            }),
                     )
                     .when(!self.captured.is_empty(), |row| {
                         row.child(
@@ -872,16 +1086,13 @@ impl MockProxySheet {
                                 .xsmall()
                                 .label(tr!("collab_tools_ui.mock.clear"))
                                 .accessibility_label(tr!("collab_tools_ui.mock.clear"))
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.captured.clear();
-                                    this.saved_capture_ids.clear();
-                                    cx.notify();
-                                })),
+                                .on_click(cx.listener(|this, _, _, cx| this.clear_captured(cx))),
                         )
                     }),
             )
             .child(if self.captured.is_empty() {
                 div()
+                    .flex_none()
                     .w_full()
                     .p_4()
                     .rounded(radius)
@@ -893,158 +1104,196 @@ impl MockProxySheet {
                     .child(tr!("collab_tools_ui.proxy.empty"))
                     .into_any_element()
             } else {
-                v_flex()
-                    .id("capture-proxy-list")
-                    .role(Role::List)
-                    .aria_label(tr!("collab_tools_ui.proxy.list_aria"))
-                    .w_full()
-                    .gap_1p5()
-                    .children(self.captured.iter().enumerate().map(|(ix, ex)| {
-                        let ex_id = ex.id;
-                        let badge_fg = Method::parse(&ex.method)
-                            .map(|m| badge_color(RequestBadge::Method(m), cx))
-                            .unwrap_or(muted);
-                        let s_color = status_color(ex.status, cx);
-                        let (time_label, _) = format_history_time(ex.timestamp_ms, now);
-                        let draft_open = ex.draft.clone();
-                        let draft_save = ex.draft.clone();
-                        let display_url =
-                            getcat_core::crypto::leak_guard::redact_sensitive_url_query(&ex.url);
-                        let save_name = captured_request_name(&ex.method, &ex.url);
-                        let already_saved = self.saved_capture_ids.contains(&ex_id);
+                uniform_list(
+                    "capture-proxy-list",
+                    self.captured.len(),
+                    cx.processor(move |this, range: std::ops::Range<usize>, _window, cx| {
+                        let muted = cx.theme().muted_foreground;
+                        let border = cx.theme().border;
+                        let card_bg = cx.theme().group_box;
+                        let mono = cx.theme().mono_font_family.clone();
+                        let radius = cx.theme().radius;
+                        let now = now_ms();
+                        range
+                            .filter_map(|ix| {
+                                let ex = this.captured.get(ix)?;
+                                let ex_id = ex.id;
+                                let badge_fg = Method::parse(&ex.method)
+                                    .map(|m| badge_color(RequestBadge::Method(m), cx))
+                                    .unwrap_or(muted);
+                                let s_color = status_color(ex.status, cx);
+                                let (time_label, _) = format_history_time(ex.timestamp_ms, now);
+                                let display_url =
+                                    getcat_core::crypto::leak_guard::redact_sensitive_url_query(
+                                        &ex.url,
+                                    );
+                                let has_draft = ex.draft.is_some();
+                                let body_omitted = ex.draft_body_omitted;
+                                let already_saved = this.saved_capture_ids.contains(&ex_id);
 
-                        v_flex()
-                            .id(("captured-exchange", ix))
-                            .w_full()
-                            .p_2p5()
-                            .gap_1p5()
-                            .rounded(radius)
-                            .border_1()
-                            .border_color(border)
-                            .bg(card_bg)
-                            .child(
-                                h_flex()
-                                    .w_full()
-                                    .gap_2()
-                                    .items_center()
-                                    .child(
-                                        div()
-                                            .flex_none()
-                                            .min_w(px(44.))
-                                            .text_xs()
-                                            .font_weight(FontWeight::SEMIBOLD)
-                                            .text_color(badge_fg)
-                                            .child(ex.method.clone()),
-                                    )
-                                    .child(
-                                        div()
-                                            .flex_1()
-                                            .min_w_0()
-                                            .text_xs()
-                                            .font_family(mono.clone())
-                                            .truncate()
-                                            .child(display_url),
-                                    )
-                                    .child(
-                                        div()
-                                            .flex_none()
-                                            .text_xs()
-                                            .font_weight(FontWeight::SEMIBOLD)
-                                            .text_color(s_color)
-                                            .child(ex.status.to_string()),
-                                    )
-                                    .child(
-                                        div()
-                                            .flex_none()
-                                            .text_xs()
-                                            .text_color(muted)
-                                            .child(format_duration(Duration::from_millis(
-                                                ex.duration_ms,
-                                            ))),
-                                    ),
-                            )
-                            .child(
-                                h_flex()
-                                    .w_full()
-                                    .gap_1p5()
-                                    .items_center()
-                                    .justify_between()
-                                    .child(
-                                        h_flex()
+                                Some(
+                                    div().w_full().pb_1p5().child(
+                                        v_flex()
+                                            .id(("captured-exchange", ix))
+                                            .w_full()
+                                            .p_2p5()
                                             .gap_1p5()
-                                            .items_center()
-                                            .child(div().text_xs().text_color(muted).child(time_label))
-                                            .when(ex.is_connect_tunnel, |row| {
-                                                row.child(Tag::secondary().xsmall().child(
-                                                    tr!("collab_tools_ui.proxy.tunnel_badge"),
-                                                ))
-                                            }),
-                                    )
-                                    .when_some(draft_open, |row, draft_for_tab| {
-                                        let draft_for_save = draft_save;
-                                        let save_name = save_name.clone();
-                                        row.child(
-                                            h_flex()
-                                                .gap_1p5()
-                                                .items_center()
-                                                .child(
-                                                    Button::new(("proxy-open-tab", ix))
-                                                        .outline()
-                                                        .xsmall()
-                                                        .label(tr!(
-                                                            "collab_tools_ui.proxy.open_in_tab"
-                                                        ))
-                                                        .accessibility_label(tr!(
-                                                            "collab_tools_ui.proxy.open_in_tab"
-                                                        ))
-                                                        .on_click(cx.listener(move |_, _, _, cx| {
-                                                            cx.emit(
-                                                                MockProxySheetEvent::OpenCapturedDraft(
-                                                                    draft_for_tab.clone(),
-                                                                ),
-                                                            );
-                                                        })),
-                                                )
-                                                .when_some(draft_for_save, |r, d| {
-                                                    r.child(
-                                                        Button::new(("proxy-save-col", ix))
-                                                            .outline()
-                                                            .xsmall()
-                                                            .disabled(already_saved)
-                                                            .when(already_saved, |b| {
-                                                                b.icon(
-                                                                    Icon::new(IconName::Check)
-                                                                        .size_3(),
-                                                                )
-                                                            })
-                                                            .label(if already_saved {
-                                                                tr!("collab_tools_ui.proxy.saved")
-                                                            } else {
-                                                                tr!(
-                                                                    "collab_tools_ui.proxy.save_to_collection"
-                                                                )
-                                                            })
-                                                            .accessibility_label(tr!(
-                                                                "collab_tools_ui.proxy.save_to_collection"
-                                                            ))
-                                                            .on_click(cx.listener(
-                                                                move |_this, _, _, cx| {
-                                                                    cx.emit(
-                                                                        MockProxySheetEvent::SaveCapturedDraft {
-                                                                            id: ex_id,
-                                                                            name: save_name.clone(),
-                                                                            draft: d.clone(),
-                                                                        },
-                                                                    );
-                                                                },
-                                                            )),
+                                            .rounded(radius)
+                                            .border_1()
+                                            .border_color(border)
+                                            .bg(card_bg)
+                                            .child(
+                                                h_flex()
+                                                    .w_full()
+                                                    .gap_2()
+                                                    .items_center()
+                                                    .child(
+                                                        div()
+                                                            .flex_none()
+                                                            .min_w(px(44.))
+                                                            .text_xs()
+                                                            .font_weight(FontWeight::SEMIBOLD)
+                                                            .text_color(badge_fg)
+                                                            .child(ex.method.clone()),
                                                     )
-                                                }),
-                                        )
-                                    }),
-                            )
-                    }))
-                    .into_any_element()
+                                                    .child(
+                                                        div()
+                                                            .flex_1()
+                                                            .min_w_0()
+                                                            .text_xs()
+                                                            .font_family(mono.clone())
+                                                            .truncate()
+                                                            .child(display_url),
+                                                    )
+                                                    .child(
+                                                        div()
+                                                            .flex_none()
+                                                            .text_xs()
+                                                            .font_weight(FontWeight::SEMIBOLD)
+                                                            .text_color(s_color)
+                                                            .child(ex.status.to_string()),
+                                                    )
+                                                    .child(
+                                                        div()
+                                                            .flex_none()
+                                                            .text_xs()
+                                                            .text_color(muted)
+                                                            .child(format_duration(
+                                                                Duration::from_millis(
+                                                                    ex.duration_ms,
+                                                                ),
+                                                            )),
+                                                    ),
+                                            )
+                                            .child(
+                                                h_flex()
+                                                    .w_full()
+                                                    .gap_1p5()
+                                                    .items_center()
+                                                    .justify_between()
+                                                    .child(
+                                                        h_flex()
+                                                            .gap_1p5()
+                                                            .items_center()
+                                                            .child(
+                                                                div()
+                                                                    .text_xs()
+                                                                    .text_color(muted)
+                                                                    .child(time_label),
+                                                            )
+                                                            .when(ex.is_connect_tunnel, |row| {
+                                                                row.child(
+                                                                    Tag::secondary()
+                                                                        .xsmall()
+                                                                        .child(tr!(
+                                                                            "collab_tools_ui.proxy.tunnel_badge"
+                                                                        )),
+                                                                )
+                                                            })
+                                                            .when(body_omitted, |row| {
+                                                                row.child(
+                                                                    Tag::warning()
+                                                                        .xsmall()
+                                                                        .child(tr!(
+                                                                            "collab_tools_ui.proxy.body_omitted_badge"
+                                                                        )),
+                                                                )
+                                                            }),
+                                                    )
+                                                    .when(has_draft, |row| {
+                                                        row.child(
+                                                            h_flex()
+                                                                .gap_1p5()
+                                                                .items_center()
+                                                                .child(
+                                                                    Button::new((
+                                                                        "proxy-open-tab",
+                                                                        ix,
+                                                                    ))
+                                                                    .outline()
+                                                                    .xsmall()
+                                                                    .label(tr!(
+                                                                        "collab_tools_ui.proxy.open_in_tab"
+                                                                    ))
+                                                                    .accessibility_label(tr!(
+                                                                        "collab_tools_ui.proxy.open_in_tab"
+                                                                    ))
+                                                                    .on_click(cx.listener(
+                                                                        move |this, _, _, cx| {
+                                                                            this.open_captured_by_id(
+                                                                                ex_id, cx,
+                                                                            );
+                                                                        },
+                                                                    )),
+                                                                )
+                                                                .child(
+                                                                    Button::new((
+                                                                        "proxy-save-col",
+                                                                        ix,
+                                                                    ))
+                                                                    .outline()
+                                                                    .xsmall()
+                                                                    .disabled(already_saved)
+                                                                    .when(already_saved, |b| {
+                                                                        b.icon(
+                                                                            Icon::new(
+                                                                                IconName::Check,
+                                                                            )
+                                                                            .size_3(),
+                                                                        )
+                                                                    })
+                                                                    .label(if already_saved {
+                                                                        tr!("collab_tools_ui.proxy.saved")
+                                                                    } else {
+                                                                        tr!(
+                                                                            "collab_tools_ui.proxy.save_to_collection"
+                                                                        )
+                                                                    })
+                                                                    .accessibility_label(tr!(
+                                                                        "collab_tools_ui.proxy.save_to_collection"
+                                                                    ))
+                                                                    .on_click(cx.listener(
+                                                                        move |this, _, _, cx| {
+                                                                            this.save_captured_by_id(
+                                                                                ex_id, cx,
+                                                                            );
+                                                                        },
+                                                                    )),
+                                                                ),
+                                                        )
+                                                    }),
+                                            ),
+                                    ),
+                                )
+                            })
+                            .collect()
+                    }),
+                )
+                .flex_1()
+                .min_h(px(200.))
+                .w_full()
+                .track_scroll(&self.proxy_list_scroll)
+                .into_any_element()
             })
     }
 }
@@ -1070,7 +1319,8 @@ impl Render for MockProxySheet {
         };
         v_flex()
             .id("mock-proxy-sheet")
-            .w_full()
+            .size_full()
+            .min_h_0()
             .gap_3()
             .pb_4()
             .child(

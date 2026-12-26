@@ -1138,6 +1138,38 @@ pub async fn execute(
     execute_with_threshold(client, req, progress, MAX_BODY_BYTES, Instant::now()).await
 }
 
+/// Executes an HTTP request and streams the response body strictly to count bytes without
+/// buffering it in memory or spilling temp files. Used by runner/load-test requests that have
+/// no body-dependent post-ops or post-scripts.
+pub async fn execute_count_body(
+    client: &Client,
+    mut req: HttpRequest,
+) -> Result<ResponseMeta, RequestError> {
+    let started = Instant::now();
+    let trace = ConnTrace::new(started, None);
+    let timeout_secs = req.options.timeout_secs.unwrap_or(client.timeout_secs);
+    let fut = async {
+        authorize(client, &mut req).await?;
+        trace
+            .scope(async {
+                let resp = send_with_redirects(client, req).await?;
+                receive_count_only(resp, client, started, &trace).await
+            })
+            .await
+    };
+    let result = if timeout_secs > 0 {
+        match tokio::time::timeout(Duration::from_secs(timeout_secs), fut).await {
+            Ok(res) => res,
+            Err(_) => Err(RequestError::Timeout),
+        }
+    } else {
+        fut.await
+    };
+    result.inspect_err(|_| {
+        trace.finish(true);
+    })
+}
+
 /// 同 [`execute`]，时间轴从 `origin` 起算：app 在执行前置操作、替换变量之前取的时刻，
 /// 这样「准备」阶段把这些也算进去。
 pub async fn execute_since(
@@ -1608,6 +1640,57 @@ async fn send_once(client: &Client, req: HttpRequest) -> Result<Incoming, Reques
     };
     trace::response_headers(resp.status.as_u16());
     Ok(resp)
+}
+
+async fn receive_count_only(
+    resp: Incoming,
+    client: &Client,
+    started: Instant,
+    trace: &ConnTrace,
+) -> Result<ResponseMeta, RequestError> {
+    let status = resp.status;
+    let headers: Vec<(String, String)> = resp
+        .headers
+        .iter()
+        .map(|(k, v)| {
+            (
+                k.to_string(),
+                String::from_utf8_lossy(v.as_bytes()).into_owned(),
+            )
+        })
+        .collect();
+    let content_type = resp
+        .headers
+        .get(CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .map(str::to_string);
+    let http_version = Some(version_label(resp.version));
+    let mut stream = resp.body;
+    let mut body_len: u64 = 0;
+    let mut ttfb = None;
+    while let Some(chunk) = stream.next().await {
+        let chunk = chunk?;
+        ttfb.get_or_insert_with(|| started.elapsed());
+        body_len = body_len.saturating_add(chunk.len() as u64);
+    }
+    let duration = started.elapsed();
+    let timeline = trace.finish(false);
+    let diagnostics =
+        ResponseDiagnostics::from_headers(&resp.url, &resp.headers, client.verify_tls);
+    Ok(ResponseMeta {
+        status: status.as_u16(),
+        status_text: status.canonical_reason().unwrap_or("").to_string(),
+        headers,
+        duration,
+        ttfb,
+        body_len,
+        content_type,
+        http_version,
+        certificate: None,
+        timeline: Some(Box::new(timeline)),
+        connection: None,
+        diagnostics: Some(Box::new(diagnostics)),
+    })
 }
 
 /// 读完响应：头、证书、按阈值落盘的 body、进度。

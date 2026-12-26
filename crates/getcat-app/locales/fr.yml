@@ -2597,6 +2597,7 @@ collab_tools_ui:
     copy_url: Copier l’URL du serveur mock
     running_routes: "Actif · %{count} routes"
     hit_log_title: "Journal des appels (%{count})"
+    dropped_events: "%{count} ignorés"
     hit_log_aria: Journal des appels du serveur mock
     hit_log_empty: Aucune requête reçue. Envoyez des requêtes HTTP vers l’URL mock ci-dessus.
     unmatched: Sans correspondance (404)
@@ -2610,6 +2611,8 @@ collab_tools_ui:
     list_aria: Échanges HTTP capturés
     empty: Aucun trafic capturé. Configurez HTTP_PROXY sur l’adresse ci-dessus pour enregistrer les requêtes.
     tunnel_badge: Tunnel
+    dropped_events: "%{count} ignorés"
+    body_omitted_badge: Corps omis
     open_in_tab: Ouvrir dans un onglet
     save_to_collection: Enregistrer dans la collection
     saved: Enregistré

@@ -198,6 +198,7 @@ async fn live_mock_server_handles_params_examples_dynamic_vars_cors_and_404() {
             port: 0,
             cors: true,
             delay_ms: 0,
+            ..MockServerConfig::default()
         },
         router,
     )
@@ -381,6 +382,7 @@ async fn mock_server_with_cors_disabled_omits_cors_headers() {
             port: 0,
             cors: false,
             delay_ms: 0,
+            ..MockServerConfig::default()
         },
         router,
     )
@@ -447,4 +449,88 @@ fn mock_router_supports_affix_params_folder_vars_and_prevents_template_injection
     assert_eq!(injected.status, 200);
     let injected_body: serde_json::Value = serde_json::from_slice(&injected.body).unwrap();
     assert_eq!(injected_body["name"], "{{secret}}");
+}
+
+#[tokio::test]
+async fn mock_server_enforces_body_limit_reaps_keepalive_and_counts_dropped_events() {
+    use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+    use tokio::net::TcpStream;
+
+    let req = make_request(
+        "Ping",
+        Method::Get,
+        "/ping",
+        None,
+        vec![make_example("OK", 200, vec![], "pong")],
+    );
+    let router = MockRouter::compile(
+        &Collections::default(),
+        &[req],
+        &VariableSets::default(),
+        None,
+        None,
+    );
+
+    let (handle, _events) = MockServer::start(
+        MockServerConfig {
+            port: 0,
+            max_request_body_bytes: 64,
+            event_channel_capacity: 2,
+            shutdown_grace: Duration::from_millis(120),
+            ..MockServerConfig::default()
+        },
+        router.clone(),
+    )
+    .await
+    .unwrap();
+    let addr = handle.addr();
+
+    // 1. Oversized request body returns 413 Payload Too Large.
+    let client = reqwest::Client::new();
+    let big = client
+        .post(format!("{}/ping", handle.url()))
+        .body("a".repeat(256))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(big.status(), 413);
+
+    // 2. Flood without reading events: server never stalls and dropped_events increments.
+    for _ in 0..8 {
+        let r = client
+            .get(format!("{}/ping", handle.url()))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(r.status(), 200);
+    }
+    assert!(handle.dropped_events() > 0);
+
+    // 3. Open an idle HTTP/1.1 keep-alive connection and verify shutdown reaps it promptly.
+    let mut keep_alive = TcpStream::connect(addr).await.unwrap();
+    keep_alive
+        .write_all(b"GET /ping HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: keep-alive\r\n\r\n")
+        .await
+        .unwrap();
+    let mut reader = BufReader::new(keep_alive);
+    let mut line = String::new();
+    reader.read_line(&mut line).await.unwrap();
+    assert!(line.contains("200"), "{line}");
+
+    let started = std::time::Instant::now();
+    handle.shutdown().await;
+    assert!(started.elapsed() < Duration::from_secs(2));
+
+    // 4. Rapid restart on the exact same port succeeds.
+    let (handle2, _events2) = MockServer::start(
+        MockServerConfig {
+            port: addr.port(),
+            shutdown_grace: Duration::from_millis(100),
+            ..MockServerConfig::default()
+        },
+        router,
+    )
+    .await
+    .unwrap();
+    handle2.shutdown().await;
 }

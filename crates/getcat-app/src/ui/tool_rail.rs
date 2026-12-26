@@ -313,15 +313,21 @@ impl Workspace {
                             })),
                     ),
             )
-            .child(
+            .child(if section == ToolSection::MockProxy {
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_hidden()
+                    .child(v_flex().size_full().min_h_0().px_4().child(body))
+            } else {
                 div().flex_1().min_h_0().overflow_hidden().child(
                     v_flex()
                         .size_full()
                         .overflow_y_scrollbar()
                         .px_4()
                         .child(body),
-                ),
-            )
+                )
+            })
             .when_some(footer, |this, footer| {
                 this.child(
                     h_flex()

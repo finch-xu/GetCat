@@ -984,6 +984,7 @@ fn run_mock(args: MockArgs) -> Result<ExitCode, UsageError> {
         port: args.port,
         cors: !args.no_cors,
         delay_ms: 0,
+        ..MockServerConfig::default()
     };
 
     let runtime = tokio::runtime::Builder::new_multi_thread()
