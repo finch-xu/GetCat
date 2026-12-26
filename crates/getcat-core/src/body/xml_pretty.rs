@@ -6,6 +6,8 @@
 //! instructions, DOCTYPE declarations, HTML void elements, and raw text blocks (`<script>`,
 //! `<style>`, `<pre>`, `<textarea>`) verbatim without building a DOM.
 
+use std::sync::atomic::{AtomicBool, Ordering};
+
 use crate::body::pretty::{CHECK_INTERVAL, MAX_INDENT_DEPTH};
 use crate::body::text::TextDoc;
 
@@ -37,6 +39,11 @@ pub fn pretty_xml_cancellable(
 /// Formats XML or HTML bytes and constructs a [`TextDoc`] with its line index.
 pub fn pretty_xml_to_text_doc(input: &[u8]) -> TextDoc {
     pretty_xml_to_text_doc_with(input, || false).unwrap_or_else(|| TextDoc::new(String::new()))
+}
+
+/// Cancellable variant of [`pretty_xml_to_text_doc`] taking an `AtomicBool` cancel flag.
+pub fn pretty_xml_to_text_doc_cancellable(input: &[u8], cancel: &AtomicBool) -> Option<TextDoc> {
+    pretty_xml_to_text_doc_with(input, || cancel.load(Ordering::Relaxed))
 }
 
 /// Cancellable variant of [`pretty_xml_to_text_doc`].

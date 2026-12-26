@@ -5,7 +5,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::ops::Range;
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant, SystemTime};
 
 use anyhow::Result;
@@ -13,7 +13,7 @@ use getcat_core::model::{RequestKind, SavedRequest, Ulid, Variable, VariableSets
 use getcat_core::store::codec;
 use getcat_core::vars::{
     self, MAX_DEPTH, Resolver, ResponseSelector, VarContext, apply_pipe, builtin_dynamic_vars,
-    builtin_pipes, find_saved_request, parse_response_ref,
+    builtin_pipes, parse_response_ref,
 };
 use getcat_core::workspace::LocalVariableOverrides;
 use gpui_kit::component::input::{CompletionProvider, HoverProvider, Rope, RopeExt};
@@ -30,24 +30,73 @@ use crate::state::request_tab::RequestTab;
 use crate::state::store;
 use crate::state::workspaces::{self, WorkspacesHandle};
 
-/// Optional global override of saved requests for `$response.*` autocomplete/hover (used by tests
-/// or callers that already hold the live `Workspace::saved` list).
-pub struct SavedRequestsHandle {
-    pub requests: Vec<SavedRequest>,
+/// Lightweight index entry for a saved HTTP request eligible as a `$response.<target>.*`
+/// chaining target. Stores only `(id, name)` so variable completion and hover never clone
+/// full `RequestDraft` payloads.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SavedHttpRequestRef {
+    pub id: Ulid,
+    pub name: String,
 }
 
-impl Global for SavedRequestsHandle {}
+/// Shared global index of saved HTTP requests kept in sync by `Workspace` on load, save,
+/// rename, delete, import, external reload, and workspace switch.
+#[derive(Clone, Default)]
+pub struct SavedHttpRequestIndex {
+    pub requests: Arc<[SavedHttpRequestRef]>,
+}
+
+impl Global for SavedHttpRequestIndex {}
+
+/// Updates the shared `$response.*` saved HTTP request index from `Workspace::saved`.
+pub fn sync_saved_requests(cx: &mut App, saved: &[SavedRequest]) {
+    let mut refs: Vec<SavedHttpRequestRef> = saved
+        .iter()
+        .filter(|r| r.draft.kind == RequestKind::Http)
+        .map(|r| SavedHttpRequestRef {
+            id: r.id,
+            name: r.name.clone(),
+        })
+        .collect();
+    refs.sort_by(|a, b| a.name.cmp(&b.name));
+    cx.set_global(SavedHttpRequestIndex {
+        requests: Arc::from(refs),
+    });
+}
 
 #[cfg(test)]
 pub fn install_saved_requests_for_test(cx: &mut App, requests: Vec<SavedRequest>) {
-    cx.set_global(SavedRequestsHandle { requests });
+    sync_saved_requests(cx, &requests);
+}
+
+/// Finds a saved HTTP request reference matching `target` using the exact precedence of
+/// `getcat_core::vars::find_saved_request`: ULID -> exact name -> ASCII case-insensitive name.
+pub fn find_saved_http_ref<'a>(
+    requests: &'a [SavedHttpRequestRef],
+    target: &str,
+) -> Option<&'a SavedHttpRequestRef> {
+    let target = target.trim();
+    if target.is_empty() {
+        return None;
+    }
+    if let Ok(id) = target.parse::<Ulid>()
+        && let Some(req) = requests.iter().find(|r| r.id == id)
+    {
+        return Some(req);
+    }
+    if let Some(req) = requests.iter().find(|r| r.name == target) {
+        return Some(req);
+    }
+    requests
+        .iter()
+        .find(|r| r.name.eq_ignore_ascii_case(target))
 }
 
 struct DiskRequestCache {
     dir: PathBuf,
     dir_mtime: Option<SystemTime>,
     checked_at: Instant,
-    requests: Vec<SavedRequest>,
+    requests: Arc<[SavedHttpRequestRef]>,
 }
 
 fn disk_request_cache() -> &'static Mutex<Option<DiskRequestCache>> {
@@ -57,23 +106,26 @@ fn disk_request_cache() -> &'static Mutex<Option<DiskRequestCache>> {
 
 const DISK_CACHE_TTL: Duration = Duration::from_secs(2);
 
-fn cached_disk_requests(dir: &Path) -> Option<Vec<SavedRequest>> {
-    let guard = disk_request_cache().lock().ok()?;
-    let entry = guard.as_ref()?;
+fn cached_disk_requests(dir: &Path) -> Option<Arc<[SavedHttpRequestRef]>> {
+    let mut guard = disk_request_cache().lock().ok()?;
+    let entry = guard.as_mut()?;
     if entry.dir != dir {
         return None;
     }
     if entry.checked_at.elapsed() < DISK_CACHE_TTL {
-        return Some(entry.requests.clone());
+        return Some(Arc::clone(&entry.requests));
     }
     let mtime = std::fs::metadata(dir).ok().and_then(|m| m.modified().ok());
     if mtime.is_some() && mtime == entry.dir_mtime {
-        return Some(entry.requests.clone());
+        // Advance checked_at on mtime hit so subsequent keystrokes stay within TTL without
+        // repeating `stat` syscalls on every keystroke.
+        entry.checked_at = Instant::now();
+        return Some(Arc::clone(&entry.requests));
     }
     None
 }
 
-fn load_saved_http_requests_from_dir(dir: &Path) -> Vec<SavedRequest> {
+fn load_saved_http_requests_from_dir(dir: &Path) -> Arc<[SavedHttpRequestRef]> {
     let dir_mtime = std::fs::metadata(dir).ok().and_then(|m| m.modified().ok());
     let mut requests = Vec::new();
     if let Ok(entries) = std::fs::read_dir(dir) {
@@ -86,20 +138,24 @@ fn load_saved_http_requests_from_dir(dir: &Path) -> Vec<SavedRequest> {
                 && let Ok(req) = codec::decode::<SavedRequest>(&bytes)
                 && req.draft.kind == RequestKind::Http
             {
-                requests.push(req);
+                requests.push(SavedHttpRequestRef {
+                    id: req.id,
+                    name: req.name,
+                });
             }
         }
     }
     requests.sort_by(|a, b| a.name.cmp(&b.name));
+    let shared: Arc<[SavedHttpRequestRef]> = Arc::from(requests);
     if let Ok(mut guard) = disk_request_cache().lock() {
         *guard = Some(DiskRequestCache {
             dir: dir.to_path_buf(),
             dir_mtime,
             checked_at: Instant::now(),
-            requests: requests.clone(),
+            requests: Arc::clone(&shared),
         });
     }
-    requests
+    shared
 }
 
 /// Mask rendered in place of secret variable values in autocomplete details and hover previews.
@@ -160,7 +216,7 @@ impl EffectiveVarEntry {
 }
 
 /// Pure, self-contained snapshot of everything needed to compute `{{...}}` completions and hovers.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone)]
 pub struct VarInspectionSnapshot {
     pub sets: VariableSets,
     pub folder_chain: Vec<Ulid>,
@@ -168,13 +224,26 @@ pub struct VarInspectionSnapshot {
     /// Winning entry per variable key, computed using the exact same layer precedence as
     /// [`VariableSets::context_for_env`].
     pub effective_vars: BTreeMap<String, EffectiveVarEntry>,
-    /// Saved HTTP requests eligible as `$response.<name>.*` chaining targets.
-    pub saved_http_requests: Vec<SavedRequest>,
+    /// Lightweight index of saved HTTP requests eligible as `$response.<name>.*` chaining targets.
+    pub saved_http_requests: Arc<[SavedHttpRequestRef]>,
+}
+
+impl Default for VarInspectionSnapshot {
+    fn default() -> Self {
+        Self {
+            sets: VariableSets::default(),
+            folder_chain: Vec::new(),
+            env_id: None,
+            effective_vars: BTreeMap::new(),
+            saved_http_requests: Arc::from([]),
+        }
+    }
 }
 
 impl VarInspectionSnapshot {
     /// Builds a snapshot from effective variable sets, optional local overrides, folder chain,
     /// folder display names, active/pinned environment id, and saved requests.
+    #[cfg(test)]
     pub fn from_parts(
         sets: VariableSets,
         local_overrides: Option<&LocalVariableOverrides>,
@@ -183,13 +252,35 @@ impl VarInspectionSnapshot {
         env_id: Option<Ulid>,
         saved_requests: &[SavedRequest],
     ) -> Self {
-        let effective_vars =
-            collect_effective_vars(&sets, local_overrides, &folder_chain, folder_names, env_id);
-        let saved_http_requests = saved_requests
+        let saved_http_requests: Arc<[SavedHttpRequestRef]> = saved_requests
             .iter()
             .filter(|r| r.draft.kind == RequestKind::Http)
-            .cloned()
+            .map(|r| SavedHttpRequestRef {
+                id: r.id,
+                name: r.name.clone(),
+            })
             .collect();
+        Self::from_parts_indexed(
+            sets,
+            local_overrides,
+            folder_chain,
+            folder_names,
+            env_id,
+            saved_http_requests,
+        )
+    }
+
+    /// Builds a snapshot from a pre-built shared HTTP request index without copying `RequestDraft`s.
+    pub fn from_parts_indexed(
+        sets: VariableSets,
+        local_overrides: Option<&LocalVariableOverrides>,
+        folder_chain: Vec<Ulid>,
+        folder_names: &BTreeMap<Ulid, String>,
+        env_id: Option<Ulid>,
+        saved_http_requests: Arc<[SavedHttpRequestRef]>,
+    ) -> Self {
+        let effective_vars =
+            collect_effective_vars(&sets, local_overrides, &folder_chain, folder_names, env_id);
         Self {
             sets,
             folder_chain,
@@ -226,25 +317,25 @@ impl VarInspectionSnapshot {
             .iter()
             .map(|f| (f.id, f.name.clone()))
             .collect();
-        let (saved_requests, refresh_dir) =
-            if let Some(handle) = cx.try_global::<SavedRequestsHandle>() {
-                (handle.requests.clone(), None)
+        let (saved_http_requests, refresh_dir) =
+            if let Some(index) = cx.try_global::<SavedHttpRequestIndex>() {
+                (Arc::clone(&index.requests), None)
             } else if let Some(st) = store::store(cx) {
                 let dir = st.layout().requests_dir();
                 match cached_disk_requests(&dir) {
                     Some(cached) => (cached, None),
-                    None => (Vec::new(), Some(dir)),
+                    None => (Arc::from([]), Some(dir)),
                 }
             } else {
-                (Vec::new(), None)
+                (Arc::from([]), None)
             };
-        let snap = Self::from_parts(
+        let snap = Self::from_parts_indexed(
             eff.sets,
             local_overrides.as_ref(),
             folder_chain,
             &folder_names,
             env_id,
-            &saved_requests,
+            saved_http_requests,
         );
         (snap, refresh_dir)
     }
@@ -345,15 +436,28 @@ pub fn find_token_span(text: &str, offset: usize) -> Option<Range<usize>> {
     None
 }
 
+/// Extracts only the single line containing `offset` from `rope`, avoiding whole-document
+/// `rope.to_string()` copies on every completion or hover event.
+///
+/// Returns `(line_start_byte_offset, line_text, cursor_byte_offset_within_line)`.
+fn current_line_slice(rope: &Rope, offset: usize) -> (usize, String, usize) {
+    let clamped = offset.min(rope.len());
+    let point = rope.offset_to_point(clamped);
+    let line_start = rope.line_start_offset(point.row);
+    let line = rope.slice_line(point.row).to_string();
+    let rel = line.floor_char_boundary(point.column.min(line.len()));
+    (line_start, line, rel)
+}
+
 /// Computes LSP completion items for `rope` at byte `offset` against `snapshot`.
 pub fn completion_items_for_snapshot(
     snapshot: &VarInspectionSnapshot,
     rope: &Rope,
     offset: usize,
 ) -> Vec<CompletionItem> {
-    let text = rope.to_string();
-    let clamped_offset = text.floor_char_boundary(offset.min(text.len()));
-    let Some(mode) = detect_completion_mode(&text, clamped_offset) else {
+    let (line_start, line, rel_offset) = current_line_slice(rope, offset);
+    let clamped_offset = line_start + rel_offset;
+    let Some(mode) = detect_completion_mode(&line, rel_offset) else {
         return Vec::new();
     };
 
@@ -363,7 +467,7 @@ pub fn completion_items_for_snapshot(
             prefix,
         } => {
             let range = lsp_types::Range {
-                start: rope.offset_to_position(prefix_start),
+                start: rope.offset_to_position(line_start + prefix_start),
                 end: rope.offset_to_position(clamped_offset),
             };
             let prefix_lower = prefix.to_ascii_lowercase();
@@ -397,7 +501,7 @@ pub fn completion_items_for_snapshot(
             has_closing_braces,
         } => {
             let range = lsp_types::Range {
-                start: rope.offset_to_position(prefix_start),
+                start: rope.offset_to_position(line_start + prefix_start),
                 end: rope.offset_to_position(clamped_offset),
             };
             let prefix_lower = prefix.to_ascii_lowercase();
@@ -476,7 +580,7 @@ pub fn completion_items_for_snapshot(
             // 3. Saved HTTP request response chaining targets (`$response.<name>.body.$.`).
             let resp_label = VarScopeKind::ResponseChain.label();
             let mut seen_names: HashSet<String> = HashSet::new();
-            for req in &snapshot.saved_http_requests {
+            for req in snapshot.saved_http_requests.iter() {
                 let name = req.name.trim();
                 if name.is_empty()
                     || name.contains(['{', '}', '|', '\n', '\r'])
@@ -537,17 +641,17 @@ pub fn hover_for_snapshot(
     rope: &Rope,
     offset: usize,
 ) -> Option<Hover> {
-    let text = rope.to_string();
-    let span = find_token_span(&text, offset)?;
-    let raw = text[span.start + 2..span.end - 2].trim();
+    let (line_start, line, rel_offset) = current_line_slice(rope, offset);
+    let span = find_token_span(&line, rel_offset)?;
+    let raw = line[span.start + 2..span.end - 2].trim();
     if raw.is_empty() {
         return None;
     }
 
     let markdown = render_hover_markdown(snapshot, raw);
     let range = lsp_types::Range {
-        start: rope.offset_to_position(span.start),
-        end: rope.offset_to_position(span.end),
+        start: rope.offset_to_position(line_start + span.start),
+        end: rope.offset_to_position(line_start + span.end),
     };
     Some(Hover {
         contents: HoverContents::Markup(MarkupContent {
@@ -595,7 +699,7 @@ pub fn render_hover_markdown(snapshot: &VarInspectionSnapshot, raw: &str) -> Str
         let scope = VarScopeKind::ResponseChain.label();
         let mut lines = vec![title, format!("**{scope_lbl}:** {scope}")];
         if let Some(parsed) = parse_response_ref(head) {
-            if let Some(req) = find_saved_request(&snapshot.saved_http_requests, parsed.target) {
+            if let Some(req) = find_saved_http_ref(&snapshot.saved_http_requests, parsed.target) {
                 let selector = match parsed.selector {
                     ResponseSelector::Body(path) => format!("body.{path}"),
                     ResponseSelector::Header(name) => format!("header.{name}"),
@@ -725,8 +829,8 @@ impl CompletionProvider for VariableLspProvider {
         _: &mut Window,
         cx: &mut App,
     ) -> Task<Result<CompletionResponse>> {
-        let text = rope.to_string();
-        if detect_completion_mode(&text, offset).is_none() {
+        let (_, line, rel_offset) = current_line_slice(rope, offset);
+        if detect_completion_mode(&line, rel_offset).is_none() {
             return Task::ready(Ok(CompletionResponse::Array(Vec::new())));
         }
         let (mut snapshot, refresh_dir) = self.snapshot(cx);
@@ -759,11 +863,11 @@ impl HoverProvider for VariableLspProvider {
         _: &mut Window,
         cx: &mut App,
     ) -> Task<Result<Option<Hover>>> {
-        let text = rope.to_string();
-        let Some(span) = find_token_span(&text, offset) else {
+        let (_, line, rel_offset) = current_line_slice(rope, offset);
+        let Some(span) = find_token_span(&line, rel_offset) else {
             return Task::ready(Ok(None));
         };
-        let raw = text[span.start + 2..span.end - 2].trim();
+        let raw = line[span.start + 2..span.end - 2].trim();
         let (mut snapshot, refresh_dir) = self.snapshot(cx);
         if raw.starts_with("$response.")
             && let Some(dir) = refresh_dir
@@ -795,8 +899,8 @@ impl CompletionProvider for GraphQlWithVarsCompletions {
         window: &mut Window,
         cx: &mut App,
     ) -> Task<Result<CompletionResponse>> {
-        let text = rope.to_string();
-        if detect_completion_mode(&text, offset).is_some() {
+        let (_, line, rel_offset) = current_line_slice(rope, offset);
+        if detect_completion_mode(&line, rel_offset).is_some() {
             self.vars.completions(rope, offset, trigger, window, cx)
         } else {
             self.graphql.completions(rope, offset, trigger, window, cx)
@@ -1409,5 +1513,64 @@ mod tests {
         assert!(m2.value.contains(MASKED_SECRET));
         assert!(m2.value.contains("Parent Environment (Base)"));
         assert!(!m2.value.contains("top-secret-42"));
+    }
+
+    #[test]
+    fn find_saved_http_ref_preserves_id_exact_then_case_insensitive_precedence() {
+        let first_id = Ulid::generate();
+        let second_id = Ulid::generate();
+        let refs = vec![
+            SavedHttpRequestRef {
+                id: first_id,
+                name: "login".into(),
+            },
+            SavedHttpRequestRef {
+                id: second_id,
+                name: "Login".into(),
+            },
+        ];
+
+        // 1. ULID match takes highest precedence.
+        assert_eq!(
+            find_saved_http_ref(&refs, &second_id.to_string()).map(|r| r.id),
+            Some(second_id)
+        );
+        // 2. Exact case-sensitive name match beats earlier case-insensitive candidate.
+        assert_eq!(
+            find_saved_http_ref(&refs, "Login").map(|r| r.id),
+            Some(second_id)
+        );
+        // 3. Case-insensitive fallback matches first candidate when no exact match exists.
+        assert_eq!(
+            find_saved_http_ref(&refs, "LOGIN").map(|r| r.id),
+            Some(first_id)
+        );
+        assert!(find_saved_http_ref(&refs, "   ").is_none());
+    }
+
+    #[test]
+    fn multiline_rope_completion_and_hover_slice_only_current_line() {
+        let _guard = crate::i18n::locale_test_lock();
+        let (snap, _, _, _) = sample_snapshot();
+        let doc = "line 0 header\r\n中文前缀 {{glo\r\nline 2 {{global_var}} suffix";
+        let rope = Rope::from(doc);
+
+        // Completion inside line 1 after multi-byte UTF-8 prefix.
+        let comp_offset = doc.find("{{glo").unwrap() + "{{glo".len();
+        let items = completion_items_for_snapshot(&snap, &rope, comp_offset);
+        let item = items.iter().find(|i| i.label == "global_var").unwrap();
+        let Some(CompletionTextEdit::Edit(edit)) = &item.text_edit else {
+            panic!("expected text edit");
+        };
+        assert_eq!(edit.range.start.line, 1);
+        assert_eq!(edit.range.end.line, 1);
+        assert_eq!(edit.new_text, "global_var}}");
+
+        // Hover on line 2 produces exact line-2 LSP range.
+        let hover_offset = doc.find("{{global_var}}").unwrap() + 4;
+        let hover = hover_for_snapshot(&snap, &rope, hover_offset).expect("hover");
+        let range = hover.range.expect("range");
+        assert_eq!(range.start.line, 2);
+        assert_eq!(range.end.line, 2);
     }
 }

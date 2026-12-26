@@ -12,7 +12,7 @@ use getcat_core::runner::loadtest::{self, LoadTestOptions, LoadTestSummary};
 use getcat_core::runner::{
     self, RequestResult, RunEnv, RunEvent, RunItem, RunOptions, RunSummary, merge_variable_changes,
 };
-use gpui_kit::{Context, EventEmitter, Task};
+use gpui_kit::{AppContext as _, Context, EventEmitter, Task};
 use gpui_tokio::Tokio;
 use tokio::sync::mpsc;
 
@@ -103,6 +103,10 @@ pub struct RunnerState {
     pub keep_variables: bool,
     pub data: Option<DataFile>,
     pub data_error: Option<String>,
+    /// True while a selected CSV/JSON data file is being read and parsed off the UI thread.
+    pub data_loading: bool,
+    data_load_gen: u64,
+    data_load_task: Option<Task<()>>,
     /// Load test concurrency (`1..=MAX_LOAD_CONCURRENCY`).
     pub load_concurrency: u32,
     /// Load test stop condition (`Duration` vs `TotalRequests`).
@@ -112,7 +116,7 @@ pub struct RunnerState {
     /// Load test total request count (when `load_stop_mode == TotalRequests`).
     pub load_total_requests: u64,
     pub phase: RunPhase,
-    results: Vec<RequestResult>,
+    results: Vec<Arc<RequestResult>>,
     pub summary: Option<RunSummary>,
     pub load_summary: Option<LoadTestSummary>,
     /// 后台运行本身出错（tokio 任务 panic 等）。
@@ -144,6 +148,9 @@ impl Default for RunnerState {
             keep_variables: false,
             data: None,
             data_error: None,
+            data_loading: false,
+            data_load_gen: 0,
+            data_load_task: None,
             load_concurrency: 10,
             load_stop_mode: LoadStopMode::default(),
             load_duration_secs: 10,
@@ -178,7 +185,7 @@ impl RunnerState {
         self.iteration_count
     }
 
-    pub fn results(&self) -> &[RequestResult] {
+    pub fn results(&self) -> &[Arc<RequestResult>] {
         match &self.summary {
             Some(summary) => &summary.results,
             None => &self.results,
@@ -325,22 +332,48 @@ impl RunnerState {
         self.rows.iter().filter(|r| r.enabled).count()
     }
 
-    /// 读取并解析数据文件；失败时保留之前的数据、记下错误。
+    /// Reads and parses a CSV/JSON data file on a background thread; stale reads from earlier
+    /// selections or prior workspaces are discarded, and errors preserve any previously loaded
+    /// data.
     pub fn load_data_file(&mut self, path: &Path, cx: &mut Context<Self>) {
-        match read_data_file(path) {
-            Ok(rows) => {
-                self.data = Some(DataFile {
-                    path: path.to_path_buf(),
-                    rows,
-                });
-                self.data_error = None;
-            }
-            Err(e) => self.data_error = Some(e),
-        }
+        self.data_load_gen = self.data_load_gen.wrapping_add(1);
+        let load_gen = self.data_load_gen;
+        let token = workspaces::current_token(cx);
+        let path_buf = path.to_path_buf();
+        self.data_loading = true;
+        self.data_error = None;
+        self.data_load_task = Some(cx.spawn(async move |this, cx| {
+            let result = cx
+                .background_spawn(async move {
+                    read_data_file(&path_buf).map(|rows| DataFile {
+                        path: path_buf,
+                        rows,
+                    })
+                })
+                .await;
+            let _ = this.update(cx, |s, cx| {
+                if s.data_load_gen != load_gen || !workspaces::is_token_current(cx, token) {
+                    return;
+                }
+                s.data_loading = false;
+                s.data_load_task = None;
+                match result {
+                    Ok(data) => {
+                        s.data = Some(data);
+                        s.data_error = None;
+                    }
+                    Err(e) => s.data_error = Some(e),
+                }
+                cx.notify();
+            });
+        }));
         cx.notify();
     }
 
     pub fn clear_data(&mut self, cx: &mut Context<Self>) {
+        self.data_load_gen = self.data_load_gen.wrapping_add(1);
+        self.data_loading = false;
+        self.data_load_task = None;
         self.data = None;
         self.data_error = None;
         cx.notify();
@@ -455,7 +488,7 @@ impl RunnerState {
                             }
                             RunEvent::Finished(result) => {
                                 any_finished = true;
-                                s.results.push(*result);
+                                s.results.push(result);
                                 if let RunPhase::Running { done, .. } = &mut s.phase {
                                     *done += 1;
                                 }
@@ -669,6 +702,9 @@ impl RunnerState {
         self.folder = None;
         self.rows.clear();
         self.skipped_non_http = 0;
+        self.data_load_gen = self.data_load_gen.wrapping_add(1);
+        self.data_loading = false;
+        self.data_load_task = None;
         self.data = None;
         self.data_error = None;
         self.phase = RunPhase::Idle;

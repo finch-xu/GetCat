@@ -7,6 +7,7 @@ use std::cell::{Cell, RefCell};
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::PathBuf;
 use std::rc::Rc;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use getcat_core::export::postman::{self as postman_export, PostmanExport};
@@ -524,8 +525,8 @@ pub struct Workspace {
     /// Cached flattened rows of the saved-request tree; invalidated whenever `saved`,
     /// `expanded_folders`, or `CollectionsHandle` changes.
     visible_tree_rows: Rc<Vec<TreeRow>>,
-    /// 请求历史记录，最新在前，上限见设置「保留条数」；Rc 让侧栏列表每帧只 clone 指针。
-    history: Rc<Vec<HistoryEntry>>,
+    /// 请求历史记录，最新在前，上限见设置「保留条数」；Rc + Arc 让侧栏列表与写入线程零深拷贝共享。
+    history: Rc<Vec<Arc<HistoryEntry>>>,
     /// 历史列表的虚拟滚动句柄。
     history_scroll: UniformListScrollHandle,
     /// 历史面板顶部的搜索框；内容只是会话状态，不落盘。
@@ -667,7 +668,7 @@ impl Workspace {
             cookies: _,
             oauth_tokens: _,
             schedules: loaded_schedules,
-            mut history,
+            history,
             drafts,
             requests,
             errors: _,
@@ -675,15 +676,17 @@ impl Workspace {
         let mut saved = requests;
         sort_saved(&mut saved);
         // 截断要写回：否则启动清理按截断后的列表删了正文，history.json 里却还留着那些条目
+        let mut history: Vec<Arc<HistoryEntry>> = history.into_iter().map(Arc::new).collect();
         let history_limit = settings::current(cx).history.clamped().max_entries;
         if history.len() > history_limit {
             history.truncate(history_limit);
             if let Some(store) = store(cx) {
-                store.write_history(history.clone());
+                store.write_history_shared(history.clone());
             }
         }
         let state = state.unwrap_or_default();
         let saved = Rc::new(saved);
+        crate::state::var_lsp::sync_saved_requests(cx, &saved);
         let split = state.split;
 
         // Tabs first: the dock area needs them to build its initial layout.
@@ -2719,11 +2722,11 @@ impl Workspace {
     }
 
     /// 历史记录读取用（最新在前）。
-    pub(crate) fn history(&self) -> &[HistoryEntry] {
+    pub(crate) fn history(&self) -> &[Arc<HistoryEntry>] {
         &self.history
     }
 
-    pub(crate) fn history_rc(&self) -> Rc<Vec<HistoryEntry>> {
+    pub(crate) fn history_rc(&self) -> Rc<Vec<Arc<HistoryEntry>>> {
         self.history.clone()
     }
 
@@ -2788,7 +2791,7 @@ impl Workspace {
     pub(crate) fn visible_history(&self) -> Vec<&HistoryEntry> {
         self.visible_history
             .iter()
-            .map(|&ix| &self.history[ix])
+            .map(|&ix| self.history[ix].as_ref())
             .collect()
     }
 
@@ -2827,12 +2830,30 @@ impl Workspace {
         };
     }
 
-    /// 把一条刚完成的请求记录插入历史最前，超出上限时淘汰最旧的条目并异步落盘。
+    /// Prepends a completed request entry to history, evicting tail entries beyond the configured
+    /// limit without deep-cloning existing `HistoryEntry` / `RequestDraft` records.
     pub fn record_history(&mut self, entry: HistoryEntry, cx: &mut Context<Self>) {
-        let mut next = Vec::with_capacity(self.history.len() + 1);
-        next.push(entry);
-        next.extend(self.history.iter().cloned());
-        self.replace_history(next, cx);
+        let limit = history_limit(cx);
+        let mut next = Vec::with_capacity((self.history.len() + 1).min(limit.max(1)));
+        let evicted_start = if limit == 0 {
+            0
+        } else {
+            next.push(Arc::new(entry));
+            let keep_old = limit - 1;
+            next.extend(self.history.iter().take(keep_old).cloned());
+            keep_old.min(self.history.len())
+        };
+        if let Some(store) = store(cx) {
+            for gone in &self.history[evicted_start..] {
+                if gone.response.as_ref().is_some_and(|r| r.body_file) {
+                    store.delete_history_body(gone.id);
+                }
+            }
+            store.write_history_shared(next.clone());
+        }
+        self.history = Rc::new(next);
+        self.refilter_history();
+        cx.notify();
     }
 
     /// 设置变化后：超出上限就在停手 [`HISTORY_LIMIT_DEBOUNCE`] 后截断（到时重新读设置）；
@@ -2853,13 +2874,15 @@ impl Workspace {
 
     /// 设置里的「保留条数」变小后截断。
     fn enforce_history_limit(&mut self, cx: &mut Context<Self>) {
-        if self.history.len() > history_limit(cx) {
-            self.replace_history((*self.history).clone(), cx);
+        let limit = history_limit(cx);
+        if self.history.len() > limit {
+            let next: Vec<Arc<HistoryEntry>> = self.history.iter().take(limit).cloned().collect();
+            self.replace_history(next, cx);
         }
     }
 
-    /// 历史列表的唯一写入口：按上限截断、删掉不再被引用的正文文件、重算过滤、落盘。
-    fn replace_history(&mut self, mut next: Vec<HistoryEntry>, cx: &mut Context<Self>) {
+    /// 历史列表的唯一批量写入口：按上限截断、删掉不再被引用的正文文件、重算过滤、异步落盘。
+    fn replace_history(&mut self, mut next: Vec<Arc<HistoryEntry>>, cx: &mut Context<Self>) {
         next.truncate(history_limit(cx));
         if let Some(store) = store(cx) {
             let kept: HashSet<Ulid> = next.iter().map(|h| h.id).collect();
@@ -2868,7 +2891,7 @@ impl Workspace {
                     store.delete_history_body(gone.id);
                 }
             }
-            store.write_history(next.clone());
+            store.write_history_shared(next.clone());
         }
         self.history = Rc::new(next);
         self.refilter_history();
@@ -3362,7 +3385,7 @@ impl Workspace {
     /// 删除单条历史记录。
     pub fn delete_history_entry(&mut self, id: Ulid, cx: &mut Context<Self>) {
         let before = self.history.len();
-        let next: Vec<HistoryEntry> = self
+        let next: Vec<Arc<HistoryEntry>> = self
             .history
             .iter()
             .filter(|h| h.id != id)
@@ -3778,7 +3801,7 @@ impl Workspace {
         retention: HistoryRetention,
         cx: &mut Context<Self>,
     ) {
-        let next = retention.retain(&self.history, now_ms());
+        let next = retention.retain_shared(&self.history, now_ms());
         if next.len() == self.history.len() {
             return;
         }
@@ -3919,6 +3942,7 @@ impl Workspace {
         if let Some(store) = store(cx) {
             store.write_request(request);
         }
+        crate::state::var_lsp::sync_saved_requests(cx, &self.saved);
         self.rebuild_tree_rows(cx);
         cx.notify();
     }
@@ -4468,22 +4492,24 @@ impl Workspace {
         let Loaded {
             workspace: state,
             schedules: loaded_schedules,
-            mut history,
+            history,
             drafts,
             requests,
             ..
         } = loaded;
         let mut saved = requests;
         sort_saved(&mut saved);
+        let mut history: Vec<Arc<HistoryEntry>> = history.into_iter().map(Arc::new).collect();
         let history_limit = settings::current(cx).history.clamped().max_entries;
         if history.len() > history_limit {
             history.truncate(history_limit);
             if let Some(store) = store(cx) {
-                store.write_history(history.clone());
+                store.write_history_shared(history.clone());
             }
         }
         let state = state.unwrap_or_default();
         let saved = Rc::new(saved);
+        crate::state::var_lsp::sync_saved_requests(cx, &saved);
         let split = state.split;
         let (drafts, active) = order_drafts(&state, drafts);
 
@@ -4696,6 +4722,7 @@ impl Workspace {
             }
         }
         self.saved = saved.clone();
+        crate::state::var_lsp::sync_saved_requests(cx, &self.saved);
         self.selected_requests
             .retain(|id| saved.iter().any(|r| r.id == *id));
         self.schedules.update(cx, |s, _| s.set_saved(saved));
@@ -4885,6 +4912,7 @@ impl Workspace {
                 });
             }
         }
+        crate::state::var_lsp::sync_saved_requests(cx, &self.saved);
         self.rebuild_tree_rows(cx);
         cx.notify();
     }
@@ -5523,7 +5551,7 @@ impl Workspace {
     }
 
     /// 插入或替换列表项、保持排序，并写文件。返回是否接受保存。
-    fn upsert_saved(&mut self, request: SavedRequest, cx: &App) -> bool {
+    fn upsert_saved(&mut self, request: SavedRequest, cx: &mut App) -> bool {
         if crate::state::workspaces::is_read_only(cx) {
             return false;
         }
@@ -5533,6 +5561,7 @@ impl Workspace {
             None => list.push(request.clone()),
         }
         sort_saved(list);
+        crate::state::var_lsp::sync_saved_requests(cx, &self.saved);
         self.rebuild_tree_rows(cx);
         crate::state::workspaces::suppress_watcher(cx);
         if let Some(store) = store(cx) {
@@ -8353,6 +8382,7 @@ impl Workspace {
             list.push(request);
         }
         sort_saved(list);
+        crate::state::var_lsp::sync_saved_requests(cx, &self.saved);
         self.expanded_folders.insert(root_id);
         self.rebuild_tree_rows(cx);
         self.persist_workspace(cx);
@@ -9260,7 +9290,7 @@ fn history_limit(cx: &App) -> usize {
 /// The radio-like option rows of the clear-history dialog.
 fn clear_history_options(
     selected: &Entity<HistoryRetention>,
-    history: &[HistoryEntry],
+    history: &[Arc<HistoryEntry>],
     now: i64,
     cx: &App,
 ) -> impl IntoElement {

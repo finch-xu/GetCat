@@ -44,6 +44,10 @@ pub(crate) const PRETTY_SYNC_REHYDRATE_MAX_BYTES: usize = 2 * 1024 * 1024;
 /// Maximum in-memory image / SVG payload size prepared for native GPU preview (32 MiB).
 pub const IMAGE_PREVIEW_MAX_BYTES: usize = 32 * 1024 * 1024;
 
+/// Maximum JSON size extracted synchronously into a `JsonTable` when switching to Table mode
+/// (256 KiB). Larger candidate JSON arrays extract on a cancellable background thread.
+pub(crate) const JSON_TABLE_SYNC_MAX_BYTES: usize = 256 * 1024;
+
 /// Maximum row count extracted for the virtualized JSON array Table view.
 pub const JSON_TABLE_MAX_ROWS: usize = 10_000;
 
@@ -120,6 +124,30 @@ pub struct JsonTable {
 }
 
 impl JsonTable {
+    /// Lightweight O(1) prefix sniff used during response preparation to decide whether to show
+    /// the Table mode toggle without eagerly scanning or allocating up to 10,000 × 64 cells.
+    pub fn may_be_table(bytes: &[u8]) -> bool {
+        if bytes.len() > PRETTY_AUTO_MAX_BYTES {
+            return false;
+        }
+        let mut cursor = JsonCursor { bytes, pos: 0 };
+        cursor.skip_ws();
+        if !cursor.eat(b'[') {
+            return false;
+        }
+        cursor.skip_ws();
+        if !cursor.eat(b'{') {
+            return false;
+        }
+        cursor.skip_ws();
+        if cursor.eat(b'}') {
+            // Reject `[{}]` (single empty object has zero columns), while allowing `[{}, {"a":1}]`.
+            cursor.skip_ws();
+            return cursor.peek() == Some(b',');
+        }
+        cursor.peek() == Some(b'"')
+    }
+
     /// Extracts a `JsonTable` from JSON bytes without cancellation.
     #[cfg(test)]
     pub fn extract(bytes: &[u8]) -> Option<JsonTable> {
@@ -567,8 +595,9 @@ pub struct ResponseView {
     /// Pretty-printed JSON, XML, or HTML; `None` for plain text/binary, spilled responses,
     /// > `PRETTY_AUTO_MAX_BYTES` until requested on demand, or while dehydrated in a background tab.
     pub pretty: Option<PreparedDoc>,
-    /// True when this response is in-memory non-SSE JSON that supports on-demand async Pretty/Raw
-    /// switching (even if `pretty` was deferred above `PRETTY_AUTO_MAX_BYTES` or dehydrated).
+    /// True when this response is in-memory non-SSE JSON, XML, or HTML that supports on-demand
+    /// async Pretty/Raw switching (even if `pretty` was deferred above `PRETTY_AUTO_MAX_BYTES` or
+    /// dehydrated).
     pub(crate) can_pretty: bool,
     /// True when `pretty` was dropped during background tab dehydration and should be
     /// re-materialized from `BodyStore` when the tab becomes active again.
@@ -577,9 +606,12 @@ pub struct ResponseView {
     pub image: Option<ImageView>,
     /// Active display mode when `image` is present (`Preview` vs `Hex` / `Raw` source).
     pub media_mode: MediaViewMode,
-    /// Tabular projection when the response is an in-memory JSON array of objects.
+    /// Lazily built tabular projection when the response is an in-memory JSON array of objects.
+    /// Built on first switch to Table mode and released when the tab dehydrates.
     pub json_table: Option<JsonTable>,
-    /// Active display mode when `json_table` is present (`Text` vs `Table`).
+    /// True when the response passed [`JsonTable::may_be_table`] and may be projected lazily.
+    pub(crate) can_json_table: bool,
+    /// Active display mode when `json_table` is available (`Text` vs `Table`).
     pub json_mode: JsonBodyMode,
     /// SSE 响应的事件视图（Content-Type 为 text/event-stream 且未落盘时）
     pub sse: Option<SseView>,
@@ -610,9 +642,12 @@ impl SseView {
         if should_cancel() {
             return None;
         }
-        let events = sse::parse_all(body);
+        let events = sse::parse_all_cancellable(body, &mut should_cancel)?;
         let mut stream = LlmStream::new();
-        for ev in &events {
+        for (ix, ev) in events.iter().enumerate() {
+            if ix.is_multiple_of(1024) && should_cancel() {
+                return None;
+            }
             stream.push(ev);
         }
         if should_cancel() {
@@ -691,6 +726,7 @@ impl ResponseView {
                 image,
                 media_mode: MediaViewMode::Preview,
                 json_table: None,
+                can_json_table: false,
                 json_mode: JsonBodyMode::Text,
                 sse: None,
                 header_rows,
@@ -712,10 +748,9 @@ impl ResponseView {
                 if is_json {
                     if bytes.len() <= PRETTY_AUTO_MAX_BYTES {
                         let pretty_doc = pretty_json_to_text_doc_with(&bytes, &mut should_cancel)?;
-                        let json_table =
-                            JsonTable::extract_cancellable(&bytes, &mut should_cancel)?;
-                        // Defer building `raw` (and its LineIndex) until Raw view is requested;
-                        // Pretty is shown by default for JSON <= PRETTY_AUTO_MAX_BYTES.
+                        let can_json_table = JsonTable::may_be_table(&bytes);
+                        // Defer building `raw` (and its LineIndex) until Raw view is requested,
+                        // and defer `JsonTable` extraction until the user opens Table mode.
                         Some(ResponseView {
                             meta,
                             kind,
@@ -725,7 +760,8 @@ impl ResponseView {
                             pretty_dehydrated: false,
                             image: None,
                             media_mode: MediaViewMode::Preview,
-                            json_table,
+                            json_table: None,
+                            can_json_table,
                             json_mode: JsonBodyMode::Text,
                             sse: None,
                             header_rows,
@@ -744,29 +780,50 @@ impl ResponseView {
                             image: None,
                             media_mode: MediaViewMode::Preview,
                             json_table: None,
+                            can_json_table: false,
                             json_mode: JsonBodyMode::Text,
                             sse: None,
                             header_rows,
                         })
                     }
-                } else if is_markup && bytes.len() <= PRETTY_AUTO_MAX_BYTES {
-                    let pretty_doc = pretty_xml_to_text_doc_with(&bytes, &mut should_cancel)?;
-                    // Defer building `raw` until Raw view is requested; `can_pretty` stays false
-                    // so `RequestTab`'s async JSON formatter never runs on XML/HTML.
-                    Some(ResponseView {
-                        meta,
-                        kind,
-                        raw: None,
-                        pretty: Some(PreparedDoc::new(pretty_doc, false)),
-                        can_pretty: false,
-                        pretty_dehydrated: false,
-                        image,
-                        media_mode: MediaViewMode::Preview,
-                        json_table: None,
-                        json_mode: JsonBodyMode::Text,
-                        sse: None,
-                        header_rows,
-                    })
+                } else if is_markup {
+                    if bytes.len() <= PRETTY_AUTO_MAX_BYTES {
+                        let pretty_doc = pretty_xml_to_text_doc_with(&bytes, &mut should_cancel)?;
+                        // Defer building `raw` until Raw view is requested; `can_pretty` is true
+                        // so large XML/HTML tabs re-hydrate via the kind-aware async formatter.
+                        Some(ResponseView {
+                            meta,
+                            kind,
+                            raw: None,
+                            pretty: Some(PreparedDoc::new(pretty_doc, false)),
+                            can_pretty: true,
+                            pretty_dehydrated: false,
+                            image,
+                            media_mode: MediaViewMode::Preview,
+                            json_table: None,
+                            can_json_table: false,
+                            json_mode: JsonBodyMode::Text,
+                            sse: None,
+                            header_rows,
+                        })
+                    } else {
+                        let raw_doc = TextDoc::from_shared_bytes_with(bytes, &mut should_cancel)?;
+                        Some(ResponseView {
+                            meta,
+                            kind,
+                            raw: Some(PreparedDoc::new(raw_doc, false)),
+                            pretty: None,
+                            can_pretty: true,
+                            pretty_dehydrated: false,
+                            image,
+                            media_mode: MediaViewMode::Preview,
+                            json_table: None,
+                            can_json_table: false,
+                            json_mode: JsonBodyMode::Text,
+                            sse: None,
+                            header_rows,
+                        })
+                    }
                 } else {
                     let raw_doc = TextDoc::from_shared_bytes_with(bytes, &mut should_cancel)?;
                     Some(ResponseView {
@@ -779,6 +836,7 @@ impl ResponseView {
                         image,
                         media_mode: MediaViewMode::Preview,
                         json_table: None,
+                        can_json_table: false,
                         json_mode: JsonBodyMode::Text,
                         sse,
                         header_rows,
@@ -802,6 +860,7 @@ impl ResponseView {
                     image: None,
                     media_mode: MediaViewMode::Preview,
                     json_table: None,
+                    can_json_table: false,
                     json_mode: JsonBodyMode::Text,
                     sse: None,
                     header_rows,
@@ -823,6 +882,29 @@ impl ResponseView {
         self.pretty.is_some() || self.can_pretty
     }
 
+    pub fn has_json_table(&self) -> bool {
+        self.json_table.is_some() || self.can_json_table
+    }
+
+    /// Synchronously materializes `json_table` from `body` for small JSON payloads. If full
+    /// parsing determines the JSON is not a uniform object array, disables `can_json_table` and
+    /// reverts `json_mode` to `Text`.
+    pub fn ensure_json_table(&mut self, body: &BodyStore) -> Option<&JsonTable> {
+        if self.json_table.is_none() && self.can_json_table {
+            let extracted = body
+                .memory()
+                .and_then(|bytes| JsonTable::extract_cancellable(bytes, || false).flatten());
+            match extracted {
+                Some(table) => self.json_table = Some(table),
+                None => {
+                    self.can_json_table = false;
+                    self.json_mode = JsonBodyMode::Text;
+                }
+            }
+        }
+        self.json_table.as_ref()
+    }
+
     /// Lazily materializes `raw` zero-copy from `body.memory_bytes()` when deferred for JSON.
     pub fn ensure_raw(&mut self, body: &BodyStore) -> Option<&PreparedDoc> {
         if self.raw.is_none()
@@ -840,12 +922,13 @@ impl ResponseView {
         self.pretty_dehydrated = false;
     }
 
-    /// Releases formatted JSON and `SharedString` caches while keeping `BodyStore` intact so
-    /// reactivating the tab can re-hydrate on demand.
+    /// Releases formatted docs, `JsonTable` cells, and `SharedString` caches while keeping
+    /// `BodyStore` intact so reactivating the tab can re-hydrate on demand.
     pub fn dehydrate(&mut self) {
         if self.pretty.take().is_some() {
             self.pretty_dehydrated = true;
         }
+        self.json_table = None;
         if let Some(raw) = &mut self.raw {
             raw.clear_shared_cache();
         }
@@ -858,18 +941,16 @@ impl ResponseView {
 
     /// Re-materializes any dehydrated `pretty` document synchronously for payloads up to
     /// [`PRETTY_SYNC_REHYDRATE_MAX_BYTES`]. Returns `true` when the caller should spawn an async
-    /// background pretty-print task instead (JSON payloads larger than the sync threshold).
+    /// background pretty-print task instead (JSON, XML, or HTML larger than the sync threshold).
     pub fn rehydrate(&mut self, body: &BodyStore) -> bool {
         if self.pretty_dehydrated && self.pretty.is_none() {
             if let Some(bytes) = body.memory() {
-                if matches!(self.kind, ContentKind::Xml | ContentKind::Html) {
-                    let doc = pretty_xml_to_text_doc(bytes);
-                    self.pretty = Some(PreparedDoc::new(doc, false));
-                    self.pretty_dehydrated = false;
-                    return false;
-                }
                 if bytes.len() <= PRETTY_SYNC_REHYDRATE_MAX_BYTES {
-                    let doc = pretty_json_to_text_doc(bytes);
+                    let doc = if matches!(self.kind, ContentKind::Xml | ContentKind::Html) {
+                        pretty_xml_to_text_doc(bytes)
+                    } else {
+                        pretty_json_to_text_doc(bytes)
+                    };
                     self.pretty = Some(PreparedDoc::new(doc, false));
                     self.pretty_dehydrated = false;
                     return false;
@@ -890,6 +971,7 @@ impl ResponseView {
         self.pretty_dehydrated = false;
         self.image = None;
         self.json_table = None;
+        self.can_json_table = false;
         self.sse = None;
     }
 
@@ -1646,7 +1728,7 @@ mod tests {
         let mut v = ResponseView::prepare(meta(Some("text/html"), body.len()), &body);
         assert_eq!(v.kind, ContentKind::Html);
         assert!(v.has_pretty());
-        assert!(!v.can_pretty, "HTML must not invoke async JSON formatter");
+        assert!(v.can_pretty);
         let pretty_before = v.pretty.as_ref().unwrap().doc.text().to_string();
         assert!(pretty_before.contains("    <p>Hi</p>"));
 
@@ -1655,9 +1737,27 @@ mod tests {
         assert!(v.pretty_dehydrated);
         assert!(
             !v.rehydrate(&body),
-            "HTML rehydration must complete synchronously without spawning JSON task"
+            "small HTML rehydration completes synchronously"
         );
         assert_eq!(v.pretty.as_ref().unwrap().doc.text(), pretty_before);
+
+        // Large XML (> PRETTY_SYNC_REHYDRATE_MAX_BYTES) defers rehydration to async task.
+        let mut big_xml = Vec::with_capacity(PRETTY_SYNC_REHYDRATE_MAX_BYTES + 1024);
+        big_xml.extend_from_slice(b"<root><item>");
+        big_xml.resize(PRETTY_SYNC_REHYDRATE_MAX_BYTES + 64, b'x');
+        big_xml.extend_from_slice(b"</item></root>");
+        let big_body = mem(&big_xml);
+        let mut big_view =
+            ResponseView::prepare(meta(Some("application/xml"), big_body.len()), &big_body);
+        assert_eq!(big_view.kind, ContentKind::Xml);
+        assert!(big_view.can_pretty);
+        big_view.dehydrate();
+        assert!(big_view.pretty.is_none());
+        assert!(
+            big_view.rehydrate(&big_body),
+            ">2 MiB XML must request async background rehydration instead of blocking UI thread"
+        );
+        assert!(big_view.pretty.is_none());
     }
 
     #[test]
@@ -1682,10 +1782,27 @@ mod tests {
         assert!(!table.truncated_rows);
         assert!(!table.truncated_cols);
 
-        // ResponseView wires JsonTable automatically for JSON arrays of objects.
-        let v = prepare(Some("application/json"), payload);
-        assert!(v.json_table.is_some());
+        // ResponseView sniffs table eligibility without eagerly allocating JsonTable cells,
+        // materializes on demand via ensure_json_table, and releases cells on dehydrate().
+        let body = mem(payload);
+        let mut v = ResponseView::prepare(meta(Some("application/json"), body.len()), &body);
+        assert!(v.has_json_table());
+        assert!(
+            v.json_table.is_none(),
+            "JsonTable must be deferred until Table mode is opened"
+        );
         assert_eq!(v.json_mode, JsonBodyMode::Text);
+
+        let lazy = v.ensure_json_table(&body).expect("lazy table extraction");
+        assert_eq!(lazy.rows.len(), 2);
+        assert!(v.json_table.is_some());
+
+        v.dehydrate();
+        assert!(
+            v.json_table.is_none(),
+            "dehydrate must release JsonTable memory in background tabs"
+        );
+        assert!(v.has_json_table());
     }
 
     #[test]

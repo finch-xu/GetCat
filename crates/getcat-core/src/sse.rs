@@ -47,18 +47,30 @@ pub struct SseEvent {
     pub data: String,
 }
 
+/// Maximum buffered bytes for a single unterminated SSE/NDJSON line before discarding until `\n`.
+pub const MAX_SSE_LINE_BYTES: usize = 16 * 1024 * 1024;
+/// Maximum accumulated `data:` bytes buffered for a single SSE event before capping further appends.
+pub const MAX_SSE_EVENT_BYTES: usize = 16 * 1024 * 1024;
+/// Chunk size used by [`parse_all_cancellable`] between cancellation checkpoints.
+const PARSE_ALL_CHUNK_BYTES: usize = 256 * 1024;
+
 /// Incremental SSE / NDJSON parser: feed arbitrarily split byte chunks to `push` and receive
 /// every completed event.
 ///
 /// Lines are delimited by `\n` (with optional preceding `\r` stripped). Invalid UTF-8 bytes are
-/// decoded lossily so malformed chunks never fail the stream.
+/// decoded lossily so malformed chunks never fail the stream. Each input byte is scanned at most
+/// once for newlines so fragmented long lines remain strictly O(n).
 #[derive(Debug, Default)]
 pub struct SseParser {
-    /// Trailing bytes that have not yet reached a newline.
+    /// Trailing bytes that have not yet reached a newline (already verified newline-free).
     buf: Vec<u8>,
+    /// True while skipping the remainder of a single line that exceeded [`MAX_SSE_LINE_BYTES`].
+    discarding_line: bool,
     event: Option<String>,
     data: String,
     has_data: bool,
+    #[cfg(test)]
+    bytes_scanned: usize,
 }
 
 impl SseParser {
@@ -67,25 +79,64 @@ impl SseParser {
     }
 
     pub fn push(&mut self, bytes: &[u8]) -> Vec<SseEvent> {
-        self.buf.extend_from_slice(bytes);
         let mut out = Vec::new();
-        let mut start = 0;
-        while let Some(pos) = memchr::memchr(b'\n', &self.buf[start..]) {
-            let mut line_end = start + pos;
-            if line_end > start && self.buf[line_end - 1] == b'\r' {
-                line_end -= 1;
+        let mut cursor = 0;
+        while cursor < bytes.len() {
+            let slice = &bytes[cursor..];
+            match memchr::memchr(b'\n', slice) {
+                Some(nl_rel) => {
+                    #[cfg(test)]
+                    {
+                        self.bytes_scanned += nl_rel + 1;
+                    }
+                    let segment = &slice[..nl_rel];
+                    cursor += nl_rel + 1;
+                    if self.discarding_line {
+                        self.discarding_line = false;
+                        self.buf.clear();
+                        continue;
+                    }
+                    if self.buf.is_empty() {
+                        if segment.len() > MAX_SSE_LINE_BYTES {
+                            continue;
+                        }
+                        let line_bytes = segment.strip_suffix(b"\r").unwrap_or(segment);
+                        let line = String::from_utf8_lossy(line_bytes);
+                        if let Some(ev) =
+                            take_line(&mut self.event, &mut self.data, &mut self.has_data, &line)
+                        {
+                            out.push(ev);
+                        }
+                    } else if self.buf.len().saturating_add(segment.len()) > MAX_SSE_LINE_BYTES {
+                        self.buf.clear();
+                    } else {
+                        self.buf.extend_from_slice(segment);
+                        let line_bytes = self.buf.strip_suffix(b"\r").unwrap_or(&self.buf);
+                        let line = String::from_utf8_lossy(line_bytes);
+                        let ev =
+                            take_line(&mut self.event, &mut self.data, &mut self.has_data, &line);
+                        self.buf.clear();
+                        if let Some(ev) = ev {
+                            out.push(ev);
+                        }
+                    }
+                }
+                None => {
+                    #[cfg(test)]
+                    {
+                        self.bytes_scanned += slice.len();
+                    }
+                    if !self.discarding_line {
+                        if self.buf.len().saturating_add(slice.len()) > MAX_SSE_LINE_BYTES {
+                            self.buf.clear();
+                            self.discarding_line = true;
+                        } else {
+                            self.buf.extend_from_slice(slice);
+                        }
+                    }
+                    break;
+                }
             }
-            let line = String::from_utf8_lossy(&self.buf[start..line_end]);
-            let ev = take_line(&mut self.event, &mut self.data, &mut self.has_data, &line);
-            start += pos + 1;
-            if let Some(ev) = ev {
-                out.push(ev);
-            }
-        }
-        if start == self.buf.len() {
-            self.buf.clear();
-        } else if start > 0 {
-            self.buf.drain(..start);
         }
         out
     }
@@ -94,11 +145,11 @@ impl SseParser {
     /// without a trailing blank line would be dropped, but real servers occasionally omit the
     /// final blank line or newline (and NDJSON streams may omit the trailing newline).
     pub fn finish(&mut self) -> Option<SseEvent> {
-        if !self.buf.is_empty() {
-            let mut slice = self.buf.as_slice();
-            if slice.last() == Some(&b'\r') {
-                slice = &slice[..slice.len() - 1];
-            }
+        if self.discarding_line {
+            self.discarding_line = false;
+            self.buf.clear();
+        } else if !self.buf.is_empty() {
+            let slice = self.buf.strip_suffix(b"\r").unwrap_or(&self.buf);
             let line = String::from_utf8_lossy(slice);
             let ev = take_line(&mut self.event, &mut self.data, &mut self.has_data, &line);
             self.buf.clear();
@@ -139,11 +190,21 @@ fn take_line(
     match field {
         "data" => {
             if *has_data {
-                data.push('\n');
+                if data.len() < MAX_SSE_EVENT_BYTES {
+                    data.push('\n');
+                }
             } else {
                 *has_data = true;
             }
-            data.push_str(value);
+            let remaining = MAX_SSE_EVENT_BYTES.saturating_sub(data.len());
+            if remaining > 0 {
+                if value.len() <= remaining {
+                    data.push_str(value);
+                } else {
+                    let cut = value.floor_char_boundary(remaining);
+                    data.push_str(&value[..cut]);
+                }
+            }
         }
         "event" => *event = Some(value.to_string()),
         // id / retry / comments (empty field) / unknown fields: ignored.
@@ -174,6 +235,30 @@ pub fn parse_all(body: &[u8]) -> Vec<SseEvent> {
     let mut events = parser.push(body);
     events.extend(parser.finish());
     events
+}
+
+/// Chunked cancellable variant of [`parse_all`] that checks `should_cancel` between chunks so
+/// replaying large completed SSE bodies can abort promptly when a tab closes or refreshes.
+pub fn parse_all_cancellable(
+    body: &[u8],
+    mut should_cancel: impl FnMut() -> bool,
+) -> Option<Vec<SseEvent>> {
+    if should_cancel() {
+        return None;
+    }
+    let mut parser = SseParser::new();
+    let mut events = Vec::new();
+    for chunk in body.chunks(PARSE_ALL_CHUNK_BYTES) {
+        if should_cancel() {
+            return None;
+        }
+        events.extend(parser.push(chunk));
+    }
+    if should_cancel() {
+        return None;
+    }
+    events.extend(parser.finish());
+    Some(events)
 }
 
 /// Token usage reported by an LLM stream. Fields are independent because providers split them
@@ -2030,5 +2115,78 @@ mod tests {
         assert_eq!(s.reasoning, "secret");
         assert_eq!(s.usage.input_tokens, Some(10));
         assert_eq!(s.usage.output_tokens, Some(20));
+    }
+
+    #[test]
+    fn fragmented_long_line_scans_linearly_and_preserves_utf8_crlf_and_eof() {
+        let build_payload = |repeat: usize| {
+            let mut body = Vec::new();
+            body.extend_from_slice(b"data: ");
+            for _ in 0..repeat {
+                body.extend_from_slice("你好🚀".as_bytes());
+            }
+            body.extend_from_slice(b"\r\n\r\ndata: tail-no-newline");
+            body
+        };
+
+        let small = build_payload(200);
+        let double = build_payload(400);
+
+        let parse_chunked = |input: &[u8]| {
+            let mut p = SseParser::new();
+            let mut events = Vec::new();
+            // Chunk size 5 intentionally splits multi-byte UTF-8 sequences and CRLF pairs.
+            for chunk in input.chunks(5) {
+                events.extend(p.push(chunk));
+            }
+            events.extend(p.finish());
+            (events, p.bytes_scanned)
+        };
+
+        let (small_events, small_scanned) = parse_chunked(&small);
+        let (double_events, double_scanned) = parse_chunked(&double);
+
+        // Exact O(n): every input byte is scanned once regardless of chunk fragmentation.
+        assert_eq!(small_scanned, small.len());
+        assert_eq!(double_scanned, double.len());
+        assert_eq!(small_events, parse_all(&small));
+        assert_eq!(double_events, parse_all(&double));
+        assert_eq!(small_events.len(), 2);
+        assert_eq!(small_events[1].data, "tail-no-newline");
+        assert!(small_events[0].data.starts_with("你好🚀"));
+    }
+
+    #[test]
+    fn parse_all_cancellable_matches_parse_all_and_respects_cancel() {
+        let mut body = Vec::new();
+        for i in 0..20_000 {
+            body.extend_from_slice(format!("data: {{\"n\":{i}}}\n\n").as_bytes());
+        }
+        assert!(body.len() > PARSE_ALL_CHUNK_BYTES);
+
+        let full = parse_all_cancellable(&body, || false).expect("not cancelled");
+        assert_eq!(full, parse_all(&body));
+
+        let mut checks = 0usize;
+        let cancelled = parse_all_cancellable(&body, || {
+            checks += 1;
+            checks >= 2
+        });
+        assert!(cancelled.is_none());
+    }
+
+    #[test]
+    fn oversized_unterminated_line_is_bounded_and_stream_recovers() {
+        let mut p = SseParser::new();
+        let chunk = vec![b'a'; 1024 * 1024];
+        for _ in 0..17 {
+            assert!(p.push(&chunk).is_empty());
+        }
+        assert!(p.discarding_line);
+        assert!(p.buf.is_empty());
+        // Once a newline arrives, the oversized line is dropped and the next event parses cleanly.
+        let events = p.push(b"\ndata: recovered\n\n");
+        assert!(!p.discarding_line);
+        assert_eq!(events, vec![ev(None, "recovered")]);
     }
 }

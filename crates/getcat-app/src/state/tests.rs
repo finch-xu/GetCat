@@ -8600,7 +8600,7 @@ fn history_records_persists_opens_and_clears(cx: &mut TestAppContext) {
 
     cx.read(|app| {
         assert_eq!(ws.read(app).history().len(), 1);
-        assert_eq!(ws.read(app).history()[0], entry);
+        assert_eq!(*ws.read(app).history()[0], entry);
     });
     assert!(store.flush());
     assert_eq!(store.load_all().history, vec![entry.clone()]);
@@ -10525,25 +10525,69 @@ fn runner_stop_cancels(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn runner_data_file_sets_iterations_and_reports_errors(cx: &mut TestAppContext) {
+    cx.executor().allow_parking();
     let cx = init(cx);
     let runner = new_runner(cx);
     let dir = tempfile::tempdir().unwrap();
     let good = dir.path().join("rows.csv");
     std::fs::write(&good, "id\n1\n2\n3\n").unwrap();
+    let good2 = dir.path().join("rows2.csv");
+    std::fs::write(&good2, "id\n10\n20\n").unwrap();
     let bad = dir.path().join("rows.json");
     std::fs::write(&bad, "{\"not\":\"array\"}").unwrap();
+
+    // 1. Background load populates rows asynchronously.
     cx.update(|_, cx| {
         runner.update(cx, |r, cx| {
             r.iterations = 7;
             r.load_data_file(&good, cx);
-            assert_eq!(r.planned_iterations(), 3);
-            r.load_data_file(&bad, cx);
-            // 失败时保留上一份数据
-            assert!(r.data_error.is_some());
-            assert_eq!(r.data.as_ref().unwrap().rows.len(), 3);
+            assert!(r.data_loading);
+        })
+    });
+    wait_until(cx, |cx| cx.read(|app| !runner.read(app).data_loading));
+    cx.read(|app| {
+        let r = runner.read(app);
+        assert_eq!(r.planned_iterations(), 3);
+        assert!(r.data_error.is_none());
+    });
+
+    // 2. Failing load preserves previous data and records error.
+    cx.update(|_, cx| runner.update(cx, |r, cx| r.load_data_file(&bad, cx)));
+    wait_until(cx, |cx| cx.read(|app| !runner.read(app).data_loading));
+    cx.read(|app| {
+        let r = runner.read(app);
+        assert!(r.data_error.is_some());
+        assert_eq!(r.data.as_ref().unwrap().rows.len(), 3);
+    });
+
+    // 3. Stale read cancellation: kicking off `good` then immediately superseding with `good2`
+    //    must end on `good2` (2 rows), and superseding with `clear_data` must stay cleared.
+    cx.update(|_, cx| {
+        runner.update(cx, |r, cx| {
+            r.load_data_file(&good, cx);
+            r.load_data_file(&good2, cx);
+        })
+    });
+    wait_until(cx, |cx| cx.read(|app| !runner.read(app).data_loading));
+    cx.read(|app| {
+        let r = runner.read(app);
+        assert_eq!(r.planned_iterations(), 2);
+        assert_eq!(r.data.as_ref().unwrap().path, good2);
+    });
+
+    cx.update(|_, cx| {
+        runner.update(cx, |r, cx| {
+            r.load_data_file(&good, cx);
             r.clear_data(cx);
+            assert!(!r.data_loading);
             assert_eq!(r.planned_iterations(), 7);
         })
+    });
+    cx.run_until_parked();
+    cx.read(|app| {
+        let r = runner.read(app);
+        assert!(r.data.is_none());
+        assert_eq!(r.planned_iterations(), 7);
     });
 }
 
@@ -20234,5 +20278,319 @@ fn protocol_buffers_enforce_byte_budgets_and_model_compare_prunes_deleted_caches
             assert_eq!(s.cached_sub_count(), 1);
             assert_eq!(s.columns.len(), 1);
         });
+    });
+}
+
+#[gpui_kit::test]
+fn history_record_shares_existing_entries_without_deep_copying_and_evicts_tail(
+    cx: &mut TestAppContext,
+) {
+    use getcat_core::model::{HistoryEntry, HistoryResponse};
+    use getcat_core::store::Loaded;
+
+    cx.executor().allow_parking();
+    let (cx, st, dir) = init_with_store(cx);
+    let limit = *getcat_core::model::HISTORY_ENTRIES_RANGE.start();
+    cx.update(|_, app| {
+        crate::state::settings::update(app, |s| s.history.max_entries = limit);
+    });
+    let ws =
+        cx.update(|window, app| app.new(|cx| Workspace::restore(Loaded::default(), window, cx)));
+
+    let make_entry = |url: &str, with_body: bool| -> HistoryEntry {
+        let id = Ulid::generate();
+        if with_body {
+            st.write_history_body(id, b"old-body".to_vec());
+        }
+        HistoryEntry {
+            id,
+            timestamp: 1_000,
+            draft: RequestDraft {
+                url: url.into(),
+                ..RequestDraft::default()
+            },
+            status: Some(200),
+            duration_ms: 10,
+            body_len: Some(8),
+            error: None,
+            folder: None,
+            response: with_body.then(|| HistoryResponse {
+                headers: Vec::new(),
+                body_file: true,
+                truncated: false,
+                content_type: Some("text/plain".into()),
+            }),
+            saved_id: None,
+            saved_name: None,
+            env_id: None,
+            env_name: None,
+            is_sse: false,
+            schedule_id: None,
+            schedule_name: None,
+            status_label: None,
+            detail: None,
+        }
+    };
+
+    let oldest = make_entry("https://example.test/0", true);
+    let oldest_id = oldest.id;
+    cx.update(|_, app| {
+        ws.update(app, |w, cx| w.record_history(oldest, cx));
+    });
+    let oldest_arc = cx.read(|app| Arc::clone(&ws.read(app).history()[0]));
+
+    // Fill up to `limit` entries and verify the original Arc is preserved without deep-cloning.
+    for i in 1..limit {
+        let entry = make_entry(&format!("https://example.test/{i}"), false);
+        cx.update(|_, app| {
+            ws.update(app, |w, cx| w.record_history(entry, cx));
+        });
+    }
+    let kept_second_arc = cx.read(|app| {
+        let h = ws.read(app).history();
+        assert_eq!(h.len(), limit);
+        assert!(
+            Arc::ptr_eq(&h[limit - 1], &oldest_arc),
+            "existing history entry must be shared by Arc without deep cloning"
+        );
+        Arc::clone(&h[0])
+    });
+
+    // Recording one more entry evicts `oldest`, keeps `kept_second_arc` by Arc identity, and
+    // deletes the evicted entry's response body file.
+    let overflow = make_entry(&format!("https://example.test/{limit}"), false);
+    cx.update(|_, app| {
+        ws.update(app, |w, cx| w.record_history(overflow, cx));
+    });
+    cx.read(|app| {
+        let h = ws.read(app).history();
+        assert_eq!(h.len(), limit);
+        assert!(Arc::ptr_eq(&h[1], &kept_second_arc));
+    });
+    assert!(st.flush());
+    assert!(
+        !dir.path()
+            .join("history")
+            .join(format!("{oldest_id}.body"))
+            .exists(),
+        "evicted history entry body file must be deleted"
+    );
+    let persisted = st.load_all().history;
+    assert_eq!(persisted.len(), limit);
+    assert_eq!(
+        persisted[0].draft.url,
+        format!("https://example.test/{limit}")
+    );
+    assert_eq!(
+        persisted[1].draft.url,
+        format!("https://example.test/{}", limit - 1)
+    );
+}
+
+#[gpui_kit::test]
+fn var_lsp_index_updates_immediately_on_rename_without_disk_access(cx: &mut TestAppContext) {
+    use crate::state::var_lsp::VarInspectionSnapshot;
+    use getcat_core::store::Loaded;
+
+    cx.executor().allow_parking();
+    let (cx, _st, _dir) = init_with_store(cx);
+    let ws =
+        cx.update(|window, app| app.new(|cx| Workspace::restore(Loaded::default(), window, cx)));
+
+    // Save an HTTP request via Workspace -> live index reflects it with zero disk refresh.
+    let saved_id = cx.update(|window, app| {
+        ws.update(app, |w, cx| {
+            let tab = w.active_tab();
+            tab.update(cx, |t, cx| {
+                t.url
+                    .update(cx, |u, cx| u.set_value("https://api.test/auth", window, cx));
+            });
+            w.finish_save(tab, "InitialLogin".into(), None, cx)
+                .expect("saved")
+        })
+    });
+    cx.read(|app| {
+        let (snap, refresh_dir) = VarInspectionSnapshot::from_app(None, app);
+        assert!(
+            refresh_dir.is_none(),
+            "hot SavedHttpRequestIndex must avoid disk access"
+        );
+        assert!(
+            snap.saved_http_requests
+                .iter()
+                .any(|r| r.id == saved_id && r.name == "InitialLogin")
+        );
+    });
+
+    // Rename saved request -> index updates immediately without waiting for any TTL or disk read.
+    cx.update(|_, app| {
+        ws.update(app, |w, cx| {
+            w.rename_saved(saved_id, "RenamedAuth", cx);
+        });
+    });
+    cx.read(|app| {
+        let (snap, refresh_dir) = VarInspectionSnapshot::from_app(None, app);
+        assert!(refresh_dir.is_none());
+        assert!(
+            snap.saved_http_requests
+                .iter()
+                .any(|r| r.id == saved_id && r.name == "RenamedAuth")
+        );
+        assert!(
+            !snap
+                .saved_http_requests
+                .iter()
+                .any(|r| r.name == "InitialLogin")
+        );
+    });
+}
+
+#[gpui_kit::test]
+fn large_xml_async_rehydrate_and_lazy_json_table_cancellation_and_dehydration(
+    cx: &mut TestAppContext,
+) {
+    use crate::state::response::{
+        JSON_TABLE_SYNC_MAX_BYTES, JsonBodyMode, PRETTY_SYNC_REHYDRATE_MAX_BYTES,
+    };
+    use gpui_kit::component::dock::BasePanel as _;
+
+    cx.executor().allow_parking();
+    let cx = init(cx);
+    let tab = new_tab(cx);
+
+    // 1. >2 MiB XML response dehydrates and rehydrates asynchronously with XML formatter.
+    let xml_target = PRETTY_SYNC_REHYDRATE_MAX_BYTES + 128 * 1024;
+    let mut xml = Vec::with_capacity(xml_target + 64);
+    xml.extend_from_slice(b"<root><child>");
+    xml.resize(xml_target, b'x');
+    xml.extend_from_slice(b"</child></root>");
+    let xml_body = BodyStore::in_memory(xml);
+    let xml_view = ResponseView::prepare(meta("application/xml", xml_body.len()), &xml_body);
+    cx.update(|window, cx| {
+        tab.update(cx, |t, cx| {
+            let g = t.generation;
+            t.apply_outcome(g, Ok((xml_body, xml_view, None)), window, cx);
+        });
+    });
+    cx.update(|window, cx| tab.update(cx, |t, cx| t.set_active(false, window, cx)));
+    cx.read(|app| {
+        let ResponseState::Done { view, .. } = &tab.read(app).response else {
+            panic!("expected Done");
+        };
+        assert!(view.pretty.is_none());
+        assert!(view.pretty_dehydrated);
+    });
+    cx.update(|window, cx| tab.update(cx, |t, cx| t.set_active(true, window, cx)));
+    wait_until(cx, |cx| {
+        cx.read(|app| match &tab.read(app).response {
+            ResponseState::Done { view, .. } => view.pretty.is_some(),
+            _ => false,
+        })
+    });
+    cx.read(|app| {
+        let ResponseState::Done { view, .. } = &tab.read(app).response else {
+            panic!("expected Done");
+        };
+        let text = view.pretty.as_ref().unwrap().doc.text();
+        assert!(
+            text.starts_with("<root>\n  <child>"),
+            "async rehydrate must use XML pretty formatter, got: {}",
+            &text[..text.len().min(64)]
+        );
+    });
+
+    // 2. >256 KiB JSON array of objects defers JsonTable, builds lazily in background,
+    //    releases on dehydrate, and discards stale extraction when response changes.
+    let mut json_arr = String::from("[");
+    let mut row = 0usize;
+    while json_arr.len() <= JSON_TABLE_SYNC_MAX_BYTES + 32 * 1024 {
+        if row > 0 {
+            json_arr.push(',');
+        }
+        json_arr.push_str(&format!(
+            "{{\"id\":{row},\"name\":\"user-{row:05}\",\"pad\":\"abcdefghijklmnopqrstuvwxyz\"}}"
+        ));
+        row += 1;
+    }
+    json_arr.push(']');
+    let json_body = BodyStore::in_memory(json_arr.into_bytes());
+    let json_view = ResponseView::prepare(meta("application/json", json_body.len()), &json_body);
+    assert!(json_view.has_json_table());
+    assert!(
+        json_view.json_table.is_none(),
+        "JsonTable must not be eagerly constructed on response arrival"
+    );
+
+    cx.update(|window, cx| {
+        tab.update(cx, |t, cx| {
+            t.generation += 1;
+            let g = t.generation;
+            t.apply_outcome(g, Ok((json_body, json_view, None)), window, cx);
+        });
+    });
+
+    // Opening Table mode starts async extraction and populates `view.json_table`.
+    cx.update(|window, cx| {
+        tab.update(cx, |t, cx| {
+            t.set_json_mode(JsonBodyMode::Table, window, cx);
+            assert!(t.is_json_table_loading());
+        });
+    });
+    wait_until(cx, |cx| {
+        cx.read(|app| match &tab.read(app).response {
+            ResponseState::Done { view, .. } => view.json_table.is_some(),
+            _ => false,
+        })
+    });
+    cx.read(|app| {
+        let ResponseState::Done { view, .. } = &tab.read(app).response else {
+            panic!("expected Done");
+        };
+        let tbl = view.json_table.as_ref().unwrap();
+        assert_eq!(tbl.rows.len(), row);
+        let cols: Vec<&str> = tbl.columns.iter().map(|c| c.as_ref()).collect();
+        assert_eq!(cols, vec!["id", "name", "pad"]);
+    });
+
+    // Dehydrating releases JsonTable; reactivating rebuilds it lazily in Table mode.
+    cx.update(|window, cx| tab.update(cx, |t, cx| t.set_active(false, window, cx)));
+    cx.read(|app| {
+        let ResponseState::Done { view, .. } = &tab.read(app).response else {
+            panic!("expected Done");
+        };
+        assert!(view.json_table.is_none());
+    });
+    cx.update(|window, cx| tab.update(cx, |t, cx| t.set_active(true, window, cx)));
+    wait_until(cx, |cx| {
+        cx.read(|app| match &tab.read(app).response {
+            ResponseState::Done { view, .. } => view.json_table.is_some(),
+            _ => false,
+        })
+    });
+
+    // Triggering async table extraction then immediately replacing the response must cancel
+    // the stale table task and never overwrite the new plain-object response.
+    cx.update(|window, cx| {
+        tab.update(cx, |t, cx| {
+            if let ResponseState::Done { view, .. } = &mut t.response {
+                view.json_table = None;
+            }
+            t.set_json_mode(JsonBodyMode::Table, window, cx);
+            let next_body = BodyStore::in_memory(br#"{"plain":"object"}"#.to_vec());
+            let next_view =
+                ResponseView::prepare(meta("application/json", next_body.len()), &next_body);
+            t.generation += 1;
+            let g = t.generation;
+            t.apply_outcome(g, Ok((next_body, next_view, None)), window, cx);
+        });
+    });
+    cx.run_until_parked();
+    cx.read(|app| {
+        let ResponseState::Done { view, .. } = &tab.read(app).response else {
+            panic!("expected Done");
+        };
+        assert!(!view.has_json_table());
+        assert!(view.json_table.is_none());
+        assert_eq!(view.json_mode, JsonBodyMode::Text);
     });
 }

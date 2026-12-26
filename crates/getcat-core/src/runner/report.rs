@@ -538,6 +538,7 @@ pub fn to_junit(summary: &RunSummary, suite: &str) -> String {
             .results
             .iter()
             .filter(|r| r.iteration == iteration)
+            .map(std::sync::Arc::as_ref)
             .collect();
         let name = if summary.iterations > 1 {
             format!("{suite} #{}", iteration + 1)
@@ -630,9 +631,9 @@ mod tests {
         broken.status = None;
         RunSummary {
             results: vec![
-                result(0, "ok", vec![(assert_op(), OpOutcome::Passed)]),
-                result(0, "bad & ugly", vec![(assert_op(), mismatch)]),
-                broken,
+                result(0, "ok", vec![(assert_op(), OpOutcome::Passed)]).into(),
+                result(0, "bad & ugly", vec![(assert_op(), mismatch)]).into(),
+                broken.into(),
             ],
             iterations: 2,
             duration_ms: 4200,

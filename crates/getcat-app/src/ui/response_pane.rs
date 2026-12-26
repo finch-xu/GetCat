@@ -749,7 +749,7 @@ impl RequestTab {
                     view.image.is_some(),
                     is_svg,
                     view.media_mode,
-                    view.json_table.is_some(),
+                    view.has_json_table(),
                     view.json_mode,
                 )
             }
@@ -1032,7 +1032,8 @@ impl RequestTab {
                     })
                     // 只有存在美化文本时才提供 Pretty/Raw(/Table) 切换（SSE 与 SVG 有独立段控）
                     .when(has_pretty && !has_image && !sse_done, |h| {
-                        let formatting = self.is_pretty_formatting();
+                        let formatting =
+                            self.is_pretty_formatting() || self.is_json_table_loading();
                         let selected = if has_json_table && json_mode == JsonBodyMode::Table {
                             2
                         } else if self.pretty {
@@ -1046,18 +1047,10 @@ impl RequestTab {
                             .selected_index(selected)
                             .on_click(cx.listener(|this, ix: &usize, window, cx| {
                                 if *ix == 2 {
-                                    if let ResponseState::Done { view, .. } = &mut this.response {
-                                        view.json_mode = JsonBodyMode::Table;
-                                        this.body_scroll.scroll_to_item(0, ScrollStrategy::Top);
-                                        this.md_scroll.set_offset(point(px(0.), px(0.)));
-                                        cx.notify();
-                                    }
+                                    this.set_json_mode(JsonBodyMode::Table, window, cx);
                                 } else {
-                                    if let ResponseState::Done { view, .. } = &mut this.response {
-                                        view.json_mode = JsonBodyMode::Text;
-                                    }
+                                    this.set_json_mode(JsonBodyMode::Text, window, cx);
                                     this.set_pretty(*ix == 0, window, cx);
-                                    cx.notify();
                                 }
                             }))
                             .child(tr!("media_view.pretty_mode"))

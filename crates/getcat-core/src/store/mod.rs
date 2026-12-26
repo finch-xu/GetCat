@@ -266,6 +266,22 @@ impl Store {
         self.writer.write(path, move || codec::encode(&log));
     }
 
+    /// Persists history from shared `Arc<HistoryEntry>` handles without deep-cloning each entry's
+    /// `RequestDraft` on the UI thread. Emits the exact same JSON format as [`Self::write_history`].
+    pub fn write_history_shared(&self, entries: Vec<std::sync::Arc<HistoryEntry>>) {
+        #[derive(serde::Serialize)]
+        struct BorrowedHistoryLog<'a> {
+            entries: Vec<&'a HistoryEntry>,
+        }
+        let path = self.layout.history_path();
+        self.writer.write(path, move || {
+            let log = BorrowedHistoryLog {
+                entries: entries.iter().map(std::sync::Arc::as_ref).collect(),
+            };
+            codec::encode(&log)
+        });
+    }
+
     /// 历史条目的响应正文；与 history.json 走同一个写入线程，先后顺序有保证。
     pub fn write_history_body(&self, id: Ulid, bytes: Vec<u8>) {
         let path = self.layout.history_body_path(id);
@@ -579,7 +595,17 @@ mod tests {
         };
         store.write_history(vec![entry.clone()]);
         assert!(store.flush());
+        assert_eq!(store.load_all().history, vec![entry.clone()]);
+        let raw_owned = std::fs::read(store.layout().history_path()).unwrap();
+
+        store.write_history_shared(vec![std::sync::Arc::new(entry.clone())]);
+        assert!(store.flush());
         assert_eq!(store.load_all().history, vec![entry]);
+        let raw_shared = std::fs::read(store.layout().history_path()).unwrap();
+        assert_eq!(
+            raw_owned, raw_shared,
+            "write_history_shared must emit byte-identical JSON"
+        );
     }
 
     #[test]

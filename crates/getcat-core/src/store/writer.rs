@@ -1,6 +1,7 @@
 //! 写入线程：接收写 / 删任务，按路径合并（同一路径窗口内只落盘最后一份），原子写入，支持 flush。
 
 use std::{
+    collections::{HashMap, VecDeque},
     panic::{AssertUnwindSafe, catch_unwind},
     path::PathBuf,
     sync::{
@@ -38,7 +39,59 @@ enum Msg {
 struct Pending {
     path: PathBuf,
     op: Op,
+}
+
+struct PendingEntry {
+    op: Op,
     due: Instant,
+}
+
+/// O(1) path-coalescing queue ordered by first-arrival `due` timestamp.
+///
+/// Subsequent writes/deletes to an already-queued path replace `op` in place without changing
+/// `due` or `order`, so `order.front()` always carries the earliest due time while keeping
+/// last-operation-wins and FIFO flush semantics.
+#[derive(Default)]
+struct PendingQueue {
+    order: VecDeque<PathBuf>,
+    entries: HashMap<PathBuf, PendingEntry>,
+}
+
+impl PendingQueue {
+    fn enqueue(&mut self, path: PathBuf, op: Op, delay: Duration) {
+        if let Some(existing) = self.entries.get_mut(&path) {
+            existing.op = op;
+        } else {
+            self.entries.insert(
+                path.clone(),
+                PendingEntry {
+                    op,
+                    due: Instant::now() + delay,
+                },
+            );
+            self.order.push_back(path);
+        }
+    }
+
+    fn next_due(&self) -> Option<Instant> {
+        self.order
+            .front()
+            .and_then(|path| self.entries.get(path))
+            .map(|entry| entry.due)
+    }
+
+    fn pop_due(&mut self, now: Instant) -> Option<Pending> {
+        if !self.next_due().is_some_and(|due| due <= now) {
+            return None;
+        }
+        self.pop_front()
+    }
+
+    fn pop_front(&mut self) -> Option<Pending> {
+        let path = self.order.pop_front()?;
+        let entry = self.entries.remove(&path)?;
+        Some(Pending { path, op: entry.op })
+    }
 }
 
 #[derive(Default)]
@@ -179,12 +232,11 @@ impl StoreWriter {
 }
 
 fn run(rx: Receiver<Msg>, delay: Duration, stats: Arc<Stats>) {
-    // 按首次到达排序；同一路径的后续写入只替换 op、不改 due，因此第一个永远是最早到期的。
-    let mut pending: Vec<Pending> = Vec::new();
+    let mut pending = PendingQueue::default();
     loop {
         let wait = pending
-            .first()
-            .map(|p| p.due.saturating_duration_since(Instant::now()));
+            .next_due()
+            .map(|due| due.saturating_duration_since(Instant::now()));
         let msg = match wait {
             None => match rx.recv() {
                 Ok(msg) => Some(msg),
@@ -197,7 +249,7 @@ fn run(rx: Receiver<Msg>, delay: Duration, stats: Arc<Stats>) {
             },
         };
         match msg {
-            Some(Msg::Op { path, op }) => enqueue(&mut pending, path, op, delay),
+            Some(Msg::Op { path, op }) => pending.enqueue(path, op, delay),
             Some(Msg::Flush(ack)) => {
                 perform_all(&mut pending, &stats);
                 let _ = ack.send(());
@@ -209,31 +261,17 @@ fn run(rx: Receiver<Msg>, delay: Duration, stats: Arc<Stats>) {
             None => {}
         }
         let now = Instant::now();
-        while pending.first().is_some_and(|p| p.due <= now) {
-            let job = pending.remove(0);
+        while let Some(job) = pending.pop_due(now) {
             perform(job, &stats);
         }
     }
-    // 所有句柄已 drop：写完剩余任务再退出
+    // All handles dropped: flush every remaining job before exiting.
     perform_all(&mut pending, &stats);
 }
 
-/// 同一路径：替换操作但保留首次到达的到期时间；不同路径按到达顺序排队。
-fn enqueue(pending: &mut Vec<Pending>, path: PathBuf, op: Op, delay: Duration) {
-    if let Some(existing) = pending.iter_mut().find(|p| p.path == path) {
-        existing.op = op;
-    } else {
-        pending.push(Pending {
-            path,
-            op,
-            due: Instant::now() + delay,
-        });
-    }
-}
-
-fn perform_all(pending: &mut Vec<Pending>, stats: &Stats) -> bool {
+fn perform_all(pending: &mut PendingQueue, stats: &Stats) -> bool {
     let mut success = true;
-    for job in pending.drain(..) {
+    while let Some(job) = pending.pop_front() {
         success &= perform(job, stats);
     }
     success
@@ -438,5 +476,48 @@ mod tests {
         writer.write(path.clone(), || Ok(b"saved".to_vec()));
         assert!(writer.flush(Duration::from_secs(5)));
         assert_eq!(std::fs::read(path).unwrap(), b"saved");
+    }
+
+    #[test]
+    fn alternating_write_delete_on_same_path_preserves_last_op_and_original_due() {
+        let (dir, w) = writer(Duration::from_millis(200));
+        let path = dir.path().join("toggle.json");
+        // Write -> Delete -> Write -> Delete -> Write within one coalesce window: only final write executes.
+        w.write(path.clone(), || Ok(b"v1".to_vec()));
+        w.delete(path.clone());
+        w.write(path.clone(), || Ok(b"v2".to_vec()));
+        w.delete(path.clone());
+        w.write(path.clone(), || Ok(b"v3".to_vec()));
+        assert!(w.flush(Duration::from_secs(5)));
+        assert_eq!((w.write_count(), w.delete_count()), (1, 0));
+        assert_eq!(std::fs::read(&path).unwrap(), b"v3");
+
+        // Now Write -> Delete within one window: only final delete executes.
+        w.write(path.clone(), || Ok(b"v4".to_vec()));
+        w.delete(path.clone());
+        assert!(w.flush(Duration::from_secs(5)));
+        assert_eq!((w.write_count(), w.delete_count()), (1, 1));
+        assert!(!path.exists());
+    }
+
+    #[test]
+    fn bulk_distinct_paths_and_coalesced_updates_flush_in_order() {
+        let (dir, w) = writer(Duration::from_secs(60));
+        let count = 250usize;
+        for i in 0..count {
+            let p = dir.path().join(format!("item-{i:04}.json"));
+            w.write(p.clone(), move || Ok(format!("first-{i}").into_bytes()));
+            w.write(p, move || Ok(format!("final-{i}").into_bytes()));
+        }
+        assert!(w.flush(Duration::from_secs(10)));
+        assert_eq!(w.write_count(), count as u64);
+        assert_eq!(
+            std::fs::read(dir.path().join("item-0000.json")).unwrap(),
+            b"final-0"
+        );
+        assert_eq!(
+            std::fs::read(dir.path().join("item-0249.json")).unwrap(),
+            b"final-249"
+        );
     }
 }

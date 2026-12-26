@@ -11,7 +11,8 @@ use std::time::{Duration, Instant};
 use getcat_core::body::jsonc::pretty_jsonc;
 use getcat_core::body::pretty::{pretty_json_to_text_doc, pretty_json_to_text_doc_cancellable};
 use getcat_core::body::tier::{ViewTier, mib_label};
-use getcat_core::detect::SNIFF_LEN;
+use getcat_core::body::xml_pretty::{pretty_xml_to_text_doc, pretty_xml_to_text_doc_cancellable};
+use getcat_core::detect::{ContentKind, SNIFF_LEN};
 use getcat_core::folders::effective::{EffectiveSources, ScriptUnit};
 use getcat_core::graphql;
 use getcat_core::http::{self, BodyStore, HttpResponse, RequestError, guess_content_type};
@@ -57,8 +58,9 @@ use crate::state::grpc::GrpcState;
 use crate::state::mcp::{McpConnectRequested, McpInputs, McpLocalTab, McpSession};
 use crate::state::mqtt::MqttState;
 use crate::state::response::{
-    CancelFlag, OpsReport, PRETTY_SYNC_REHYDRATE_MAX_BYTES, PostScriptContext, Prepared,
-    ResponseState, ResponseView, SseLive, prepare_guarded_with_scripts,
+    CancelFlag, JSON_TABLE_SYNC_MAX_BYTES, JsonBodyMode, JsonTable, OpsReport,
+    PRETTY_SYNC_REHYDRATE_MAX_BYTES, PostScriptContext, Prepared, ResponseState, ResponseView,
+    SseLive, prepare_guarded_with_scripts,
 };
 use crate::state::response_filter::ResponseFilter;
 use crate::state::settings;
@@ -740,6 +742,7 @@ pub struct RequestTab {
     /// On-demand background JSON pretty-printing task (for >16 MiB responses or large rehydration);
     /// dropping it cancels the worker at the next checkpoint.
     pretty_task: Option<(Task<()>, CancelFlag)>,
+    json_table_task: Option<(Task<()>, CancelFlag)>,
     /// Debounced background heap-trim task after clearing or replacing a large response.
     heap_trim_task: Option<Task<()>>,
     /// Focus target of the dock panel this tab lives in.
@@ -978,6 +981,7 @@ impl RequestTab {
             generation: 0,
             draft_save: None,
             pretty_task: None,
+            json_table_task: None,
             heap_trim_task: None,
             focus_handle: cx.focus_handle(),
             pane_width: Rc::new(Cell::new(0.)),
@@ -1834,6 +1838,7 @@ impl RequestTab {
     /// response buffers. `BodyStore` stays intact for instant re-hydration on reactivation.
     pub(crate) fn dehydrate_response(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let had_pretty_task = self.pretty_task.take().is_some();
+        self.json_table_task = None;
         self.response_editor = None;
         self.lines_selection.set_doc(None, window, cx);
         self.filter.dehydrate();
@@ -1845,11 +1850,12 @@ impl RequestTab {
         }
     }
 
-    /// Re-hydrates a dehydrated `Done` response (rebuilding `pretty`, the read-only A-tier
-    /// `response_editor`, `lines_selection`, and any active JSONPath filter output) when the tab
-    /// becomes active again or is rendered.
+    /// Re-hydrates a dehydrated `Done` response (rebuilding `pretty`, `json_table`, the read-only
+    /// A-tier `response_editor`, `lines_selection`, and any active JSONPath filter output) when
+    /// the tab becomes active again or is rendered.
     pub(crate) fn rehydrate_response(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let mut needs_async_pretty = false;
+        let mut needs_async_table = false;
         if let ResponseState::Done { body, view, .. } = &mut self.response {
             if view.pretty_dehydrated {
                 needs_async_pretty = view.rehydrate(body);
@@ -1858,12 +1864,29 @@ impl RequestTab {
             {
                 needs_async_pretty = true;
             }
+            if view.json_mode == JsonBodyMode::Table
+                && view.json_table.is_none()
+                && view.can_json_table
+                && self.json_table_task.is_none()
+            {
+                if body
+                    .memory()
+                    .is_some_and(|b| b.len() <= JSON_TABLE_SYNC_MAX_BYTES)
+                {
+                    view.ensure_json_table(body);
+                } else {
+                    needs_async_table = true;
+                }
+            }
             if (!self.pretty || needs_async_pretty || view.pretty.is_none()) && view.raw.is_none() {
                 view.ensure_raw(body);
             }
         }
         if needs_async_pretty && self.pretty && self.pretty_task.is_none() {
-            self.start_pretty_json_task(window, cx);
+            self.start_pretty_task(window, cx);
+        }
+        if needs_async_table && self.json_table_task.is_none() {
+            self.start_json_table_task(window, cx);
         }
         if let ResponseState::Done { view, .. } = &self.response {
             if let Some(doc) = self.current_doc(view) {
@@ -1907,17 +1930,22 @@ impl RequestTab {
         }));
     }
 
-    /// Whether an on-demand background JSON pretty-printing task is currently running.
+    /// Whether an on-demand background pretty-printing task is currently running.
     pub fn is_pretty_formatting(&self) -> bool {
         self.pretty_task.is_some()
     }
 
-    /// Formats an in-memory JSON response on a background thread (used for >16 MiB responses when
-    /// the user toggles to Pretty on demand, or when re-hydrating a large JSON tab).
-    fn start_pretty_json_task(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(bytes) = (match &self.response {
+    /// Whether a lazy background `JsonTable` extraction task is currently running.
+    pub fn is_json_table_loading(&self) -> bool {
+        self.json_table_task.is_some()
+    }
+
+    /// Formats an in-memory JSON, XML, or HTML response on a background thread (used for >16 MiB
+    /// responses when toggled to Pretty on demand, or when re-hydrating a >2 MiB tab).
+    fn start_pretty_task(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some((bytes, kind)) = (match &self.response {
             ResponseState::Done { body, view, .. } if view.can_pretty && view.pretty.is_none() => {
-                body.memory_bytes()
+                body.memory_bytes().map(|bytes| (bytes, view.kind))
             }
             _ => None,
         }) else {
@@ -1928,9 +1956,13 @@ impl RequestTab {
         let cancelled = cancel.handle();
         let task = cx.spawn_in(window, async move |this, cx| {
             let doc = cx
-                .background_spawn(
-                    async move { pretty_json_to_text_doc_cancellable(&bytes, &cancelled) },
-                )
+                .background_spawn(async move {
+                    if matches!(kind, ContentKind::Xml | ContentKind::Html) {
+                        pretty_xml_to_text_doc_cancellable(&bytes, &cancelled)
+                    } else {
+                        pretty_json_to_text_doc_cancellable(&bytes, &cancelled)
+                    }
+                })
                 .await;
             let Some(doc) = doc else {
                 return;
@@ -1952,6 +1984,101 @@ impl RequestTab {
             });
         });
         self.pretty_task = Some((task, cancel));
+        cx.notify();
+    }
+
+    /// Switches between JSON `Text` and lazy `Table` projection modes.
+    pub fn set_json_mode(
+        &mut self,
+        mode: JsonBodyMode,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let mut start_async_table = false;
+        if let ResponseState::Done { body, view, .. } = &mut self.response {
+            if mode == JsonBodyMode::Text {
+                self.json_table_task = None;
+                view.json_mode = JsonBodyMode::Text;
+                cx.notify();
+                return;
+            }
+            if !view.has_json_table() {
+                return;
+            }
+            view.json_mode = JsonBodyMode::Table;
+            self.body_scroll.scroll_to_item(0, ScrollStrategy::Top);
+            self.md_scroll.set_offset(point(px(0.), px(0.)));
+            if view.json_table.is_none() && view.can_json_table {
+                if body
+                    .memory()
+                    .is_some_and(|b| b.len() <= JSON_TABLE_SYNC_MAX_BYTES)
+                {
+                    view.ensure_json_table(body);
+                } else if self.json_table_task.is_none() {
+                    start_async_table = true;
+                }
+            }
+        }
+        if start_async_table {
+            self.start_json_table_task(window, cx);
+        }
+        cx.notify();
+    }
+
+    /// Extracts a `JsonTable` on a background thread with generation and cancellation guards so
+    /// switching responses or closing the tab can never install stale tabular data.
+    fn start_json_table_task(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(bytes) = (match &self.response {
+            ResponseState::Done { body, view, .. }
+                if view.can_json_table && view.json_table.is_none() =>
+            {
+                body.memory_bytes()
+            }
+            _ => None,
+        }) else {
+            return;
+        };
+        let generation = self.generation;
+        let cancel = CancelFlag::new();
+        let cancelled = cancel.handle();
+        let task = cx.spawn_in(window, async move |this, cx| {
+            let extracted = cx
+                .background_spawn(async move {
+                    JsonTable::extract_cancellable(&bytes, || cancelled.load(Ordering::Relaxed))
+                })
+                .await;
+            let Some(maybe_table) = extracted else {
+                return;
+            };
+            let _ = this.update_in(cx, |this, window, cx| {
+                if this.generation != generation {
+                    return;
+                }
+                this.json_table_task = None;
+                let mut reverted_to_text = false;
+                if let ResponseState::Done { view, .. } = &mut this.response {
+                    match maybe_table {
+                        Some(table) => {
+                            view.json_table = Some(table);
+                        }
+                        None => {
+                            view.can_json_table = false;
+                            if view.json_mode == JsonBodyMode::Table {
+                                view.json_mode = JsonBodyMode::Text;
+                                reverted_to_text = true;
+                            }
+                        }
+                    }
+                }
+                if reverted_to_text && this.is_active {
+                    this.sync_response_editor(window, cx);
+                    this.sync_lines_selection(window, cx);
+                } else {
+                    cx.notify();
+                }
+            });
+        });
+        self.json_table_task = Some((task, cancel));
         cx.notify();
     }
 
@@ -2172,14 +2299,19 @@ impl RequestTab {
                 && let Some(bytes) = body.memory()
             {
                 if bytes.len() <= PRETTY_SYNC_REHYDRATE_MAX_BYTES {
-                    view.set_pretty_doc(pretty_json_to_text_doc(bytes));
+                    let doc = if matches!(view.kind, ContentKind::Xml | ContentKind::Html) {
+                        pretty_xml_to_text_doc(bytes)
+                    } else {
+                        pretty_json_to_text_doc(bytes)
+                    };
+                    view.set_pretty_doc(doc);
                 } else {
                     start_async_pretty = true;
                 }
             }
         }
         if start_async_pretty {
-            self.start_pretty_json_task(window, cx);
+            self.start_pretty_task(window, cx);
         }
         self.sync_response_editor(window, cx);
         self.sync_lines_selection(window, cx);
@@ -2854,6 +2986,7 @@ impl RequestTab {
         self.prepare_error = None;
         self.notice = None;
         self.pretty_task = None;
+        self.json_table_task = None;
         self.lines_selection.set_doc(None, window, cx);
         if self.should_trim_previous_response() {
             self.schedule_heap_trim(cx);
@@ -3013,6 +3146,7 @@ impl RequestTab {
         cx: &mut Context<Self>,
     ) {
         self.pretty_task = None;
+        self.json_table_task = None;
         self.lines_selection.set_doc(None, window, cx);
         if self.should_trim_previous_response() {
             self.schedule_heap_trim(cx);
@@ -3376,6 +3510,7 @@ impl RequestTab {
         let saved_id = self.saved_id;
         let saved_name = self.saved_name.as_ref().map(|s| s.to_string());
         self.pretty_task = None;
+        self.json_table_task = None;
         let had_large_prev = self.should_trim_previous_response();
         let mut history_entry = None;
         let mut keep_response_editor = false;
@@ -3566,6 +3701,7 @@ impl RequestTab {
         }
         self.generation += 1;
         self.pretty_task = None;
+        self.json_table_task = None;
         self.lines_selection.clear_doc();
         self.pre_results.clear();
         self.pre_scripts.clear();
@@ -3592,6 +3728,7 @@ impl RequestTab {
     pub fn clear_response(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.lines_selection.set_doc(None, window, cx);
         self.pretty_task = None;
+        self.json_table_task = None;
         if matches!(self.response, ResponseState::Idle) {
             return;
         }
@@ -4091,6 +4228,7 @@ impl BasePanel for RequestTab {
     fn on_removed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.is_active = false;
         self.pretty_task = None;
+        self.json_table_task = None;
         self.response_editor = None;
         self.body_editor = None;
         self.body_editor_sub = None;

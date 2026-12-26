@@ -9,6 +9,9 @@
 //! - 环境：`env:prod`、`env:none`（没用环境）
 //! - 来源：`saved`（来自已保存请求）、`temp`（临时 Tab）、`scheduled`（定时任务）
 
+use std::borrow::Borrow;
+use std::sync::Arc;
+
 use crate::model::{BodyKind, HistoryEntry, Method, RequestKind};
 
 /// Protocol family of a history entry, derived from the stored draft.
@@ -216,12 +219,29 @@ impl HistoryRetention {
             .is_none_or(|cutoff| entry.timestamp < cutoff)
     }
 
-    pub fn removal_count(self, entries: &[HistoryEntry], now_ms: i64) -> usize {
-        entries.iter().filter(|e| self.removes(e, now_ms)).count()
+    pub fn removal_count<T: Borrow<HistoryEntry>>(self, entries: &[T], now_ms: i64) -> usize {
+        entries
+            .iter()
+            .filter(|e| self.removes((*e).borrow(), now_ms))
+            .count()
     }
 
     /// The entries that survive the clean-up, order preserved.
     pub fn retain(self, entries: &[HistoryEntry], now_ms: i64) -> Vec<HistoryEntry> {
+        entries
+            .iter()
+            .filter(|e| !self.removes(e, now_ms))
+            .cloned()
+            .collect()
+    }
+
+    /// Shared-entry variant of [`Self::retain`] that only clones `Arc` handles, avoiding deep
+    /// copies of historical `RequestDraft` payloads.
+    pub fn retain_shared(
+        self,
+        entries: &[Arc<HistoryEntry>],
+        now_ms: i64,
+    ) -> Vec<Arc<HistoryEntry>> {
         entries
             .iter()
             .filter(|e| !self.removes(e, now_ms))

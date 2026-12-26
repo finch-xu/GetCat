@@ -2,6 +2,7 @@
 //! （前置写入只在请求确定能发出时提交；提取写进运行用的变量表，后续请求立即可用）。
 
 use std::borrow::Cow;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
@@ -114,12 +115,12 @@ pub enum RunEvent {
         iteration: u32,
         index: usize,
     },
-    Finished(Box<RequestResult>),
+    Finished(Arc<RequestResult>),
 }
 
 #[derive(Debug, Clone, Default)]
 pub struct RunSummary {
-    pub results: Vec<RequestResult>,
+    pub results: Vec<Arc<RequestResult>>,
     pub iterations: u32,
     pub duration_ms: u64,
     /// 被调用方取消。
@@ -231,8 +232,9 @@ pub async fn run(
             ));
             mask_result(&mut exec.result, secrets);
             let failed = !exec.result.passed();
-            summary.results.push(exec.result.clone());
-            on_event(RunEvent::Finished(Box::new(exec.result)));
+            let result = Arc::new(exec.result);
+            summary.results.push(Arc::clone(&result));
+            on_event(RunEvent::Finished(result));
             if failed && opts.stop_on_failure {
                 summary.stopped = true;
                 break 'outer;
