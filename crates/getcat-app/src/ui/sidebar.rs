@@ -3046,7 +3046,11 @@ mod tests {
         )
         .unwrap();
         assert_eq!(name_yaml, "Orders API.openapi.yaml");
-        assert!(yaml.contains("openapi: 3.1.0"));
+        let (fmt, parsed_yaml) = getcat_core::import::bundle::detect(&yaml)
+            .expect("exported OpenAPI YAML must round-trip through bundle::detect");
+        assert_eq!(fmt, getcat_core::import::bundle::ImportFormat::OpenApi3);
+        assert_eq!(parsed_yaml["openapi"], "3.1.0");
+        assert!(parsed_yaml["paths"].get("/orders").is_some());
 
         let (name_md, md) = render_folder_export(
             FolderExportFormat::DocsMarkdown,

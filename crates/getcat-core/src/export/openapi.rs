@@ -38,7 +38,7 @@ pub fn export_openapi_yaml(
     requests: &[SavedRequest],
 ) -> Option<String> {
     let doc = build_openapi_value(tree, root, requests)?;
-    serde_yaml_ng::to_string(&doc).ok()
+    serde_saphyr::to_string(&doc).ok()
 }
 
 /// Builds the OpenAPI 3.1.0 document as a [`serde_json::Value`].

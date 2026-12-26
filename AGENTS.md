@@ -45,7 +45,7 @@ Rust ≥ 1.100 (edition 2024). For Linux build dependencies, see "Install Linux 
 ## CI & Releases
 
 - `ci.yml` is **manual-only** (not triggered automatically on push/PR to conserve Actions minutes):
-  `gh workflow run ci.yml [-f platforms=all|macos|linux|windows] [-f test=true|false] [-f package=true] [-f licenses=true] [--ref <branch>]`.
+  `gh workflow run ci.yml [-f platforms=all|macos|linux|windows] [-f test=true|false] [-f package=true] [-f licenses=true] [-f advisories=true] [--ref <branch>]`.
   `package=true` produces unsigned test bundles as workflow artifacts (retained for 7 days).
 - `release.yml` is triggered by pushing a `v*` tag and handles signing, notarization, minisign, publishing, and OSS mirroring. **Never** create/push tags, create GitHub Releases, or manually upload/rename release assets yourself.
 - Version policy: continue releasing `1.x.x` versions; there is currently no plan to release `2.0.0`.

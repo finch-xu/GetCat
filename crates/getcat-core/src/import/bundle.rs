@@ -84,7 +84,7 @@ pub fn detect(text: &str) -> Result<(ImportFormat, serde_json::Value), ImportErr
         .err()
         .map(|e| e.to_string())
         .unwrap_or_default();
-    let value = match serde_yaml_ng::from_str::<serde_json::Value>(text) {
+    let value = match serde_saphyr::from_str::<serde_json::Value>(text) {
         Ok(v) => v,
         Err(yaml_err) => {
             return Err(if text.trim_start().starts_with('{') {

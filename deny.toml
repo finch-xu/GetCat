@@ -70,6 +70,18 @@ multiple-versions = "allow"
 
 [advisories]
 version = 2
+yanked = "deny"
+# Block all security vulnerabilities, unsound crates, and yanked crates by default.
+# Only list specific upstream-controlled `unmaintained` advisories with explicit rationale
+# and review dates instead of ignoring `unmaintained` globally.
+ignore = [
+    { id = "RUSTSEC-2025-0134", reason = "Transitive via rumqttc -> rustls-pemfile 2.2.0; track upstream MQTT crate migration (review: 2027-06-30)" },
+    { id = "RUSTSEC-2024-0436", reason = "Transitive via gpui-component -> paste 1.0.15; track upstream GPUI upgrade (review: 2027-06-30)" },
+    { id = "RUSTSEC-2026-0192", reason = "Transitive via gpui / font stack -> ttf-parser 0.25.1; track upstream GPUI upgrade (review: 2027-06-30)" },
+    { id = "RUSTSEC-2026-0370", reason = "Linux-only transitive via zbus/accesskit -> zvariant 5.15.1; track upstream zbus migration (review: 2027-06-30)" },
+    { id = "RUSTSEC-2026-0371", reason = "Linux-only transitive via zbus/accesskit -> zbus_names 4.3.5; track upstream zbus migration (review: 2027-06-30)" },
+    { id = "RUSTSEC-2026-0372", reason = "Linux-only transitive via zbus/accesskit -> zvariant_derive 5.15.1; track upstream zbus migration (review: 2027-06-30)" },
+]
 
 [sources]
 unknown-registry = "deny"

@@ -426,17 +426,14 @@ mod tests {
     }
 
     fn flatten_v1_yaml(
-        value: &serde_yaml_ng::Value,
+        value: &serde_json::Value,
         prefix: &str,
         out: &mut std::collections::BTreeMap<String, String>,
     ) {
         let map = value
-            .as_mapping()
+            .as_object()
             .unwrap_or_else(|| panic!("expected YAML mapping at `{prefix}`"));
-        for (k, v) in map {
-            let key_str = k
-                .as_str()
-                .unwrap_or_else(|| panic!("non-string YAML key under `{prefix}`: {k:?}"));
+        for (key_str, v) in map {
             if prefix.is_empty() && key_str == "_version" {
                 continue;
             }
@@ -445,7 +442,7 @@ mod tests {
             } else {
                 format!("{prefix}.{key_str}")
             };
-            if v.is_mapping() {
+            if v.is_object() {
                 flatten_v1_yaml(v, &full_key, out);
             } else {
                 let text = v
@@ -457,22 +454,21 @@ mod tests {
     }
 
     fn flatten_v2_yaml_for_locales(
-        value: &serde_yaml_ng::Value,
+        value: &serde_json::Value,
         prefix: &str,
         expected_locales: &[&str],
         out: &mut std::collections::BTreeMap<String, std::collections::BTreeMap<String, String>>,
     ) {
         let map = value
-            .as_mapping()
+            .as_object()
             .unwrap_or_else(|| panic!("expected YAML mapping at `{prefix}`"));
-        let is_leaf_translations = map.keys().any(|k| {
-            k.as_str()
-                .is_some_and(|s| expected_locales.contains(&s) || s == "en")
-        });
+        let is_leaf_translations = map
+            .keys()
+            .any(|k| expected_locales.contains(&k.as_str()) || k == "en");
         if is_leaf_translations {
             for &locale in expected_locales {
                 let text = map
-                    .get(serde_yaml_ng::Value::String(locale.to_string()))
+                    .get(locale)
                     .and_then(|v| v.as_str())
                     .unwrap_or_else(|| panic!("missing `{locale}` string at `{prefix}`"));
                 out.entry(locale.to_string())
@@ -481,10 +477,7 @@ mod tests {
             }
             return;
         }
-        for (k, v) in map {
-            let key_str = k
-                .as_str()
-                .unwrap_or_else(|| panic!("non-string YAML key under `{prefix}`: {k:?}"));
+        for (key_str, v) in map {
             if prefix.is_empty() && key_str == "_version" {
                 continue;
             }
@@ -516,7 +509,7 @@ mod tests {
     fn all_locale_files_match_english_keys_and_placeholders() {
         let dir = locales_dir();
         let en_raw = std::fs::read_to_string(dir.join("en.yml")).unwrap();
-        let en_doc: serde_yaml_ng::Value = serde_yaml_ng::from_str(&en_raw).unwrap();
+        let en_doc: serde_json::Value = serde_saphyr::from_str(&en_raw).unwrap();
         assert_eq!(en_doc.get("_version").and_then(|v| v.as_u64()), Some(1));
         let mut en_map = std::collections::BTreeMap::new();
         flatten_v1_yaml(&en_doc, "", &mut en_map);
@@ -528,7 +521,7 @@ mod tests {
             let path = dir.join(format!("{locale}.yml"));
             let raw = std::fs::read_to_string(&path)
                 .unwrap_or_else(|e| panic!("failed to read {}: {e}", path.display()));
-            let doc: serde_yaml_ng::Value = serde_yaml_ng::from_str(&raw)
+            let doc: serde_json::Value = serde_saphyr::from_str(&raw)
                 .unwrap_or_else(|e| panic!("failed to parse {}: {e}", path.display()));
             assert_eq!(
                 doc.get("_version").and_then(|v| v.as_u64()),
@@ -586,7 +579,7 @@ mod tests {
     fn gpui_component_overrides_cover_all_non_upstream_locales() {
         let path = locales_dir().join("gpui_component.yml");
         let raw = std::fs::read_to_string(&path).unwrap();
-        let doc: serde_yaml_ng::Value = serde_yaml_ng::from_str(&raw).unwrap();
+        let doc: serde_json::Value = serde_saphyr::from_str(&raw).unwrap();
         assert_eq!(doc.get("_version").and_then(|v| v.as_u64()), Some(2));
         let root = doc
             .get("gpui_component")

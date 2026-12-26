@@ -10,7 +10,7 @@ Linux、Windows 三个平台的依赖并集，已排除仅测试期使用的 dev
 > 依赖变化后请重新生成本文件：`python3 scripts/gen-third-party.py`
 
 
-共 **1014** 个第三方依赖，分属 **36** 种许可证声明。
+共 **1012** 个第三方依赖，分属 **36** 种许可证声明。
 
 ## 依赖清单
 
@@ -609,7 +609,7 @@ _586 个依赖_
 
 ### MIT
 
-_220 个依赖_
+_218 个依赖_
 
 | 依赖 | 版本 | 来源 | 备注 |
 | --- | --- | --- | --- |
@@ -743,7 +743,6 @@ _220 个依赖_
 | `serde_json_path_core` | 0.2.2 | [github.com/hiltontj/serde_json_path](https://github.com/hiltontj/serde_json_path) |  |
 | `serde_json_path_macros` | 0.1.6 | [github.com/hiltontj/serde_json_path](https://github.com/hiltontj/serde_json_path) |  |
 | `serde_json_path_macros_internal` | 0.1.2 | [github.com/hiltontj/serde_json_path](https://github.com/hiltontj/serde_json_path) |  |
-| `serde_yaml_ng` | 0.10.0 | [github.com/acatton/serde-yaml-ng](https://github.com/acatton/serde-yaml-ng) |  |
 | `sharded-slab` | 0.1.7 | [github.com/hawkw/sharded-slab](https://github.com/hawkw/sharded-slab) |  |
 | `simd-adler32` | 0.3.10 | [github.com/mcountryman/simd-adler32](https://github.com/mcountryman/simd-adler32) |  |
 | `simd_helpers` | 0.1.1 | [github.com/lu-zero/simd_helpers](https://github.com/lu-zero/simd_helpers) |  |
@@ -782,7 +781,6 @@ _220 个依赖_
 | `try-lock` | 0.2.5 | [github.com/seanmonstar/try-lock](https://github.com/seanmonstar/try-lock) |  |
 | `uds_windows` | 1.2.1 | [github.com/haraldh/rust_uds_windows](https://github.com/haraldh/rust_uds_windows) |  |
 | `ulid` | 3.0.0 | [github.com/dylanhart/ulid-rs](https://github.com/dylanhart/ulid-rs) |  |
-| `unsafe-libyaml` | 0.2.11 | [github.com/dtolnay/unsafe-libyaml](https://github.com/dtolnay/unsafe-libyaml) |  |
 | `valuable` | 0.1.1 | [github.com/tokio-rs/valuable](https://github.com/tokio-rs/valuable) |  |
 | `vswhom` | 0.1.0 | [github.com/nabijaczleweli/vswhom.rs](https://github.com/nabijaczleweli/vswhom.rs) |  |
 | `vswhom-sys` | 0.1.3 | [github.com/nabijaczleweli/vswhom-sys.rs](https://github.com/nabijaczleweli/vswhom-sys.rs) |  |

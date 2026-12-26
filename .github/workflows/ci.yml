@@ -27,6 +27,10 @@ on:
         description: 依赖许可证检查（cargo-deny）
         type: boolean
         default: false
+      advisories:
+        description: 依赖安全公告检查（cargo-deny advisories）
+        type: boolean
+        default: false
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -275,3 +279,16 @@ jobs:
       - uses: EmbarkStudios/cargo-deny-action@v2
         with:
           command: check licenses
+
+  advisories:
+    name: Advisories
+    if: inputs.advisories
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      # 依赖安全公告门禁：拦截漏洞、unsound 与 yanked 依赖；上游暂未迁移的 unmaintained
+      # 条目在 deny.toml 中逐项注明来源与复核日期，不做全局忽略。
+      - uses: EmbarkStudios/cargo-deny-action@v2
+        with:
+          command: check advisories

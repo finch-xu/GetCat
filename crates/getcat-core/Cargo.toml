@@ -8,7 +8,7 @@ rust-version.workspace = true
 [dependencies]
 serde.workspace = true
 serde_json.workspace = true
-serde_yaml_ng.workspace = true
+serde-saphyr.workspace = true
 serde_json_path.workspace = true
 regex.workspace = true
 roxmltree.workspace = true
