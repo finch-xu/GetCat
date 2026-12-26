@@ -1725,6 +1725,8 @@ workspaces:
   leak_guard_title: Possible hardcoded secret detected
   leak_guard_body: Saving to a shared workspace with raw credentials may expose them in Git or remote storage. Consider extracting them into {{variable}} secrets instead.
   leak_guard_save_anyway: Save Anyway
+  leak_guard_replace_and_save: Replace with {{variables}} & Save
+  read_only_save_blocked: This workspace is read-only; changes cannot be saved.
   prod_guard_label: Protected (Prod Guard)
   missing_secrets_badge: "%{count} local secret(s) missing"
   key_storage_local: "Key storage: Local file (OS keychain off — configurable in Settings → Data)"

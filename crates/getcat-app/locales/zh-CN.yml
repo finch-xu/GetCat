@@ -1725,6 +1725,8 @@ workspaces:
   leak_guard_title: 检测到疑似硬编码密钥
   leak_guard_body: 当前工作区处于共享/外部目录模式，直接保存明文凭据可能导致泄漏到 Git 或远端存储。建议提取为 {{变量}} 并存进本机加密密钥库。
   leak_guard_save_anyway: 仍然保存
+  leak_guard_replace_and_save: 替换为 {{变量}} 并保存
+  read_only_save_blocked: 当前工作区为只读模式，无法保存更改。
   prod_guard_label: 生产保护
   missing_secrets_badge: 缺少 %{count} 个本机密钥
   key_storage_local: 当前密钥存储：本地文件（未连接系统钥匙串，可在「设置 → 数据」中开启）

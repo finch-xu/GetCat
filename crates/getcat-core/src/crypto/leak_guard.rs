@@ -4,7 +4,7 @@
 //! (JWTs, API keys, AWS keys, private keys, or high-entropy auth tokens) into shared workspace
 //! files.
 
-use crate::model::{AuthConfig, BodyKind, KeyValue, RequestDraft, Variable};
+use crate::model::{AuthConfig, BodyKind, FormValue, KeyValue, RequestDraft, Variable};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum LeakKind {
@@ -26,12 +26,17 @@ pub struct LeakFinding {
 /// Scans enabled headers for hardcoded credentials outside `{{variable}}` templates.
 pub fn scan_headers(headers: &[KeyValue]) -> Vec<LeakFinding> {
     let mut findings = Vec::new();
-    for kv in headers.iter().filter(|h| h.enabled) {
-        let loc = format!("Header: {}", kv.key);
+    scan_key_values("Header", headers, &mut findings);
+    findings
+}
+
+fn scan_key_values(prefix: &str, items: &[KeyValue], findings: &mut Vec<LeakFinding>) {
+    for kv in items.iter().filter(|h| h.enabled) {
+        let loc = format!("{prefix}: {}", kv.key);
         let lower = kv.key.to_ascii_lowercase();
         let suggested = suggest_var_name(&kv.key);
         let before = findings.len();
-        scan_text(&loc, &kv.value, &suggested, &mut findings);
+        scan_text(&loc, &kv.value, &suggested, findings);
         if findings.len() == before
             && is_sensitive_key_name(&lower)
             && is_likely_literal_secret(&kv.value)
@@ -44,21 +49,35 @@ pub fn scan_headers(headers: &[KeyValue]) -> Vec<LeakFinding> {
             });
         }
     }
-    findings
 }
 
 /// Scans a [`RequestDraft`] for hardcoded credentials outside `{{variable}}` templates.
 pub fn scan_request_draft(draft: &RequestDraft) -> Vec<LeakFinding> {
     let mut findings = Vec::new();
     scan_text("URL", &draft.url, "API_KEY", &mut findings);
+    if let Ok(parsed) = url::Url::parse(&draft.url) {
+        for (k, v) in parsed.query_pairs() {
+            let loc = format!("Query: {k}");
+            let lower = k.to_ascii_lowercase();
+            let suggested = suggest_var_name(&k);
+            let before = findings.len();
+            scan_text(&loc, &v, &suggested, &mut findings);
+            if findings.len() == before
+                && is_sensitive_key_name(&lower)
+                && is_likely_literal_secret(&v)
+            {
+                findings.push(LeakFinding {
+                    location: loc,
+                    kind: LeakKind::SensitiveAuthLiteral,
+                    preview: mask_preview(&v),
+                    suggested_var: suggested,
+                });
+            }
+        }
+    }
 
     findings.extend(scan_headers(&draft.headers));
-
-    for kv in draft.params.iter().filter(|p| p.enabled) {
-        let loc = format!("Query: {}", kv.key);
-        let suggested = suggest_var_name(&kv.key);
-        scan_text(&loc, &kv.value, &suggested, &mut findings);
-    }
+    scan_key_values("Query", &draft.params, &mut findings);
 
     match &draft.auth {
         AuthConfig::Inherit | AuthConfig::None => {}
@@ -120,17 +139,267 @@ pub fn scan_request_draft(draft: &RequestDraft) -> Vec<LeakFinding> {
         }
     }
 
-    if let BodyKind::Raw { text, .. } = &draft.body {
-        // Cap scan size so multi-MB payloads never stall the UI thread.
-        let slice = if text.len() > 256 * 1024 {
-            &text[..text.floor_char_boundary(256 * 1024)]
-        } else {
-            text.as_str()
-        };
-        scan_text("Body", slice, "API_SECRET", &mut findings);
+    match &draft.body {
+        BodyKind::None | BodyKind::Binary { .. } => {}
+        BodyKind::Raw { text, .. } => {
+            // Cap scan size so multi-MB payloads never stall the UI thread.
+            scan_text("Body", capped_slice(text), "API_SECRET", &mut findings);
+        }
+        BodyKind::FormUrlEncoded { fields } => {
+            scan_key_values("Form", fields, &mut findings);
+        }
+        BodyKind::FormData { fields } => {
+            for field in fields.iter().filter(|f| f.enabled) {
+                if let FormValue::Text { value } = &field.value {
+                    let loc = format!("Form: {}", field.key);
+                    let lower = field.key.to_ascii_lowercase();
+                    let suggested = suggest_var_name(&field.key);
+                    let before = findings.len();
+                    scan_text(&loc, capped_slice(value), &suggested, &mut findings);
+                    if findings.len() == before
+                        && is_sensitive_key_name(&lower)
+                        && is_likely_literal_secret(value)
+                    {
+                        findings.push(LeakFinding {
+                            location: loc,
+                            kind: LeakKind::SensitiveAuthLiteral,
+                            preview: mask_preview(value),
+                            suggested_var: suggested,
+                        });
+                    }
+                }
+            }
+        }
+        BodyKind::GraphQl {
+            query, variables, ..
+        } => {
+            scan_text(
+                "Body: GraphQL",
+                capped_slice(query),
+                "API_SECRET",
+                &mut findings,
+            );
+            scan_text(
+                "Body: GraphQL variables",
+                capped_slice(variables),
+                "API_SECRET",
+                &mut findings,
+            );
+        }
     }
 
     findings
+}
+
+fn capped_slice(text: &str) -> &str {
+    const MAX_SCAN_BYTES: usize = 256 * 1024;
+    if text.len() > MAX_SCAN_BYTES {
+        &text[..text.floor_char_boundary(MAX_SCAN_BYTES)]
+    } else {
+        text
+    }
+}
+
+/// Masks sensitive query parameter values in a URL for safe UI display while leaving the actual
+/// forwarded wire bytes and stored request URL unchanged.
+pub fn redact_sensitive_url_query(raw_url: &str) -> String {
+    let Some((base, query_and_frag)) = raw_url.split_once('?') else {
+        return raw_url.to_string();
+    };
+    let (query, frag) = match query_and_frag.split_once('#') {
+        Some((q, f)) => (q, Some(f)),
+        None => (query_and_frag, None),
+    };
+    if query.is_empty() {
+        return raw_url.to_string();
+    }
+    let mut changed = false;
+    let parts: Vec<String> = query
+        .split('&')
+        .map(|pair| {
+            let Some((k, v)) = pair.split_once('=') else {
+                return pair.to_string();
+            };
+            let decoded_k = url::form_urlencoded::parse(k.as_bytes())
+                .next()
+                .map(|(dk, _)| dk.into_owned())
+                .unwrap_or_else(|| k.to_string());
+            let decoded_v = url::form_urlencoded::parse(format!("x={v}").as_bytes())
+                .next()
+                .map(|(_, dv)| dv.into_owned())
+                .unwrap_or_else(|| v.to_string());
+            let sensitive_key = is_sensitive_key_name(&decoded_k.to_ascii_lowercase());
+            let sensitive_val = !decoded_v.is_empty()
+                && !is_variable_placeholder(&decoded_v)
+                && (sensitive_key || detect_token_secret(&decoded_v).is_some());
+            if sensitive_val {
+                changed = true;
+                format!("{k}=••••••")
+            } else {
+                pair.to_string()
+            }
+        })
+        .collect();
+    if !changed {
+        return raw_url.to_string();
+    }
+    let mut out = format!("{base}?{}", parts.join("&"));
+    if let Some(f) = frag {
+        out.push('#');
+        out.push_str(f);
+    }
+    out
+}
+
+/// Returns a copy of `draft` with detected hardcoded credentials replaced by `{{VARIABLE}}`
+/// placeholders so it can be saved safely into shared workspaces without leaking raw secrets.
+pub fn redact_request_draft_to_placeholders(draft: &RequestDraft) -> RequestDraft {
+    let mut out = draft.clone();
+
+    if let Ok(mut parsed) = url::Url::parse(&out.url)
+        && parsed.query().is_some()
+    {
+        let pairs: Vec<(String, String)> = parsed
+            .query_pairs()
+            .map(|(k, v)| (k.into_owned(), v.into_owned()))
+            .collect();
+        let mut modified = false;
+        let updated: Vec<(String, String)> = pairs
+            .into_iter()
+            .map(|(k, v)| {
+                if field_has_secret(&k, &v) {
+                    modified = true;
+                    (k.clone(), format!("{{{{{}}}}}", suggest_var_name(&k)))
+                } else {
+                    (k, v)
+                }
+            })
+            .collect();
+        if modified {
+            let mut qs = parsed.query_pairs_mut();
+            qs.clear();
+            for (k, v) in updated {
+                qs.append_pair(&k, &v);
+            }
+            drop(qs);
+            out.url = parsed.to_string();
+        }
+    }
+
+    for kv in out.headers.iter_mut().filter(|h| h.enabled) {
+        if field_has_secret(&kv.key, &kv.value) {
+            let var = suggest_var_name(&kv.key);
+            kv.value = replace_header_secret_preserving_scheme(&kv.value, &var);
+        }
+    }
+
+    for kv in out.params.iter_mut().filter(|p| p.enabled) {
+        if field_has_secret(&kv.key, &kv.value) {
+            kv.value = format!("{{{{{}}}}}", suggest_var_name(&kv.key));
+        }
+    }
+
+    match &mut out.auth {
+        AuthConfig::Inherit | AuthConfig::None => {}
+        AuthConfig::Bearer { token } => redact_auth_slot(token, "BEARER_TOKEN"),
+        AuthConfig::Basic { password, .. } | AuthConfig::Digest { password, .. } => {
+            redact_auth_slot(password, "AUTH_PASSWORD");
+        }
+        AuthConfig::ApiKey { key, value, .. } => {
+            let suggested = suggest_var_name(if key.is_empty() { "API_KEY" } else { key });
+            redact_auth_slot(value, &suggested);
+        }
+        AuthConfig::AwsSigV4 {
+            access_key,
+            secret_key,
+            session_token,
+            ..
+        } => {
+            redact_auth_slot(access_key, "AWS_ACCESS_KEY_ID");
+            redact_auth_slot(secret_key, "AWS_SECRET_ACCESS_KEY");
+            redact_auth_slot(session_token, "AWS_SESSION_TOKEN");
+        }
+        AuthConfig::OAuth2 {
+            client_secret,
+            password,
+            ..
+        } => {
+            redact_auth_slot(client_secret, "OAUTH_CLIENT_SECRET");
+            redact_auth_slot(password, "OAUTH_PASSWORD");
+        }
+        AuthConfig::JwtBearer { secret, .. } => redact_auth_slot(secret, "JWT_SECRET"),
+    }
+
+    match &mut out.body {
+        BodyKind::None | BodyKind::Binary { .. } => {}
+        BodyKind::Raw { text, .. } => {
+            *text = redact_inline_tokens(text, "API_SECRET");
+        }
+        BodyKind::FormUrlEncoded { fields } => {
+            for kv in fields.iter_mut().filter(|f| f.enabled) {
+                if field_has_secret(&kv.key, &kv.value) {
+                    kv.value = format!("{{{{{}}}}}", suggest_var_name(&kv.key));
+                }
+            }
+        }
+        BodyKind::FormData { fields } => {
+            for field in fields.iter_mut().filter(|f| f.enabled) {
+                if let FormValue::Text { value } = &mut field.value
+                    && field_has_secret(&field.key, value)
+                {
+                    *value = format!("{{{{{}}}}}", suggest_var_name(&field.key));
+                }
+            }
+        }
+        BodyKind::GraphQl {
+            query, variables, ..
+        } => {
+            *query = redact_inline_tokens(query, "API_SECRET");
+            *variables = redact_inline_tokens(variables, "API_SECRET");
+        }
+    }
+
+    out
+}
+
+fn field_has_secret(key: &str, value: &str) -> bool {
+    let mut tmp = Vec::new();
+    scan_text("field", value, "API_SECRET", &mut tmp);
+    !tmp.is_empty()
+        || (is_sensitive_key_name(&key.to_ascii_lowercase()) && is_likely_literal_secret(value))
+}
+
+fn redact_auth_slot(slot: &mut String, suggested: &str) {
+    let mut tmp = Vec::new();
+    check_auth_field("auth", slot, suggested, &mut tmp);
+    if !tmp.is_empty() {
+        *slot = format!("{{{{{suggested}}}}}");
+    }
+}
+
+fn replace_header_secret_preserving_scheme(value: &str, suggested_var: &str) -> String {
+    let trimmed = value.trim();
+    for prefix in ["Bearer ", "bearer ", "Basic ", "Digest "] {
+        if trimmed.starts_with(prefix) {
+            return format!("{prefix}{{{{{suggested_var}}}}}");
+        }
+    }
+    format!("{{{{{suggested_var}}}}}")
+}
+
+fn redact_inline_tokens(text: &str, suggested_var: &str) -> String {
+    if text.contains("-----BEGIN ") && text.contains("PRIVATE KEY-----") {
+        return "{{PRIVATE_KEY}}".into();
+    }
+    let mut out = text.to_string();
+    let tokens: Vec<String> = split_candidate_tokens(text)
+        .filter(|t| !is_variable_placeholder(t) && detect_token_secret(t).is_some())
+        .map(str::to_string)
+        .collect();
+    for tok in tokens {
+        out = out.replace(&tok, &format!("{{{{{suggested_var}}}}}"));
+    }
+    out
 }
 
 /// Scans non-secret shared variables for values that look like real secrets.
@@ -267,6 +536,7 @@ fn has_known_api_key_prefix(token: &str) -> bool {
 fn is_sensitive_key_name(lower: &str) -> bool {
     const KEYWORDS: &[&str] = &[
         "authorization",
+        "cookie",
         "api-key",
         "api_key",
         "apikey",
@@ -275,28 +545,54 @@ fn is_sensitive_key_name(lower: &str) -> bool {
         "password",
         "passwd",
         "private_key",
+        "private-key",
         "access_key",
+        "access-key",
     ];
     KEYWORDS.iter().any(|kw| lower.contains(kw))
 }
 
+fn strip_template_placeholders(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut rest = s;
+    while let Some(start) = rest.find("{{") {
+        out.push_str(&rest[..start]);
+        let after = &rest[start + 2..];
+        if let Some(end) = after.find("}}") {
+            rest = &after[end + 2..];
+        } else {
+            out.push_str(&rest[start..]);
+            return out;
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
 fn is_likely_literal_secret(value: &str) -> bool {
     let trimmed = value.trim();
-    if trimmed.is_empty() || trimmed.contains("{{") {
+    if trimmed.is_empty() || is_variable_placeholder(trimmed) {
         return false;
     }
-    let core = trimmed
+    let stripped = strip_template_placeholders(trimmed);
+    let core = stripped
+        .trim()
         .strip_prefix("Bearer ")
-        .or_else(|| trimmed.strip_prefix("bearer "))
-        .or_else(|| trimmed.strip_prefix("Basic "))
-        .unwrap_or(trimmed)
+        .or_else(|| stripped.trim().strip_prefix("bearer "))
+        .or_else(|| stripped.trim().strip_prefix("Basic "))
+        .or_else(|| stripped.trim().strip_prefix("Digest "))
+        .unwrap_or(stripped.trim())
         .trim();
     core.len() >= 12
 }
 
 fn is_variable_placeholder(s: &str) -> bool {
     let s = s.trim();
-    s.starts_with("{{") && s.ends_with("}}")
+    if !(s.starts_with("{{") && s.ends_with("}}")) {
+        return false;
+    }
+    let inner = &s[2..s.len() - 2];
+    !inner.is_empty() && !inner.contains("{{") && !inner.contains("}}")
 }
 
 fn split_candidate_tokens(text: &str) -> impl Iterator<Item = &str> {
@@ -382,5 +678,77 @@ mod tests {
         let findings = scan_shared_variables(&[secret, plain, safe]);
         assert_eq!(findings.len(), 1);
         assert_eq!(findings[0].location, "Variable: API_TOKEN");
+    }
+
+    #[test]
+    fn detects_cookie_query_form_and_mixed_placeholders_and_redacts_cleanly() {
+        let draft = RequestDraft {
+            url: "https://api.example.com/v1/items?page=1&api_key=supersecretkey12345".into(),
+            headers: vec![
+                KeyValue::new("Cookie", "session=abcdef1234567890"),
+                KeyValue::new("Authorization", "Bearer {{prefix}}_real_secret_token_9999"),
+                KeyValue::new(
+                    "X-Wrapped",
+                    "{{a}} sk-proj-1234567890abcdefghijklmnop {{b}}",
+                ),
+                KeyValue::new("X-Safe", "{{SAFE_TOKEN}}"),
+            ],
+            params: vec![
+                KeyValue::new("access_token", "plain_literal_token_value_123"),
+                KeyValue::new("limit", "25"),
+            ],
+            body: BodyKind::FormUrlEncoded {
+                fields: vec![KeyValue::new("client_secret", "form_secret_value_12345")],
+            },
+            ..Default::default()
+        };
+
+        let findings = scan_request_draft(&draft);
+        assert!(
+            findings.iter().any(|f| f.location == "Query: api_key"),
+            "{findings:?}"
+        );
+        assert!(
+            findings.iter().any(|f| f.location == "Header: Cookie"),
+            "{findings:?}"
+        );
+        assert!(
+            findings
+                .iter()
+                .any(|f| f.location == "Header: Authorization"),
+            "{findings:?}"
+        );
+        assert!(
+            findings.iter().any(|f| f.location == "Header: X-Wrapped"),
+            "{findings:?}"
+        );
+        assert!(
+            findings.iter().any(|f| f.location == "Query: access_token"),
+            "{findings:?}"
+        );
+        assert!(
+            findings.iter().any(|f| f.location == "Form: client_secret"),
+            "{findings:?}"
+        );
+        assert!(
+            findings.iter().all(|f| f.location != "Header: X-Safe"),
+            "{findings:?}"
+        );
+
+        let redacted = redact_request_draft_to_placeholders(&draft);
+        assert!(
+            scan_request_draft(&redacted).is_empty(),
+            "redacted draft must pass leak_guard cleanly: {:?}",
+            scan_request_draft(&redacted)
+        );
+        assert_eq!(redacted.headers[1].value, "Bearer {{AUTHORIZATION}}");
+
+        let display_url = redact_sensitive_url_query(
+            "https://api.example.com/v1/items?page=1&api_key=supersecretkey12345&token={{TOK}}#sec",
+        );
+        assert_eq!(
+            display_url,
+            "https://api.example.com/v1/items?page=1&api_key=••••••&token={{TOK}}#sec"
+        );
     }
 }

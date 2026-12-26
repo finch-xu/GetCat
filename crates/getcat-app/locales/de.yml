@@ -1725,6 +1725,8 @@ workspaces:
   leak_guard_title: Mögliches fest codiertes Secret erkannt
   leak_guard_body: Das Speichern in einem geteilten Arbeitsbereich mit Klartext-Zugangsdaten kann diese in Git oder im Remote-Speicher offenlegen. Erwägen Sie, sie stattdessen in {{variable}}-Secrets auszulagern.
   leak_guard_save_anyway: Trotzdem speichern
+  leak_guard_replace_and_save: Durch {{Variablen}} ersetzen & speichern
+  read_only_save_blocked: Dieser Arbeitsbereich ist schreibgeschützt; Änderungen können nicht gespeichert werden.
   prod_guard_label: Geschützt (Prod Guard)
   missing_secrets_badge: "%{count} lokale(s) Secret(s) fehlen"
   key_storage_local: "Schlüsselspeicher: Lokale Datei (OS-Schlüsselbund aus — konfigurierbar unter Einstellungen → Daten)"

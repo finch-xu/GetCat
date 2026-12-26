@@ -1725,6 +1725,8 @@ workspaces:
   leak_guard_title: Posible secreto codificado detectado
   leak_guard_body: Guardar en un espacio de trabajo compartido con credenciales sin cifrar puede exponerlas en Git o en el almacenamiento remoto. Considera extraerlas a secretos {{variable}} en su lugar.
   leak_guard_save_anyway: Guardar de todos modos
+  leak_guard_replace_and_save: Reemplazar con {{variables}} y guardar
+  read_only_save_blocked: Este espacio de trabajo es de solo lectura; no se pueden guardar los cambios.
   prod_guard_label: Protegido (Prod Guard)
   missing_secrets_badge: Falta(n) %{count} secreto(s) local(es)
   key_storage_local: "Almacenamiento de claves: Archivo local (llavero del sistema desactivado; configurable en Ajustes → Datos)"

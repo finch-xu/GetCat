@@ -54,7 +54,11 @@ pub enum MockProxyTab {
 pub enum MockProxySheetEvent {
     StartMock,
     OpenCapturedDraft(RequestDraft),
-    SaveCapturedDraft { name: String, draft: RequestDraft },
+    SaveCapturedDraft {
+        id: Ulid,
+        name: String,
+        draft: RequestDraft,
+    },
 }
 
 pub struct MockProxySheet {
@@ -362,6 +366,24 @@ impl MockProxySheet {
     pub fn stop_for_workspace_switch(&mut self, cx: &mut Context<Self>) {
         self.stop_mock(cx);
         self.stop_proxy(cx);
+    }
+
+    /// Marks a captured exchange as saved only after `Workspace` actually accepts the save.
+    pub fn mark_captured_saved(&mut self, id: Ulid, cx: &mut Context<Self>) {
+        if self.captured.iter().any(|ex| ex.id == id) && self.saved_capture_ids.insert(id) {
+            cx.notify();
+        }
+    }
+
+    #[cfg(test)]
+    pub fn is_captured_saved(&self, id: Ulid) -> bool {
+        self.saved_capture_ids.contains(&id)
+    }
+
+    #[cfg(test)]
+    pub fn push_captured_for_test(&mut self, exchange: CapturedExchange, cx: &mut Context<Self>) {
+        self.captured.insert(0, exchange);
+        cx.notify();
     }
 
     /// Clears captured exchanges, mock hit logs, and saved markers after reloading a new workspace.
@@ -886,6 +908,8 @@ impl MockProxySheet {
                         let (time_label, _) = format_history_time(ex.timestamp_ms, now);
                         let draft_open = ex.draft.clone();
                         let draft_save = ex.draft.clone();
+                        let display_url =
+                            getcat_core::crypto::leak_guard::redact_sensitive_url_query(&ex.url);
                         let save_name = captured_request_name(&ex.method, &ex.url);
                         let already_saved = self.saved_capture_ids.contains(&ex_id);
 
@@ -919,7 +943,7 @@ impl MockProxySheet {
                                             .text_xs()
                                             .font_family(mono.clone())
                                             .truncate()
-                                            .child(ex.url.clone()),
+                                            .child(display_url),
                                     )
                                     .child(
                                         div()
@@ -1004,16 +1028,14 @@ impl MockProxySheet {
                                                                 "collab_tools_ui.proxy.save_to_collection"
                                                             ))
                                                             .on_click(cx.listener(
-                                                                move |this, _, _, cx| {
-                                                                    this.saved_capture_ids
-                                                                        .insert(ex_id);
+                                                                move |_this, _, _, cx| {
                                                                     cx.emit(
                                                                         MockProxySheetEvent::SaveCapturedDraft {
+                                                                            id: ex_id,
                                                                             name: save_name.clone(),
                                                                             draft: d.clone(),
                                                                         },
                                                                     );
-                                                                    cx.notify();
                                                                 },
                                                             )),
                                                     )

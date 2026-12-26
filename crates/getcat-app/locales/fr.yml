@@ -1725,6 +1725,8 @@ workspaces:
   leak_guard_title: Secret codé en dur détecté
   leak_guard_body: Enregistrer des identifiants en clair dans un espace partagé risque de les exposer dans Git ou le stockage distant. Extrayez-les dans des variables {{secret}}.
   leak_guard_save_anyway: Enregistrer quand même
+  leak_guard_replace_and_save: Remplacer par {{variables}} et enregistrer
+  read_only_save_blocked: Cet espace de travail est en lecture seule ; impossible d'enregistrer les modifications.
   prod_guard_label: Protégé (Prod)
   missing_secrets_badge: "%{count} secret(s) local(aux) manquant(s)"
   key_storage_local: "Stockage des clés : fichier local (trousseau système désactivé — configurable dans Paramètres → Données)"

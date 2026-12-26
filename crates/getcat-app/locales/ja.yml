@@ -1725,6 +1725,8 @@ workspaces:
   leak_guard_title: ハードコードされたシークレットの可能性
   leak_guard_body: 共有ワークスペースに生の認証情報を保存すると Git やリモートストレージに漏洩する恐れがあります。{{変数}} に抽出することを推奨します。
   leak_guard_save_anyway: このまま保存
+  leak_guard_replace_and_save: "{{変数}} に置換して保存"
+  read_only_save_blocked: このワークスペースは読み取り専用のため、変更を保存できません。
   prod_guard_label: 本番保護
   missing_secrets_badge: ローカルシークレットが %{count} 件未設定
   key_storage_local: キーストレージ：ローカルファイル（OS キーチェーン無効 — 設定 → データで変更可能）

@@ -1725,6 +1725,8 @@ workspaces:
   leak_guard_title: 偵測到疑似寫死金鑰
   leak_guard_body: 目前工作區處於共享／外部目錄模式，直接儲存明文憑證可能外洩至 Git 或遠端儲存。建議提取為 {{變數}} 並存入本地加密金鑰庫。
   leak_guard_save_anyway: 仍然儲存
+  leak_guard_replace_and_save: 替換為 {{變數}} 並儲存
+  read_only_save_blocked: 目前工作區為唯讀模式，無法儲存變更。
   prod_guard_label: 正式環境保護
   missing_secrets_badge: 缺少 %{count} 個本地金鑰
   key_storage_local: 目前金鑰儲存：本地檔案（未連接系統鑰匙圈，可在「設定 → 資料」中開啟）

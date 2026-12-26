@@ -9143,7 +9143,9 @@ fn import_collection_creates_folders_requests_and_vars(cx: &mut TestAppContext) 
     let (cx, store, _dir) = init_with_store(cx);
     let ws = cx.update(|window, cx| cx.new(|cx| Workspace::new(window, cx)));
     let (_, bundle) = getcat_core::import::import_collection(POSTMAN_FIXTURE, None).unwrap();
-    let root = cx.update(|_, cx| ws.update(cx, |ws, cx| ws.apply_import(bundle, cx)));
+    let root = cx
+        .update(|_, cx| ws.update(cx, |ws, cx| ws.apply_import(bundle, cx)))
+        .unwrap();
     cx.read(|app| {
         let tree = collections::collections(app);
         assert_eq!(tree.get(root).unwrap().name, "Sample API");
@@ -9178,7 +9180,10 @@ fn import_root_name_is_deduplicated(cx: &mut TestAppContext) {
     let mut roots = Vec::new();
     for _ in 0..2 {
         let (_, bundle) = getcat_core::import::import_collection(POSTMAN_FIXTURE, None).unwrap();
-        roots.push(cx.update(|_, cx| ws.update(cx, |ws, cx| ws.apply_import(bundle, cx))));
+        roots.push(
+            cx.update(|_, cx| ws.update(cx, |ws, cx| ws.apply_import(bundle, cx)))
+                .unwrap(),
+        );
     }
     cx.read(|app| {
         let tree = collections::collections(app);
@@ -9229,7 +9234,9 @@ fn export_folder_produces_postman_collection(cx: &mut TestAppContext) {
     let (cx, _store, _dir) = init_with_store(cx);
     let ws = cx.update(|window, cx| cx.new(|cx| Workspace::new(window, cx)));
     let (_, bundle) = getcat_core::import::import_collection(POSTMAN_FIXTURE, None).unwrap();
-    let root = cx.update(|_, cx| ws.update(cx, |ws, cx| ws.apply_import(bundle, cx)));
+    let root = cx
+        .update(|_, cx| ws.update(cx, |ws, cx| ws.apply_import(bundle, cx)))
+        .unwrap();
     let export = cx
         .read(|app| ws.read(app).postman_export(root, app))
         .unwrap();
@@ -9251,7 +9258,9 @@ fn resync_applies_plan(cx: &mut TestAppContext) {
     let (_, bundle) =
         getcat_core::import::import_collection(PETSTORE_FIXTURE, Some("/specs/petstore.yaml"))
             .unwrap();
-    let root = cx.update(|_, cx| ws.update(cx, |ws, cx| ws.apply_import(bundle, cx)));
+    let root = cx
+        .update(|_, cx| ws.update(cx, |ws, cx| ws.apply_import(bundle, cx)))
+        .unwrap();
     let next = PETSTORE_FIXTURE
         .replace(
             "https://{env}.petstore.example.com/v1",
@@ -9314,7 +9323,9 @@ fn resync_missing_spec_reports_error(cx: &mut TestAppContext) {
         Some("/definitely/missing/petstore.yaml"),
     )
     .unwrap();
-    let root = cx.update(|_, cx| ws.update(cx, |ws, cx| ws.apply_import(bundle, cx)));
+    let root = cx
+        .update(|_, cx| ws.update(cx, |ws, cx| ws.apply_import(bundle, cx)))
+        .unwrap();
     let path = cx
         .read(|app| Workspace::resync_spec_path(root, app))
         .unwrap();
@@ -9345,7 +9356,9 @@ fn resync_refreshes_clean_tabs_and_leaves_dirty_ones(cx: &mut TestAppContext) {
     let ws = cx.update(|window, cx| cx.new(|cx| Workspace::new(window, cx)));
     let (_, bundle) =
         getcat_core::import::import_collection(PETSTORE_FIXTURE, Some("/s.yaml")).unwrap();
-    let root = cx.update(|_, cx| ws.update(cx, |ws, cx| ws.apply_import(bundle, cx)));
+    let root = cx
+        .update(|_, cx| ws.update(cx, |ws, cx| ws.apply_import(bundle, cx)))
+        .unwrap();
     let id_of = |name: &str, cx: &mut VisualTestContext| {
         cx.read(|app| {
             ws.read(app)
@@ -19802,6 +19815,235 @@ fn workspace_switch_isolates_runner_schedules_and_drawers(cx: &mut TestAppContex
         assert!(
             cookies_b.iter().all(|c| c.value != "from_run_a"),
             "Workspace B cookies on disk must not contain Workspace A cookies"
+        );
+    });
+}
+
+#[gpui_kit::test]
+fn unified_save_import_capture_guards_and_read_only_feedback(cx: &mut TestAppContext) {
+    use crate::state::workspace::SavePreflight;
+    use crate::state::workspaces;
+    use getcat_core::capture_proxy::CapturedExchange;
+    use getcat_core::crypto::leak_guard;
+    use getcat_core::import::bundle::ImportBundle;
+    use getcat_core::model::{BodyKind, KeyValue, SavedRequest};
+    use getcat_core::workspace::NormalizedWorkspaceSnapshot;
+
+    cx.executor().allow_parking();
+    let dir = tempfile::tempdir().unwrap();
+    let ext_dir = dir.path().join("shared-ws");
+    std::fs::create_dir_all(&ext_dir).unwrap();
+
+    let initial = workspaces::open_initial(dir.path().to_path_buf(), false);
+    let mut loaded = initial.loaded;
+    let store_res = initial.store;
+    let handle = initial.handle;
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+        crate::theme::install(cx);
+        crate::bridge::init(cx);
+        cx.set_global(handle);
+        crate::state::store::install(cx, store_res);
+        crate::state::settings::install(cx, initial.app_settings);
+        variables::install(cx, loaded.variables.take(), true);
+        collections::install(cx, loaded.collections.take(), true);
+        crate::state::cookies::load(cx, loaded.cookies.take(), true);
+        crate::state::oauth::load(cx, loaded.oauth_tokens.take(), true);
+    });
+
+    let ws_slot: std::rc::Rc<std::cell::RefCell<Option<Entity<Workspace>>>> =
+        std::rc::Rc::new(std::cell::RefCell::new(None));
+    let ws_slot_init = ws_slot.clone();
+    let (_, visual_cx) = cx.add_window_view(move |window, cx| {
+        let ws = cx.new(|cx| Workspace::restore(loaded, window, cx));
+        *ws_slot_init.borrow_mut() = Some(ws.clone());
+        Root::new(ws, window, cx)
+    });
+    let ws = ws_slot.borrow().clone().unwrap();
+    visual_cx.run_until_parked();
+
+    // Switch to an external (shared) workspace so Leak Guard applies across all save/import paths.
+    let ext_entry = visual_cx.update(|window, cx| {
+        workspaces::create_external("Shared Team WS", None, &ext_dir, ws.clone(), window, cx)
+            .unwrap()
+    });
+    visual_cx.run_until_parked();
+    let ext_id = ext_entry.local_state_id;
+
+    let synthetic_secret_draft = RequestDraft {
+        url: "https://api.example.com/v1/orders".into(),
+        params: vec![KeyValue::new("api_key", "query_secret_value_123456")],
+        headers: vec![
+            KeyValue::new("Authorization", "Bearer raw_bearer_secret_123456"),
+            KeyValue::new("Cookie", "sid=raw_cookie_secret_123456"),
+        ],
+        body: BodyKind::FormUrlEncoded {
+            fields: vec![KeyValue::new("client_secret", "form_secret_value_123456")],
+        },
+        ..Default::default()
+    };
+
+    // 1. Shared export snapshot scan detects the synthetic credentials.
+    let snap = NormalizedWorkspaceSnapshot {
+        meta: None,
+        collections: Default::default(),
+        requests: vec![SavedRequest::new("Orders", synthetic_secret_draft.clone())],
+        variables: Default::default(),
+        has_shared_secrets_file: false,
+        raw_shared_secrets: None,
+        is_legacy_layout: false,
+        load_errors: Vec::new(),
+    };
+    assert!(
+        snap.scan_leaks().len() >= 4,
+        "shared export scan must detect auth, cookie, query, and form secrets"
+    );
+
+    // 2. Read-only mode blocks normal save, capture save, and collection import without
+    //    mutating state, writing files, marking tabs clean, or flagging capture rows as saved.
+    let (mock_sheet, capture_id) = visual_cx.update(|window, cx| {
+        let h = cx.global_mut::<workspaces::WorkspacesHandle>();
+        h.registry.get_mut(ext_id).unwrap().read_only = true;
+
+        let tab = ws.read(cx).active_tab();
+        tab.update(cx, |t, cx| {
+            t.load_draft(&synthetic_secret_draft, window, cx);
+            t.dirty = true;
+        });
+        ws.update(cx, |w, cx| w.save_active(window, cx));
+        assert!(tab.read(cx).dirty, "read-only save must leave tab dirty");
+        assert!(
+            tab.read(cx).saved_id.is_none(),
+            "read-only save must not attach a fake saved_id"
+        );
+        assert!(
+            ws.update(cx, |w, cx| w.finish_save(
+                tab.clone(),
+                "Should Fail".into(),
+                None,
+                cx
+            ))
+            .is_none()
+        );
+        assert!(tab.read(cx).dirty);
+
+        let sheet = ws.update(cx, |w, cx| w.ensure_mock_proxy_sheet(window, cx));
+        let ex_id = Ulid::generate();
+        sheet.update(cx, |s, cx| {
+            s.push_captured_for_test(
+                CapturedExchange {
+                    id: ex_id,
+                    timestamp_ms: getcat_core::model::now_ms(),
+                    is_connect_tunnel: false,
+                    method: "POST".into(),
+                    url: "https://api.example.com/v1/orders?api_key=query_secret_value_123456"
+                        .into(),
+                    request_headers: vec![],
+                    request_body_preview: String::new(),
+                    status: 200,
+                    response_headers: vec![],
+                    response_body_preview: String::new(),
+                    duration_ms: 12,
+                    draft: Some(synthetic_secret_draft.clone()),
+                },
+                cx,
+            );
+        });
+        ws.update(cx, |w, cx| {
+            w.request_save_captured_draft(
+                sheet.clone(),
+                ex_id,
+                "POST /v1/orders".into(),
+                synthetic_secret_draft.clone(),
+                window,
+                cx,
+            );
+        });
+        assert!(
+            !sheet.read(cx).is_captured_saved(ex_id),
+            "read-only capture save must NOT mark row as saved"
+        );
+
+        let bundle = ImportBundle {
+            folders: Vec::new(),
+            requests: vec![SavedRequest::new(
+                "Imported Secret",
+                synthetic_secret_draft.clone(),
+            )],
+            folder_vars: Default::default(),
+            environments: Vec::new(),
+            warnings: Vec::new(),
+        };
+        assert!(matches!(
+            Workspace::preflight_import_bundle(&bundle, cx),
+            SavePreflight::ReadOnlyBlocked
+        ));
+        assert!(ws.update(cx, |w, cx| w.apply_import(bundle, cx)).is_none());
+        assert!(ws.read(cx).saved().is_empty());
+
+        // Restore writable mode for Leak Guard dialog checks.
+        let h = cx.global_mut::<workspaces::WorkspacesHandle>();
+        h.registry.get_mut(ext_id).unwrap().read_only = false;
+        (sheet, ex_id)
+    });
+
+    // 3. Writable shared workspace: Leak Guard intercepts capture save; Cancel saves nothing and
+    //    never marks the capture row saved.
+    visual_cx.update(|window, cx| {
+        assert!(matches!(
+            Workspace::preflight_save_draft(&synthetic_secret_draft, cx),
+            SavePreflight::LeakWarning(_)
+        ));
+        ws.update(cx, |w, cx| {
+            w.request_save_captured_draft(
+                mock_sheet.clone(),
+                capture_id,
+                "POST /v1/orders".into(),
+                synthetic_secret_draft.clone(),
+                window,
+                cx,
+            );
+        });
+        assert!(window.has_active_dialog(cx), "Leak Guard dialog must open");
+        window.close_dialog(cx);
+        assert!(ws.read(cx).saved().is_empty());
+        assert!(
+            !mock_sheet.read(cx).is_captured_saved(capture_id),
+            "cancelling Leak Guard must NOT mark capture row saved"
+        );
+    });
+
+    // 4. Writable shared workspace: Leak Guard Replace with {{variables}} & Save persists a clean
+    //    redacted request and marks the capture row saved only after acceptance.
+    visual_cx.update(|window, cx| {
+        ws.update(cx, |w, cx| {
+            w.request_save_captured_draft(
+                mock_sheet.clone(),
+                capture_id,
+                "POST /v1/orders".into(),
+                synthetic_secret_draft.clone(),
+                window,
+                cx,
+            );
+        });
+    });
+    draw_window(visual_cx);
+    let replace_btn = visual_cx
+        .debug_bounds("leak-guard-replace-and-save")
+        .expect("Replace with {{variables}} & Save button must render in Leak Guard dialog");
+    visual_cx.simulate_click(replace_btn.center(), Modifiers::none());
+    draw_window(visual_cx);
+
+    visual_cx.update(|_, cx| {
+        let saved = ws.read(cx).saved();
+        assert_eq!(saved.len(), 1);
+        assert!(
+            leak_guard::scan_request_draft(&saved[0].draft).is_empty(),
+            "replaced draft saved to shared workspace must have zero hardcoded secrets"
+        );
+        assert!(
+            mock_sheet.read(cx).is_captured_saved(capture_id),
+            "capture row must be marked saved once accepted"
         );
     });
 }

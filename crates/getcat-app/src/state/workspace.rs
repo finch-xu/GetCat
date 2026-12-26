@@ -398,6 +398,14 @@ impl OverviewGitState {
     }
 }
 
+/// Outcome of the unified pre-save guard (read-only gate + shared workspace Leak Guard).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum SavePreflight {
+    ReadOnlyBlocked,
+    LeakWarning(Vec<getcat_core::crypto::leak_guard::LeakFinding>),
+    Allow,
+}
+
 /// What the History panel shows: running items and history together, or either alone.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum HistoryViewMode {
@@ -5264,77 +5272,180 @@ impl Workspace {
         );
     }
 
-    /// ⌘S / "保存"按钮：保存过的 Tab 直接覆盖；否则弹名字对话框。
-    pub fn save_active(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let tab = self.active_tab();
-        let is_shared_ws = crate::state::workspaces::active_entry(cx).is_some_and(|e| {
+    /// Unified pre-save decision used by normal tab saves, capture-proxy direct saves,
+    /// and collection imports.
+    pub(crate) fn is_shared_workspace(cx: &App) -> bool {
+        crate::state::workspaces::active_entry(cx).is_some_and(|e| {
             e.is_external()
                 || matches!(
                     e.sync,
                     getcat_core::workspace::WorkspaceSyncConfig::Remote(_)
                 )
-        });
-        if is_shared_ws && !window.has_active_dialog(cx) {
-            let draft = tab.read(cx).draft(cx);
-            let findings = getcat_core::crypto::leak_guard::scan_request_draft(&draft);
+        })
+    }
+
+    pub(crate) fn preflight_save_draft(draft: &RequestDraft, cx: &App) -> SavePreflight {
+        if crate::state::workspaces::is_read_only(cx) {
+            return SavePreflight::ReadOnlyBlocked;
+        }
+        if Self::is_shared_workspace(cx) {
+            let findings = getcat_core::crypto::leak_guard::scan_request_draft(draft);
             if !findings.is_empty() {
-                let summary: String = findings
-                    .iter()
-                    .take(3)
-                    .map(|f| format!("{} ({})", f.location, f.preview))
-                    .collect::<Vec<_>>()
-                    .join(" · ");
-                let weak_ws = cx.entity().downgrade();
-                let tab_clone = tab.clone();
-                window.open_dialog(cx, move |dialog, _, _| {
-                    let weak_ws = weak_ws.clone();
-                    let tab_clone = tab_clone.clone();
-                    let summary = summary.clone();
-                    dialog
-                        .title(tr!("workspaces.leak_guard_title"))
+                return SavePreflight::LeakWarning(findings);
+            }
+        }
+        SavePreflight::Allow
+    }
+
+    pub(crate) fn preflight_import_bundle(bundle: &ImportBundle, cx: &App) -> SavePreflight {
+        if crate::state::workspaces::is_read_only(cx) {
+            return SavePreflight::ReadOnlyBlocked;
+        }
+        if Self::is_shared_workspace(cx) {
+            let mut findings = Vec::new();
+            for req in &bundle.requests {
+                findings.extend(getcat_core::crypto::leak_guard::scan_request_draft(
+                    &req.draft,
+                ));
+            }
+            for vars in bundle.folder_vars.values() {
+                findings.extend(getcat_core::crypto::leak_guard::scan_shared_variables(vars));
+            }
+            if !findings.is_empty() {
+                return SavePreflight::LeakWarning(findings);
+            }
+        }
+        SavePreflight::Allow
+    }
+
+    fn open_leak_guard_dialog(
+        findings: &[getcat_core::crypto::leak_guard::LeakFinding],
+        window: &mut Window,
+        cx: &mut App,
+        on_replace_and_save: impl Fn(&mut Window, &mut App) + 'static,
+        on_save_anyway: impl Fn(&mut Window, &mut App) + 'static,
+    ) {
+        if window.has_active_dialog(cx) {
+            return;
+        }
+        let summary: String = findings
+            .iter()
+            .take(3)
+            .map(|f| format!("{} ({})", f.location, f.preview))
+            .collect::<Vec<_>>()
+            .join(" · ");
+        let on_replace = Rc::new(on_replace_and_save);
+        let on_anyway = Rc::new(on_save_anyway);
+        window.open_dialog(cx, move |dialog, _, _| {
+            let summary = summary.clone();
+            let on_replace = on_replace.clone();
+            let on_anyway = on_anyway.clone();
+            dialog
+                .title(tr!("workspaces.leak_guard_title"))
+                .child(
+                    v_flex()
+                        .gap_2()
+                        .child(div().text_sm().child(tr!("workspaces.leak_guard_body")))
+                        .child(div().text_xs().child(summary)),
+                )
+                .footer(
+                    DialogFooter::new()
+                        .w_full()
+                        .justify_end()
+                        .gap_2()
                         .child(
-                            v_flex()
-                                .gap_2()
-                                .child(div().text_sm().child(tr!("workspaces.leak_guard_body")))
-                                .child(div().text_xs().child(summary)),
+                            div().debug_selector(|| "leak-guard-cancel".into()).child(
+                                Button::new("leak-guard-cancel")
+                                    .ghost()
+                                    .label(tr!("common.cancel"))
+                                    .accessibility_label(tr!("common.cancel"))
+                                    .on_click(|_, window, cx| window.close_dialog(cx)),
+                            ),
                         )
-                        .footer(
-                            DialogFooter::new()
-                                .w_full()
-                                .justify_end()
-                                .gap_2()
+                        .child(
+                            div().debug_selector(|| "leak-guard-confirm".into()).child(
+                                Button::new("leak-guard-confirm")
+                                    .danger()
+                                    .label(tr!("workspaces.leak_guard_save_anyway"))
+                                    .accessibility_label(tr!("workspaces.leak_guard_save_anyway"))
+                                    .on_click(move |_, window, cx| {
+                                        window.close_dialog(cx);
+                                        on_anyway(window, cx);
+                                    }),
+                            ),
+                        )
+                        .child(
+                            div()
+                                .debug_selector(|| "leak-guard-replace-and-save".into())
                                 .child(
-                                    Button::new("leak-guard-cancel")
-                                        .ghost()
-                                        .label(tr!("common.cancel"))
-                                        .on_click(|_, window, cx| window.close_dialog(cx)),
-                                )
-                                .child(
-                                    Button::new("leak-guard-confirm")
-                                        .danger()
-                                        .label(tr!("workspaces.leak_guard_save_anyway"))
+                                    Button::new("leak-guard-replace-and-save")
+                                        .primary()
+                                        .label(tr!("workspaces.leak_guard_replace_and_save"))
+                                        .accessibility_label(tr!(
+                                            "workspaces.leak_guard_replace_and_save"
+                                        ))
                                         .on_click(move |_, window, cx| {
                                             window.close_dialog(cx);
-                                            if let Some(ws) = weak_ws.upgrade() {
-                                                ws.update(cx, |ws, cx| {
-                                                    match tab_clone.read(cx).saved_id {
-                                                        Some(id) => {
-                                                            ws.overwrite_saved(&tab_clone, id, cx)
-                                                        }
-                                                        None => ws.prompt_save_name(
-                                                            tab_clone.clone(),
-                                                            window,
-                                                            cx,
-                                                        ),
-                                                    }
-                                                });
-                                            }
+                                            on_replace(window, cx);
                                         }),
                                 ),
-                        )
-                });
+                        ),
+                )
+        });
+    }
+
+    fn notify_read_only_save_blocked(window: &mut Window, cx: &mut App) {
+        if window.root::<gpui_kit::component::Root>().is_some() {
+            window.push_notification(
+                gpui_kit::component::notification::Notification::warning(tr!(
+                    "workspaces.read_only_save_blocked"
+                )),
+                cx,
+            );
+        }
+    }
+
+    /// ⌘S / "保存"按钮：保存过的 Tab 直接覆盖；否则弹名字对话框。
+    pub fn save_active(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let tab = self.active_tab();
+        let draft = tab.read(cx).draft(cx);
+        match Self::preflight_save_draft(&draft, cx) {
+            SavePreflight::ReadOnlyBlocked => {
+                Self::notify_read_only_save_blocked(window, cx);
                 return;
             }
+            SavePreflight::LeakWarning(findings) => {
+                let weak_ws = cx.entity().downgrade();
+                let tab_for_replace = tab.clone();
+                let tab_for_anyway = tab.clone();
+                let redacted =
+                    getcat_core::crypto::leak_guard::redact_request_draft_to_placeholders(&draft);
+                let weak_ws_replace = weak_ws.clone();
+                Self::open_leak_guard_dialog(
+                    &findings,
+                    window,
+                    cx,
+                    move |window, cx| {
+                        tab_for_replace.update(cx, |t, cx| t.load_draft(&redacted, window, cx));
+                        if let Some(ws) = weak_ws_replace.upgrade() {
+                            ws.update(cx, |ws, cx| match tab_for_replace.read(cx).saved_id {
+                                Some(id) => ws.overwrite_saved(&tab_for_replace, id, cx),
+                                None => ws.prompt_save_name(tab_for_replace.clone(), window, cx),
+                            });
+                        }
+                    },
+                    move |window, cx| {
+                        if let Some(ws) = weak_ws.upgrade() {
+                            ws.update(cx, |ws, cx| match tab_for_anyway.read(cx).saved_id {
+                                Some(id) => ws.overwrite_saved(&tab_for_anyway, id, cx),
+                                None => ws.prompt_save_name(tab_for_anyway.clone(), window, cx),
+                            });
+                        }
+                    },
+                );
+                return;
+            }
+            SavePreflight::Allow => {}
         }
         match tab.read(cx).saved_id {
             Some(id) => self.overwrite_saved(&tab, id, cx),
@@ -5343,6 +5454,9 @@ impl Workspace {
     }
 
     fn overwrite_saved(&mut self, tab: &Entity<RequestTab>, id: Ulid, cx: &mut Context<Self>) {
+        if crate::state::workspaces::is_read_only(cx) {
+            return;
+        }
         let Some(existing) = self.saved.iter().find(|r| r.id == id).cloned() else {
             // 列表里已没有这条（文件被外部删除）：当作新保存
             let name = tab.read(cx).title(cx).to_string();
@@ -5356,7 +5470,9 @@ impl Workspace {
         };
         let name: SharedString = request.name.clone().into();
         let folder = request.folder;
-        self.upsert_saved(request, cx);
+        if !self.upsert_saved(request, cx) {
+            return;
+        }
         tab.update(cx, |t, cx| {
             t.saved_name = Some(name);
             t.saved_folder = folder;
@@ -5376,7 +5492,7 @@ impl Workspace {
         folder: Option<Ulid>,
         cx: &mut Context<Self>,
     ) -> Option<Ulid> {
-        if !self.tabs.contains(&tab) {
+        if crate::state::workspaces::is_read_only(cx) || !self.tabs.contains(&tab) {
             return None;
         }
         let trimmed = name.trim();
@@ -5389,7 +5505,9 @@ impl Workspace {
         request.folder = folder.filter(|f| collections::collections(cx).get(*f).is_some());
         let id = request.id;
         let folder = request.folder;
-        self.upsert_saved(request, cx);
+        if !self.upsert_saved(request, cx) {
+            return None;
+        }
         tab.update(cx, |t, cx| {
             t.saved_id = Some(id);
             t.saved_name = Some(name.into());
@@ -5404,10 +5522,10 @@ impl Workspace {
         Some(id)
     }
 
-    /// 插入或替换列表项、保持排序，并写文件。
-    fn upsert_saved(&mut self, request: SavedRequest, cx: &App) {
+    /// 插入或替换列表项、保持排序，并写文件。返回是否接受保存。
+    fn upsert_saved(&mut self, request: SavedRequest, cx: &App) -> bool {
         if crate::state::workspaces::is_read_only(cx) {
-            return;
+            return false;
         }
         let list = Rc::make_mut(&mut self.saved);
         match list.iter_mut().find(|r| r.id == request.id) {
@@ -5420,6 +5538,7 @@ impl Workspace {
         if let Some(store) = store(cx) {
             store.write_request(request);
         }
+        true
     }
 
     /// 名字对话框：默认名取 Tab 标题；确定后 `finish_save`。
@@ -6407,8 +6526,15 @@ impl Workspace {
                 MockProxySheetEvent::OpenCapturedDraft(draft) => {
                     this.open_captured_draft(draft.clone(), window, cx);
                 }
-                MockProxySheetEvent::SaveCapturedDraft { name, draft } => {
-                    this.save_captured_draft(name.clone(), draft.clone(), cx);
+                MockProxySheetEvent::SaveCapturedDraft { id, name, draft } => {
+                    this.request_save_captured_draft(
+                        sheet.clone(),
+                        *id,
+                        name.clone(),
+                        draft.clone(),
+                        window,
+                        cx,
+                    );
                 }
             },
         ));
@@ -6442,6 +6568,65 @@ impl Workspace {
         );
     }
 
+    /// Runs the unified pre-save guard (read-only + Leak Guard) for a captured proxy request and
+    /// marks `exchange_id` as saved on `sheet` only after the workspace actually accepts the save.
+    pub(crate) fn request_save_captured_draft(
+        &mut self,
+        sheet: Entity<MockProxySheet>,
+        exchange_id: Ulid,
+        name: String,
+        draft: RequestDraft,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match Self::preflight_save_draft(&draft, cx) {
+            SavePreflight::ReadOnlyBlocked => {
+                Self::notify_read_only_save_blocked(window, cx);
+            }
+            SavePreflight::LeakWarning(findings) => {
+                let weak_ws = cx.entity().downgrade();
+                let sheet_replace = sheet.clone();
+                let sheet_anyway = sheet;
+                let name_replace = name.clone();
+                let redacted =
+                    getcat_core::crypto::leak_guard::redact_request_draft_to_placeholders(&draft);
+                let weak_ws_replace = weak_ws.clone();
+                Self::open_leak_guard_dialog(
+                    &findings,
+                    window,
+                    cx,
+                    move |_, cx| {
+                        if let Some(ws) = weak_ws_replace.upgrade() {
+                            let saved = ws.update(cx, |ws, cx| {
+                                ws.save_captured_draft(name_replace.clone(), redacted.clone(), cx)
+                            });
+                            if saved.is_some() {
+                                sheet_replace
+                                    .update(cx, |s, cx| s.mark_captured_saved(exchange_id, cx));
+                            }
+                        }
+                    },
+                    move |_, cx| {
+                        if let Some(ws) = weak_ws.upgrade() {
+                            let saved = ws.update(cx, |ws, cx| {
+                                ws.save_captured_draft(name.clone(), draft.clone(), cx)
+                            });
+                            if saved.is_some() {
+                                sheet_anyway
+                                    .update(cx, |s, cx| s.mark_captured_saved(exchange_id, cx));
+                            }
+                        }
+                    },
+                );
+            }
+            SavePreflight::Allow => {
+                if self.save_captured_draft(name, draft, cx).is_some() {
+                    sheet.update(cx, |s, cx| s.mark_captured_saved(exchange_id, cx));
+                }
+            }
+        }
+    }
+
     /// Saves a captured proxy HTTP request directly into the workspace's saved collection.
     pub fn save_captured_draft(
         &mut self,
@@ -6465,7 +6650,9 @@ impl Workspace {
             created_at: now,
             updated_at: now,
         };
-        self.upsert_saved(req, cx);
+        if !self.upsert_saved(req, cx) {
+            return None;
+        }
         self.reveal_saved(id, cx);
         cx.notify();
         Some(id)
@@ -8050,16 +8237,84 @@ impl Workspace {
         let Some(sheet) = self.import_sheet.clone() else {
             return;
         };
-        let Some(bundle) = sheet.update(cx, |s, cx| s.take_bundle(cx)) else {
+        let Some(preview_bundle) = sheet.read(cx).bundle().cloned() else {
             return;
         };
-        self.apply_import(bundle, cx);
-        self.close_tool_sheet(window, cx);
+        match Self::preflight_import_bundle(&preview_bundle, cx) {
+            SavePreflight::ReadOnlyBlocked => {
+                Self::notify_read_only_save_blocked(window, cx);
+            }
+            SavePreflight::LeakWarning(findings) => {
+                let weak_ws = cx.entity().downgrade();
+                let sheet_replace = sheet.clone();
+                let sheet_anyway = sheet;
+                let weak_ws_replace = weak_ws.clone();
+                Self::open_leak_guard_dialog(
+                    &findings,
+                    window,
+                    cx,
+                    move |window, cx| {
+                        let Some(mut bundle) = sheet_replace.update(cx, |s, cx| s.take_bundle(cx))
+                        else {
+                            return;
+                        };
+                        for req in &mut bundle.requests {
+                            req.draft = getcat_core::crypto::leak_guard::redact_request_draft_to_placeholders(
+                                &req.draft,
+                            );
+                        }
+                        for vars in bundle.folder_vars.values_mut() {
+                            for var in vars.iter_mut() {
+                                if !var.secret
+                                    && !getcat_core::crypto::leak_guard::scan_shared_variables(
+                                        std::slice::from_ref(var),
+                                    )
+                                    .is_empty()
+                                {
+                                    var.secret = true;
+                                }
+                            }
+                        }
+                        if let Some(ws) = weak_ws_replace.upgrade() {
+                            ws.update(cx, |ws, cx| {
+                                if ws.apply_import(bundle, cx).is_some() {
+                                    ws.close_tool_sheet(window, cx);
+                                }
+                            });
+                        }
+                    },
+                    move |window, cx| {
+                        let Some(bundle) = sheet_anyway.update(cx, |s, cx| s.take_bundle(cx))
+                        else {
+                            return;
+                        };
+                        if let Some(ws) = weak_ws.upgrade() {
+                            ws.update(cx, |ws, cx| {
+                                if ws.apply_import(bundle, cx).is_some() {
+                                    ws.close_tool_sheet(window, cx);
+                                }
+                            });
+                        }
+                    },
+                );
+            }
+            SavePreflight::Allow => {
+                let Some(bundle) = sheet.update(cx, |s, cx| s.take_bundle(cx)) else {
+                    return;
+                };
+                if self.apply_import(bundle, cx).is_some() {
+                    self.close_tool_sheet(window, cx);
+                }
+            }
+        }
     }
 
     /// 导入结果落地：文件夹（名字在同级去重）、文件夹变量、请求一次写入，返回根文件夹 id。
-    /// 根文件夹排在根上最后并展开，让用户一眼看到导进来的东西。
-    pub fn apply_import(&mut self, bundle: ImportBundle, cx: &mut Context<Self>) -> Ulid {
+    /// 根文件夹排在根上最后并展开，让用户一眼看到导进来的东西。只读模式下返回 `None`。
+    pub fn apply_import(&mut self, bundle: ImportBundle, cx: &mut Context<Self>) -> Option<Ulid> {
+        if crate::state::workspaces::is_read_only(cx) {
+            return None;
+        }
         let ImportBundle {
             folders,
             requests,
@@ -8090,6 +8345,7 @@ impl Workspace {
         }
         let list = Rc::make_mut(&mut self.saved);
         let writer = store(cx).cloned();
+        crate::state::workspaces::suppress_watcher(cx);
         for request in requests {
             if let Some(writer) = &writer {
                 writer.write_request(request.clone());
@@ -8101,7 +8357,7 @@ impl Workspace {
         self.rebuild_tree_rows(cx);
         self.persist_workspace(cx);
         cx.notify();
-        root_id
+        Some(root_id)
     }
 
     /// 某个文件夹子树导出成 Postman 集合；文件夹不存在时 None。
