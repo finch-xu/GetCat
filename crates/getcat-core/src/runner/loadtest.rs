@@ -171,6 +171,7 @@ pub async fn run_load_test(
                     env.tokens.as_ref(),
                     VarsAccess::ReadOnly(&env.sets),
                     schema,
+                    false,
                 );
 
                 let cancelled = async {

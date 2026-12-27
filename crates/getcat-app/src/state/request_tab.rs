@@ -3145,7 +3145,7 @@ impl RequestTab {
         let workspace_token = workspaces::current_token(cx);
         let cancel = CancelFlag::new();
         let cancelled = cancel.handle();
-        let sets_snapshot = variables::effective_sets(cx, Some(&effective.url));
+        let sets_snapshot = variables::effective_sets(cx, None);
         let chain_bg = chain.clone();
         let pre_task = cx.spawn_in(window, async move |this, cx| {
             let cancel_bg = cancelled.clone();

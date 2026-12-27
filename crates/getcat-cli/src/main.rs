@@ -638,6 +638,7 @@ fn run(args: RunArgs) -> Result<ExitCode, UsageError> {
         delay: Duration::from_millis(args.delay),
         stop_on_failure: args.bail,
         data,
+        ..Default::default()
     };
     // 报告写到标准输出时不再逐条打印，免得混进 JSON / XML / HTML
     let live = args.reporter == Reporter::Cli || args.out.is_some();

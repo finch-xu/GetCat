@@ -483,6 +483,7 @@ fn load(layout: &Layout, isolate_local: bool) -> Loaded {
             active_environment,
             folders: split_folder_vars,
             groups: std::collections::BTreeMap::new(),
+            ..Default::default()
         })
     } else {
         let mut loaded_vars = load_file::<VariableSets>(&layout.variables_path(), &mut shared_ctx);

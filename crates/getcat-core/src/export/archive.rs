@@ -877,6 +877,7 @@ mod tests {
                 active_environment: Some(env.id),
                 folders: BTreeMap::new(),
                 groups: BTreeMap::new(),
+                ..Default::default()
             },
             false,
         );

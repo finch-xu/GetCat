@@ -671,6 +671,7 @@ mod tests {
                 active_environment: Some(env_id),
                 folders: fvars,
                 groups: std::collections::BTreeMap::new(),
+                ..Default::default()
             },
             true,
         );

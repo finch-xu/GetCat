@@ -397,6 +397,7 @@ impl RunnerState {
                 .as_ref()
                 .map(|d| d.rows.clone())
                 .unwrap_or_default(),
+            ..Default::default()
         }
     }
 

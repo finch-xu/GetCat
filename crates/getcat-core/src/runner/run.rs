@@ -37,6 +37,9 @@ pub struct RunOptions {
     pub stop_on_failure: bool,
     /// 数据驱动：每行一次迭代，行里的变量盖过环境。非空时忽略 `iterations`。
     pub data: Vec<Vec<Variable>>,
+    /// Block mutating HTTP methods (POST/PUT/PATCH/DELETE) when the active environment is marked
+    /// `protected`, enforced after pre-request scripts run (used by MCP folder runs).
+    pub block_protected_mutations: bool,
 }
 
 impl Default for RunOptions {
@@ -46,6 +49,7 @@ impl Default for RunOptions {
             delay: Duration::ZERO,
             stop_on_failure: false,
             data: Vec::new(),
+            block_protected_mutations: false,
         }
     }
 }
@@ -187,6 +191,7 @@ pub async fn run(
                 env.tokens.as_ref(),
                 VarsAccess::Mutable(&mut env.sets),
                 None,
+                opts.block_protected_mutations,
             )
             .await;
             steps += 1;
@@ -385,6 +390,7 @@ pub(crate) async fn execute_item(
     tokens: Option<&TokenStore>,
     vars: VarsAccess<'_>,
     precompiled_grpc_schema: Option<&GrpcSchema>,
+    block_protected_mutations: bool,
 ) -> ExecutionOutcome {
     if item.draft.resolved_kind() == RequestKind::Grpc {
         execute_grpc_item(
@@ -407,6 +413,7 @@ pub(crate) async fn execute_item(
             clients,
             tokens,
             vars,
+            block_protected_mutations,
         )
         .await
     }
@@ -444,6 +451,7 @@ async fn execute_http_item(
     clients: &ClientSet,
     tokens: Option<&TokenStore>,
     mut vars: VarsAccess<'_>,
+    block_protected_mutations: bool,
 ) -> ExecutionOutcome {
     let chain = collections.chain(item.folder);
     let (effective, sources) = compose_with_globals(
@@ -482,6 +490,24 @@ async fn execute_http_item(
     let post_ops: Vec<PostOp> = std::mem::take(&mut draft.post_ops);
     if let Some(err) = prepared.pre_script_error {
         result.error = Some(RequestError::PreScript(err).to_string());
+        result.post = ops::skip_all(&post_ops).results;
+        return ExecutionOutcome {
+            result,
+            next_request: None,
+            latency_ms: 0.0,
+        };
+    }
+    if block_protected_mutations
+        && matches!(
+            draft.method,
+            Method::Post | Method::Put | Method::Patch | Method::Delete
+        )
+        && let Some(env_name) = vars.as_ref().protected_env_name(active_env)
+    {
+        result.error = Some(format!(
+            "blocked mutating {} request against protected environment \"{env_name}\" (pass --allow-protected to override)",
+            draft.method.as_str()
+        ));
         result.post = ops::skip_all(&post_ops).results;
         return ExecutionOutcome {
             result,

@@ -244,14 +244,15 @@ pub fn list_workspaces(config: &McpServerConfig) -> Result<Vec<WorkspaceInfo>, S
     Ok(list)
 }
 
-/// Returns `true` when `config.allow_write` is enabled and the target workspace is not mounted read-only.
+/// Returns `true` when `config.allow_write` is enabled and the target workspace resolves and is
+/// not mounted read-only (fails closed when workspace resolution fails).
 pub fn is_workspace_writable(config: &McpServerConfig, workspace_override: Option<&str>) -> bool {
     if !config.allow_write {
         return false;
     }
     match resolve_workspace(config, workspace_override) {
         Ok(ws) => !ws.read_only,
-        Err(_) => true,
+        Err(_) => false,
     }
 }
 

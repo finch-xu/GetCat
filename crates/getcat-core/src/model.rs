@@ -359,6 +359,71 @@ impl VarScope {
     }
 }
 
+/// Scope key identifying where a host-restricted team secret lives inside [`VariableSets`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SecretScope {
+    Global,
+    Environment(Ulid),
+    Folder(Ulid),
+}
+
+/// A team secret temporarily omitted from a request-scoped [`VariableSets`] because the target
+/// host did not match its `allowed_hosts`, preserved so it can be restored for subsequent requests
+/// in a collection run.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StrippedSecret {
+    pub scope: SecretScope,
+    pub var: Variable,
+}
+
+/// Runtime-only host allowlists attached to decrypted team secrets by
+/// [`crate::vars::compose_effective_variables`]. Never serialized to disk (`#[serde(skip)]`).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SecretHostRules {
+    pub globals: BTreeMap<String, Vec<String>>,
+    pub environments: BTreeMap<Ulid, BTreeMap<String, Vec<String>>>,
+    pub folders: BTreeMap<Ulid, BTreeMap<String, Vec<String>>>,
+}
+
+impl SecretHostRules {
+    pub const fn new() -> Self {
+        Self {
+            globals: BTreeMap::new(),
+            environments: BTreeMap::new(),
+            folders: BTreeMap::new(),
+        }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.globals.is_empty() && self.environments.is_empty() && self.folders.is_empty()
+    }
+}
+
+/// Result of [`VariableSets::filter_for_target_url`].
+#[derive(Debug, Clone)]
+pub struct ScopedVariableSets {
+    /// Request-scoped [`VariableSets`] with disallowed host-restricted secrets removed.
+    pub sets: VariableSets,
+    /// `(key, allowed_hosts)` rules of host-restricted secrets that matched the target URL and are
+    /// visible in the active scope, used for post-script redirect verification.
+    pub exposed_rules: Vec<(String, Vec<String>)>,
+    /// Omitted secret entries preserved so multi-request runners can restore them after mutations.
+    pub stripped: Vec<StrippedSecret>,
+}
+
+/// Normalizes a raw target URL before host-allowlist checking.
+///
+/// Leaves URLs containing unresolved `{{...}}` templates or empty strings untouched so URL parsing
+/// fails closed. Prepends `https://` for schemeless host URLs (e.g. `api.company.com/v1`),
+/// matching `http::prepare`'s default scheme behavior.
+pub fn normalize_url_for_host_check(raw: &str) -> std::borrow::Cow<'_, str> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed.contains("{{") || trimmed.contains("://") {
+        return std::borrow::Cow::Borrowed(trimmed);
+    }
+    std::borrow::Cow::Owned(format!("https://{trimmed}"))
+}
+
 /// 全部变量（`variables.json`）：全局一层、若干环境、按文件夹 id 挂的文件夹变量。
 ///
 /// 文件夹本身在 `collections.json`；删除文件夹时由 app 层调 [`Self::remove_folder`] 联动。
@@ -375,6 +440,9 @@ pub struct VariableSets {
     /// 旧版按分类名挂的变量：只读，启动迁移（[`crate::folders::migrate`]）后清空，不再写出。
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub groups: BTreeMap<String, Vec<Variable>>,
+    /// Runtime-only host allowlists for decrypted team secrets; never serialized to disk.
+    #[serde(skip)]
+    pub secret_host_rules: SecretHostRules,
 }
 
 impl VariableSets {
@@ -386,6 +454,140 @@ impl VariableSets {
     pub fn active_env_mut(&mut self) -> Option<&mut Environment> {
         let id = self.active_environment?;
         self.environments.iter_mut().find(|e| e.id == id)
+    }
+
+    /// Returns a clone with all variables subject to a non-empty `allowed_hosts` rule removed.
+    /// Used to resolve URL templates (e.g. `{{base_url}}/v1`) before enforcing host allowlists.
+    pub fn without_host_restricted_secrets(&self) -> Self {
+        let mut out = self.clone();
+        if out.secret_host_rules.is_empty() {
+            return out;
+        }
+        let rules = std::mem::take(&mut out.secret_host_rules);
+        if !rules.globals.is_empty() {
+            out.globals.retain(|v| !rules.globals.contains_key(&v.key));
+        }
+        for env in &mut out.environments {
+            if let Some(env_rules) = rules.environments.get(&env.id) {
+                env.variables.retain(|v| !env_rules.contains_key(&v.key));
+            }
+        }
+        for (folder_id, vars) in &mut out.folders {
+            if let Some(folder_rules) = rules.folders.get(folder_id) {
+                vars.retain(|v| !folder_rules.contains_key(&v.key));
+            }
+        }
+        out
+    }
+
+    /// Filters host-restricted team secrets for a single target URL.
+    ///
+    /// Returns:
+    /// 1. A request-scoped [`VariableSets`] with disallowed host-restricted secrets removed.
+    /// 2. The `(key, allowed_hosts)` rules of host-restricted secrets that matched `target_url`
+    ///    and are visible in `(chain, env_id)`, for post-script redirect verification.
+    /// 3. The stripped secret entries so callers can restore them after committing variable
+    ///    mutations in multi-request runners.
+    pub fn filter_for_target_url(
+        &self,
+        target_url: &str,
+        chain: &[Ulid],
+        env_id: Option<Ulid>,
+    ) -> ScopedVariableSets {
+        if self.secret_host_rules.is_empty() {
+            return ScopedVariableSets {
+                sets: self.clone(),
+                exposed_rules: Vec::new(),
+                stripped: Vec::new(),
+            };
+        }
+        let normalized = normalize_url_for_host_check(target_url);
+        let active_env_ids: Vec<Ulid> = self.env_chain(env_id).into_iter().map(|e| e.id).collect();
+        let mut out = self.clone();
+        let mut exposed = Vec::new();
+        let mut stripped = Vec::new();
+
+        let mut filter_vec = |vars: &mut Vec<Variable>,
+                              rules: Option<&BTreeMap<String, Vec<String>>>,
+                              scope: SecretScope,
+                              scope_is_active: bool| {
+            let Some(rules) = rules else {
+                return;
+            };
+            let mut kept = Vec::with_capacity(vars.len());
+            for var in vars.drain(..) {
+                if let Some(allowed) = rules.get(&var.key)
+                    && !allowed.is_empty()
+                {
+                    if crate::crypto::vault::host_allowed_for_url(allowed, &normalized) {
+                        if scope_is_active && var.enabled {
+                            exposed.push((var.key.clone(), allowed.clone()));
+                        }
+                        kept.push(var);
+                    } else {
+                        stripped.push(StrippedSecret {
+                            scope: scope.clone(),
+                            var,
+                        });
+                    }
+                } else {
+                    kept.push(var);
+                }
+            }
+            *vars = kept;
+        };
+
+        filter_vec(
+            &mut out.globals,
+            (!self.secret_host_rules.globals.is_empty()).then_some(&self.secret_host_rules.globals),
+            SecretScope::Global,
+            true,
+        );
+        for env in &mut out.environments {
+            let active = active_env_ids.contains(&env.id);
+            filter_vec(
+                &mut env.variables,
+                self.secret_host_rules.environments.get(&env.id),
+                SecretScope::Environment(env.id),
+                active,
+            );
+        }
+        for (folder_id, vars) in &mut out.folders {
+            let active = chain.contains(folder_id);
+            filter_vec(
+                vars,
+                self.secret_host_rules.folders.get(folder_id),
+                SecretScope::Folder(*folder_id),
+                active,
+            );
+        }
+
+        ScopedVariableSets {
+            sets: out,
+            exposed_rules: exposed,
+            stripped,
+        }
+    }
+
+    /// Restores host-restricted team secrets previously omitted by [`Self::filter_for_target_url`],
+    /// unless a pre-op or pre-script explicitly wrote a new enabled value for that scope and key.
+    pub fn restore_stripped_secrets(&mut self, stripped: Vec<StrippedSecret>) {
+        for item in stripped {
+            let list = match item.scope {
+                SecretScope::Global => Some(&mut self.globals),
+                SecretScope::Environment(id) => self
+                    .environments
+                    .iter_mut()
+                    .find(|e| e.id == id)
+                    .map(|e| &mut e.variables),
+                SecretScope::Folder(id) => Some(self.folders.entry(id).or_default()),
+            };
+            if let Some(list) = list
+                && !list.iter().any(|v| v.enabled && v.key == item.var.key)
+            {
+                list.push(item.var);
+            }
+        }
     }
 
     /// Looks up an environment by id; `None` or a dangling id yields `None`.
@@ -3353,6 +3555,7 @@ mod tests {
             active_environment: None,
             folders: BTreeMap::from([(grp, vec![Variable::new("b", "grp")])]),
             groups: BTreeMap::new(),
+            ..Default::default()
         };
         let resolve = |sets: &VariableSets, chain: &[Ulid]| {
             let ctx = sets.context(chain);
@@ -4526,6 +4729,7 @@ mod tests {
                 ],
             )]),
             groups: BTreeMap::new(),
+            ..Default::default()
         };
 
         let chain_names: Vec<&str> = sets

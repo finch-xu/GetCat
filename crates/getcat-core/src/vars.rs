@@ -1654,8 +1654,9 @@ pub struct EffectiveVariableSets {
 }
 
 /// Produces an effective [`VariableSets`] by layering:
-/// Shared -> Team encrypted secrets (host-checked if `target_url` is provided) -> Local secrets
-/// -> Machine-local overrides (highest local precedence).
+/// Shared -> Team encrypted secrets (host-checked if `target_url` is provided, and always recorded
+/// in `secret_host_rules` for per-request enforcement) -> Local secrets -> Machine-local overrides
+/// (highest local precedence).
 pub fn compose_effective_variables(
     shared: &crate::model::VariableSets,
     local_overrides: &crate::workspace::LocalVariableOverrides,
@@ -1664,69 +1665,74 @@ pub fn compose_effective_variables(
     target_url: Option<&str>,
 ) -> EffectiveVariableSets {
     let mut out = shared.clone();
+    out.secret_host_rules = crate::model::SecretHostRules::default();
     let mut missing = BTreeSet::new();
     let mut blocked = BTreeSet::new();
 
-    // 1. Apply team encrypted secrets.
+    // If the caller passed a raw URL containing `{{var}}` placeholders (e.g. `{{base_url}}/v1`),
+    // resolve it against unrestricted shared + local variables first so host allowlists don't
+    // falsely reject legitimate templated URLs.
+    let resolved_target_url: Option<String> = target_url.map(|raw| {
+        if raw.contains("{{") {
+            let mut prelim = shared.clone();
+            apply_local_layers(&mut prelim, local_secrets, local_overrides);
+            let ctx = prelim.context(&[]);
+            let resolved = Resolver::new(&ctx).resolve(raw).into_owned();
+            crate::model::normalize_url_for_host_check(&resolved).into_owned()
+        } else {
+            crate::model::normalize_url_for_host_check(raw).into_owned()
+        }
+    });
+
+    // 1. Apply team encrypted secrets and record any non-empty `allowed_hosts` rules.
     let apply_team = |list: &mut Vec<Variable>,
+                      rules: &mut std::collections::BTreeMap<String, Vec<String>>,
                       entries: &[crate::crypto::vault::TeamSecretEntry],
                       blocked: &mut BTreeSet<String>| {
         for entry in entries {
-            if let Some(url) = target_url
+            if let Some(url) = resolved_target_url.as_deref()
                 && !entry.is_allowed_for_url(url)
             {
                 blocked.insert(entry.key.clone());
                 continue;
             }
             upsert_effective_var(list, &entry.key, &entry.value, true);
+            if !entry.allowed_hosts.is_empty() {
+                rules.insert(entry.key.clone(), entry.allowed_hosts.clone());
+            }
         }
     };
-    apply_team(&mut out.globals, &team_secrets.globals, &mut blocked);
+    apply_team(
+        &mut out.globals,
+        &mut out.secret_host_rules.globals,
+        &team_secrets.globals,
+        &mut blocked,
+    );
     for (env_id, entries) in &team_secrets.environments {
         if let Some(env) = out.environments.iter_mut().find(|e| e.id == *env_id) {
-            apply_team(&mut env.variables, entries, &mut blocked);
+            let rules = out
+                .secret_host_rules
+                .environments
+                .entry(*env_id)
+                .or_default();
+            apply_team(&mut env.variables, rules, entries, &mut blocked);
+            if rules.is_empty() {
+                out.secret_host_rules.environments.remove(env_id);
+            }
         }
     }
     for (folder_id, entries) in &team_secrets.folders {
         let list = out.folders.entry(*folder_id).or_default();
-        apply_team(list, entries, &mut blocked);
-    }
-
-    // 2. Apply machine-local encrypted secrets (overrides team secret if user set personal one).
-    for (k, v) in &local_secrets.globals {
-        upsert_effective_var(&mut out.globals, k, v, true);
-    }
-    for (env_id, map) in &local_secrets.environments {
-        if let Some(env) = out.environments.iter_mut().find(|e| e.id == *env_id) {
-            for (k, v) in map {
-                upsert_effective_var(&mut env.variables, k, v, true);
-            }
-        }
-    }
-    for (folder_id, map) in &local_secrets.folders {
-        let list = out.folders.entry(*folder_id).or_default();
-        for (k, v) in map {
-            upsert_effective_var(list, k, v, true);
+        let rules = out.secret_host_rules.folders.entry(*folder_id).or_default();
+        apply_team(list, rules, entries, &mut blocked);
+        if rules.is_empty() {
+            out.secret_host_rules.folders.remove(folder_id);
         }
     }
 
-    // 3. Apply machine-local overrides (highest local precedence; never dirties shared files).
-    for (k, v) in &local_overrides.globals {
-        upsert_effective_var(&mut out.globals, k, v, false);
-    }
-    for (env_id, map) in &local_overrides.environments {
-        if let Some(env) = out.environments.iter_mut().find(|e| e.id == *env_id) {
-            for (k, v) in map {
-                upsert_effective_var(&mut env.variables, k, v, false);
-            }
-        }
-    }
-    for (folder_id, map) in &local_overrides.folders {
-        let list = out.folders.entry(*folder_id).or_default();
-        for (k, v) in map {
-            upsert_effective_var(list, k, v, false);
-        }
-    }
+    // 2 & 3. Apply machine-local encrypted secrets and overrides (personal overrides replace
+    // team secrets and clear their team host restriction for that scope+key).
+    apply_local_layers(&mut out, local_secrets, local_overrides);
 
     // 4. Identify secret variables that still have empty values (for UI "missing N secrets" banner).
     // Walk the active environment inheritance chain root -> child so a non-empty child override
@@ -1753,6 +1759,66 @@ pub fn compose_effective_variables(
         missing_secrets: missing.into_iter().collect(),
         blocked_team_secrets: blocked.into_iter().collect(),
     }
+}
+
+fn apply_local_layers(
+    out: &mut crate::model::VariableSets,
+    local_secrets: &crate::crypto::vault::LocalSecrets,
+    local_overrides: &crate::workspace::LocalVariableOverrides,
+) {
+    // 2. Machine-local encrypted secrets (override team secrets if user set a personal value).
+    for (k, v) in &local_secrets.globals {
+        upsert_effective_var(&mut out.globals, k, v, true);
+        out.secret_host_rules.globals.remove(k);
+    }
+    for (env_id, map) in &local_secrets.environments {
+        if let Some(env) = out.environments.iter_mut().find(|e| e.id == *env_id) {
+            for (k, v) in map {
+                upsert_effective_var(&mut env.variables, k, v, true);
+                if let Some(rules) = out.secret_host_rules.environments.get_mut(env_id) {
+                    rules.remove(k);
+                }
+            }
+        }
+    }
+    for (folder_id, map) in &local_secrets.folders {
+        let list = out.folders.entry(*folder_id).or_default();
+        for (k, v) in map {
+            upsert_effective_var(list, k, v, true);
+            if let Some(rules) = out.secret_host_rules.folders.get_mut(folder_id) {
+                rules.remove(k);
+            }
+        }
+    }
+
+    // 3. Machine-local overrides (highest local precedence; never dirties shared files).
+    for (k, v) in &local_overrides.globals {
+        upsert_effective_var(&mut out.globals, k, v, false);
+        out.secret_host_rules.globals.remove(k);
+    }
+    for (env_id, map) in &local_overrides.environments {
+        if let Some(env) = out.environments.iter_mut().find(|e| e.id == *env_id) {
+            for (k, v) in map {
+                upsert_effective_var(&mut env.variables, k, v, false);
+                if let Some(rules) = out.secret_host_rules.environments.get_mut(env_id) {
+                    rules.remove(k);
+                }
+            }
+        }
+    }
+    for (folder_id, map) in &local_overrides.folders {
+        let list = out.folders.entry(*folder_id).or_default();
+        for (k, v) in map {
+            upsert_effective_var(list, k, v, false);
+            if let Some(rules) = out.secret_host_rules.folders.get_mut(folder_id) {
+                rules.remove(k);
+            }
+        }
+    }
+    out.secret_host_rules
+        .environments
+        .retain(|_, m| !m.is_empty());
+    out.secret_host_rules.folders.retain(|_, m| !m.is_empty());
 }
 
 fn upsert_effective_var(list: &mut Vec<Variable>, key: &str, value: &str, force_secret: bool) {
@@ -2318,6 +2384,38 @@ mod tests {
             Some("https://httpbin.org/anything"),
         );
         assert_eq!(blocked.blocked_team_secrets, vec!["TEAM_KEY"]);
+
+        // Templated URLs like `{{HOST}}/v1` resolve against unrestricted variables before host
+        // checking (here HOST is overridden to localhost, which is not *.example.com).
+        let blocked_templated = compose_effective_variables(
+            &shared,
+            &overrides,
+            &local_secrets,
+            &team,
+            Some("{{HOST}}/v1"),
+        );
+        assert_eq!(blocked_templated.blocked_team_secrets, vec!["TEAM_KEY"]);
+
+        // Without the localhost override, {{HOST}}/v1 resolves to https://prod.example.com/v1
+        // which matches *.example.com and records secret_host_rules for downstream enforcement.
+        let allowed_templated = compose_effective_variables(
+            &shared,
+            &crate::workspace::LocalVariableOverrides::default(),
+            &local_secrets,
+            &team,
+            Some("{{HOST}}/v1"),
+        );
+        assert!(allowed_templated.blocked_team_secrets.is_empty());
+        assert_eq!(
+            allowed_templated
+                .sets
+                .secret_host_rules
+                .environments
+                .get(&env_id)
+                .and_then(|m| m.get("TEAM_KEY"))
+                .cloned(),
+            Some(vec!["*.example.com".to_string()])
+        );
     }
 
     #[test]

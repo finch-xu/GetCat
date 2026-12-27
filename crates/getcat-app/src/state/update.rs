@@ -20,7 +20,7 @@
 
 // 显式导入而非 `use gpui_kit::*`：本文件含 `#[cfg(test)] mod tests`，通配符会引入 gpui 的 `test` 属性宏
 // 与标准库 `#[test]` 冲突（见 workspace.rs 顶部说明）。
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -426,16 +426,14 @@ pub fn current_version() -> Version {
     Version::parse(env!("CARGO_PKG_VERSION")).expect("CARGO_PKG_VERSION is valid semver")
 }
 
-fn download_dir() -> PathBuf {
-    std::env::temp_dir().join("getcat-updates")
-}
-
-/// 生产配置：Strict —— 没有签名或校验和的 release 在检查阶段就被拒绝，不会显示为"可更新"。
+/// Production config: Strict verification with an embedded minisign public key.
+/// `download_dir` is intentionally omitted so `gpui-updater-core` allocates a fresh,
+/// unpredictable `0700` staging directory per download instead of reusing a fixed path
+/// under the system temp directory.
 pub fn engine_config() -> EngineConfig {
     EngineConfig::new(current_version())
         .minisign_public_key(minisign_public_key())
         .verification(Verification::Strict)
-        .download_dir(download_dir())
 }
 
 // ---------------------------------------------------------------------------
@@ -673,14 +671,13 @@ pub fn schedule_launch_check(cx: &mut App) {
     .detach();
 }
 
-/// 清理上次更新的残留：Windows 上 gpui-updater 把旧 exe 改名为 `<exe>.old.exe` 留给下次启动删；
-/// 下载目录里是已安装过的安装包。放在后台线程跑。
+/// Clean up leftovers from an earlier install (Windows renames the running exe to `<exe>.old.exe`
+/// for removal on next launch). Runs on a background thread.
 pub fn cleanup_leftovers() {
     #[cfg(windows)]
     if let Ok(exe) = std::env::current_exe() {
         let _ = std::fs::remove_file(exe.with_extension("old.exe"));
     }
-    let _ = std::fs::remove_dir_all(download_dir());
 }
 
 // ---------------------------------------------------------------------------
@@ -922,6 +919,16 @@ mod tests {
         let key = minisign_public_key();
         assert!(key.starts_with("RW"), "minisign 公钥应以 RW 开头：{key:?}");
         assert!(!key.contains(' '));
+    }
+
+    #[test]
+    fn engine_config_uses_strict_verification_and_private_temp_dir() {
+        let cfg = engine_config();
+        assert_eq!(cfg.verification, Verification::Strict);
+        assert!(
+            cfg.download_dir.is_none(),
+            "download_dir must stay None so gpui-updater-core uses an exclusive 0700 temp dir"
+        );
     }
 
     #[test]

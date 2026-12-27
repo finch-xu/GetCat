@@ -1144,6 +1144,7 @@ mod tests {
             active_environment: Some(prod_env.id),
             folders: BTreeMap::from([(folder_id, vec![Variable::new("folder_var", "f-val")])]),
             groups: BTreeMap::new(),
+            ..Default::default()
         };
         let mut local_overrides = LocalVariableOverrides::default();
         local_overrides
@@ -1401,6 +1402,7 @@ mod tests {
                     active_environment: None,
                     folders: BTreeMap::new(),
                     groups: BTreeMap::new(),
+                    ..Default::default()
                 }),
                 false,
             );

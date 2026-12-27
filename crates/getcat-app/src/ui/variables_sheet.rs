@@ -1194,6 +1194,7 @@ mod tests {
                     active_environment: Some(local_id),
                     folders: BTreeMap::new(),
                     groups: BTreeMap::new(),
+                    ..Default::default()
                 }),
                 false,
             );

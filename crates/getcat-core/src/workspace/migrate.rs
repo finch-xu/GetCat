@@ -816,6 +816,7 @@ mod tests {
             active_environment: Some(env.id),
             folders: BTreeMap::new(),
             groups: BTreeMap::new(),
+            ..Default::default()
         });
         legacy_store.write_cookies(crate::cookies::CookieFile::default());
         assert!(legacy_store.flush());
@@ -957,6 +958,7 @@ mod tests {
                 active_environment: Some(env.id),
                 folders: BTreeMap::new(),
                 groups: BTreeMap::new(),
+                ..Default::default()
             },
             false,
         );

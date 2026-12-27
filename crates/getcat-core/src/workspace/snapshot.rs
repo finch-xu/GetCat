@@ -370,6 +370,7 @@ mod tests {
             active_environment: Some(env.id),
             folders: fvars,
             groups: BTreeMap::new(),
+            ..Default::default()
         });
         assert!(store.flush());
 

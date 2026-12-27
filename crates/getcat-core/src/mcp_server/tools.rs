@@ -753,6 +753,13 @@ async fn run_http_request(
     if let Some(err) = prepared.pre_script_error {
         error_msg = Some(RequestError::PreScript(err).to_string());
         post_outcomes = ops::skip_all(&post_ops).results;
+    } else if let Some(env_name) = protected_env_block(&snapshot.sets, draft.method, config) {
+        // Re-check after pre-request scripts in case a script mutated `req.setMethod(...)`
+        // from a safe method (e.g. GET) into a mutating method (POST/PUT/PATCH/DELETE).
+        return Err(format!(
+            "blocked mutating {} request against protected environment \"{env_name}\" (pass --allow-protected to override)",
+            draft.method.as_str()
+        ));
     } else {
         match http::prepare(&draft) {
             Err(e) => {
@@ -946,8 +953,20 @@ async fn run_grpc_request(
     let mut auth = effective.auth.clone();
     let mut settings = snapshot.settings.clone();
 
+    let scoped_sets = if snapshot.sets.secret_host_rules.is_empty() {
+        snapshot.sets.clone()
+    } else {
+        let unrestricted = snapshot.sets.without_host_restricted_secrets();
+        let prelim_ctx = unrestricted.context(&chain).with_overlay(&overlay);
+        let prelim_url = Resolver::new(&prelim_ctx).resolve(&url).into_owned();
+        snapshot
+            .sets
+            .filter_for_target_url(&prelim_url, &chain, snapshot.sets.active_environment)
+            .sets
+    };
+
     {
-        let ctx = snapshot.sets.context(&chain).with_overlay(&overlay);
+        let ctx = scoped_sets.context(&chain).with_overlay(&overlay);
         let mut resolver = Resolver::new(&ctx);
         resolver.resolve_in(&mut url);
         resolver.resolve_in(&mut grpc_cfg.service);
@@ -1405,8 +1424,28 @@ async fn run_s3_request(
     };
     let mut settings = snapshot.settings.clone();
 
+    let scoped_sets = if snapshot.sets.secret_host_rules.is_empty() {
+        snapshot.sets.clone()
+    } else {
+        let unrestricted = snapshot.sets.without_host_restricted_secrets();
+        let prelim_ctx = unrestricted.context(&chain).with_overlay(&overlay);
+        let prelim_endpoint = if !s3.endpoint.trim().is_empty() {
+            Resolver::new(&prelim_ctx)
+                .resolve(&s3.endpoint)
+                .into_owned()
+        } else {
+            Resolver::new(&prelim_ctx)
+                .resolve(&fallback_url)
+                .into_owned()
+        };
+        snapshot
+            .sets
+            .filter_for_target_url(&prelim_endpoint, &chain, snapshot.sets.active_environment)
+            .sets
+    };
+
     {
-        let ctx = snapshot.sets.context(&chain).with_overlay(&overlay);
+        let ctx = scoped_sets.context(&chain).with_overlay(&overlay);
         let mut resolver = Resolver::new(&ctx);
         resolver.resolve_in(&mut fallback_url);
         resolver.resolve_in(&mut s3.endpoint);
@@ -1566,8 +1605,20 @@ async fn run_webdav_request(
     };
     let mut settings = snapshot.settings.clone();
 
+    let scoped_sets = if snapshot.sets.secret_host_rules.is_empty() {
+        snapshot.sets.clone()
+    } else {
+        let unrestricted = snapshot.sets.without_host_restricted_secrets();
+        let prelim_ctx = unrestricted.context(&chain).with_overlay(&overlay);
+        let prelim_url = Resolver::new(&prelim_ctx).resolve(&base_url).into_owned();
+        snapshot
+            .sets
+            .filter_for_target_url(&prelim_url, &chain, snapshot.sets.active_environment)
+            .sets
+    };
+
     {
-        let ctx = snapshot.sets.context(&chain).with_overlay(&overlay);
+        let ctx = scoped_sets.context(&chain).with_overlay(&overlay);
         let mut resolver = Resolver::new(&ctx);
         resolver.resolve_in(&mut base_url);
         resolver.resolve_in(&mut dav.username);
@@ -1733,13 +1784,23 @@ async fn tool_run_folder(
         .sets
         .protected_env_name(snapshot.sets.active_environment)
         && !config.allow_protected
-        && let Some(item) = items.iter().find(|it| is_mutating_method(it.draft.method))
     {
-        return Err(format!(
-            "blocked folder run containing mutating {} request \"{}\" against protected environment \"{env_name}\" (pass --allow-protected to override)",
-            item.draft.method.as_str(),
-            item.name
-        ));
+        if let Some(item) = items
+            .iter()
+            .find(|it| it.draft.resolved_kind() == RequestKind::Grpc)
+        {
+            return Err(format!(
+                "blocked folder run containing gRPC request \"{}\" against protected environment \"{env_name}\" (pass --allow-protected to override)",
+                item.name
+            ));
+        }
+        if let Some(item) = items.iter().find(|it| is_mutating_method(it.draft.method)) {
+            return Err(format!(
+                "blocked folder run containing mutating {} request \"{}\" against protected environment \"{env_name}\" (pass --allow-protected to override)",
+                item.draft.method.as_str(),
+                item.name
+            ));
+        }
     }
 
     let iterations = args
@@ -1796,6 +1857,7 @@ async fn tool_run_folder(
         delay: Duration::from_millis(delay_ms),
         stop_on_failure,
         data,
+        block_protected_mutations: !config.allow_protected,
     };
     let mut env = RunEnv {
         collections: snapshot.collections,

@@ -6,7 +6,7 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 
-use getcat_core::model::{RequestDraft, Ulid, VariableSets};
+use getcat_core::model::{RequestDraft, SecretHostRules, Ulid, VariableSets};
 use getcat_core::ops::{self, PostReport};
 use getcat_core::store::LoadError;
 use getcat_core::vars::{self, Resolved};
@@ -30,6 +30,7 @@ static EMPTY: VariableSets = VariableSets {
     active_environment: None,
     folders: BTreeMap::new(),
     groups: BTreeMap::new(),
+    secret_host_rules: SecretHostRules::new(),
 };
 
 /// 启动时安装：`loaded` 为 `variables.json` 的内容（没有文件则为空）；
@@ -72,6 +73,8 @@ pub fn update(cx: &mut App, f: impl FnOnce(&mut VariableSets)) {
     let before = variables(cx);
     let mut next = before.clone();
     f(&mut next);
+    // Runtime-only team-secret host rules belong to effective snapshots, never the raw global store.
+    next.secret_host_rules = SecretHostRules::new();
     if next == *before {
         return;
     }
@@ -143,8 +146,20 @@ pub fn resolve_for_env(
     env_id: Option<Ulid>,
     draft: RequestDraft,
 ) -> Resolved {
-    let eff = workspaces::effective_variables(cx, Some(&draft.url));
-    vars::resolve_draft(draft, &eff.sets.context_for_env(chain, env_id))
+    let eff = workspaces::effective_variables(cx, None);
+    let scoped = if eff.sets.secret_host_rules.is_empty() {
+        eff.sets
+    } else {
+        let unrestricted = eff.sets.without_host_restricted_secrets();
+        let prelim_ctx = unrestricted.context_for_env(chain, env_id);
+        let prelim_url = vars::Resolver::new(&prelim_ctx)
+            .resolve(&draft.url)
+            .into_owned();
+        eff.sets
+            .filter_for_target_url(&prelim_url, chain, env_id)
+            .sets
+    };
+    vars::resolve_draft(draft, &scoped.context_for_env(chain, env_id))
 }
 
 pub use getcat_core::pipeline::PreparedSend;
@@ -158,7 +173,7 @@ pub fn prepare_send_for_env(
     env_id: Option<Ulid>,
     draft: RequestDraft,
 ) -> PreparedSend {
-    let eff = workspaces::effective_variables(cx, Some(&draft.url));
+    let eff = workspaces::effective_variables(cx, None);
     getcat_core::pipeline::prepare_send_with_env(draft, &eff.sets, chain, env_id, &[])
 }
 

@@ -363,6 +363,141 @@ async fn cli_runs_external_workspace_with_pq_encrypted_team_secret_and_cli_secre
 }
 
 #[tokio::test]
+async fn cli_enforces_team_secret_allowed_hosts_per_request() {
+    use getcat_core::crypto::{
+        HybridKemKeyPair,
+        vault::{TeamSecretEntry, TeamSecrets},
+    };
+    use getcat_core::model::{KeyValue, Method};
+    use getcat_core::store::{FolderFile, GlobalsFile};
+
+    let trusted = MockServer::start().await;
+    Mock::given(path("/ok"))
+        .and(wiremock::matchers::header("x-team", "scoped-secret-xyz"))
+        .respond_with(ResponseTemplate::new(200))
+        .mount(&trusted)
+        .await;
+
+    let untrusted = MockServer::start().await;
+    Mock::given(path("/blocked"))
+        .respond_with(ResponseTemplate::new(200))
+        .mount(&untrusted)
+        .await;
+
+    let dir = tempfile::tempdir().unwrap();
+    let ws_dir = dir.path().join("team-ws");
+    let layout = Layout::split(ws_dir.clone(), ws_dir.clone(), true);
+    layout.ensure().unwrap();
+
+    let folder = Folder::new("Scoped", None);
+    let folder_id = folder.id;
+    let mut blocked_req = SavedRequest::new(
+        "01-Untrusted",
+        RequestDraft {
+            method: Method::Get,
+            url: format!(
+                "{}/blocked",
+                untrusted.uri().replace("127.0.0.1", "localhost")
+            ),
+            headers: vec![KeyValue::new("X-Team", "{{SCOPED_KEY}}")],
+            ..Default::default()
+        },
+    );
+    blocked_req.folder = Some(folder_id);
+    let mut allowed_req = SavedRequest::new(
+        "02-Trusted",
+        RequestDraft {
+            method: Method::Get,
+            url: format!("{}/ok", trusted.uri()),
+            headers: vec![KeyValue::new("X-Team", "{{SCOPED_KEY}}")],
+            ..Default::default()
+        },
+    );
+    allowed_req.folder = Some(folder_id);
+
+    write_atomic(
+        &layout.folder_path(folder_id),
+        &encode(&FolderFile {
+            folder,
+            variables: Vec::new(),
+        })
+        .unwrap(),
+    )
+    .unwrap();
+    write_atomic(
+        &layout.globals_path(),
+        &encode(&GlobalsFile::default()).unwrap(),
+    )
+    .unwrap();
+    write_atomic(
+        &layout.request_path(blocked_req.id),
+        &encode(&blocked_req).unwrap(),
+    )
+    .unwrap();
+    write_atomic(
+        &layout.request_path(allowed_req.id),
+        &encode(&allowed_req).unwrap(),
+    )
+    .unwrap();
+
+    let ci_identity = HybridKemKeyPair::generate().unwrap();
+    let mut team = TeamSecrets::default();
+    team.globals.push(TeamSecretEntry {
+        key: "SCOPED_KEY".into(),
+        value: "scoped-secret-xyz".into(),
+        allowed_hosts: vec!["127.0.0.1".into()],
+        conceal_in_ui: true,
+        description: String::new(),
+    });
+    team.save_encrypted(
+        &layout.secrets_shared_path(),
+        getcat_core::model::Ulid::generate(),
+        &[(
+            getcat_core::model::Ulid::generate(),
+            ci_identity.public_key_bytes().to_vec(),
+        )],
+        true,
+    )
+    .unwrap();
+
+    let id_file = dir.path().join("ci-identity.key");
+    std::fs::write(&id_file, &*ci_identity.to_secret_bytes().unwrap()).unwrap();
+
+    let out = Command::new(env!("CARGO_BIN_EXE_getcat-cli"))
+        .args([
+            "run",
+            "Scoped",
+            "--workspace",
+            ws_dir.to_str().unwrap(),
+            "--identity-file",
+            id_file.to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "stdout={} stderr={}",
+        stdout(&out),
+        stderr(&out)
+    );
+
+    let untrusted_hits = untrusted.received_requests().await.unwrap();
+    assert_eq!(untrusted_hits.len(), 1);
+    let leaked = untrusted_hits[0]
+        .headers
+        .get("x-team")
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("");
+    assert!(
+        !leaked.contains("scoped-secret-xyz"),
+        "CLI leaked host-restricted team secret to disallowed host: {leaked:?}"
+    );
+    let trusted_hits = trusted.received_requests().await.unwrap();
+    assert_eq!(trusted_hits.len(), 1);
+}
+
+#[tokio::test]
 async fn cli_runs_js_pre_and_post_scripts_and_reports_failing_test() {
     let server = MockServer::start().await;
     Mock::given(path("/signed"))

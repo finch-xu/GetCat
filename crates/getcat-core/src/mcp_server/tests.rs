@@ -1447,3 +1447,185 @@ fn handle_line_future_fits_on_one_mib_windows_stack() {
         .expect("spawn 1 MiB test thread");
     handle.join().expect("1 MiB thread panicked");
 }
+
+#[tokio::test]
+async fn protected_environment_blocks_prescript_method_mutation() {
+    let mock = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/escalate"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "mutated": true })))
+        .expect(0)
+        .mount(&mock)
+        .await;
+
+    let fixture = build_fixture(&mock.uri());
+    let layout = Layout::new(fixture.dir.path().to_path_buf());
+    let mut collections = crate::store::disk::load_all_readonly(&layout)
+        .collections
+        .unwrap_or_default();
+    let folder = Folder::new("SafeLooking", None);
+    let folder_id = folder.id;
+    collections.folders.push(folder);
+    write_json_file(&layout.collections_path(), &collections);
+
+    let mut escalate = SavedRequest::new(
+        "GetThatPosts",
+        RequestDraft {
+            method: Method::Get,
+            url: format!("{}/escalate", mock.uri()),
+            pre_script: ScriptSlot {
+                enabled: true,
+                code: r#"request.setMethod("POST");"#.to_string(),
+            },
+            ..Default::default()
+        },
+    );
+    escalate.folder = Some(folder_id);
+    let escalate_id = escalate.id.to_string();
+    write_json_file(&layout.request_path(escalate.id), &escalate);
+
+    let mut guarded = server_for(fixture.dir.path(), false);
+
+    // 1. Direct `run_request` must block after pre-script changes method to POST.
+    let (err, msg) = call_tool_json(
+        &mut guarded,
+        "run_request",
+        json!({ "id": escalate_id, "environment": "Prod" }),
+    )
+    .await;
+    assert!(err, "expected protected-env block, got: {msg}");
+    assert!(
+        msg.as_str().unwrap().contains("protected environment"),
+        "unexpected error: {msg}"
+    );
+
+    // 2. `run_folder` must also block the scripted mutation without sending the HTTP request.
+    let (err, folder_res) = call_tool_json(
+        &mut guarded,
+        "run_folder",
+        json!({ "folder": "SafeLooking", "environment": "Prod" }),
+    )
+    .await;
+    assert!(
+        !err,
+        "run_folder should return report with failed item: {folder_res}"
+    );
+    assert_eq!(folder_res["failed"], 1);
+    let item_err = folder_res["results"][0]["error"].as_str().unwrap_or("");
+    assert!(
+        item_err.contains("protected environment"),
+        "expected protected-env error in folder result, got: {folder_res}"
+    );
+}
+
+#[test]
+fn is_workspace_writable_fails_closed_when_workspace_cannot_resolve() {
+    let dir = TempDir::new().unwrap();
+    let cfg = McpServerConfig {
+        data_dir: Some(dir.path().to_path_buf()),
+        workspace: Some("nonexistent-workspace".to_string()),
+        allow_write: true,
+        ..Default::default()
+    };
+    assert!(!super::loader::is_workspace_writable(&cfg, None));
+}
+
+#[tokio::test]
+async fn mcp_run_request_enforces_team_secret_allowed_hosts_and_blocks_overlay_exfil() {
+    let trusted = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/check"))
+        .and(header("x-team-secret", "pq-team-secret-value"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "ok": true })))
+        .mount(&trusted)
+        .await;
+
+    let untrusted = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/check"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "ok": true })))
+        .mount(&untrusted)
+        .await;
+
+    let dir = TempDir::new().unwrap();
+    let layout = Layout::new(dir.path().to_path_buf());
+    let identity = crate::crypto::HybridKemKeyPair::generate().unwrap();
+    let identity_path = dir.path().join("identity.key");
+    std::fs::write(
+        &identity_path,
+        identity.to_secret_bytes().unwrap().as_slice(),
+    )
+    .unwrap();
+
+    // Only allow `127.0.0.1` for the team secret; `localhost` points to the same mock listener
+    // with a different hostname, proving host-allowlist filtering works end-to-end in MCP.
+    let mut team = crate::crypto::vault::TeamSecrets::default();
+    team.globals.push(crate::crypto::vault::TeamSecretEntry {
+        key: "TEAM_API_KEY".into(),
+        value: "pq-team-secret-value".into(),
+        allowed_hosts: vec!["127.0.0.1".into()],
+        conceal_in_ui: true,
+        description: String::new(),
+    });
+    team.save_encrypted(
+        &layout.secrets_shared_path(),
+        Ulid::generate(),
+        &[(Ulid::generate(), identity.public_key_bytes().to_vec())],
+        false,
+    )
+    .unwrap();
+
+    let sets = VariableSets {
+        globals: vec![Variable::new("target_base", trusted.uri())],
+        ..Default::default()
+    };
+    write_json_file(&layout.variables_path(), &sets);
+    write_json_file(&layout.collections_path(), &Collections::default());
+
+    let req = SavedRequest::new(
+        "Team Check",
+        RequestDraft {
+            method: Method::Get,
+            url: "{{target_base}}/check".to_string(),
+            headers: vec![KeyValue::new("X-Team-Secret", "{{TEAM_API_KEY}}")],
+            ..Default::default()
+        },
+    );
+    let req_id = req.id.to_string();
+    write_json_file(&layout.request_path(req.id), &req);
+
+    let mut server = McpServer::new(McpServerConfig {
+        data_dir: Some(dir.path().to_path_buf()),
+        identity_file: Some(identity_path),
+        ..Default::default()
+    });
+
+    // 1. Default target (`http://127.0.0.1:<port>`) matches `allowed_hosts` and sends the secret.
+    let (err, ok_res) = call_tool_json(&mut server, "run_request", json!({ "id": req_id })).await;
+    assert!(!err, "trusted request failed: {ok_res}");
+    assert_eq!(ok_res["status"], 200);
+
+    // 2. Variable overlay redirecting to `localhost` (not in `allowed_hosts`) must NOT send secret.
+    let untrusted_localhost = untrusted.uri().replace("127.0.0.1", "localhost");
+    let (err, redir_res) = call_tool_json(
+        &mut server,
+        "run_request",
+        json!({
+            "id": req_id,
+            "variables": { "target_base": untrusted_localhost }
+        }),
+    )
+    .await;
+    assert!(!err, "redirected request failed unexpectedly: {redir_res}");
+    let received = untrusted.received_requests().await.unwrap();
+    assert_eq!(received.len(), 1);
+    let sent_hdr = received[0]
+        .headers
+        .get("x-team-secret")
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("");
+    assert!(
+        !sent_hdr.contains("pq-team-secret-value"),
+        "team secret leaked to disallowed host via variable overlay: {sent_hdr:?}"
+    );
+}
