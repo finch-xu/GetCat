@@ -303,7 +303,7 @@ impl RequestTab {
                                     .tooltip(tr!("url_bar.more_tooltip"))
                                     .dropdown_menu(move |menu, _, _| {
                                         let save_focus = save_focus.clone();
-                                        let dup_this = this.clone();
+                                        let dup_focus = save_focus.clone();
                                         let settings_this = this.clone();
                                         let menu = menu
                                             .item(PopupMenuItem::new(tr!("url_bar.save")).on_click(
@@ -318,13 +318,9 @@ impl RequestTab {
                                             .item(
                                                 PopupMenuItem::new(tr!("url_bar.duplicate_tab"))
                                                     .on_click(move |_, window, cx| {
-                                                        if let Some(tab) = dup_this.upgrade() {
-                                                            tab.update(cx, |t, cx| {
-                                                                t.focus_url(window, cx)
-                                                            });
-                                                        }
-                                                        window.dispatch_action(
-                                                            Box::new(DuplicateTab),
+                                                        dup_focus.dispatch_action(
+                                                            &DuplicateTab,
+                                                            window,
                                                             cx,
                                                         );
                                                     }),
@@ -373,7 +369,8 @@ impl RequestTab {
                                         }),
                                 )
                             })
-                            .child(
+                            .child({
+                                let dup_focus = self.focus_handle(cx);
                                 Button::new("save-more")
                                     .outline()
                                     .large()
@@ -382,26 +379,22 @@ impl RequestTab {
                                     .accessibility_label(tr!("url_bar.more_tooltip"))
                                     .tooltip(tr!("url_bar.more_tooltip"))
                                     .dropdown_menu(move |menu, _, _| {
-                                        let this = this.clone();
+                                        let dup_focus = dup_focus.clone();
                                         menu.item(
                                             PopupMenuItem::new(tr!("url_bar.duplicate_tab"))
                                                 .on_click(move |_, window, cx| {
-                                                    // 菜单是 popover，焦点在它自己身上；
-                                                    // 先把焦点交还给 URL 输入框，动作才能
-                                                    // 冒泡到 Workspace 的 on_action
-                                                    if let Some(tab) = this.upgrade() {
-                                                        tab.update(cx, |t, cx| {
-                                                            t.focus_url(window, cx)
-                                                        });
-                                                    }
-                                                    window.dispatch_action(
-                                                        Box::new(DuplicateTab),
+                                                    // Dispatch from RequestTab's rendered focus handle so
+                                                    // DuplicateTab always bubbles to Workspace even when
+                                                    // the popover menu owns focus.
+                                                    dup_focus.dispatch_action(
+                                                        &DuplicateTab,
+                                                        window,
                                                         cx,
                                                     );
                                                 }),
                                         )
-                                    }),
-                            )
+                                    })
+                            })
                             .into_any_element()
                     }),
             )

@@ -489,6 +489,7 @@ fn secondary_tab(
                         .ghost()
                         .xsmall()
                         .icon(IconName::Close)
+                        .accessibility_label(tr!("tab.close"))
                         .tooltip(tr!("tab.close"))
                         .on_click(move |_, window, cx| {
                             cx.stop_propagation();

@@ -1164,16 +1164,16 @@ impl RequestTab {
                                             })),
                                     )
                                 })
-                                // 换行是全局偏好而非本 Tab 的状态：两边的正文编辑器各有
-                                // 一个开关，改一处所有 Tab 一起跟。Button 没有 aria_label
-                                // （只实现 InteractiveElement），tooltip 就是它对屏幕阅读器
-                                // 的名字，不能省。
+                                // Line wrap is a global preference synced across tabs; icon-only
+                                // buttons need an explicit `accessibility_label` because
+                                // `gpui-component` does not fall back to `tooltip`.
                                 .child(
                                     Button::new("wrap-request-body")
                                         .ghost()
                                         .small()
                                         .icon(Icon::empty().path(ICON_WRAP_TEXT))
                                         .selected(wrap_request)
+                                        .accessibility_label(tr!("request.wrap_lines"))
                                         .tooltip(tr!("request.wrap_lines"))
                                         .on_click(cx.listener(|this, _, _, cx| {
                                             this.toggle_request_wrap(cx)
@@ -1844,6 +1844,18 @@ impl RequestTab {
             let value = options.unix_socket.clone();
             unix_socket_input.update(cx, |s, cx| s.set_value(value, window, cx));
         }
+        let _unix_socket_locale_sub = window.use_keyed_state(
+            ("req-settings-unix-socket-locale", entity_id),
+            cx,
+            |window, cx| {
+                let input = unix_socket_input.clone();
+                cx.observe_global_in::<crate::i18n::Locale>(window, move |_, window, cx| {
+                    input.update(cx, |s, cx| {
+                        s.set_placeholder(tr!("docs_auth_ui.unix_socket_placeholder"), window, cx)
+                    });
+                })
+            },
+        );
         let weak_tab_r = cx.entity().downgrade();
         let _max_sub = window.use_keyed_state(("req-settings-max-sub", entity_id), cx, |_, cx| {
             cx.subscribe(&max_redir_input, move |_, input, ev: &InputEvent, cx| {

@@ -1490,10 +1490,13 @@ impl RequestTab {
                                 .label(tr!("response.open_diagnostics"))
                                 .accessibility_label(tr!("response.open_diagnostics"))
                                 .on_click(cx.listener(|this, _, window, cx| {
-                                    // Return focus inside Workspace so the action bubbles to
-                                    // Workspace::open_diagnostics_for_active.
-                                    this.focus_url(window, cx);
-                                    window.dispatch_action(Box::new(DiagnoseActiveTab), cx);
+                                    // Dispatch from RequestTab's rendered focus handle so the
+                                    // action always bubbles to Workspace::open_diagnostics_for_active.
+                                    this.focus_handle(cx).dispatch_action(
+                                        &DiagnoseActiveTab,
+                                        window,
+                                        cx,
+                                    );
                                 })),
                         ),
                     )

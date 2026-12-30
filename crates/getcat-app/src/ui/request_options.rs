@@ -94,6 +94,18 @@ fn render_content(tab: &WeakEntity<RequestTab>, window: &mut Window, cx: &mut Ap
         let value = options.unix_socket.clone();
         unix_socket_input.update(cx, |s, cx| s.set_value(value, window, cx));
     }
+    let _unix_socket_locale_sub = window.use_keyed_state(
+        ("request-options-unix-socket-locale", entity_id),
+        cx,
+        |window, cx| {
+            let input = unix_socket_input.clone();
+            cx.observe_global_in::<crate::i18n::Locale>(window, move |_, window, cx| {
+                input.update(cx, |s, cx| {
+                    s.set_placeholder(tr!("docs_auth_ui.unix_socket_placeholder"), window, cx)
+                });
+            })
+        },
+    );
     let tab_for_socket = tab.clone();
     let _unix_socket_sub = window.use_keyed_state(
         ("request-options-unix-socket-sub", entity_id),

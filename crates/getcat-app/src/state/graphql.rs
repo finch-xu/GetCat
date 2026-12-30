@@ -188,6 +188,14 @@ impl RequestTab {
         inp
     }
 
+    pub(super) fn sync_graphql_placeholders(&self, window: &mut Window, cx: &mut App) {
+        if let Some(inp) = &self.gql_operation_name {
+            inp.update(cx, |s, cx| {
+                s.set_placeholder(tr!("request.graphql_operation_placeholder"), window, cx)
+            });
+        }
+    }
+
     pub fn is_graphql_subscription(&self, cx: &App) -> bool {
         if self.kind != RequestKind::Http || self.body_mode != BodyMode::GraphQl {
             return false;

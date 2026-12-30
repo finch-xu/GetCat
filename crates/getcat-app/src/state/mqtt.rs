@@ -272,6 +272,21 @@ impl RequestTab {
         }
     }
 
+    pub(super) fn sync_mqtt_placeholders(&self, window: &mut Window, cx: &mut gpui_kit::App) {
+        for (input, key) in [
+            (&self.mqtt_state.username_input, "mqtt.username"),
+            (&self.mqtt_state.password_input, "mqtt.password"),
+            (&self.mqtt_state.will_topic_input, "mqtt.will_topic"),
+            (&self.mqtt_state.will_payload_input, "mqtt.will_payload"),
+            (&self.mqtt_state.filter_input, "mqtt.filter_placeholder"),
+            (&self.mqtt_state.pub_topic_input, "mqtt.topic_placeholder"),
+        ] {
+            if let Some(inp) = input {
+                inp.update(cx, |s, cx| s.set_placeholder(tr!(key), window, cx));
+            }
+        }
+    }
+
     pub fn sync_mqtt_inputs_from_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(i) = &self.mqtt_state.client_id_input {
             i.update(cx, |s, cx| {

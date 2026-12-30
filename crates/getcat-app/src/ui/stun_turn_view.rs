@@ -619,7 +619,7 @@ impl RequestTab {
                                 h_flex().justify_end().child(
                                     Clipboard::new("copy-stun-report")
                                         .value(md.clone())
-                                        .tooltip(tr!("common.copied")),
+                                        .tooltip(tr!("common.copy")),
                                 ),
                             )
                             .child(

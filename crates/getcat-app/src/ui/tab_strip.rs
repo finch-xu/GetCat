@@ -997,6 +997,11 @@ impl Workspace {
                     .xsmall()
                     .icon(Icon::empty().path(ICON_ROWS_3))
                     .selected(multi_row)
+                    .accessibility_label(if multi_row {
+                        tr!("tab.rows_toggle_off")
+                    } else {
+                        tr!("tab.rows_toggle")
+                    })
                     .tooltip(if multi_row {
                         tr!("tab.rows_toggle_off")
                     } else {

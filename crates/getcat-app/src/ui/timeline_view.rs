@@ -159,6 +159,11 @@ pub fn render_timeline(
         } else {
             IconName::ChevronDown
         })
+        .accessibility_label(if expanded {
+            tr!("timeline.collapse")
+        } else {
+            tr!("timeline.expand")
+        })
         .tooltip(if expanded {
             tr!("timeline.collapse")
         } else {

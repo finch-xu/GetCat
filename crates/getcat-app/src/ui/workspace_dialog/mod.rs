@@ -565,6 +565,10 @@ impl WorkspacesDialogView {
                         "workspaces.passphrase_unlock_placeholder",
                     ),
                     (
+                        &this.shared_timeout,
+                        "workspaces.overrides_timeout_placeholder",
+                    ),
+                    (
                         &this.override_proxy_url,
                         "workspaces.overrides_proxy_placeholder",
                     ),

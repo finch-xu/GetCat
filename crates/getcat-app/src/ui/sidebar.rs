@@ -322,6 +322,7 @@ impl Workspace {
                 Button::new("rail-theme")
                     .ghost()
                     .icon(Icon::new(theme_icon(theme)).size_4())
+                    .accessibility_label(tr!("sidebar.theme_tooltip", theme = theme_label(theme)))
                     .tooltip(tr!("sidebar.theme_tooltip", theme = theme_label(theme)))
                     .on_click(cx.listener(|this, _, window, cx| this.cycle_theme(window, cx))),
             )
@@ -329,6 +330,7 @@ impl Workspace {
                 Button::new("rail-settings")
                     .ghost()
                     .icon(Icon::new(IconName::Settings).size_4())
+                    .accessibility_label(tr!("sidebar.settings"))
                     .tooltip_with_action(tr!("sidebar.settings"), &OpenSettings, None)
                     .on_click(cx.listener(|this, _, window, cx| this.open_settings(window, cx))),
             )
@@ -2533,6 +2535,7 @@ fn render_folder_row(
                                     .ghost()
                                     .xsmall()
                                     .icon(Icon::new(IconName::Play).size_3p5())
+                                    .accessibility_label(tr!("sidebar.saved.menu_run_folder"))
                                     .tooltip(tr!("sidebar.saved.menu_run_folder"))
                                     .on_click(move |_, window, cx| {
                                         cx.stop_propagation();
@@ -2922,8 +2925,7 @@ fn render_request_row(
                                 .ghost()
                                 .xsmall()
                                 .icon(IconName::Delete)
-                                // Button 只实现 InteractiveElement（非 Stateful），没有
-                                // aria_label；tooltip 就是它对外的可读名字。
+                                .accessibility_label(tr!("sidebar.saved.delete"))
                                 .tooltip(tr!("sidebar.saved.delete"))
                                 .on_click(move |_, window, cx| {
                                     // 不让点击冒泡成"打开"
@@ -3092,8 +3094,8 @@ fn export_folder_document(
                                 Button::new("export-error-ok")
                                     .primary()
                                     .small()
-                                    .label(tr!("common.ok"))
-                                    .accessibility_label(tr!("common.ok"))
+                                    .label(tr!("common.done"))
+                                    .accessibility_label(tr!("common.done"))
                                     .on_click(|_, window, cx| window.close_dialog(cx)),
                             ),
                         )

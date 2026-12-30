@@ -415,6 +415,11 @@ pub fn render_result_toolbar(
         .icon(Icon::empty().path(ICON_WRAP_TEXT))
         .selected(wrap && wrap_available)
         .disabled(!wrap_available)
+        .accessibility_label(if wrap_available {
+            tr!("response.wrap_lines")
+        } else {
+            tr!("response.wrap_unavailable")
+        })
         .on_click(move |_, window, cx| on_toggle_wrap(window, cx));
     let wrap_btn = if wrap_available {
         wrap_btn.tooltip_with_action(tr!("response.wrap_lines"), &ToggleResponseWrap, None)
@@ -455,6 +460,7 @@ pub fn render_result_toolbar(
                             .ghost()
                             .xsmall()
                             .icon(IconName::Search)
+                            .accessibility_label(tr!("response.find"))
                             .tooltip_with_action(tr!("response.find"), &FindInResponse, None)
                             .on_click(move |_, window, cx| on_find(window, cx)),
                     )

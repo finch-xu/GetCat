@@ -18,7 +18,7 @@ use gpui_kit::component::{
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
-use crate::i18n::tr;
+use crate::i18n::{Locale, tr};
 use crate::state::collections;
 use crate::state::schedules::SchedulesState;
 use crate::state::settings;
@@ -203,7 +203,17 @@ impl SchedulesSheet {
             cx.new(|cx| InputState::new(window, cx).placeholder(tr!("schedules.cron_placeholder")));
         let max_runs_input = cx.new(|cx| InputState::new(window, cx).placeholder(""));
 
-        let mut subs = vec![cx.observe(&state, |_, _, cx| cx.notify())];
+        let mut subs = vec![
+            cx.observe(&state, |_, _, cx| cx.notify()),
+            cx.observe_global_in::<Locale>(window, |this, window, cx| {
+                this.name_input.update(cx, |s, cx| {
+                    s.set_placeholder(tr!("schedules.field_name_placeholder"), window, cx)
+                });
+                this.cron_input.update(cx, |s, cx| {
+                    s.set_placeholder(tr!("schedules.cron_placeholder"), window, cx)
+                });
+            }),
+        ];
         subs.push(cx.subscribe(&cron_input, |_, _, ev: &InputEvent, cx| {
             if matches!(ev, InputEvent::Change) {
                 cx.notify();

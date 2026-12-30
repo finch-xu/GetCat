@@ -554,7 +554,7 @@ impl RequestTab {
                                         h.child(
                                             Clipboard::new("copy-local-sdp")
                                                 .value(local_sdp.clone())
-                                                .tooltip(tr!("common.copied")),
+                                                .tooltip(tr!("common.copy")),
                                         )
                                     }),
                             )

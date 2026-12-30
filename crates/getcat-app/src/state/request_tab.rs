@@ -951,6 +951,9 @@ impl RequestTab {
                         state.set_placeholder(tr!("docs_auth_ui.docs_placeholder"), window, cx)
                     });
                 }
+                this.sync_graphql_placeholders(window, cx);
+                this.sync_mqtt_placeholders(window, cx);
+                this.sync_socketio_placeholders(window, cx);
                 this.sync_stun_turn_placeholders(window, cx);
                 this.sync_webrtc_placeholders(window, cx);
             }),

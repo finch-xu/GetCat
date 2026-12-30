@@ -272,6 +272,27 @@ impl RequestTab {
         }
     }
 
+    pub(super) fn sync_socketio_placeholders(&self, window: &mut Window, cx: &mut gpui_kit::App) {
+        for (input, key) in [
+            (
+                &self.socketio_state.listener_input,
+                "socketio.listener_placeholder",
+            ),
+            (
+                &self.socketio_state.filter_input,
+                "socketio.filter_placeholder",
+            ),
+            (
+                &self.socketio_state.event_input,
+                "socketio.event_placeholder",
+            ),
+        ] {
+            if let Some(inp) = input {
+                inp.update(cx, |s, cx| s.set_placeholder(tr!(key), window, cx));
+            }
+        }
+    }
+
     pub fn sync_socketio_inputs_from_settings(
         &mut self,
         window: &mut Window,

@@ -10,6 +10,8 @@ mod assets;
 /// [`crate::state::update`]，那是更新器的配置而不是展示文案。
 mod brand;
 mod bridge;
+#[cfg(test)]
+mod guardrails_tests;
 mod header_presets;
 mod i18n;
 #[cfg(target_os = "macos")]
