@@ -119,10 +119,10 @@ jobs:
           else
             if [ -s release-notes.md ]; then
               gh release create "$RELEASE_TAG" --draft --title "$RELEASE_TAG" --notes-file release-notes.md
-              echo "已创建草稿 release $RELEASE_TAG（多语更新说明）"
+              echo "已创建草稿 release ${RELEASE_TAG}（多语更新说明）"
             else
               gh release create "$RELEASE_TAG" --draft --generate-notes --title "$RELEASE_TAG"
-              echo "已创建草稿 release $RELEASE_TAG（自动生成提交列表）"
+              echo "已创建草稿 release ${RELEASE_TAG}（自动生成提交列表）"
             fi
           fi
 

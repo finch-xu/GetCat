@@ -248,6 +248,13 @@ fn canary_secrets_never_appear_in_debug_or_redacted_outputs() {
     };
     assert!(!format!("{token:?}").contains(CANARY_SECRET));
 
+    let ice_cfg = getcat_core::stun::IceServerConfig {
+        urls: "turn:turn.example.com:3478".into(),
+        username: "u".into(),
+        credential: CANARY_SECRET.into(),
+    };
+    assert!(!format!("{ice_cfg:?}").contains(CANARY_SECRET));
+
     let oauth_cfg = OAuth2Config {
         grant: OAuth2Grant::ClientCredentials,
         token_url: "https://auth.example.com/token".into(),
@@ -856,5 +863,41 @@ fn cancellable_and_linear_time_parsers_respect_budgets() {
         t_clip.elapsed() < Duration::from_millis(500),
         "clip_line exceeded O(1)-tail budget: {:?}",
         t_clip.elapsed()
+    );
+}
+
+#[test]
+fn repo_wide_static_guardrails_pass() {
+    let repo_root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let script = repo_root.join("scripts/ci/check_guardrails.py");
+    assert!(
+        script.is_file(),
+        "missing static guardrail script at {}",
+        script.display()
+    );
+
+    // Probe python3/python with `--version` so Windows Store alias stubs (which exit non-zero)
+    // are skipped cleanly when Python is not installed.
+    let python = ["python3", "python"].into_iter().find(|cand| {
+        std::process::Command::new(cand)
+            .arg("--version")
+            .output()
+            .is_ok_and(|o| o.status.success())
+    });
+    let Some(python) = python else {
+        return;
+    };
+
+    let output = std::process::Command::new(python)
+        .arg(&script)
+        .arg("--root")
+        .arg(&repo_root)
+        .output()
+        .expect("failed to execute scripts/ci/check_guardrails.py");
+    assert!(
+        output.status.success(),
+        "scripts/ci/check_guardrails.py failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
     );
 }

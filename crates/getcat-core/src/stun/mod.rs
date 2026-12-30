@@ -229,11 +229,21 @@ impl GatheredCandidate {
 }
 
 /// Runtime ICE server configuration passed into [`gather_ice_candidates`].
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct IceServerConfig {
     pub urls: String,
     pub username: String,
     pub credential: String,
+}
+
+impl std::fmt::Debug for IceServerConfig {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("IceServerConfig")
+            .field("urls", &self.urls)
+            .field("username", &self.username)
+            .field("credential", &crate::model::redact_secret(&self.credential))
+            .finish()
+    }
 }
 
 impl From<&IceServerEntry> for IceServerConfig {

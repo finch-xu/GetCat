@@ -832,6 +832,7 @@ mod linux {
                 .map_err(|e| e.to_string())?,
         }
         let enable: libc::c_int = 1;
+        // SAFETY: `sock` is a live raw socket fd and `enable` points to a valid stack `c_int` of `sizeof(c_int)` bytes.
         let rc = unsafe {
             libc::setsockopt(
                 sock.as_raw_fd(),

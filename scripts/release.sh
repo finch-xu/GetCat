@@ -84,8 +84,11 @@ cargo metadata --locked --offline --format-version 1 >/dev/null
 log "cargo fmt --all -- --check"
 cargo fmt --all -- --check
 
-log "cargo clippy --workspace --all-targets --locked -- -D warnings"
-cargo clippy --workspace --all-targets --locked -- -D warnings
+log "cargo clippy --workspace --all-targets --all-features --locked -- -D warnings"
+cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
+
+log "python3 scripts/ci/check_guardrails.py"
+python3 scripts/ci/check_guardrails.py
 
 # gpui 的每个 #[gpui::test] 都要起一个完整 App（CoreText 字体、Metal 设备、tokio
 # runtime），90 多个测试按核数并行跑，fd 峰值落在 256 与 512 之间。而 macOS 的 launchd
@@ -112,7 +115,7 @@ if [ -d "release-notes/$new_version" ]; then
   log "校验多语更新说明 release-notes/$new_version"
   python3 scripts/gen-release-notes.py --check "$new_version"
 else
-  log "提示：尚未找到 release-notes/$new_version（可选：跑 python3 scripts/gen-release-notes.py $new_version 生成多语更新说明）"
+  log "提示：尚未找到 release-notes/${new_version}（可选：跑 python3 scripts/gen-release-notes.py ${new_version} 生成多语更新说明）"
 fi
 
 trap - ERR

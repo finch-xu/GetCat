@@ -1122,8 +1122,8 @@ fn save_body_writes_memory_body_to_chosen_path(cx: &mut TestAppContext) {
     let tab = new_tab(cx);
     set_url_and_send(&tab, &fake_json_server(r#"{"a":1}"#), cx);
     wait_until(cx, |cx| cx.read(|app| tab.read(app).response.is_done()));
-    let dest = std::env::temp_dir().join(format!("getcat-save-mem-{}.json", std::process::id()));
-    let _ = std::fs::remove_file(&dest);
+    let dir = tempfile::tempdir().unwrap();
+    let dest = dir.path().join("save-mem.json");
 
     cx.update(|window, cx| tab.update(cx, |t, cx| t.save_body(window, cx)));
     assert!(cx.did_prompt_for_new_path());
@@ -1160,8 +1160,8 @@ fn save_body_copies_spilled_file(cx: &mut TestAppContext) {
         };
         assert!(view.is_preview());
     });
-    let dest = std::env::temp_dir().join(format!("getcat-save-spill-{}.bin", std::process::id()));
-    let _ = std::fs::remove_file(&dest);
+    let dir = tempfile::tempdir().unwrap();
+    let dest = dir.path().join("save-spill.bin");
 
     cx.update(|window, cx| tab.update(cx, |t, cx| t.save_body(window, cx)));
     let chosen = dest.clone();
@@ -1283,7 +1283,8 @@ fn save_body_is_atomic_and_remembers_the_directory(cx: &mut TestAppContext) {
 fn choose_file_sets_file_body_and_clear_resets_it(cx: &mut TestAppContext) {
     let cx = init(cx);
     let tab = new_tab(cx);
-    let path = std::env::temp_dir().join(format!("getcat-choose-{}.json", std::process::id()));
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("choose.json");
     std::fs::write(&path, b"{}").unwrap();
 
     cx.update(|window, cx| tab.update(cx, |t, cx| t.choose_file(window, cx)));
@@ -1628,7 +1629,8 @@ fn kv_table_sync_keys_keeps_description(cx: &mut TestAppContext) {
 fn load_draft_restores_every_body_kind_without_dirtying(cx: &mut TestAppContext) {
     let cx = init(cx);
     let tab = new_tab(cx);
-    let file = std::env::temp_dir().join(format!("getcat-load-{}.json", std::process::id()));
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("load.json");
     let drafts = vec![
         RequestDraft {
             method: Method::Post,
@@ -4338,16 +4340,17 @@ fn kv_table_secret_capable_draws_masked_and_plain_rows(cx: &mut TestAppContext) 
     });
 }
 
-fn temp_form_file(name: &str, bytes: &[u8]) -> PathBuf {
-    let path = std::env::temp_dir().join(format!("getcat-form-{}-{name}", std::process::id()));
+fn temp_form_file(name: &str, bytes: &[u8]) -> (tempfile::TempDir, PathBuf) {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join(name);
     std::fs::write(&path, bytes).unwrap();
-    path
+    (dir, path)
 }
 
 #[gpui_kit::test]
 fn kv_table_form_fields_roundtrip_and_refresh_size(cx: &mut TestAppContext) {
     let cx = init(cx);
-    let file = temp_form_file("doc.json", b"{}");
+    let (_dir, file) = temp_form_file("doc.json", b"{}");
     let table = cx.update(|window, cx| {
         cx.new(|cx| KvTable::new(KvPlaceholder::Field, window, cx).file_capable(true))
     });
@@ -4749,7 +4752,7 @@ fn ops_table_only_emits_changed_when_ops_can_change(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn kv_table_choose_row_file_sets_path_and_switching_back_drops_it(cx: &mut TestAppContext) {
     let cx = init(cx);
-    let file = temp_form_file("pic.png", b"png!");
+    let (_dir, file) = temp_form_file("pic.png", b"png!");
     let table = cx.update(|window, cx| {
         cx.new(|cx| KvTable::new(KvPlaceholder::Field, window, cx).file_capable(true))
     });
@@ -4819,7 +4822,7 @@ fn kv_table_cancelled_row_file_dialog_keeps_row(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn kv_table_choosing_file_on_trailing_row_appends_empty_row(cx: &mut TestAppContext) {
     let cx = init(cx);
-    let file = temp_form_file("trailing.txt", b"hello");
+    let (_dir, file) = temp_form_file("trailing.txt", b"hello");
     let table = cx.update(|window, cx| {
         cx.new(|cx| KvTable::new(KvPlaceholder::Field, window, cx).file_capable(true))
     });

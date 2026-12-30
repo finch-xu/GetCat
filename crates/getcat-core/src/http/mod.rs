@@ -3186,21 +3186,19 @@ mod tests {
         assert_eq!(req.headers, vec![("X-A".to_string(), "1".to_string())]);
     }
 
-    /// 同一测试二进制内的用例并行执行且共用此目录：`name` 必须每个用例唯一，
-    /// 否则一个用例 `fs::write` 截断重写时另一个正在流式读同一文件，会出现 body 比 Content-Length 短的偶发失败。
-    fn temp_upload_file(name: &str, payload: &[u8]) -> std::path::PathBuf {
-        let dir = std::env::temp_dir().join(format!("getcat-filebody-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let path = dir.join(name);
+    /// Creates a uniquely isolated temp directory and writes `name` inside it.
+    fn temp_upload_file(name: &str, payload: &[u8]) -> (tempfile::TempDir, std::path::PathBuf) {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(name);
         std::fs::write(&path, payload).unwrap();
-        path
+        (dir, path)
     }
 
     #[tokio::test]
     async fn file_body_is_streamed_with_content_length_and_type() {
         // 300 KB：大于 ReaderStream 的单块（4 KiB），保证走多块流式路径
         let payload: Vec<u8> = (0..300_000u32).map(|i| b'0' + (i % 10) as u8).collect();
-        let path = temp_upload_file("upload.json", &payload);
+        let (_dir, path) = temp_upload_file("upload.json", &payload);
         let server = MockServer::start().await;
         Mock::given(method("PUT"))
             .and(header("content-type", "application/json"))
@@ -3215,12 +3213,11 @@ mod tests {
             content_type: Some(guess_content_type(&path).to_string()),
         };
         assert_eq!(run(&d).await.unwrap().meta.status, 200);
-        let _ = std::fs::remove_file(&path);
     }
 
     #[tokio::test]
     async fn user_content_type_overrides_file_guess() {
-        let path = temp_upload_file("upload.bin", b"xyz");
+        let (_dir, path) = temp_upload_file("upload.bin", b"xyz");
         let server = MockServer::start().await;
         Mock::given(method("POST"))
             .and(header("content-type", "text/plain"))
@@ -3235,21 +3232,18 @@ mod tests {
             content_type: Some("application/octet-stream".into()),
         };
         assert_eq!(run(&d).await.unwrap().meta.status, 200);
-        let _ = std::fs::remove_file(&path);
     }
 
     #[tokio::test]
     async fn directory_as_file_body_is_reported_as_file_body_error() {
-        let dir = std::env::temp_dir().join(format!("getcat-filebody-dir-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = tempfile::tempdir().unwrap();
         let mut d = draft(Method::Post, "http://127.0.0.1:1/".into());
         d.body = BodyKind::Binary {
-            path: dir.clone(),
+            path: dir.path().to_path_buf(),
             content_type: None,
         };
         let err = run(&d).await.unwrap_err();
         assert!(matches!(err, RequestError::FileBody(_)), "{err:?}");
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[tokio::test]
@@ -3311,7 +3305,7 @@ mod tests {
     async fn form_data_is_sent_as_fixed_length_multipart() {
         // 300 KB：大于 ReaderStream 单块，保证文件 part 走多块流式路径
         let payload: Vec<u8> = (0..300_000u32).map(|i| b'0' + (i % 10) as u8).collect();
-        let path = temp_upload_file("form-upload.json", &payload);
+        let (_dir, path) = temp_upload_file("form-upload.json", &payload);
         let server = MockServer::start().await;
         Mock::given(method("POST"))
             .and(MultipartFixedLength)
@@ -3392,7 +3386,7 @@ mod tests {
 
     #[tokio::test]
     async fn form_file_part_uses_explicit_content_type_when_given() {
-        let path = temp_upload_file("data.json", b"a,b\n1,2\n");
+        let (_dir, path) = temp_upload_file("data.json", b"a,b\n1,2\n");
         let server = MockServer::start().await;
         Mock::given(method("POST"))
             .and(body_string_contains("filename=\"data.json\""))
@@ -3475,15 +3469,13 @@ mod tests {
 
     #[tokio::test]
     async fn directory_as_form_file_is_reported_as_file_body_error() {
-        let dir = std::env::temp_dir().join(format!("getcat-formdir-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = tempfile::tempdir().unwrap();
         let mut d = draft(Method::Post, "http://127.0.0.1:1/".into());
         d.body = BodyKind::FormData {
-            fields: vec![FormField::file("doc", dir.clone())],
+            fields: vec![FormField::file("doc", dir.path().to_path_buf())],
         };
         let err = run(&d).await.unwrap_err();
         assert!(err.to_string().contains("Not a regular file"), "{err}");
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

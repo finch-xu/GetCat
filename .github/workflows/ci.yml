@@ -26,11 +26,11 @@ on:
       licenses:
         description: 依赖许可证检查（cargo-deny）
         type: boolean
-        default: false
+        default: true
       advisories:
         description: 依赖安全公告检查（cargo-deny advisories）
         type: boolean
-        default: false
+        default: true
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -83,8 +83,8 @@ jobs:
       - uses: actions-rust-lang/setup-rust-toolchain@v1
         with:
           toolchain: stable
-          # rustfmt / clippy 只在 macOS 的 Format、Clippy 两步用到
-          components: ${{ runner.os == 'macOS' && 'rustfmt, clippy' || '' }}
+          # rustfmt 只在 macOS 的 Format 步用到；clippy 在全部三个平台上运行，覆盖所有 #[cfg] 分支
+          components: ${{ runner.os == 'macOS' && 'rustfmt, clippy' || 'clippy' }}
           # 该 action 默认注入 RUSTFLAGS=-D warnings，会让 build/test 也把警告当错误；
           # warnings-as-errors 交给显式的 Clippy 步骤承担
           rustflags: ""
@@ -110,6 +110,7 @@ jobs:
           bash -n scripts/*.sh scripts/ci/*.sh
           shellcheck -S warning scripts/*.sh scripts/ci/*.sh
           python3 -m py_compile scripts/*.py scripts/ci/*.py
+          python3 scripts/ci/check_guardrails.py
           python3 -m unittest discover -s scripts/ci -p 'test_*.py' -v
 
       # 同上，但 PowerShell 与 WiX 只有 Windows runner 上齐全。
@@ -165,8 +166,7 @@ jobs:
           }
 
       - name: Clippy
-        if: runner.os == 'macOS'
-        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+        run: cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
 
       - name: Build
         run: cargo build --workspace --locked
