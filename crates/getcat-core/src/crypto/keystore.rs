@@ -620,8 +620,10 @@ fn dpapi_protect(plaintext: &[u8]) -> Result<Vec<u8>, CryptoError> {
     if ok == 0 || output.pbData.is_null() {
         return Err(CryptoError::Keystore("CryptProtectData failed".into()));
     }
+    // SAFETY: `CryptProtectData` succeeded with a non-null `pbData` valid for `cbData` bytes.
     let slice = unsafe { std::slice::from_raw_parts(output.pbData, output.cbData as usize) };
     let out = slice.to_vec();
+    // SAFETY: `output.pbData` was allocated by `CryptProtectData` and must be freed with `LocalFree`.
     unsafe {
         LocalFree(output.pbData.cast());
     }
@@ -659,8 +661,10 @@ fn dpapi_unprotect(ciphertext: &[u8]) -> Result<Vec<u8>, CryptoError> {
     if ok == 0 || output.pbData.is_null() {
         return Err(CryptoError::Keystore("CryptUnprotectData failed".into()));
     }
+    // SAFETY: `CryptUnprotectData` succeeded with a non-null `pbData` valid for `cbData` bytes.
     let slice = unsafe { std::slice::from_raw_parts(output.pbData, output.cbData as usize) };
     let out = slice.to_vec();
+    // SAFETY: `output.pbData` was allocated by `CryptUnprotectData` and must be freed with `LocalFree`.
     unsafe {
         LocalFree(output.pbData.cast());
     }

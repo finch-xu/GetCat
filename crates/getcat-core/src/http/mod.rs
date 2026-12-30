@@ -1209,7 +1209,7 @@ pub async fn execute_count_body(
     let started = Instant::now();
     let trace = ConnTrace::new(started, None);
     let timeout_secs = req.options.timeout_secs.unwrap_or(client.timeout_secs);
-    let fut = async {
+    let fut = Box::pin(async {
         authorize(client, &mut req).await?;
         trace
             .scope(async {
@@ -1217,7 +1217,7 @@ pub async fn execute_count_body(
                 receive_count_only(resp, client, started, &trace).await
             })
             .await
-    };
+    });
     let result = if timeout_secs > 0 {
         match tokio::time::timeout(Duration::from_secs(timeout_secs), fut).await {
             Ok(res) => res,
@@ -1295,7 +1295,7 @@ async fn execute_inner(
     let started = Instant::now();
     let trace = ConnTrace::new(origin, progress.clone());
     let timeout_secs = req.options.timeout_secs.unwrap_or(client.timeout_secs);
-    let fut = async {
+    let fut = Box::pin(async {
         match authorize(client, &mut req).await {
             Ok(()) => {
                 trace
@@ -1316,7 +1316,7 @@ async fn execute_inner(
             }
             Err(err) => Err(err),
         }
-    };
+    });
     let result = if timeout_secs > 0 {
         match tokio::time::timeout(Duration::from_secs(timeout_secs), fut).await {
             Ok(res) => res,

@@ -8,6 +8,28 @@ edition = "2024"
 license = "Apache-2.0"
 rust-version = "1.100"
 
+[workspace.lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+
+[workspace.lints.clippy]
+await_holding_lock = "deny"
+await_holding_refcell_ref = "deny"
+dbg_macro = "deny"
+exit = "deny"
+fallible_impl_from = "deny"
+large_futures = "deny"
+large_stack_arrays = "deny"
+let_underscore_future = "deny"
+mem_forget = "deny"
+path_buf_push_overwrite = "deny"
+rc_mutex = "deny"
+read_zero_byte_vec = "deny"
+same_functions_in_if_condition = "deny"
+todo = "deny"
+undocumented_unsafe_blocks = "deny"
+unimplemented = "deny"
+unwrap_used = "deny"
+
 [workspace.dependencies]
 getcat-core = { path = "crates/getcat-core" }
 

@@ -15,6 +15,16 @@ fn main() {
     println!("cargo:rerun-if-changed=src/brand.rs");
     emit_locale_rerun_directives();
 
+    // Align the Windows PE main-thread stack reserve with macOS and Linux (8 MiB) so
+    // GPUI + QuickJS + Tokio frames have ample headroom on Windows.
+    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
+        match std::env::var("CARGO_CFG_TARGET_ENV").as_deref() {
+            Ok("msvc") => println!("cargo:rustc-link-arg-bins=/STACK:8388608"),
+            Ok("gnu") => println!("cargo:rustc-link-arg-bins=-Wl,--stack,8388608"),
+            _ => {}
+        }
+    }
+
     #[cfg(windows)]
     win_resources::embed();
 }

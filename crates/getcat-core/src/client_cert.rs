@@ -90,7 +90,7 @@ struct CertClients {
 #[derive(Clone)]
 pub struct ClientSet {
     default: HttpClients,
-    certs: std::sync::Arc<Vec<CertClients>>,
+    certs: std::sync::Arc<[CertClients]>,
 }
 
 impl ClientSet {
@@ -100,11 +100,11 @@ impl ClientSet {
     ) -> ClientSet {
         ClientSet {
             default,
-            certs: std::sync::Arc::new(
+            certs: std::sync::Arc::from(
                 certs
                     .into_iter()
                     .map(|(host, clients)| CertClients { host, clients })
-                    .collect(),
+                    .collect::<Vec<_>>(),
             ),
         }
     }

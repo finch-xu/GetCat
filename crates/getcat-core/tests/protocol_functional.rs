@@ -15,6 +15,7 @@
 //! Optional environment overrides:
 //! - `GETCAT_TEST_GRPC_URL`: also run Server Reflection against an external gRPC endpoint.
 //! - `GETCAT_TEST_MQTT_URL`: also run a live pub/sub roundtrip against an external MQTT broker.
+#![allow(clippy::unwrap_used)]
 
 use std::sync::Arc;
 use std::time::Duration;

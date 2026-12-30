@@ -194,13 +194,14 @@ impl StdioTransport {
         method: &str,
         params: Value,
     ) -> Result<McpOutcome, Box<McpCallError>> {
-        if self.session.is_none() {
+        let Some(session) = self.session.as_ref() else {
             return Err(Box::new(McpCallError {
                 error: McpError::NotInitialized,
                 request: None,
                 response: None,
             }));
-        }
+        };
+        let router = session.router.clone();
 
         let started = Instant::now();
         let body = build_request_body(id, method, params, false).map_err(|error| {
@@ -211,7 +212,6 @@ impl StdioTransport {
             })
         })?;
 
-        let router = self.session.as_ref().unwrap().router.clone();
         let (tx, rx) = oneshot::channel();
         {
             let mut st = router.lock().map_err(|_| {

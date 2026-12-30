@@ -20,3 +20,6 @@ serde_json.workspace = true
 wiremock.workspace = true
 tempfile.workspace = true
 str0m.workspace = true
+
+[lints]
+workspace = true

@@ -1454,8 +1454,7 @@ impl SchedulesSheet {
                                         .child(tr!("schedules.running_now")),
                                 )
                             })
-                            .when(!executing && next_ms.is_some(), |h| {
-                                let next = next_ms.unwrap();
+                            .when_some(next_ms.filter(|_| !executing), |h, next| {
                                 h.child("\u{b7}").child(tr!(
                                     "schedules.next_run",
                                     time = format!(

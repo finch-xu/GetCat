@@ -118,7 +118,7 @@ impl RequestTab {
     pub fn render_ws_session(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let filter_input = self.ensure_ws_filter_input(window, cx);
         let composer = self.ensure_ws_composer(window, cx);
-        let visible = Rc::new(self.ws_visible(cx));
+        let visible: Rc<[usize]> = Rc::from(self.ws_visible(cx));
         let status = self.render_ws_status(cx);
         let sidebar = self.render_ws_sidebar(cx);
         let toolbar = self.render_ws_toolbar(&filter_input, visible.is_empty(), cx);
@@ -539,7 +539,7 @@ impl RequestTab {
     }
 
     /// Message timeline (after filters) plus the full text of the selected message.
-    fn render_ws_timeline(&self, visible: Rc<Vec<usize>>, cx: &mut Context<Self>) -> AnyElement {
+    fn render_ws_timeline(&self, visible: Rc<[usize]>, cx: &mut Context<Self>) -> AnyElement {
         let empty_state =
             (self.ws.messages.is_empty() && !self.ws.is_active()).then(|| self.render_ws_empty(cx));
         let theme = cx.theme();

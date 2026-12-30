@@ -12257,6 +12257,7 @@ fn model_compare_runs_requests_in_parallel(cx: &mut TestAppContext) {
 }
 
 /// 绑定后从不 accept 也不关闭的端口：连接停在 backlog 里，请求一直挂着（可反复连）
+#[allow(clippy::mem_forget)]
 fn blackhole_server() -> String {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let addr = listener.local_addr().unwrap();

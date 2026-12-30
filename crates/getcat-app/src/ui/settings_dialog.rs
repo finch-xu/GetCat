@@ -212,7 +212,7 @@ pub(crate) struct SettingsDialogView {
     about_subview: AboutSubview,
     search_input: Entity<InputState>,
     third_party_search: Entity<InputState>,
-    third_party_cache: Option<(SharedString, Arc<Vec<usize>>)>,
+    third_party_cache: Option<(SharedString, Arc<[usize]>)>,
     content_scroll: ScrollHandle,
     license_scroll: ScrollHandle,
     third_party_scroll: UniformListScrollHandle,
@@ -404,14 +404,14 @@ impl SettingsDialogView {
         cx.notify();
     }
 
-    fn third_party_indices(&mut self, cx: &App) -> Arc<Vec<usize>> {
+    fn third_party_indices(&mut self, cx: &App) -> Arc<[usize]> {
         let query = self.third_party_search.read(cx).value();
         if let Some((cached_query, indices)) = &self.third_party_cache
             && *cached_query == query
         {
             return indices.clone();
         }
-        let indices = Arc::new(third_party::catalog().filter(&query));
+        let indices: Arc<[usize]> = Arc::from(third_party::catalog().filter(&query));
         self.third_party_cache = Some((query, indices.clone()));
         indices
     }

@@ -136,9 +136,12 @@ mod macos {
         let mtm = MainThreadMarker::new()?;
         let app = NSApplication::sharedApplication(mtm);
         let appearance = app.effectiveAppearance();
+        // SAFETY: `NSAppearanceNameAqua` and `NSAppearanceNameDarkAqua` are immutable
+        // AppKit extern constants valid for the lifetime of the process on the main thread.
         let names =
             unsafe { NSArray::from_slice(&[NSAppearanceNameAqua, NSAppearanceNameDarkAqua]) };
         let matched = appearance.bestMatchFromAppearancesWithNames(&names)?;
+        // SAFETY: `NSAppearanceNameDarkAqua` is a valid extern static `NSString` constant.
         let is_dark = unsafe { &*matched == NSAppearanceNameDarkAqua };
         Some(if is_dark {
             ThemeMode::Dark
@@ -167,6 +170,9 @@ mod macos {
         });
 
         let center = NSWorkspace::sharedWorkspace().notificationCenter();
+        // SAFETY: `NSWorkspaceAccessibilityDisplayOptionsDidChangeNotification` is a valid
+        // AppKit notification name constant, and `token` is retained inside `AccessibilityObserver`
+        // and unregistered in `Drop`.
         let token = unsafe {
             center.addObserverForName_object_queue_usingBlock(
                 Some(NSWorkspaceAccessibilityDisplayOptionsDidChangeNotification),

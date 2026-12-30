@@ -435,25 +435,31 @@ fn platform_monospace_families() -> Option<&'static HashSet<String>> {
                 };
 
                 let mono = CFNumber::new_i32(CTFontSymbolicTraits::TraitMonoSpace.0 as i32);
+                // SAFETY: `kCTFontSymbolicTrait` is an immutable CoreText extern key constant.
                 let traits = CFDictionary::<CFString, CFNumber>::from_slices(
                     &[unsafe { kCTFontSymbolicTrait }],
                     &[&*mono],
                 );
+                // SAFETY: `kCTFontTraitsAttribute` is an immutable CoreText extern key constant.
                 let attrs = CFDictionary::<CFString, CFDictionary<CFString, CFNumber>>::from_slices(
                     &[unsafe { kCTFontTraitsAttribute }],
                     &[&*traits],
                 );
+                // SAFETY: `attrs` is a valid CoreFoundation dictionary of CoreText font attributes.
                 let query = unsafe { CTFontDescriptor::with_attributes(attrs.as_opaque()) };
                 let mut families = HashSet::new();
+                // SAFETY: `query` is a valid `CTFontDescriptor` and `None` requests all attributes.
                 if let Some(descriptors) = unsafe { query.matching_font_descriptors(None) } {
-                    // `CTFontDescriptorCreateMatchingFontDescriptors` returns an untyped
+                    // SAFETY: `CTFontDescriptorCreateMatchingFontDescriptors` returns an untyped
                     // `CFArray` whose elements are CoreFoundation `CTFontDescriptor` objects.
                     let descriptors =
                         unsafe { CFRetained::cast_unchecked::<CFArray<CFType>>(descriptors) };
                     for item in descriptors.iter() {
                         if let Ok(desc) = item.downcast::<CTFontDescriptor>()
-                            && let Some(attr) =
+                            && let Some(attr) = {
+                                // SAFETY: `kCTFontFamilyNameAttribute` is a valid CoreText extern key.
                                 unsafe { desc.attribute(kCTFontFamilyNameAttribute) }
+                            }
                             && let Ok(family) = attr.downcast::<CFString>()
                         {
                             families.insert(family.to_string());
@@ -482,18 +488,23 @@ fn platform_monospace_families() -> Option<&'static HashSet<String>> {
                 };
                 use windows::core::Interface as _;
 
+                // SAFETY: `DWriteCreateFactory` creates a shared DirectWrite COM factory.
                 let factory: IDWriteFactory =
                     unsafe { DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED) }.ok()?;
                 let mut collection: Option<IDWriteFontCollection> = None;
+                // SAFETY: `factory` is a valid COM interface and `collection` is a valid out-param.
                 unsafe { factory.GetSystemFontCollection(&mut collection, false) }.ok()?;
                 let collection = collection?;
 
                 let mut families = HashSet::new();
+                // SAFETY: `collection` is a valid `IDWriteFontCollection` COM object.
                 let family_count = unsafe { collection.GetFontFamilyCount() };
                 for index in 0..family_count {
+                    // SAFETY: `index < family_count` is within bounds of `collection`.
                     let Ok(family) = (unsafe { collection.GetFontFamily(index) }) else {
                         continue;
                     };
+                    // SAFETY: `family` is a valid `IDWriteFontFamily` COM object.
                     let Ok(font) = (unsafe {
                         family
                             .GetFirstMatchingFont(
@@ -508,18 +519,23 @@ fn platform_monospace_families() -> Option<&'static HashSet<String>> {
                     let Ok(font1) = font.cast::<IDWriteFont1>() else {
                         continue;
                     };
+                    // SAFETY: `font1` is a valid `IDWriteFont1` COM interface.
                     if !unsafe { font1.IsMonospacedFont() }.as_bool() {
                         continue;
                     }
+                    // SAFETY: `family` is a valid `IDWriteFontFamily` COM interface.
                     let Ok(names) = (unsafe { family.GetFamilyNames() }) else {
                         continue;
                     };
+                    // SAFETY: `names` is a valid `IDWriteLocalizedStrings` COM interface.
                     let name_count = unsafe { names.GetCount() };
                     for name_index in 0..name_count {
+                        // SAFETY: `name_index < name_count` is within bounds of `names`.
                         let Ok(len) = (unsafe { names.GetStringLength(name_index) }) else {
                             continue;
                         };
                         let mut buf = vec![0u16; len as usize + 1];
+                        // SAFETY: `buf` has space for `len` UTF-16 code units plus NUL terminator.
                         if (unsafe { names.GetString(name_index, &mut buf) }).is_ok()
                             && let Ok(name) = String::from_utf16(&buf[..len as usize])
                             && !name.is_empty()

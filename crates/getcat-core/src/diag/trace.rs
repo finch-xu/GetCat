@@ -499,7 +499,8 @@ async fn unix_icmp_ping(ip: IpAddr, rounds: u8, timeout: Duration) -> Option<Pin
             let mut raw = [MaybeUninit::new(0u8); 1500];
             match guard.try_io(|inner| inner.get_ref().recv_from(&mut raw)) {
                 Ok(Ok((n, _))) => {
-                    // Safe: every element of `raw` was initialized to `0u8`.
+                    // SAFETY: Every element of `raw` was initialized to `0u8`, and `recv_from`
+                    // guarantees `n <= raw.len()`.
                     let slice = unsafe { std::slice::from_raw_parts(raw.as_ptr().cast::<u8>(), n) };
                     let parsed = if is_v6 {
                         parse_icmpv6_reply(slice, run_tag)
@@ -650,6 +651,8 @@ mod macos {
                     let mut raw = [MaybeUninit::new(0u8); 1500];
                     match guard.try_io(|inner| inner.get_ref().recv_from(&mut raw)) {
                         Ok(Ok((n, peer))) => {
+                            // SAFETY: Every element of `raw` was initialized to `0u8`, and
+                            // `recv_from` guarantees `n <= raw.len()`.
                             let slice =
                                 unsafe { std::slice::from_raw_parts(raw.as_ptr().cast::<u8>(), n) };
                             let parsed = if is_v6 {
@@ -882,30 +885,39 @@ mod linux {
             iov_len: data.len(),
         };
         let mut cmsg_buf = [0u8; 512];
+        // SAFETY: `libc::msghdr` is a plain C struct whose all-zero representation is valid.
         let mut msg: libc::msghdr = unsafe { std::mem::zeroed() };
         msg.msg_iov = &mut iov;
         msg.msg_iovlen = 1;
         msg.msg_control = cmsg_buf.as_mut_ptr().cast();
         msg.msg_controllen = cmsg_buf.len();
 
+        // SAFETY: `fd` is an open socket descriptor and `msg` points to live stack buffers.
         let n = unsafe { libc::recvmsg(fd, &mut msg, libc::MSG_ERRQUEUE) };
         if n < 0 {
             return None;
         }
 
+        // SAFETY: `msg` was populated by a successful `recvmsg` call with `cmsg_buf` still live.
         let mut cmsg = unsafe { libc::CMSG_FIRSTHDR(&msg) };
         while !cmsg.is_null() {
+            // SAFETY: `CMSG_FIRSTHDR`/`CMSG_NXTHDR` returned a non-null aligned `cmsghdr` inside `cmsg_buf`.
             let hdr = unsafe { &*cmsg };
             let is_v4 = hdr.cmsg_level == libc::SOL_IP && hdr.cmsg_type == libc::IP_RECVERR;
             let is_v6 = hdr.cmsg_level == libc::SOL_IPV6 && hdr.cmsg_type == libc::IPV6_RECVERR;
             if is_v4 || is_v6 {
+                // SAFETY: `IP_RECVERR`/`IPV6_RECVERR` control data begins with `sock_extended_err`.
                 let err_ptr = unsafe { libc::CMSG_DATA(cmsg).cast::<libc::sock_extended_err>() };
+                // SAFETY: Kernel wrote a complete `sock_extended_err` structure into the cmsg payload.
                 let err = unsafe { &*err_ptr };
+                // SAFETY: Linux places the offending `sockaddr_in`/`sockaddr_in6` immediately after `sock_extended_err`.
                 let offender_ptr = unsafe { err_ptr.add(1) };
                 let ip = if is_v4 {
+                    // SAFETY: `IP_RECVERR` appends a `sockaddr_in` after `sock_extended_err`.
                     let sin = unsafe { &*(offender_ptr.cast::<libc::sockaddr_in>()) };
                     IpAddr::V4(Ipv4Addr::from(u32::from_be(sin.sin_addr.s_addr)))
                 } else {
+                    // SAFETY: `IPV6_RECVERR` appends a `sockaddr_in6` after `sock_extended_err`.
                     let sin6 = unsafe { &*(offender_ptr.cast::<libc::sockaddr_in6>()) };
                     IpAddr::V6(Ipv6Addr::from(sin6.sin6_addr.s6_addr))
                 };
@@ -913,6 +925,7 @@ mod linux {
                     (is_v4 && err.ee_type == 3) || (is_v6 && err.ee_type == 1) || ip == target_ip;
                 return Some((ip, reached));
             }
+            // SAFETY: `cmsg` is a valid header pointer within `msg`'s control buffer.
             cmsg = unsafe { libc::CMSG_NXTHDR(&msg, cmsg) };
         }
         None
@@ -953,12 +966,14 @@ mod windows {
 
         match target_ip {
             IpAddr::V4(v4) => {
+                // SAFETY: `IcmpCreateFile` takes no arguments and returns a handle or `INVALID_HANDLE_VALUE`.
                 let handle = unsafe { IcmpCreateFile() };
                 if handle.is_null() || handle == INVALID_HANDLE_VALUE {
                     return None;
                 }
                 // Win32 IPAddr stores IPv4 octets in network byte order in memory.
                 let dest = u32::from_ne_bytes(v4.octets());
+                // SAFETY: `handle` is valid, and `payload`, `opts`, and `reply_buf` are valid for the call.
                 let count = unsafe {
                     IcmpSendEcho(
                         handle,
@@ -971,12 +986,14 @@ mod windows {
                         timeout_ms,
                     )
                 };
+                // SAFETY: `handle` was created by `IcmpCreateFile` and is closed exactly once.
                 unsafe {
                     IcmpCloseHandle(handle);
                 }
                 if count == 0 {
                     return None;
                 }
+                // SAFETY: `IcmpSendEcho` returned `count > 0` and wrote `ICMP_ECHO_REPLY` into 8-byte-aligned `reply_buf`.
                 let reply = unsafe { &*(reply_buf.as_ptr().cast::<ICMP_ECHO_REPLY>()) };
                 let addr = IpAddr::V4(Ipv4Addr::from(reply.Address.to_ne_bytes()));
                 let rtt = Duration::from_millis(reply.RoundTripTime as u64);
@@ -987,15 +1004,19 @@ mod windows {
                 }
             }
             IpAddr::V6(v6) => {
+                // SAFETY: `Icmp6CreateFile` takes no arguments and returns a handle or `INVALID_HANDLE_VALUE`.
                 let handle = unsafe { Icmp6CreateFile() };
                 if handle.is_null() || handle == INVALID_HANDLE_VALUE {
                     return None;
                 }
+                // SAFETY: `SOCKADDR_IN6` is a plain Win32 C struct whose zeroed representation is valid.
                 let mut src: SOCKADDR_IN6 = unsafe { core::mem::zeroed() };
                 src.sin6_family = AF_INET6;
+                // SAFETY: `SOCKADDR_IN6` is a plain Win32 C struct whose zeroed representation is valid.
                 let mut dst: SOCKADDR_IN6 = unsafe { core::mem::zeroed() };
                 dst.sin6_family = AF_INET6;
                 dst.sin6_addr.u.Byte = v6.octets();
+                // SAFETY: `handle`, `src`, `dst`, `payload`, `opts`, and `reply_buf` are valid for the call.
                 let count = unsafe {
                     Icmp6SendEcho2(
                         handle,
@@ -1012,12 +1033,14 @@ mod windows {
                         timeout_ms,
                     )
                 };
+                // SAFETY: `handle` was created by `Icmp6CreateFile` and is closed exactly once.
                 unsafe {
                     IcmpCloseHandle(handle);
                 }
                 if count == 0 {
                     return None;
                 }
+                // SAFETY: `Icmp6SendEcho2` returned `count > 0` and wrote `ICMPV6_ECHO_REPLY_LH` into 8-byte-aligned `reply_buf`.
                 let reply = unsafe { &*(reply_buf.as_ptr().cast::<ICMPV6_ECHO_REPLY_LH>()) };
                 let addr = IpAddr::V6(Ipv6Addr::from(reply.Address.sin6_addr.map(u16::from_be)));
                 let rtt = Duration::from_millis(reply.RoundTripTime as u64);

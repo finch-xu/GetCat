@@ -1,4 +1,5 @@
 //! 端到端：跑编译好的 `getcat-cli` 二进制，对着 wiremock 发请求。
+#![allow(clippy::unwrap_used)]
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};

@@ -19,6 +19,7 @@ pub const HAS_HEAP_TRIM: bool = cfg!(any(
 pub fn trim_heap() {
     #[cfg(target_os = "macos")]
     {
+        // SAFETY: `libmalloc` exports `malloc_zone_pressure_relief` on macOS.
         unsafe extern "C" {
             fn malloc_zone_pressure_relief(zone: *mut std::ffi::c_void, goal: usize) -> usize;
         }
@@ -45,6 +46,7 @@ pub fn trim_heap() {
 
     #[cfg(all(target_os = "linux", target_env = "gnu"))]
     {
+        // SAFETY: `glibc` exports `malloc_trim` on `target_env = "gnu"` Linux.
         unsafe extern "C" {
             fn malloc_trim(pad: usize) -> std::ffi::c_int;
         }

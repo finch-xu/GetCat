@@ -214,8 +214,11 @@ fn pretty_json_core<const INDEXED: bool>(
                     let b = input[i];
                     let pos = out.len();
                     push_byte(&mut out, b);
-                    if INDEXED && b == b'\n' {
-                        tracker.as_mut().unwrap().on_newline(pos);
+                    if INDEXED
+                        && b == b'\n'
+                        && let Some(t) = tracker.as_mut()
+                    {
+                        t.on_newline(pos);
                     }
                     escaped = false;
                     i += 1;
@@ -234,7 +237,9 @@ fn pretty_json_core<const INDEXED: bool>(
                             b'\\' => escaped = true,
                             b'"' => in_str = false,
                             b'\n' if INDEXED => {
-                                tracker.as_mut().unwrap().on_newline(out.len() - 1);
+                                if let Some(t) = tracker.as_mut() {
+                                    t.on_newline(out.len() - 1);
+                                }
                             }
                             _ => {}
                         }
