@@ -46,10 +46,13 @@ pub fn is_grpc_streaming(draft: &RequestDraft) -> Option<GrpcMethodKind> {
 }
 
 fn is_runnable(draft: &RequestDraft) -> bool {
-    match draft.resolved_kind() {
-        RequestKind::Http => true,
+    let kind = draft.resolved_kind();
+    if !kind.supports_collection_runner() {
+        return false;
+    }
+    match kind {
         RequestKind::Grpc => is_grpc_streaming(draft).is_none(),
-        _ => false,
+        _ => true,
     }
 }
 

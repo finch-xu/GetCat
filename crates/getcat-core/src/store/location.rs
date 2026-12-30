@@ -1,12 +1,16 @@
 //! 数据目录的独立引导配置与显式复制；不会把位置设置写进可切换的 settings.json。
 
 use super::{
-    COLLECTIONS_FILE, COOKIES_FILE, DRAFTS_DIR, HISTORY_BODY_EXT, HISTORY_DIR, HISTORY_FILE,
-    Layout, OAUTH_TOKENS_FILE, REQUESTS_DIR, SCHEDULES_FILE, SETTINGS_FILE, StoreError,
-    VARIABLES_FILE, WORKSPACE_FILE, WORKSPACE_META_FILE, write_atomic,
+    COLLECTIONS_FILE, COOKIES_FILE, DRAFTS_DIR, ENVIRONMENTS_DIR, FOLDERS_DIR, GLOBALS_FILE,
+    HISTORY_BODY_EXT, HISTORY_DIR, HISTORY_FILE, LOCAL_OVERRIDES_FILE, Layout, OAUTH_TOKENS_FILE,
+    REQUESTS_DIR, SCHEDULES_FILE, SECRETS_LOCAL_FILE, SECRETS_SHARED_FILE, SETTINGS_FILE,
+    SYNC_STATE_FILE, StoreError, UI_STATE_FILE, VARIABLES_FILE, WORKSPACE_FILE,
+    WORKSPACE_META_FILE, WORKSPACE_OVERRIDES_FILE, write_atomic,
 };
 use crate::crypto::keystore::{FALLBACK_KEYFILE_NAME, IDENTITY_PUBLIC_FILE};
-use crate::workspace::{APP_SETTINGS_FILE, WORKSPACES_REGISTRY_FILE};
+use crate::workspace::{
+    APP_SETTINGS_FILE, LOCAL_STATE_DIR, MANAGED_WORKSPACES_DIR, WORKSPACES_REGISTRY_FILE,
+};
 use serde::{Deserialize, Serialize};
 use std::{
     fs, io,
@@ -17,27 +21,38 @@ const CONFIG_FILE: &str = "storage-location.json";
 const PORTABLE_CONFIG_FILE: &str = "getcat-storage.json";
 const PORTABLE_DATA_DIR: &str = "GetCatData";
 const MIGRATION_MARKER: &str = ".getcat-migration-in-progress";
-const ROOT_FILES: [&str; 13] = [
+pub(crate) const ROOT_FILES: [&str; 20] = [
     WORKSPACE_FILE,
+    UI_STATE_FILE,
     WORKSPACE_META_FILE,
     SETTINGS_FILE,
     APP_SETTINGS_FILE,
     WORKSPACES_REGISTRY_FILE,
     VARIABLES_FILE,
+    GLOBALS_FILE,
     HISTORY_FILE,
     COLLECTIONS_FILE,
     COOKIES_FILE,
     OAUTH_TOKENS_FILE,
     SCHEDULES_FILE,
+    SECRETS_LOCAL_FILE,
+    SECRETS_SHARED_FILE,
+    LOCAL_OVERRIDES_FILE,
+    WORKSPACE_OVERRIDES_FILE,
+    SYNC_STATE_FILE,
     FALLBACK_KEYFILE_NAME,
     IDENTITY_PUBLIC_FILE,
 ];
 /// 数据目录下要整体迁移的子目录，以及其中算作数据的文件扩展名。
-const DATA_DIRS: [(&str, &str); 3] = [
+pub(crate) const DATA_DIRS: [(&str, &str); 5] = [
     (REQUESTS_DIR, "json"),
     (DRAFTS_DIR, "json"),
     (HISTORY_DIR, HISTORY_BODY_EXT),
+    (FOLDERS_DIR, "json"),
+    (ENVIRONMENTS_DIR, "json"),
 ];
+/// Multi-workspace directory trees under the app root that hold per-workspace data.
+pub(crate) const TREE_DIRS: [&str; 2] = [MANAGED_WORKSPACES_DIR, LOCAL_STATE_DIR];
 
 #[derive(Debug, thiserror::Error)]
 pub enum LocationError {
@@ -280,6 +295,9 @@ impl MigrationSnapshot {
                 staged.push((tmp, target.join(relative)));
             }
             for (tmp, path) in staged {
+                if let Some(parent) = path.parent() {
+                    fs::create_dir_all(parent)?;
+                }
                 tmp.persist_noclobber(&path).map_err(|e| e.error)?;
                 created.push(path);
             }
@@ -343,10 +361,13 @@ fn ensure_layout_directories(root: &Path) -> Result<(), LocationError> {
     for (name, _) in DATA_DIRS {
         ensure_regular(&root.join(name), true)?;
     }
+    for name in TREE_DIRS {
+        ensure_regular(&root.join(name), true)?;
+    }
     Ok(())
 }
 
-/// 旧用户检测保守处理：已知文件（包括损坏文件）或非空请求/草稿目录都算数据。
+/// 旧用户检测保守处理：已知文件（包括损坏文件）或非空请求/草稿/工作区目录都算数据。
 fn has_data(root: &Path) -> io::Result<bool> {
     for name in ROOT_FILES {
         match fs::symlink_metadata(root.join(name)) {
@@ -356,6 +377,19 @@ fn has_data(root: &Path) -> io::Result<bool> {
         }
     }
     for (name, _) in DATA_DIRS {
+        let path = root.join(name);
+        match fs::symlink_metadata(&path) {
+            Ok(metadata) if !metadata.is_dir() => return Ok(true),
+            Ok(_) => {
+                if fs::read_dir(path)?.next().transpose()?.is_some() {
+                    return Ok(true);
+                }
+            }
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+            Err(e) => return Err(e),
+        }
+    }
+    for name in TREE_DIRS {
         let path = root.join(name);
         match fs::symlink_metadata(&path) {
             Ok(metadata) if !metadata.is_dir() => return Ok(true),
@@ -413,7 +447,42 @@ fn data_files(root: &Path) -> Result<Vec<PathBuf>, LocationError> {
             }
         }
     }
+    for tree in TREE_DIRS {
+        let tree_path = root.join(tree);
+        ensure_regular(&tree_path, true)?;
+        collect_tree_files(root, &tree_path, &mut files)?;
+    }
     Ok(files)
+}
+
+/// Recursively collects regular files inside managed `workspaces/` and `local-state/` subtrees,
+/// rejecting symlinks and special files.
+fn collect_tree_files(
+    root: &Path,
+    dir: &Path,
+    out: &mut Vec<PathBuf>,
+) -> Result<(), LocationError> {
+    let entries = match fs::read_dir(dir) {
+        Ok(entries) => entries,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
+        Err(e) => return Err(e.into()),
+    };
+    for entry in entries {
+        let entry = entry?;
+        let path = entry.path();
+        let meta = fs::symlink_metadata(&path)?;
+        if meta.is_dir() {
+            collect_tree_files(root, &path, out)?;
+        } else if meta.is_file() {
+            let rel = path.strip_prefix(root).map_err(|_| {
+                LocationError::Config(format!("path outside root: {}", path.display()))
+            })?;
+            out.push(rel.to_path_buf());
+        } else {
+            return Err(LocationError::UnsupportedFile(path));
+        }
+    }
+    Ok(())
 }
 
 #[cfg(test)]

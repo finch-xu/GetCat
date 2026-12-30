@@ -87,7 +87,7 @@ pub struct MigrationPreflight {
 }
 
 /// Options controlling transactional workspace migration.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct MigrationOptions {
     pub target: MigrationTarget,
     pub mode: MigrationMode,
@@ -100,6 +100,27 @@ pub struct MigrationOptions {
     pub write_gitignore: bool,
     pub cleanup_source_managed: bool,
     pub new_name: Option<String>,
+}
+
+impl std::fmt::Debug for MigrationOptions {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("MigrationOptions")
+            .field("target", &self.target)
+            .field("mode", &self.mode)
+            .field("target_encryption_mode", &self.target_encryption_mode)
+            .field("creator_label", &self.creator_label)
+            .field(
+                "passphrase",
+                &self.passphrase.as_deref().map(crate::model::redact_secret),
+            )
+            .field("initial_recipients", &self.initial_recipients)
+            .field("secret_policy", &self.secret_policy)
+            .field("enable_git_watch", &self.enable_git_watch)
+            .field("write_gitignore", &self.write_gitignore)
+            .field("cleanup_source_managed", &self.cleanup_source_managed)
+            .field("new_name", &self.new_name)
+            .finish()
+    }
 }
 
 /// Outcome summary of a completed workspace migration.

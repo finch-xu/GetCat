@@ -987,7 +987,7 @@ impl LocalVariableOverrides {
 }
 
 /// Options passed when creating a new managed or external workspace.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct CreateWorkspaceOptions {
     pub name: String,
     pub description: String,
@@ -995,6 +995,22 @@ pub struct CreateWorkspaceOptions {
     pub creator_label: String,
     pub encryption_mode: WorkspaceEncryptionMode,
     pub passphrase: Option<String>,
+}
+
+impl std::fmt::Debug for CreateWorkspaceOptions {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("CreateWorkspaceOptions")
+            .field("name", &self.name)
+            .field("description", &self.description)
+            .field("color", &self.color)
+            .field("creator_label", &self.creator_label)
+            .field("encryption_mode", &self.encryption_mode)
+            .field(
+                "passphrase",
+                &self.passphrase.as_deref().map(crate::model::redact_secret),
+            )
+            .finish()
+    }
 }
 
 impl Default for CreateWorkspaceOptions {

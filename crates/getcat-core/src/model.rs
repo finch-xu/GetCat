@@ -270,7 +270,7 @@ pub enum BodyKind {
 }
 
 /// 一个变量：全局 / 分类 / 环境三层共用这一个形状（spec「变量与替换」）。
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Variable {
     /// 缺字段按空串读（空 key 不参与替换），免得一行坏数据让整个 variables.json 被隔离。
     #[serde(default)]
@@ -285,6 +285,23 @@ pub struct Variable {
     /// 备注，不参与替换；空串不落盘。
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub description: String,
+}
+
+impl std::fmt::Debug for Variable {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let shown_value = if self.secret {
+            redact_secret(&self.value)
+        } else {
+            self.value.as_str()
+        };
+        f.debug_struct("Variable")
+            .field("key", &self.key)
+            .field("value", &shown_value)
+            .field("enabled", &self.enabled)
+            .field("secret", &self.secret)
+            .field("description", &self.description)
+            .finish()
+    }
 }
 
 impl Variable {
@@ -1012,7 +1029,7 @@ fn default_jwt_header_prefix() -> String {
     "Bearer".to_string()
 }
 
-fn redact_secret(value: &str) -> &'static str {
+pub(crate) fn redact_secret(value: &str) -> &'static str {
     if value.is_empty() { "" } else { "<redacted>" }
 }
 
@@ -1324,8 +1341,75 @@ pub enum RequestKind {
 }
 
 impl RequestKind {
+    /// Every request kind variant in canonical order.
+    pub const ALL: [RequestKind; 11] = [
+        RequestKind::Http,
+        RequestKind::WebSocket,
+        RequestKind::Mcp,
+        RequestKind::Diagnostics,
+        RequestKind::Grpc,
+        RequestKind::SocketIo,
+        RequestKind::Mqtt,
+        RequestKind::StunTurn,
+        RequestKind::WebRtc,
+        RequestKind::S3,
+        RequestKind::WebDav,
+    ];
+
+    /// Wildcard-free index matching [`Self::ALL`]; forces compile-time review when adding variants.
+    pub const fn variant_index(self) -> usize {
+        match self {
+            RequestKind::Http => 0,
+            RequestKind::WebSocket => 1,
+            RequestKind::Mcp => 2,
+            RequestKind::Diagnostics => 3,
+            RequestKind::Grpc => 4,
+            RequestKind::SocketIo => 5,
+            RequestKind::Mqtt => 6,
+            RequestKind::StunTurn => 7,
+            RequestKind::WebRtc => 8,
+            RequestKind::S3 => 9,
+            RequestKind::WebDav => 10,
+        }
+    }
+
     pub fn is_http(&self) -> bool {
         matches!(self, RequestKind::Http)
+    }
+
+    /// Whether the batch collection runner can execute this request kind (unary gRPC is checked
+    /// further at planning time).
+    pub const fn supports_collection_runner(self) -> bool {
+        match self {
+            RequestKind::Http | RequestKind::Grpc => true,
+            RequestKind::WebSocket
+            | RequestKind::Mcp
+            | RequestKind::Diagnostics
+            | RequestKind::SocketIo
+            | RequestKind::Mqtt
+            | RequestKind::StunTurn
+            | RequestKind::WebRtc
+            | RequestKind::S3
+            | RequestKind::WebDav => false,
+        }
+    }
+
+    /// Whether this request kind maintains an interactive long-lived session rather than a
+    /// single request/response exchange.
+    pub const fn is_interactive_session(self) -> bool {
+        match self {
+            RequestKind::WebSocket
+            | RequestKind::Mcp
+            | RequestKind::SocketIo
+            | RequestKind::Mqtt
+            | RequestKind::WebRtc => true,
+            RequestKind::Http
+            | RequestKind::Diagnostics
+            | RequestKind::Grpc
+            | RequestKind::StunTurn
+            | RequestKind::S3
+            | RequestKind::WebDav => false,
+        }
     }
 }
 
@@ -1678,7 +1762,7 @@ fn default_mqtt_keep_alive() -> u16 {
 }
 
 /// Per-request MQTT configuration.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MqttSettings {
     #[serde(default)]
     pub version: MqttVersion,
@@ -1704,6 +1788,25 @@ pub struct MqttSettings {
     pub subscriptions: Vec<MqttSubscription>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub templates: Vec<MqttTemplate>,
+}
+
+impl std::fmt::Debug for MqttSettings {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("MqttSettings")
+            .field("version", &self.version)
+            .field("client_id", &self.client_id)
+            .field("username", &self.username)
+            .field("password", &redact_secret(&self.password))
+            .field("keep_alive_secs", &self.keep_alive_secs)
+            .field("clean_session", &self.clean_session)
+            .field("will_topic", &self.will_topic)
+            .field("will_payload", &self.will_payload)
+            .field("will_qos", &self.will_qos)
+            .field("will_retain", &self.will_retain)
+            .field("subscriptions", &self.subscriptions)
+            .field("templates", &self.templates)
+            .finish()
+    }
 }
 
 impl Default for MqttSettings {
@@ -1732,7 +1835,7 @@ impl MqttSettings {
 }
 
 /// Shared ICE server entry used by both STUN/TURN diagnostics and WebRTC sessions.
-#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct IceServerEntry {
     #[serde(default)]
     pub urls: String,
@@ -1742,6 +1845,17 @@ pub struct IceServerEntry {
     pub credential: String,
     #[serde(default = "default_true")]
     pub enabled: bool,
+}
+
+impl std::fmt::Debug for IceServerEntry {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("IceServerEntry")
+            .field("urls", &self.urls)
+            .field("username", &self.username)
+            .field("credential", &redact_secret(&self.credential))
+            .field("enabled", &self.enabled)
+            .finish()
+    }
 }
 
 /// Transport preference for STUN/TURN probes.
@@ -1808,7 +1922,7 @@ fn default_stun_timeout_ms() -> u64 {
 }
 
 /// Per-request STUN/TURN diagnostic configuration.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StunTurnSettings {
     #[serde(default)]
     pub transport: StunTurnTransport,
@@ -1828,6 +1942,22 @@ pub struct StunTurnSettings {
     pub run_relay_loopback: bool,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub extra_servers: Vec<IceServerEntry>,
+}
+
+impl std::fmt::Debug for StunTurnSettings {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("StunTurnSettings")
+            .field("transport", &self.transport)
+            .field("auth_mode", &self.auth_mode)
+            .field("username", &self.username)
+            .field("credential", &redact_secret(&self.credential))
+            .field("rest_ttl_secs", &self.rest_ttl_secs)
+            .field("timeout_ms", &self.timeout_ms)
+            .field("run_nat_mapping_check", &self.run_nat_mapping_check)
+            .field("run_relay_loopback", &self.run_relay_loopback)
+            .field("extra_servers", &self.extra_servers)
+            .finish()
+    }
 }
 
 impl Default for StunTurnSettings {
@@ -2016,7 +2146,7 @@ impl RequestDraft {
 }
 
 /// Settings for an S3-compatible object storage request/browser tab.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct S3Settings {
     #[serde(default)]
     pub provider: crate::sync::S3ProviderPreset,
@@ -2048,6 +2178,28 @@ pub struct S3Settings {
     pub operation: crate::storage::s3::S3Operation,
     #[serde(default)]
     pub object_key: String,
+}
+
+impl std::fmt::Debug for S3Settings {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("S3Settings")
+            .field("provider", &self.provider)
+            .field("endpoint", &self.endpoint)
+            .field("bucket", &self.bucket)
+            .field("prefix", &self.prefix)
+            .field("region", &self.region)
+            .field("path_style", &self.path_style)
+            .field("account_id", &self.account_id)
+            .field("jurisdiction", &self.jurisdiction)
+            .field("bucket_scoped", &self.bucket_scoped)
+            .field("public_base_url", &self.public_base_url)
+            .field("access_key", &self.access_key)
+            .field("secret_key", &redact_secret(&self.secret_key))
+            .field("session_token", &redact_secret(&self.session_token))
+            .field("operation", &self.operation)
+            .field("object_key", &self.object_key)
+            .finish()
+    }
 }
 
 fn default_s3_settings_region() -> String {
@@ -2083,7 +2235,7 @@ impl S3Settings {
 }
 
 /// Settings for a WebDAV request/browser tab.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WebDavSettings {
     #[serde(default)]
     pub preset: crate::storage::webdav::WebDavPreset,
@@ -2101,6 +2253,21 @@ pub struct WebDavSettings {
     pub target_path: String,
     #[serde(default = "default_webdav_xml_body")]
     pub xml_body: String,
+}
+
+impl std::fmt::Debug for WebDavSettings {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("WebDavSettings")
+            .field("preset", &self.preset)
+            .field("auth_mode", &self.auth_mode)
+            .field("username", &self.username)
+            .field("password", &redact_secret(&self.password))
+            .field("method", &self.method)
+            .field("depth", &self.depth)
+            .field("target_path", &self.target_path)
+            .field("xml_body", &self.xml_body)
+            .finish()
+    }
 }
 
 fn default_webdav_xml_body() -> String {
