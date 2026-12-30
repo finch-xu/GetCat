@@ -22,6 +22,16 @@ gpui_component:
       fr: "Tout remplacer"
       de: "Alle ersetzen"
       es: "Reemplazar todo"
+    Regular Expression:
+      ja: "正規表現"
+      fr: "Expression régulière"
+      de: "Regulärer Ausdruck"
+      es: "Expresión regular"
+    Invalid:
+      ja: "無効"
+      fr: "Invalide"
+      de: "Ungültig"
+      es: "No válido"
     Clear:
       fr: "Effacer"
       de: "Leeren"

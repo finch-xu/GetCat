@@ -68,7 +68,7 @@ pub fn goes_direct(url: &Url, proxy: &ProxySettings) -> bool {
         ProxyMode::Manual => hyper_util::client::proxy::matcher::Matcher::builder()
             .all(proxy.url.trim().to_string())
             .no(proxy.no_proxy.trim().to_string())
-            .build(),
+            .build_lossy(),
     };
     matcher.intercept(&uri).is_none()
 }

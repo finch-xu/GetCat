@@ -300,7 +300,7 @@ pub(crate) fn resolve_proxy_for_target(
             let matcher = hyper_util::client::proxy::matcher::Matcher::builder()
                 .all(proxy.url.trim().to_string())
                 .no(proxy.no_proxy.trim().to_string())
-                .build();
+                .build_lossy();
             if matcher.intercept(&uri).is_none() {
                 return Ok(None);
             }
