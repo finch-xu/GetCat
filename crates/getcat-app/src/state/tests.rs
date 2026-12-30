@@ -21367,3 +21367,55 @@ fn logo_and_rail_home_reset_to_clean_main_view_across_themes(cx: &mut TestAppCon
         assert!(ws.read(app).is_clean_main_view());
     });
 }
+
+#[gpui_kit::test]
+fn mislabeled_text_html_json_response_formats_pretty_and_preserves_raw(cx: &mut TestAppContext) {
+    use gpui_kit::component::dock::BasePanel as _;
+
+    let cx = init(cx);
+    let tab = new_tab(cx);
+    let raw_json = "{\n    \"code\":\"1\",\n    \"city\":\"北京\",\n    \"data\":[\n        {\"date\":\"\",\n        \"temperature\":\" ~ \"\n        }\n    ]\n}";
+    let body = BodyStore::in_memory(raw_json.as_bytes().to_vec());
+    let view = ResponseView::prepare(meta("text/html; charset=utf-8", body.len()), &body);
+
+    cx.update(|window, cx| {
+        tab.update(cx, |t, cx| {
+            let g = t.generation;
+            t.apply_outcome(g, Ok((body, view, None)), window, cx);
+            assert!(t.pretty);
+            let ResponseState::Done { view, .. } = &t.response else {
+                panic!("expected Done");
+            };
+            assert_eq!(view.kind, getcat_core::detect::ContentKind::Json);
+            assert_eq!(view.kind.editor_language(), "json");
+            let pretty_text = t.copy_target_text().expect("pretty body text");
+            assert!(pretty_text.contains("\n  \"code\": \"1\","));
+            assert!(pretty_text.contains("\n      \"date\": \"\","));
+            assert_eq!(
+                t.response_editor()
+                    .expect("A-tier editor")
+                    .read(cx)
+                    .text()
+                    .to_string(),
+                pretty_text
+            );
+
+            t.set_pretty(false, window, cx);
+            assert_eq!(t.copy_target_text().as_deref(), Some(raw_json));
+            assert_eq!(
+                t.response_editor()
+                    .expect("A-tier editor")
+                    .read(cx)
+                    .text()
+                    .to_string(),
+                raw_json
+            );
+
+            // Switch back to Pretty, dehydrate in background, and reactivate -> still JSON pretty.
+            t.set_pretty(true, window, cx);
+            t.set_active(false, window, cx);
+            t.set_active(true, window, cx);
+            assert_eq!(t.copy_target_text().as_deref(), Some(pretty_text.as_str()));
+        });
+    });
+}

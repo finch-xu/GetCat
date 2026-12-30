@@ -186,6 +186,7 @@ fn pretty_json_core<const INDEXED: bool>(
     input: &[u8],
     mut should_cancel: impl FnMut() -> bool,
 ) -> Option<(Vec<u8>, Vec<u32>, Option<usize>)> {
+    let input = input.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(input);
     let mut out: Vec<u8> = Vec::with_capacity(initial_capacity(input.len()));
     let mut tracker = if INDEXED {
         Some(LineTracker::new(input.len()))

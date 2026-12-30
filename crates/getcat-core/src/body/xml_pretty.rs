@@ -179,16 +179,22 @@ impl<'a> Tokenizer<'a> {
         }
 
         // Start or self-closing tag: <name ...>
-        let end = find_tag_end(rest);
-        let raw = &rest[..end];
-        let name = extract_tag_name(&raw[1..]);
-        if name.is_empty() {
+        // Per XML/HTML grammar, a start tag name must immediately follow `<` with a letter,
+        // `_`, or non-ASCII character (never whitespace such as `a < b`).
+        let starts_tag_name = rest[1..]
+            .chars()
+            .next()
+            .is_some_and(|c| c.is_ascii_alphabetic() || c == '_' || !c.is_ascii());
+        if !starts_tag_name {
             // Stray '<' that is not a valid tag; treat as plain text up to the next '<'.
             let next_lt = rest[1..].find('<').map(|rel| rel + 1).unwrap_or(rest.len());
             let text_raw = &rest[..next_lt];
             self.pos += next_lt;
             return Ok(Some(Token::Text { raw: text_raw }));
         }
+        let end = find_tag_end(rest);
+        let raw = &rest[..end];
+        let name = extract_tag_name(&raw[1..]);
 
         let is_self_closing = raw.ends_with("/>");
         if is_self_closing {
@@ -308,14 +314,36 @@ fn push_indent(out: &mut String, depth: usize) {
     out.push_str(&INDENT_SPACES[..spaces]);
 }
 
+fn contains_lt_cancellable(src: &str, should_cancel: &mut impl FnMut() -> bool) -> Option<bool> {
+    let bytes = src.as_bytes();
+    let mut offset = 0usize;
+    while offset < bytes.len() {
+        if offset > 0 && should_cancel() {
+            return None;
+        }
+        let end = (offset + CHECK_INTERVAL).min(bytes.len());
+        if memchr::memchr(b'<', &bytes[offset..end]).is_some() {
+            return Some(true);
+        }
+        offset = end;
+    }
+    Some(false)
+}
+
 fn format_markup(src: &str, should_cancel: &mut impl FnMut() -> bool) -> Option<String> {
+    if !contains_lt_cancellable(src, should_cancel)? {
+        return Some(src.to_string());
+    }
+
     let mut out = String::with_capacity(src.len().saturating_add(src.len() / 4));
     let mut tok = Tokenizer::new(src);
     let mut depth: usize = 0;
+    let mut saw_markup = false;
 
     while let Some(token) = tok.next_token(should_cancel).ok()? {
         match token {
             Token::StartTag { name, raw } => {
+                saw_markup = true;
                 push_indent(&mut out, depth);
                 out.push_str(raw);
                 if is_html_void_tag(name) {
@@ -373,6 +401,7 @@ fn format_markup(src: &str, should_cancel: &mut impl FnMut() -> bool) -> Option<
                 }
             }
             Token::EndTag { raw, .. } => {
+                saw_markup = true;
                 depth = depth.saturating_sub(1);
                 push_indent(&mut out, depth);
                 out.push_str(raw);
@@ -383,6 +412,7 @@ fn format_markup(src: &str, should_cancel: &mut impl FnMut() -> bool) -> Option<
             | Token::ProcessingInstruction { raw }
             | Token::Declaration { raw }
             | Token::RawElement { raw } => {
+                saw_markup = true;
                 push_indent(&mut out, depth);
                 out.push_str(raw);
             }
@@ -393,6 +423,10 @@ fn format_markup(src: &str, should_cancel: &mut impl FnMut() -> bool) -> Option<
                 }
             }
         }
+    }
+
+    if !saw_markup {
+        return Some(src.to_string());
     }
 
     Some(out)
@@ -507,5 +541,14 @@ mod tests {
         let doc = pretty_xml_to_text_doc(b"<a><b>1</b></a>");
         assert_eq!(doc.line_count(), 3);
         assert_eq!(doc.line(1), "  <b>1</b>");
+    }
+
+    #[test]
+    fn preserves_tagless_text_and_stray_angle_indentation_verbatim() {
+        let indented_json = "{\n    \"code\":\"1\",\n    \"data\":[\n        {\"date\":\"\",\n        \"temperature\":\" ~ \"\n        }\n    ]\n}";
+        assert_eq!(pretty_xml(indented_json.as_bytes()), indented_json);
+
+        let stray_angle_code = "if a < b:\n    return 1\n  else:\n    return 0";
+        assert_eq!(pretty_xml(stray_angle_code.as_bytes()), stray_angle_code);
     }
 }

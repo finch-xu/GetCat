@@ -127,6 +127,7 @@ impl JsonTable {
     /// Lightweight O(1) prefix sniff used during response preparation to decide whether to show
     /// the Table mode toggle without eagerly scanning or allocating up to 10,000 × 64 cells.
     pub fn may_be_table(bytes: &[u8]) -> bool {
+        let bytes = bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(bytes);
         if bytes.len() > PRETTY_AUTO_MAX_BYTES {
             return false;
         }
@@ -163,6 +164,7 @@ impl JsonTable {
         if should_cancel() {
             return None;
         }
+        let bytes = bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(bytes);
         // Fast reject: skip anything whose first non-whitespace byte is not '['.
         let Some(&first) = bytes.iter().find(|b| !b.is_ascii_whitespace()) else {
             return Some(None);
@@ -704,7 +706,7 @@ impl ResponseView {
             return None;
         }
         let head = body.head(SNIFF_LEN);
-        let kind = detect(meta.content_type.as_deref(), head);
+        let mut kind = detect(meta.content_type.as_deref(), head);
         let image_format = detect_image_format(meta.content_type.as_deref(), head);
         let header_rows: Arc<[(SharedString, SharedString)]> = meta
             .headers
@@ -735,6 +737,21 @@ impl ResponseView {
         match body.memory_bytes() {
             Some(bytes) => {
                 let is_sse = sse::is_sse(meta.content_type.as_deref());
+                // When detect() promoted a > SNIFF_LEN response from a non-JSON Content-Type
+                // based on its 8 KiB prefix, verify the full in-memory body is valid JSON so a
+                // JSON prefix followed by trailing markup/text reverts to the header's kind.
+                let header_only_kind = meta.content_type.as_deref().map(|ct| detect(Some(ct), b""));
+                if kind == ContentKind::Json
+                    && !is_sse
+                    && header_only_kind.is_some_and(|hk| hk != ContentKind::Json)
+                    && bytes.len() >= SNIFF_LEN
+                    && bytes.len() <= PRETTY_AUTO_MAX_BYTES
+                {
+                    let candidate = bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(&bytes);
+                    if !getcat_core::body::pretty::is_valid_json(candidate) {
+                        kind = header_only_kind.unwrap_or(ContentKind::Text);
+                    }
+                }
                 let is_json = kind == ContentKind::Json && !is_sse;
                 let is_markup = matches!(kind, ContentKind::Xml | ContentKind::Html) && !is_sse;
                 let image = image_format
@@ -748,7 +765,8 @@ impl ResponseView {
                 if is_json {
                     if bytes.len() <= PRETTY_AUTO_MAX_BYTES {
                         let pretty_doc = pretty_json_to_text_doc_with(&bytes, &mut should_cancel)?;
-                        let can_json_table = JsonTable::may_be_table(&bytes);
+                        let json_bytes = bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(&bytes);
+                        let can_json_table = JsonTable::may_be_table(json_bytes);
                         // Defer building `raw` (and its LineIndex) until Raw view is requested,
                         // and defer `JsonTable` extraction until the user opens Table mode.
                         Some(ResponseView {
@@ -1892,5 +1910,38 @@ mod tests {
         assert_eq!(tall_table.rows.len(), JSON_TABLE_MAX_ROWS);
         assert!(tall_table.truncated_rows);
         assert!(!tall_table.truncated_cols);
+    }
+
+    #[test]
+    fn mislabeled_html_and_plain_json_responses_prepare_as_json_with_pretty_and_raw() {
+        let raw_json = "{\n    \"code\":\"1\",\n    \"data\":[\n        {\"date\":\"\",\n        \"temperature\":\" ~ \"\n        }\n    ]\n}";
+        for ct in ["text/html; charset=utf-8", "text/plain"] {
+            let body = mem(raw_json.as_bytes());
+            let mut v = ResponseView::prepare(meta(Some(ct), body.len()), &body);
+            assert_eq!(v.kind, ContentKind::Json, "ct={ct}");
+            assert!(v.has_pretty(), "ct={ct}");
+            let pretty = v.pretty.as_ref().expect("pretty JSON doc").doc.text();
+            assert!(
+                pretty.contains("\n  \"code\": \"1\","),
+                "expected 2-space pretty JSON for {ct}, got:\n{pretty}"
+            );
+            assert_eq!(
+                v.ensure_raw(&body).expect("raw doc").doc.text(),
+                raw_json,
+                "raw must preserve untouched server indentation for {ct}"
+            );
+        }
+
+        // > SNIFF_LEN payload under text/html starting with valid JSON prefix followed by HTML
+        // must revert to Html rather than staying Json.
+        let mut mixed = String::from("{\"pad\":\"");
+        mixed.push_str(&"x".repeat(SNIFF_LEN + 1024));
+        mixed.push_str("\"}<html><body>trailing</body></html>");
+        let mixed_body = mem(mixed.as_bytes());
+        let mixed_view = ResponseView::prepare(
+            meta(Some("text/html; charset=utf-8"), mixed_body.len()),
+            &mixed_body,
+        );
+        assert_eq!(mixed_view.kind, ContentKind::Html);
     }
 }

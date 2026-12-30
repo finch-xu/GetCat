@@ -365,17 +365,80 @@ fn parse_svg_length(raw: &str) -> Option<u32> {
     }
 }
 
+fn strip_utf8_bom_and_ws(bytes: &[u8]) -> &[u8] {
+    let bytes = bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(bytes);
+    let start = bytes
+        .iter()
+        .position(|b| !b.is_ascii_whitespace())
+        .unwrap_or(bytes.len());
+    &bytes[start..]
+}
+
+/// Checks whether `sample` (capped to [`SNIFF_LEN`]) is a JSON object or array payload, used to
+/// rescue JSON responses mislabeled by servers as `text/html`, `text/plain`, or `*/xml`.
+///
+/// Only `{...}` and `[...]` containers qualify (bare scalars like `42` or `true` under
+/// `text/plain` remain plain text). Complete samples (`< SNIFF_LEN`) must pass full
+/// zero-allocation `serde_json` validation so log lines such as `[INFO] started` are never
+/// misclassified; truncated `SNIFF_LEN` prefixes must parse cleanly with no syntax error prior to
+/// EOF (`Category::Eof`) after consuming at least one valid inner token start.
+fn looks_like_json_container(sample: &[u8]) -> bool {
+    let is_truncated = sample.len() >= SNIFF_LEN;
+    let capped = &sample[..sample.len().min(SNIFF_LEN)];
+    if capped.contains(&0) {
+        return false;
+    }
+    let trimmed = strip_utf8_bom_and_ws(capped);
+    let Some(&open) = trimmed.first() else {
+        return false;
+    };
+    if open != b'{' && open != b'[' {
+        return false;
+    }
+    if !is_truncated {
+        return crate::body::pretty::is_valid_json(trimmed);
+    }
+    let prefix = crate::body::text::trim_partial_utf8(trimmed);
+    let Some(&second) = prefix
+        .get(1..)
+        .and_then(|rest| rest.iter().find(|b| !b.is_ascii_whitespace()))
+    else {
+        return false;
+    };
+    let plausible_second = match open {
+        b'{' => matches!(second, b'"' | b'}'),
+        b'[' => matches!(
+            second,
+            b'{' | b'[' | b'"' | b']' | b'-' | b'0'..=b'9' | b't' | b'f' | b'n'
+        ),
+        _ => false,
+    };
+    if !plausible_second {
+        return false;
+    }
+    match serde_json::from_slice::<serde::de::IgnoredAny>(prefix) {
+        Ok(_) => true,
+        Err(err) => err.classify() == serde_json::error::Category::Eof,
+    }
+}
+
 pub fn detect(content_type: Option<&str>, sample: &[u8]) -> ContentKind {
     if let Some(ct) = content_type {
         let lower = ct.to_ascii_lowercase();
         let mime = lower.split(';').next().unwrap_or("").trim();
-        if mime == "text/html" || mime == "application/xhtml+xml" {
-            return ContentKind::Html;
-        }
         if mime.ends_with("/json") || mime.ends_with("+json") {
             return ContentKind::Json;
         }
+        if mime == "text/html" || mime == "application/xhtml+xml" {
+            if looks_like_json_container(sample) {
+                return ContentKind::Json;
+            }
+            return ContentKind::Html;
+        }
         if mime.ends_with("/xml") || mime.ends_with("+xml") {
+            if matches!(mime, "text/xml" | "application/xml") && looks_like_json_container(sample) {
+                return ContentKind::Json;
+            }
             return ContentKind::Xml;
         }
         if mime.starts_with("text/")
@@ -384,6 +447,9 @@ pub fn detect(content_type: Option<&str>, sample: &[u8]) -> ContentKind {
                 "application/javascript" | "application/x-www-form-urlencoded"
             )
         {
+            if mime == "text/plain" && looks_like_json_container(sample) {
+                return ContentKind::Json;
+            }
             return ContentKind::Text;
         }
         if mime.starts_with("image/")
@@ -418,12 +484,12 @@ fn sniff(sample: &[u8]) -> ContentKind {
         Err(e) if e.error_len().is_none() => {}
         Err(_) => return ContentKind::Binary,
     }
-    let first = sample.iter().copied().find(|b| !b.is_ascii_whitespace());
-    match first {
+    let trimmed = strip_utf8_bom_and_ws(sample);
+    match trimmed.first().copied() {
         Some(b'{') | Some(b'[') => ContentKind::Json,
         Some(b'<') => {
             let head =
-                String::from_utf8_lossy(&sample[..sample.len().min(256)]).to_ascii_lowercase();
+                String::from_utf8_lossy(&trimmed[..trimmed.len().min(256)]).to_ascii_lowercase();
             if head.contains("<html") || head.contains("<!doctype html") {
                 ContentKind::Html
             } else {
@@ -495,6 +561,74 @@ mod tests {
         s.extend_from_slice(&"é".as_bytes()[..1]);
         assert_eq!(detect(None, &s), ContentKind::Text);
         assert_eq!(detect(None, b""), ContentKind::Text);
+    }
+
+    #[test]
+    fn rescues_valid_json_containers_under_mislabeled_text_or_markup_headers() {
+        assert_eq!(
+            detect(
+                Some("text/html; charset=utf-8"),
+                "{\"code\":\"1\",\"city\":\"北京\"}".as_bytes()
+            ),
+            ContentKind::Json
+        );
+        assert_eq!(
+            detect(Some("application/xhtml+xml"), b"  [\n  {\"id\": 1}\n]"),
+            ContentKind::Json
+        );
+        assert_eq!(
+            detect(Some("text/plain; charset=utf-8"), br#"{"ok":true}"#),
+            ContentKind::Json
+        );
+        assert_eq!(
+            detect(Some("application/xml"), br#"{"error":"bad header"}"#),
+            ContentKind::Json
+        );
+        assert_eq!(detect(Some("text/xml"), br#"[{"a":1}]"#), ContentKind::Json);
+        assert_eq!(
+            detect(Some("text/html"), b"\xEF\xBB\xBF{\"a\":1}"),
+            ContentKind::Json
+        );
+        assert_eq!(detect(None, b"\xEF\xBB\xBF{\"a\":1}"), ContentKind::Json);
+
+        // Large valid JSON (> SNIFF_LEN) with multi-byte UTF-8 straddling the SNIFF_LEN cut.
+        let mut big = String::from("{\"prefix\":\"");
+        big.push_str(&"a".repeat(SNIFF_LEN - big.len() - 1));
+        big.push_str("北京\",\"tail\":true}");
+        assert!(big.len() > SNIFF_LEN);
+        assert_eq!(
+            detect(
+                Some("text/html; charset=utf-8"),
+                &big.as_bytes()[..SNIFF_LEN]
+            ),
+            ContentKind::Json
+        );
+
+        // Negative cases that must NOT be misclassified as JSON.
+        assert_eq!(
+            detect(Some("text/plain"), b"[INFO] 2026-12-30 server started\n"),
+            ContentKind::Text
+        );
+        let mut big_log = String::from("[2026-12-30 12:00:00] INFO server started\n");
+        while big_log.len() <= SNIFF_LEN {
+            big_log.push_str("[2026-12-30 12:00:01] INFO heartbeat ok\n");
+        }
+        assert_eq!(
+            detect(Some("text/plain"), &big_log.as_bytes()[..SNIFF_LEN]),
+            ContentKind::Text
+        );
+        assert_eq!(
+            detect(Some("text/html"), b"{not valid json}"),
+            ContentKind::Html
+        );
+        assert_eq!(detect(Some("text/plain"), b"42"), ContentKind::Text);
+        assert_eq!(detect(Some("text/plain"), b"true"), ContentKind::Text);
+        assert_eq!(detect(Some("text/markdown"), b"[1]"), ContentKind::Text);
+        assert_eq!(
+            detect(Some("application/javascript"), b"[1, 2]"),
+            ContentKind::Text
+        );
+        assert_eq!(detect(Some("text/csv"), b"[1, 2]"), ContentKind::Text);
     }
 
     #[test]
