@@ -396,17 +396,42 @@ fn ui_fonts(cx: &mut App) -> &UiFonts {
 
 struct EditorFonts {
     default_family: SharedString,
-    system_family: SharedString,
+    system_family: OnceCell<SharedString>,
     families: OnceCell<Vec<String>>,
 }
 
 impl Global for EditorFonts {}
 
+const PLATFORM_MONO_CANDIDATES: &[&str] = if cfg!(target_os = "macos") {
+    &["Menlo", "Monaco", "Courier New"]
+} else if cfg!(target_os = "windows") {
+    &["Consolas", "Cascadia Mono", "Courier New"]
+} else {
+    &[
+        "DejaVu Sans Mono",
+        "Noto Sans Mono",
+        "Liberation Mono",
+        "Ubuntu Mono",
+    ]
+};
+
+/// Picks the first installed platform-native monospace family via `all_font_names`, avoiding
+/// `resolve_font` probes on uninstalled or nonexistent sentinel families.
+fn detect_system_mono_family(text: &TextSystem) -> SharedString {
+    let installed = text.all_font_names();
+    PLATFORM_MONO_CANDIDATES
+        .iter()
+        .copied()
+        .find(|cand| installed.iter().any(|name| name == cand))
+        .unwrap_or(DEFAULT_EDITOR_FONT_FAMILY)
+        .into()
+}
+
 fn editor_fonts(cx: &mut App) -> &EditorFonts {
     if !cx.has_global::<EditorFonts>() {
         cx.set_global(EditorFonts {
             default_family: DEFAULT_EDITOR_FONT_FAMILY.into(),
-            system_family: cx.theme().mono_font_family.clone(),
+            system_family: OnceCell::new(),
             families: OnceCell::new(),
         });
     }
@@ -613,13 +638,24 @@ fn is_available_editor_font(family: &str, cx: &mut App) -> bool {
 }
 
 pub(crate) fn apply_editor_font(family: Option<&str>, size: u32, cx: &mut App) {
+    let text = cx.text_system().clone();
     let (default_family, system_family) = {
         let fonts = editor_fonts(cx);
-        (fonts.default_family.clone(), fonts.system_family.clone())
+        let sys = if family == Some(SYSTEM_EDITOR_FONT_FAMILY) {
+            Some(
+                fonts
+                    .system_family
+                    .get_or_init(|| detect_system_mono_family(&text))
+                    .clone(),
+            )
+        } else {
+            None
+        };
+        (fonts.default_family.clone(), sys)
     };
     let family = match family {
         None | Some(DEFAULT_EDITOR_FONT_FAMILY) => default_family,
-        Some(SYSTEM_EDITOR_FONT_FAMILY) => system_family,
+        Some(SYSTEM_EDITOR_FONT_FAMILY) => system_family.unwrap_or(default_family),
         Some(other) if is_available_editor_font(other, cx) => other.to_owned().into(),
         Some(_) => default_family,
     };
@@ -710,19 +746,41 @@ pub(crate) fn apply_ui_font(family: Option<&str>, size: u32, cx: &mut App) {
     });
 }
 
+/// Registers bundled UI/editor fonts and seeds `Theme` font families before `gpui_kit::init`.
+///
+/// `gpui_component::theme::init` synchronously runs `resolve_default_mono_font` whenever
+/// `Theme::mono_font_family` still equals the platform default (`Menlo` / `Consolas` /
+/// `DejaVu Sans Mono`), which probes a nonexistent sentinel font
+/// (`"gpui-kit-font-that-is-not-installed"`) and triggers a noisy `WARN gpui::text_system`
+/// log on every launch. Seeding our bundled families up front skips both startup font probes.
+pub fn pre_init(cx: &mut App) {
+    crate::assets::ensure_bundled_fonts_registered(cx);
+    if !cx.has_global::<Theme>() {
+        let mut theme = Theme::default();
+        theme.font_family = DEFAULT_UI_FONT_FAMILY.into();
+        theme.font_size = px(16.);
+        theme.mono_font_family = DEFAULT_EDITOR_FONT_FAMILY.into();
+        cx.set_global(theme);
+    }
+}
+
 /// Loads all GetCat color schemes into `ThemeRegistry` and activates the default scheme.
 ///
 /// Must be called after `gpui_kit::init`. Failures only log and fall back to the default
 /// gpui-component theme so the app remains usable.
 pub fn install(cx: &mut App) {
-    // Capture the OS-resolved default monospace family before switching to bundled fonts so
-    // users can opt back into their native monospace font from Settings.
-    let system_mono_family = cx.theme().mono_font_family.clone();
-    crate::assets::register_bundled_fonts(cx);
+    crate::assets::ensure_bundled_fonts_registered(cx);
+    if Theme::global(cx).light_theme.name.is_empty() {
+        let default_light = ThemeRegistry::global(cx).default_light_theme().clone();
+        let default_dark = ThemeRegistry::global(cx).default_dark_theme().clone();
+        let theme = Theme::global_mut(cx);
+        theme.light_theme = default_light;
+        theme.dark_theme = default_dark;
+    }
     if !cx.has_global::<EditorFonts>() {
         cx.set_global(EditorFonts {
             default_family: DEFAULT_EDITOR_FONT_FAMILY.into(),
-            system_family: system_mono_family,
+            system_family: OnceCell::new(),
             families: OnceCell::new(),
         });
     }
@@ -869,7 +927,7 @@ mod tests {
             assert_eq!(default_family, DEFAULT_EDITOR_FONT_FAMILY);
             cx.set_global(EditorFonts {
                 default_family: default_family.clone(),
-                system_family: "System Mono".into(),
+                system_family: OnceCell::from(SharedString::from("System Mono")),
                 families: OnceCell::from(vec!["Example Mono".to_owned()]),
             });
 
@@ -1438,6 +1496,41 @@ mod tests {
 
             // Restore defaults.
             accessibility::apply_snapshot(SystemAccessibility::default(), cx);
+        });
+    }
+
+    #[test]
+    fn detect_system_mono_family_never_probes_missing_fonts() {
+        let text = TextSystem::new(Arc::new(StubTextSystem));
+        // StubTextSystem does not advertise any platform default monospace candidate, so detection
+        // must fall back cleanly to our bundled editor font without resolving missing families.
+        assert_eq!(
+            detect_system_mono_family(&text),
+            SharedString::from(DEFAULT_EDITOR_FONT_FAMILY)
+        );
+    }
+
+    #[gpui_kit::test]
+    fn pre_init_before_gpui_kit_init_preserves_bundled_fonts_and_themes(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            pre_init(cx);
+            assert_eq!(cx.theme().font_family, DEFAULT_UI_FONT_FAMILY);
+            assert_eq!(cx.theme().mono_font_family, DEFAULT_EDITOR_FONT_FAMILY);
+
+            gpui_kit::init(cx);
+            assert_eq!(cx.theme().font_family, DEFAULT_UI_FONT_FAMILY);
+            assert_eq!(cx.theme().mono_font_family, DEFAULT_EDITOR_FONT_FAMILY);
+
+            install(cx);
+            assert_eq!(cx.theme().font_family, DEFAULT_UI_FONT_FAMILY);
+            assert_eq!(cx.theme().mono_font_family, DEFAULT_EDITOR_FONT_FAMILY);
+            assert!(!cx.theme().light_theme.name.is_empty());
+            assert!(!cx.theme().dark_theme.name.is_empty());
+
+            // Switching to System Monospace resolves lazily without panicking.
+            apply_editor_font(Some(SYSTEM_EDITOR_FONT_FAMILY), 14, cx);
+            assert_eq!(cx.theme().mono_font_size, px(14.));
+            assert!(!cx.theme().mono_font_family.is_empty());
         });
     }
 }

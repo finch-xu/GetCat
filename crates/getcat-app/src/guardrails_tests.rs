@@ -846,6 +846,19 @@ fn no_focus_fragile_window_action_dispatch_or_sheet_builder_reentrancy() {
         );
     }
 
+    // 4. `main()` must seed bundled Theme font families before `gpui_kit::init(cx)` so
+    //    `gpui-component` does not probe its nonexistent sentinel font at startup.
+    if let Some(main_pos) = main_rs.find("fn main()") {
+        let end = main_rs.ceil_char_boundary((main_pos + 1200).min(main_rs.len()));
+        let body = &main_rs[main_pos..end];
+        let pre_init_pos = body.find("theme::pre_init(cx)");
+        let kit_init_pos = body.find("gpui_kit::init(cx)");
+        assert!(
+            matches!((pre_init_pos, kit_init_pos), (Some(a), Some(b)) if a < b),
+            "main() must call theme::pre_init(cx) before gpui_kit::init(cx)"
+        );
+    }
+
     assert!(
         violations.is_empty(),
         "GPUI focus/re-entrancy guardrail violations:\n{}",

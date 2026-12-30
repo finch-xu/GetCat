@@ -115,6 +115,7 @@ fn main() {
     app.on_reopen(reopen_main_window);
     app.run(|cx| {
         i18n::init();
+        theme::pre_init(cx);
         gpui_kit::init(cx);
         cx.set_app_identity(brand::APP_ID, brand::APP_NAME);
         shortcuts::init(cx);

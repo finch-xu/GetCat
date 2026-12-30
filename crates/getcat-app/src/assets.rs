@@ -149,6 +149,11 @@ pub const BUNDLED_FONTS: &[&[u8]] = &[
     include_bytes!("../assets/fonts/JetBrainsMonoNL-Italic.ttf"),
 ];
 
+/// Marker global preventing duplicate registration of bundled fonts within the same `App`.
+struct BundledFontsRegistered;
+
+impl gpui_kit::Global for BundledFontsRegistered {}
+
 /// Registers all bundled fonts with GPUI's `TextSystem`.
 ///
 /// Safe to call repeatedly across tests; logs on failure without aborting startup.
@@ -160,6 +165,15 @@ pub fn register_bundled_fonts(cx: &App) {
     if let Err(err) = cx.text_system().add_fonts(fonts) {
         tracing::error!("Failed to register bundled fonts: {err}");
     }
+}
+
+/// Ensures bundled fonts are registered at most once per `App`.
+pub fn ensure_bundled_fonts_registered(cx: &mut App) {
+    if cx.has_global::<BundledFontsRegistered>() {
+        return;
+    }
+    cx.set_global(BundledFontsRegistered);
+    register_bundled_fonts(cx);
 }
 
 pub struct AppAssets;

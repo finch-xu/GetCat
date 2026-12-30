@@ -139,8 +139,14 @@ str0m = { version = "0.26.0", default-features = false, features = ["aws-lc-rs"]
 [profile.dev]
 debug = "limited"
 
-# 开发构建里只给渲染 / 文本 / 组件这一层开优化（官方 installation 文档的推荐清单 + 我们额外的 tree-sitter / ropey）
+# Optimize external dependencies at opt-level = 1 in dev/test builds while keeping
+# workspace crates at opt-level = 0 for fast incremental builds and full debugger fidelity
+# (with panic = "unwind" preserved for `catch_unwind` in bridge.rs). At opt-level = 0
+# across ~350 dependencies, unsimplified DWARF CFI frames push macOS Mach-O
+# `__TEXT,__eh_frame` past Apple ld's 16 MiB (24-bit) compact-unwind offset limit.
+# Hot rendering / text / component crates stay at opt-level = 3 below.
 [profile.dev.package]
+"*" = { opt-level = 1 }
 gpui = { opt-level = 3 }
 gpui_platform = { opt-level = 3 }
 gpui-macros = { opt-level = 3 }
