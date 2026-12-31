@@ -1459,27 +1459,6 @@ mcp:
   success_ms: 成功 · %{ms} ms
   status_failed: 连接失败
   version_aria: 协议版本：%{version}
-model_compare:
-  title: 模型对比
-  hint: 把同一段提示同时发给多个已保存的大模型请求。在各请求的正文里用 {{prompt}} 标出提示的位置。
-  pick: 已保存的请求（选 2–%{max} 个）
-  no_saved: 还没有已保存的请求
-  max_columns: 最多对比 %{max} 个请求
-  need_two: 至少选两个请求
-  prompt: 提示
-  run: 运行
-  stop: 停止
-  idle: 尚未运行
-  waiting: 等待首个 token…
-  no_text: 响应里没有识别出文本
-  ttft: 首 token 时间
-  duration: 总耗时
-  tokens: Token 输入 / 输出
-  throughput: 吞吐
-  cost: 估算成本
-  price_in: "%{name} 每百万输入 token 的价格"
-  price_out: "%{name} 每百万输出 token 的价格"
-  price_hint: 每百万 token 单价：输入 · 输出
 info:
   remote_addr: 远端地址
   final_url: 最终 URL

@@ -1459,27 +1459,6 @@ mcp:
   success_ms: OK · %{ms} ms
   status_failed: Échec de la connexion
   version_aria: "Version du protocole : %{version}"
-model_compare:
-  title: Comparer les modèles
-  hint: Envoie une même invite à plusieurs requêtes LLM enregistrées. Placez {{prompt}} dans le corps de chaque requête à l'endroit voulu.
-  pick: Requêtes enregistrées (choisissez 2 à %{max})
-  no_saved: Aucune requête enregistrée
-  max_columns: Au plus %{max} requêtes peuvent être comparées
-  need_two: Choisissez au moins deux requêtes
-  prompt: Invite
-  run: Lancer
-  stop: Arrêter
-  idle: Pas encore lancé
-  waiting: En attente du premier jeton…
-  no_text: Aucun texte reconnu dans la réponse
-  ttft: Délai du premier jeton
-  duration: Durée totale
-  tokens: Jetons entrée / sortie
-  throughput: Débit
-  cost: Coût estimé
-  price_in: Prix par million de jetons en entrée pour %{name}
-  price_out: Prix par million de jetons en sortie pour %{name}
-  price_hint: "Prix par million de jetons : entrée · sortie"
 info:
   remote_addr: Adresse distante
   final_url: URL finale

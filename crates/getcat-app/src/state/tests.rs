@@ -12124,246 +12124,6 @@ fn tool_rail_has_no_mcp_entry() {
     assert!(ToolSection::ALL.iter().all(|s| !s.title().contains("MCP")));
 }
 
-/// 只应答一次的 HTTP 服务器：返回给定的 Content-Type 与正文，并把收到的请求正文发回给测试
-fn fake_llm_server(
-    content_type: &'static str,
-    body: &'static str,
-) -> (String, std::sync::mpsc::Receiver<String>) {
-    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    let addr = listener.local_addr().unwrap();
-    let (tx, rx) = std::sync::mpsc::channel();
-    std::thread::spawn(move || {
-        let Ok((mut stream, _)) = listener.accept() else {
-            return;
-        };
-        let mut buf = Vec::new();
-        let mut chunk = [0u8; 4096];
-        loop {
-            if let Some(end) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
-                let head = String::from_utf8_lossy(&buf[..end]).to_lowercase();
-                let len: usize = head
-                    .lines()
-                    .find_map(|l| l.strip_prefix("content-length:"))
-                    .and_then(|v| v.trim().parse().ok())
-                    .unwrap_or(0);
-                if buf.len() >= end + 4 + len {
-                    let _ = tx.send(String::from_utf8_lossy(&buf[end + 4..end + 4 + len]).into());
-                    break;
-                }
-            }
-            match stream.read(&mut chunk) {
-                Ok(0) | Err(_) => return,
-                Ok(n) => buf.extend_from_slice(&chunk[..n]),
-            }
-        }
-        let resp = format!(
-            "HTTP/1.1 200 OK\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
-            body.len()
-        );
-        let _ = stream.write_all(resp.as_bytes());
-    });
-    (format!("http://{addr}/v1/chat"), rx)
-}
-
-#[gpui_kit::test]
-fn model_compare_runs_requests_in_parallel(cx: &mut TestAppContext) {
-    use crate::ui::model_compare_sheet::{ColumnRun, ModelCompareSheet};
-    use getcat_core::model::SavedRequest;
-    cx.executor().allow_parking();
-    let cx = init(cx);
-    let (sse_url, sse_seen) = fake_llm_server(
-        "text/event-stream",
-        "data: {\"choices\":[{\"delta\":{\"content\":\"Hi\"}}]}\n\ndata: {\"choices\":[],\"usage\":{\"prompt_tokens\":4,\"completion_tokens\":2}}\n\ndata: [DONE]\n\n",
-    );
-    let (json_url, json_seen) = fake_llm_server(
-        "application/json",
-        r#"{"content":[{"type":"text","text":"Hello"}],"usage":{"input_tokens":5,"output_tokens":3}}"#,
-    );
-    let saved = |name: &str, url: String| {
-        SavedRequest::new(
-            name,
-            RequestDraft {
-                method: Method::Post,
-                url,
-                body: BodyKind::Raw {
-                    format: RawFormat::Json,
-                    text: r#"{"messages":[{"role":"user","content":"{{prompt}}"}]}"#.into(),
-                },
-                ..Default::default()
-            },
-        )
-    };
-    let a = saved("gpt", sse_url);
-    let b = saved("claude", json_url);
-    let (ida, idb) = (a.id, b.id);
-    let sheet = cx.update(|window, cx| cx.new(|cx| ModelCompareSheet::new(window, cx)));
-    cx.update(|window, cx| {
-        sheet.update(cx, |s, cx| {
-            s.refresh(&[a, b], window, cx);
-            s.toggle(ida, window, cx);
-            s.toggle(idb, window, cx);
-            s.prompt
-                .update(cx, |p, cx| p.set_value("say \"hi\"\nnow", window, cx));
-            s.run(cx);
-        })
-    });
-    wait_until(cx, |cx| {
-        cx.read(|app| {
-            sheet
-                .read(app)
-                .columns
-                .iter()
-                .all(|c| !matches!(c.run, ColumnRun::Idle | ColumnRun::Running { .. }))
-        })
-    });
-    // 带引号与换行的提示按 JSON 转义插入：请求体仍是合法 JSON，内容就是原提示
-    for seen in [sse_seen, json_seen] {
-        let body: serde_json::Value = serde_json::from_str(&seen.try_recv().unwrap()).unwrap();
-        assert_eq!(body["messages"][0]["content"], "say \"hi\"\nnow");
-    }
-    cx.read(|app| {
-        let cols = &sheet.read(app).columns;
-        assert_eq!(cols.len(), 2);
-        let ColumnRun::Done { metrics, status } = &cols[0].run else {
-            panic!("{:?}", cols[0].run)
-        };
-        assert_eq!(*status, 200);
-        assert_eq!(metrics.text, "Hi");
-        assert!(metrics.ttft_ms.is_some());
-        assert_eq!(metrics.output_tokens, Some(2));
-        let ColumnRun::Done { metrics, .. } = &cols[1].run else {
-            panic!("{:?}", cols[1].run)
-        };
-        assert_eq!(metrics.text, "Hello");
-        assert_eq!(metrics.ttft_ms, None);
-        assert_eq!(metrics.input_tokens, Some(5));
-    });
-    // 价格填上后能估成本
-    cx.update(|window, cx| {
-        sheet.update(cx, |s, cx| {
-            let col = &s.columns[1];
-            col.price_in
-                .update(cx, |i, cx| i.set_value("1000000", window, cx));
-            col.price_out
-                .update(cx, |i, cx| i.set_value("0", window, cx));
-        })
-    });
-    cx.read(|app| {
-        let s = sheet.read(app);
-        assert_eq!(s.column_cost(1, app), Some(5.0));
-    });
-    cx.update(|window, cx| window.blur(cx));
-    let element = sheet.clone();
-    cx.draw(point(px(0.), px(0.)), size(px(900.), px(800.)), |_, _| {
-        element.into_any_element()
-    });
-}
-
-/// 绑定后从不 accept 也不关闭的端口：连接停在 backlog 里，请求一直挂着（可反复连）
-#[allow(clippy::mem_forget)]
-fn blackhole_server() -> String {
-    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    let addr = listener.local_addr().unwrap();
-    std::mem::forget(listener);
-    format!("http://{addr}/")
-}
-
-#[gpui_kit::test]
-fn closing_model_compare_abandons_requests(cx: &mut TestAppContext) {
-    use crate::ui::model_compare_sheet::ColumnRun;
-    use getcat_core::model::SavedRequest;
-    cx.executor().allow_parking();
-    init_globals(cx);
-    let a = SavedRequest::new(
-        "a",
-        RequestDraft {
-            url: blackhole_server(),
-            ..Default::default()
-        },
-    );
-    let b = SavedRequest::new(
-        "b",
-        RequestDraft {
-            url: blackhole_server(),
-            ..Default::default()
-        },
-    );
-    let ids = [a.id, b.id];
-    let slot: Rc<RefCell<Option<Entity<Workspace>>>> = Rc::new(RefCell::new(None));
-    let slot_for_root = slot.clone();
-    let (_, cx) = cx.add_window_view(move |window, cx| {
-        let loaded = getcat_core::store::Loaded {
-            requests: vec![a, b],
-            ..Default::default()
-        };
-        let ws = cx.new(|cx| Workspace::restore(loaded, window, cx));
-        *slot_for_root.borrow_mut() = Some(ws.clone());
-        Root::new(ws, window, cx)
-    });
-    let ws = slot.borrow_mut().take().unwrap();
-    cx.update(|window, cx| {
-        ws.update(cx, |ws, cx| {
-            ws.open_tool_section(ToolSection::ModelCompare, window, cx);
-            let sheet = ws.model_compare_sheet.as_ref().unwrap().clone();
-            sheet.update(cx, |s, cx| {
-                for id in ids {
-                    s.toggle(id, window, cx);
-                }
-                s.run(cx);
-            });
-        })
-    });
-    let sheet = cx.read(|app| ws.read(app).model_compare_sheet.as_ref().unwrap().clone());
-    cx.read(|app| assert!(sheet.read(app).is_running()));
-    // 再点一次图标 = 收起抽屉：在途请求被放弃
-    cx.update(|window, cx| {
-        ws.update(cx, |ws, cx| {
-            ws.open_tool_section(ToolSection::ModelCompare, window, cx)
-        })
-    });
-    cx.run_until_parked();
-    cx.read(|app| {
-        let s = sheet.read(app);
-        assert!(!s.is_running());
-        assert!(s.columns.iter().all(|c| matches!(c.run, ColumnRun::Idle)));
-    });
-
-    // 运行中直接点另一个工具（抽屉换内容，不经过收起）：同样放弃
-    cx.update(|window, cx| {
-        ws.update(cx, |ws, cx| {
-            ws.open_tool_section(ToolSection::ModelCompare, window, cx);
-            ws.model_compare_sheet
-                .as_ref()
-                .unwrap()
-                .update(cx, |s, cx| s.run(cx));
-        })
-    });
-    cx.read(|app| assert!(sheet.read(app).is_running()));
-    cx.update(|window, cx| {
-        ws.update(cx, |ws, cx| {
-            ws.open_tool_section(ToolSection::Cookies, window, cx)
-        })
-    });
-    cx.run_until_parked();
-    cx.read(|app| assert!(!sheet.read(app).is_running()));
-
-    // Esc 关闭抽屉（走 Sheet 的 on_close）：同样放弃
-    cx.update(|window, cx| {
-        ws.update(cx, |ws, cx| {
-            ws.open_tool_section(ToolSection::ModelCompare, window, cx);
-            ws.model_compare_sheet
-                .as_ref()
-                .unwrap()
-                .update(cx, |s, cx| s.run(cx));
-        })
-    });
-    cx.run_until_parked();
-    cx.read(|app| assert!(sheet.read(app).is_running()));
-    cx.simulate_keystrokes("escape");
-    cx.run_until_parked();
-    cx.read(|app| assert!(!sheet.read(app).is_running()));
-}
-
 /// 一份完整的网络诊断数据：多跳时间轴、TLS 参数、主动检测结果与实际发出的请求，
 /// 「基本信息」「高级信息」与展开 / 折叠的时间轴都要能画出来。
 #[gpui_kit::test]
@@ -15720,7 +15480,6 @@ fn workspace_sheets_and_palette_are_lazy_until_opened(cx: &mut TestAppContext) {
         assert!(w.cookies_sheet.is_none());
         assert!(w.compare_sheet.is_none());
         assert!(w.runner_sheet.is_none());
-        assert!(w.model_compare_sheet.is_none());
         assert!(w.palette.is_none());
         assert_eq!(w.running_activity_count(app), 0);
         assert!(w.running_activities(app).is_empty());
@@ -15746,7 +15505,6 @@ fn workspace_sheets_and_palette_are_lazy_until_opened(cx: &mut TestAppContext) {
         assert!(w.cookies_sheet.is_none());
         assert!(w.compare_sheet.is_none());
         assert!(w.runner_sheet.is_none());
-        assert!(w.model_compare_sheet.is_none());
         assert!(w.palette.is_none());
     });
 
@@ -19622,7 +19380,7 @@ fn workspace_switch_isolates_runner_schedules_and_drawers(cx: &mut TestAppContex
     });
     visual_cx.run_until_parked();
 
-    let (token_a_before_switch, sched_id, req_a_id, runner_entity, compare_sheet, mock_sheet) =
+    let (token_a_before_switch, sched_id, req_a_id, runner_entity, mock_sheet) =
         visual_cx.update(|window, cx| {
             let folder_id = ws
                 .update(cx, |w, cx| w.create_folder(None, "Folder A", cx))
@@ -19693,7 +19451,7 @@ fn workspace_switch_isolates_runner_schedules_and_drawers(cx: &mut TestAppContex
             let schedules = ws.read(cx).schedules.clone();
             let sched_id = schedules.update(cx, |s, cx| s.create_task(sched, cx));
 
-            // Open Runner, ModelCompare, and MockProxy drawers and populate Workspace A state.
+            // Open Runner and MockProxy drawers and populate Workspace A state.
             let runner_sheet = ws.update(cx, |w, cx| w.ensure_runner_sheet(window, cx));
             let runner_state = runner_sheet.read(cx).state.clone();
             let saved = ws.read(cx).saved().to_vec();
@@ -19704,16 +19462,9 @@ fn workspace_switch_isolates_runner_schedules_and_drawers(cx: &mut TestAppContex
                 assert!(r.is_running(), "runner should start in Workspace A");
             });
 
-            let compare = ws.update(cx, |w, cx| w.ensure_model_compare_sheet(window, cx));
-            compare.update(cx, |c, cx| {
-                c.refresh(&saved, window, cx);
-                c.toggle(req_id, window, cx);
-                assert_eq!(c.columns.len(), 1);
-            });
-
             let mock = ws.update(cx, |w, cx| w.ensure_mock_proxy_sheet(window, cx));
             let token_a = workspaces::current_token(cx);
-            (token_a, sched_id, req_id, runner_state, compare, mock)
+            (token_a, sched_id, req_id, runner_state, mock)
         });
 
     // Switch A -> B while runner is in flight.
@@ -19731,10 +19482,6 @@ fn workspace_switch_isolates_runner_schedules_and_drawers(cx: &mut TestAppContex
         assert!(
             !runner_entity.read(cx).is_running(),
             "runner must be stopped on workspace switch"
-        );
-        assert!(
-            compare_sheet.read(cx).columns.is_empty(),
-            "model compare drawer must clear previous workspace columns"
         );
         assert!(!mock_sheet.read(cx).is_any_running());
 
@@ -20189,17 +19936,14 @@ fn mock_proxy_sheet_enforces_byte_budget_and_syncs_saved_markers_on_eviction(
     });
 }
 
-#[gpui_kit::test]
-fn protocol_buffers_enforce_byte_budgets_and_model_compare_prunes_deleted_caches(
-    cx: &mut TestAppContext,
-) {
+#[test]
+fn protocol_buffers_enforce_byte_budgets() {
     use crate::state::grpc::{GrpcState, GrpcStreamDir, GrpcStreamItem};
     use crate::state::mqtt::MqttState;
     use crate::state::socketio::{SocketIoDir, SocketIoItem, SocketIoState};
     use crate::state::webrtc::{DataDir, WebRtcDataMessage, WebRtcSession};
     use crate::state::websocket::WsConn;
-    use crate::ui::model_compare_sheet::ModelCompareSheet;
-    use getcat_core::model::{MqttQos, SavedRequest};
+    use getcat_core::model::MqttQos;
     use getcat_core::mqtt::{MqttDir, MqttMessage};
     use getcat_core::ws::{WsDir, WsKind, WsMessage};
 
@@ -20342,28 +20086,6 @@ fn protocol_buffers_enforce_byte_budgets_and_model_compare_prunes_deleted_caches
     sio.clear_messages();
     grpc.clear_messages();
     assert_eq!((mqtt.omitted(), sio.omitted(), grpc.omitted()), (0, 0, 0));
-
-    // 2. ModelCompareSheet prunes cached price inputs & subscriptions for deleted requests.
-    let cx = init(cx);
-    let sheet = cx.update(|window, cx| cx.new(|cx| ModelCompareSheet::new(window, cx)));
-    let r1 = SavedRequest::new("Model A", RequestDraft::default());
-    let r2 = SavedRequest::new("Model B", RequestDraft::default());
-    let id1 = r1.id;
-    let id2 = r2.id;
-    cx.update(|window, cx| {
-        sheet.update(cx, |s, cx| {
-            s.refresh(&[r1.clone(), r2.clone()], window, cx);
-            s.toggle(id1, window, cx);
-            s.toggle(id2, window, cx);
-            assert_eq!(s.cached_price_count(), 2);
-            assert_eq!(s.cached_sub_count(), 2);
-            // Delete Model B and refresh -> its price inputs and subscriptions must be dropped.
-            s.refresh(&[r1], window, cx);
-            assert_eq!(s.cached_price_count(), 1);
-            assert_eq!(s.cached_sub_count(), 1);
-            assert_eq!(s.columns.len(), 1);
-        });
-    });
 }
 
 #[gpui_kit::test]

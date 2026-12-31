@@ -401,26 +401,6 @@ fn metrics_from_openai_and_responses_json() {
 }
 
 #[test]
-fn cost_estimate() {
-    let m = Metrics {
-        input_tokens: Some(1_000),
-        output_tokens: Some(2_000),
-        ..Default::default()
-    };
-    // $3 / 1M input + $15 / 1M output
-    let c = cost(&m, 3.0, 15.0).unwrap();
-    assert!((c - 0.033).abs() < 1e-9, "{c}");
-    // Cannot estimate when both token counts are missing.
-    assert_eq!(cost(&Metrics::default(), 3.0, 15.0), None);
-    // Missing input defaults to 0 when output tokens are present.
-    let m = Metrics {
-        output_tokens: Some(1_000_000),
-        ..Default::default()
-    };
-    assert_eq!(cost(&m, 3.0, 15.0), Some(15.0));
-}
-
-#[test]
 fn tokens_per_s_guards_zero_duration() {
     let m = Metrics {
         output_tokens: Some(10),
@@ -436,36 +416,6 @@ fn tokens_per_s_guards_zero_duration() {
     };
     // Immediate completion after first token: 0 ms generation window falls back to total duration.
     assert_eq!(m.tokens_per_s(), Some(20.0));
-}
-
-#[test]
-fn prompt_overlay_escapes_for_json_bodies() {
-    use crate::model::{BodyKind, RawFormat};
-    let prompt = "say \"hi\"\nnow \\ done";
-    let json = BodyKind::Raw {
-        format: RawFormat::Json,
-        text: r#"{"content":"{{prompt}}"}"#.into(),
-    };
-    let v = prompt_overlay(&json, prompt);
-    assert_eq!(v.key, PROMPT_VAR);
-    assert_eq!(v.value, r#"say \"hi\"\nnow \\ done"#);
-    // Expanded payload must remain valid JSON whose content equals the original prompt.
-    let body = r#"{"content":"{{prompt}}"}"#.replace("{{prompt}}", &v.value);
-    let parsed: serde_json::Value = serde_json::from_str(&body).unwrap();
-    assert_eq!(parsed["content"], prompt);
-    // GraphQL query/variables also sit inside JSON string literals.
-    let gql = BodyKind::GraphQl {
-        query: String::new(),
-        variables: String::new(),
-        operation_name: String::new(),
-    };
-    assert_eq!(prompt_overlay(&gql, prompt).value, v.value);
-    // Plain-text bodies insert the prompt verbatim.
-    let text = BodyKind::Raw {
-        format: RawFormat::Text,
-        text: "{{prompt}}".into(),
-    };
-    assert_eq!(prompt_overlay(&text, prompt).value, prompt);
 }
 
 #[test]

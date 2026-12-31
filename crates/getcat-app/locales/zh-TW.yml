@@ -1459,27 +1459,6 @@ mcp:
   success_ms: 成功 · %{ms} ms
   status_failed: 連線失敗
   version_aria: 協定版本：%{version}
-model_compare:
-  title: 模型對比
-  hint: 把同一段提示同時傳給多個已儲存的大型模型請求。在各請求的本文裡用 {{prompt}} 標出提示的位置。
-  pick: 已儲存的請求（選 2–%{max} 個）
-  no_saved: 還沒有已儲存的請求
-  max_columns: 最多比較 %{max} 個請求
-  need_two: 至少選兩個請求
-  prompt: 提示
-  run: 執行
-  stop: 停止
-  idle: 尚未執行
-  waiting: 等待第一個 token…
-  no_text: 回應裡沒有辨識出文字
-  ttft: 首個 token 時間
-  duration: 總耗時
-  tokens: Token 輸入 / 輸出
-  throughput: 吞吐量
-  cost: 估算成本
-  price_in: "%{name} 每百萬輸入 token 的價格"
-  price_out: "%{name} 每百萬輸出 token 的價格"
-  price_hint: 每百萬 token 單價：輸入 · 輸出
 info:
   remote_addr: 遠端位址
   final_url: 最終 URL

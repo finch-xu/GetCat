@@ -1459,27 +1459,6 @@ mcp:
   success_ms: 成功 · %{ms} ms
   status_failed: 接続に失敗しました
   version_aria: プロトコルバージョン：%{version}
-model_compare:
-  title: モデル比較
-  hint: 1 つのプロンプトを保存済みの複数の LLM リクエストに同時に送信します。各リクエストの本文でプロンプトを入れる位置に {{prompt}} を書いてください。
-  pick: 保存済みリクエスト（2〜%{max} 個を選択）
-  no_saved: 保存済みのリクエストがありません
-  max_columns: 比較できるのは最大 %{max} 件です
-  need_two: 少なくとも 2 件選んでください
-  prompt: プロンプト
-  run: 実行
-  stop: 停止
-  idle: 未実行
-  waiting: 最初のトークンを待っています…
-  no_text: 応答からテキストを認識できませんでした
-  ttft: 最初のトークンまで
-  duration: 合計時間
-  tokens: トークン 入力 / 出力
-  throughput: スループット
-  cost: 推定コスト
-  price_in: "%{name} の入力 100 万トークンあたりの価格"
-  price_out: "%{name} の出力 100 万トークンあたりの価格"
-  price_hint: 100 万トークンあたりの単価：入力 · 出力
 info:
   remote_addr: 接続先アドレス
   final_url: 最終 URL

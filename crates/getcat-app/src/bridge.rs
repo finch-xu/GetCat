@@ -126,26 +126,8 @@ pub fn proxy_uses_variables(settings: &RequestSettings) -> bool {
     settings.proxy.url.contains("{{") || settings.proxy.no_proxy.contains("{{")
 }
 
-/// 在 tokio runtime 上执行请求；返回的 gpui Task 被 drop 时底层 tokio 任务自动 abort。
-/// `options` 决定用哪个 client（HTTP / TLS 版本、后量子、连接复用）。
-pub fn send(
-    cx: &App,
-    req: HttpRequest,
-    options: RequestOptions,
-    progress: mpsc::Sender<StreamEvent>,
-) -> Task<anyhow::Result<Result<HttpResponse, RequestError>>> {
-    let env_id = variables::variables(cx).active_environment;
-    send_since_with_env(
-        cx,
-        req,
-        options,
-        env_id,
-        Some(progress),
-        std::time::Instant::now(),
-    )
-}
-
-/// Same as [`send`], for a request pinned to `env_id` (see [`client_set_for_env`]).
+/// Runs an HTTP request on the tokio runtime for a request pinned to `env_id` (see
+/// [`client_set_for_env`]). Dropping the returned GPUI task aborts the underlying tokio task.
 pub fn send_with_env(
     cx: &App,
     req: HttpRequest,

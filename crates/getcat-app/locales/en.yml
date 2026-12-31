@@ -1459,27 +1459,6 @@ mcp:
   success_ms: OK · %{ms} ms
   status_failed: Connection failed
   version_aria: "Protocol version: %{version}"
-model_compare:
-  title: Model Compare
-  hint: Send one prompt to several saved LLM requests at once. Use {{prompt}} in each request body where the prompt should go.
-  pick: Saved requests (pick 2–%{max})
-  no_saved: No saved requests yet
-  max_columns: At most %{max} requests can be compared
-  need_two: Pick at least two requests
-  prompt: Prompt
-  run: Run
-  stop: Stop
-  idle: Not run yet
-  waiting: Waiting for the first token…
-  no_text: No text recognised in the response
-  ttft: Time to first token
-  duration: Total time
-  tokens: Tokens in / out
-  throughput: Throughput
-  cost: Estimated cost
-  price_in: Input price per million tokens for %{name}
-  price_out: Output price per million tokens for %{name}
-  price_hint: "Price per million tokens: input · output"
 info:
   remote_addr: Remote address
   final_url: Final URL

@@ -1630,15 +1630,6 @@ impl Workspace {
                                     })),
                             )
                             .child(
-                                Button::new("overview-tool-model-compare")
-                                    .outline()
-                                    .xsmall()
-                                    .label(tr!("model_compare.title"))
-                                    .on_click(cx.listener(|this, _, window, cx| {
-                                        this.open_model_compare(window, cx);
-                                    })),
-                            )
-                            .child(
                                 Button::new("overview-tool-curl")
                                     .outline()
                                     .xsmall()

@@ -1,5 +1,5 @@
 //! LLM response metrics: assembled answer and reasoning text, TTFT, first-answer latency,
-//! duration, token usage, output throughput, and cost estimation.
+//! duration, token usage, and output throughput.
 //!
 //! Streaming responses (SSE or NDJSON) are fed chunk-by-chunk with arrival timestamps;
 //! non-streaming responses are parsed on completion from JSON (OpenAI Chat Completions &
@@ -52,46 +52,6 @@ impl Metrics {
     pub fn display_markdown(&self) -> String {
         format_display_markdown(&self.reasoning, &self.text)
     }
-}
-
-/// Estimates call cost given per-million-token input and output prices.
-/// Returns `None` when both input and output token counts are absent; a missing single side
-/// defaults to 0.
-pub fn cost(m: &Metrics, price_in_per_m: f64, price_out_per_m: f64) -> Option<f64> {
-    if m.input_tokens.is_none() && m.output_tokens.is_none() {
-        return None;
-    }
-    let input = m.input_tokens.unwrap_or(0) as f64;
-    let output = m.output_tokens.unwrap_or(0) as f64;
-    Some((input * price_in_per_m + output * price_out_per_m) / 1_000_000.0)
-}
-
-/// Variable name injected for model comparison prompts (`{{prompt}}` inside request bodies).
-pub const PROMPT_VAR: &str = "prompt";
-
-/// Builds the prompt overlay variable. For JSON and GraphQL bodies where `{{prompt}}` lives
-/// inside a JSON string literal, escapes the prompt (without outer quotes) so quotes and
-/// newlines never break the request payload.
-pub fn prompt_overlay(body: &crate::model::BodyKind, prompt: &str) -> crate::model::Variable {
-    use crate::model::{BodyKind, RawFormat};
-    let escape = matches!(
-        body,
-        BodyKind::Raw {
-            format: RawFormat::Json,
-            ..
-        } | BodyKind::GraphQl { .. }
-    );
-    let value = if escape {
-        let quoted = serde_json::to_string(prompt).unwrap_or_default();
-        quoted
-            .strip_prefix('"')
-            .and_then(|q| q.strip_suffix('"'))
-            .unwrap_or(&quoted)
-            .to_string()
-    } else {
-        prompt.to_string()
-    };
-    crate::model::Variable::new(PROMPT_VAR, value)
 }
 
 /// Incremental metrics collector: feed streaming chunks via `push_chunk` and finalize with

@@ -28,7 +28,7 @@ use gpui_kit::*;
 
 use getcat_core::model::SplitDirection;
 
-use crate::assets::{ICON_BRACES, ICON_COLUMNS, ICON_COOKIE, ICON_FILE_INPUT, ICON_FOLDER_INPUT};
+use crate::assets::{ICON_BRACES, ICON_COOKIE, ICON_FILE_INPUT, ICON_FOLDER_INPUT};
 use crate::i18n::tr;
 use crate::state::update;
 use crate::state::workspace::{ToolSection, Workspace};
@@ -40,7 +40,6 @@ use crate::ui::folder_settings_sheet::FOLDER_SETTINGS_SHEET_WIDTH;
 use crate::ui::global_headers_sheet::GLOBAL_HEADERS_SHEET_WIDTH;
 use crate::ui::import_sheet::{IMPORT_SHEET_WIDTH, collection_import_button};
 use crate::ui::mock_proxy_sheet::MOCK_PROXY_SHEET_WIDTH;
-use crate::ui::model_compare_sheet::MODEL_COMPARE_SHEET_WIDTH;
 use crate::ui::runner_sheet::RUNNER_SHEET_WIDTH;
 use crate::ui::schedules_sheet::SCHEDULES_SHEET_WIDTH;
 use crate::ui::settings_dialog::SettingsPage;
@@ -56,7 +55,6 @@ impl ToolSection {
             ToolSection::Cookies => tr!("cookies.title"),
             ToolSection::Runner => tr!("runner.title"),
             ToolSection::Schedules => tr!("schedules.title"),
-            ToolSection::ModelCompare => tr!("model_compare.title"),
             ToolSection::MockProxy => tr!("collab_tools_ui.mock.drawer_title"),
             ToolSection::FolderSettings => tr!("folder_settings.title"),
             ToolSection::Compare => tr!("compare.title"),
@@ -73,7 +71,6 @@ impl ToolSection {
             ToolSection::Cookies => COOKIES_SHEET_WIDTH,
             ToolSection::Runner => RUNNER_SHEET_WIDTH,
             ToolSection::Schedules => SCHEDULES_SHEET_WIDTH,
-            ToolSection::ModelCompare => MODEL_COMPARE_SHEET_WIDTH,
             ToolSection::MockProxy => MOCK_PROXY_SHEET_WIDTH,
             ToolSection::FolderSettings => FOLDER_SETTINGS_SHEET_WIDTH,
             ToolSection::Compare => COMPARE_SHEET_WIDTH,
@@ -91,7 +88,6 @@ impl ToolSection {
             ToolSection::Cookies => Icon::empty().path(ICON_COOKIE),
             ToolSection::Runner => Icon::new(IconName::Play),
             ToolSection::Schedules => Icon::new(gpui_kit::assets::IconName::Clock),
-            ToolSection::ModelCompare => Icon::empty().path(ICON_COLUMNS),
             ToolSection::MockProxy => Icon::new(IconName::Network),
             ToolSection::FolderSettings => Icon::new(IconName::Settings),
             ToolSection::Compare => Icon::new(IconName::Copy),
@@ -213,10 +209,6 @@ impl Workspace {
                 .map_or_else(|| div().into_any_element(), |s| s.into_any_element()),
             ToolSection::Schedules => self
                 .schedules_sheet
-                .clone()
-                .map_or_else(|| div().into_any_element(), |s| s.into_any_element()),
-            ToolSection::ModelCompare => self
-                .model_compare_sheet
                 .clone()
                 .map_or_else(|| div().into_any_element(), |s| s.into_any_element()),
             ToolSection::MockProxy => self

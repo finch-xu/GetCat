@@ -1459,27 +1459,6 @@ mcp:
   success_ms: OK · %{ms} ms
   status_failed: Error de conexión
   version_aria: "Versión del protocolo: %{version}"
-model_compare:
-  title: Comparación de modelos
-  hint: Envía un prompt a varias solicitudes LLM guardadas a la vez. Usa {{prompt}} en el cuerpo de cada solicitud donde deba ir el prompt.
-  pick: Solicitudes guardadas (elige 2–%{max})
-  no_saved: Aún no hay solicitudes guardadas
-  max_columns: Se pueden comparar como máximo %{max} solicitudes
-  need_two: Elige al menos dos solicitudes
-  prompt: Prompt
-  run: Ejecutar
-  stop: Detener
-  idle: Sin ejecutar aún
-  waiting: Esperando el primer token…
-  no_text: No se reconoció texto en la respuesta
-  ttft: Tiempo hasta el primer token
-  duration: Tiempo total
-  tokens: Tokens entrada / salida
-  throughput: Rendimiento
-  cost: Costo estimado
-  price_in: Precio de entrada por millón de tokens para %{name}
-  price_out: Precio de salida por millón de tokens para %{name}
-  price_hint: "Precio por millón de tokens: entrada · salida"
 info:
   remote_addr: Dirección remota
   final_url: URL final

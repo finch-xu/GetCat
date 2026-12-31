@@ -1459,27 +1459,6 @@ mcp:
   success_ms: OK · %{ms} ms
   status_failed: Verbindung fehlgeschlagen
   version_aria: "Protokollversion: %{version}"
-model_compare:
-  title: Modellvergleich
-  hint: Sende einen Prompt gleichzeitig an mehrere gespeicherte LLM-Requests. Verwende {{prompt}} in jedem Request-Body an der Stelle, an der der Prompt eingefügt werden soll.
-  pick: Gespeicherte Requests (2–%{max} wählen)
-  no_saved: Noch keine gespeicherten Requests
-  max_columns: Es können maximal %{max} Requests verglichen werden
-  need_two: Mindestens zwei Requests auswählen
-  prompt: Prompt
-  run: Ausführen
-  stop: Stopp
-  idle: Noch nicht ausgeführt
-  waiting: Warte auf das erste Token…
-  no_text: Kein Text in der Antwort erkannt
-  ttft: Zeit bis zum ersten Token
-  duration: Gesamtzeit
-  tokens: Tokens Ein / Aus
-  throughput: Durchsatz
-  cost: Geschätzte Kosten
-  price_in: Eingabepreis pro Million Tokens für %{name}
-  price_out: Ausgabepreis pro Million Tokens für %{name}
-  price_hint: "Preis pro Million Tokens: Eingabe · Ausgabe"
 info:
   remote_addr: Remote-Adresse
   final_url: Endgültige URL

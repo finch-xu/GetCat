@@ -99,7 +99,6 @@ use crate::ui::global_headers_sheet::GlobalHeadersSheet;
 use crate::ui::import_sheet::ImportSheet;
 use crate::ui::mcp_server_sheet::McpServerSheet;
 use crate::ui::mock_proxy_sheet::{MockProxySheet, MockProxySheetEvent};
-use crate::ui::model_compare_sheet::ModelCompareSheet;
 use crate::ui::runner_sheet::{RunnerSheet, RunnerSheetEvent};
 use crate::ui::schedules_sheet::{SchedulesSheet, SchedulesSheetEvent, trigger_summary};
 use crate::ui::settings_dialog::{SettingsPage, open_settings, open_settings_page};
@@ -194,8 +193,6 @@ pub enum ToolSection {
     Runner,
     /// Scheduled tasks drawer (also opened from saved request / folder context menus).
     Schedules,
-    /// 模型对比抽屉：同一提示并行发给多个已保存的大模型请求。
-    ModelCompare,
     /// Local Mock Server & Capture Proxy drawer.
     MockProxy,
     /// 文件夹设置抽屉：从侧栏右键打开，不在图标栏上（不在 `ALL` 里）。
@@ -207,7 +204,7 @@ pub enum ToolSection {
 }
 
 impl ToolSection {
-    pub const ALL: [ToolSection; 9] = [
+    pub const ALL: [ToolSection; 8] = [
         ToolSection::CodeGen,
         ToolSection::ImportCurl,
         ToolSection::ImportCollection,
@@ -215,7 +212,6 @@ impl ToolSection {
         ToolSection::Cookies,
         ToolSection::Runner,
         ToolSection::Schedules,
-        ToolSection::ModelCompare,
         ToolSection::MockProxy,
     ];
 }
@@ -621,7 +617,6 @@ pub struct Workspace {
     pub(crate) schedules: Entity<SchedulesState>,
     pub(crate) schedules_sheet: Option<Entity<SchedulesSheet>>,
     pub(crate) last_paused_schedules: Vec<Ulid>,
-    pub(crate) model_compare_sheet: Option<Entity<ModelCompareSheet>>,
     pub(crate) mock_proxy_sheet: Option<Entity<MockProxySheet>>,
     pub(crate) palette: Option<Entity<CommandPalette>>,
     /// 命令面板是否开着（对话框没法从测试窗口里查询，自己记）。
@@ -939,7 +934,6 @@ impl Workspace {
                 .new(|cx| SchedulesState::from_loaded(loaded_schedules, saved.clone(), cx)),
             schedules_sheet: None,
             last_paused_schedules: Vec::new(),
-            model_compare_sheet: None,
             mock_proxy_sheet: None,
             palette: None,
             palette_open: false,
@@ -4698,9 +4692,6 @@ impl Workspace {
         }
         self.schedules
             .update(cx, |s, cx| s.stop_for_workspace_switch(cx));
-        if let Some(sheet) = &self.model_compare_sheet {
-            sheet.update(cx, |s, cx| s.stop(cx));
-        }
         if let Some(sheet) = &self.mock_proxy_sheet {
             sheet.update(cx, |s, cx| s.stop_for_workspace_switch(cx));
         }
@@ -4860,9 +4851,6 @@ impl Workspace {
             .update(cx, |s, cx| s.reload(loaded_schedules, saved.clone(), cx));
         if let Some(sheet) = self.runner_sheet.clone() {
             sheet.update(cx, |s, cx| s.reset_for_workspace(&saved, window, cx));
-        }
-        if let Some(sheet) = self.model_compare_sheet.clone() {
-            sheet.update(cx, |s, cx| s.reset_for_workspace(saved.clone(), window, cx));
         }
         if let Some(sheet) = self.mock_proxy_sheet.clone() {
             sheet.update(cx, |s, cx| s.reset_for_workspace(window, cx));
@@ -6792,16 +6780,6 @@ impl Workspace {
         sheet
     }
 
-    pub(crate) fn ensure_model_compare_sheet(
-        &mut self,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Entity<ModelCompareSheet> {
-        self.model_compare_sheet
-            .get_or_insert_with(|| cx.new(|cx| ModelCompareSheet::new(window, cx)))
-            .clone()
-    }
-
     pub(crate) fn ensure_mock_proxy_sheet(
         &mut self,
         window: &mut Window,
@@ -8376,12 +8354,6 @@ impl Workspace {
             self.close_tool_sheet(window, cx);
             return;
         }
-        // 抽屉直接换成别的内容（不经过收起）：模型对比的在途请求同样放弃
-        if self.open_tool == Some(ToolSection::ModelCompare)
-            && let Some(sheet) = &self.model_compare_sheet
-        {
-            sheet.update(cx, |s, cx| s.stop(cx));
-        }
         match section {
             ToolSection::CodeGen => self.open_code_sheet(window, cx),
             ToolSection::ImportCurl => self.open_curl_sheet(window, cx),
@@ -8392,7 +8364,6 @@ impl Workspace {
             ToolSection::Cookies => self.open_cookies_sheet(window, cx),
             ToolSection::Runner => self.open_runner(None, window, cx),
             ToolSection::Schedules => self.open_schedules(None, window, cx),
-            ToolSection::ModelCompare => self.open_model_compare(window, cx),
             ToolSection::MockProxy => self.open_mock_proxy_sheet(window, cx),
             // 不在图标栏上，只从侧栏右键带着文件夹 id 打开
             ToolSection::FolderSettings => {
@@ -8418,7 +8389,7 @@ impl Workspace {
     }
 
     /// 打开或切换右侧工具抽屉：从未打开切入时记下原焦点并触发滑入动画，
-    /// 已打开时切到另一功能直接替换正文；若正在离开模型对比，先放弃其进行中的请求。
+    /// 已打开时切到另一功能直接替换正文。
     fn show_tool_drawer(
         &mut self,
         section: ToolSection,
@@ -8433,12 +8404,6 @@ impl Workspace {
         if self.git_drawer_open {
             self.git_drawer_open = false;
             self.git_drawer_prev_focus = None;
-        }
-        if self.open_tool == Some(ToolSection::ModelCompare)
-            && section != ToolSection::ModelCompare
-            && let Some(sheet) = &self.model_compare_sheet
-        {
-            sheet.update(cx, |s, cx| s.stop(cx));
         }
         if self.open_tool.is_none() {
             self.tool_drawer_prev_focus = window
@@ -8456,14 +8421,8 @@ impl Workspace {
         cx.notify();
     }
 
-    /// 收起当前抽屉：清理选中状态、必要时中止模型对比在途请求，并尽量还原打开前的焦点。
+    /// 收起当前抽屉：清理选中状态，并尽量还原打开前的焦点。
     pub(crate) fn close_tool_sheet(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        // 模型对比的在途请求随抽屉关闭而放弃（不在后台继续烧 token）
-        if self.open_tool == Some(ToolSection::ModelCompare)
-            && let Some(sheet) = &self.model_compare_sheet
-        {
-            sheet.update(cx, |s, cx| s.stop(cx));
-        }
         if self.open_tool.take().is_some() {
             let restored = self
                 .tool_drawer_prev_focus
@@ -9036,14 +8995,6 @@ impl Workspace {
         self.show_tool_drawer(ToolSection::Schedules, window, cx);
     }
 
-    /// 打开「模型对比」抽屉；候选列表与最新保存的请求对齐。
-    pub fn open_model_compare(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let saved = self.saved.clone();
-        let sheet = self.ensure_model_compare_sheet(window, cx);
-        sheet.update(cx, |s, cx| s.refresh_shared(saved, window, cx));
-        self.show_tool_drawer(ToolSection::ModelCompare, window, cx);
-    }
-
     pub fn open_tool(&self) -> Option<ToolSection> {
         self.open_tool
     }
@@ -9087,11 +9038,6 @@ impl Workspace {
         }
         self.collapse_sidebar_if_overlay(window, cx);
         if self.open_tool.is_some() {
-            if self.open_tool == Some(ToolSection::ModelCompare)
-                && let Some(sheet) = &self.model_compare_sheet
-            {
-                sheet.update(cx, |s, cx| s.stop(cx));
-            }
             self.open_tool = None;
             self.tool_drawer_prev_focus = None;
         }
@@ -9145,11 +9091,6 @@ impl Workspace {
             self.git_drawer_prev_focus = None;
         }
         if self.open_tool.is_some() {
-            if self.open_tool == Some(ToolSection::ModelCompare)
-                && let Some(sheet) = &self.model_compare_sheet
-            {
-                sheet.update(cx, |s, cx| s.stop(cx));
-            }
             self.open_tool = None;
             self.tool_drawer_prev_focus = None;
         }
