@@ -21438,7 +21438,7 @@ fn mislabeled_text_html_json_response_formats_pretty_and_preserves_raw(cx: &mut 
 fn llm_display_defaults_global_and_per_request_override_without_dirtying_on_toolbar_toggle(
     cx: &mut TestAppContext,
 ) {
-    use crate::state::request_tab::{LlmJsonMode, LlmOutlineNavMode};
+    use crate::state::request_tab::LlmJsonMode;
     use getcat_core::model::{LlmContentMode, LlmViewMode};
 
     let cx = init(cx);
@@ -21482,7 +21482,6 @@ fn llm_display_defaults_global_and_per_request_override_without_dirtying_on_tool
             t.set_llm_json_mode(LlmJsonMode::Advanced, window, cx);
             t.set_done_sse_markdown(false, window, cx);
             t.toggle_llm_outline_collapsed(cx);
-            t.set_llm_nav_mode(LlmOutlineNavMode::Focus, cx);
             assert!(!t.dirty);
             assert!(t.options.llm_content_mode.is_none());
             assert!(t.options.llm_view_mode.is_none());
@@ -21530,7 +21529,7 @@ fn llm_display_defaults_global_and_per_request_override_without_dirtying_on_tool
 
 #[gpui_kit::test]
 fn llm_sse_think_tags_stripping_concise_and_advanced_directory_navigation(cx: &mut TestAppContext) {
-    use crate::state::request_tab::{LlmJsonMode, LlmOutlineNavMode, LlmSectionId};
+    use crate::state::request_tab::{LlmJsonMode, LlmSectionId};
     use getcat_core::sse::SseEventCategory;
 
     let cx = init(cx);
@@ -21574,11 +21573,11 @@ fn llm_sse_think_tags_stripping_concise_and_advanced_directory_navigation(cx: &m
             t.set_sse_mode(SseBodyMode::Advanced, window, cx);
             assert_eq!(t.copy_target_text().as_deref(), Some("Final answer here."));
 
-            // Directory navigation: Continuous -> select section -> Focus -> collapse.
-            t.select_llm_section(LlmSectionId::ToolCall(0), 1, cx);
+            // Focus-only left rail navigation: select section -> toggle tool KV table -> filter.
+            t.select_llm_section(LlmSectionId::ToolCall(0), cx);
             assert_eq!(t.llm_adv.active_section, Some(LlmSectionId::ToolCall(0)));
-            t.set_llm_nav_mode(LlmOutlineNavMode::Focus, cx);
-            assert_eq!(t.llm_adv.nav_mode, LlmOutlineNavMode::Focus);
+            t.select_llm_section(LlmSectionId::Usage, cx);
+            assert_eq!(t.llm_adv.active_section, Some(LlmSectionId::Usage));
             t.set_llm_tool_kv_mode(0, true, cx);
             assert!(t.llm_adv.tool_kv_mode.contains(&0));
             t.set_llm_think_raw(true, cx);
@@ -21611,7 +21610,7 @@ fn llm_sse_think_tags_stripping_concise_and_advanced_directory_navigation(cx: &m
 
 #[gpui_kit::test]
 fn llm_live_raw_mode_and_advanced_renders_in_light_and_dark_themes(cx: &mut TestAppContext) {
-    use crate::state::request_tab::{LlmJsonMode, LlmOutlineNavMode, LlmSectionId};
+    use crate::state::request_tab::{LlmJsonMode, LlmSectionId};
     use gpui_kit::component::{Theme, ThemeMode};
 
     let cx = init(cx);
@@ -21643,7 +21642,8 @@ fn llm_live_raw_mode_and_advanced_renders_in_light_and_dark_themes(cx: &mut Test
     });
 
     // 2. Render rich LLM response (thinking + truncated invalid tool JSON + citations + logprobs +
-    //    rate-limit headers) in both Light and Dark themes across Concise, Advanced, and Focus.
+    //    rate-limit headers) in both Light and Dark themes across Concise and every Advanced
+    //    focused section, including collapsed rail state.
     let rich_json = br#"{
         "id": "chatcmpl-rich",
         "object": "chat.completion",
@@ -21723,15 +21723,33 @@ fn llm_live_raw_mode_and_advanced_renders_in_light_and_dark_themes(cx: &mut Test
         cx.update(|window, cx| {
             tab.update(cx, |t, cx| {
                 t.set_llm_json_mode(LlmJsonMode::Advanced, window, cx);
-                t.set_llm_nav_mode(LlmOutlineNavMode::Continuous, cx);
             });
         });
         draw_window(cx);
 
-        cx.update(|_window, cx| {
+        for sec in [
+            LlmSectionId::Thinking,
+            LlmSectionId::ToolCall(0),
+            LlmSectionId::ToolCall(1),
+            LlmSectionId::Answer,
+            LlmSectionId::Logprobs,
+            LlmSectionId::Usage,
+            LlmSectionId::Metadata,
+            LlmSectionId::Ledger,
+        ] {
+            cx.update(|_, cx| {
+                tab.update(cx, |t, cx| {
+                    t.select_llm_section(sec, cx);
+                });
+            });
+            draw_window(cx);
+        }
+
+        // Verify collapsed rail state (icon-only expand button inside section header).
+        cx.update(|_, cx| {
             tab.update(cx, |t, cx| {
-                t.set_llm_nav_mode(LlmOutlineNavMode::Focus, cx);
-                t.select_llm_section(LlmSectionId::Usage, 4, cx);
+                t.set_llm_tool_kv_mode(0, true, cx);
+                t.select_llm_section(LlmSectionId::ToolCall(0), cx);
                 t.toggle_llm_outline_collapsed(cx);
             });
         });
@@ -21740,6 +21758,7 @@ fn llm_live_raw_mode_and_advanced_renders_in_light_and_dark_themes(cx: &mut Test
         cx.update(|_, cx| {
             tab.update(cx, |t, cx| {
                 t.toggle_llm_outline_collapsed(cx);
+                t.set_llm_tool_kv_mode(0, false, cx);
             });
         });
     }

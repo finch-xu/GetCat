@@ -2972,12 +2972,7 @@ llm_view:
   streaming_thinking: Modell denkt nach…
   streaming_tools: Tool-Aufrufe werden erstellt…
   streaming_concise_hint: Kompakt blendet Thinking und Tool-Aufrufe aus. Der Antworttext erscheint sofort nach Eintreffen.
-  outline_title: Verzeichnis
-  outline_show: Verzeichnis zeigen
-  outline_toggle_aria: Linkes Verzeichnis umschalten
-  nav_continuous: Alle
-  nav_focus: Fokus
-  nav_mode_aria: Verzeichnis-Navigationsmodus
+  outline_toggle_aria: Linkes Panel umschalten
   group_content: Antwortblöcke
   group_telemetry: Verbrauch & Metadaten
   sec_thinking: Thinking

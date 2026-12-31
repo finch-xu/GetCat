@@ -2972,12 +2972,7 @@ llm_view:
   streaming_thinking: 模型正在深度思考…
   streaming_tools: 模型正在构造工具调用…
   streaming_concise_hint: 简洁模式已隐藏思考与工具调用过程，最终回答正文到达后将立即展示。
-  outline_title: 目录导航
-  outline_show: 显示目录
-  outline_toggle_aria: 展开或收起左侧目录
-  nav_continuous: 连续
-  nav_focus: 聚焦
-  nav_mode_aria: 目录浏览模式
+  outline_toggle_aria: 展开或收起左侧栏
   group_content: 响应内容拆分
   group_telemetry: 消耗与元数据
   sec_thinking: 深度思考

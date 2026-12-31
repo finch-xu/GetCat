@@ -2972,12 +2972,7 @@ llm_view:
   streaming_thinking: Model is thinking…
   streaming_tools: Building tool calls…
   streaming_concise_hint: Concise mode hides pre-answer thinking and tool calls. Answer text will appear as soon as it arrives.
-  outline_title: Directory
-  outline_show: Show Directory
-  outline_toggle_aria: Toggle left directory
-  nav_continuous: All
-  nav_focus: Focus
-  nav_mode_aria: Directory navigation mode
+  outline_toggle_aria: Toggle left panel
   group_content: Response Blocks
   group_telemetry: Usage & Metadata
   sec_thinking: Thinking

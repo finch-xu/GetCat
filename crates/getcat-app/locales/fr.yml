@@ -2972,12 +2972,7 @@ llm_view:
   streaming_thinking: Le modèle réfléchit…
   streaming_tools: Construction des appels d'outils…
   streaming_concise_hint: Le mode Concis masque la réflexion et les outils. Le texte final apparaîtra dès son arrivée.
-  outline_title: Sommaire
-  outline_show: Afficher le sommaire
-  outline_toggle_aria: Afficher ou masquer le sommaire
-  nav_continuous: Tout
-  nav_focus: Focus
-  nav_mode_aria: Mode de navigation du sommaire
+  outline_toggle_aria: Afficher ou masquer le panneau gauche
   group_content: Blocs de réponse
   group_telemetry: Consommation et métadonnées
   sec_thinking: Réflexion

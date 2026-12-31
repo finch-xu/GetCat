@@ -2972,12 +2972,7 @@ llm_view:
   streaming_thinking: モデルが思考中…
   streaming_tools: ツール呼び出しを生成中…
   streaming_concise_hint: 簡潔モードでは思考とツール呼び出しを非表示にしています。本文が到着次第表示されます。
-  outline_title: 目次
-  outline_show: 目次を表示
-  outline_toggle_aria: 左目次を切り替え
-  nav_continuous: 連続
-  nav_focus: 集中
-  nav_mode_aria: 目次ナビゲーションモード
+  outline_toggle_aria: 左パネルを切り替え
   group_content: レスポンスブロック
   group_telemetry: 消費量とメタデータ
   sec_thinking: 思考プロセス

@@ -34,17 +34,15 @@ use gpui_kit::{
 };
 
 use crate::i18n::tr;
-use crate::state::request_tab::{
-    LlmJsonMode, LlmOutlineNavMode, LlmSectionId, RequestTab, SseBodyMode,
-};
+use crate::state::request_tab::{LlmJsonMode, LlmSectionId, RequestTab, SseBodyMode};
 use crate::state::response::SseView;
 use crate::ui::format_duration;
 use crate::ui::result_viewer::MARKDOWN_RENDER_LIMIT;
 
-/// Directory entry mapped 1-to-1 to a direct child of `llm-adv-content` in Continuous mode.
+/// Entry in the left Focus-only section rail.
 struct OutlineEntry {
     id: LlmSectionId,
-    child_ix: usize,
+    ix: usize,
     is_telemetry: bool,
     label: SharedString,
     badge: Option<SharedString>,
@@ -366,9 +364,9 @@ pub fn render_llm_empty_answer_card(
         .into_any_element()
 }
 
-/// Complete Advanced LLM view: collapsible left directory rail (`Continuous | Focus`) +
-/// split right cards (Thinking, Tool Calls, Refusal, Answer, Citations, Logprobs, Usage, Metadata,
-/// and Provider JSONPath Ledger).
+/// Complete Advanced LLM view: collapsible Focus-only left rail + full-panel sticky-header
+/// right inspector for the selected section (Thinking, Tool Calls, Refusal, Answer, Citations,
+/// Logprobs, Token Usage & Latency, Metadata & Rate Limits, and Provider JSONPath Ledger).
 pub fn render_llm_advanced_view(
     tab: &RequestTab,
     report: &LlmReport,
@@ -393,10 +391,10 @@ pub fn render_llm_advanced_view(
                           badge: Option<SharedString>,
                           dot_color: Hsla,
                           alert: bool| {
-        let child_ix = entries.len();
+        let ix = entries.len();
         entries.push(OutlineEntry {
             id,
-            child_ix,
+            ix,
             is_telemetry,
             label,
             badge,
@@ -536,10 +534,9 @@ pub fn render_llm_advanced_view(
         .filter(|active| entries.iter().any(|e| e.id == *active))
         .or_else(|| entries.first().map(|e| e.id));
 
-    let nav_mode = tab.llm_adv.nav_mode;
     let collapsed = tab.llm_adv.outline_collapsed;
 
-    // Build directory rail when expanded.
+    // Compact left rail without any visible title or mode switcher.
     let outline_rail = (!collapsed).then(|| {
         let content_items: Vec<AnyElement> = entries
             .iter()
@@ -551,50 +548,35 @@ pub fn render_llm_advanced_view(
             .filter(|e| e.is_telemetry)
             .map(|e| render_outline_item(e, active_section == Some(e.id), cx))
             .collect();
+        let has_both_groups = !content_items.is_empty() && !telemetry_items.is_empty();
 
         v_flex()
             .flex_none()
-            .w(px(212.))
+            .w(px(188.))
             .h_full()
             .min_h_0()
             .border_r_1()
             .border_color(cx.theme().border)
-            .bg(cx.theme().secondary.opacity(0.16))
+            .bg(cx.theme().secondary.opacity(0.14))
             .child(
                 h_flex()
                     .flex_none()
-                    .px_2p5()
-                    .py_1p5()
-                    .gap_1()
+                    .h(px(36.))
+                    .px_2()
                     .items_center()
-                    .justify_between()
+                    .justify_end()
                     .border_b_1()
                     .border_color(cx.theme().border)
                     .child(
-                        div()
-                            .text_xs()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(cx.theme().foreground)
-                            .truncate()
-                            .child(tr!("llm_view.outline_title")),
-                    )
-                    .child(
-                        h_flex()
-                            .flex_none()
-                            .gap_1()
-                            .items_center()
-                            .child(render_nav_mode_toggle("llm-nav-mode-rail", nav_mode, cx))
-                            .child(
-                                Button::new("llm-outline-collapse")
-                                    .ghost()
-                                    .xsmall()
-                                    .icon(IconName::PanelLeftClose)
-                                    .accessibility_label(tr!("llm_view.outline_toggle_aria"))
-                                    .tooltip(tr!("llm_view.outline_toggle_aria"))
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        this.toggle_llm_outline_collapsed(cx);
-                                    })),
-                            ),
+                        Button::new("llm-outline-collapse")
+                            .ghost()
+                            .xsmall()
+                            .icon(IconName::PanelLeftClose)
+                            .accessibility_label(tr!("llm_view.outline_toggle_aria"))
+                            .tooltip(tr!("llm_view.outline_toggle_aria"))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.toggle_llm_outline_collapsed(cx);
+                            })),
                     ),
             )
             .child(
@@ -607,18 +589,20 @@ pub fn render_llm_advanced_view(
                         v_flex()
                             .id("llm-adv-outline")
                             .role(Role::Group)
-                            .aria_label(tr!("llm_view.outline_title"))
+                            .aria_label(tr!("llm_view.mode_advanced"))
                             .size_full()
+                            .min_w_0()
                             .overflow_y_scroll()
                             .track_scroll(&tab.llm_adv.outline_scroll)
-                            .p_2()
-                            .gap_1()
+                            .p_1p5()
+                            .gap_0p5()
                             .when(!content_items.is_empty(), |v| {
                                 v.child(
                                     div()
-                                        .px_1p5()
-                                        .pt_0p5()
-                                        .pb_0p5()
+                                        .flex_none()
+                                        .px_2()
+                                        .pt_1()
+                                        .pb_1()
                                         .text_xs()
                                         .font_weight(FontWeight::SEMIBOLD)
                                         .text_color(muted)
@@ -626,12 +610,23 @@ pub fn render_llm_advanced_view(
                                 )
                                 .children(content_items)
                             })
+                            .when(has_both_groups, |v| {
+                                v.child(
+                                    div()
+                                        .flex_none()
+                                        .mx_2()
+                                        .my_1p5()
+                                        .h(px(1.))
+                                        .bg(cx.theme().border.opacity(0.7)),
+                                )
+                            })
                             .when(!telemetry_items.is_empty(), |v| {
                                 v.child(
                                     div()
-                                        .px_1p5()
-                                        .pt_2()
-                                        .pb_0p5()
+                                        .flex_none()
+                                        .px_2()
+                                        .pt_1()
+                                        .pb_1()
                                         .text_xs()
                                         .font_weight(FontWeight::SEMIBOLD)
                                         .text_color(muted)
@@ -644,99 +639,51 @@ pub fn render_llm_advanced_view(
             )
     });
 
-    // Build section cards as direct children of `llm-adv-content` so `scroll_to_item(child_ix)`
-    // lands directly on the chosen card in Continuous mode.
-    let cards: Vec<AnyElement> = entries
-        .iter()
-        .filter(|e| nav_mode == LlmOutlineNavMode::Continuous || active_section == Some(e.id))
-        .map(|e| render_section_card(tab, report, &proj, &ledger_rows, ttfb_fallback, e.id, cx))
-        .collect();
+    let expand_btn = collapsed.then(|| {
+        Button::new("llm-outline-expand")
+            .ghost()
+            .xsmall()
+            .icon(Icon::new(gpui_kit::assets::IconName::Layers))
+            .accessibility_label(tr!("llm_view.outline_toggle_aria"))
+            .tooltip(tr!("llm_view.outline_toggle_aria"))
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.toggle_llm_outline_collapsed(cx);
+            }))
+            .into_any_element()
+    });
+
+    let panel: AnyElement = match active_section {
+        Some(sec) => render_focused_section(
+            tab,
+            report,
+            &proj,
+            &ledger_rows,
+            ttfb_fallback,
+            sec,
+            expand_btn,
+            cx,
+        ),
+        None => div().flex_1().min_w_0().h_full().into_any_element(),
+    };
 
     h_flex()
         .size_full()
         .min_h_0()
         .min_w_0()
+        .overflow_hidden()
         .children(outline_rail)
         .child(
             v_flex()
+                .id("llm-adv-content")
+                .role(Role::Group)
+                .aria_label(tr!("llm_view.mode_advanced"))
                 .flex_1()
                 .min_w_0()
                 .h_full()
                 .min_h_0()
-                .when(collapsed, |v| {
-                    let show_label = tr!("llm_view.outline_show");
-                    v.child(
-                        h_flex()
-                            .flex_none()
-                            .px_3()
-                            .py_1()
-                            .gap_2()
-                            .items_center()
-                            .justify_between()
-                            .border_b_1()
-                            .border_color(cx.theme().border)
-                            .bg(cx.theme().secondary.opacity(0.16))
-                            .child(
-                                Button::new("llm-outline-expand")
-                                    .ghost()
-                                    .xsmall()
-                                    .icon(Icon::new(gpui_kit::assets::IconName::Layers))
-                                    .label(show_label.clone())
-                                    .accessibility_label(show_label)
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        this.toggle_llm_outline_collapsed(cx);
-                                    })),
-                            )
-                            .child(render_nav_mode_toggle("llm-nav-mode-top", nav_mode, cx)),
-                    )
-                })
-                .child(
-                    div()
-                        .relative()
-                        .flex_1()
-                        .min_h_0()
-                        .w_full()
-                        .child(
-                            v_flex()
-                                .id("llm-adv-content")
-                                .role(Role::Group)
-                                .aria_label(tr!("llm_view.mode_advanced"))
-                                .size_full()
-                                .min_w_0()
-                                .overflow_y_scroll()
-                                .track_scroll(&tab.llm_adv.content_scroll)
-                                .p_3()
-                                .gap_3()
-                                .children(cards),
-                        )
-                        .child(Scrollbar::vertical(&tab.llm_adv.content_scroll)),
-                ),
+                .bg(cx.theme().background)
+                .child(panel),
         )
-        .into_any_element()
-}
-
-fn render_nav_mode_toggle(
-    id: &'static str,
-    nav_mode: LlmOutlineNavMode,
-    cx: &mut Context<RequestTab>,
-) -> AnyElement {
-    TabBar::new(id)
-        .segmented()
-        .xsmall()
-        .selected_index(match nav_mode {
-            LlmOutlineNavMode::Continuous => 0,
-            LlmOutlineNavMode::Focus => 1,
-        })
-        .on_click(cx.listener(|this, ix: &usize, _, cx| {
-            let next = if *ix == 0 {
-                LlmOutlineNavMode::Continuous
-            } else {
-                LlmOutlineNavMode::Focus
-            };
-            this.set_llm_nav_mode(next, cx);
-        }))
-        .child(tr!("llm_view.nav_continuous"))
-        .child(tr!("llm_view.nav_focus"))
         .into_any_element()
 }
 
@@ -746,9 +693,10 @@ fn render_outline_item(
     cx: &mut Context<RequestTab>,
 ) -> AnyElement {
     let section_id = entry.id;
-    let child_ix = entry.child_ix;
+    let ix = entry.ix;
+    let accent = crate::theme::accent_foreground(cx);
     let bg = if selected {
-        cx.theme().secondary.opacity(0.85)
+        cx.theme().secondary.opacity(0.9)
     } else if entry.alert {
         cx.theme().danger.opacity(0.08)
     } else {
@@ -763,10 +711,13 @@ fn render_outline_item(
     };
 
     h_flex()
-        .id(("llm-outline-item", child_ix))
+        .id(("llm-outline-item", ix))
+        .flex_none()
         .w_full()
+        .min_w_0()
+        .relative()
         .px_2()
-        .py_1()
+        .py_1p5()
         .gap_1p5()
         .items_center()
         .rounded(cx.theme().radius)
@@ -774,8 +725,24 @@ fn render_outline_item(
         .hover(|s| s.bg(cx.theme().secondary.opacity(0.55)))
         .cursor_pointer()
         .on_click(cx.listener(move |this, _, _, cx| {
-            this.select_llm_section(section_id, child_ix, cx);
+            this.select_llm_section(section_id, cx);
         }))
+        .when(selected, |h| {
+            h.child(
+                div()
+                    .absolute()
+                    .left_0()
+                    .top(px(5.))
+                    .bottom(px(5.))
+                    .w(px(2.5))
+                    .rounded_full()
+                    .bg(if entry.alert {
+                        cx.theme().danger
+                    } else {
+                        accent
+                    }),
+            )
+        })
         .child(dot(entry.dot_color))
         .child(
             div()
@@ -804,65 +771,109 @@ fn render_outline_item(
         .into_any_element()
 }
 
-fn card_shell(id: impl Into<gpui_kit::ElementId>, border_color: Hsla, cx: &App) -> Stateful<Div> {
-    v_flex()
-        .id(id)
-        .w_full()
-        .min_w_0()
-        .rounded(cx.theme().radius_lg)
-        .border_1()
-        .border_color(border_color)
-        .bg(cx.theme().background)
-        .overflow_hidden()
-}
-
-fn card_header(cx: &App) -> Div {
+fn section_header_bar(
+    expand_btn: Option<AnyElement>,
+    left: impl IntoElement,
+    right: Option<AnyElement>,
+    border_color: Hsla,
+    bg_color: Hsla,
+) -> Div {
     h_flex()
+        .flex_none()
+        .w_full()
+        .min_h(px(36.))
+        .px_3()
+        .py_1p5()
+        .gap_2()
         .flex_wrap()
         .items_center()
         .justify_between()
-        .gap_2()
-        .px_3()
-        .py_2()
         .border_b_1()
-        .border_color(cx.theme().border)
-        .bg(cx.theme().secondary.opacity(0.24))
+        .border_color(border_color)
+        .bg(bg_color)
+        .child(
+            h_flex()
+                .flex_1()
+                .min_w_0()
+                .flex_wrap()
+                .items_center()
+                .gap_1p5()
+                .when_some(expand_btn, |h, btn| h.child(btn))
+                .child(left),
+        )
+        .when_some(right, |h, r| h.child(r))
+}
+
+fn section_scroll_body(
+    id: impl Into<gpui_kit::ElementId>,
+    scroll: &gpui_kit::ScrollHandle,
+    aria: SharedString,
+    content: impl IntoElement,
+    cx: &App,
+) -> AnyElement {
+    let _ = cx;
+    div()
+        .relative()
+        .flex_1()
+        .min_h_0()
+        .w_full()
+        .child(
+            v_flex()
+                .id(id)
+                .role(Role::Group)
+                .aria_label(aria)
+                .size_full()
+                .min_w_0()
+                .overflow_y_scroll()
+                .track_scroll(scroll)
+                .p_3()
+                .gap_3()
+                .child(content),
+        )
+        .child(Scrollbar::vertical(scroll))
+        .into_any_element()
 }
 
 #[allow(clippy::too_many_arguments)]
-fn render_section_card(
+fn render_focused_section(
     tab: &RequestTab,
     report: &LlmReport,
     proj: &ProjectedLlm<'_>,
     ledger_rows: &[getcat_core::llm::UsageLedgerRow],
     ttfb_fallback: Option<Duration>,
     section: LlmSectionId,
+    expand_btn: Option<AnyElement>,
     cx: &mut Context<RequestTab>,
 ) -> AnyElement {
     match section {
-        LlmSectionId::Thinking => render_thinking_card(tab, report, proj, cx),
+        LlmSectionId::Thinking => render_thinking_section(tab, report, proj, expand_btn, cx),
         LlmSectionId::ToolCall(i) => match report.tool_calls.get(i) {
-            Some(tc) => render_tool_call_card(tab, tc, i, &proj.breakdown, cx),
-            None => div().into_any_element(),
+            Some(tc) => render_tool_call_section(tab, tc, i, &proj.breakdown, expand_btn, cx),
+            None => div().flex_1().min_h_0().into_any_element(),
         },
-        LlmSectionId::Refusal => render_refusal_card(report, cx),
-        LlmSectionId::Answer => render_answer_card(tab, proj, cx),
-        LlmSectionId::Citations => render_citations_card(report, cx),
-        LlmSectionId::Logprobs => render_logprobs_card(report, cx),
-        LlmSectionId::Usage => render_usage_card(tab, report, proj, ttfb_fallback, cx),
-        LlmSectionId::Metadata => render_metadata_card(report, cx),
-        LlmSectionId::Ledger => render_ledger_card(ledger_rows, cx),
+        LlmSectionId::Refusal => render_refusal_section(tab, report, expand_btn, cx),
+        LlmSectionId::Answer => render_answer_section(tab, proj, expand_btn, cx),
+        LlmSectionId::Citations => render_citations_section(tab, report, expand_btn, cx),
+        LlmSectionId::Logprobs => render_logprobs_section(tab, report, expand_btn, cx),
+        LlmSectionId::Usage => {
+            render_usage_section(tab, report, proj, ttfb_fallback, expand_btn, cx)
+        }
+        LlmSectionId::Metadata => render_metadata_section(tab, report, expand_btn, cx),
+        LlmSectionId::Ledger => render_ledger_section(tab, ledger_rows, expand_btn, cx),
     }
 }
 
-fn render_thinking_card(
+fn render_thinking_section(
     tab: &RequestTab,
     report: &LlmReport,
     proj: &ProjectedLlm<'_>,
+    expand_btn: Option<AnyElement>,
     cx: &mut Context<RequestTab>,
 ) -> AnyElement {
     let info = cx.theme().info;
     let muted = cx.theme().muted_foreground;
+    let border = cx.theme().border;
+    let header_bg = cx.theme().secondary.opacity(0.16);
     let raw_mode = tab.llm_adv.think_raw;
     let think_text = proj.thinking.as_deref().unwrap_or("");
     let tok_badge = proj
@@ -873,8 +884,77 @@ fn render_thinking_card(
         .thinking_duration()
         .map(|d| tr!("llm_view.thinking_duration", duration = format_duration(d)));
 
+    let left = h_flex()
+        .flex_wrap()
+        .items_center()
+        .gap_1p5()
+        .child(dot(info))
+        .child(
+            div()
+                .text_xs()
+                .font_weight(FontWeight::SEMIBOLD)
+                .child(tr!("llm_view.sec_thinking")),
+        )
+        .when_some(tok_badge, |h, label| {
+            h.child(
+                Tag::custom(info, info, info)
+                    .outline()
+                    .xsmall()
+                    .child(label),
+            )
+        })
+        .when_some(dur_label, |h, label| {
+            h.child(div().text_xs().text_color(muted).child(label))
+        })
+        .when(report.thinking_signature.is_some(), |h| {
+            h.child(
+                Tag::custom(muted, muted, muted)
+                    .outline()
+                    .xsmall()
+                    .child(tr!("llm_view.thinking_signed")),
+            )
+        })
+        .when(report.redacted_thinking_count > 0, |h| {
+            h.child(
+                Tag::custom(muted, muted, muted)
+                    .outline()
+                    .xsmall()
+                    .child(tr!(
+                        "llm_view.thinking_redacted",
+                        count = report.redacted_thinking_count
+                    )),
+            )
+        });
+
+    let right = (!think_text.is_empty()).then(|| {
+        h_flex()
+            .flex_none()
+            .items_center()
+            .gap_1()
+            .child(
+                TabBar::new("llm-think-mode")
+                    .segmented()
+                    .xsmall()
+                    .selected_index(if raw_mode { 1 } else { 0 })
+                    .on_click(cx.listener(|this, ix: &usize, _, cx| {
+                        this.set_llm_think_raw(*ix == 1, cx);
+                    }))
+                    .child(tr!("llm_view.render_mode"))
+                    .child(tr!("llm_view.plain_mode")),
+            )
+            .child(
+                Clipboard::new("llm-copy-thinking")
+                    .value(think_text.to_string())
+                    .tooltip(tr!("llm_view.copy_thinking")),
+            )
+            .into_any_element()
+    });
+
+    // Always wrap body in `.flex_none()` so GPUI/Taffy computes intrinsic height and scrolls.
     let body: AnyElement = if think_text.is_empty() {
         div()
+            .flex_none()
+            .p_2()
             .text_xs()
             .text_color(muted)
             .child(tr!(
@@ -884,6 +964,10 @@ fn render_thinking_card(
             .into_any_element()
     } else if !raw_mode && think_text.len() <= MARKDOWN_RENDER_LIMIT {
         div()
+            .flex_none()
+            .w_full()
+            .min_w_0()
+            .px_1()
             .text_sm()
             .child(
                 TextView::markdown(
@@ -895,6 +979,10 @@ fn render_thinking_card(
             .into_any_element()
     } else {
         div()
+            .flex_none()
+            .w_full()
+            .min_w_0()
+            .px_1()
             .font_family(cx.theme().mono_font_family.clone())
             .text_size(cx.theme().mono_font_size)
             .child(SelectableText::new(
@@ -904,93 +992,41 @@ fn render_thinking_card(
             .into_any_element()
     };
 
-    card_shell("llm-card-thinking", cx.theme().border, cx)
-        .child(
-            card_header(cx)
-                .child(
-                    h_flex()
-                        .flex_wrap()
-                        .items_center()
-                        .gap_1p5()
-                        .child(dot(info))
-                        .child(
-                            div()
-                                .text_xs()
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .child(tr!("llm_view.sec_thinking")),
-                        )
-                        .when_some(tok_badge, |h, label| {
-                            h.child(
-                                Tag::custom(info, info, info)
-                                    .outline()
-                                    .xsmall()
-                                    .child(label),
-                            )
-                        })
-                        .when_some(dur_label, |h, label| {
-                            h.child(div().text_xs().text_color(muted).child(label))
-                        })
-                        .when(report.thinking_signature.is_some(), |h| {
-                            h.child(
-                                Tag::custom(muted, muted, muted)
-                                    .outline()
-                                    .xsmall()
-                                    .child(tr!("llm_view.thinking_signed")),
-                            )
-                        })
-                        .when(report.redacted_thinking_count > 0, |h| {
-                            h.child(
-                                Tag::custom(muted, muted, muted)
-                                    .outline()
-                                    .xsmall()
-                                    .child(tr!(
-                                        "llm_view.thinking_redacted",
-                                        count = report.redacted_thinking_count
-                                    )),
-                            )
-                        }),
-                )
-                .child(h_flex().flex_none().items_center().gap_1().when(
-                    !think_text.is_empty(),
-                    |h| {
-                        h.child(
-                            TabBar::new("llm-think-mode")
-                                .segmented()
-                                .xsmall()
-                                .selected_index(if raw_mode { 1 } else { 0 })
-                                .on_click(cx.listener(|this, ix: &usize, _, cx| {
-                                    this.set_llm_think_raw(*ix == 1, cx);
-                                }))
-                                .child(tr!("llm_view.render_mode"))
-                                .child(tr!("llm_view.plain_mode")),
-                        )
-                        .child(
-                            Clipboard::new("llm-copy-thinking")
-                                .value(think_text.to_string())
-                                .tooltip(tr!("llm_view.copy_thinking")),
-                        )
-                    },
-                )),
-        )
-        .child(div().p_3().min_w_0().child(body))
+    v_flex()
+        .id("llm-card-thinking")
+        .size_full()
+        .min_h_0()
+        .min_w_0()
+        .child(section_header_bar(
+            expand_btn, left, right, border, header_bg,
+        ))
+        .child(section_scroll_body(
+            "llm-body-thinking",
+            &tab.llm_adv.content_scroll,
+            tr!("llm_view.sec_thinking"),
+            body,
+            cx,
+        ))
         .into_any_element()
 }
 
-fn render_tool_call_card(
+fn render_tool_call_section(
     tab: &RequestTab,
     tc: &LlmToolCall,
     tool_ix: usize,
     breakdown: &LlmTokenBreakdown,
+    expand_btn: Option<AnyElement>,
     cx: &mut Context<RequestTab>,
 ) -> AnyElement {
     let warning = cx.theme().warning;
     let danger = cx.theme().danger;
     let success = cx.theme().success;
     let muted = cx.theme().muted_foreground;
-    let border = if tc.json_valid {
-        cx.theme().border
+    let border = cx.theme().border;
+    let header_bg = if tc.json_valid {
+        cx.theme().secondary.opacity(0.16)
     } else {
-        danger.opacity(0.6)
+        danger.opacity(0.06)
     };
     let kind_label: SharedString = match &tc.kind {
         ToolCallKind::Function => tr!("llm_view.tool_function"),
@@ -1017,27 +1053,116 @@ fn render_tool_call_card(
         .to_string();
     let args_copy = args_display.clone();
 
-    let body: AnyElement = if show_table {
+    let left = h_flex()
+        .flex_wrap()
+        .items_center()
+        .gap_1p5()
+        .child(dot(if tc.json_valid { warning } else { danger }))
+        .child(
+            div()
+                .text_xs()
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(muted)
+                .child(format!("#{}", tc.index)),
+        )
+        .child(
+            Tag::custom(warning, warning, warning)
+                .outline()
+                .xsmall()
+                .child(kind_label),
+        )
+        .child(
+            div()
+                .text_xs()
+                .font_family(cx.theme().mono_font_family.clone())
+                .font_weight(FontWeight::SEMIBOLD)
+                .child(if tc.name.is_empty() {
+                    "—".to_string()
+                } else {
+                    tc.name.clone()
+                }),
+        )
+        .when(!tc.call_id.is_empty(), |h| {
+            h.child(
+                div()
+                    .text_xs()
+                    .font_family(cx.theme().mono_font_family.clone())
+                    .text_color(muted)
+                    .child(tc.call_id.clone()),
+            )
+        })
+        .child(if tc.json_valid {
+            Tag::custom(success, success, success)
+                .outline()
+                .xsmall()
+                .child(tr!("llm_view.tool_json_valid"))
+        } else {
+            Tag::custom(danger, danger, danger)
+                .outline()
+                .xsmall()
+                .child(tr!("llm_view.tool_json_invalid"))
+        })
+        .when_some(tok_badge, |h, label| {
+            h.child(
+                Tag::custom(muted, muted, muted)
+                    .outline()
+                    .xsmall()
+                    .child(label),
+            )
+        });
+
+    let right = Some(
+        h_flex()
+            .flex_none()
+            .items_center()
+            .gap_1()
+            .when(has_table, |h| {
+                h.child(
+                    TabBar::new(("llm-tool-view-toggle", tool_ix))
+                        .segmented()
+                        .xsmall()
+                        .selected_index(if show_table { 1 } else { 0 })
+                        .on_click(cx.listener(move |this, ix: &usize, _, cx| {
+                            this.set_llm_tool_kv_mode(tool_ix, *ix == 1, cx);
+                        }))
+                        .child(tr!("llm_view.tool_view_json"))
+                        .child(tr!("llm_view.tool_view_table")),
+                )
+            })
+            .child(
+                Clipboard::new(("llm-copy-tool-args", tool_ix))
+                    .value(args_copy)
+                    .tooltip(tr!("llm_view.copy_args")),
+            )
+            .into_any_element(),
+    );
+
+    let main_block: AnyElement = if show_table {
         v_flex()
+            .flex_none()
             .w_full()
-            .rounded(cx.theme().radius)
+            .min_w_0()
+            .rounded(cx.theme().radius_lg)
             .border_1()
-            .border_color(cx.theme().border)
+            .border_color(border)
             .overflow_hidden()
             .child(
                 h_flex()
-                    .px_2p5()
-                    .py_1()
+                    .flex_none()
+                    .px_3()
+                    .py_1p5()
                     .gap_2()
-                    .bg(cx.theme().secondary.opacity(0.35))
+                    .bg(cx.theme().secondary.opacity(0.28))
                     .border_b_1()
-                    .border_color(cx.theme().border)
+                    .border_color(border)
                     .text_xs()
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(muted)
                     .child(
                         div()
-                            .w(px(160.))
+                            .w(relative(0.32))
+                            .min_w(px(100.))
+                            .max_w(px(220.))
                             .flex_none()
                             .child(tr!("llm_view.tool_col_key")),
                     )
@@ -1055,17 +1180,24 @@ fn render_tool_call_card(
                     .map(|(row_ix, (k, v))| {
                         h_flex()
                             .id(("llm-tool-kv-row", tool_ix * 1024 + row_ix))
-                            .px_2p5()
-                            .py_1()
+                            .flex_none()
+                            .px_3()
+                            .py_1p5()
                             .gap_2()
                             .items_start()
-                            .border_b_1()
-                            .border_color(cx.theme().border.opacity(0.5))
+                            .when(row_ix % 2 == 1, |h| {
+                                h.bg(cx.theme().secondary.opacity(0.08))
+                            })
+                            .when(row_ix + 1 < tc.argument_pairs.len(), |h| {
+                                h.border_b_1().border_color(border.opacity(0.5))
+                            })
                             .font_family(cx.theme().mono_font_family.clone())
                             .text_size(cx.theme().mono_font_size)
                             .child(
                                 div()
-                                    .w(px(160.))
+                                    .w(relative(0.32))
+                                    .min_w(px(100.))
+                                    .max_w(px(220.))
                                     .flex_none()
                                     .font_weight(FontWeight::MEDIUM)
                                     .child(SelectableText::new(
@@ -1082,17 +1214,29 @@ fn render_tool_call_card(
             .into_any_element()
     } else if args_display.is_empty() {
         div()
+            .flex_none()
+            .p_3()
+            .rounded(cx.theme().radius_lg)
+            .border_1()
+            .border_color(border)
+            .bg(cx.theme().secondary.opacity(0.14))
             .text_xs()
+            .font_family(cx.theme().mono_font_family.clone())
             .text_color(muted)
             .child("{}")
             .into_any_element()
     } else {
         div()
-            .p_2p5()
-            .rounded(cx.theme().radius)
+            .id(("llm-tool-json-scroll", tool_ix))
+            .flex_none()
+            .w_full()
+            .min_w_0()
+            .overflow_x_scroll()
+            .p_3()
+            .rounded(cx.theme().radius_lg)
             .border_1()
-            .border_color(cx.theme().border.opacity(0.7))
-            .bg(cx.theme().secondary.opacity(0.18))
+            .border_color(border)
+            .bg(cx.theme().secondary.opacity(0.14))
             .font_family(cx.theme().mono_font_family.clone())
             .text_size(cx.theme().mono_font_size)
             .child(SelectableText::new(
@@ -1102,152 +1246,129 @@ fn render_tool_call_card(
             .into_any_element()
     };
 
-    card_shell(("llm-card-tool", tool_ix), border, cx)
-        .child(
-            card_header(cx)
-                .child(
-                    h_flex()
-                        .flex_wrap()
-                        .items_center()
-                        .gap_1p5()
-                        .child(dot(if tc.json_valid { warning } else { danger }))
-                        .child(
-                            div()
-                                .text_xs()
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(muted)
-                                .child(format!("#{}", tc.index)),
-                        )
-                        .child(
-                            Tag::custom(warning, warning, warning)
-                                .outline()
-                                .xsmall()
-                                .child(kind_label),
-                        )
-                        .child(
-                            div()
-                                .text_xs()
-                                .font_family(cx.theme().mono_font_family.clone())
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .child(if tc.name.is_empty() {
-                                    "—".to_string()
-                                } else {
-                                    tc.name.clone()
-                                }),
-                        )
-                        .when(!tc.call_id.is_empty(), |h| {
-                            h.child(
-                                div()
-                                    .text_xs()
-                                    .font_family(cx.theme().mono_font_family.clone())
-                                    .text_color(muted)
-                                    .child(tc.call_id.clone()),
-                            )
-                        })
-                        .child(if tc.json_valid {
-                            Tag::custom(success, success, success)
-                                .outline()
-                                .xsmall()
-                                .child(tr!("llm_view.tool_json_valid"))
-                        } else {
-                            Tag::custom(danger, danger, danger)
-                                .outline()
-                                .xsmall()
-                                .child(tr!("llm_view.tool_json_invalid"))
-                        })
-                        .when_some(tok_badge, |h, label| {
-                            h.child(
-                                Tag::custom(muted, muted, muted)
-                                    .outline()
-                                    .xsmall()
-                                    .child(label),
-                            )
-                        }),
-                )
-                .child(
-                    h_flex()
-                        .flex_none()
-                        .items_center()
-                        .gap_1()
-                        .when(has_table, |h| {
-                            h.child(
-                                TabBar::new(("llm-tool-view-toggle", tool_ix))
-                                    .segmented()
-                                    .xsmall()
-                                    .selected_index(if show_table { 1 } else { 0 })
-                                    .on_click(cx.listener(move |this, ix: &usize, _, cx| {
-                                        this.set_llm_tool_kv_mode(tool_ix, *ix == 1, cx);
-                                    }))
-                                    .child(tr!("llm_view.tool_view_json"))
-                                    .child(tr!("llm_view.tool_view_table")),
-                            )
-                        })
-                        .child(
-                            Clipboard::new(("llm-copy-tool-args", tool_ix))
-                                .value(args_copy)
-                                .tooltip(tr!("llm_view.copy_args")),
-                        ),
-                ),
-        )
+    let body = v_flex()
+        .flex_none()
+        .w_full()
+        .min_w_0()
+        .gap_3()
+        .child(main_block)
+        .when_some(tc.server_result.clone(), |v, summary| {
+            v.child(
+                div()
+                    .flex_none()
+                    .p_3()
+                    .rounded(cx.theme().radius_lg)
+                    .border_1()
+                    .border_color(border)
+                    .bg(cx.theme().secondary.opacity(0.18))
+                    .text_xs()
+                    .text_color(cx.theme().foreground)
+                    .child(tr!("llm_view.tool_server_result", summary = summary)),
+            )
+        });
+
+    let aria_name = tr!(
+        "llm_view.sec_tool_item",
+        index = tc.index,
+        name = if tc.name.is_empty() {
+            "—".to_string()
+        } else {
+            tc.name.clone()
+        }
+    );
+
+    v_flex()
+        .id(("llm-card-tool", tool_ix))
+        .size_full()
+        .min_h_0()
+        .min_w_0()
+        .child(section_header_bar(
+            expand_btn, left, right, border, header_bg,
+        ))
         .when_some(tc.json_error.clone(), |v, err| {
             v.child(
                 div()
+                    .flex_none()
                     .px_3()
-                    .py_1p5()
+                    .py_2()
                     .border_b_1()
-                    .border_color(danger.opacity(0.3))
+                    .border_color(danger.opacity(0.35))
                     .bg(danger.opacity(0.08))
                     .text_xs()
                     .text_color(danger)
                     .child(err),
             )
         })
-        .child(v_flex().p_3().gap_2().min_w_0().child(body).when_some(
-            tc.server_result.clone(),
-            |v, summary| {
-                v.child(
-                    div()
-                        .p_2()
-                        .rounded(cx.theme().radius)
-                        .border_1()
-                        .border_color(cx.theme().border)
-                        .bg(cx.theme().secondary.opacity(0.2))
-                        .text_xs()
-                        .text_color(muted)
-                        .child(tr!("llm_view.tool_server_result", summary = summary)),
-                )
-            },
+        .child(section_scroll_body(
+            ("llm-body-tool", tool_ix),
+            &tab.llm_adv.content_scroll,
+            aria_name,
+            body,
+            cx,
         ))
         .into_any_element()
 }
 
-fn render_refusal_card(report: &LlmReport, cx: &App) -> AnyElement {
+fn render_refusal_section(
+    tab: &RequestTab,
+    report: &LlmReport,
+    expand_btn: Option<AnyElement>,
+    cx: &App,
+) -> AnyElement {
     let danger = cx.theme().danger;
-    card_shell("llm-card-refusal", danger.opacity(0.5), cx)
-        .child(
-            card_header(cx).child(
-                h_flex().items_center().gap_1p5().child(dot(danger)).child(
-                    div()
-                        .text_xs()
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(danger)
-                        .child(tr!("llm_view.sec_refusal")),
-                ),
-            ),
-        )
-        .child(div().p_3().text_sm().child(SelectableText::new(
+    let left = h_flex().items_center().gap_1p5().child(dot(danger)).child(
+        div()
+            .text_xs()
+            .font_weight(FontWeight::SEMIBOLD)
+            .text_color(danger)
+            .child(tr!("llm_view.sec_refusal")),
+    );
+    let body = div()
+        .flex_none()
+        .w_full()
+        .min_w_0()
+        .p_3()
+        .rounded(cx.theme().radius_lg)
+        .border_1()
+        .border_color(danger.opacity(0.45))
+        .bg(danger.opacity(0.07))
+        .text_sm()
+        .child(SelectableText::new(
             "llm-refusal-text",
             SharedString::from(report.refusal.clone()),
-        )))
+        ));
+
+    v_flex()
+        .id("llm-card-refusal")
+        .size_full()
+        .min_h_0()
+        .min_w_0()
+        .child(section_header_bar(
+            expand_btn,
+            left,
+            None,
+            danger.opacity(0.35),
+            danger.opacity(0.08),
+        ))
+        .child(section_scroll_body(
+            "llm-body-refusal",
+            &tab.llm_adv.content_scroll,
+            tr!("llm_view.sec_refusal"),
+            body,
+            cx,
+        ))
         .into_any_element()
 }
 
-fn render_answer_card(
+fn render_answer_section(
     tab: &RequestTab,
     proj: &ProjectedLlm<'_>,
+    expand_btn: Option<AnyElement>,
     cx: &mut Context<RequestTab>,
 ) -> AnyElement {
     let success = cx.theme().success;
+    let border = cx.theme().border;
+    let header_bg = cx.theme().secondary.opacity(0.16);
     let raw_mode = tab.llm_adv.answer_raw;
     let answer = proj.answer;
     let tok_badge = proj
@@ -1255,8 +1376,56 @@ fn render_answer_card(
         .answer
         .map(|tc| format_token_share(tc, proj.breakdown.output_total));
 
+    let left = h_flex()
+        .flex_wrap()
+        .items_center()
+        .gap_1p5()
+        .child(dot(success))
+        .child(
+            div()
+                .text_xs()
+                .font_weight(FontWeight::SEMIBOLD)
+                .child(tr!("llm_view.sec_answer")),
+        )
+        .when_some(tok_badge, |h, label| {
+            h.child(
+                Tag::custom(success, success, success)
+                    .outline()
+                    .xsmall()
+                    .child(label),
+            )
+        });
+
+    let right = Some(
+        h_flex()
+            .flex_none()
+            .items_center()
+            .gap_1()
+            .child(
+                TabBar::new("llm-answer-mode")
+                    .segmented()
+                    .xsmall()
+                    .selected_index(if raw_mode { 1 } else { 0 })
+                    .on_click(cx.listener(|this, ix: &usize, _, cx| {
+                        this.set_llm_answer_raw(*ix == 1, cx);
+                    }))
+                    .child(tr!("llm_view.render_mode"))
+                    .child(tr!("llm_view.plain_mode")),
+            )
+            .child(
+                Clipboard::new("llm-copy-answer")
+                    .value(answer.to_string())
+                    .tooltip(tr!("llm_view.copy_answer")),
+            )
+            .into_any_element(),
+    );
+
     let body: AnyElement = if !raw_mode && answer.len() <= MARKDOWN_RENDER_LIMIT {
         div()
+            .flex_none()
+            .w_full()
+            .min_w_0()
+            .px_1()
             .text_sm()
             .child(
                 TextView::markdown(
@@ -1268,6 +1437,10 @@ fn render_answer_card(
             .into_any_element()
     } else {
         div()
+            .flex_none()
+            .w_full()
+            .min_w_0()
+            .px_1()
             .font_family(cx.theme().mono_font_family.clone())
             .text_size(cx.theme().mono_font_size)
             .child(SelectableText::new(
@@ -1277,171 +1450,173 @@ fn render_answer_card(
             .into_any_element()
     };
 
-    card_shell("llm-card-answer", cx.theme().border, cx)
-        .child(
-            card_header(cx)
-                .child(
-                    h_flex()
-                        .flex_wrap()
-                        .items_center()
-                        .gap_1p5()
-                        .child(dot(success))
-                        .child(
-                            div()
-                                .text_xs()
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .child(tr!("llm_view.sec_answer")),
-                        )
-                        .when_some(tok_badge, |h, label| {
-                            h.child(
-                                Tag::custom(success, success, success)
-                                    .outline()
-                                    .xsmall()
-                                    .child(label),
-                            )
-                        }),
-                )
-                .child(
-                    h_flex()
-                        .flex_none()
-                        .items_center()
-                        .gap_1()
-                        .child(
-                            TabBar::new("llm-answer-mode")
-                                .segmented()
-                                .xsmall()
-                                .selected_index(if raw_mode { 1 } else { 0 })
-                                .on_click(cx.listener(|this, ix: &usize, _, cx| {
-                                    this.set_llm_answer_raw(*ix == 1, cx);
-                                }))
-                                .child(tr!("llm_view.render_mode"))
-                                .child(tr!("llm_view.plain_mode")),
-                        )
-                        .child(
-                            Clipboard::new("llm-copy-answer")
-                                .value(answer.to_string())
-                                .tooltip(tr!("llm_view.copy_answer")),
-                        ),
-                ),
-        )
-        .child(div().p_3().min_w_0().child(body))
+    v_flex()
+        .id("llm-card-answer")
+        .size_full()
+        .min_h_0()
+        .min_w_0()
+        .child(section_header_bar(
+            expand_btn, left, right, border, header_bg,
+        ))
+        .child(section_scroll_body(
+            "llm-body-answer",
+            &tab.llm_adv.content_scroll,
+            tr!("llm_view.sec_answer"),
+            body,
+            cx,
+        ))
         .into_any_element()
 }
 
-fn render_citations_card(report: &LlmReport, cx: &App) -> AnyElement {
+fn render_citations_section(
+    tab: &RequestTab,
+    report: &LlmReport,
+    expand_btn: Option<AnyElement>,
+    cx: &App,
+) -> AnyElement {
     let accent = crate::theme::accent_foreground(cx);
     let muted = cx.theme().muted_foreground;
-    card_shell("llm-card-citations", cx.theme().border, cx)
+    let border = cx.theme().border;
+    let header_bg = cx.theme().secondary.opacity(0.16);
+
+    let left = h_flex()
+        .items_center()
+        .gap_1p5()
+        .child(dot(accent))
         .child(
-            card_header(cx).child(
-                h_flex()
-                    .items_center()
-                    .gap_1p5()
-                    .child(dot(accent))
-                    .child(
-                        div()
-                            .text_xs()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child(tr!("llm_view.sec_citations")),
-                    )
-                    .child(
-                        Tag::custom(accent, accent, accent)
-                            .outline()
-                            .xsmall()
-                            .child(report.citations.len().to_string()),
-                    ),
-            ),
+            div()
+                .text_xs()
+                .font_weight(FontWeight::SEMIBOLD)
+                .child(tr!("llm_view.sec_citations")),
         )
         .child(
+            Tag::custom(accent, accent, accent)
+                .outline()
+                .xsmall()
+                .child(report.citations.len().to_string()),
+        );
+
+    let body = v_flex().flex_none().w_full().min_w_0().gap_2().children(
+        report.citations.iter().enumerate().map(|(ix, cite)| {
             v_flex()
+                .id(("llm-cite", ix))
+                .flex_none()
+                .w_full()
+                .min_w_0()
                 .p_3()
-                .gap_2()
-                .children(report.citations.iter().enumerate().map(|(ix, cite)| {
-                    v_flex()
-                        .id(("llm-cite", ix))
-                        .p_2()
-                        .gap_0p5()
-                        .rounded(cx.theme().radius)
-                        .border_1()
-                        .border_color(cx.theme().border.opacity(0.65))
+                .gap_1()
+                .rounded(cx.theme().radius_lg)
+                .border_1()
+                .border_color(border.opacity(0.8))
+                .bg(cx.theme().secondary.opacity(0.1))
+                .child(
+                    h_flex()
+                        .gap_1p5()
+                        .items_start()
                         .child(
-                            h_flex()
-                                .gap_1p5()
-                                .items_center()
-                                .child(
-                                    div()
-                                        .text_xs()
-                                        .font_weight(FontWeight::SEMIBOLD)
-                                        .text_color(accent)
-                                        .child(format!("[{}]", ix + 1)),
-                                )
-                                .child(
-                                    div()
-                                        .text_xs()
-                                        .font_weight(FontWeight::MEDIUM)
-                                        .child(cite.title.clone()),
-                                ),
+                            div()
+                                .flex_none()
+                                .text_xs()
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(accent)
+                                .child(format!("[{}]", ix + 1)),
                         )
-                        .when_some(cite.url.clone(), |v, url| {
-                            v.child(
-                                div()
-                                    .text_xs()
-                                    .font_family(cx.theme().mono_font_family.clone())
-                                    .text_color(muted)
-                                    .child(SelectableText::new(
-                                        ("llm-cite-url", ix),
-                                        SharedString::from(url),
-                                    )),
-                            )
-                        })
-                        .when_some(cite.snippet.clone(), |v, snippet| {
-                            v.child(div().text_xs().text_color(muted).child(snippet))
-                        })
-                })),
-        )
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .text_xs()
+                                .font_weight(FontWeight::MEDIUM)
+                                .child(cite.title.clone()),
+                        ),
+                )
+                .when_some(cite.url.clone(), |v, url| {
+                    v.child(
+                        div()
+                            .min_w_0()
+                            .text_xs()
+                            .font_family(cx.theme().mono_font_family.clone())
+                            .text_color(muted)
+                            .child(SelectableText::new(
+                                ("llm-cite-url", ix),
+                                SharedString::from(url),
+                            )),
+                    )
+                })
+                .when_some(cite.snippet.clone(), |v, snippet| {
+                    v.child(div().min_w_0().text_xs().text_color(muted).child(snippet))
+                })
+        }),
+    );
+
+    v_flex()
+        .id("llm-card-citations")
+        .size_full()
+        .min_h_0()
+        .min_w_0()
+        .child(section_header_bar(
+            expand_btn, left, None, border, header_bg,
+        ))
+        .child(section_scroll_body(
+            "llm-body-citations",
+            &tab.llm_adv.content_scroll,
+            tr!("llm_view.sec_citations"),
+            body,
+            cx,
+        ))
         .into_any_element()
 }
 
-fn render_logprobs_card(report: &LlmReport, cx: &App) -> AnyElement {
+fn render_logprobs_section(
+    tab: &RequestTab,
+    report: &LlmReport,
+    expand_btn: Option<AnyElement>,
+    cx: &App,
+) -> AnyElement {
     let info = cx.theme().info;
     let success = cx.theme().success;
     let warning = cx.theme().warning;
     let danger = cx.theme().danger;
     let muted = cx.theme().muted_foreground;
+    let border = cx.theme().border;
+    let header_bg = cx.theme().secondary.opacity(0.16);
 
-    card_shell("llm-card-logprobs", cx.theme().border, cx)
+    let left = h_flex()
+        .flex_wrap()
+        .items_center()
+        .gap_1p5()
+        .child(dot(info))
         .child(
-            card_header(cx)
-                .child(
-                    h_flex()
-                        .items_center()
-                        .gap_1p5()
-                        .child(dot(info))
-                        .child(
-                            div()
-                                .text_xs()
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .child(tr!("llm_view.sec_logprobs")),
-                        )
-                        .child(
-                            Tag::custom(info, info, info)
-                                .outline()
-                                .xsmall()
-                                .child(report.logprobs.len().to_string()),
-                        ),
-                )
-                .child(
-                    div()
-                        .text_xs()
-                        .text_color(muted)
-                        .child(tr!("llm_view.logprobs_hint")),
-                ),
+            div()
+                .text_xs()
+                .font_weight(FontWeight::SEMIBOLD)
+                .child(tr!("llm_view.sec_logprobs")),
+        )
+        .child(
+            Tag::custom(info, info, info)
+                .outline()
+                .xsmall()
+                .child(report.logprobs.len().to_string()),
+        );
+
+    let body = v_flex()
+        .flex_none()
+        .w_full()
+        .min_w_0()
+        .gap_2p5()
+        .child(
+            div()
+                .flex_none()
+                .text_xs()
+                .text_color(muted)
+                .child(tr!("llm_view.logprobs_hint")),
         )
         .child(
             h_flex()
+                .flex_none()
+                .w_full()
                 .flex_wrap()
-                .p_3()
-                .gap_1()
+                .gap_1p5()
                 .children(report.logprobs.iter().enumerate().map(|(ix, lp)| {
                     let color = if lp.prob_pct >= 85.0 {
                         success
@@ -1481,7 +1656,23 @@ fn render_logprobs_card(report: &LlmReport, cx: &App) -> AnyElement {
                             ),
                         )
                 })),
-        )
+        );
+
+    v_flex()
+        .id("llm-card-logprobs")
+        .size_full()
+        .min_h_0()
+        .min_w_0()
+        .child(section_header_bar(
+            expand_btn, left, None, border, header_bg,
+        ))
+        .child(section_scroll_body(
+            "llm-body-logprobs",
+            &tab.llm_adv.content_scroll,
+            tr!("llm_view.sec_logprobs"),
+            body,
+            cx,
+        ))
         .into_any_element()
 }
 
@@ -1497,15 +1688,16 @@ fn kpi_card(
     v_flex()
         .id(id)
         .flex_1()
-        .min_w(px(160.))
-        .p_2p5()
-        .gap_1()
-        .rounded(cx.theme().radius)
+        .min_w_0()
+        .p_3()
+        .gap_1p5()
+        .rounded(cx.theme().radius_lg)
         .border_1()
         .border_color(cx.theme().border)
-        .bg(cx.theme().secondary.opacity(0.18))
+        .bg(cx.theme().secondary.opacity(0.14))
         .child(
             h_flex()
+                .flex_wrap()
                 .items_center()
                 .justify_between()
                 .gap_1()
@@ -1521,9 +1713,10 @@ fn kpi_card(
         )
         .child(
             div()
-                .text_base()
+                .text_lg()
                 .font_weight(FontWeight::SEMIBOLD)
                 .font_family(cx.theme().mono_font_family.clone())
+                .truncate()
                 .child(value),
         )
         .child(div().text_xs().text_color(muted).child(sub))
@@ -1534,19 +1727,31 @@ fn render_stacked_bar(
     segments: &[(SharedString, u64, Hsla)],
     cx: &App,
 ) -> Option<AnyElement> {
-    let total: u64 = segments.iter().map(|(_, n, _)| *n).sum();
+    let non_zero: Vec<&(SharedString, u64, Hsla)> =
+        segments.iter().filter(|(_, n, _)| *n > 0).collect();
+    let total: u64 = non_zero.iter().map(|(_, n, _)| *n).sum();
     if total == 0 {
         return None;
     }
     let muted = cx.theme().muted_foreground;
 
+    // Normalize clamped weights so tiny segments remain visible while summing to exactly 1.0.
+    let raw_weights: Vec<f32> = non_zero
+        .iter()
+        .map(|(_, n, _)| (*n as f32 / total as f32).max(0.015))
+        .collect();
+    let weight_sum: f32 = raw_weights.iter().sum();
+
     Some(
         v_flex()
-            .gap_1p5()
+            .flex_none()
+            .w_full()
+            .gap_2()
             .child(
                 h_flex()
                     .items_center()
                     .justify_between()
+                    .gap_2()
                     .child(
                         div()
                             .text_xs()
@@ -1556,6 +1761,7 @@ fn render_stacked_bar(
                     )
                     .child(
                         div()
+                            .flex_none()
                             .text_xs()
                             .font_family(cx.theme().mono_font_family.clone())
                             .text_color(muted)
@@ -1570,45 +1776,45 @@ fn render_stacked_bar(
                     .overflow_hidden()
                     .bg(cx.theme().secondary.opacity(0.45))
                     .children(
-                        segments
+                        non_zero
                             .iter()
-                            .filter(|(_, n, _)| *n > 0)
-                            .map(|(_, n, color)| {
-                                let frac = (*n as f32 / total as f32).max(0.02);
+                            .zip(raw_weights.iter())
+                            .map(|((_, _, color), w)| {
+                                let frac = *w / weight_sum;
                                 div().h_full().w(relative(frac)).bg(*color)
                             }),
                     ),
             )
             .child(
-                h_flex().flex_wrap().gap_x_3().gap_y_1().children(
-                    segments
-                        .iter()
-                        .filter(|(_, n, _)| *n > 0)
-                        .map(|(label, n, color)| {
-                            let pct = *n as f64 / total as f64 * 100.0;
-                            h_flex()
-                                .items_center()
-                                .gap_1()
-                                .text_xs()
-                                .child(dot(*color))
-                                .child(div().text_color(muted).child(label.clone()))
-                                .child(
-                                    div()
-                                        .font_family(cx.theme().mono_font_family.clone())
-                                        .child(format!("{} ({pct:.0}%)", format_u64(*n))),
-                                )
-                        }),
-                ),
+                h_flex()
+                    .flex_wrap()
+                    .gap_x_3()
+                    .gap_y_1()
+                    .children(non_zero.iter().map(|(label, n, color)| {
+                        let pct = *n as f64 / total as f64 * 100.0;
+                        h_flex()
+                            .items_center()
+                            .gap_1()
+                            .text_xs()
+                            .child(dot(*color))
+                            .child(div().text_color(muted).child(label.clone()))
+                            .child(
+                                div()
+                                    .font_family(cx.theme().mono_font_family.clone())
+                                    .child(format!("{} ({pct:.0}%)", format_u64(*n))),
+                            )
+                    })),
             )
             .into_any_element(),
     )
 }
 
-fn render_usage_card(
+fn render_usage_section(
     tab: &RequestTab,
     report: &LlmReport,
     proj: &ProjectedLlm<'_>,
     ttfb_fallback: Option<Duration>,
+    expand_btn: Option<AnyElement>,
     cx: &App,
 ) -> AnyElement {
     let b = &proj.breakdown;
@@ -1618,6 +1824,8 @@ fn render_usage_card(
     let danger = cx.theme().danger;
     let info = cx.theme().info;
     let muted = cx.theme().muted_foreground;
+    let border = cx.theme().border;
+    let header_bg = cx.theme().secondary.opacity(0.16);
 
     let total_val: SharedString = b
         .total_tokens
@@ -1737,33 +1945,42 @@ fn render_usage_card(
         output_segments.push((tr!("llm_view.legend_pred_rejected"), n, danger));
     }
 
+    let input_bar = render_stacked_bar(tr!("llm_view.dist_input_title"), &input_segments, cx);
+    let output_bar = render_stacked_bar(tr!("llm_view.dist_output_title"), &output_segments, cx);
+    let has_bars = input_bar.is_some() || output_bar.is_some();
+
     let summary_json = report.summary_json(tab.llm_parse_think_tags_cached);
 
-    card_shell("llm-card-usage", cx.theme().border, cx)
-        .child(
-            card_header(cx)
-                .child(
-                    h_flex().items_center().gap_1p5().child(dot(accent)).child(
-                        div()
-                            .text_xs()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child(tr!("llm_view.sec_usage")),
-                    ),
-                )
-                .child(
-                    Clipboard::new("llm-copy-usage-json")
-                        .value(summary_json)
-                        .tooltip(tr!("llm_view.copy_usage_json")),
-                ),
-        )
+    let left = h_flex().items_center().gap_1p5().child(dot(accent)).child(
+        div()
+            .text_xs()
+            .font_weight(FontWeight::SEMIBOLD)
+            .child(tr!("llm_view.sec_usage")),
+    );
+    let right = Some(
+        Clipboard::new("llm-copy-usage-json")
+            .value(summary_json)
+            .tooltip(tr!("llm_view.copy_usage_json"))
+            .into_any_element(),
+    );
+
+    // Balanced 2x2 KPI grid stays symmetrical in narrow split panes and wide panes alike.
+    let body = v_flex()
+        .flex_none()
+        .w_full()
+        .min_w_0()
+        .gap_3()
         .child(
             v_flex()
-                .p_3()
-                .gap_3()
+                .flex_none()
+                .w_full()
+                .gap_2()
                 .child(
                     h_flex()
-                        .flex_wrap()
+                        .flex_none()
+                        .w_full()
                         .gap_2()
+                        .items_stretch()
                         .child(kpi_card(
                             "llm-kpi-total",
                             tr!("llm_view.kpi_total_tokens"),
@@ -1779,7 +1996,14 @@ fn render_usage_card(
                             cache_tag,
                             cache_sub,
                             cx,
-                        ))
+                        )),
+                )
+                .child(
+                    h_flex()
+                        .flex_none()
+                        .w_full()
+                        .gap_2()
+                        .items_stretch()
                         .child(kpi_card(
                             "llm-kpi-latency",
                             tr!("llm_view.kpi_latency"),
@@ -1796,16 +2020,39 @@ fn render_usage_card(
                             finish_sub,
                             cx,
                         )),
-                )
-                .when_some(
-                    render_stacked_bar(tr!("llm_view.dist_input_title"), &input_segments, cx),
-                    |v, bar| v.child(bar),
-                )
-                .when_some(
-                    render_stacked_bar(tr!("llm_view.dist_output_title"), &output_segments, cx),
-                    |v, bar| v.child(bar),
                 ),
         )
+        .when(has_bars, |v| {
+            v.child(
+                v_flex()
+                    .flex_none()
+                    .w_full()
+                    .p_3()
+                    .gap_4()
+                    .rounded(cx.theme().radius_lg)
+                    .border_1()
+                    .border_color(border)
+                    .bg(cx.theme().secondary.opacity(0.08))
+                    .when_some(input_bar, |card, bar| card.child(bar))
+                    .when_some(output_bar, |card, bar| card.child(bar)),
+            )
+        });
+
+    v_flex()
+        .id("llm-card-usage")
+        .size_full()
+        .min_h_0()
+        .min_w_0()
+        .child(section_header_bar(
+            expand_btn, left, right, border, header_bg,
+        ))
+        .child(section_scroll_body(
+            "llm-body-usage",
+            &tab.llm_adv.content_scroll,
+            tr!("llm_view.sec_usage"),
+            body,
+            cx,
+        ))
         .into_any_element()
 }
 
@@ -1831,11 +2078,14 @@ fn render_rate_limit_gauge(gauge: &RateLimitGauge, ix: usize, cx: &App) -> AnyEl
 
     v_flex()
         .id(("llm-rl-gauge", ix))
-        .p_2()
-        .gap_1()
-        .rounded(cx.theme().radius)
+        .flex_none()
+        .w_full()
+        .p_2p5()
+        .gap_1p5()
+        .rounded(cx.theme().radius_lg)
         .border_1()
-        .border_color(cx.theme().border.opacity(0.7))
+        .border_color(cx.theme().border.opacity(0.8))
+        .bg(cx.theme().secondary.opacity(0.1))
         .child(
             h_flex()
                 .items_center()
@@ -1875,8 +2125,15 @@ fn render_rate_limit_gauge(gauge: &RateLimitGauge, ix: usize, cx: &App) -> AnyEl
         .into_any_element()
 }
 
-fn render_metadata_card(report: &LlmReport, cx: &App) -> AnyElement {
+fn render_metadata_section(
+    tab: &RequestTab,
+    report: &LlmReport,
+    expand_btn: Option<AnyElement>,
+    cx: &App,
+) -> AnyElement {
     let muted = cx.theme().muted_foreground;
+    let border = cx.theme().border;
+    let header_bg = cx.theme().secondary.opacity(0.16);
     let mut pairs: Vec<(SharedString, String)> = vec![(
         tr!("llm_view.meta_provider"),
         report.meta.provider.label().to_string(),
@@ -1905,167 +2162,214 @@ fn render_metadata_card(report: &LlmReport, cx: &App) -> AnyElement {
     for (k, v) in &report.gateway.gateway_kv {
         pairs.push((SharedString::from(k.clone()), v.clone()));
     }
+    let pair_count = pairs.len();
 
-    card_shell("llm-card-meta", cx.theme().border, cx)
-        .child(
-            card_header(cx).child(
-                h_flex().items_center().gap_1p5().child(dot(muted)).child(
-                    div()
-                        .text_xs()
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .child(tr!("llm_view.sec_meta")),
-                ),
-            ),
-        )
+    let left = h_flex().items_center().gap_1p5().child(dot(muted)).child(
+        div()
+            .text_xs()
+            .font_weight(FontWeight::SEMIBOLD)
+            .child(tr!("llm_view.sec_meta")),
+    );
+
+    let body = v_flex()
+        .flex_none()
+        .w_full()
+        .min_w_0()
+        .gap_4()
         .child(
             v_flex()
-                .p_3()
-                .gap_3()
-                .child(
-                    v_flex()
-                        .gap_1()
-                        .child(
-                            div()
-                                .text_xs()
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(muted)
-                                .child(tr!("llm_view.meta_title")),
-                        )
-                        .children(pairs.into_iter().enumerate().map(|(ix, (k, v))| {
-                            h_flex()
-                                .id(("llm-meta-row", ix))
-                                .gap_2()
-                                .py_0p5()
-                                .items_start()
-                                .text_xs()
-                                .child(div().w(px(150.)).flex_none().text_color(muted).child(k))
-                                .child(
-                                    div()
-                                        .flex_1()
-                                        .min_w_0()
-                                        .font_family(cx.theme().mono_font_family.clone())
-                                        .child(SelectableText::new(
-                                            ("llm-meta-val", ix),
-                                            SharedString::from(v),
-                                        )),
-                                )
-                        })),
-                )
-                .child(
-                    v_flex()
-                        .gap_1p5()
-                        .pt_2()
-                        .border_t_1()
-                        .border_color(cx.theme().border)
-                        .child(
-                            div()
-                                .text_xs()
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(muted)
-                                .child(tr!("llm_view.rate_limits_title")),
-                        )
-                        .when(report.gateway.rate_limits.is_empty(), |v| {
-                            v.child(
-                                div()
-                                    .text_xs()
-                                    .text_color(muted)
-                                    .child(tr!("llm_view.rate_limits_empty")),
-                            )
-                        })
-                        .children(
-                            report
-                                .gateway
-                                .rate_limits
-                                .iter()
-                                .enumerate()
-                                .map(|(ix, g)| render_rate_limit_gauge(g, ix, cx)),
-                        ),
-                ),
-        )
-        .into_any_element()
-}
-
-fn render_ledger_card(rows: &[getcat_core::llm::UsageLedgerRow], cx: &App) -> AnyElement {
-    let muted = cx.theme().muted_foreground;
-    let success = cx.theme().success;
-    let warning = cx.theme().warning;
-
-    card_shell("llm-card-ledger", cx.theme().border, cx)
-        .child(
-            card_header(cx).child(
-                h_flex().items_center().gap_1p5().child(dot(muted)).child(
-                    div()
-                        .text_xs()
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .child(tr!("llm_view.ledger_title")),
-                ),
-            ),
-        )
-        .child(
-            v_flex()
+                .flex_none()
                 .w_full()
+                .rounded(cx.theme().radius_lg)
+                .border_1()
+                .border_color(border)
+                .overflow_hidden()
                 .child(
-                    h_flex()
+                    div()
+                        .flex_none()
                         .px_3()
                         .py_1p5()
-                        .gap_2()
-                        .bg(cx.theme().secondary.opacity(0.28))
                         .border_b_1()
-                        .border_color(cx.theme().border)
+                        .border_color(border)
+                        .bg(cx.theme().secondary.opacity(0.24))
                         .text_xs()
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(muted)
+                        .child(tr!("llm_view.meta_title")),
+                )
+                .children(pairs.into_iter().enumerate().map(|(ix, (k, v))| {
+                    h_flex()
+                        .id(("llm-meta-row", ix))
+                        .flex_none()
+                        .px_3()
+                        .py_1p5()
+                        .gap_3()
+                        .items_start()
+                        .when(ix % 2 == 1, |h| h.bg(cx.theme().secondary.opacity(0.08)))
+                        .when(ix + 1 < pair_count, |h| {
+                            h.border_b_1().border_color(border.opacity(0.5))
+                        })
+                        .text_xs()
                         .child(
                             div()
-                                .w(px(200.))
+                                .w(relative(0.32))
+                                .min_w(px(110.))
+                                .max_w(px(180.))
                                 .flex_none()
-                                .child(tr!("llm_view.ledger_col_metric")),
-                        )
-                        .child(
-                            div()
-                                .w(px(140.))
-                                .flex_none()
-                                .child(tr!("llm_view.ledger_col_value")),
+                                .text_color(muted)
+                                .child(k),
                         )
                         .child(
                             div()
                                 .flex_1()
                                 .min_w_0()
-                                .child(tr!("llm_view.ledger_col_path")),
-                        ),
+                                .font_family(cx.theme().mono_font_family.clone())
+                                .child(SelectableText::new(
+                                    ("llm-meta-val", ix),
+                                    SharedString::from(v),
+                                )),
+                        )
+                })),
+        )
+        .child(
+            v_flex()
+                .flex_none()
+                .w_full()
+                .gap_2()
+                .child(
+                    div()
+                        .flex_none()
+                        .text_xs()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(muted)
+                        .child(tr!("llm_view.rate_limits_title")),
                 )
-                .children(rows.iter().enumerate().map(|(ix, row)| {
-                    let path_copy = row.json_path.to_string();
-                    let badge_color = if row.exact { success } else { warning };
-                    let badge_label = if row.exact {
-                        tr!("llm_view.tok_exact")
-                    } else {
-                        tr!("llm_view.tok_est")
-                    };
+                .when(report.gateway.rate_limits.is_empty(), |v| {
+                    v.child(
+                        div()
+                            .flex_none()
+                            .p_3()
+                            .rounded(cx.theme().radius_lg)
+                            .border_1()
+                            .border_color(border.opacity(0.7))
+                            .text_xs()
+                            .text_color(muted)
+                            .child(tr!("llm_view.rate_limits_empty")),
+                    )
+                })
+                .children(
+                    report
+                        .gateway
+                        .rate_limits
+                        .iter()
+                        .enumerate()
+                        .map(|(ix, g)| render_rate_limit_gauge(g, ix, cx)),
+                ),
+        );
+
+    v_flex()
+        .id("llm-card-meta")
+        .size_full()
+        .min_h_0()
+        .min_w_0()
+        .child(section_header_bar(
+            expand_btn, left, None, border, header_bg,
+        ))
+        .child(section_scroll_body(
+            "llm-body-meta",
+            &tab.llm_adv.content_scroll,
+            tr!("llm_view.sec_meta"),
+            body,
+            cx,
+        ))
+        .into_any_element()
+}
+
+fn render_ledger_section(
+    tab: &RequestTab,
+    rows: &[getcat_core::llm::UsageLedgerRow],
+    expand_btn: Option<AnyElement>,
+    cx: &App,
+) -> AnyElement {
+    let muted = cx.theme().muted_foreground;
+    let success = cx.theme().success;
+    let warning = cx.theme().warning;
+    let border = cx.theme().border;
+    let header_bg = cx.theme().secondary.opacity(0.16);
+    let row_count = rows.len();
+
+    let left = h_flex()
+        .flex_wrap()
+        .items_center()
+        .gap_1p5()
+        .child(dot(muted))
+        .child(
+            div()
+                .text_xs()
+                .font_weight(FontWeight::SEMIBOLD)
+                .child(tr!("llm_view.ledger_title")),
+        )
+        .child(
+            Tag::custom(muted, muted, muted)
+                .outline()
+                .xsmall()
+                .child(row_count.to_string()),
+        );
+
+    // Two-line row layout keeps the full JSONPath readable and selectable even in narrow panes.
+    let body = v_flex()
+        .flex_none()
+        .w_full()
+        .min_w_0()
+        .rounded(cx.theme().radius_lg)
+        .border_1()
+        .border_color(border)
+        .overflow_hidden()
+        .children(rows.iter().enumerate().map(|(ix, row)| {
+            let path_copy = row.json_path.to_string();
+            let badge_color = if row.exact { success } else { warning };
+            let badge_label = if row.exact {
+                tr!("llm_view.tok_exact")
+            } else {
+                tr!("llm_view.tok_est")
+            };
+            v_flex()
+                .id(("llm-ledger-row", ix))
+                .flex_none()
+                .w_full()
+                .min_w_0()
+                .px_3()
+                .py_2()
+                .gap_1()
+                .when(ix % 2 == 1, |v| v.bg(cx.theme().secondary.opacity(0.08)))
+                .when(ix + 1 < row_count, |v| {
+                    v.border_b_1().border_color(border.opacity(0.5))
+                })
+                .child(
                     h_flex()
-                        .id(("llm-ledger-row", ix))
-                        .px_3()
-                        .py_1p5()
-                        .gap_2()
+                        .w_full()
+                        .min_w_0()
                         .items_center()
-                        .border_b_1()
-                        .border_color(cx.theme().border.opacity(0.5))
+                        .justify_between()
+                        .gap_2()
                         .text_xs()
                         .child(
                             div()
-                                .w(px(200.))
-                                .flex_none()
+                                .flex_1()
+                                .min_w_0()
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(cx.theme().foreground)
                                 .child(ledger_metric_label(row.kind)),
                         )
                         .child(
                             h_flex()
-                                .w(px(140.))
                                 .flex_none()
-                                .gap_1()
                                 .items_center()
+                                .gap_1p5()
                                 .child(
                                     div()
                                         .font_family(cx.theme().mono_font_family.clone())
+                                        .font_weight(FontWeight::SEMIBOLD)
                                         .child(row.value_display.clone()),
                                 )
                                 .child(
@@ -2074,14 +2378,22 @@ fn render_ledger_card(rows: &[getcat_core::llm::UsageLedgerRow], cx: &App) -> An
                                         .xsmall()
                                         .child(badge_label),
                                 ),
-                        )
+                        ),
+                )
+                .child(
+                    h_flex()
+                        .w_full()
+                        .min_w_0()
+                        .items_center()
+                        .justify_between()
+                        .gap_2()
                         .child(
                             div()
                                 .flex_1()
                                 .min_w_0()
+                                .text_xs()
                                 .font_family(cx.theme().mono_font_family.clone())
                                 .text_color(muted)
-                                .truncate()
                                 .child(SelectableText::new(
                                     ("llm-ledger-path", ix),
                                     SharedString::from(row.json_path),
@@ -2091,9 +2403,25 @@ fn render_ledger_card(rows: &[getcat_core::llm::UsageLedgerRow], cx: &App) -> An
                             Clipboard::new(("llm-copy-jsonpath", ix))
                                 .value(path_copy)
                                 .tooltip(tr!("llm_view.copy_jsonpath")),
-                        )
-                })),
-        )
+                        ),
+                )
+        }));
+
+    v_flex()
+        .id("llm-card-ledger")
+        .size_full()
+        .min_h_0()
+        .min_w_0()
+        .child(section_header_bar(
+            expand_btn, left, None, border, header_bg,
+        ))
+        .child(section_scroll_body(
+            "llm-body-ledger",
+            &tab.llm_adv.content_scroll,
+            tr!("llm_view.sec_ledger"),
+            body,
+            cx,
+        ))
         .into_any_element()
 }
 

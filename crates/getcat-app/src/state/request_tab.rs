@@ -270,16 +270,6 @@ pub enum LlmJsonMode {
     Source,
 }
 
-/// Navigation mode of the left directory rail in Advanced LLM view.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum LlmOutlineNavMode {
-    /// Render all sections in sequence; clicking a directory item scrolls to it.
-    #[default]
-    Continuous,
-    /// Render only the selected section in focus.
-    Focus,
-}
-
 /// Section identifier in the Advanced LLM response directory rail.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum LlmSectionId {
@@ -299,7 +289,6 @@ pub enum LlmSectionId {
 #[derive(Clone)]
 pub struct LlmAdvancedState {
     pub outline_collapsed: bool,
-    pub nav_mode: LlmOutlineNavMode,
     pub active_section: Option<LlmSectionId>,
     pub think_raw: bool,
     pub answer_raw: bool,
@@ -315,7 +304,6 @@ impl Default for LlmAdvancedState {
     fn default() -> Self {
         Self {
             outline_collapsed: false,
-            nav_mode: LlmOutlineNavMode::Continuous,
             active_section: None,
             think_raw: false,
             answer_raw: false,
@@ -2730,39 +2718,15 @@ impl RequestTab {
         cx.notify();
     }
 
-    /// Switches Advanced LLM directory navigation between Continuous scroll and single-section Focus.
-    pub fn set_llm_nav_mode(&mut self, mode: LlmOutlineNavMode, cx: &mut Context<Self>) {
-        if self.llm_adv.nav_mode == mode {
+    /// Selects the focused section from the left directory rail and resets its scroll offset.
+    pub fn select_llm_section(&mut self, section: LlmSectionId, cx: &mut Context<Self>) {
+        if self.llm_adv.active_section == Some(section) {
             return;
         }
-        self.llm_adv.nav_mode = mode;
-        if mode == LlmOutlineNavMode::Focus {
-            self.llm_adv
-                .content_scroll
-                .set_offset(point(px(0.), px(0.)));
-        }
-        cx.notify();
-    }
-
-    /// Selects a section from the left directory rail: scrolls to `child_ix` in Continuous mode
-    /// or switches the single focused card in Focus mode.
-    pub fn select_llm_section(
-        &mut self,
-        section: LlmSectionId,
-        child_ix: usize,
-        cx: &mut Context<Self>,
-    ) {
         self.llm_adv.active_section = Some(section);
-        match self.llm_adv.nav_mode {
-            LlmOutlineNavMode::Continuous => {
-                self.llm_adv.content_scroll.scroll_to_item(child_ix);
-            }
-            LlmOutlineNavMode::Focus => {
-                self.llm_adv
-                    .content_scroll
-                    .set_offset(point(px(0.), px(0.)));
-            }
-        }
+        self.llm_adv
+            .content_scroll
+            .set_offset(point(px(0.), px(0.)));
         cx.notify();
     }
 

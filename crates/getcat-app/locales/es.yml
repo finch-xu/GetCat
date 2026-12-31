@@ -2972,12 +2972,7 @@ llm_view:
   streaming_thinking: El modelo está pensando…
   streaming_tools: Construyendo llamadas de herramientas…
   streaming_concise_hint: La vista Concisa oculta el pensamiento y las herramientas. La respuesta final aparecerá al llegar.
-  outline_title: Directorio
-  outline_show: Mostrar directorio
-  outline_toggle_aria: Mostrar u ocultar directorio izquierdo
-  nav_continuous: Todo
-  nav_focus: Enfoque
-  nav_mode_aria: Modo de navegación del directorio
+  outline_toggle_aria: Mostrar u ocultar panel izquierdo
   group_content: Bloques de respuesta
   group_telemetry: Consumo y metadatos
   sec_thinking: Pensamiento

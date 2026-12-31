@@ -70,6 +70,14 @@ use getcat_core::script::ConsoleLevel;
 /// Keeps a persistent `Entity<TextViewState>` and feeds only incremental delta slices via
 /// `TextViewState::push_str`, avoiding O(N^2) full-string cloning, `strip_prefix` scanning, and
 /// full `RequestTab::render()` redraws on every token batch.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SseLiveSection {
+    Thinking,
+    ToolCall(usize),
+    Refusal,
+    Answer,
+}
+
 pub struct SseLiveView {
     text_view: Option<Entity<TextViewState>>,
     /// Byte offset into the displayed answer text already pushed to `text_view` when `synced_is_delta`.
@@ -83,6 +91,7 @@ pub struct SseLiveView {
     refusal_text: SharedString,
     tool_calls: Vec<(usize, String, String)>,
     mode: SseBodyMode,
+    active_section: Option<SseLiveSection>,
     markdown: bool,
     parse_think_tags: bool,
     text_len: usize,
@@ -113,6 +122,7 @@ impl SseLiveView {
             refusal_text: SharedString::default(),
             tool_calls: Vec::new(),
             mode,
+            active_section: None,
             markdown,
             parse_think_tags,
             text_len: 0,
@@ -362,266 +372,320 @@ impl Render for SseLiveView {
                 let warning = cx.theme().warning;
                 let success = cx.theme().success;
                 let danger = cx.theme().danger;
+                let accent = crate::theme::accent_foreground(cx);
                 let muted = cx.theme().muted_foreground;
                 let border = cx.theme().border;
-                let radius = cx.theme().radius_lg;
                 let mono = cx.theme().mono_font_family.clone();
                 let mono_size = cx.theme().mono_font_size;
+                let sel_bg = cx.theme().secondary.opacity(0.9);
+                let hover_bg = cx.theme().secondary.opacity(0.55);
+                let rail_bg = cx.theme().secondary.opacity(0.14);
+                let header_bg = cx.theme().secondary.opacity(0.16);
+                let fg = cx.theme().foreground;
+                let radius = cx.theme().radius;
+                let radius_lg = cx.theme().radius_lg;
 
-                let has_any = has_pre_answer || !empty;
+                let mut sections: Vec<(SseLiveSection, SharedString, gpui_kit::Hsla, bool)> =
+                    Vec::new();
+                if !self.thinking_text.is_empty() {
+                    sections.push((
+                        SseLiveSection::Thinking,
+                        tr!("llm_view.sec_thinking"),
+                        info,
+                        false,
+                    ));
+                }
+                for (ix, (num, name, _)) in self.tool_calls.iter().enumerate() {
+                    let label = tr!(
+                        "llm_view.sec_tool_item",
+                        index = *num,
+                        name = if name.is_empty() {
+                            "—".to_string()
+                        } else {
+                            name.clone()
+                        }
+                    );
+                    sections.push((SseLiveSection::ToolCall(ix), label, warning, false));
+                }
+                if !self.refusal_text.is_empty() {
+                    sections.push((
+                        SseLiveSection::Refusal,
+                        tr!("llm_view.sec_refusal"),
+                        danger,
+                        true,
+                    ));
+                }
+                if !empty {
+                    sections.push((
+                        SseLiveSection::Answer,
+                        tr!("llm_view.sec_answer"),
+                        success,
+                        false,
+                    ));
+                }
+
+                let active = self
+                    .active_section
+                    .filter(|sec| sections.iter().any(|(s, _, _, _)| *s == *sec))
+                    .or_else(|| sections.first().map(|(s, _, _, _)| *s));
+
+                let rail_items: Vec<AnyElement> = sections
+                    .iter()
+                    .enumerate()
+                    .map(|(row_ix, (sec, label, dot_color, is_alert))| {
+                        let sec = *sec;
+                        let selected = active == Some(sec);
+                        let is_alert = *is_alert;
+                        h_flex()
+                            .id(("sse-live-outline-item", row_ix))
+                            .flex_none()
+                            .w_full()
+                            .min_w_0()
+                            .relative()
+                            .px_2()
+                            .py_1p5()
+                            .gap_1p5()
+                            .items_center()
+                            .rounded(radius)
+                            .bg(if selected {
+                                sel_bg
+                            } else {
+                                cx.theme().transparent
+                            })
+                            .hover(|s| s.bg(hover_bg))
+                            .cursor_pointer()
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                if this.active_section != Some(sec) {
+                                    this.active_section = Some(sec);
+                                    this.scroll.set_offset(point(px(0.), px(0.)));
+                                    cx.notify();
+                                }
+                            }))
+                            .when(selected, |h| {
+                                h.child(
+                                    div()
+                                        .absolute()
+                                        .left_0()
+                                        .top(px(5.))
+                                        .bottom(px(5.))
+                                        .w(px(2.5))
+                                        .rounded_full()
+                                        .bg(if is_alert { danger } else { accent }),
+                                )
+                            })
+                            .child(
+                                div()
+                                    .flex_none()
+                                    .w(px(7.))
+                                    .h(px(7.))
+                                    .rounded_full()
+                                    .bg(*dot_color),
+                            )
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .truncate()
+                                    .text_xs()
+                                    .when(selected, |d| d.font_weight(FontWeight::MEDIUM))
+                                    .text_color(if is_alert {
+                                        danger
+                                    } else if selected {
+                                        fg
+                                    } else {
+                                        muted
+                                    })
+                                    .child(label.clone()),
+                            )
+                            .into_any_element()
+                    })
+                    .collect();
+
+                let (header_label, header_dot, is_danger, body_content): (
+                    Option<SharedString>,
+                    gpui_kit::Hsla,
+                    bool,
+                    AnyElement,
+                ) = match active {
+                    Some(SseLiveSection::Thinking) => (
+                        Some(tr!("llm_view.sec_thinking")),
+                        info,
+                        false,
+                        div()
+                            .flex_none()
+                            .w_full()
+                            .min_w_0()
+                            .font_family(mono)
+                            .text_size(mono_size)
+                            .child(self.thinking_text.clone())
+                            .into_any_element(),
+                    ),
+                    Some(SseLiveSection::ToolCall(ix)) => {
+                        if let Some((num, name, args)) = self.tool_calls.get(ix) {
+                            let lbl = tr!(
+                                "llm_view.sec_tool_item",
+                                index = *num,
+                                name = if name.is_empty() {
+                                    "—".to_string()
+                                } else {
+                                    name.clone()
+                                }
+                            );
+                            (
+                                Some(lbl),
+                                warning,
+                                false,
+                                div()
+                                    .id(("sse-live-tool-json", ix))
+                                    .flex_none()
+                                    .w_full()
+                                    .min_w_0()
+                                    .overflow_x_scroll()
+                                    .p_3()
+                                    .rounded(radius_lg)
+                                    .border_1()
+                                    .border_color(border)
+                                    .bg(cx.theme().secondary.opacity(0.14))
+                                    .font_family(mono)
+                                    .text_size(mono_size)
+                                    .child(args.clone())
+                                    .into_any_element(),
+                            )
+                        } else {
+                            (None, warning, false, div().into_any_element())
+                        }
+                    }
+                    Some(SseLiveSection::Refusal) => (
+                        Some(tr!("llm_view.sec_refusal")),
+                        danger,
+                        true,
+                        div()
+                            .flex_none()
+                            .w_full()
+                            .min_w_0()
+                            .p_3()
+                            .rounded(radius_lg)
+                            .border_1()
+                            .border_color(danger.opacity(0.45))
+                            .bg(danger.opacity(0.07))
+                            .text_sm()
+                            .child(self.refusal_text.clone())
+                            .into_any_element(),
+                    ),
+                    Some(SseLiveSection::Answer) => (
+                        Some(tr!("llm_view.sec_answer")),
+                        success,
+                        false,
+                        div()
+                            .flex_none()
+                            .w_full()
+                            .min_w_0()
+                            .when(!render_md, |d| d.font_family(mono).text_size(mono_size))
+                            .when(render_md, |d| d.text_sm())
+                            .child(
+                                if let Some(tv) = self.text_view.as_ref().filter(|_| render_md) {
+                                    TextView::new(tv).selectable(true).into_any_element()
+                                } else {
+                                    div().child(self.plain_text.clone()).into_any_element()
+                                },
+                            )
+                            .into_any_element(),
+                    ),
+                    None => (
+                        None,
+                        muted,
+                        false,
+                        div()
+                            .flex_none()
+                            .text_xs()
+                            .text_color(muted)
+                            .child(tr!("response.waiting_first_byte"))
+                            .into_any_element(),
+                    ),
+                };
+
                 h_flex()
                     .flex_1()
                     .min_h_0()
+                    .min_w_0()
                     .w_full()
+                    .overflow_hidden()
                     .child(
                         v_flex()
                             .flex_none()
-                            .w(px(184.))
+                            .w(px(176.))
                             .h_full()
-                            .p_2()
-                            .gap_1()
+                            .min_h_0()
+                            .p_1p5()
+                            .gap_0p5()
                             .border_r_1()
                             .border_color(border)
-                            .bg(cx.theme().secondary.opacity(0.16))
+                            .bg(rail_bg)
                             .text_xs()
-                            .child(
-                                div()
-                                    .px_1()
-                                    .pb_1()
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .text_color(muted)
-                                    .child(tr!("llm_view.outline_title")),
-                            )
-                            .when(!self.thinking_text.is_empty(), |v| {
-                                v.child(
-                                    h_flex()
-                                        .px_1p5()
-                                        .py_1()
-                                        .gap_1p5()
-                                        .items_center()
-                                        .child(div().w(px(7.)).h(px(7.)).rounded_full().bg(info))
-                                        .child(tr!("llm_view.sec_thinking")),
-                                )
-                            })
-                            .children(self.tool_calls.iter().map(|(ix, name, _)| {
-                                h_flex()
-                                    .px_1p5()
-                                    .py_1()
-                                    .gap_1p5()
-                                    .items_center()
-                                    .child(div().w(px(7.)).h(px(7.)).rounded_full().bg(warning))
-                                    .child(div().truncate().child(tr!(
-                                        "llm_view.sec_tool_item",
-                                        index = *ix,
-                                        name = if name.is_empty() {
-                                            "—".to_string()
-                                        } else {
-                                            name.clone()
-                                        }
-                                    )))
-                            }))
-                            .when(!self.refusal_text.is_empty(), |v| {
-                                v.child(
-                                    h_flex()
-                                        .px_1p5()
-                                        .py_1()
-                                        .gap_1p5()
-                                        .items_center()
-                                        .text_color(danger)
-                                        .child(div().w(px(7.)).h(px(7.)).rounded_full().bg(danger))
-                                        .child(tr!("llm_view.sec_refusal")),
-                                )
-                            })
-                            .when(!empty, |v| {
-                                v.child(
-                                    h_flex()
-                                        .px_1p5()
-                                        .py_1()
-                                        .gap_1p5()
-                                        .items_center()
-                                        .child(div().w(px(7.)).h(px(7.)).rounded_full().bg(success))
-                                        .child(tr!("llm_view.sec_answer")),
-                                )
-                            }),
+                            .children(rail_items),
                     )
                     .child(
-                        div()
-                            .relative()
+                        v_flex()
                             .flex_1()
                             .min_w_0()
                             .h_full()
-                            .child(
-                                v_flex()
-                                    .id("sse-live-body")
-                                    .debug_selector(|| "sse-live-body".into())
-                                    .size_full()
-                                    .overflow_y_scroll()
-                                    .track_scroll(&self.scroll)
-                                    .p_3()
-                                    .gap_3()
-                                    .when(!has_any, |v| {
-                                        v.child(
+                            .min_h_0()
+                            .bg(cx.theme().background)
+                            .when_some(header_label, |v, lbl| {
+                                v.child(
+                                    h_flex()
+                                        .flex_none()
+                                        .w_full()
+                                        .min_h(px(34.))
+                                        .px_3()
+                                        .py_1p5()
+                                        .gap_1p5()
+                                        .items_center()
+                                        .border_b_1()
+                                        .border_color(if is_danger {
+                                            danger.opacity(0.35)
+                                        } else {
+                                            border
+                                        })
+                                        .bg(if is_danger {
+                                            danger.opacity(0.08)
+                                        } else {
+                                            header_bg
+                                        })
+                                        .text_xs()
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .when(is_danger, |h| h.text_color(danger))
+                                        .child(
                                             div()
-                                                .text_xs()
-                                                .text_color(muted)
-                                                .child(tr!("response.waiting_first_byte")),
+                                                .flex_none()
+                                                .w(px(7.))
+                                                .h(px(7.))
+                                                .rounded_full()
+                                                .bg(header_dot),
                                         )
-                                    })
-                                    .when(!self.thinking_text.is_empty(), |v| {
-                                        v.child(
-                                            v_flex()
-                                                .rounded(radius)
-                                                .border_1()
-                                                .border_color(border)
-                                                .overflow_hidden()
-                                                .child(
-                                                    h_flex()
-                                                        .px_3()
-                                                        .py_1p5()
-                                                        .gap_1p5()
-                                                        .items_center()
-                                                        .border_b_1()
-                                                        .border_color(border)
-                                                        .bg(cx.theme().secondary.opacity(0.24))
-                                                        .text_xs()
-                                                        .font_weight(FontWeight::SEMIBOLD)
-                                                        .child(
-                                                            div()
-                                                                .w(px(7.))
-                                                                .h(px(7.))
-                                                                .rounded_full()
-                                                                .bg(info),
-                                                        )
-                                                        .child(tr!("llm_view.sec_thinking")),
-                                                )
-                                                .child(
-                                                    div()
-                                                        .p_3()
-                                                        .font_family(mono.clone())
-                                                        .text_size(mono_size)
-                                                        .child(self.thinking_text.clone()),
-                                                ),
-                                        )
-                                    })
-                                    .children(self.tool_calls.iter().map(|(ix, name, args)| {
+                                        .child(lbl),
+                                )
+                            })
+                            .child(
+                                div()
+                                    .relative()
+                                    .flex_1()
+                                    .min_h_0()
+                                    .w_full()
+                                    .child(
                                         v_flex()
-                                            .rounded(radius)
-                                            .border_1()
-                                            .border_color(border)
-                                            .overflow_hidden()
-                                            .child(
-                                                h_flex()
-                                                    .px_3()
-                                                    .py_1p5()
-                                                    .gap_1p5()
-                                                    .items_center()
-                                                    .border_b_1()
-                                                    .border_color(border)
-                                                    .bg(cx.theme().secondary.opacity(0.24))
-                                                    .text_xs()
-                                                    .font_weight(FontWeight::SEMIBOLD)
-                                                    .child(
-                                                        div()
-                                                            .w(px(7.))
-                                                            .h(px(7.))
-                                                            .rounded_full()
-                                                            .bg(warning),
-                                                    )
-                                                    .child(tr!(
-                                                        "llm_view.sec_tool_item",
-                                                        index = *ix,
-                                                        name = if name.is_empty() {
-                                                            "—".to_string()
-                                                        } else {
-                                                            name.clone()
-                                                        }
-                                                    )),
-                                            )
-                                            .child(
-                                                div()
-                                                    .p_3()
-                                                    .font_family(mono.clone())
-                                                    .text_size(mono_size)
-                                                    .child(args.clone()),
-                                            )
-                                    }))
-                                    .when(!self.refusal_text.is_empty(), |v| {
-                                        v.child(
-                                            v_flex()
-                                                .rounded(radius)
-                                                .border_1()
-                                                .border_color(danger.opacity(0.5))
-                                                .p_3()
-                                                .gap_1()
-                                                .child(
-                                                    div()
-                                                        .text_xs()
-                                                        .font_weight(FontWeight::SEMIBOLD)
-                                                        .text_color(danger)
-                                                        .child(tr!("llm_view.sec_refusal")),
-                                                )
-                                                .child(
-                                                    div()
-                                                        .text_sm()
-                                                        .child(self.refusal_text.clone()),
-                                                ),
-                                        )
-                                    })
-                                    .when(!empty, |v| {
-                                        v.child(
-                                            v_flex()
-                                                .rounded(radius)
-                                                .border_1()
-                                                .border_color(border)
-                                                .overflow_hidden()
-                                                .child(
-                                                    h_flex()
-                                                        .px_3()
-                                                        .py_1p5()
-                                                        .gap_1p5()
-                                                        .items_center()
-                                                        .border_b_1()
-                                                        .border_color(border)
-                                                        .bg(cx.theme().secondary.opacity(0.24))
-                                                        .text_xs()
-                                                        .font_weight(FontWeight::SEMIBOLD)
-                                                        .child(
-                                                            div()
-                                                                .w(px(7.))
-                                                                .h(px(7.))
-                                                                .rounded_full()
-                                                                .bg(success),
-                                                        )
-                                                        .child(tr!("llm_view.sec_answer")),
-                                                )
-                                                .child(
-                                                    div()
-                                                        .p_3()
-                                                        .when(!render_md, |d| {
-                                                            d.font_family(mono.clone())
-                                                                .text_size(mono_size)
-                                                        })
-                                                        .when(render_md, |d| d.text_sm())
-                                                        .child(
-                                                            if let Some(tv) = self
-                                                                .text_view
-                                                                .as_ref()
-                                                                .filter(|_| render_md)
-                                                            {
-                                                                TextView::new(tv)
-                                                                    .selectable(true)
-                                                                    .into_any_element()
-                                                            } else {
-                                                                div()
-                                                                    .child(self.plain_text.clone())
-                                                                    .into_any_element()
-                                                            },
-                                                        ),
-                                                ),
-                                        )
-                                    }),
-                            )
-                            .child(Scrollbar::vertical(&self.scroll)),
+                                            .id("sse-live-body")
+                                            .debug_selector(|| "sse-live-body".into())
+                                            .size_full()
+                                            .min_w_0()
+                                            .overflow_y_scroll()
+                                            .track_scroll(&self.scroll)
+                                            .p_3()
+                                            .gap_3()
+                                            .child(body_content),
+                                    )
+                                    .child(Scrollbar::vertical(&self.scroll)),
+                            ),
                     )
                     .into_any_element()
             }
