@@ -535,6 +535,9 @@ impl LlmReport {
                 LlmProvider::OpenAiResponses => "$.usage.output_tokens_details.reasoning_tokens",
                 LlmProvider::Gemini => "$.usageMetadata.thoughtsTokenCount",
                 LlmProvider::GeminiInteractions => "$.usage.total_thought_tokens",
+                LlmProvider::Anthropic if tc.exact => {
+                    "$.usage.output_tokens_details.thinking_tokens"
+                }
                 LlmProvider::Anthropic => "$.content[?(@.type=='thinking')]",
                 _ => "$.usage.completion_tokens_details.reasoning_tokens",
             };
@@ -920,6 +923,8 @@ pub fn extract_gateway_telemetry(headers: &[(String, String)]) -> GatewayTelemet
     for key in [
         "x-request-id",
         "request-id",
+        "x-ds-request-id",
+        "x-ds-trace-id",
         "openai-processing-ms",
         "x-envoy-upstream-service-time",
         "openai-organization",
@@ -1093,7 +1098,11 @@ fn apply_json_value(v: &Value, report: &mut LlmReport) {
     {
         report.meta.model = Some(model.to_string());
     }
-    if let Some(tier) = v.get("service_tier").and_then(Value::as_str) {
+    if let Some(tier) = v
+        .get("service_tier")
+        .or_else(|| v.get("usage").and_then(|u| u.get("service_tier")))
+        .and_then(Value::as_str)
+    {
         report.meta.service_tier = Some(tier.to_string());
     }
     if let Some(fp) = v.get("system_fingerprint").and_then(Value::as_str) {
@@ -1319,6 +1328,18 @@ fn apply_json_value(v: &Value, report: &mut LlmReport) {
                         .flatten()
                     {
                         if block.get("type").and_then(Value::as_str) == Some("summary_text")
+                            && let Some(t) = block.get("text").and_then(Value::as_str)
+                        {
+                            report.reasoning.push_str(t);
+                        }
+                    }
+                    for block in item
+                        .get("content")
+                        .and_then(Value::as_array)
+                        .into_iter()
+                        .flatten()
+                    {
+                        if block.get("type").and_then(Value::as_str) == Some("reasoning_text")
                             && let Some(t) = block.get("text").and_then(Value::as_str)
                         {
                             report.reasoning.push_str(t);
@@ -1686,7 +1707,11 @@ pub(crate) fn apply_usage_object(u: &serde_json::Map<String, Value>, usage: &mut
         .or_else(|| u.get("output_tokens_details"))
         .and_then(Value::as_object)
     {
-        if let Some(n) = details.get("reasoning_tokens").and_then(Value::as_u64) {
+        if let Some(n) = details
+            .get("reasoning_tokens")
+            .or_else(|| details.get("thinking_tokens"))
+            .and_then(Value::as_u64)
+        {
             usage.reasoning_tokens = Some(n);
         }
         if let Some(n) = details.get("audio_tokens").and_then(Value::as_u64) {

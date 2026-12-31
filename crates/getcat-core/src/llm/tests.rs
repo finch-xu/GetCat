@@ -686,3 +686,180 @@ fn split_think_tags_handles_closed_and_streaming_unclosed_blocks() {
     );
     assert_eq!(split_think_tags("Normal answer"), (None, "Normal answer"));
 }
+
+#[test]
+fn deepseek_wire_formats_responses_reasoning_anthropic_thinking_tokens_sse_classify_and_headers() {
+    use crate::sse::{SseEventCategory, classify_sse_event};
+    use std::time::Duration;
+
+    // 1. OpenAI Responses non-streaming JSON with `output[].content[].type == "reasoning_text"`.
+    let responses_json = br#"{
+        "id": "resp_ds_1",
+        "object": "response",
+        "model": "deepseek-flash",
+        "status": "completed",
+        "service_tier": "default",
+        "output": [
+            {
+                "type": "reasoning",
+                "status": "completed",
+                "content": [{"type": "reasoning_text", "text": "Think step A."}],
+                "summary": []
+            },
+            {
+                "type": "message",
+                "role": "assistant",
+                "content": [{"type": "output_text", "text": "Final reply."}]
+            }
+        ],
+        "usage": {
+            "input_tokens": 20,
+            "output_tokens": 12,
+            "total_tokens": 32,
+            "input_tokens_details": {"cached_tokens": 0},
+            "output_tokens_details": {"reasoning_tokens": 7, "safety_tokens": 0}
+        }
+    }"#;
+    let headers = vec![
+        ("x-ds-request-id".into(), "ds-req-1".into()),
+        ("x-ds-trace-id".into(), "ds-trace-1".into()),
+    ];
+    let resp_report = inspect_json_response(responses_json, &headers, Duration::from_secs(1))
+        .expect("responses json");
+    assert_eq!(resp_report.meta.provider, LlmProvider::OpenAiResponses);
+    assert_eq!(resp_report.reasoning, "Think step A.");
+    assert_eq!(resp_report.text, "Final reply.");
+    assert_eq!(resp_report.gateway.gateway_kv.len(), 2);
+    assert_eq!(
+        resp_report.gateway.gateway_kv[0],
+        ("x-ds-request-id".into(), "ds-req-1".into())
+    );
+    assert_eq!(
+        resp_report.gateway.gateway_kv[1],
+        ("x-ds-trace-id".into(), "ds-trace-1".into())
+    );
+
+    // 2. Anthropic JSON with `usage.output_tokens_details.thinking_tokens` & `usage.service_tier`.
+    let anthropic_json = br#"{
+        "id": "msg_ds_1",
+        "type": "message",
+        "role": "assistant",
+        "model": "deepseek-flash",
+        "stop_reason": "end_turn",
+        "content": [
+            {"type": "thinking", "thinking": "Plan first."},
+            {"type": "text", "text": "Hi!"}
+        ],
+        "usage": {
+            "input_tokens": 41,
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0,
+            "output_tokens": 10,
+            "service_tier": "standard",
+            "output_tokens_details": {"thinking_tokens": 8, "safety_tokens": 0}
+        }
+    }"#;
+    let ant_report =
+        inspect_json_response(anthropic_json, &headers, Duration::from_secs(1)).unwrap();
+    assert_eq!(ant_report.meta.provider, LlmProvider::Anthropic);
+    assert_eq!(ant_report.meta.service_tier.as_deref(), Some("standard"));
+    let ant_proj = ant_report.project(true);
+    assert_eq!(
+        ant_proj.breakdown.thinking,
+        Some(TokenCount {
+            tokens: 8,
+            exact: true
+        })
+    );
+    assert_eq!(
+        ant_proj.breakdown.answer,
+        Some(TokenCount {
+            tokens: 2,
+            exact: true
+        })
+    );
+    let ant_ledger = ant_report.ledger_rows(&ant_proj.breakdown);
+    let think_row = ant_ledger
+        .iter()
+        .find(|r| r.kind == LedgerMetricKind::ThinkingTokens)
+        .expect("thinking ledger row");
+    assert!(think_row.exact);
+    assert_eq!(
+        think_row.json_path,
+        "$.usage.output_tokens_details.thinking_tokens"
+    );
+
+    // 3. Anthropic SSE `message_delta` with `output_tokens_details.thinking_tokens` & `usage.service_tier`.
+    let raw_ant_sse = concat!(
+        "event: message_start\n",
+        "data: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_ds_2\",\"model\":\"deepseek-flash\",\"usage\":{\"input_tokens\":41,\"output_tokens\":0,\"service_tier\":\"standard\"}}}\n\n",
+        "event: content_block_delta\n",
+        "data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"thinking_delta\",\"thinking\":\"Hmm\"}}\n\n",
+        "event: content_block_delta\n",
+        "data: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"text_delta\",\"text\":\"Ok\"}}\n\n",
+        "event: message_delta\n",
+        "data: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"},\"usage\":{\"output_tokens\":10,\"service_tier\":\"standard\",\"output_tokens_details\":{\"thinking_tokens\":8,\"safety_tokens\":0}}}\n\n",
+    );
+    let ant_events = crate::sse::parse_all(raw_ant_sse.as_bytes());
+    let mut stream = crate::sse::LlmStream::new();
+    for ev in &ant_events {
+        stream.push_delta(ev);
+    }
+    let sse_report = LlmReport::from_stream(
+        stream,
+        &headers,
+        ant_events.len(),
+        Duration::from_millis(50),
+    );
+    assert_eq!(sse_report.meta.service_tier.as_deref(), Some("standard"));
+    let sse_proj = sse_report.project(true);
+    assert_eq!(
+        sse_proj.breakdown.thinking,
+        Some(TokenCount {
+            tokens: 8,
+            exact: true
+        })
+    );
+    let sse_ledger = sse_report.ledger_rows(&sse_proj.breakdown);
+    assert_eq!(
+        sse_ledger
+            .iter()
+            .find(|r| r.kind == LedgerMetricKind::ThinkingTokens)
+            .map(|r| (r.exact, r.json_path)),
+        Some((true, "$.usage.output_tokens_details.thinking_tokens"))
+    );
+
+    // 4. `classify_sse_event` ignores `"reasoning_content":null` and `"reasoning_content":""`.
+    assert_eq!(
+        classify_sse_event(
+            None,
+            r#"{"choices":[{"delta":{"content":"Hi","reasoning_content":null}}]}"#
+        ),
+        SseEventCategory::Text
+    );
+    assert_eq!(
+        classify_sse_event(
+            None,
+            r#"{"choices":[{"delta":{"role":"assistant","reasoning_content":""}}]}"#
+        ),
+        SseEventCategory::Other
+    );
+    assert_eq!(
+        classify_sse_event(
+            None,
+            r#"{"choices":[{"delta":{"reasoning_content":null},"finish_reason":"stop"}],"usage":{"total_tokens":10}}"#
+        ),
+        SseEventCategory::UsageMeta
+    );
+    assert_eq!(
+        classify_sse_event(
+            None,
+            r#"{"choices":[{"delta":{"reasoning_content":"Plan"}}]}"#
+        ),
+        SseEventCategory::Thinking
+    );
+    assert_eq!(
+        classify_sse_event(None, r#"{"delta":{"reasoning": null,"content":"Hello"}}"#),
+        SseEventCategory::Text
+    );
+}

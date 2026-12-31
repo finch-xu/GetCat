@@ -280,6 +280,23 @@ impl SseEventCategory {
     ];
 }
 
+/// Returns true when `data` contains `"<key>": <value>` with a value that is neither `null` nor `""`.
+fn has_non_empty_json_field(data: &str, needle: &str) -> bool {
+    let mut start = 0;
+    while let Some(rel) = data[start..].find(needle) {
+        let after_key = &data[start + rel + needle.len()..];
+        let after_ws = after_key.trim_start();
+        if let Some(after_colon) = after_ws.strip_prefix(':') {
+            let val = after_colon.trim_start();
+            if !val.starts_with("null") && !val.starts_with("\"\"") && !val.is_empty() {
+                return true;
+            }
+        }
+        start += rel + needle.len();
+    }
+    false
+}
+
 /// Classifies an SSE/NDJSON event for quick filter chips in the Events table.
 pub fn classify_sse_event(event: Option<&str>, data: &str) -> SseEventCategory {
     if data == "[DONE]" {
@@ -302,8 +319,8 @@ pub fn classify_sse_event(event: Option<&str>, data: &str) -> SseEventCategory {
         }
     }
     if data.contains("\"thinking_delta\"")
-        || data.contains("\"reasoning_content\"")
-        || data.contains("\"reasoning\"")
+        || has_non_empty_json_field(data, "\"reasoning_content\"")
+        || has_non_empty_json_field(data, "\"reasoning\"")
         || data.contains("\"thought\":true")
         || data.contains("\"thought_summary\"")
         || data.contains("\"thinking\"")
@@ -796,7 +813,11 @@ impl LlmStream {
         {
             self.meta.model = Some(m.to_string());
         }
-        if let Some(t) = obj.get("service_tier").and_then(Value::as_str) {
+        if let Some(t) = obj
+            .get("service_tier")
+            .or_else(|| obj.get("usage").and_then(|u| u.get("service_tier")))
+            .and_then(Value::as_str)
+        {
             self.meta.service_tier = Some(t.to_string());
         }
         if let Some(fp) = obj.get("system_fingerprint").and_then(Value::as_str) {
@@ -818,7 +839,11 @@ impl LlmStream {
             if let Some(st) = resp_obj.get("status").and_then(Value::as_str) {
                 self.meta.finish_reason = Some(st.to_string());
             }
-            if let Some(t) = resp_obj.get("service_tier").and_then(Value::as_str) {
+            if let Some(t) = resp_obj
+                .get("service_tier")
+                .or_else(|| resp_obj.get("usage").and_then(|u| u.get("service_tier")))
+                .and_then(Value::as_str)
+            {
                 self.meta.service_tier = Some(t.to_string());
             }
             if let Some(u) = resp_obj.get("usage").and_then(Value::as_object) {
@@ -833,6 +858,11 @@ impl LlmStream {
                 self.meta.model = Some(m.to_string());
             }
             if let Some(u) = msg_obj.get("usage").and_then(Value::as_object) {
+                if self.meta.service_tier.is_none()
+                    && let Some(t) = u.get("service_tier").and_then(Value::as_str)
+                {
+                    self.meta.service_tier = Some(t.to_string());
+                }
                 apply_usage_object(u, &mut self.usage);
             }
             // Ollama chat streaming tool calls
@@ -1595,7 +1625,8 @@ impl<'de> Deserialize<'de> for BorrowedKey<'de> {
     }
 }
 
-/// Reads `reasoning_tokens` from OpenAI `completion_tokens_details` / `output_tokens_details`.
+/// Reads `reasoning_tokens` / `thinking_tokens` from `completion_tokens_details` /
+/// `output_tokens_details`.
 struct TolerantReasoningDetails(Option<u64>);
 
 impl<'de> Deserialize<'de> for TolerantReasoningDetails {
@@ -1609,7 +1640,7 @@ impl<'de> Deserialize<'de> for TolerantReasoningDetails {
             fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
                 let mut reasoning = None;
                 while let Some(key) = map.next_key::<BorrowedKey<'de>>()? {
-                    if key.0.as_ref() == "reasoning_tokens" {
+                    if matches!(key.0.as_ref(), "reasoning_tokens" | "thinking_tokens") {
                         reasoning = map.next_value::<TolerantU64>()?.0;
                     } else {
                         let _ = map.next_value::<IgnoredAny>()?;

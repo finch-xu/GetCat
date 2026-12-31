@@ -347,6 +347,7 @@ fn apply_json_object(v: &Value, metrics: &mut Metrics) {
     metrics.reasoning_tokens = usage["completion_tokens_details"]["reasoning_tokens"]
         .as_u64()
         .or(usage["output_tokens_details"]["reasoning_tokens"].as_u64())
+        .or(usage["output_tokens_details"]["thinking_tokens"].as_u64())
         .or(usage["reasoning_tokens"].as_u64())
         .or(usage["total_thought_tokens"].as_u64())
         .or(meta["thoughtsTokenCount"].as_u64())
