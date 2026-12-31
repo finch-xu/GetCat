@@ -221,11 +221,12 @@ impl FolderSettingsSheet {
 
     fn refresh_docs_preview(&mut self, cx: &mut Context<Self>) {
         let text = self.docs_editor.read(cx).text().to_string();
+        let preview_text = crate::ui::result_viewer::strip_markdown_bom_str(&text);
         if let Some(tv) = &self.docs_preview_view {
-            tv.update(cx, |s, cx| s.set_text(&text, cx));
+            tv.update(cx, |s, cx| s.set_text(preview_text, cx));
         } else {
             self.docs_preview_view =
-                Some(cx.new(|cx| TextViewState::markdown(&text, cx).selectable(true)));
+                Some(cx.new(|cx| TextViewState::markdown(preview_text, cx).selectable(true)));
         }
     }
 
@@ -447,7 +448,13 @@ impl Render for FolderSettingsSheet {
                                     })
                                     .when(!docs_empty, |d| {
                                         if let Some(tv) = &self.docs_preview_view {
-                                            d.child(TextView::new(tv).selectable(true))
+                                            d.child(
+                                                TextView::new(tv)
+                                                    .selectable(true)
+                                                    .markdown_extensions(
+                                                    crate::ui::result_viewer::markdown_extensions(),
+                                                ),
+                                            )
                                         } else {
                                             d
                                         }

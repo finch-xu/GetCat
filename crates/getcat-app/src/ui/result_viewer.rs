@@ -2,6 +2,8 @@
 //! supports text selection, WYSIWYC copy, JSON pretty/raw formatting, Markdown rendering,
 //! soft wrap, and in-response search.
 
+use std::sync::OnceLock;
+
 use getcat_core::body::pretty::{is_valid_json, pretty_json};
 use gpui_kit::component::{
     ActiveTheme, Disableable as _, Icon, IconName, Selectable as _, Sizable as _,
@@ -11,7 +13,7 @@ use gpui_kit::component::{
     input::{Editor, EditorState, Search},
     scroll::{Scrollbar, ScrollbarAxis},
     tab::TabBar,
-    text::TextView,
+    text::{FrontmatterPlugin, MarkdownExtensions, TextView},
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
@@ -330,6 +332,37 @@ impl ResultViewerState {
     }
 }
 
+/// Shared Markdown extensions enabling YAML frontmatter rendering across previews.
+///
+/// Cloning the cached instance preserves its internal revision so `TextViewState`
+/// hits its fast path on subsequent frames without re-parsing.
+pub fn markdown_extensions() -> MarkdownExtensions {
+    static EXTENSIONS: OnceLock<MarkdownExtensions> = OnceLock::new();
+    EXTENSIONS
+        .get_or_init(|| {
+            MarkdownExtensions::default()
+                .frontmatter()
+                .plugin(FrontmatterPlugin::new())
+        })
+        .clone()
+}
+
+/// Strips a single leading UTF-8 BOM without reallocating when absent.
+///
+/// `markdown-rs` only recognizes frontmatter when `---` starts at byte 0; raw
+/// response storage, copy, and save keep the original bytes untouched.
+pub fn strip_markdown_bom(text: SharedString) -> SharedString {
+    match text.as_ref().strip_prefix('\u{feff}') {
+        Some(rest) => SharedString::from(rest.to_string()),
+        None => text,
+    }
+}
+
+/// Strips a single leading UTF-8 BOM from a borrowed Markdown slice.
+pub fn strip_markdown_bom_str(text: &str) -> &str {
+    text.strip_prefix('\u{feff}').unwrap_or(text)
+}
+
 /// Renders selectable Markdown inside a vertically scrollable container with a scrollbar.
 pub fn render_markdown_scroll(
     id_prefix: SharedString,
@@ -354,7 +387,11 @@ pub fn render_markdown_scroll(
                 .text_sm()
                 .role(Role::Group)
                 .aria_label(aria_label)
-                .child(TextView::markdown(md_id, text).selectable(true)),
+                .child(
+                    TextView::markdown(md_id, strip_markdown_bom(text))
+                        .selectable(true)
+                        .markdown_extensions(markdown_extensions()),
+                ),
         )
         .child(Scrollbar::new(scroll).axis(ScrollbarAxis::Both))
         .into_any_element()
@@ -473,8 +510,9 @@ pub fn render_result_toolbar(
 #[cfg(test)]
 mod tests {
     use super::{
-        MARKDOWN_RENDER_LIMIT, ResultFormat, ViewMode, is_markdown_content_type,
-        looks_like_markdown, prepare_result, try_pretty_json,
+        Entity, IntoElement, MARKDOWN_RENDER_LIMIT, ResultFormat, SharedString, TextView, ViewMode,
+        Window, div, is_markdown_content_type, looks_like_markdown, markdown_extensions,
+        prepare_result, strip_markdown_bom, strip_markdown_bom_str, try_pretty_json,
     };
 
     #[test]
@@ -588,6 +626,124 @@ mod tests {
             viewer.sync(None, true, window, cx);
             assert!(viewer.last_text.is_empty());
             assert_eq!(json_ed.read(cx).text().to_string(), "");
+        });
+    }
+
+    #[test]
+    fn strip_markdown_bom_removes_only_leading_bom() {
+        let with_bom = SharedString::from("\u{feff}---\nurl: https://example.com\n---");
+        assert_eq!(
+            strip_markdown_bom(with_bom).as_ref(),
+            "---\nurl: https://example.com\n---"
+        );
+        assert_eq!(
+            strip_markdown_bom_str("\u{feff}---\nurl: https://example.com\n---"),
+            "---\nurl: https://example.com\n---"
+        );
+
+        // No leading BOM: must preserve the exact backing allocation (use a string longer
+        // than SharedString's inline SSO buffer so as_ptr() refers to the heap allocation).
+        let plain = SharedString::from("# Heading\n\n".repeat(8));
+        let plain_ptr = plain.as_ptr();
+        let expected_plain = plain.clone();
+        let unchanged = strip_markdown_bom(plain);
+        assert_eq!(unchanged.as_ptr(), plain_ptr);
+        assert_eq!(unchanged.as_ref(), expected_plain.as_ref());
+
+        // Non-leading BOM characters in the body stay untouched.
+        let inner = SharedString::from("before\u{feff}after");
+        assert_eq!(strip_markdown_bom(inner).as_ref(), "before\u{feff}after");
+        assert_eq!(
+            strip_markdown_bom_str("before\u{feff}after"),
+            "before\u{feff}after"
+        );
+    }
+
+    #[gpui_kit::test]
+    fn markdown_frontmatter_renders_with_leading_bom_and_complex_yaml_fallback(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        use gpui_kit::component::{Theme, ThemeMode, text::TextViewState};
+        use gpui_kit::test::TestWindowExt as _;
+        use gpui_kit::{AppContext as _, Context, ParentElement as _, Render, Styled as _};
+
+        struct HostView {
+            tv: Entity<TextViewState>,
+        }
+
+        impl Render for HostView {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                div().size_full().child(
+                    TextView::new(&self.tv)
+                        .selectable(true)
+                        .markdown_extensions(markdown_extensions()),
+                )
+            }
+        }
+
+        cx.executor().allow_parking();
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            crate::theme::install(cx);
+        });
+
+        let src = "\u{feff}---\nurl: https://learn.catonthe.top/intro.md\ndescription: 全书导读：测试摘要。\n---\n\n# 第 0 章 导读";
+        let (view, cx) = cx.add_window_view(|_, cx| {
+            let tv = cx.new(|cx| {
+                TextViewState::markdown(strip_markdown_bom_str(src), cx).selectable(true)
+            });
+            HostView { tv }
+        });
+        let tv = cx.read(|cx| view.read(cx).tv.clone());
+
+        for mode in [ThemeMode::Light, ThemeMode::Dark] {
+            cx.update(|window, cx| {
+                Theme::change(mode, None, cx);
+                window.render_frame(cx);
+            });
+            cx.run_until_parked();
+            cx.update(|window, cx| {
+                window.render_frame(cx);
+            });
+        }
+
+        cx.update(|_, cx| {
+            let rendered = tv.read(cx).rendered_text();
+            let text = rendered.as_str();
+            assert!(
+                text.contains(
+                    "url: https://learn.catonthe.top/intro.md\ndescription: 全书导读：测试摘要。"
+                ),
+                "expected FrontmatterPlugin key/value output, got: {text:?}"
+            );
+            assert!(
+                text.contains("第 0 章 导读"),
+                "expected heading text, got: {text:?}"
+            );
+            assert!(
+                !text.contains("---"),
+                "frontmatter fence must not appear in rendered text: {text:?}"
+            );
+        });
+
+        // Complex YAML values unsupported by FrontmatterPlugin must fall back cleanly.
+        let complex = "---\ntags: [a, b]\n---\n\nBody";
+        cx.update(|window, cx| {
+            tv.update(cx, |s, cx| {
+                s.set_text(strip_markdown_bom_str(complex), cx);
+            });
+            window.render_frame(cx);
+        });
+        cx.run_until_parked();
+        cx.update(|window, cx| {
+            window.render_frame(cx);
+            let rendered = tv.read(cx).rendered_text();
+            let text = rendered.as_str();
+            assert!(
+                text.contains("tags: [a, b]"),
+                "expected YAML fallback block, got: {text:?}"
+            );
+            assert!(text.contains("Body"), "expected body text, got: {text:?}");
         });
     }
 }

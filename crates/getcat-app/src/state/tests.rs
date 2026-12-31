@@ -12594,6 +12594,42 @@ fn sse_markdown_rendering_toggles_and_find_switches_to_raw(cx: &mut TestAppConte
 }
 
 #[gpui_kit::test]
+fn http_markdown_frontmatter_with_bom_renders_and_preserves_raw_copy(cx: &mut TestAppContext) {
+    use gpui_kit::ClipboardItem;
+    use gpui_kit::test::TestWindowExt as _;
+
+    cx.executor().allow_parking();
+    let (tab, cx) = tab_in_root_window(cx);
+
+    let raw_md =
+        "\u{feff}---\nurl: https://learn.catonthe.top/intro.md\ndescription: Intro\n---\n\n# Title";
+    let md_body = BodyStore::in_memory(raw_md.as_bytes().to_vec());
+    let md_view = ResponseView::prepare(
+        meta("text/markdown; charset=utf-8", md_body.len()),
+        &md_body,
+    );
+    cx.update(|window, cx| {
+        tab.update(cx, |t, cx| {
+            let generation = t.generation;
+            t.apply_outcome(generation, Ok((md_body, md_view, None)), window, cx);
+            assert!(t.is_http_markdown_active());
+        });
+        window.render_frame(cx);
+    });
+    cx.run_until_parked();
+    cx.update(|window, cx| {
+        window.render_frame(cx);
+        tab.update(cx, |t, cx| {
+            t.copy_active_response(cx);
+            assert_eq!(
+                cx.read_from_clipboard(),
+                Some(ClipboardItem::new_string(raw_md.to_string()))
+            );
+        });
+    });
+}
+
+#[gpui_kit::test]
 fn cross_protocol_shortcuts_copy_wrap_and_pretty_work_uniformly(cx: &mut TestAppContext) {
     use crate::state::mcp::{McpResultView, McpWireSide};
     use crate::ui::result_viewer::ViewMode;

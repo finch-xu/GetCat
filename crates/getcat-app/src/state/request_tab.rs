@@ -1770,11 +1770,12 @@ impl RequestTab {
             .map(|e| e.read(cx).text().to_string())
             .unwrap_or_else(|| self.description.clone());
         self.description = text.clone();
+        let preview_text = crate::ui::result_viewer::strip_markdown_bom_str(&text);
         if let Some(tv) = &self.docs_preview_view {
-            tv.update(cx, |state, cx| state.set_text(&text, cx));
+            tv.update(cx, |state, cx| state.set_text(preview_text, cx));
         } else {
             self.docs_preview_view =
-                Some(cx.new(|cx| TextViewState::markdown(&text, cx).selectable(true)));
+                Some(cx.new(|cx| TextViewState::markdown(preview_text, cx).selectable(true)));
         }
     }
 

@@ -1772,7 +1772,9 @@ impl RequestTab {
                             })
                             .when(!empty, |d| {
                                 if let Some(tv) = &self.docs_preview_view {
-                                    d.child(TextView::new(tv).selectable(true))
+                                    d.child(TextView::new(tv).selectable(true).markdown_extensions(
+                                        crate::ui::result_viewer::markdown_extensions(),
+                                    ))
                                 } else {
                                     d
                                 }
