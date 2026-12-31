@@ -2934,3 +2934,145 @@ git_workspace_ui:
   err_io: "Erreur d'E/S Git : %{detail}"
   overview_open_drawer: Ouvrir le tiroir Git
   overview_card_desc: Gérez les modifications, diffs, l'historique et les branches dans le tiroir Git.
+
+llm_view:
+  settings_group: "LLM et streaming"
+  content_mode: Affichage par défaut du contenu LLM
+  content_mode_desc: Choisissez si les réponses LLM s'ouvrent rendues, en texte brut extrait ou en charge utile brute.
+  content_mode_req_desc: "Remplace le défaut global (%{global}) pour cette requête."
+  content_rendered: Extraire et rendre
+  content_extracted: Texte brut extrait
+  content_raw: Charge brute
+  view_mode: Disposition extraite par défaut
+  view_mode_desc: Concis affiche uniquement la réponse finale ; Avancé sépare réflexion, appels d'outils, réponse et jetons avec un sommaire à gauche.
+  view_mode_req_desc: "Remplace le défaut global (%{global}) pour cette requête."
+  view_concise: Concis
+  view_advanced: Avancé
+  parse_think_tags: "Séparer les balises <think>"
+  parse_think_tags_desc: "Extrait les blocs <think>…</think> en tête du contenu (Ollama / vLLM) : masqués en vue Concise, affichés en vue Avancée."
+  mode_concise: Concis
+  mode_advanced: Avancé
+  render_mode: Rendu
+  plain_mode: Texte brut
+  answer_tokens_exact: "Réponse %{count} tok"
+  answer_tokens_est: "Réponse ~%{count} tok"
+  omitted_thinking: "Réflexion %{count} tok"
+  omitted_tools: "%{count} appel(s) d'outil"
+  omitted_citations: "%{count} citation(s)"
+  omitted_refusal: Refus
+  omitted_banner: "Masqué : %{items} — Ouvrir Avancé"
+  copy_answer: Copier la réponse
+  copy_thinking: Copier la réflexion
+  copy_args: Copier les arguments
+  copy_usage_json: Copier le résumé JSON
+  copy_jsonpath: Copier le chemin
+  no_answer_title: Aucun texte de réponse finale
+  no_answer_desc: "Cette réponse contient %{items}. Passez en vue Avancée pour les inspecter."
+  switch_to_advanced: Passer en vue Avancée
+  streaming_thinking: Le modèle réfléchit…
+  streaming_tools: Construction des appels d'outils…
+  streaming_concise_hint: Le mode Concis masque la réflexion et les outils. Le texte final apparaîtra dès son arrivée.
+  outline_title: Sommaire
+  outline_show: Afficher le sommaire
+  outline_toggle_aria: Afficher ou masquer le sommaire
+  nav_continuous: Tout
+  nav_focus: Focus
+  nav_mode_aria: Mode de navigation du sommaire
+  group_content: Blocs de réponse
+  group_telemetry: Consommation et métadonnées
+  sec_thinking: Réflexion
+  sec_tool_item: "Outil #%{index} · %{name}"
+  sec_refusal: Refus
+  sec_answer: Réponse finale
+  sec_citations: Citations
+  sec_logprobs: Logprobs
+  sec_usage: Jetons et latence
+  sec_meta: Métadonnées et quotas
+  sec_ledger: Champs bruts et JSONPath
+  tok_exact: Exact
+  tok_est: "~Est."
+  tok_share: "%{tokens} tok · %{pct}%"
+  tok_share_est: "~%{tokens} tok · %{pct}%"
+  thinking_duration: "Réflexion %{duration}"
+  thinking_signed: signé
+  thinking_redacted: "%{count} bloc(s) chiffré(s)"
+  tool_function: function
+  tool_custom: custom
+  tool_server: Outil serveur
+  tool_json_valid: JSON valide
+  tool_json_invalid: JSON tronqué / invalide
+  tool_view_json: JSON
+  tool_view_table: Tableau
+  tool_server_result: "Résultat serveur : %{summary}"
+  tool_col_key: Paramètre
+  tool_col_value: Valeur
+  alert_truncated: "Sortie tronquée par limite de jetons (finish_reason : %{reason}). Vérifiez les outils et la consommation en vue Avancée."
+  alert_invalid_tool_json: "Un ou plusieurs appels d'outils ont des arguments JSON incomplets ou invalides."
+  alert_refused: "Le modèle a refusé ou un filtre de contenu s'est déclenché."
+  kpi_total_tokens: Jetons totaux
+  kpi_total_sub: "Entrée %{input} · Sortie %{output}"
+  kpi_cache_rate: Taux de cache Prompt
+  kpi_cache_hit_tag: Cache Hit
+  kpi_cache_miss_tag: Aucun
+  kpi_cache_sub: "Lu %{read} · Non caché %{uncached} · Écrit %{write}"
+  kpi_latency: Latence et débit
+  kpi_latency_sub: "TTFT %{ttft} · 1re réponse %{ttfa}"
+  kpi_finish: Statut et blocs
+  kpi_finish_ok: Normal
+  kpi_finish_warn: Alerte
+  kpi_finish_sub: "Réflexion %{think} · Outils %{tools} · %{events} événements"
+  dist_input_title: Répartition des jetons d'entrée
+  dist_output_title: Répartition par bloc de sortie
+  legend_cache_read: Lecture cache
+  legend_cache_write: Écriture cache
+  legend_input_uncached: Entrée non cachée
+  legend_tool_prompt: Prompt outils
+  legend_audio_input: Entrée audio
+  legend_thinking: Réflexion
+  legend_tool_calls: "Appels d'outils (%{count})"
+  legend_answer: Réponse finale
+  legend_audio_output: Sortie audio
+  legend_pred_accepted: Prédiction acceptée
+  legend_pred_rejected: Prédiction rejetée
+  meta_title: Métadonnées de réponse
+  meta_provider: Protocole
+  meta_model: Modèle effectif
+  meta_response_id: ID de réponse
+  meta_finish_reason: Raison d'arrêt
+  meta_stop_sequence: Séquence d'arrêt
+  meta_service_tier: Niveau de service
+  meta_fingerprint: Empreinte système
+  meta_safety: Sécurité / Filtre
+  rate_limits_title: Quotas passerelle (en-têtes)
+  rate_limits_empty: Aucun en-tête de quota retourné par ce point de terminaison.
+  rate_limit_requests: Requêtes restantes
+  rate_limit_tokens: Jetons restants
+  rate_limit_input_tokens: Jetons d'entrée restants
+  rate_limit_output_tokens: Jetons de sortie restants
+  rate_limit_reset: "Réinitialisation : %{value}"
+  ledger_title: Métriques normalisées et JSONPath fournisseur
+  ledger_col_metric: Métrique
+  ledger_col_value: Valeur
+  ledger_col_path: JSONPath
+  ledger_metric_input_total: Jetons d'entrée totaux (normalisés)
+  ledger_metric_input_uncached: Jetons d'entrée non cachés
+  ledger_metric_cache_read: Jetons lus du cache
+  ledger_metric_cache_write: Jetons écrits en cache
+  ledger_metric_tool_prompt: Jetons de prompt outils
+  ledger_metric_audio_input: Jetons d'entrée audio
+  ledger_metric_output_total: Jetons de sortie totaux (normalisés)
+  ledger_metric_thinking: Jetons de réflexion
+  ledger_metric_tool_calls: Jetons d'appels d'outils
+  ledger_metric_answer: Jetons de réponse finale
+  ledger_metric_audio_output: Jetons de sortie audio
+  ledger_metric_pred_accepted: Jetons de prédiction acceptés
+  ledger_metric_pred_rejected: Jetons de prédiction rejetés
+  event_filter_all: "Tous (%{count})"
+  event_filter_thinking: Réflexion
+  event_filter_tool: Outils
+  event_filter_text: Texte
+  event_filter_usage: Usage et méta
+  logprobs_hint: "Confiance des jetons (élevée >= 85 %, moyenne >= 60 %, faible < 60 %)"
+  source_pretty: Pretty
+  source_raw: Raw
+  source_table: Tableau

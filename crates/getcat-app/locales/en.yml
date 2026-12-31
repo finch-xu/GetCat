@@ -2934,3 +2934,145 @@ git_workspace_ui:
   err_io: "Git I/O error: %{detail}"
   overview_open_drawer: Open Git Drawer
   overview_card_desc: Manage changes, diffs, commit history, and branches in the Git drawer.
+
+llm_view:
+  settings_group: "LLM & Streaming"
+  content_mode: Default LLM content presentation
+  content_mode_desc: Choose whether recognized LLM responses open rendered, extracted as plain text, or as the raw wire payload.
+  content_mode_req_desc: "Override the global default (%{global}) for this request."
+  content_rendered: Extract & Render
+  content_extracted: Extract Plain Text
+  content_raw: Raw Payload
+  view_mode: Default extracted layout
+  view_mode_desc: Concise shows only the final answer; Advanced splits thinking, tool calls, answer, and token usage with a left directory.
+  view_mode_req_desc: "Override the global default (%{global}) for this request."
+  view_concise: Concise
+  view_advanced: Advanced
+  parse_think_tags: "Split inline <think> tags"
+  parse_think_tags_desc: "Extract leading <think>…</think> blocks from content (Ollama / vLLM): hidden in Concise view, shown in Thinking under Advanced view."
+  mode_concise: Concise
+  mode_advanced: Advanced
+  render_mode: Rendered
+  plain_mode: Plain Text
+  answer_tokens_exact: "Answer %{count} tok"
+  answer_tokens_est: "Answer ~%{count} tok"
+  omitted_thinking: "Thinking %{count} tok"
+  omitted_tools: "%{count} tool call(s)"
+  omitted_citations: "%{count} citation(s)"
+  omitted_refusal: Refusal
+  omitted_banner: "Omitted: %{items} — Open Advanced"
+  copy_answer: Copy Answer
+  copy_thinking: Copy Thinking
+  copy_args: Copy Args
+  copy_usage_json: Copy Usage JSON
+  copy_jsonpath: Copy Path
+  no_answer_title: No final answer text in this response
+  no_answer_desc: "This response contains %{items}. Switch to Advanced view to inspect them."
+  switch_to_advanced: Switch to Advanced
+  streaming_thinking: Model is thinking…
+  streaming_tools: Building tool calls…
+  streaming_concise_hint: Concise mode hides pre-answer thinking and tool calls. Answer text will appear as soon as it arrives.
+  outline_title: Directory
+  outline_show: Show Directory
+  outline_toggle_aria: Toggle left directory
+  nav_continuous: All
+  nav_focus: Focus
+  nav_mode_aria: Directory navigation mode
+  group_content: Response Blocks
+  group_telemetry: Usage & Metadata
+  sec_thinking: Thinking
+  sec_tool_item: "Tool #%{index} · %{name}"
+  sec_refusal: Refusal
+  sec_answer: Final Answer
+  sec_citations: Citations
+  sec_logprobs: Logprobs
+  sec_usage: Token Usage & Latency
+  sec_meta: Metadata & Rate Limits
+  sec_ledger: Raw Fields & JSONPath
+  tok_exact: Exact
+  tok_est: "~Est."
+  tok_share: "%{tokens} tok · %{pct}%"
+  tok_share_est: "~%{tokens} tok · %{pct}%"
+  thinking_duration: "Thinking %{duration}"
+  thinking_signed: signed
+  thinking_redacted: "%{count} redacted block(s)"
+  tool_function: function
+  tool_custom: custom
+  tool_server: Server Tool
+  tool_json_valid: Valid JSON
+  tool_json_invalid: Truncated / Invalid JSON
+  tool_view_json: JSON
+  tool_view_table: Table
+  tool_server_result: "Server Result: %{summary}"
+  tool_col_key: Parameter
+  tool_col_value: Value
+  alert_truncated: "Output truncated by token limit (finish_reason: %{reason}). Inspect tool calls and usage in Advanced view."
+  alert_invalid_tool_json: "One or more tool calls contain incomplete or invalid JSON arguments."
+  alert_refused: "The model refused or content filtering was triggered."
+  kpi_total_tokens: Total Tokens
+  kpi_total_sub: "In %{input} · Out %{output}"
+  kpi_cache_rate: Prompt Cache Hit
+  kpi_cache_hit_tag: Cache Hit
+  kpi_cache_miss_tag: No Hit
+  kpi_cache_sub: "Read %{read} · Uncached %{uncached} · Write %{write}"
+  kpi_latency: Latency & Throughput
+  kpi_latency_sub: "TTFT %{ttft} · First Answer %{ttfa}"
+  kpi_finish: Finish & Blocks
+  kpi_finish_ok: Normal
+  kpi_finish_warn: Alert
+  kpi_finish_sub: "Thinking %{think} · Tools %{tools} · %{events} events"
+  dist_input_title: Input Token Breakdown
+  dist_output_title: Output Block Token Breakdown
+  legend_cache_read: Cache Read
+  legend_cache_write: Cache Write
+  legend_input_uncached: Uncached Input
+  legend_tool_prompt: Tool Prompt
+  legend_audio_input: Audio Input
+  legend_thinking: Thinking
+  legend_tool_calls: "Tool Calls (%{count})"
+  legend_answer: Final Answer
+  legend_audio_output: Audio Output
+  legend_pred_accepted: Accepted Prediction
+  legend_pred_rejected: Rejected Prediction
+  meta_title: Response Metadata
+  meta_provider: Provider
+  meta_model: Model Snapshot
+  meta_response_id: Response ID
+  meta_finish_reason: Finish Reason
+  meta_stop_sequence: Stop Sequence
+  meta_service_tier: Service Tier
+  meta_fingerprint: System Fingerprint
+  meta_safety: Safety / Filter
+  rate_limits_title: Gateway Rate Limits (Headers)
+  rate_limits_empty: No rate-limit headers returned by this endpoint.
+  rate_limit_requests: Remaining Requests
+  rate_limit_tokens: Remaining Tokens
+  rate_limit_input_tokens: Remaining Input Tokens
+  rate_limit_output_tokens: Remaining Output Tokens
+  rate_limit_reset: "Reset: %{value}"
+  ledger_title: Normalized Metrics & Provider JSONPath
+  ledger_col_metric: Metric
+  ledger_col_value: Value
+  ledger_col_path: JSONPath
+  ledger_metric_input_total: Total Input Tokens (Normalized)
+  ledger_metric_input_uncached: Uncached Input Tokens
+  ledger_metric_cache_read: Cache Read Tokens
+  ledger_metric_cache_write: Cache Write Tokens
+  ledger_metric_tool_prompt: Tool Prompt Tokens
+  ledger_metric_audio_input: Audio Input Tokens
+  ledger_metric_output_total: Total Output Tokens (Normalized)
+  ledger_metric_thinking: Thinking / Reasoning Tokens
+  ledger_metric_tool_calls: Tool Call Output Tokens
+  ledger_metric_answer: Final Answer Tokens
+  ledger_metric_audio_output: Audio Output Tokens
+  ledger_metric_pred_accepted: Accepted Prediction Tokens
+  ledger_metric_pred_rejected: Rejected Prediction Tokens
+  event_filter_all: "All (%{count})"
+  event_filter_thinking: Thinking
+  event_filter_tool: Tool Calls
+  event_filter_text: Text
+  event_filter_usage: Usage & Meta
+  logprobs_hint: "Token confidence (hover or inspect values; high >= 85%, mid >= 60%, low < 60%)"
+  source_pretty: Pretty
+  source_raw: Raw
+  source_table: Table

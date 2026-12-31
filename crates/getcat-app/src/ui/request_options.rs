@@ -3,7 +3,9 @@
 //! 勾选即生效（改的是 `RequestTab::options`，随请求保存）；面板不设「应用」按钮。
 //! 触发按钮平时显示协议（与旧的版本下拉同位置），有非默认选项时多一个小圆点提醒。
 
-use getcat_core::model::{HttpVersionPref, RequestOptions, TlsVersionPref};
+use getcat_core::model::{
+    HttpVersionPref, LlmContentMode, LlmViewMode, RequestOptions, TlsVersionPref,
+};
 use gpui_kit::component::{
     ActiveTheme, Disableable as _, Icon, Sizable as _,
     button::{Button, ButtonVariants},
@@ -246,6 +248,63 @@ fn render_content(tab: &WeakEntity<RequestTab>, window: &mut Window, cx: &mut Ap
             .child(field_hint(tr!("request_options.disable_pq_desc"), cx).pl_6())
     };
 
+    let llm_content = {
+        let tab = tab.clone();
+        div()
+            .id("request-options-llm-content")
+            .role(Role::Group)
+            .aria_label(tr!("llm_view.content_mode"))
+            .child(
+                TabBar::new("request-options-llm-content-tabs")
+                    .segmented()
+                    .xsmall()
+                    .selected_index(match options.llm_content_mode {
+                        None => 0,
+                        Some(m) => m.index() + 1,
+                    })
+                    .on_click(move |ix: &usize, _, cx| {
+                        let next = if *ix == 0 {
+                            None
+                        } else {
+                            Some(LlmContentMode::from_index(*ix - 1))
+                        };
+                        update(&tab, cx, |o| o.llm_content_mode = next);
+                    })
+                    .child(Tab::new().label(tr!("request_settings.follow_global")))
+                    .child(Tab::new().label(tr!("llm_view.render_mode")))
+                    .child(Tab::new().label(tr!("llm_view.plain_mode")))
+                    .child(Tab::new().label(tr!("response.sse_mode_raw"))),
+            )
+    };
+
+    let llm_view = {
+        let tab = tab.clone();
+        div()
+            .id("request-options-llm-view")
+            .role(Role::Group)
+            .aria_label(tr!("llm_view.view_mode"))
+            .child(
+                TabBar::new("request-options-llm-view-tabs")
+                    .segmented()
+                    .xsmall()
+                    .selected_index(match options.llm_view_mode {
+                        None => 0,
+                        Some(m) => m.index() + 1,
+                    })
+                    .on_click(move |ix: &usize, _, cx| {
+                        let next = if *ix == 0 {
+                            None
+                        } else {
+                            Some(LlmViewMode::from_index(*ix - 1))
+                        };
+                        update(&tab, cx, |o| o.llm_view_mode = next);
+                    })
+                    .child(Tab::new().label(tr!("request_settings.follow_global")))
+                    .child(Tab::new().label(tr!("llm_view.view_concise")))
+                    .child(Tab::new().label(tr!("llm_view.view_advanced"))),
+            )
+    };
+
     let all_settings = {
         let tab = tab.clone();
         Button::new("request-options-all-settings")
@@ -339,6 +398,29 @@ fn render_content(tab: &WeakEntity<RequestTab>, window: &mut Window, cx: &mut Ap
                                 .child(tr!("request_options.http3_tls12_conflict")),
                         )
                     },
+                ),
+        )
+        .child(div().h(px(1.)).bg(cx.theme().border))
+        .child(
+            v_flex()
+                .gap_2()
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(cx.theme().muted_foreground)
+                        .child(tr!("llm_view.settings_group")),
+                )
+                .child(
+                    v_flex()
+                        .gap_1()
+                        .child(field_label(tr!("llm_view.content_mode"), cx))
+                        .child(llm_content),
+                )
+                .child(
+                    v_flex()
+                        .gap_1()
+                        .child(field_label(tr!("llm_view.view_mode"), cx))
+                        .child(llm_view),
                 ),
         )
         .child(div().h(px(1.)).bg(cx.theme().border))

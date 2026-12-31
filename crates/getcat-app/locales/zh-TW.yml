@@ -2934,3 +2934,145 @@ git_workspace_ui:
   err_io: "Git I/O 錯誤：%{detail}"
   overview_open_drawer: 開啟 Git 抽屜
   overview_card_desc: 在 Git 抽屜中管理變更、語意對比、提交樹與分支。
+
+llm_view:
+  settings_group: 大模型與串流回應
+  content_mode: 預設顯示內容
+  content_mode_desc: 控制收到大模型回應時，預設顯示擷取並渲染的結果、僅擷取純文字，或是原始報文。
+  content_mode_req_desc: "僅為目前請求覆寫全域預設（%{global}）。"
+  content_rendered: 擷取並渲染
+  content_extracted: 僅擷取文字
+  content_raw: 原始報文
+  view_mode: 預設擷取檢視
+  view_mode_desc: 「簡潔」只顯示最終回答正文；「進階」拆分顯示思考、工具呼叫、正文與 Token 消耗並附左側目錄。
+  view_mode_req_desc: "僅為目前請求覆寫全域預設（%{global}）。"
+  view_concise: 簡潔
+  view_advanced: 進階
+  parse_think_tags: "自動拆分 <think> 內嵌標籤"
+  parse_think_tags_desc: "擷取正文開頭的 <think>…</think> 思考區塊（Ollama / vLLM）：簡潔模式下自動剝離，進階模式下歸入深度思考。"
+  mode_concise: 簡潔
+  mode_advanced: 進階
+  render_mode: 渲染
+  plain_mode: 純文字
+  answer_tokens_exact: "正文 %{count} tok"
+  answer_tokens_est: "正文 ~%{count} tok"
+  omitted_thinking: "思考 %{count} tok"
+  omitted_tools: "工具呼叫 %{count} 次"
+  omitted_citations: "引用 %{count} 筆"
+  omitted_refusal: 安全拒答
+  omitted_banner: "已省略：%{items} — 切至「進階」檢視"
+  copy_answer: 複製正文
+  copy_thinking: 複製思考
+  copy_args: 複製參數
+  copy_usage_json: 複製統計摘要 (JSON)
+  copy_jsonpath: 複製路徑
+  no_answer_title: 本次回應未包含正文文字
+  no_answer_desc: "回應包含 %{items}，請切換至「進階」檢視查看拆分詳情。"
+  switch_to_advanced: 切至進階檢視
+  streaming_thinking: 模型正在深度思考…
+  streaming_tools: 模型正在構造工具呼叫…
+  streaming_concise_hint: 簡潔模式已隱藏思考與工具呼叫過程，最終回答正文到達後將立即顯示。
+  outline_title: 目錄導覽
+  outline_show: 顯示目錄
+  outline_toggle_aria: 展開或收合左側目錄
+  nav_continuous: 連續
+  nav_focus: 聚焦
+  nav_mode_aria: 目錄瀏覽模式
+  group_content: 回應內容拆分
+  group_telemetry: 消耗與中繼資料
+  sec_thinking: 深度思考
+  sec_tool_item: "工具 #%{index} · %{name}"
+  sec_refusal: 安全拒答
+  sec_answer: 正文回答
+  sec_citations: 聯網引用
+  sec_logprobs: 信心度 (Logprobs)
+  sec_usage: Token 消耗與耗時
+  sec_meta: 中繼資料與配額標頭
+  sec_ledger: 原始欄位與 JSONPath
+  tok_exact: 精確
+  tok_est: "~估算"
+  tok_share: "%{tokens} tok · %{pct}%"
+  tok_share_est: "~%{tokens} tok · %{pct}%"
+  thinking_duration: "思考耗時 %{duration}"
+  thinking_signed: 已簽章
+  thinking_redacted: "%{count} 個加密思考區塊"
+  tool_function: function
+  tool_custom: custom
+  tool_server: 伺服器工具
+  tool_json_valid: JSON 有效
+  tool_json_invalid: JSON 截斷或無效
+  tool_view_json: JSON
+  tool_view_table: 參數表
+  tool_server_result: "伺服器結果：%{summary}"
+  tool_col_key: 參數名稱
+  tool_col_value: 值
+  alert_truncated: "輸出達到 Token 上限被截斷（finish_reason: %{reason}），建議切至「進階」檢視檢查工具參數與用量。"
+  alert_invalid_tool_json: "偵測到工具呼叫參數 JSON 不完整或格式無效。"
+  alert_refused: "模型觸發了安全拒答或內容過濾。"
+  kpi_total_tokens: 總 Token 消耗
+  kpi_total_sub: "輸入 %{input} · 輸出 %{output}"
+  kpi_cache_rate: Prompt 快取命中率
+  kpi_cache_hit_tag: 命中複用
+  kpi_cache_miss_tag: 未命中
+  kpi_cache_sub: "命中 %{read} · 新增 %{uncached} · 寫入 %{write}"
+  kpi_latency: 延遲與吞吐
+  kpi_latency_sub: "TTFT %{ttft} · 首答 %{ttfa}"
+  kpi_finish: 結束狀態與區塊數
+  kpi_finish_ok: 正常
+  kpi_finish_warn: 警示
+  kpi_finish_sub: "思考 %{think} · 工具 %{tools} · %{events} 幀事件"
+  dist_input_title: 輸入 Token 構成
+  dist_output_title: 輸出內容分塊 Token 分佈
+  legend_cache_read: 快取命中讀取
+  legend_cache_write: 快取寫入建立
+  legend_input_uncached: 未快取新增輸入
+  legend_tool_prompt: 工具提示詞輸入
+  legend_audio_input: 音訊輸入
+  legend_thinking: 深度思考
+  legend_tool_calls: "工具呼叫參數 (%{count})"
+  legend_answer: 正文回答
+  legend_audio_output: 音訊輸出
+  legend_pred_accepted: 預測命中
+  legend_pred_rejected: 預測捨棄
+  meta_title: 模型回應中繼資料
+  meta_provider: 協定格式
+  meta_model: 實際模型快照
+  meta_response_id: 回應 ID
+  meta_finish_reason: 結束原因
+  meta_stop_sequence: 停止詞
+  meta_service_tier: 服務等級
+  meta_fingerprint: 系統指紋
+  meta_safety: 安全審核狀態
+  rate_limits_title: 閘道限流與配額（回應標頭）
+  rate_limits_empty: 目前回應標頭未回傳限流配額欄位。
+  rate_limit_requests: 剩餘請求配額
+  rate_limit_tokens: 剩餘 Token 配額
+  rate_limit_input_tokens: 剩餘輸入 Token 配額
+  rate_limit_output_tokens: 剩餘輸出 Token 配額
+  rate_limit_reset: "重設：%{value}"
+  ledger_title: 標準化消耗與廠商原始 JSONPath 對照
+  ledger_col_metric: 標準化指標
+  ledger_col_value: 數值
+  ledger_col_path: JSONPath 路徑
+  ledger_metric_input_total: 總輸入 Token（歸一化）
+  ledger_metric_input_uncached: 未快取新增輸入
+  ledger_metric_cache_read: 快取命中讀取
+  ledger_metric_cache_write: 快取寫入建立
+  ledger_metric_tool_prompt: 工具提示詞輸入
+  ledger_metric_audio_input: 音訊輸入 Token
+  ledger_metric_output_total: 總輸出 Token（歸一化）
+  ledger_metric_thinking: 深度思考 Token
+  ledger_metric_tool_calls: 工具呼叫輸出 Token
+  ledger_metric_answer: 最終回答正文 Token
+  ledger_metric_audio_output: 音訊輸出 Token
+  ledger_metric_pred_accepted: 預測輸出命中 Token
+  ledger_metric_pred_rejected: 預測輸出捨棄 Token
+  event_filter_all: "全部 (%{count})"
+  event_filter_thinking: 思考
+  event_filter_tool: 工具呼叫
+  event_filter_text: 正文
+  event_filter_usage: 用量與中繼資料
+  logprobs_hint: "Token 信心度透視（高 >= 85%，中 >= 60%，低 < 60%）"
+  source_pretty: Pretty
+  source_raw: Raw
+  source_table: 表格

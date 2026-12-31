@@ -2934,3 +2934,145 @@ git_workspace_ui:
   err_io: "Git I/O 错误：%{detail}"
   overview_open_drawer: 打开 Git 抽屉
   overview_card_desc: 在 Git 抽屉中管理变更、语义对比、提交树与分支。
+
+llm_view:
+  settings_group: 大模型与流式响应
+  content_mode: 默认展示内容
+  content_mode_desc: 控制收到大模型响应时，默认展示提取并渲染的结果、仅提取纯文本，还是原始报文。
+  content_mode_req_desc: "仅为当前请求覆盖全局默认（%{global}）。"
+  content_rendered: 提取并渲染
+  content_extracted: 仅提取文本
+  content_raw: 原始报文
+  view_mode: 默认提取视图
+  view_mode_desc: 「简洁」只展示最终回答正文；「高级」拆分展示思考、工具调用、正文与 Token 消耗并带左侧目录。
+  view_mode_req_desc: "仅为当前请求覆盖全局默认（%{global}）。"
+  view_concise: 简洁
+  view_advanced: 高级
+  parse_think_tags: "自动拆分 <think> 内嵌标签"
+  parse_think_tags_desc: "提取正文开头的 <think>…</think> 思考块（Ollama / vLLM）：简洁模式下自动剥离，高级模式下归入深度思考。"
+  mode_concise: 简洁
+  mode_advanced: 高级
+  render_mode: 渲染
+  plain_mode: 纯文本
+  answer_tokens_exact: "正文 %{count} tok"
+  answer_tokens_est: "正文 ~%{count} tok"
+  omitted_thinking: "思考 %{count} tok"
+  omitted_tools: "工具调用 %{count} 次"
+  omitted_citations: "引用 %{count} 条"
+  omitted_refusal: 安全拒答
+  omitted_banner: "已省略：%{items} — 切至「高级」查看"
+  copy_answer: 复制正文
+  copy_thinking: 复制思考
+  copy_args: 复制参数
+  copy_usage_json: 复制统计摘要 (JSON)
+  copy_jsonpath: 复制路径
+  no_answer_title: 本次响应未包含正文文本
+  no_answer_desc: "响应包含 %{items}，请切换到「高级」视图查看拆分详情。"
+  switch_to_advanced: 切至高级视图
+  streaming_thinking: 模型正在深度思考…
+  streaming_tools: 模型正在构造工具调用…
+  streaming_concise_hint: 简洁模式已隐藏思考与工具调用过程，最终回答正文到达后将立即展示。
+  outline_title: 目录导航
+  outline_show: 显示目录
+  outline_toggle_aria: 展开或收起左侧目录
+  nav_continuous: 连续
+  nav_focus: 聚焦
+  nav_mode_aria: 目录浏览模式
+  group_content: 响应内容拆分
+  group_telemetry: 消耗与元数据
+  sec_thinking: 深度思考
+  sec_tool_item: "工具 #%{index} · %{name}"
+  sec_refusal: 安全拒答
+  sec_answer: 正文回答
+  sec_citations: 联网引用
+  sec_logprobs: 置信度 (Logprobs)
+  sec_usage: Token 消耗与耗时
+  sec_meta: 元数据与配额头
+  sec_ledger: 原始字段与 JSONPath
+  tok_exact: 精确
+  tok_est: "~估算"
+  tok_share: "%{tokens} tok · %{pct}%"
+  tok_share_est: "~%{tokens} tok · %{pct}%"
+  thinking_duration: "思考耗时 %{duration}"
+  thinking_signed: 已签名
+  thinking_redacted: "%{count} 个加密思考块"
+  tool_function: function
+  tool_custom: custom
+  tool_server: 服务端工具
+  tool_json_valid: JSON 有效
+  tool_json_invalid: JSON 截断或无效
+  tool_view_json: JSON
+  tool_view_table: 参数表
+  tool_server_result: "服务端结果：%{summary}"
+  tool_col_key: 参数名
+  tool_col_value: 值
+  alert_truncated: "输出达到 Token 上限被截断（finish_reason: %{reason}），建议切至「高级」视图检查工具参数与用量。"
+  alert_invalid_tool_json: "检测到工具调用参数 JSON 不完整或格式无效。"
+  alert_refused: "模型触发了安全拒答或内容过滤。"
+  kpi_total_tokens: 总 Token 消耗
+  kpi_total_sub: "输入 %{input} · 输出 %{output}"
+  kpi_cache_rate: Prompt 缓存命中率
+  kpi_cache_hit_tag: 命中复用
+  kpi_cache_miss_tag: 未命中
+  kpi_cache_sub: "命中 %{read} · 新增 %{uncached} · 写入 %{write}"
+  kpi_latency: 延迟与吞吐
+  kpi_latency_sub: "TTFT %{ttft} · 首答 %{ttfa}"
+  kpi_finish: 结束状态与块数
+  kpi_finish_ok: 正常
+  kpi_finish_warn: 告警
+  kpi_finish_sub: "思考 %{think} · 工具 %{tools} · %{events} 帧事件"
+  dist_input_title: 输入 Token 构成
+  dist_output_title: 输出内容分块 Token 分布
+  legend_cache_read: 缓存命中读取
+  legend_cache_write: 缓存写入创建
+  legend_input_uncached: 未缓存新增输入
+  legend_tool_prompt: 工具提示词输入
+  legend_audio_input: 音频输入
+  legend_thinking: 深度思考
+  legend_tool_calls: "工具调用参数 (%{count})"
+  legend_answer: 正文回答
+  legend_audio_output: 音频输出
+  legend_pred_accepted: 预测命中
+  legend_pred_rejected: 预测丢弃
+  meta_title: 模型响应元数据
+  meta_provider: 协议格式
+  meta_model: 实际模型快照
+  meta_response_id: 响应 ID
+  meta_finish_reason: 结束原因
+  meta_stop_sequence: 停止词
+  meta_service_tier: 服务等级
+  meta_fingerprint: 系统指纹
+  meta_safety: 安全审核状态
+  rate_limits_title: 网关限流与配额（响应头）
+  rate_limits_empty: 当前响应头未返回限流配额字段。
+  rate_limit_requests: 剩余请求配额
+  rate_limit_tokens: 剩余 Token 配额
+  rate_limit_input_tokens: 剩余输入 Token 配额
+  rate_limit_output_tokens: 剩余输出 Token 配额
+  rate_limit_reset: "重置：%{value}"
+  ledger_title: 标准化消耗与厂商原始 JSONPath 对照
+  ledger_col_metric: 标准化指标
+  ledger_col_value: 数值
+  ledger_col_path: JSONPath 路径
+  ledger_metric_input_total: 总输入 Token（归一化）
+  ledger_metric_input_uncached: 未缓存新增输入
+  ledger_metric_cache_read: 缓存命中读取
+  ledger_metric_cache_write: 缓存写入创建
+  ledger_metric_tool_prompt: 工具提示词输入
+  ledger_metric_audio_input: 音频输入 Token
+  ledger_metric_output_total: 总输出 Token（归一化）
+  ledger_metric_thinking: 深度思考 Token
+  ledger_metric_tool_calls: 工具调用输出 Token
+  ledger_metric_answer: 最终回答正文 Token
+  ledger_metric_audio_output: 音频输出 Token
+  ledger_metric_pred_accepted: 预测输出命中 Token
+  ledger_metric_pred_rejected: 预测输出丢弃 Token
+  event_filter_all: "全部 (%{count})"
+  event_filter_thinking: 思考
+  event_filter_tool: 工具调用
+  event_filter_text: 正文
+  event_filter_usage: 用量与元数据
+  logprobs_hint: "Token 置信度透视（高 >= 85%，中 >= 60%，低 < 60%）"
+  source_pretty: Pretty
+  source_raw: Raw
+  source_table: 表格

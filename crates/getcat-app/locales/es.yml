@@ -2934,3 +2934,145 @@ git_workspace_ui:
   err_io: "Error de E/S de Git: %{detail}"
   overview_open_drawer: Abrir panel de Git
   overview_card_desc: Gestiona cambios, diffs, historial de commits y ramas en el panel de Git.
+
+llm_view:
+  settings_group: "LLM y streaming"
+  content_mode: Presentación predeterminada de contenido LLM
+  content_mode_desc: Elige si las respuestas LLM se abren renderizadas, como texto plano extraído o como carga útil sin procesar.
+  content_mode_req_desc: "Sobrescribe el valor global (%{global}) para esta solicitud."
+  content_rendered: Extraer y renderizar
+  content_extracted: Solo texto extraído
+  content_raw: Carga sin procesar
+  view_mode: Vista extraída predeterminada
+  view_mode_desc: Concisa muestra solo la respuesta final; Avanzada separa pensamiento, herramientas, respuesta y consumo con un directorio izquierdo.
+  view_mode_req_desc: "Sobrescribe el valor global (%{global}) para esta solicitud."
+  view_concise: Concisa
+  view_advanced: Avanzada
+  parse_think_tags: "Separar etiquetas <think>"
+  parse_think_tags_desc: "Extrae bloques iniciales <think>…</think> del texto (Ollama / vLLM): ocultos en Concisa, mostrados en Avanzada."
+  mode_concise: Concisa
+  mode_advanced: Avanzada
+  render_mode: Renderizado
+  plain_mode: Texto plano
+  answer_tokens_exact: "Respuesta %{count} tok"
+  answer_tokens_est: "Respuesta ~%{count} tok"
+  omitted_thinking: "Pensamiento %{count} tok"
+  omitted_tools: "%{count} llamada(s) de herramienta"
+  omitted_citations: "%{count} cita(s)"
+  omitted_refusal: Rechazo
+  omitted_banner: "Omitido: %{items} — Ver en Avanzada"
+  copy_answer: Copiar respuesta
+  copy_thinking: Copiar pensamiento
+  copy_args: Copiar argumentos
+  copy_usage_json: Copiar resumen JSON
+  copy_jsonpath: Copiar ruta
+  no_answer_title: Sin texto de respuesta final
+  no_answer_desc: "Esta respuesta contiene %{items}. Cambia a vista Avanzada para inspeccionarlos."
+  switch_to_advanced: Cambiar a Avanzada
+  streaming_thinking: El modelo está pensando…
+  streaming_tools: Construyendo llamadas de herramientas…
+  streaming_concise_hint: La vista Concisa oculta el pensamiento y las herramientas. La respuesta final aparecerá al llegar.
+  outline_title: Directorio
+  outline_show: Mostrar directorio
+  outline_toggle_aria: Mostrar u ocultar directorio izquierdo
+  nav_continuous: Todo
+  nav_focus: Enfoque
+  nav_mode_aria: Modo de navegación del directorio
+  group_content: Bloques de respuesta
+  group_telemetry: Consumo y metadatos
+  sec_thinking: Pensamiento
+  sec_tool_item: "Herramienta #%{index} · %{name}"
+  sec_refusal: Rechazo
+  sec_answer: Respuesta final
+  sec_citations: Citas
+  sec_logprobs: Logprobs
+  sec_usage: Tokens y latencia
+  sec_meta: Metadatos y límites
+  sec_ledger: Campos y JSONPath
+  tok_exact: Exacto
+  tok_est: "~Est."
+  tok_share: "%{tokens} tok · %{pct}%"
+  tok_share_est: "~%{tokens} tok · %{pct}%"
+  thinking_duration: "Pensamiento %{duration}"
+  thinking_signed: firmado
+  thinking_redacted: "%{count} bloque(s) cifrado(s)"
+  tool_function: function
+  tool_custom: custom
+  tool_server: Herramienta servidor
+  tool_json_valid: JSON válido
+  tool_json_invalid: JSON truncado / inválido
+  tool_view_json: JSON
+  tool_view_table: Tabla
+  tool_server_result: "Resultado del servidor: %{summary}"
+  tool_col_key: Parámetro
+  tool_col_value: Valor
+  alert_truncated: "Salida truncada por límite de tokens (finish_reason: %{reason}). Revisa herramientas y consumo en Avanzada."
+  alert_invalid_tool_json: "Una o más llamadas de herramientas tienen argumentos JSON incompletos o inválidos."
+  alert_refused: "El modelo rechazó la respuesta o se activó un filtro de contenido."
+  kpi_total_tokens: Tokens totales
+  kpi_total_sub: "Entrada %{input} · Salida %{output}"
+  kpi_cache_rate: Acierto de caché Prompt
+  kpi_cache_hit_tag: Cache Hit
+  kpi_cache_miss_tag: Sin acierto
+  kpi_cache_sub: "Lectura %{read} · Nuevo %{uncached} · Escritura %{write}"
+  kpi_latency: Latencia y rendimiento
+  kpi_latency_sub: "TTFT %{ttft} · 1.ª respuesta %{ttfa}"
+  kpi_finish: Estado y bloques
+  kpi_finish_ok: Normal
+  kpi_finish_warn: Alerta
+  kpi_finish_sub: "Pensamiento %{think} · Herramientas %{tools} · %{events} eventos"
+  dist_input_title: Desglose de tokens de entrada
+  dist_output_title: Desglose de salida por bloque
+  legend_cache_read: Lectura de caché
+  legend_cache_write: Escritura de caché
+  legend_input_uncached: Entrada sin caché
+  legend_tool_prompt: Prompt de herramientas
+  legend_audio_input: Entrada de audio
+  legend_thinking: Pensamiento
+  legend_tool_calls: "Llamadas de herramientas (%{count})"
+  legend_answer: Respuesta final
+  legend_audio_output: Salida de audio
+  legend_pred_accepted: Predicción aceptada
+  legend_pred_rejected: Predicción rechazada
+  meta_title: Metadatos de respuesta
+  meta_provider: Protocolo
+  meta_model: Instantánea del modelo
+  meta_response_id: ID de respuesta
+  meta_finish_reason: Motivo de fin
+  meta_stop_sequence: Secuencia de parada
+  meta_service_tier: Nivel de servicio
+  meta_fingerprint: Huella del sistema
+  meta_safety: Seguridad / Filtro
+  rate_limits_title: Límites de cuota (cabeceras)
+  rate_limits_empty: Este endpoint no devolvió cabeceras de límite de cuota.
+  rate_limit_requests: Solicitudes restantes
+  rate_limit_tokens: Tokens restantes
+  rate_limit_input_tokens: Tokens de entrada restantes
+  rate_limit_output_tokens: Tokens de salida restantes
+  rate_limit_reset: "Reinicio: %{value}"
+  ledger_title: Métricas normalizadas y JSONPath del proveedor
+  ledger_col_metric: Métrica
+  ledger_col_value: Valor
+  ledger_col_path: JSONPath
+  ledger_metric_input_total: Tokens de entrada totales (normalizados)
+  ledger_metric_input_uncached: Tokens de entrada sin caché
+  ledger_metric_cache_read: Tokens leídos de caché
+  ledger_metric_cache_write: Tokens escritos en caché
+  ledger_metric_tool_prompt: Tokens de prompt de herramientas
+  ledger_metric_audio_input: Tokens de entrada de audio
+  ledger_metric_output_total: Tokens de salida totales (normalizados)
+  ledger_metric_thinking: Tokens de pensamiento
+  ledger_metric_tool_calls: Tokens de llamadas de herramientas
+  ledger_metric_answer: Tokens de respuesta final
+  ledger_metric_audio_output: Tokens de salida de audio
+  ledger_metric_pred_accepted: Tokens de predicción aceptados
+  ledger_metric_pred_rejected: Tokens de predicción rechazados
+  event_filter_all: "Todos (%{count})"
+  event_filter_thinking: Pensamiento
+  event_filter_tool: Herramientas
+  event_filter_text: Texto
+  event_filter_usage: Consumo y meta
+  logprobs_hint: "Confianza por token (alta >= 85 %, media >= 60 %, baja < 60 %)"
+  source_pretty: Pretty
+  source_raw: Raw
+  source_table: Tabla

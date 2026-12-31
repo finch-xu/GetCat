@@ -2934,3 +2934,145 @@ git_workspace_ui:
   err_io: "Git-E/A-Fehler: %{detail}"
   overview_open_drawer: Git-Seitenleiste öffnen
   overview_card_desc: Verwalte Änderungen, Diffs, Commit-Verlauf und Branches in der Git-Seitenleiste.
+
+llm_view:
+  settings_group: "LLM & Streaming"
+  content_mode: Standard-LLM-Inhaltsdarstellung
+  content_mode_desc: Legt fest, ob erkannte LLM-Antworten gerendert, als extrahierter Klartext oder als Rohdaten angezeigt werden.
+  content_mode_req_desc: "Überschreibt die globale Einstellung (%{global}) für diese Anfrage."
+  content_rendered: Extrahieren & Rendern
+  content_extracted: Nur Klartext extrahieren
+  content_raw: Rohdaten
+  view_mode: Standard-Extraktionsansicht
+  view_mode_desc: Kompakt zeigt nur die finale Antwort; Erweitert trennt Thinking, Tool-Aufrufe, Antwort und Token-Verbrauch mit Verzeichnis links.
+  view_mode_req_desc: "Überschreibt die globale Einstellung (%{global}) für diese Anfrage."
+  view_concise: Kompakt
+  view_advanced: Erweitert
+  parse_think_tags: "Inline-<think>-Tags trennen"
+  parse_think_tags_desc: "Trennt führende <think>…</think>-Blöcke (Ollama / vLLM): in Kompakt ausgeblendet, in Erweitert unter Thinking."
+  mode_concise: Kompakt
+  mode_advanced: Erweitert
+  render_mode: Gerendert
+  plain_mode: Klartext
+  answer_tokens_exact: "Antwort %{count} tok"
+  answer_tokens_est: "Antwort ~%{count} tok"
+  omitted_thinking: "Thinking %{count} tok"
+  omitted_tools: "%{count} Tool-Aufruf(e)"
+  omitted_citations: "%{count} Zitat(e)"
+  omitted_refusal: Ablehnung
+  omitted_banner: "Ausgeblendet: %{items} — Erweitert öffnen"
+  copy_answer: Antwort kopieren
+  copy_thinking: Thinking kopieren
+  copy_args: Argumente kopieren
+  copy_usage_json: Nutzungs-JSON kopieren
+  copy_jsonpath: Pfad kopieren
+  no_answer_title: Kein finaler Antworttext enthalten
+  no_answer_desc: "Diese Antwort enthält %{items}. Wechsle zu Erweitert, um sie anzusehen."
+  switch_to_advanced: Zu Erweitert wechseln
+  streaming_thinking: Modell denkt nach…
+  streaming_tools: Tool-Aufrufe werden erstellt…
+  streaming_concise_hint: Kompakt blendet Thinking und Tool-Aufrufe aus. Der Antworttext erscheint sofort nach Eintreffen.
+  outline_title: Verzeichnis
+  outline_show: Verzeichnis zeigen
+  outline_toggle_aria: Linkes Verzeichnis umschalten
+  nav_continuous: Alle
+  nav_focus: Fokus
+  nav_mode_aria: Verzeichnis-Navigationsmodus
+  group_content: Antwortblöcke
+  group_telemetry: Verbrauch & Metadaten
+  sec_thinking: Thinking
+  sec_tool_item: "Tool #%{index} · %{name}"
+  sec_refusal: Ablehnung
+  sec_answer: Finale Antwort
+  sec_citations: Zitate
+  sec_logprobs: Logprobs
+  sec_usage: Token-Verbrauch & Latenz
+  sec_meta: Metadaten & Rate-Limits
+  sec_ledger: Rohfelder & JSONPath
+  tok_exact: Exakt
+  tok_est: "~Gesch."
+  tok_share: "%{tokens} tok · %{pct}%"
+  tok_share_est: "~%{tokens} tok · %{pct}%"
+  thinking_duration: "Thinking %{duration}"
+  thinking_signed: signiert
+  thinking_redacted: "%{count} verschlüsselte(r) Block/Blöcke"
+  tool_function: function
+  tool_custom: custom
+  tool_server: Server-Tool
+  tool_json_valid: Gültiges JSON
+  tool_json_invalid: Abgeschnitten / Ungültiges JSON
+  tool_view_json: JSON
+  tool_view_table: Tabelle
+  tool_server_result: "Server-Ergebnis: %{summary}"
+  tool_col_key: Parameter
+  tool_col_value: Wert
+  alert_truncated: "Ausgabe am Token-Limit abgeschnitten (finish_reason: %{reason}). Prüfe Tools und Verbrauch in Erweitert."
+  alert_invalid_tool_json: "Mindestens ein Tool-Aufruf enthält unvollständiges oder ungültiges JSON."
+  alert_refused: "Das Modell hat die Antwort verweigert oder ein Inhaltsfilter griff ein."
+  kpi_total_tokens: Token gesamt
+  kpi_total_sub: "Eingabe %{input} · Ausgabe %{output}"
+  kpi_cache_rate: Prompt-Cache-Treffer
+  kpi_cache_hit_tag: Cache Hit
+  kpi_cache_miss_tag: Kein Treffer
+  kpi_cache_sub: "Gelesen %{read} · Neu %{uncached} · Geschr. %{write}"
+  kpi_latency: Latenz & Durchsatz
+  kpi_latency_sub: "TTFT %{ttft} · Erste Antwort %{ttfa}"
+  kpi_finish: Abschluss & Blöcke
+  kpi_finish_ok: Normal
+  kpi_finish_warn: Warnung
+  kpi_finish_sub: "Thinking %{think} · Tools %{tools} · %{events} Events"
+  dist_input_title: Eingabe-Token-Aufteilung
+  dist_output_title: Ausgabe-Token nach Block
+  legend_cache_read: Cache-Lesezugriff
+  legend_cache_write: Cache-Schreibzugriff
+  legend_input_uncached: Ungespeicherte Eingabe
+  legend_tool_prompt: Tool-Prompt
+  legend_audio_input: Audio-Eingabe
+  legend_thinking: Thinking
+  legend_tool_calls: "Tool-Aufrufe (%{count})"
+  legend_answer: Finale Antwort
+  legend_audio_output: Audio-Ausgabe
+  legend_pred_accepted: Akzeptierte Vorhersage
+  legend_pred_rejected: Verworfene Vorhersage
+  meta_title: Antwort-Metadaten
+  meta_provider: Protokoll
+  meta_model: Modell-Snapshot
+  meta_response_id: Antwort-ID
+  meta_finish_reason: Abbruchgrund
+  meta_stop_sequence: Stop-Sequenz
+  meta_service_tier: Service-Stufe
+  meta_fingerprint: System-Fingerabdruck
+  meta_safety: Sicherheit / Filter
+  rate_limits_title: Gateway-Rate-Limits (Header)
+  rate_limits_empty: Keine Rate-Limit-Header in dieser Antwort.
+  rate_limit_requests: Verbleibende Anfragen
+  rate_limit_tokens: Verbleibende Tokens
+  rate_limit_input_tokens: Verbleibende Eingabe-Tokens
+  rate_limit_output_tokens: Verbleibende Ausgabe-Tokens
+  rate_limit_reset: "Reset: %{value}"
+  ledger_title: Normalisierte Metriken & Anbieter-JSONPath
+  ledger_col_metric: Metrik
+  ledger_col_value: Wert
+  ledger_col_path: JSONPath
+  ledger_metric_input_total: Eingabe-Tokens gesamt (normalisiert)
+  ledger_metric_input_uncached: Nicht gecachte Eingabe-Tokens
+  ledger_metric_cache_read: Cache-Lese-Tokens
+  ledger_metric_cache_write: Cache-Schreib-Tokens
+  ledger_metric_tool_prompt: Tool-Prompt-Tokens
+  ledger_metric_audio_input: Audio-Eingabe-Tokens
+  ledger_metric_output_total: Ausgabe-Tokens gesamt (normalisiert)
+  ledger_metric_thinking: Thinking-/Reasoning-Tokens
+  ledger_metric_tool_calls: Tool-Aufruf-Ausgabe-Tokens
+  ledger_metric_answer: Finale Antwort-Tokens
+  ledger_metric_audio_output: Audio-Ausgabe-Tokens
+  ledger_metric_pred_accepted: Akzeptierte Vorhersage-Tokens
+  ledger_metric_pred_rejected: Verworfene Vorhersage-Tokens
+  event_filter_all: "Alle (%{count})"
+  event_filter_thinking: Thinking
+  event_filter_tool: Tools
+  event_filter_text: Text
+  event_filter_usage: Verbrauch & Meta
+  logprobs_hint: "Token-Konfidenz (hoch >= 85 %, mittel >= 60 %, niedrig < 60 %)"
+  source_pretty: Pretty
+  source_raw: Raw
+  source_table: Tabelle

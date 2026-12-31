@@ -5,7 +5,10 @@ use getcat_core::folders::effective::{
 };
 use getcat_core::graphql::{GraphQlOpKind, extract_operations};
 use getcat_core::http::{DEFAULT_HEADERS, default_header_enabled};
-use getcat_core::model::{AuthConfig, HttpVersionPref, RawFormat, RequestOptions, TlsVersionPref};
+use getcat_core::model::{
+    AuthConfig, HttpVersionPref, LlmContentMode, LlmViewMode, RawFormat, RequestOptions,
+    TlsVersionPref,
+};
 use gpui_kit::base::actions::Cancel;
 use gpui_kit::component::{
     ActiveTheme, Disableable as _, Icon, IconName, Selectable, Sizable,
@@ -1804,7 +1807,8 @@ impl RequestTab {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let options = self.options.clone();
-        let global = settings::current(cx).request.clone();
+        let app_settings = settings::current(cx).clone();
+        let global = app_settings.request.clone();
         let muted = cx.theme().muted_foreground;
         let border = cx.theme().border;
         let card_bg = cx.theme().group_box;
@@ -2066,6 +2070,72 @@ impl RequestTab {
             tr!("docs_auth_ui.unix_socket_hint")
         };
 
+        let global_llm_content_label = match app_settings.llm_content_mode {
+            LlmContentMode::Rendered => tr!("llm_view.content_rendered"),
+            LlmContentMode::Extracted => tr!("llm_view.content_extracted"),
+            LlmContentMode::Raw => tr!("llm_view.content_raw"),
+        };
+        let global_llm_view_label = match app_settings.llm_view_mode {
+            LlmViewMode::Concise => tr!("llm_view.view_concise"),
+            LlmViewMode::Advanced => tr!("llm_view.view_advanced"),
+        };
+        let llm_content_tabs = div()
+            .id("req-settings-llm-content")
+            .role(Role::Group)
+            .aria_label(tr!("llm_view.content_mode"))
+            .child(
+                TabBar::new("req-settings-llm-content-tabs")
+                    .segmented()
+                    .xsmall()
+                    .selected_index(match options.llm_content_mode {
+                        None => 0,
+                        Some(m) => m.index() + 1,
+                    })
+                    .on_click(cx.listener(|this, ix: &usize, _, cx| {
+                        let next_mode = if *ix == 0 {
+                            None
+                        } else {
+                            Some(LlmContentMode::from_index(*ix - 1))
+                        };
+                        let mut next = this.options.clone();
+                        next.llm_content_mode = next_mode;
+                        this.set_options(next, cx);
+                    }))
+                    .child(Tab::new().label(tr!("request_settings.follow_global")))
+                    .child(Tab::new().label(tr!("llm_view.content_rendered")))
+                    .child(Tab::new().label(tr!("llm_view.content_extracted")))
+                    .child(Tab::new().label(tr!("llm_view.content_raw"))),
+            );
+        let llm_view_dimmed =
+            options.effective_llm_content_mode(&app_settings) == LlmContentMode::Raw;
+        let llm_view_tabs = div()
+            .id("req-settings-llm-view")
+            .role(Role::Group)
+            .aria_label(tr!("llm_view.view_mode"))
+            .when(llm_view_dimmed, |d| d.opacity(0.5))
+            .child(
+                TabBar::new("req-settings-llm-view-tabs")
+                    .segmented()
+                    .xsmall()
+                    .selected_index(match options.llm_view_mode {
+                        None => 0,
+                        Some(m) => m.index() + 1,
+                    })
+                    .on_click(cx.listener(|this, ix: &usize, _, cx| {
+                        let next_mode = if *ix == 0 {
+                            None
+                        } else {
+                            Some(LlmViewMode::from_index(*ix - 1))
+                        };
+                        let mut next = this.options.clone();
+                        next.llm_view_mode = next_mode;
+                        this.set_options(next, cx);
+                    }))
+                    .child(Tab::new().label(tr!("request_settings.follow_global")))
+                    .child(Tab::new().label(tr!("llm_view.view_concise")))
+                    .child(Tab::new().label(tr!("llm_view.view_advanced"))),
+            );
+
         v_flex()
             .gap_3()
             .pb_4()
@@ -2093,6 +2163,40 @@ impl RequestTab {
                             })),
                     ),
             )
+            .child(group_card(
+                tr!("llm_view.settings_group"),
+                vec![
+                    row(
+                        tr!("llm_view.content_mode"),
+                        tr!(
+                            "llm_view.content_mode_req_desc",
+                            global = global_llm_content_label
+                        ),
+                        llm_content_tabs.into_any_element(),
+                    )
+                    .into_any_element(),
+                    row(
+                        tr!("llm_view.view_mode"),
+                        tr!(
+                            "llm_view.view_mode_req_desc",
+                            global = global_llm_view_label
+                        ),
+                        llm_view_tabs.into_any_element(),
+                    )
+                    .into_any_element(),
+                    row(
+                        tr!("llm_view.parse_think_tags"),
+                        tr!("llm_view.parse_think_tags_desc"),
+                        tristate(
+                            "req-settings-llm-think",
+                            tr!("llm_view.parse_think_tags"),
+                            options.llm_parse_think_tags,
+                            |o, v| o.llm_parse_think_tags = v,
+                        ),
+                    )
+                    .into_any_element(),
+                ],
+            ))
             .child(group_card(
                 tr!("request_settings.group_protocol"),
                 vec![

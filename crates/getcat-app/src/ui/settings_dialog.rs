@@ -9,8 +9,8 @@ use std::sync::Arc;
 
 use getcat_core::model::{
     AppSettings, ColorScheme, EDITOR_FONT_SIZE_RANGE, HISTORY_BODY_KB_RANGE, HISTORY_ENTRIES_RANGE,
-    HttpVersionPref, KeyValue, LanguagePref, ProxyMode, RenderMode, ThemePref, UI_FONT_SIZE_RANGE,
-    UpdateSourcePref,
+    HttpVersionPref, KeyValue, LanguagePref, LlmContentMode, LlmViewMode, ProxyMode, RenderMode,
+    ThemePref, UI_FONT_SIZE_RANGE, UpdateSourcePref,
 };
 use gpui_kit::base::SelectableText;
 use gpui_kit::component::{
@@ -1590,8 +1590,90 @@ fn linux_system_group() -> GroupSpec {
         ))
 }
 
+fn llm_content_mode_label(mode: LlmContentMode) -> SharedString {
+    match mode {
+        LlmContentMode::Rendered => tr!("llm_view.content_rendered"),
+        LlmContentMode::Extracted => tr!("llm_view.content_extracted"),
+        LlmContentMode::Raw => tr!("llm_view.content_raw"),
+    }
+}
+
+fn llm_view_mode_label(mode: LlmViewMode) -> SharedString {
+    match mode {
+        LlmViewMode::Concise => tr!("llm_view.view_concise"),
+        LlmViewMode::Advanced => tr!("llm_view.view_advanced"),
+    }
+}
+
 fn request_groups() -> Vec<GroupSpec> {
     vec![
+        GroupSpec::new()
+            .title(tr!("llm_view.settings_group"))
+            .item(ItemSpec::labeled(
+                tr!("llm_view.content_mode"),
+                Some(tr!("llm_view.content_mode_desc")),
+                |_, cx| {
+                    let current = settings::current(cx).llm_content_mode;
+                    div()
+                        .id("settings-llm-content-mode-group")
+                        .role(Role::Group)
+                        .aria_label(tr!("llm_view.content_mode"))
+                        .child(
+                            TabBar::new("settings-llm-content-mode")
+                                .segmented()
+                                .small()
+                                .selected_index(current.index())
+                                .on_click(|ix: &usize, _, cx| {
+                                    let mode = LlmContentMode::from_index(*ix);
+                                    settings::update(cx, |s| s.llm_content_mode = mode);
+                                })
+                                .children(
+                                    LlmContentMode::ALL
+                                        .iter()
+                                        .map(|m| llm_content_mode_label(*m)),
+                                ),
+                        )
+                        .into_any_element()
+                },
+            ))
+            .item(ItemSpec::labeled(
+                tr!("llm_view.view_mode"),
+                Some(tr!("llm_view.view_mode_desc")),
+                |_, cx| {
+                    let prefs = settings::current(cx);
+                    let current = prefs.llm_view_mode;
+                    let dimmed = prefs.llm_content_mode == LlmContentMode::Raw;
+                    div()
+                        .id("settings-llm-view-mode-group")
+                        .role(Role::Group)
+                        .aria_label(tr!("llm_view.view_mode"))
+                        .when(dimmed, |d| d.opacity(0.5))
+                        .child(
+                            TabBar::new("settings-llm-view-mode")
+                                .segmented()
+                                .small()
+                                .selected_index(current.index())
+                                .on_click(|ix: &usize, _, cx| {
+                                    let mode = LlmViewMode::from_index(*ix);
+                                    settings::update(cx, |s| s.llm_view_mode = mode);
+                                })
+                                .children(LlmViewMode::ALL.iter().map(|m| llm_view_mode_label(*m))),
+                        )
+                        .into_any_element()
+                },
+            ))
+            .item(ItemSpec::labeled(
+                tr!("llm_view.parse_think_tags"),
+                Some(tr!("llm_view.parse_think_tags_desc")),
+                |_, cx| {
+                    setting_switch(
+                        "settings-llm-parse-think",
+                        tr!("llm_view.parse_think_tags"),
+                        settings::current(cx).llm_parse_think_tags,
+                        |value, cx| settings::update(cx, |s| s.llm_parse_think_tags = value),
+                    )
+                },
+            )),
         GroupSpec::new()
             .title(tr!("settings.http_version"))
             .item(ItemSpec::labeled(
