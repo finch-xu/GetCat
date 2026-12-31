@@ -8,6 +8,9 @@
 
 use serde_json::Value;
 
+pub mod inspector;
+pub use inspector::*;
+
 use crate::sse::{LlmStream, SseParser, format_display_markdown};
 
 #[derive(Debug, Clone, Default, PartialEq)]

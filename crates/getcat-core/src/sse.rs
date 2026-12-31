@@ -261,6 +261,85 @@ pub fn parse_all_cancellable(
     Some(events)
 }
 
+/// Event category for filtering the SSE Events table on LLM streams.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum SseEventCategory {
+    Thinking,
+    ToolCall,
+    Text,
+    UsageMeta,
+    Other,
+}
+
+impl SseEventCategory {
+    pub const ALL: [SseEventCategory; 4] = [
+        SseEventCategory::Thinking,
+        SseEventCategory::ToolCall,
+        SseEventCategory::Text,
+        SseEventCategory::UsageMeta,
+    ];
+}
+
+/// Classifies an SSE/NDJSON event for quick filter chips in the Events table.
+pub fn classify_sse_event(event: Option<&str>, data: &str) -> SseEventCategory {
+    if data == "[DONE]" {
+        return SseEventCategory::UsageMeta;
+    }
+    if let Some(ev) = event {
+        if ev.contains("reasoning") || ev.contains("thinking") || ev.contains("thought") {
+            return SseEventCategory::Thinking;
+        }
+        if ev.contains("tool") || ev.contains("function_call") || ev.contains("web_search") {
+            return SseEventCategory::ToolCall;
+        }
+        if ev.contains("message_start")
+            || ev.contains("message_delta")
+            || ev.contains("message_stop")
+            || ev.contains("response.completed")
+            || ev.contains("interaction.completed")
+        {
+            return SseEventCategory::UsageMeta;
+        }
+    }
+    if data.contains("\"thinking_delta\"")
+        || data.contains("\"reasoning_content\"")
+        || data.contains("\"reasoning\"")
+        || data.contains("\"thought\":true")
+        || data.contains("\"thought_summary\"")
+        || data.contains("\"thinking\"")
+    {
+        return SseEventCategory::Thinking;
+    }
+    if data.contains("\"tool_calls\"")
+        || data.contains("\"tool_use\"")
+        || data.contains("\"server_tool_use\"")
+        || data.contains("\"input_json_delta\"")
+        || data.contains("\"functionCall\"")
+        || data.contains("\"function_call\"")
+        || data.contains("\"web_search_call\"")
+        || data.contains("\"code_interpreter_call\"")
+        || data.contains("\"executableCode\"")
+    {
+        return SseEventCategory::ToolCall;
+    }
+    if data.contains("\"text_delta\"")
+        || data.contains("\"output_text.delta\"")
+        || data.contains("\"content\":")
+        || data.contains("\"response\":")
+    {
+        return SseEventCategory::Text;
+    }
+    if data.contains("\"usage\"")
+        || data.contains("\"usageMetadata\"")
+        || data.contains("\"finish_reason\"")
+        || data.contains("\"stop_reason\"")
+        || data.contains("\"prompt_eval_count\"")
+    {
+        return SseEventCategory::UsageMeta;
+    }
+    SseEventCategory::Other
+}
+
 /// Token usage reported by an LLM stream. Fields are independent because providers split them
 /// across events (e.g. Anthropic sends input in `message_start` and output in `message_delta`;
 /// Gemini reports `thoughtsTokenCount` alongside prompt and candidate counts).
@@ -269,6 +348,17 @@ pub struct Usage {
     pub input_tokens: Option<u64>,
     pub output_tokens: Option<u64>,
     pub reasoning_tokens: Option<u64>,
+    pub total_tokens: Option<u64>,
+    pub cache_read_tokens: Option<u64>,
+    pub cache_write_tokens: Option<u64>,
+    pub cache_miss_tokens: Option<u64>,
+    pub tool_prompt_tokens: Option<u64>,
+    pub audio_input_tokens: Option<u64>,
+    pub audio_output_tokens: Option<u64>,
+    pub accepted_prediction_tokens: Option<u64>,
+    pub rejected_prediction_tokens: Option<u64>,
+    /// True when the provider's `input_tokens` excludes cached tokens (Anthropic Messages API).
+    pub input_excludes_cache: bool,
 }
 
 impl Usage {
@@ -276,6 +366,74 @@ impl Usage {
         self.input_tokens.is_none()
             && self.output_tokens.is_none()
             && self.reasoning_tokens.is_none()
+            && self.total_tokens.is_none()
+            && self.cache_read_tokens.is_none()
+            && self.cache_write_tokens.is_none()
+    }
+
+    /// Normalized total input tokens including cached prefix tokens across all providers.
+    pub fn normalized_input_total(&self) -> Option<u64> {
+        if self.input_excludes_cache {
+            let base = self.input_tokens.unwrap_or(0);
+            let read = self.cache_read_tokens.unwrap_or(0);
+            let write = self.cache_write_tokens.unwrap_or(0);
+            if self.input_tokens.is_some()
+                || self.cache_read_tokens.is_some()
+                || self.cache_write_tokens.is_some()
+            {
+                return Some(base.saturating_add(read).saturating_add(write));
+            }
+        }
+        if let Some(n) = self.input_tokens {
+            return Some(n.saturating_add(self.tool_prompt_tokens.unwrap_or(0)));
+        }
+        match (self.cache_read_tokens, self.cache_miss_tokens) {
+            (Some(hit), Some(miss)) => Some(hit.saturating_add(miss)),
+            _ => None,
+        }
+    }
+
+    /// Normalized uncached (freshly processed) input tokens.
+    pub fn normalized_uncached_input(&self) -> Option<u64> {
+        if self.input_excludes_cache {
+            return self.input_tokens;
+        }
+        if let Some(miss) = self.cache_miss_tokens {
+            return Some(miss);
+        }
+        let total = self.normalized_input_total()?;
+        let cached = self
+            .cache_read_tokens
+            .unwrap_or(0)
+            .saturating_add(self.cache_write_tokens.unwrap_or(0));
+        Some(total.saturating_sub(cached))
+    }
+
+    /// Normalized total output tokens including thinking/reasoning tokens.
+    ///
+    /// Gemini's `usageMetadata` reports `candidatesTokenCount` separately from `thoughtsTokenCount`
+    /// when `totalTokenCount == promptTokenCount + candidatesTokenCount + thoughtsTokenCount`.
+    pub fn normalized_output_total(&self) -> Option<u64> {
+        match (self.output_tokens, self.reasoning_tokens) {
+            (Some(out), Some(think)) => {
+                if let (Some(inp), Some(tot)) = (self.normalized_input_total(), self.total_tokens)
+                    && inp.saturating_add(out).saturating_add(think) == tot
+                {
+                    return Some(out.saturating_add(think));
+                }
+                Some(out)
+            }
+            (Some(out), None) => Some(out),
+            (None, Some(think)) => Some(think),
+            (None, None) => None,
+        }
+    }
+
+    /// Prompt cache hit rate as a percentage (`0.0..=100.0`) when cache reads and input total exist.
+    pub fn cache_hit_rate_pct(&self) -> Option<f64> {
+        let total = self.normalized_input_total().filter(|&n| n > 0)?;
+        let read = self.cache_read_tokens?;
+        Some((read as f64 * 100.0 / total as f64).min(100.0))
     }
 }
 
@@ -284,12 +442,18 @@ impl Usage {
 pub struct DeltaKind {
     pub has_text: bool,
     pub has_reasoning: bool,
+    pub has_tool_call: bool,
 }
 
 impl DeltaKind {
     /// Returns `true` when either answer text or reasoning arrived in this event.
     pub fn any(self) -> bool {
         self.has_text || self.has_reasoning
+    }
+
+    /// Returns `true` when any output delta (answer text, reasoning, or tool call) arrived.
+    pub fn any_output(self) -> bool {
+        self.has_text || self.has_reasoning || self.has_tool_call
     }
 }
 
@@ -319,8 +483,8 @@ pub(crate) fn format_display_markdown(reasoning: &str, text: &str) -> String {
     out
 }
 
-/// Delta assembler for LLM streams: concatenates incremental answer text and reasoning blocks
-/// while collecting token usage.
+/// Delta assembler for LLM streams: concatenates incremental answer text, reasoning blocks,
+/// tool calls, citations, logprobs, and response metadata while collecting token usage.
 ///
 /// Unrecognized events (non-JSON or unrelated schemas) are skipped silently so callers can fall
 /// back to the raw event view when no content was extracted.
@@ -328,7 +492,14 @@ pub(crate) fn format_display_markdown(reasoning: &str, text: &str) -> String {
 pub struct LlmStream {
     pub text: String,
     pub reasoning: String,
+    pub thinking_signature: Option<String>,
+    pub redacted_thinking_count: usize,
+    pub refusal: String,
+    pub tool_calls: Vec<crate::llm::LlmToolCall>,
+    pub citations: Vec<crate::llm::LlmCitation>,
+    pub logprobs: Vec<crate::llm::LlmLogprob>,
     pub usage: Usage,
+    pub meta: crate::llm::LlmResponseMeta,
 }
 
 impl LlmStream {
@@ -491,7 +662,618 @@ impl LlmStream {
             out.has_reasoning = true;
         }
 
+        if self.needs_structured_parse(event) {
+            self.extract_structured_fields(event, &mut out);
+        }
+
         out
+    }
+
+    /// Fast pre-check so plain token delta chunks stay on the zero-DOM path once initial metadata
+    /// (`model`, `response_id`) has already been captured.
+    fn needs_structured_parse(&self, event: &SseEvent) -> bool {
+        let data = event.data.as_str();
+        let ev = event.event.as_deref().unwrap_or("");
+        if self.meta.model.is_none()
+            && (data.contains("\"model\"") || data.contains("\"modelVersion\""))
+        {
+            return true;
+        }
+        if self.meta.response_id.is_none() && data.contains("\"id\"") {
+            return true;
+        }
+        if matches!(
+            ev,
+            "message_start"
+                | "message_delta"
+                | "content_block_start"
+                | "response.completed"
+                | "response.output_item.added"
+                | "response.output_item.done"
+                | "response.function_call_arguments.delta"
+                | "response.function_call_arguments.done"
+                | "response.output_text.annotation.added"
+                | "interaction.created"
+                | "interaction.completed"
+        ) {
+            return true;
+        }
+        data.contains("\"tool_calls\"")
+            || data.contains("\"tool_use\"")
+            || data.contains("\"server_tool_use\"")
+            || data.contains("\"mcp_tool_use\"")
+            || data.contains("\"input_json_delta\"")
+            || data.contains("\"signature_delta\"")
+            || data.contains("\"thoughtSignature\"")
+            || data.contains("\"redacted_thinking\"")
+            || data.contains("\"functionCall\"")
+            || data.contains("\"executableCode\"")
+            || data.contains("\"codeExecutionResult\"")
+            || data.contains("\"function_call\"")
+            || data.contains("\"web_search_call\"")
+            || data.contains("\"code_interpreter_call\"")
+            || data.contains("\"file_search_call\"")
+            || data.contains("\"mcp_call\"")
+            || data.contains("\"annotations\"")
+            || data.contains("\"citations\"")
+            || data.contains("\"groundingMetadata\"")
+            || data.contains("\"logprobs\"")
+            || data.contains("\"refusal\"")
+            || data.contains("\"finish_reason\"")
+            || data.contains("\"stop_reason\"")
+            || data.contains("\"finishReason\"")
+            || data.contains("\"done_reason\"")
+            || data.contains("\"service_tier\"")
+            || data.contains("\"system_fingerprint\"")
+            || data.contains("\"safetyRatings\"")
+            || data.contains("\"cache_read_input_tokens\"")
+            || data.contains("\"cache_creation_input_tokens\"")
+            || data.contains("\"cached_tokens\"")
+            || data.contains("\"cachedContentTokenCount\"")
+            || data.contains("\"prompt_cache_hit_tokens\"")
+            || data.contains("\"total_tokens\"")
+            || data.contains("\"totalTokenCount\"")
+            || data.contains("_tool_result\"")
+    }
+
+    fn extract_structured_fields(&mut self, event: &SseEvent, out: &mut DeltaKind) {
+        use crate::llm::{
+            LlmProvider, LlmToolCall, ToolCallKind, apply_json_usage, apply_usage_object,
+            extract_anthropic_citations, extract_gemini_grounding, extract_openai_annotations,
+            extract_openai_logprobs, json_field_to_raw, summarize_json_value,
+        };
+        use serde_json::Value;
+
+        let Ok(v) = serde_json::from_str::<Value>(&event.data) else {
+            return;
+        };
+        let Some(obj) = v.as_object() else {
+            return;
+        };
+
+        // Provider detection (first strong signal wins).
+        if self.meta.provider == LlmProvider::Unknown {
+            let kind_str = obj.get("type").and_then(Value::as_str);
+            let ev_type = obj.get("event_type").and_then(Value::as_str);
+            if kind_str.is_some_and(|k| k.starts_with("response.")) {
+                self.meta.provider = LlmProvider::OpenAiResponses;
+            } else if matches!(
+                kind_str,
+                Some(
+                    "message_start"
+                        | "content_block_start"
+                        | "content_block_delta"
+                        | "message_delta"
+                )
+            ) {
+                self.meta.provider = LlmProvider::Anthropic;
+            } else if ev_type
+                .is_some_and(|k| k.starts_with("interaction.") || k.starts_with("step."))
+            {
+                self.meta.provider = LlmProvider::GeminiInteractions;
+            } else if obj.get("candidates").is_some() || obj.get("usageMetadata").is_some() {
+                self.meta.provider = LlmProvider::Gemini;
+            } else if obj.get("choices").is_some() {
+                self.meta.provider = LlmProvider::OpenAiChat;
+            } else if obj.get("done").and_then(Value::as_bool).is_some()
+                && (obj.get("message").is_some() || obj.get("response").is_some())
+            {
+                self.meta.provider = LlmProvider::Ollama;
+            }
+        }
+
+        // Top-level metadata
+        if let Some(id) = obj.get("id").and_then(Value::as_str)
+            && !id.is_empty()
+        {
+            self.meta.response_id = Some(id.to_string());
+        }
+        if let Some(m) = obj
+            .get("model")
+            .and_then(Value::as_str)
+            .or_else(|| obj.get("modelVersion").and_then(Value::as_str))
+            && !m.is_empty()
+        {
+            self.meta.model = Some(m.to_string());
+        }
+        if let Some(t) = obj.get("service_tier").and_then(Value::as_str) {
+            self.meta.service_tier = Some(t.to_string());
+        }
+        if let Some(fp) = obj.get("system_fingerprint").and_then(Value::as_str) {
+            self.meta.system_fingerprint = Some(fp.to_string());
+        }
+        if let Some(dr) = obj.get("done_reason").and_then(Value::as_str) {
+            self.meta.finish_reason = Some(dr.to_string());
+        }
+
+        // Detailed usage (cache / audio / prediction / total)
+        apply_json_usage(&v, &mut self.usage);
+        if let Some(resp_obj) = obj.get("response").and_then(Value::as_object) {
+            if let Some(id) = resp_obj.get("id").and_then(Value::as_str) {
+                self.meta.response_id = Some(id.to_string());
+            }
+            if let Some(m) = resp_obj.get("model").and_then(Value::as_str) {
+                self.meta.model = Some(m.to_string());
+            }
+            if let Some(st) = resp_obj.get("status").and_then(Value::as_str) {
+                self.meta.finish_reason = Some(st.to_string());
+            }
+            if let Some(t) = resp_obj.get("service_tier").and_then(Value::as_str) {
+                self.meta.service_tier = Some(t.to_string());
+            }
+            if let Some(u) = resp_obj.get("usage").and_then(Value::as_object) {
+                apply_usage_object(u, &mut self.usage);
+            }
+        }
+        if let Some(msg_obj) = obj.get("message").and_then(Value::as_object) {
+            if let Some(id) = msg_obj.get("id").and_then(Value::as_str) {
+                self.meta.response_id = Some(id.to_string());
+            }
+            if let Some(m) = msg_obj.get("model").and_then(Value::as_str) {
+                self.meta.model = Some(m.to_string());
+            }
+            if let Some(u) = msg_obj.get("usage").and_then(Value::as_object) {
+                apply_usage_object(u, &mut self.usage);
+            }
+            // Ollama chat streaming tool calls
+            if let Some(calls) = msg_obj.get("tool_calls").and_then(Value::as_array) {
+                for call in calls {
+                    if let Some(f) = call.get("function") {
+                        self.tool_calls.push(LlmToolCall {
+                            index: self.tool_calls.len() + 1,
+                            stream_index: None,
+                            call_id: String::new(),
+                            kind: ToolCallKind::Function,
+                            name: f
+                                .get("name")
+                                .and_then(Value::as_str)
+                                .unwrap_or_default()
+                                .to_string(),
+                            raw_arguments: json_field_to_raw(f.get("arguments")),
+                            pretty_arguments: None,
+                            argument_pairs: Vec::new(),
+                            json_valid: true,
+                            json_error: None,
+                            server_result: None,
+                        });
+                        out.has_tool_call = true;
+                    }
+                }
+            }
+        }
+
+        // OpenAI Chat Completions choice[0]
+        if let Some(choice) = obj
+            .get("choices")
+            .and_then(Value::as_array)
+            .and_then(|a| a.first())
+        {
+            if let Some(fr) = choice.get("finish_reason").and_then(Value::as_str) {
+                self.meta.finish_reason = Some(fr.to_string());
+            }
+            if let Some(delta) = choice.get("delta").and_then(Value::as_object) {
+                if let Some(refusal) = delta.get("refusal").and_then(Value::as_str)
+                    && !refusal.is_empty()
+                {
+                    self.refusal.push_str(refusal);
+                }
+                if let Some(calls) = delta.get("tool_calls").and_then(Value::as_array) {
+                    for call in calls {
+                        let slot_ix = call
+                            .get("index")
+                            .and_then(Value::as_u64)
+                            .map(|n| n as usize);
+                        let call_id = call.get("id").and_then(Value::as_str);
+                        let kind_str = call.get("type").and_then(Value::as_str);
+                        let func = call.get("function").and_then(Value::as_object);
+                        let name = func.and_then(|f| f.get("name")).and_then(Value::as_str);
+                        let args_delta = func
+                            .and_then(|f| f.get("arguments"))
+                            .and_then(Value::as_str);
+
+                        let existing = if let Some(ix) = slot_ix {
+                            self.tool_calls
+                                .iter_mut()
+                                .find(|c| c.stream_index == Some(ix))
+                        } else if let Some(cid) = call_id.filter(|s| !s.is_empty()) {
+                            self.tool_calls.iter_mut().find(|c| c.call_id == cid)
+                        } else {
+                            self.tool_calls.last_mut()
+                        };
+
+                        if let Some(tc) = existing {
+                            if let Some(cid) = call_id.filter(|s| !s.is_empty()) {
+                                tc.call_id = cid.to_string();
+                            }
+                            if let Some(n) = name.filter(|s| !s.is_empty()) {
+                                tc.name.push_str(n);
+                            }
+                            if let Some(a) = args_delta {
+                                tc.raw_arguments.push_str(a);
+                            }
+                        } else {
+                            self.tool_calls.push(LlmToolCall {
+                                index: self.tool_calls.len() + 1,
+                                stream_index: slot_ix,
+                                call_id: call_id.unwrap_or_default().to_string(),
+                                kind: if kind_str == Some("custom") {
+                                    ToolCallKind::Custom
+                                } else {
+                                    ToolCallKind::Function
+                                },
+                                name: name.unwrap_or_default().to_string(),
+                                raw_arguments: args_delta.unwrap_or_default().to_string(),
+                                pretty_arguments: None,
+                                argument_pairs: Vec::new(),
+                                json_valid: true,
+                                json_error: None,
+                                server_result: None,
+                            });
+                        }
+                        out.has_tool_call = true;
+                    }
+                }
+                if let Some(anns) = delta.get("annotations").and_then(Value::as_array) {
+                    extract_openai_annotations(anns, &mut self.citations);
+                }
+            }
+            if let Some(lp) = choice
+                .get("logprobs")
+                .and_then(|l| l.get("content"))
+                .and_then(Value::as_array)
+            {
+                extract_openai_logprobs(lp, &mut self.logprobs);
+            }
+        }
+
+        // Anthropic Messages streaming events
+        match obj.get("type").and_then(Value::as_str) {
+            Some("content_block_start") => {
+                let block_ix = obj.get("index").and_then(Value::as_u64).map(|n| n as usize);
+                if let Some(cb) = obj.get("content_block").and_then(Value::as_object) {
+                    match cb.get("type").and_then(Value::as_str) {
+                        Some("redacted_thinking") => {
+                            self.redacted_thinking_count += 1;
+                        }
+                        Some(kind @ ("tool_use" | "server_tool_use" | "mcp_tool_use")) => {
+                            let call_id = cb
+                                .get("id")
+                                .and_then(Value::as_str)
+                                .unwrap_or_default()
+                                .to_string();
+                            let name = cb
+                                .get("name")
+                                .and_then(Value::as_str)
+                                .unwrap_or_default()
+                                .to_string();
+                            let initial = cb
+                                .get("input")
+                                .filter(|v| !v.as_object().is_some_and(|m| m.is_empty()))
+                                .map(|v| json_field_to_raw(Some(v)))
+                                .unwrap_or_default();
+                            self.tool_calls.push(LlmToolCall {
+                                index: self.tool_calls.len() + 1,
+                                stream_index: block_ix,
+                                call_id,
+                                kind: if kind == "tool_use" {
+                                    ToolCallKind::Function
+                                } else {
+                                    ToolCallKind::ServerTool {
+                                        category: kind.to_string(),
+                                    }
+                                },
+                                name,
+                                raw_arguments: initial,
+                                pretty_arguments: None,
+                                argument_pairs: Vec::new(),
+                                json_valid: true,
+                                json_error: None,
+                                server_result: None,
+                            });
+                            out.has_tool_call = true;
+                        }
+                        Some(res_kind) if res_kind.ends_with("_tool_result") => {
+                            if let Some(tid) = cb.get("tool_use_id").and_then(Value::as_str)
+                                && let Some(tc) =
+                                    self.tool_calls.iter_mut().find(|c| c.call_id == tid)
+                            {
+                                tc.server_result = Some(summarize_json_value(cb.get("content")));
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            Some("content_block_delta") => {
+                let block_ix = obj.get("index").and_then(Value::as_u64).map(|n| n as usize);
+                if let Some(delta) = obj.get("delta").and_then(Value::as_object) {
+                    match delta.get("type").and_then(Value::as_str) {
+                        Some("input_json_delta") => {
+                            if let Some(partial) = delta.get("partial_json").and_then(Value::as_str)
+                            {
+                                let pos = block_ix
+                                    .and_then(|ix| {
+                                        self.tool_calls
+                                            .iter()
+                                            .position(|c| c.stream_index == Some(ix))
+                                    })
+                                    .or_else(|| self.tool_calls.len().checked_sub(1));
+                                if let Some(tc) = pos.and_then(|i| self.tool_calls.get_mut(i)) {
+                                    tc.raw_arguments.push_str(partial);
+                                    out.has_tool_call = true;
+                                }
+                            }
+                        }
+                        Some("signature_delta") => {
+                            if let Some(sig) = delta.get("signature").and_then(Value::as_str)
+                                && !sig.is_empty()
+                            {
+                                self.thinking_signature
+                                    .get_or_insert_with(String::new)
+                                    .push_str(sig);
+                            }
+                        }
+                        Some("citations_delta") => {
+                            if let Some(cite) = delta.get("citation") {
+                                extract_anthropic_citations(
+                                    std::slice::from_ref(cite),
+                                    &mut self.citations,
+                                );
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            Some("message_delta") => {
+                if let Some(delta) = obj.get("delta").and_then(Value::as_object) {
+                    if let Some(sr) = delta.get("stop_reason").and_then(Value::as_str) {
+                        self.meta.finish_reason = Some(sr.to_string());
+                    }
+                    if let Some(ss) = delta.get("stop_sequence").and_then(Value::as_str) {
+                        self.meta.stop_sequence = Some(ss.to_string());
+                    }
+                }
+            }
+            // OpenAI Responses API streaming tool & citation events
+            Some("response.output_item.added" | "response.output_item.done") => {
+                let output_ix = obj
+                    .get("output_index")
+                    .and_then(Value::as_u64)
+                    .map(|n| n as usize);
+                if let Some(item) = obj.get("item").and_then(Value::as_object) {
+                    let itype = item.get("type").and_then(Value::as_str).unwrap_or_default();
+                    let is_tool = matches!(
+                        itype,
+                        "function_call"
+                            | "custom_tool_call"
+                            | "web_search_call"
+                            | "file_search_call"
+                            | "code_interpreter_call"
+                            | "mcp_call"
+                            | "image_generation_call"
+                    );
+                    if is_tool {
+                        let call_id = item
+                            .get("call_id")
+                            .or_else(|| item.get("id"))
+                            .and_then(Value::as_str)
+                            .unwrap_or_default()
+                            .to_string();
+                        let name = item
+                            .get("name")
+                            .and_then(Value::as_str)
+                            .unwrap_or(itype.strip_suffix("_call").unwrap_or(itype))
+                            .to_string();
+                        let raw_args = json_field_to_raw(
+                            item.get("arguments")
+                                .or_else(|| item.get("input"))
+                                .or_else(|| item.get("action"))
+                                .or_else(|| item.get("code")),
+                        );
+                        let server_result = item
+                            .get("status")
+                            .and_then(Value::as_str)
+                            .filter(|s| *s == "completed" || *s == "failed")
+                            .map(|s| format!("status: {s}"));
+
+                        let existing_pos = output_ix
+                            .and_then(|ix| {
+                                self.tool_calls
+                                    .iter()
+                                    .position(|c| c.stream_index == Some(ix))
+                            })
+                            .or_else(|| {
+                                (!call_id.is_empty())
+                                    .then(|| {
+                                        self.tool_calls.iter().position(|c| c.call_id == call_id)
+                                    })
+                                    .flatten()
+                            });
+                        if let Some(tc) = existing_pos.and_then(|i| self.tool_calls.get_mut(i)) {
+                            if !call_id.is_empty() {
+                                tc.call_id = call_id;
+                            }
+                            if !name.is_empty() {
+                                tc.name = name;
+                            }
+                            if !raw_args.is_empty() && tc.raw_arguments.is_empty() {
+                                tc.raw_arguments = raw_args;
+                            }
+                            if server_result.is_some() {
+                                tc.server_result = server_result;
+                            }
+                        } else {
+                            self.tool_calls.push(LlmToolCall {
+                                index: self.tool_calls.len() + 1,
+                                stream_index: output_ix,
+                                call_id,
+                                kind: match itype {
+                                    "function_call" => ToolCallKind::Function,
+                                    "custom_tool_call" => ToolCallKind::Custom,
+                                    other => ToolCallKind::ServerTool {
+                                        category: other.to_string(),
+                                    },
+                                },
+                                name,
+                                raw_arguments: raw_args,
+                                pretty_arguments: None,
+                                argument_pairs: Vec::new(),
+                                json_valid: true,
+                                json_error: None,
+                                server_result,
+                            });
+                        }
+                        out.has_tool_call = true;
+                    }
+                }
+            }
+            Some("response.function_call_arguments.delta") => {
+                let output_ix = obj
+                    .get("output_index")
+                    .and_then(Value::as_u64)
+                    .map(|n| n as usize);
+                if let Some(delta) = obj.get("delta").and_then(Value::as_str) {
+                    let pos = output_ix
+                        .and_then(|ix| {
+                            self.tool_calls
+                                .iter()
+                                .position(|c| c.stream_index == Some(ix))
+                        })
+                        .or_else(|| self.tool_calls.len().checked_sub(1));
+                    if let Some(tc) = pos.and_then(|i| self.tool_calls.get_mut(i)) {
+                        tc.raw_arguments.push_str(delta);
+                        out.has_tool_call = true;
+                    }
+                }
+            }
+            Some("response.output_text.annotation.added") => {
+                if let Some(ann) = obj.get("annotation") {
+                    extract_openai_annotations(std::slice::from_ref(ann), &mut self.citations);
+                }
+            }
+            Some("response.refusal.delta") => {
+                if let Some(delta) = obj.get("delta").and_then(Value::as_str) {
+                    self.refusal.push_str(delta);
+                }
+            }
+            _ => {}
+        }
+
+        // Google Gemini streaming candidate fields
+        if let Some(cand) = obj
+            .get("candidates")
+            .and_then(Value::as_array)
+            .and_then(|a| a.first())
+        {
+            if let Some(fr) = cand.get("finishReason").and_then(Value::as_str) {
+                self.meta.finish_reason = Some(fr.to_string());
+            }
+            for part in cand["content"]["parts"].as_array().into_iter().flatten() {
+                if let Some(sig) = part.get("thoughtSignature").and_then(Value::as_str)
+                    && !sig.is_empty()
+                {
+                    self.thinking_signature = Some(sig.to_string());
+                }
+                if let Some(fc) = part.get("functionCall").and_then(Value::as_object) {
+                    self.tool_calls.push(LlmToolCall {
+                        index: self.tool_calls.len() + 1,
+                        stream_index: None,
+                        call_id: fc
+                            .get("id")
+                            .and_then(Value::as_str)
+                            .unwrap_or_default()
+                            .to_string(),
+                        kind: ToolCallKind::Function,
+                        name: fc
+                            .get("name")
+                            .and_then(Value::as_str)
+                            .unwrap_or_default()
+                            .to_string(),
+                        raw_arguments: json_field_to_raw(fc.get("args")),
+                        pretty_arguments: None,
+                        argument_pairs: Vec::new(),
+                        json_valid: true,
+                        json_error: None,
+                        server_result: None,
+                    });
+                    out.has_tool_call = true;
+                }
+                if let Some(code) = part.get("executableCode").and_then(Value::as_object) {
+                    let lang = code
+                        .get("language")
+                        .and_then(Value::as_str)
+                        .unwrap_or("code");
+                    self.tool_calls.push(LlmToolCall {
+                        index: self.tool_calls.len() + 1,
+                        stream_index: None,
+                        call_id: String::new(),
+                        kind: ToolCallKind::ServerTool {
+                            category: "code_execution".into(),
+                        },
+                        name: format!("executable_code ({lang})"),
+                        raw_arguments: code
+                            .get("code")
+                            .and_then(Value::as_str)
+                            .unwrap_or_default()
+                            .to_string(),
+                        pretty_arguments: None,
+                        argument_pairs: Vec::new(),
+                        json_valid: true,
+                        json_error: None,
+                        server_result: None,
+                    });
+                    out.has_tool_call = true;
+                }
+                if let Some(res) = part.get("codeExecutionResult").and_then(Value::as_object)
+                    && let Some(last) = self.tool_calls.last_mut()
+                {
+                    let outcome = res
+                        .get("outcome")
+                        .and_then(Value::as_str)
+                        .unwrap_or("OUTCOME_OK");
+                    let output = res.get("output").and_then(Value::as_str).unwrap_or("");
+                    last.server_result = Some(if output.is_empty() {
+                        outcome.to_string()
+                    } else {
+                        format!("{outcome}: {output}")
+                    });
+                }
+            }
+            if let Some(gm) = cand.get("groundingMetadata") {
+                extract_gemini_grounding(gm, &mut self.citations);
+            }
+            if let Some(ratings) = cand.get("safetyRatings").and_then(Value::as_array) {
+                let blocked: Vec<String> = ratings
+                    .iter()
+                    .filter(|r| r.get("blocked").and_then(Value::as_bool) == Some(true))
+                    .filter_map(|r| r.get("category").and_then(Value::as_str).map(String::from))
+                    .collect();
+                if !blocked.is_empty() {
+                    self.meta.safety_summary = Some(format!("blocked: {}", blocked.join(", ")));
+                }
+            }
+        }
     }
 
     /// Feeds one event; returns `true` when non-empty answer text or reasoning arrived
@@ -510,6 +1292,18 @@ impl LlmStream {
 
     pub fn has_content(&self) -> bool {
         !self.text.is_empty() || !self.reasoning.is_empty()
+    }
+
+    /// Returns `true` when any structured LLM payload (text, reasoning, tool calls, refusal, or
+    /// usage) has been observed in this stream.
+    pub fn has_structured_content(&self) -> bool {
+        !self.text.is_empty()
+            || !self.reasoning.is_empty()
+            || self.redacted_thinking_count > 0
+            || !self.refusal.is_empty()
+            || !self.tool_calls.is_empty()
+            || !self.citations.is_empty()
+            || !self.usage.is_empty()
     }
 
     /// Renders accumulated reasoning (if any) followed by answer text as Markdown.
@@ -1837,6 +2631,7 @@ mod tests {
                 input_tokens: Some(5),
                 output_tokens: Some(7),
                 reasoning_tokens: Some(3),
+                ..Usage::default()
             }
         );
     }
@@ -1939,6 +2734,7 @@ mod tests {
                 input_tokens: Some(10),
                 output_tokens: Some(30),
                 reasoning_tokens: Some(20),
+                ..Usage::default()
             }
         );
     }
@@ -1966,6 +2762,8 @@ mod tests {
                 input_tokens: Some(15),
                 output_tokens: Some(25),
                 reasoning_tokens: Some(120),
+                total_tokens: Some(160),
+                ..Usage::default()
             }
         );
     }
@@ -2033,6 +2831,7 @@ mod tests {
                 input_tokens: Some(11),
                 output_tokens: Some(23),
                 reasoning_tokens: Some(49),
+                ..Usage::default()
             }
         );
     }

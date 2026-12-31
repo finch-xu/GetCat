@@ -2881,6 +2881,58 @@ impl TlsVersionPref {
 
 /// 针对单个请求的高级 / 实验性选项（URL 栏「请求选项」面板与请求设置页）。随请求保存；
 /// 全是默认值时不写进 JSON。集合运行器与 CLI 同样遵守。
+/// Default content presentation mode for recognized LLM responses (SSE/NDJSON and LLM JSON).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LlmContentMode {
+    /// Extract LLM content and render Markdown / structured cards (default).
+    #[default]
+    Rendered,
+    /// Extract LLM content as unrendered plain text.
+    Extracted,
+    /// Show raw wire payload without LLM extraction.
+    Raw,
+}
+
+impl LlmContentMode {
+    pub const ALL: [LlmContentMode; 3] = [
+        LlmContentMode::Rendered,
+        LlmContentMode::Extracted,
+        LlmContentMode::Raw,
+    ];
+
+    pub fn index(self) -> usize {
+        Self::ALL.iter().position(|m| *m == self).unwrap_or(0)
+    }
+
+    pub fn from_index(ix: usize) -> Self {
+        Self::ALL.get(ix).copied().unwrap_or_default()
+    }
+}
+
+/// Default extracted layout level for recognized LLM responses.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LlmViewMode {
+    /// Concise view displaying only the extracted main answer body (default).
+    #[default]
+    Concise,
+    /// Advanced view with a left directory rail, split thinking/tool/answer blocks, and token telemetry.
+    Advanced,
+}
+
+impl LlmViewMode {
+    pub const ALL: [LlmViewMode; 2] = [LlmViewMode::Concise, LlmViewMode::Advanced];
+
+    pub fn index(self) -> usize {
+        Self::ALL.iter().position(|m| *m == self).unwrap_or(0)
+    }
+
+    pub fn from_index(ix: usize) -> Self {
+        Self::ALL.get(ix).copied().unwrap_or_default()
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct RequestOptions {
     #[serde(default)]
@@ -2926,6 +2978,15 @@ pub struct RequestOptions {
     /// Optional Unix domain socket path (Unix platforms only); routes HTTP requests over the socket.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub unix_socket: String,
+    /// Per-request LLM default content presentation override (`None` = follow global setting).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub llm_content_mode: Option<LlmContentMode>,
+    /// Per-request LLM default extracted layout level override (`None` = follow global setting).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub llm_view_mode: Option<LlmViewMode>,
+    /// Per-request inline `<think>...</think>` tag splitting override (`None` = follow global setting).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub llm_parse_think_tags: Option<bool>,
 }
 
 fn is_true(v: &bool) -> bool {
@@ -2950,6 +3011,9 @@ impl Default for RequestOptions {
             follow_auth_header: false,
             remove_referer_on_redirect: false,
             unix_socket: String::new(),
+            llm_content_mode: None,
+            llm_view_mode: None,
+            llm_parse_think_tags: None,
         }
     }
 }
@@ -2977,6 +3041,25 @@ impl RequestOptions {
             + usize::from(self.follow_auth_header)
             + usize::from(self.remove_referer_on_redirect)
             + usize::from(!self.unix_socket.trim().is_empty())
+            + usize::from(self.llm_content_mode.is_some())
+            + usize::from(self.llm_view_mode.is_some())
+            + usize::from(self.llm_parse_think_tags.is_some())
+    }
+
+    /// Resolves the effective LLM response content mode (per-request override > global default).
+    pub fn effective_llm_content_mode(&self, app: &AppSettings) -> LlmContentMode {
+        self.llm_content_mode.unwrap_or(app.llm_content_mode)
+    }
+
+    /// Resolves the effective LLM extracted layout mode (per-request override > global default).
+    pub fn effective_llm_view_mode(&self, app: &AppSettings) -> LlmViewMode {
+        self.llm_view_mode.unwrap_or(app.llm_view_mode)
+    }
+
+    /// Resolves whether inline `<think>...</think>` tags should be split (per-request > global).
+    pub fn effective_llm_parse_think_tags(&self, app: &AppSettings) -> bool {
+        self.llm_parse_think_tags
+            .unwrap_or(app.llm_parse_think_tags)
     }
 
     /// Options that select which pre-built client instance is used.
@@ -3296,6 +3379,15 @@ pub struct AppSettings {
     /// Disabled by default so GetCat never spawns external CLI subprocesses unless explicitly enabled.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub allow_external_secret_providers: bool,
+    /// Global default content presentation mode for LLM responses (Rendered / Extracted / Raw).
+    #[serde(default)]
+    pub llm_content_mode: LlmContentMode,
+    /// Global default extracted layout level for LLM responses (Concise / Advanced).
+    #[serde(default)]
+    pub llm_view_mode: LlmViewMode,
+    /// Automatically split leading `<think>...</think>` blocks from model text content.
+    #[serde(default = "default_true")]
+    pub llm_parse_think_tags: bool,
 }
 
 pub const UI_FONT_SIZE_RANGE: std::ops::RangeInclusive<u32> = 13..=20;
@@ -3333,6 +3425,9 @@ impl Default for AppSettings {
             follow_system_high_contrast: true,
             shortcuts: BTreeMap::new(),
             allow_external_secret_providers: false,
+            llm_content_mode: LlmContentMode::Rendered,
+            llm_view_mode: LlmViewMode::Concise,
+            llm_parse_think_tags: true,
         }
     }
 }
@@ -5186,5 +5281,73 @@ mod tests {
             "empty secret should format as empty string: {empty_bearer}"
         );
         assert!(empty_bearer.contains("token: \"\""));
+    }
+
+    #[test]
+    fn llm_display_settings_default_override_and_legacy_deserialization() {
+        // Legacy settings.json without LLM fields must default to Rendered + Concise + parse_think_tags.
+        let legacy_app: AppSettings = serde_json::from_str("{}").unwrap();
+        assert_eq!(legacy_app.llm_content_mode, LlmContentMode::Rendered);
+        assert_eq!(legacy_app.llm_view_mode, LlmViewMode::Concise);
+        assert!(legacy_app.llm_parse_think_tags);
+
+        // Legacy RequestOptions without LLM fields must follow global defaults and stay default.
+        let legacy_opts: RequestOptions = serde_json::from_str("{}").unwrap();
+        assert!(legacy_opts.is_default());
+        assert_eq!(legacy_opts.override_count(), 0);
+        assert_eq!(
+            legacy_opts.effective_llm_content_mode(&legacy_app),
+            LlmContentMode::Rendered
+        );
+        assert_eq!(
+            legacy_opts.effective_llm_view_mode(&legacy_app),
+            LlmViewMode::Concise
+        );
+        assert!(legacy_opts.effective_llm_parse_think_tags(&legacy_app));
+
+        // Per-request overrides win over global defaults and increment override_count.
+        let global = AppSettings {
+            llm_content_mode: LlmContentMode::Extracted,
+            llm_view_mode: LlmViewMode::Advanced,
+            llm_parse_think_tags: false,
+            ..AppSettings::default()
+        };
+        assert_eq!(
+            legacy_opts.effective_llm_content_mode(&global),
+            LlmContentMode::Extracted
+        );
+        assert_eq!(
+            legacy_opts.effective_llm_view_mode(&global),
+            LlmViewMode::Advanced
+        );
+        assert!(!legacy_opts.effective_llm_parse_think_tags(&global));
+
+        let custom_opts = RequestOptions {
+            llm_content_mode: Some(LlmContentMode::Raw),
+            llm_view_mode: Some(LlmViewMode::Concise),
+            llm_parse_think_tags: Some(true),
+            ..RequestOptions::default()
+        };
+        assert!(!custom_opts.is_default());
+        assert_eq!(custom_opts.override_count(), 3);
+        assert_eq!(
+            custom_opts.effective_llm_content_mode(&global),
+            LlmContentMode::Raw
+        );
+        assert_eq!(
+            custom_opts.effective_llm_view_mode(&global),
+            LlmViewMode::Concise
+        );
+        assert!(custom_opts.effective_llm_parse_think_tags(&global));
+
+        // ClientKey ignores display preferences so HTTP client pooling stays unaffected.
+        assert_eq!(
+            custom_opts.client_key(),
+            RequestOptions::default().client_key()
+        );
+
+        let json = serde_json::to_string(&custom_opts).unwrap();
+        let roundtrip: RequestOptions = serde_json::from_str(&json).unwrap();
+        assert_eq!(roundtrip, custom_opts);
     }
 }

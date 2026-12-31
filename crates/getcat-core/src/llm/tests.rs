@@ -467,3 +467,222 @@ fn prompt_overlay_escapes_for_json_bodies() {
     };
     assert_eq!(prompt_overlay(&text, prompt).value, prompt);
 }
+
+#[test]
+fn inspector_assembles_openai_stream_with_reasoning_tools_logprobs_and_truncation() {
+    use std::time::Duration;
+
+    let raw = sse(&[
+        r#"{"id":"chatcmpl-1","model":"deepseek-reasoner","service_tier":"default","system_fingerprint":"fp_1","choices":[{"delta":{"reasoning_content":"Plan step."}}]}"#,
+        r#"{"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_1","type":"function","function":{"name":"get_weather","arguments":"{\"city\":"}}]}}]}"#,
+        r#"{"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"arguments":"\"Tokyo\"}"}}]}}]}"#,
+        r#"{"choices":[{"delta":{"tool_calls":[{"index":1,"id":"call_2","type":"function","function":{"name":"apply_patch","arguments":"{\"sql\":\"ALTER TABLE"}}]}}]}"#,
+        r#"{"choices":[{"delta":{"content":"Partial answer"},"logprobs":{"content":[{"token":"Partial","logprob":-0.05,"top_logprobs":[{"token":"Partial","logprob":-0.05},{"token":"Full","logprob":-3.2}]}]}}]}"#,
+        r#"{"choices":[{"delta":{},"finish_reason":"length"}],"usage":{"prompt_tokens":1000,"prompt_cache_hit_tokens":400,"prompt_cache_miss_tokens":600,"completion_tokens":500,"completion_tokens_details":{"reasoning_tokens":300}}}"#,
+        "[DONE]",
+    ]);
+
+    let events = crate::sse::parse_all(&raw);
+    let mut stream = crate::sse::LlmStream::new();
+    for ev in &events {
+        stream.push_delta(ev);
+    }
+    let headers = vec![
+        ("x-ratelimit-limit-requests".into(), "500".into()),
+        ("x-ratelimit-remaining-requests".into(), "480".into()),
+        ("x-ratelimit-reset-requests".into(), "12s".into()),
+        ("x-ratelimit-limit-tokens".into(), "80000".into()),
+        ("x-ratelimit-remaining-tokens".into(), "6000".into()),
+        ("x-request-id".into(), "req_abc".into()),
+    ];
+    let report =
+        LlmReport::from_stream(stream, &headers, events.len(), Duration::from_millis(2500))
+            .with_live_timings(
+                Some(Duration::from_millis(200)),
+                Some(Duration::from_millis(200)),
+                Some(Duration::from_millis(1500)),
+            );
+
+    assert_eq!(report.meta.provider, LlmProvider::OpenAiChat);
+    assert_eq!(report.meta.model.as_deref(), Some("deepseek-reasoner"));
+    assert_eq!(report.meta.response_id.as_deref(), Some("chatcmpl-1"));
+    assert_eq!(report.meta.system_fingerprint.as_deref(), Some("fp_1"));
+    assert!(report.is_truncated_finish());
+    assert!(report.has_invalid_tool_json());
+    assert!(report.has_warning());
+    assert_eq!(report.tool_calls.len(), 2);
+    assert!(report.tool_calls[0].json_valid);
+    assert_eq!(
+        report.tool_calls[0].argument_pairs,
+        vec![("city".into(), "Tokyo".into())]
+    );
+    assert!(!report.tool_calls[1].json_valid);
+    assert!(report.tool_calls[1].json_error.is_some());
+    assert_eq!(report.logprobs.len(), 1);
+    assert!(report.logprobs[0].prob_pct > 90.0);
+    assert_eq!(report.gateway.rate_limits.len(), 2);
+    assert_eq!(
+        report.gateway.gateway_kv[0],
+        ("x-request-id".into(), "req_abc".into())
+    );
+    assert_eq!(
+        report.thinking_duration(),
+        Some(Duration::from_millis(1300))
+    );
+
+    let proj = report.project(true);
+    assert_eq!(proj.thinking.as_deref(), Some("Plan step."));
+    assert_eq!(proj.answer, "Partial answer");
+    assert_eq!(proj.breakdown.input_total, Some(1000));
+    assert_eq!(proj.breakdown.input_uncached, Some(600));
+    assert_eq!(proj.breakdown.cache_read, Some(400));
+    assert_eq!(proj.breakdown.cache_hit_rate_pct, Some(40.0));
+    assert_eq!(
+        proj.breakdown.thinking,
+        Some(TokenCount {
+            tokens: 300,
+            exact: true
+        })
+    );
+    // Remaining 200 output tokens must reconcile across the 2 tool calls + answer.
+    let tool_sum = proj.breakdown.tool_calls_total.unwrap().tokens;
+    let ans_tok = proj.breakdown.answer.unwrap().tokens;
+    assert_eq!(300 + tool_sum + ans_tok, 500);
+    assert!(!proj.breakdown.tool_calls_total.unwrap().exact);
+    assert!(!proj.breakdown.answer.unwrap().exact);
+    assert!(!report.ledger_rows(&proj.breakdown).is_empty());
+}
+
+#[test]
+fn inspector_handles_anthropic_cache_normalization_redacted_thinking_and_server_tools() {
+    use std::time::Duration;
+
+    let body = br#"{
+        "id": "msg_123",
+        "type": "message",
+        "role": "assistant",
+        "model": "claude-sonnet-4-6",
+        "stop_reason": "end_turn",
+        "content": [
+            {"type": "thinking", "thinking": "Step A", "signature": "sig_xyz"},
+            {"type": "redacted_thinking", "data": "encrypted"},
+            {"type": "server_tool_use", "id": "srv_1", "name": "web_search", "input": {"query": "rust gpui"}},
+            {"type": "web_search_tool_result", "tool_use_id": "srv_1", "content": [{"type": "web_search_result", "title": "GPUI"}]},
+            {"type": "text", "text": "Done.", "citations": [{"title": "GPUI Docs", "url": "https://gpui.rs", "cited_text": "native GPU UI"}]}
+        ],
+        "usage": {
+            "input_tokens": 600,
+            "cache_read_input_tokens": 2000,
+            "cache_creation_input_tokens": 400,
+            "output_tokens": 350
+        }
+    }"#;
+    let headers = vec![
+        (
+            "anthropic-ratelimit-input-tokens-limit".into(),
+            "80000".into(),
+        ),
+        (
+            "anthropic-ratelimit-input-tokens-remaining".into(),
+            "76000".into(),
+        ),
+        (
+            "anthropic-ratelimit-input-tokens-reset".into(),
+            "2026-12-31T14:00:00Z".into(),
+        ),
+    ];
+    let report = inspect_json_response(body, &headers, Duration::from_secs(2)).unwrap();
+    assert_eq!(report.meta.provider, LlmProvider::Anthropic);
+    assert_eq!(report.thinking_signature.as_deref(), Some("sig_xyz"));
+    assert_eq!(report.redacted_thinking_count, 1);
+    assert_eq!(report.tool_calls.len(), 1);
+    assert_eq!(
+        report.tool_calls[0].server_result.as_deref(),
+        Some("1 item(s)")
+    );
+    assert_eq!(report.citations.len(), 1);
+    assert_eq!(report.gateway.rate_limits.len(), 1);
+
+    // Anthropic input_tokens excludes cache_read and cache_creation -> normalized total is 3000.
+    let proj = report.project(true);
+    assert_eq!(proj.breakdown.input_total, Some(3000));
+    assert_eq!(proj.breakdown.input_uncached, Some(600));
+    assert_eq!(proj.breakdown.cache_read, Some(2000));
+    assert_eq!(proj.breakdown.cache_write, Some(400));
+    let sum = proj.breakdown.thinking.unwrap().tokens
+        + proj.breakdown.tool_calls_total.unwrap().tokens
+        + proj.breakdown.answer.unwrap().tokens;
+    assert_eq!(sum, 350);
+}
+
+#[test]
+fn inspector_handles_gemini_thoughts_grounding_and_rejects_plain_rest_json() {
+    use std::time::Duration;
+
+    let gemini = br#"{
+        "modelVersion": "gemini-2.5-pro",
+        "candidates": [{
+            "finishReason": "STOP",
+            "content": {
+                "role": "model",
+                "parts": [
+                    {"text": "Deep thought", "thought": true, "thoughtSignature": "gsig"},
+                    {"functionCall": {"id": "fc1", "name": "lookup", "args": {"k": "v"}}},
+                    {"text": "Final answer"}
+                ]
+            },
+            "groundingMetadata": {
+                "groundingChunks": [{"web": {"uri": "https://ai.google.dev", "title": "Google AI"}}]
+            }
+        }],
+        "usageMetadata": {
+            "promptTokenCount": 100,
+            "candidatesTokenCount": 40,
+            "thoughtsTokenCount": 60,
+            "cachedContentTokenCount": 50,
+            "totalTokenCount": 200
+        }
+    }"#;
+    let report = inspect_json_response(gemini, &[], Duration::from_secs(1)).unwrap();
+    assert_eq!(report.meta.provider, LlmProvider::Gemini);
+    assert_eq!(report.thinking_signature.as_deref(), Some("gsig"));
+    assert_eq!(report.citations.len(), 1);
+    let proj = report.project(true);
+    // Gemini totalTokenCount (200) == prompt (100) + candidates (40) + thoughts (60) => output_total == 100.
+    assert_eq!(proj.breakdown.output_total, Some(100));
+    assert_eq!(
+        proj.breakdown.thinking,
+        Some(TokenCount {
+            tokens: 60,
+            exact: true
+        })
+    );
+    assert_eq!(proj.breakdown.cache_hit_rate_pct, Some(50.0));
+
+    // Ordinary REST JSON must never be misclassified as an LLM response.
+    for plain in [
+        br#"{"a":1}"#.as_slice(),
+        br#"{"message":"not found","status":404}"#.as_slice(),
+        br#"[{"id":1,"content":"hello"}]"#.as_slice(),
+        br#"{"choices":[{"id":1}]}"#.as_slice(),
+    ] {
+        assert!(
+            inspect_json_response(plain, &[], Duration::from_millis(50)).is_none(),
+            "plain JSON must not match LLM schema: {}",
+            String::from_utf8_lossy(plain)
+        );
+    }
+}
+
+#[test]
+fn split_think_tags_handles_closed_and_streaming_unclosed_blocks() {
+    assert_eq!(
+        split_think_tags("<think>step 1\nstep 2</think>\n\nFinal reply"),
+        (Some("step 1\nstep 2"), "Final reply")
+    );
+    assert_eq!(
+        split_think_tags("  <THINK>still thinking..."),
+        (Some("still thinking..."), "")
+    );
+    assert_eq!(split_think_tags("Normal answer"), (None, "Normal answer"));
+}
