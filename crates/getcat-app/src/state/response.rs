@@ -23,10 +23,11 @@ use getcat_core::detect::{
 };
 use getcat_core::folders::effective::ScriptUnit;
 use getcat_core::http::{BodyStore, RequestError, Timeline};
+use getcat_core::llm::{self, LlmReport};
 use getcat_core::model::{PostOp, PreOp, ResponseMeta, Ulid, VariableSets};
 use getcat_core::ops::{self, OpOutcome, PostReport};
 use getcat_core::script::{self, ScriptRunOutcome};
-use getcat_core::sse::{self, LlmStream, SseParser, Usage};
+use getcat_core::sse::{self, LlmStream, SseEventCategory, SseParser, Usage};
 use gpui_kit::{Entity, Image as GpuiImage, ImageFormat as GpuiImageFormat, SharedString, Task};
 
 use crate::ui::response_pane::SseLiveView;
@@ -617,8 +618,66 @@ pub struct ResponseView {
     pub json_mode: JsonBodyMode,
     /// SSE 响应的事件视图（Content-Type 为 text/event-stream 且未落盘时）
     pub sse: Option<SseView>,
+    /// Structured LLM analysis for non-streaming `application/json` LLM responses.
+    pub llm_json: Option<LlmJsonView>,
     /// 响应头的渲染行：后台一次性转成 SharedString，渲染时只 clone Arc
     pub header_rows: Arc<[(SharedString, SharedString)]>,
+}
+
+/// Prepared view for non-streaming JSON responses matching a recognized LLM provider schema.
+pub struct LlmJsonView {
+    pub report: Arc<LlmReport>,
+    pub answer_doc: Option<PreparedDoc>,
+    pub answer_stripped_doc: Option<PreparedDoc>,
+    pub has_think_tag: bool,
+}
+
+impl LlmJsonView {
+    fn from_report(report: LlmReport, mut should_cancel: impl FnMut() -> bool) -> Option<Self> {
+        let answer_doc = if !report.text.is_empty() {
+            let doc = TextDoc::from_bytes_cancellable(
+                report.text.as_bytes().to_vec(),
+                &mut should_cancel,
+            )?;
+            Some(PreparedDoc::new(doc, false))
+        } else {
+            None
+        };
+        let (has_think_tag, answer_stripped_doc) = if report.reasoning.is_empty() {
+            match llm::split_think_tags(&report.text) {
+                (Some(_), stripped) => {
+                    let stripped_doc = if !stripped.is_empty() {
+                        let doc = TextDoc::from_bytes_cancellable(
+                            stripped.as_bytes().to_vec(),
+                            &mut should_cancel,
+                        )?;
+                        Some(PreparedDoc::new(doc, false))
+                    } else {
+                        None
+                    };
+                    (true, stripped_doc)
+                }
+                (None, _) => (false, None),
+            }
+        } else {
+            (false, None)
+        };
+        Some(Self {
+            report: Arc::new(report),
+            answer_doc,
+            answer_stripped_doc,
+            has_think_tag,
+        })
+    }
+
+    /// Returns the clean answer document according to `parse_think_tags`.
+    pub fn answer_doc(&self, parse_think_tags: bool) -> Option<&PreparedDoc> {
+        if parse_think_tags && self.has_think_tag {
+            self.answer_stripped_doc.as_ref()
+        } else {
+            self.answer_doc.as_ref()
+        }
+    }
 }
 
 /// SSE 响应完成后的结构化视图：整份 body 在后台重放解析得到。
@@ -630,17 +689,59 @@ pub struct ResponseView {
 pub struct SseView {
     /// 事件行 `(event 名, data)`：event 未指定时为空串，渲染层自行标注。
     pub events: Arc<[(SharedString, SharedString)]>,
+    /// Precomputed category per SSE event row for Events view filter chips.
+    pub event_categories: Arc<[SseEventCategory]>,
     /// Precomputed index of the widest event row for horizontal list measurement.
     pub longest_event: Option<usize>,
-    /// 按大模型流格式拼装出的完整文本；识别不出 delta 时为 None。
+    /// Assembled answer text document (`None` when no text delta arrived).
     pub text: Option<PreparedDoc>,
+    /// Answer text document with leading `<think>...</think>` stripped (when present).
+    pub text_think_stripped: Option<PreparedDoc>,
+    /// True when `text` starts with a `<think>` tag and native reasoning was absent.
+    pub has_think_tag: bool,
+    /// Structured cross-provider LLM analysis (thinking, tool calls, usage, metadata, headers).
+    pub report: Arc<LlmReport>,
     pub usage: Usage,
-    /// 首个内容 delta 的到达耗时（TTFT）。
+    /// Elapsed time to the first output delta (TTFT).
     pub first_delta: Option<Duration>,
+    /// Elapsed time to the first reasoning/thinking delta.
+    pub first_thinking: Option<Duration>,
+    /// Elapsed time to the first answer text delta.
+    pub first_answer: Option<Duration>,
 }
 
 impl SseView {
-    fn prepare(body: &[u8], mut should_cancel: impl FnMut() -> bool) -> Option<SseView> {
+    /// Returns the clean answer document according to `parse_think_tags`.
+    pub fn answer_doc(&self, parse_think_tags: bool) -> Option<&PreparedDoc> {
+        if parse_think_tags && self.has_think_tag {
+            self.text_think_stripped.as_ref()
+        } else {
+            self.text.as_ref()
+        }
+    }
+
+    /// Merges live streaming timestamps captured in flight into both `SseView` and `report`.
+    pub fn apply_live_timings(
+        &mut self,
+        first_delta: Option<Duration>,
+        first_thinking: Option<Duration>,
+        first_answer: Option<Duration>,
+    ) {
+        self.first_delta = first_delta;
+        self.first_thinking = first_thinking;
+        self.first_answer = first_answer;
+        let report = Arc::make_mut(&mut self.report);
+        report.ttft = first_delta;
+        report.first_thinking = first_thinking;
+        report.first_answer = first_answer;
+    }
+
+    fn prepare(
+        body: &[u8],
+        headers: &[(String, String)],
+        total_duration: Duration,
+        mut should_cancel: impl FnMut() -> bool,
+    ) -> Option<SseView> {
         if should_cancel() {
             return None;
         }
@@ -650,18 +751,46 @@ impl SseView {
             if ix.is_multiple_of(1024) && should_cancel() {
                 return None;
             }
-            stream.push(ev);
+            stream.push_delta(ev);
         }
         if should_cancel() {
             return None;
         }
-        let text = if stream.has_text() {
-            let doc =
-                TextDoc::from_bytes_cancellable(stream.text.into_bytes(), &mut should_cancel)?;
+        let event_count = events.len();
+        let report = LlmReport::from_stream(stream, headers, event_count, total_duration);
+        let usage = report.usage;
+        let text = if !report.text.is_empty() {
+            let doc = TextDoc::from_bytes_cancellable(
+                report.text.as_bytes().to_vec(),
+                &mut should_cancel,
+            )?;
             Some(PreparedDoc::new(doc, false))
         } else {
             None
         };
+        let (has_think_tag, text_think_stripped) = if report.reasoning.is_empty() {
+            match llm::split_think_tags(&report.text) {
+                (Some(_), stripped) => {
+                    let stripped_doc = if !stripped.is_empty() {
+                        let doc = TextDoc::from_bytes_cancellable(
+                            stripped.as_bytes().to_vec(),
+                            &mut should_cancel,
+                        )?;
+                        Some(PreparedDoc::new(doc, false))
+                    } else {
+                        None
+                    };
+                    (true, stripped_doc)
+                }
+                (None, _) => (false, None),
+            }
+        } else {
+            (false, None)
+        };
+        let event_categories: Arc<[SseEventCategory]> = events
+            .iter()
+            .map(|ev| sse::classify_sse_event(ev.event.as_deref(), &ev.data))
+            .collect();
         let rows: Arc<[(SharedString, SharedString)]> = events
             .into_iter()
             .map(|ev| {
@@ -680,10 +809,16 @@ impl SseView {
             .map(|(ix, _)| ix);
         Some(SseView {
             events: rows,
+            event_categories,
             longest_event,
             text,
-            usage: stream.usage,
+            text_think_stripped,
+            has_think_tag,
+            report: Arc::new(report),
+            usage,
             first_delta: None,
+            first_thinking: None,
+            first_answer: None,
         })
     }
 }
@@ -731,6 +866,7 @@ impl ResponseView {
                 can_json_table: false,
                 json_mode: JsonBodyMode::Text,
                 sse: None,
+                llm_json: None,
                 header_rows,
             });
         }
@@ -758,7 +894,12 @@ impl ResponseView {
                     .filter(|fmt| fmt.is_svg())
                     .and_then(|fmt| ImageView::prepare(fmt, &bytes));
                 let sse = if is_sse {
-                    Some(SseView::prepare(&bytes, &mut should_cancel)?)
+                    Some(SseView::prepare(
+                        &bytes,
+                        &meta.headers,
+                        meta.duration,
+                        &mut should_cancel,
+                    )?)
                 } else {
                     None
                 };
@@ -767,6 +908,16 @@ impl ResponseView {
                         let pretty_doc = pretty_json_to_text_doc_with(&bytes, &mut should_cancel)?;
                         let json_bytes = bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(&bytes);
                         let can_json_table = JsonTable::may_be_table(json_bytes);
+                        let llm_json = match llm::inspect_json_response(
+                            json_bytes,
+                            &meta.headers,
+                            meta.duration,
+                        ) {
+                            Some(report) => {
+                                Some(LlmJsonView::from_report(report, &mut should_cancel)?)
+                            }
+                            None => None,
+                        };
                         // Defer building `raw` (and its LineIndex) until Raw view is requested,
                         // and defer `JsonTable` extraction until the user opens Table mode.
                         Some(ResponseView {
@@ -782,6 +933,7 @@ impl ResponseView {
                             can_json_table,
                             json_mode: JsonBodyMode::Text,
                             sse: None,
+                            llm_json,
                             header_rows,
                         })
                     } else {
@@ -801,6 +953,7 @@ impl ResponseView {
                             can_json_table: false,
                             json_mode: JsonBodyMode::Text,
                             sse: None,
+                            llm_json: None,
                             header_rows,
                         })
                     }
@@ -822,6 +975,7 @@ impl ResponseView {
                             can_json_table: false,
                             json_mode: JsonBodyMode::Text,
                             sse: None,
+                            llm_json: None,
                             header_rows,
                         })
                     } else {
@@ -839,6 +993,7 @@ impl ResponseView {
                             can_json_table: false,
                             json_mode: JsonBodyMode::Text,
                             sse: None,
+                            llm_json: None,
                             header_rows,
                         })
                     }
@@ -857,6 +1012,7 @@ impl ResponseView {
                         can_json_table: false,
                         json_mode: JsonBodyMode::Text,
                         sse,
+                        llm_json: None,
                         header_rows,
                     })
                 }
@@ -881,6 +1037,7 @@ impl ResponseView {
                     can_json_table: false,
                     json_mode: JsonBodyMode::Text,
                     sse: None,
+                    llm_json: None,
                     header_rows,
                 })
             }
@@ -950,10 +1107,21 @@ impl ResponseView {
         if let Some(raw) = &mut self.raw {
             raw.clear_shared_cache();
         }
-        if let Some(sse) = &mut self.sse
-            && let Some(text) = &mut sse.text
-        {
-            text.clear_shared_cache();
+        if let Some(sse) = &mut self.sse {
+            if let Some(text) = &mut sse.text {
+                text.clear_shared_cache();
+            }
+            if let Some(stripped) = &mut sse.text_think_stripped {
+                stripped.clear_shared_cache();
+            }
+        }
+        if let Some(llm_json) = &mut self.llm_json {
+            if let Some(doc) = &mut llm_json.answer_doc {
+                doc.clear_shared_cache();
+            }
+            if let Some(doc) = &mut llm_json.answer_stripped_doc {
+                doc.clear_shared_cache();
+            }
         }
     }
 
@@ -991,6 +1159,7 @@ impl ResponseView {
         self.json_table = None;
         self.can_json_table = false;
         self.sse = None;
+        self.llm_json = None;
     }
 
     /// 落盘响应：raw 只是前 HEAD_BYTES 的预览。`response_pane.rs` 据此决定是否显示
@@ -1167,20 +1336,28 @@ impl Drop for CancelFlag {
 #[derive(Default)]
 pub struct SseLive {
     parser: SseParser,
-    /// delta 拼装与 usage 收集（`stream.text` 就是实时展示的正文）。
+    /// Delta assembly and usage collection (`stream.text` is live answer text).
     pub stream: LlmStream,
-    /// 已派发的事件数（实时状态行展示）。
+    /// Number of dispatched SSE/NDJSON events (shown in the live status bar).
     pub event_count: usize,
-    /// 首个非空内容 delta 的到达耗时（TTFT）；完成后由 `apply_outcome` 并入 `SseView`。
+    /// Elapsed time to the first output delta (TTFT); merged into `SseView` on completion.
     pub first_delta: Option<Duration>,
+    /// Elapsed time to the first reasoning/thinking delta.
+    pub first_thinking: Option<Duration>,
+    /// Elapsed time to the first answer text delta.
+    pub first_answer: Option<Duration>,
+    /// When true (e.g. default display mode is `Raw`), retains raw wire bytes up to
+    /// [`LIVE_CAP_BYTES`] even after LLM text deltas arrive.
+    keep_raw: bool,
     /// Total bytes fed into [`Self::push`] to enforce [`LIVE_CAP_BYTES`] even after `raw` is
     /// discarded once delta text arrives.
     received_bytes: usize,
-    /// Raw fallback bytes accumulated only before [`LlmStream::has_text`] becomes true (e.g. MCP
-    /// or custom SSE streams with no LLM delta); cleared and shrunk as soon as text deltas appear.
+    /// Raw bytes retained either as fallback before LLM deltas arrive or when `keep_raw` is set.
     raw: Vec<u8>,
     /// Cached display snapshot invalidated only when new chunks arrive in [`Self::push`].
     cached_display: RefCell<Option<SharedString>>,
+    /// Cached raw UTF-8 snapshot invalidated when new chunks arrive in [`Self::push`].
+    cached_raw: RefCell<Option<SharedString>>,
 }
 
 /// 在途累积的字节上限。正常大模型流远小于此；这是对"错标成 text/event-stream
@@ -1189,23 +1366,44 @@ pub struct SseLive {
 pub(crate) const LIVE_CAP_BYTES: usize = 8 * 1024 * 1024;
 
 impl SseLive {
-    /// 喂入一个 body 分片；`elapsed` 是分片到达时相对请求发起的耗时。
+    /// Creates an in-flight SSE collector optionally preserving raw wire bytes for live Raw view.
+    pub fn with_keep_raw(keep_raw: bool) -> Self {
+        Self {
+            keep_raw,
+            ..Self::default()
+        }
+    }
+
+    /// Enables retaining subsequent raw wire bytes if the user switches to Raw mid-stream.
+    pub fn enable_keep_raw(&mut self) {
+        self.keep_raw = true;
+    }
+
+    /// Feeds one response chunk; `elapsed` is the elapsed time since the request started.
     pub fn push(&mut self, chunk: &[u8], elapsed: Duration) {
         if self.received_bytes >= LIVE_CAP_BYTES {
             return;
         }
         self.received_bytes = self.received_bytes.saturating_add(chunk.len());
         self.cached_display.get_mut().take();
-        if !self.stream.has_text() {
+        self.cached_raw.get_mut().take();
+        if self.keep_raw || !self.stream.has_text() {
             self.raw.extend_from_slice(chunk);
         }
         for ev in self.parser.push(chunk) {
             self.event_count += 1;
-            if self.stream.push(&ev) && self.first_delta.is_none() {
+            let delta = self.stream.push_delta(&ev);
+            if delta.any_output() && self.first_delta.is_none() {
                 self.first_delta = Some(elapsed);
             }
+            if delta.has_reasoning && self.first_thinking.is_none() {
+                self.first_thinking = Some(elapsed);
+            }
+            if delta.has_text && self.first_answer.is_none() {
+                self.first_answer = Some(elapsed);
+            }
         }
-        if self.stream.has_text() && !self.raw.is_empty() {
+        if !self.keep_raw && self.stream.has_text() && !self.raw.is_empty() {
             self.raw.clear();
             self.raw.shrink_to_fit();
         }
@@ -1216,7 +1414,7 @@ impl SseLive {
         self.raw.len()
     }
 
-    /// 实时展示的正文：拼装出了文本给文本，否则给原始流（裁掉半个字符的尾巴）。
+    /// Returns assembled live text when available, otherwise falls back to raw wire text.
     pub fn display_text(&self) -> SharedString {
         if let Some(cached) = self.cached_display.borrow().as_ref() {
             return cached.clone();
@@ -1227,6 +1425,17 @@ impl SseLive {
             SharedString::from(String::from_utf8_lossy(trim_partial_utf8(&self.raw)).into_owned())
         };
         *self.cached_display.borrow_mut() = Some(text.clone());
+        text
+    }
+
+    /// Returns raw wire stream bytes decoded lossily (trimming any incomplete trailing UTF-8).
+    pub fn raw_text(&self) -> SharedString {
+        if let Some(cached) = self.cached_raw.borrow().as_ref() {
+            return cached.clone();
+        }
+        let text =
+            SharedString::from(String::from_utf8_lossy(trim_partial_utf8(&self.raw)).into_owned());
+        *self.cached_raw.borrow_mut() = Some(text.clone());
         text
     }
 }

@@ -16399,7 +16399,9 @@ fn sse_live_view_drops_text_view_when_exceeding_markdown_limit(cx: &mut TestAppC
     let view = cx.update(|_, cx| {
         let weak = tab.downgrade();
         let scroll = tab.read(cx).sse_live_scroll.clone();
-        cx.new(|_| crate::ui::response_pane::SseLiveView::new(true, weak, scroll))
+        cx.new(|_| {
+            crate::ui::response_pane::SseLiveView::new(SseBodyMode::Text, true, true, weak, scroll)
+        })
     });
 
     let mut live = crate::state::response::SseLive::default();
@@ -16407,7 +16409,11 @@ fn sse_live_view_drops_text_view_when_exceeding_markdown_limit(cx: &mut TestAppC
         b"data: {\"choices\":[{\"delta\":{\"content\":\"Hello\"}}]}\n\n",
         Duration::from_millis(10),
     );
-    cx.update(|_, cx| view.update(cx, |v, cx| v.sync_live(&live, true, cx)));
+    cx.update(|_, cx| {
+        view.update(cx, |v, cx| {
+            v.sync_live(&live, SseBodyMode::Text, true, true, cx)
+        })
+    });
     cx.read(|app| assert!(view.read(app).has_text_view()));
 
     // Push enough text to exceed MARKDOWN_RENDER_LIMIT; SseLiveView must drop its TextViewState.
@@ -16415,7 +16421,11 @@ fn sse_live_view_drops_text_view_when_exceeding_markdown_limit(cx: &mut TestAppC
     let payload =
         format!("data: {{\"choices\":[{{\"delta\":{{\"content\":\"{big_chunk}\"}}}}]}}\n\n");
     live.push(payload.as_bytes(), Duration::from_millis(20));
-    cx.update(|_, cx| view.update(cx, |v, cx| v.sync_live(&live, true, cx)));
+    cx.update(|_, cx| {
+        view.update(cx, |v, cx| {
+            v.sync_live(&live, SseBodyMode::Text, true, true, cx)
+        })
+    });
     cx.read(|app| {
         assert!(
             !view.read(app).has_text_view(),
@@ -21422,4 +21432,315 @@ fn mislabeled_text_html_json_response_formats_pretty_and_preserves_raw(cx: &mut 
             assert_eq!(t.copy_target_text().as_deref(), Some(pretty_text.as_str()));
         });
     });
+}
+
+#[gpui_kit::test]
+fn llm_display_defaults_global_and_per_request_override_without_dirtying_on_toolbar_toggle(
+    cx: &mut TestAppContext,
+) {
+    use crate::state::request_tab::{LlmJsonMode, LlmOutlineNavMode};
+    use getcat_core::model::{LlmContentMode, LlmViewMode};
+
+    let cx = init(cx);
+    let tab = new_tab(cx);
+
+    let llm_json_bytes = br#"{
+        "id": "chatcmpl-123",
+        "object": "chat.completion",
+        "model": "gpt-4o-mini",
+        "choices": [{
+            "index": 0,
+            "message": {
+                "role": "assistant",
+                "reasoning_content": "Let me think carefully.",
+                "content": "**Hello** world!"
+            },
+            "finish_reason": "stop"
+        }],
+        "usage": {
+            "prompt_tokens": 120,
+            "completion_tokens": 45,
+            "total_tokens": 165,
+            "completion_tokens_details": { "reasoning_tokens": 20 }
+        }
+    }"#;
+
+    // 1. Default global settings: Rendered + Concise.
+    let body1 = BodyStore::in_memory(llm_json_bytes.to_vec());
+    let view1 = ResponseView::prepare(meta("application/json", body1.len()), &body1);
+    cx.update(|window, cx| {
+        tab.update(cx, |t, cx| {
+            t.mark_clean(cx);
+            let g = t.generation;
+            t.apply_outcome(g, Ok((body1, view1, None)), window, cx);
+            assert_eq!(t.llm_json_mode, LlmJsonMode::Concise);
+            assert!(t.sse_markdown);
+            assert!(!t.dirty);
+            assert_eq!(t.copy_target_text().as_deref(), Some("**Hello** world!"));
+
+            // Temporary toolbar toggles must never mutate options or mark dirty.
+            t.set_llm_json_mode(LlmJsonMode::Advanced, window, cx);
+            t.set_done_sse_markdown(false, window, cx);
+            t.toggle_llm_outline_collapsed(cx);
+            t.set_llm_nav_mode(LlmOutlineNavMode::Focus, cx);
+            assert!(!t.dirty);
+            assert!(t.options.llm_content_mode.is_none());
+            assert!(t.options.llm_view_mode.is_none());
+        });
+    });
+
+    // 2. Global settings: Extracted + Advanced.
+    cx.update(|_, cx| {
+        settings::update(cx, |s| {
+            s.llm_content_mode = LlmContentMode::Extracted;
+            s.llm_view_mode = LlmViewMode::Advanced;
+        });
+    });
+    let body2 = BodyStore::in_memory(llm_json_bytes.to_vec());
+    let view2 = ResponseView::prepare(meta("application/json", body2.len()), &body2);
+    cx.update(|window, cx| {
+        tab.update(cx, |t, cx| {
+            let g = t.generation;
+            t.apply_outcome(g, Ok((body2, view2, None)), window, cx);
+            assert_eq!(t.llm_json_mode, LlmJsonMode::Advanced);
+            assert_eq!(t.sse_mode, SseBodyMode::Advanced);
+            assert!(!t.sse_markdown);
+            assert!(t.llm_adv.think_raw);
+            assert!(t.llm_adv.answer_raw);
+        });
+    });
+
+    // 3. Per-request override -> Raw takes precedence over global settings.
+    let body3 = BodyStore::in_memory(llm_json_bytes.to_vec());
+    let view3 = ResponseView::prepare(meta("application/json", body3.len()), &body3);
+    cx.update(|window, cx| {
+        tab.update(cx, |t, cx| {
+            let mut opts = t.options.clone();
+            opts.llm_content_mode = Some(LlmContentMode::Raw);
+            t.set_options(opts, cx);
+            assert!(t.dirty, "changing saved RequestOptions marks tab dirty");
+            let g = t.generation;
+            t.apply_outcome(g, Ok((body3, view3, None)), window, cx);
+            assert_eq!(t.llm_json_mode, LlmJsonMode::Source);
+            assert_eq!(t.sse_mode, SseBodyMode::Raw);
+            assert!(!t.sse_markdown);
+        });
+    });
+}
+
+#[gpui_kit::test]
+fn llm_sse_think_tags_stripping_concise_and_advanced_directory_navigation(cx: &mut TestAppContext) {
+    use crate::state::request_tab::{LlmJsonMode, LlmOutlineNavMode, LlmSectionId};
+    use getcat_core::sse::SseEventCategory;
+
+    let cx = init(cx);
+    let tab = new_tab(cx);
+
+    let sse_payload = concat!(
+        "data: {\"id\":\"cmpl-1\",\"model\":\"deepseek-r1\",\"choices\":[{\"delta\":{\"content\":\"<think>Step 1: analyze\\n</think>Final answer here.\"}}]}\n\n",
+        "data: {\"id\":\"cmpl-1\",\"model\":\"deepseek-r1\",\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"call_1\",\"type\":\"function\",\"function\":{\"name\":\"get_weather\",\"arguments\":\"{\\\"city\\\":\\\"Tokyo\\\"}\"}}]}}]}\n\n",
+        "data: {\"id\":\"cmpl-1\",\"model\":\"deepseek-r1\",\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":100,\"completion_tokens\":50,\"total_tokens\":150}}\n\n",
+        "data: [DONE]\n\n"
+    );
+    let body = BodyStore::in_memory(sse_payload.as_bytes().to_vec());
+    let mut m = meta("text/event-stream", body.len());
+    m.headers
+        .push(("x-ratelimit-limit-requests".into(), "100".into()));
+    m.headers
+        .push(("x-ratelimit-remaining-requests".into(), "82".into()));
+    let view = ResponseView::prepare(m, &body);
+
+    cx.update(|window, cx| {
+        tab.update(cx, |t, cx| {
+            let g = t.generation;
+            t.apply_outcome(g, Ok((body, view, None)), window, cx);
+            assert_eq!(t.sse_mode, SseBodyMode::Text);
+            // Inline <think> stripped in Concise view by default.
+            assert_eq!(t.copy_target_text().as_deref(), Some("Final answer here."));
+
+            // Disabling inline <think> stripping restores raw content in Concise view.
+            let mut opts = t.options.clone();
+            opts.llm_parse_think_tags = Some(false);
+            t.set_options(opts, cx);
+            assert_eq!(
+                t.copy_target_text().as_deref(),
+                Some("<think>Step 1: analyze\n</think>Final answer here.")
+            );
+
+            // Re-enable stripping and switch to Advanced view.
+            let mut opts = t.options.clone();
+            opts.llm_parse_think_tags = Some(true);
+            t.set_options(opts, cx);
+            t.set_sse_mode(SseBodyMode::Advanced, window, cx);
+            assert_eq!(t.copy_target_text().as_deref(), Some("Final answer here."));
+
+            // Directory navigation: Continuous -> select section -> Focus -> collapse.
+            t.select_llm_section(LlmSectionId::ToolCall(0), 1, cx);
+            assert_eq!(t.llm_adv.active_section, Some(LlmSectionId::ToolCall(0)));
+            t.set_llm_nav_mode(LlmOutlineNavMode::Focus, cx);
+            assert_eq!(t.llm_adv.nav_mode, LlmOutlineNavMode::Focus);
+            t.set_llm_tool_kv_mode(0, true, cx);
+            assert!(t.llm_adv.tool_kv_mode.contains(&0));
+            t.set_llm_think_raw(true, cx);
+            t.set_llm_answer_raw(true, cx);
+            t.set_llm_event_filter(Some(SseEventCategory::ToolCall), cx);
+            assert_eq!(t.llm_adv.event_filter, Some(SseEventCategory::ToolCall));
+
+            // Cmd+F from Advanced SSE switches to Raw so the read-only editor can be searched.
+            t.find_in_response(window, cx);
+            assert_eq!(t.sse_mode, SseBodyMode::Raw);
+            assert!(t.response_editor().is_some());
+        });
+    });
+
+    // Also verify Cmd+F from Advanced non-streaming LLM JSON switches to Source.
+    let json_bytes = br#"{"id":"chatcmpl-9","object":"chat.completion","model":"gpt-4o","choices":[{"index":0,"message":{"role":"assistant","content":"Done"},"finish_reason":"stop"}],"usage":{"prompt_tokens":10,"completion_tokens":5,"total_tokens":15}}"#;
+    let body_j = BodyStore::in_memory(json_bytes.to_vec());
+    let view_j = ResponseView::prepare(meta("application/json", body_j.len()), &body_j);
+    cx.update(|window, cx| {
+        tab.update(cx, |t, cx| {
+            let g = t.generation;
+            t.apply_outcome(g, Ok((body_j, view_j, None)), window, cx);
+            t.set_llm_json_mode(LlmJsonMode::Advanced, window, cx);
+            t.find_in_response(window, cx);
+            assert_eq!(t.llm_json_mode, LlmJsonMode::Source);
+            assert!(t.response_editor().is_some());
+        });
+    });
+}
+
+#[gpui_kit::test]
+fn llm_live_raw_mode_and_advanced_renders_in_light_and_dark_themes(cx: &mut TestAppContext) {
+    use crate::state::request_tab::{LlmJsonMode, LlmOutlineNavMode, LlmSectionId};
+    use gpui_kit::component::{Theme, ThemeMode};
+
+    let cx = init(cx);
+    let tab = new_tab(cx);
+
+    // 1. Live streaming in Raw mode preserves wire bytes; Concise hides pre-answer thinking.
+    let mut live = crate::state::response::SseLive::with_keep_raw(true);
+    let chunk1 = b"data: {\"choices\":[{\"delta\":{\"reasoning_content\":\"Planning...\"}}]}\n\n";
+    let chunk2 = b"data: {\"choices\":[{\"delta\":{\"content\":\"Answer!\"}}]}\n\n";
+    live.push(chunk1, Duration::from_millis(20));
+    live.push(chunk2, Duration::from_millis(80));
+    assert!(live.raw_text().contains("Planning..."));
+    assert_eq!(live.first_thinking, Some(Duration::from_millis(20)));
+    assert_eq!(live.first_answer, Some(Duration::from_millis(80)));
+
+    let live_view = cx.update(|_, cx| {
+        let weak = tab.downgrade();
+        let scroll = tab.read(cx).sse_live_scroll.clone();
+        cx.new(|_| {
+            crate::ui::response_pane::SseLiveView::new(SseBodyMode::Raw, false, true, weak, scroll)
+        })
+    });
+    cx.update(|_, cx| {
+        live_view.update(cx, |v, cx| {
+            v.sync_live(&live, SseBodyMode::Raw, false, true, cx);
+            v.sync_live(&live, SseBodyMode::Advanced, true, true, cx);
+            v.sync_live(&live, SseBodyMode::Text, true, true, cx);
+        });
+    });
+
+    // 2. Render rich LLM response (thinking + truncated invalid tool JSON + citations + logprobs +
+    //    rate-limit headers) in both Light and Dark themes across Concise, Advanced, and Focus.
+    let rich_json = br#"{
+        "id": "chatcmpl-rich",
+        "object": "chat.completion",
+        "model": "gpt-4o-2024-11-20",
+        "system_fingerprint": "fp_abc123",
+        "service_tier": "default",
+        "choices": [{
+            "index": 0,
+            "message": {
+                "role": "assistant",
+                "reasoning_content": "Checking tool schema before calling.",
+                "content": "Here is the summary.",
+                "tool_calls": [
+                    {
+                        "id": "call_ok",
+                        "type": "function",
+                        "function": { "name": "lookup", "arguments": "{\"q\":\"rust\"}" }
+                    },
+                    {
+                        "id": "call_bad",
+                        "type": "function",
+                        "function": { "name": "write_file", "arguments": "{\"path\":\"/tmp/a" }
+                    }
+                ]
+            },
+            "finish_reason": "length",
+            "logprobs": {
+                "content": [
+                    { "token": "Here", "logprob": -0.05, "top_logprobs": [{"token": "Here", "logprob": -0.05}, {"token": "The", "logprob": -3.1}] },
+                    { "token": " is", "logprob": -0.4, "top_logprobs": [] },
+                    { "token": " summary", "logprob": -1.2, "top_logprobs": [] }
+                ]
+            }
+        }],
+        "usage": {
+            "prompt_tokens": 1000,
+            "completion_tokens": 300,
+            "total_tokens": 1300,
+            "prompt_tokens_details": { "cached_tokens": 600 },
+            "completion_tokens_details": { "reasoning_tokens": 120 }
+        }
+    }"#;
+
+    let body = BodyStore::in_memory(rich_json.to_vec());
+    let mut m = meta("application/json", body.len());
+    m.headers
+        .push(("x-ratelimit-limit-tokens".into(), "100000".into()));
+    m.headers
+        .push(("x-ratelimit-remaining-tokens".into(), "92500".into()));
+    m.headers
+        .push(("x-ratelimit-reset-tokens".into(), "12s".into()));
+    let view = ResponseView::prepare(m, &body);
+    assert!(
+        view.llm_json
+            .as_ref()
+            .expect("llm json")
+            .report
+            .has_warning()
+    );
+
+    cx.update(|window, cx| {
+        tab.update(cx, |t, cx| {
+            let g = t.generation;
+            t.apply_outcome(g, Ok((body, view, None)), window, cx);
+        });
+    });
+
+    for mode in [ThemeMode::Light, ThemeMode::Dark] {
+        cx.update(|window, cx| {
+            Theme::change(mode, Some(window), cx);
+            tab.update(cx, |t, cx| {
+                t.set_llm_json_mode(LlmJsonMode::Concise, window, cx);
+            });
+        });
+        draw_window(cx);
+
+        cx.update(|window, cx| {
+            tab.update(cx, |t, cx| {
+                t.set_llm_json_mode(LlmJsonMode::Advanced, window, cx);
+                t.set_llm_nav_mode(LlmOutlineNavMode::Continuous, cx);
+            });
+        });
+        draw_window(cx);
+
+        cx.update(|_window, cx| {
+            tab.update(cx, |t, cx| {
+                t.set_llm_nav_mode(LlmOutlineNavMode::Focus, cx);
+                t.select_llm_section(LlmSectionId::Usage, 4, cx);
+                t.toggle_llm_outline_collapsed(cx);
+            });
+        });
+        draw_window(cx);
+
+        cx.update(|_, cx| {
+            tab.update(cx, |t, cx| {
+                t.toggle_llm_outline_collapsed(cx);
+            });
+        });
+    }
 }

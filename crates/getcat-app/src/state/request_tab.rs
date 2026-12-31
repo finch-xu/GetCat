@@ -1,7 +1,7 @@
 //! 一个请求 Tab 的全部状态：输入组件实体、响应状态、视图选择。
 
 use std::cell::{Cell, RefCell};
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashSet};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -17,16 +17,17 @@ use getcat_core::folders::effective::{EffectiveSources, ScriptUnit};
 use getcat_core::graphql;
 use getcat_core::http::{self, BodyStore, HttpResponse, RequestError, guess_content_type};
 use getcat_core::model::{
-    BodyKind, DiagSettings, GrpcSettings, HistoryEntry, HistoryResponse, KeyValue, McpSettings,
-    Method, MqttSettings, PostOp, PreOp, RawFormat, RequestBadge, RequestDraft, RequestKind,
-    RequestOptions, ResponseExample, S3Settings, ScriptSlot, SocketIoSettings, SplitDirection,
-    StunTurnSettings, TabDraft, TabEnvironment, TabId, Ulid, WebDavSettings, WebRtcSettings,
-    WsTemplate, now_ms,
+    BodyKind, DiagSettings, GrpcSettings, HistoryEntry, HistoryResponse, KeyValue, LlmContentMode,
+    LlmViewMode, McpSettings, Method, MqttSettings, PostOp, PreOp, RawFormat, RequestBadge,
+    RequestDraft, RequestKind, RequestOptions, ResponseExample, S3Settings, ScriptSlot,
+    SocketIoSettings, SplitDirection, StunTurnSettings, TabDraft, TabEnvironment, TabId, Ulid,
+    WebDavSettings, WebRtcSettings, WsTemplate, now_ms,
 };
 use getcat_core::ops::{self, OpOutcome};
 use getcat_core::pipeline;
 use getcat_core::save_name;
 use getcat_core::script::ScriptRunOutcome;
+use getcat_core::sse::SseEventCategory;
 use getcat_core::url::extract_path_params;
 use getcat_core::ws;
 // 显式导入而非 `use gpui_kit::*`：本文件内 `#[cfg(test)] mod tests { use super::*; #[test] .. }`
@@ -218,19 +219,26 @@ pub enum ProbeState {
     Done(Result<http::ProbeReport, String>),
 }
 
-/// SSE 响应 Body 区的三种视图；`ALL` 的顺序就是段控顺序。
+/// SSE response Body view modes; `ALL` matches the segmented control order.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SseBodyMode {
-    /// 大模型流的 delta 拼装文本（默认；拼不出文本时回落到 Events）。
+    /// Concise extracted final answer text (falls back to `Events` for non-LLM streams).
     Text,
-    /// 逐事件列表（event 名 + data）。
+    /// Advanced structured inspector with collapsible left directory, split blocks, and usage.
+    Advanced,
+    /// Per-event list (`event` + `data`) with optional LLM category filter chips.
     Events,
-    /// 原始 text/event-stream 文本。
+    /// Raw `text/event-stream` wire payload.
     Raw,
 }
 
 impl SseBodyMode {
-    pub const ALL: [SseBodyMode; 3] = [SseBodyMode::Text, SseBodyMode::Events, SseBodyMode::Raw];
+    pub const ALL: [SseBodyMode; 4] = [
+        SseBodyMode::Text,
+        SseBodyMode::Advanced,
+        SseBodyMode::Events,
+        SseBodyMode::Raw,
+    ];
 
     pub fn index(self) -> usize {
         Self::ALL.iter().position(|m| *m == self).unwrap_or(0)
@@ -242,10 +250,94 @@ impl SseBodyMode {
 
     pub fn label(self) -> SharedString {
         match self {
-            SseBodyMode::Text => tr!("response.sse_mode_text"),
+            SseBodyMode::Text => tr!("llm_view.mode_concise"),
+            SseBodyMode::Advanced => tr!("llm_view.mode_advanced"),
             SseBodyMode::Events => tr!("response.sse_mode_events"),
             SseBodyMode::Raw => tr!("response.sse_mode_raw"),
         }
+    }
+}
+
+/// Display mode for recognized non-streaming LLM JSON responses.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum LlmJsonMode {
+    /// Extracted final answer only (rendered Markdown or plain text).
+    #[default]
+    Concise,
+    /// Split Thinking / Tool Calls / Answer / Usage view with left directory.
+    Advanced,
+    /// Standard JSON source view (Pretty / Raw / Table + JSONPath filter).
+    Source,
+}
+
+/// Navigation mode of the left directory rail in Advanced LLM view.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum LlmOutlineNavMode {
+    /// Render all sections in sequence; clicking a directory item scrolls to it.
+    #[default]
+    Continuous,
+    /// Render only the selected section in focus.
+    Focus,
+}
+
+/// Section identifier in the Advanced LLM response directory rail.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum LlmSectionId {
+    Thinking,
+    /// 0-based index into `LlmReport::tool_calls`.
+    ToolCall(usize),
+    Refusal,
+    Answer,
+    Citations,
+    Logprobs,
+    Usage,
+    Metadata,
+    Ledger,
+}
+
+/// Ephemeral UI state for the Advanced LLM response view and Events filter chips.
+#[derive(Clone)]
+pub struct LlmAdvancedState {
+    pub outline_collapsed: bool,
+    pub nav_mode: LlmOutlineNavMode,
+    pub active_section: Option<LlmSectionId>,
+    pub think_raw: bool,
+    pub answer_raw: bool,
+    /// Tool call indices currently showing the parameter key-value table instead of JSON.
+    pub tool_kv_mode: HashSet<usize>,
+    /// Active category filter in the completed SSE Events list (`None` = All).
+    pub event_filter: Option<SseEventCategory>,
+    pub outline_scroll: ScrollHandle,
+    pub content_scroll: ScrollHandle,
+}
+
+impl Default for LlmAdvancedState {
+    fn default() -> Self {
+        Self {
+            outline_collapsed: false,
+            nav_mode: LlmOutlineNavMode::Continuous,
+            active_section: None,
+            think_raw: false,
+            answer_raw: false,
+            tool_kv_mode: HashSet::new(),
+            event_filter: None,
+            outline_scroll: ScrollHandle::new(),
+            content_scroll: ScrollHandle::new(),
+        }
+    }
+}
+
+impl LlmAdvancedState {
+    /// Resets per-response selection/filter state while applying the default render preference.
+    pub fn reset_for_response(&mut self, content_mode: LlmContentMode) {
+        let plain = content_mode == LlmContentMode::Extracted;
+        self.active_section = None;
+        self.think_raw = plain;
+        self.answer_raw = plain;
+        self.tool_kv_mode.clear();
+        self.event_filter = None;
+        self.outline_scroll.set_offset(point(px(0.), px(0.)));
+        self.content_scroll.set_offset(point(px(0.), px(0.)));
     }
 }
 
@@ -787,8 +879,16 @@ pub struct RequestTab {
     pretty_auto_deferred: bool,
     /// SSE 响应 Body 区当前的视图；跨请求保持（会话内的用户偏好）。
     pub sse_mode: SseBodyMode,
-    /// Whether SSE `Text` mode (and live SSE streaming) renders as Markdown.
+    /// Whether SSE `Text` / LLM JSON `Concise` mode (and live SSE streaming) renders as Markdown.
     pub sse_markdown: bool,
+    /// Active display mode for recognized non-streaming LLM JSON responses.
+    pub llm_json_mode: LlmJsonMode,
+    /// Ephemeral UI state for the Advanced LLM view (directory rail, focus mode, toggles).
+    pub llm_adv: LlmAdvancedState,
+    /// Effective `llm_parse_think_tags` resolved from per-request override + global settings.
+    pub(crate) llm_parse_think_tags_cached: bool,
+    /// True if the user manually switched LLM/SSE mode while the current request was in flight.
+    llm_mode_touched_in_flight: bool,
     /// 请求 / 响应分栏方向；由 Workspace 统一设置（工作区级设置，随 workspace.json 持久化）。
     pub split: SplitDirection,
     /// B/C 档行视图的滚动位置；新响应到达时回到顶部。
@@ -1078,6 +1178,10 @@ impl RequestTab {
             pretty_auto_deferred: false,
             sse_mode: SseBodyMode::Text,
             sse_markdown: true,
+            llm_json_mode: LlmJsonMode::Concise,
+            llm_adv: LlmAdvancedState::default(),
+            llm_parse_think_tags_cached: true,
+            llm_mode_touched_in_flight: false,
             split: SplitDirection::Vertical,
             body_scroll: UniformListScrollHandle::new(),
             sse_live_scroll: ScrollHandle::new(),
@@ -1109,6 +1213,7 @@ impl RequestTab {
         tab.grpc_state.stream_bytes = pool.budget();
         tab.webrtc_state.message_bytes = pool.budget();
         tab.webrtc_state.log_bytes = pool.budget();
+        tab.apply_llm_display_defaults(cx);
         tab
     }
 
@@ -2016,7 +2121,7 @@ impl RequestTab {
                 if doc.tier == ViewTier::Editor {
                     if !self.is_markdown_preview_for(view) && self.response_editor.is_none() {
                         let text = doc.shared_text();
-                        let lang = view.kind.editor_language();
+                        let lang = self.editor_language_for_current_doc(view);
                         let editor = self.ensure_response_editor(lang, window, cx);
                         editor.update(cx, |e, cx| e.set_value(text, window, cx));
                     }
@@ -2463,6 +2568,45 @@ impl RequestTab {
         self.sync_lines_selection(window, cx);
     }
 
+    /// Resolves effective LLM display defaults from per-request overrides + global settings
+    /// and updates the transient response view modes accordingly (never marks the request dirty).
+    pub fn apply_llm_display_defaults(&mut self, cx: &App) {
+        let global = settings::current(cx);
+        let content_mode = self.options.effective_llm_content_mode(global);
+        let view_mode = self.options.effective_llm_view_mode(global);
+        self.llm_parse_think_tags_cached = self.options.effective_llm_parse_think_tags(global);
+        match content_mode {
+            LlmContentMode::Raw => {
+                self.sse_mode = SseBodyMode::Raw;
+                self.sse_markdown = false;
+                self.llm_json_mode = LlmJsonMode::Source;
+            }
+            LlmContentMode::Extracted => {
+                self.sse_mode = match view_mode {
+                    LlmViewMode::Concise => SseBodyMode::Text,
+                    LlmViewMode::Advanced => SseBodyMode::Advanced,
+                };
+                self.sse_markdown = false;
+                self.llm_json_mode = match view_mode {
+                    LlmViewMode::Concise => LlmJsonMode::Concise,
+                    LlmViewMode::Advanced => LlmJsonMode::Advanced,
+                };
+            }
+            LlmContentMode::Rendered => {
+                self.sse_mode = match view_mode {
+                    LlmViewMode::Concise => SseBodyMode::Text,
+                    LlmViewMode::Advanced => SseBodyMode::Advanced,
+                };
+                self.sse_markdown = true;
+                self.llm_json_mode = match view_mode {
+                    LlmViewMode::Concise => LlmJsonMode::Concise,
+                    LlmViewMode::Advanced => LlmJsonMode::Advanced,
+                };
+            }
+        }
+        self.llm_adv.reset_for_response(content_mode);
+    }
+
     /// Switches live/completed SSE Markdown rendering mode and syncs any active `SseLiveView`.
     pub fn set_sse_markdown(&mut self, markdown: bool, cx: &mut Context<Self>) {
         if self.sse_markdown == markdown {
@@ -2475,14 +2619,19 @@ impl RequestTab {
             ..
         } = &self.response
         {
-            view.update(cx, |v, cx| v.sync_live(live, markdown, cx));
+            self.llm_mode_touched_in_flight = true;
+            let mode = self.sse_mode;
+            let parse_think = self.llm_parse_think_tags_cached;
+            view.update(cx, |v, cx| {
+                v.sync_live(live, mode, markdown, parse_think, cx)
+            });
         } else {
             cx.notify();
         }
     }
 
-    /// Switches completed SSE Markdown rendering mode and syncs the lazy `response_editor`
-    /// (dropping it when entering Markdown preview, or materializing it when switching to Raw).
+    /// Switches completed SSE/LLM JSON Markdown rendering mode and syncs the lazy `response_editor`
+    /// (dropping it when entering Markdown preview, or materializing it when switching to plain text).
     pub fn set_done_sse_markdown(
         &mut self,
         markdown: bool,
@@ -2505,8 +2654,12 @@ impl RequestTab {
             ..
         } = &self.response
         {
+            let mode = self.sse_mode;
             let markdown = self.sse_markdown;
-            view.update(cx, |v, cx| v.sync_live(live, markdown, cx));
+            let parse_think = self.llm_parse_think_tags_cached;
+            view.update(cx, |v, cx| {
+                v.sync_live(live, mode, markdown, parse_think, cx)
+            });
             let offset = self.sse_live_scroll.offset();
             let max = self.sse_live_scroll.max_offset();
             if max.y <= px(0.) || (-offset.y + px(24.)) >= max.y {
@@ -2515,7 +2668,38 @@ impl RequestTab {
         }
     }
 
-    /// 切换 SSE Body 区的视图（文本 / 事件流 / 原始）。
+    /// Switches SSE live streaming view mode (Concise / Advanced / Raw) without mutating saved options.
+    pub fn set_sse_live_mode(&mut self, mode: SseBodyMode, cx: &mut Context<Self>) {
+        let mode = match mode {
+            SseBodyMode::Events => SseBodyMode::Raw,
+            other => other,
+        };
+        if self.sse_mode == mode {
+            return;
+        }
+        self.sse_mode = mode;
+        let markdown = self.sse_markdown;
+        let parse_think = self.llm_parse_think_tags_cached;
+        if let ResponseState::InFlight {
+            live: Some(live),
+            live_view: Some(view),
+            ..
+        } = &mut self.response
+        {
+            self.llm_mode_touched_in_flight = true;
+            if mode == SseBodyMode::Raw {
+                live.enable_keep_raw();
+            }
+            let view = view.clone();
+            let live_ref: &SseLive = live;
+            view.update(cx, |v, cx| {
+                v.sync_live(live_ref, mode, markdown, parse_think, cx)
+            });
+        }
+        cx.notify();
+    }
+
+    /// Switches completed SSE Body view mode (Concise / Advanced / Events / Raw) temporarily.
     pub fn set_sse_mode(&mut self, mode: SseBodyMode, window: &mut Window, cx: &mut Context<Self>) {
         if self.sse_mode == mode {
             return;
@@ -2525,29 +2709,152 @@ impl RequestTab {
         self.sync_lines_selection(window, cx);
     }
 
-    /// 当前应生效的 SSE 视图：选了"文本"但流里拼不出文本时回落到"事件流"。
+    /// Switches non-streaming LLM JSON Body view mode (Concise / Advanced / Source) temporarily.
+    pub fn set_llm_json_mode(
+        &mut self,
+        mode: LlmJsonMode,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.llm_json_mode == mode {
+            return;
+        }
+        self.llm_json_mode = mode;
+        self.sync_response_editor(window, cx);
+        self.sync_lines_selection(window, cx);
+    }
+
+    /// Toggles the left directory rail visibility in Advanced LLM view.
+    pub fn toggle_llm_outline_collapsed(&mut self, cx: &mut Context<Self>) {
+        self.llm_adv.outline_collapsed = !self.llm_adv.outline_collapsed;
+        cx.notify();
+    }
+
+    /// Switches Advanced LLM directory navigation between Continuous scroll and single-section Focus.
+    pub fn set_llm_nav_mode(&mut self, mode: LlmOutlineNavMode, cx: &mut Context<Self>) {
+        if self.llm_adv.nav_mode == mode {
+            return;
+        }
+        self.llm_adv.nav_mode = mode;
+        if mode == LlmOutlineNavMode::Focus {
+            self.llm_adv
+                .content_scroll
+                .set_offset(point(px(0.), px(0.)));
+        }
+        cx.notify();
+    }
+
+    /// Selects a section from the left directory rail: scrolls to `child_ix` in Continuous mode
+    /// or switches the single focused card in Focus mode.
+    pub fn select_llm_section(
+        &mut self,
+        section: LlmSectionId,
+        child_ix: usize,
+        cx: &mut Context<Self>,
+    ) {
+        self.llm_adv.active_section = Some(section);
+        match self.llm_adv.nav_mode {
+            LlmOutlineNavMode::Continuous => {
+                self.llm_adv.content_scroll.scroll_to_item(child_ix);
+            }
+            LlmOutlineNavMode::Focus => {
+                self.llm_adv
+                    .content_scroll
+                    .set_offset(point(px(0.), px(0.)));
+            }
+        }
+        cx.notify();
+    }
+
+    /// Toggles raw vs rendered view for the Thinking card in Advanced LLM view.
+    pub fn set_llm_think_raw(&mut self, raw: bool, cx: &mut Context<Self>) {
+        if self.llm_adv.think_raw != raw {
+            self.llm_adv.think_raw = raw;
+            cx.notify();
+        }
+    }
+
+    /// Toggles raw vs rendered view for the Final Answer card in Advanced LLM view.
+    pub fn set_llm_answer_raw(&mut self, raw: bool, cx: &mut Context<Self>) {
+        if self.llm_adv.answer_raw != raw {
+            self.llm_adv.answer_raw = raw;
+            cx.notify();
+        }
+    }
+
+    /// Toggles JSON vs parameter key-value table for a specific tool call card.
+    pub fn set_llm_tool_kv_mode(&mut self, tool_ix: usize, table: bool, cx: &mut Context<Self>) {
+        let changed = if table {
+            self.llm_adv.tool_kv_mode.insert(tool_ix)
+        } else {
+            self.llm_adv.tool_kv_mode.remove(&tool_ix)
+        };
+        if changed {
+            cx.notify();
+        }
+    }
+
+    /// Sets the SSE Events category filter chip (`None` = All).
+    pub fn set_llm_event_filter(
+        &mut self,
+        filter: Option<SseEventCategory>,
+        cx: &mut Context<Self>,
+    ) {
+        if self.llm_adv.event_filter != filter {
+            self.llm_adv.event_filter = filter;
+            self.body_scroll.scroll_to_item(0, ScrollStrategy::Top);
+            cx.notify();
+        }
+    }
+
+    /// Effective SSE Body view mode: non-LLM SSE streams without any recognized LLM content fall
+    /// back from Concise / Advanced to Events.
     pub fn effective_sse_mode(&self, sse: &crate::state::response::SseView) -> SseBodyMode {
-        if self.sse_mode == SseBodyMode::Text && sse.text.is_none() {
+        if matches!(self.sse_mode, SseBodyMode::Text | SseBodyMode::Advanced)
+            && !sse.report.has_any_llm_data()
+        {
             SseBodyMode::Events
         } else {
             self.sse_mode
         }
     }
 
-    /// Body 区当前应显示的文档：SSE 响应按 `sse_mode` 选（Events 是列表、没有文档），
-    /// 普通响应按 Pretty/Raw 选。
+    /// Body document currently rendered by the editor / virtual line list, if any.
     pub fn current_doc<'a>(
         &self,
         view: &'a ResponseView,
     ) -> Option<&'a crate::state::response::PreparedDoc> {
         match &view.sse {
             Some(sse) => match self.effective_sse_mode(sse) {
-                SseBodyMode::Text => sse.text.as_ref(),
+                SseBodyMode::Text => sse.answer_doc(self.llm_parse_think_tags_cached),
                 SseBodyMode::Raw => view.raw.as_ref(),
-                SseBodyMode::Events => None,
+                SseBodyMode::Advanced | SseBodyMode::Events => None,
             },
-            None => view.doc(self.pretty),
+            None => {
+                if let Some(llm_json) = &view.llm_json {
+                    match self.llm_json_mode {
+                        LlmJsonMode::Concise => {
+                            llm_json.answer_doc(self.llm_parse_think_tags_cached)
+                        }
+                        LlmJsonMode::Advanced => None,
+                        LlmJsonMode::Source => view.doc(self.pretty),
+                    }
+                } else {
+                    view.doc(self.pretty)
+                }
+            }
         }
+    }
+
+    fn editor_language_for_current_doc(&self, view: &ResponseView) -> &'static str {
+        if let Some(sse) = &view.sse {
+            if self.effective_sse_mode(sse) == SseBodyMode::Text {
+                return "text";
+            }
+        } else if view.llm_json.is_some() && self.llm_json_mode == LlmJsonMode::Concise {
+            return "text";
+        }
+        view.kind.editor_language()
     }
 
     /// Pretty/Raw 或 SSE 视图切换后，把新选中的文档写回只读编辑器（仅 A 档且非 Markdown 预览时需要）。
@@ -2556,7 +2863,12 @@ impl RequestTab {
             ResponseState::Done { view, .. } if !self.is_markdown_preview_for(view) => self
                 .current_doc(view)
                 .filter(|doc| doc.tier == ViewTier::Editor)
-                .map(|doc| (view.kind.editor_language(), doc.shared_text())),
+                .map(|doc| {
+                    (
+                        self.editor_language_for_current_doc(view),
+                        doc.shared_text(),
+                    )
+                }),
             _ => None,
         };
         if let Some((lang, text)) = editor_payload {
@@ -2666,7 +2978,15 @@ impl RequestTab {
         if self.options == options {
             return;
         }
+        let llm_changed = self.options.llm_content_mode != options.llm_content_mode
+            || self.options.llm_view_mode != options.llm_view_mode
+            || self.options.llm_parse_think_tags != options.llm_parse_think_tags;
         self.options = options;
+        if llm_changed {
+            self.apply_llm_display_defaults(cx);
+            // Drop cached editor so `rehydrate_response` rebuilds it for the updated view if needed.
+            self.response_editor = None;
+        }
         self.mark_dirty(cx);
         cx.notify();
     }
@@ -2871,6 +3191,7 @@ impl RequestTab {
         }
         self.ws_templates = draft.ws_messages.clone();
         self.options = draft.options.clone();
+        self.apply_llm_display_defaults(cx);
         self.prepare_error = None;
         self.unresolved_vars.clear();
         self.refresh_body_hint(cx);
@@ -3139,6 +3460,8 @@ impl RequestTab {
         self.pretty_task = None;
         self.json_table_task = None;
         self.lines_selection.set_doc(None, window, cx);
+        self.apply_llm_display_defaults(cx);
+        self.llm_mode_touched_in_flight = false;
         if self.should_trim_previous_response() {
             self.schedule_heap_trim(cx);
         }
@@ -3304,6 +3627,8 @@ impl RequestTab {
         self.pretty_task = None;
         self.json_table_task = None;
         self.lines_selection.set_doc(None, window, cx);
+        self.apply_llm_display_defaults(cx);
+        self.llm_mode_touched_in_flight = false;
         if self.should_trim_previous_response() {
             self.schedule_heap_trim(cx);
         }
@@ -3386,7 +3711,9 @@ impl RequestTab {
                                 if this.generation != generation {
                                     return BatchOutcome::Stop;
                                 }
+                                let sse_mode = this.sse_mode;
                                 let sse_markdown = this.sse_markdown;
+                                let parse_think_tags = this.llm_parse_think_tags_cached;
                                 let sse_scroll = this.sse_live_scroll.clone();
                                 let tab_weak = cx.entity().downgrade();
                                 let ResponseState::InFlight {
@@ -3408,10 +3735,13 @@ impl RequestTab {
                                     match ev {
                                         http::StreamEvent::Head { content_type, .. } => {
                                             if getcat_core::sse::is_sse(content_type.as_deref()) {
-                                                *live = Some(SseLive::default());
+                                                let keep_raw = sse_mode == SseBodyMode::Raw;
+                                                *live = Some(SseLive::with_keep_raw(keep_raw));
                                                 *live_view = Some(cx.new(|_| {
                                                     SseLiveView::new(
+                                                        sse_mode,
                                                         sse_markdown,
+                                                        parse_think_tags,
                                                         tab_weak.clone(),
                                                         sse_scroll.clone(),
                                                     )
@@ -3712,15 +4042,22 @@ impl RequestTab {
                 if let Some(entry) = history_entry.as_mut() {
                     Self::keep_history_response(entry, &body, &view, cx);
                 }
-                // TTFT（首个内容 delta 的时刻）只有在途解析才知道：从被替换掉的
-                // InFlight 状态里合并进 Done 视图。
+                // Merge live streaming timestamps (TTFT, first thinking, first answer) captured in flight.
                 if let Some(sse) = view.sse.as_mut()
                     && let ResponseState::InFlight {
                         live: Some(live), ..
                     } = &self.response
                 {
-                    sse.first_delta = live.first_delta;
+                    sse.apply_live_timings(
+                        live.first_delta,
+                        live.first_thinking,
+                        live.first_answer,
+                    );
                 }
+                if !self.llm_mode_touched_in_flight {
+                    self.apply_llm_display_defaults(cx);
+                }
+                self.llm_mode_touched_in_flight = false;
                 if self.is_active {
                     // A-tier: load into the single lazy read-only editor (unless rendered as a
                     // Markdown preview); B/C-tier render directly from the virtualized line list.
@@ -3728,7 +4065,7 @@ impl RequestTab {
                         && let Some(doc) = self.current_doc(&view)
                         && doc.tier == ViewTier::Editor
                     {
-                        let lang = view.kind.editor_language();
+                        let lang = self.editor_language_for_current_doc(&view);
                         let text = doc.shared_text();
                         let editor = self.ensure_response_editor(lang, window, cx);
                         editor.update(cx, |e, cx| e.set_value(text, window, cx));
@@ -3743,6 +4080,12 @@ impl RequestTab {
                 self.md_scroll.set_offset(point(px(0.), px(0.)));
                 self.headers_scroll.set_offset(point(px(0.), px(0.)));
                 self.advanced_scroll.set_offset(point(px(0.), px(0.)));
+                self.llm_adv
+                    .outline_scroll
+                    .set_offset(point(px(0.), px(0.)));
+                self.llm_adv
+                    .content_scroll
+                    .set_offset(point(px(0.), px(0.)));
                 let mut report = report;
                 if let Some(report) = report.as_mut() {
                     // generation 已在函数开头校验：过期回调不会走到这里，提取值也就不会写盘。
@@ -3942,8 +4285,22 @@ impl RequestTab {
             return;
         }
         self.rehydrate_response(window, cx);
+        // When in Advanced structured LLM view, switch to Raw / Source so Cmd+F can search the
+        // complete wire payload in the read-only editor.
+        let mut switched_from_advanced = false;
+        if let ResponseState::Done { view, .. } = &self.response {
+            if let Some(sse) = &view.sse
+                && self.effective_sse_mode(sse) == SseBodyMode::Advanced
+            {
+                self.set_sse_mode(SseBodyMode::Raw, window, cx);
+                switched_from_advanced = true;
+            } else if view.llm_json.is_some() && self.llm_json_mode == LlmJsonMode::Advanced {
+                self.set_llm_json_mode(LlmJsonMode::Source, window, cx);
+                switched_from_advanced = true;
+            }
+        }
         let was_markdown = self.is_http_markdown_active();
-        let (lang, is_sse) = {
+        let (lang, is_llm_md) = {
             let ResponseState::Done { view, .. } = &self.response else {
                 self.notice = Some(Notice::NoResponse);
                 cx.notify();
@@ -3970,11 +4327,17 @@ impl RequestTab {
                 cx.notify();
                 return;
             }
-            (view.kind.editor_language(), view.sse.is_some())
+            (
+                self.editor_language_for_current_doc(view),
+                view.sse.is_some()
+                    || (view.llm_json.is_some() && self.llm_json_mode == LlmJsonMode::Concise),
+            )
         };
-        let switched = self.response_section != ResponseSection::Body || was_markdown;
+        let switched = self.response_section != ResponseSection::Body
+            || was_markdown
+            || switched_from_advanced;
         if was_markdown {
-            if is_sse {
+            if is_llm_md {
                 self.set_done_sse_markdown(false, window, cx);
             } else {
                 self.set_pretty(false, window, cx);
@@ -4109,13 +4472,24 @@ impl RequestTab {
             return None;
         };
         match self.response_section {
-            ResponseSection::Body => self.current_doc(view).map(|d| {
-                if d.tier == ViewTier::Preview {
-                    CopyTarget::BodyPreview
+            ResponseSection::Body => {
+                if let Some(d) = self.current_doc(view) {
+                    Some(if d.tier == ViewTier::Preview {
+                        CopyTarget::BodyPreview
+                    } else {
+                        CopyTarget::Body
+                    })
+                } else if view
+                    .sse
+                    .as_ref()
+                    .is_some_and(|sse| self.effective_sse_mode(sse) == SseBodyMode::Advanced)
+                    || (view.llm_json.is_some() && self.llm_json_mode == LlmJsonMode::Advanced)
+                {
+                    Some(CopyTarget::Body)
                 } else {
-                    CopyTarget::Body
+                    None
                 }
-            }),
+            }
             ResponseSection::Headers => Some(CopyTarget::Headers),
             ResponseSection::Advanced | ResponseSection::Ops => None,
         }
@@ -4129,7 +4503,33 @@ impl RequestTab {
         };
         match self.copy_target()? {
             CopyTarget::Body | CopyTarget::BodyPreview => {
-                if !self.pretty && view.sse.is_none() && view.raw.is_none() {
+                if let Some(sse) = &view.sse
+                    && self.effective_sse_mode(sse) == SseBodyMode::Advanced
+                {
+                    let proj = sse.report.project(self.llm_parse_think_tags_cached);
+                    return Some(if !proj.answer.is_empty() {
+                        proj.answer.to_string()
+                    } else {
+                        sse.report.summary_json(self.llm_parse_think_tags_cached)
+                    });
+                }
+                if let Some(llm_json) = &view.llm_json
+                    && self.llm_json_mode == LlmJsonMode::Advanced
+                {
+                    let proj = llm_json.report.project(self.llm_parse_think_tags_cached);
+                    return Some(if !proj.answer.is_empty() {
+                        proj.answer.to_string()
+                    } else {
+                        llm_json
+                            .report
+                            .summary_json(self.llm_parse_think_tags_cached)
+                    });
+                }
+                if !self.pretty
+                    && view.sse.is_none()
+                    && view.raw.is_none()
+                    && (view.llm_json.is_none() || self.llm_json_mode == LlmJsonMode::Source)
+                {
                     body.memory()
                         .map(|b| String::from_utf8_lossy(b).into_owned())
                 } else {
@@ -4218,6 +4618,8 @@ impl RequestTab {
                     if self.effective_sse_mode(sse) == SseBodyMode::Text {
                         self.set_done_sse_markdown(!self.sse_markdown, window, cx);
                     }
+                } else if view.llm_json.is_some() && self.llm_json_mode == LlmJsonMode::Concise {
+                    self.set_done_sse_markdown(!self.sse_markdown, window, cx);
                 } else if view.has_pretty()
                     || is_markdown_content_type(view.meta.content_type.as_deref())
                 {
@@ -4234,9 +4636,19 @@ impl RequestTab {
         if let Some(sse) = &view.sse {
             self.effective_sse_mode(sse) == SseBodyMode::Text
                 && self.sse_markdown
-                && sse.text.as_ref().is_some_and(|d| {
-                    d.tier == ViewTier::Editor && d.doc.text().len() <= MARKDOWN_RENDER_LIMIT
-                })
+                && sse
+                    .answer_doc(self.llm_parse_think_tags_cached)
+                    .is_some_and(|d| {
+                        d.tier == ViewTier::Editor && d.doc.text().len() <= MARKDOWN_RENDER_LIMIT
+                    })
+        } else if let Some(llm_json) = &view.llm_json {
+            self.llm_json_mode == LlmJsonMode::Concise
+                && self.sse_markdown
+                && llm_json
+                    .answer_doc(self.llm_parse_think_tags_cached)
+                    .is_some_and(|d| {
+                        d.tier == ViewTier::Editor && d.doc.text().len() <= MARKDOWN_RENDER_LIMIT
+                    })
         } else {
             is_markdown_content_type(view.meta.content_type.as_deref())
                 && self.pretty

@@ -34,7 +34,9 @@ use gpui_kit::{
 
 use crate::assets::ICON_WRAP_TEXT;
 use crate::i18n::tr;
-use crate::state::request_tab::{RequestSection, RequestTab, ResponseSection, SseBodyMode};
+use crate::state::request_tab::{
+    LlmJsonMode, RequestSection, RequestTab, ResponseSection, SseBodyMode,
+};
 use crate::state::response::{
     ImageView, JsonBodyMode, MediaViewMode, OpsReport, PreparedDoc, ResponseState, ResponseView,
     SseLive, SseView,
@@ -44,6 +46,7 @@ use crate::state::variables;
 use crate::ui::body_view::{
     HexData, render_hex_lines, render_json_table, render_sse_events, render_text_lines,
 };
+use crate::ui::llm_inspector;
 use crate::ui::ops_table::{PostRowKind, row_texts, scope_label};
 use crate::ui::response_info::{SelectableOrder, kv_row};
 use crate::ui::result_viewer::{
@@ -69,39 +72,102 @@ use getcat_core::script::ConsoleLevel;
 /// full `RequestTab::render()` redraws on every token batch.
 pub struct SseLiveView {
     text_view: Option<Entity<TextViewState>>,
-    /// Byte offset into `SseLive::stream.text` already pushed to `text_view` when `synced_is_delta`.
+    /// Byte offset into the displayed answer text already pushed to `text_view` when `synced_is_delta`.
     pushed_len: usize,
-    /// True when `text_view` reflects `SseLive::stream.text` rather than raw fallback bytes.
+    /// True when `text_view` reflects the incremental answer text rather than raw fallback bytes.
     synced_is_delta: bool,
     event_count: usize,
     plain_text: SharedString,
+    raw_text: SharedString,
+    thinking_text: SharedString,
+    refusal_text: SharedString,
+    tool_calls: Vec<(usize, String, String)>,
+    mode: SseBodyMode,
     markdown: bool,
+    parse_think_tags: bool,
     text_len: usize,
     tab: WeakEntity<RequestTab>,
     scroll: ScrollHandle,
 }
 
 impl SseLiveView {
-    pub fn new(markdown: bool, tab: WeakEntity<RequestTab>, scroll: ScrollHandle) -> Self {
+    pub fn new(
+        mode: SseBodyMode,
+        markdown: bool,
+        parse_think_tags: bool,
+        tab: WeakEntity<RequestTab>,
+        scroll: ScrollHandle,
+    ) -> Self {
+        let mode = match mode {
+            SseBodyMode::Events => SseBodyMode::Raw,
+            other => other,
+        };
         Self {
             text_view: None,
             pushed_len: 0,
             synced_is_delta: false,
             event_count: 0,
             plain_text: SharedString::default(),
+            raw_text: SharedString::default(),
+            thinking_text: SharedString::default(),
+            refusal_text: SharedString::default(),
+            tool_calls: Vec::new(),
+            mode,
             markdown,
+            parse_think_tags,
             text_len: 0,
             tab,
             scroll,
         }
     }
 
+    /// Splits live reasoning and answer text, hiding incomplete leading `<think>...` blocks from
+    /// Concise mode when `parse_think_tags` is enabled.
+    fn split_live_blocks(live: &SseLive, parse_think_tags: bool) -> (&str, &str) {
+        if !live.stream.reasoning.is_empty() {
+            return (&live.stream.reasoning, &live.stream.text);
+        }
+        if parse_think_tags {
+            match getcat_core::llm::split_think_tags(&live.stream.text) {
+                (Some(think), rest) => return (think, rest),
+                (None, _) => {
+                    let trimmed = live.stream.text.trim_start();
+                    if let Some(after) = trimmed.strip_prefix("<think>") {
+                        return (after.trim_start_matches(['\r', '\n']), "");
+                    }
+                }
+            }
+        }
+        ("", &live.stream.text)
+    }
+
     /// Synchronizes live SSE state into this isolated child view, pushing only the newly arrived
     /// delta slice into `TextViewState` whenever streaming Markdown text grows.
-    pub fn sync_live(&mut self, live: &SseLive, markdown: bool, cx: &mut Context<Self>) {
+    pub fn sync_live(
+        &mut self,
+        live: &SseLive,
+        mode: SseBodyMode,
+        markdown: bool,
+        parse_think_tags: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let mode = match mode {
+            SseBodyMode::Events => SseBodyMode::Raw,
+            other => other,
+        };
         let mut needs_view_notify = false;
+        if self.mode != mode {
+            self.mode = mode;
+            needs_view_notify = true;
+        }
         if self.markdown != markdown {
             self.markdown = markdown;
+            needs_view_notify = true;
+        }
+        if self.parse_think_tags != parse_think_tags {
+            self.parse_think_tags = parse_think_tags;
+            self.synced_is_delta = false;
+            self.pushed_len = 0;
             needs_view_notify = true;
         }
         if self.event_count != live.event_count {
@@ -109,9 +175,47 @@ impl SseLiveView {
             needs_view_notify = true;
         }
 
-        if live.stream.has_text() {
-            let full = &live.stream.text;
-            let len = full.len();
+        if mode == SseBodyMode::Raw {
+            let raw = live.raw_text();
+            self.text_len = raw.len();
+            if self.raw_text != raw {
+                self.raw_text = raw;
+                needs_view_notify = true;
+            }
+            if needs_view_notify {
+                cx.notify();
+            }
+            return;
+        }
+
+        let (thinking_slice, answer_slice) = Self::split_live_blocks(live, parse_think_tags);
+        if self.thinking_text.as_ref() != thinking_slice {
+            self.thinking_text = SharedString::from(thinking_slice.to_string());
+            needs_view_notify = true;
+        }
+        if self.refusal_text.as_ref() != live.stream.refusal.as_str() {
+            self.refusal_text = SharedString::from(live.stream.refusal.clone());
+            needs_view_notify = true;
+        }
+        let tools_changed = self.tool_calls.len() != live.stream.tool_calls.len()
+            || self
+                .tool_calls
+                .iter()
+                .zip(live.stream.tool_calls.iter())
+                .any(|((_, n1, a1), tc)| n1 != &tc.name || a1 != &tc.raw_arguments);
+        if tools_changed {
+            self.tool_calls = live
+                .stream
+                .tool_calls
+                .iter()
+                .enumerate()
+                .map(|(i, tc)| (i + 1, tc.name.clone(), tc.raw_arguments.clone()))
+                .collect();
+            needs_view_notify = true;
+        }
+
+        if live.stream.has_structured_content() {
+            let len = answer_slice.len();
             let was_empty = self.text_len == 0;
             let was_md = self.text_len <= MARKDOWN_RENDER_LIMIT;
             self.text_len = len;
@@ -119,18 +223,19 @@ impl SseLiveView {
 
             if use_md {
                 if let Some(tv) = &self.text_view {
-                    if !self.synced_is_delta {
-                        tv.update(cx, |s, cx| s.set_text(full, cx));
+                    if !self.synced_is_delta || len < self.pushed_len {
+                        tv.update(cx, |s, cx| s.set_text(answer_slice, cx));
                         self.pushed_len = len;
                         self.synced_is_delta = true;
                         needs_view_notify = true;
                     } else if len > self.pushed_len {
-                        let delta = &full[self.pushed_len..];
+                        let delta = &answer_slice[self.pushed_len..];
                         tv.update(cx, |s, cx| s.push_str(delta, cx));
                         self.pushed_len = len;
                     }
                 } else {
-                    let tv = cx.new(|cx| TextViewState::markdown(full, cx).selectable(true));
+                    let tv =
+                        cx.new(|cx| TextViewState::markdown(answer_slice, cx).selectable(true));
                     self.text_view = Some(tv);
                     self.pushed_len = len;
                     self.synced_is_delta = true;
@@ -143,13 +248,12 @@ impl SseLiveView {
                     self.plain_text = SharedString::default();
                 }
             } else {
-                if len > MARKDOWN_RENDER_LIMIT && self.text_view.take().is_some() {
+                if (len == 0 || len > MARKDOWN_RENDER_LIMIT) && self.text_view.take().is_some() {
                     self.pushed_len = 0;
                     self.synced_is_delta = false;
                 }
-                let next_plain = live.display_text();
-                if self.plain_text != next_plain {
-                    self.plain_text = next_plain;
+                if self.plain_text.as_ref() != answer_slice {
+                    self.plain_text = SharedString::from(answer_slice.to_string());
                     needs_view_notify = true;
                 }
             }
@@ -206,12 +310,409 @@ impl SseLiveView {
 
 impl Render for SseLiveView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let mode = self.mode;
         let empty = self.text_len == 0;
         let render_md = self.markdown
             && !empty
             && self.text_len <= MARKDOWN_RENDER_LIMIT
             && self.text_view.is_some();
-        let tab = self.tab.clone();
+        let tab_md = self.tab.clone();
+        let tab_mode = self.tab.clone();
+        let tab_adv = self.tab.clone();
+        let live_mode_ix = match mode {
+            SseBodyMode::Text => 0,
+            SseBodyMode::Advanced => 1,
+            SseBodyMode::Raw | SseBodyMode::Events => 2,
+        };
+        let has_pre_answer = !self.thinking_text.is_empty()
+            || !self.tool_calls.is_empty()
+            || !self.refusal_text.is_empty();
+
+        let body: AnyElement = match mode {
+            SseBodyMode::Raw => div()
+                .relative()
+                .flex_1()
+                .min_h_0()
+                .w_full()
+                .child(
+                    div()
+                        .id("sse-live-body")
+                        .debug_selector(|| "sse-live-body".into())
+                        .size_full()
+                        .min_w_0()
+                        .overflow_y_scroll()
+                        .track_scroll(&self.scroll)
+                        .p_3()
+                        .role(Role::Group)
+                        .aria_label(tr!("response.sse_live_aria"))
+                        .font_family(cx.theme().mono_font_family.clone())
+                        .text_size(cx.theme().mono_font_size)
+                        .when(self.raw_text.is_empty(), |d| {
+                            d.text_color(cx.theme().muted_foreground)
+                                .child(tr!("response.waiting_first_byte"))
+                        })
+                        .when(!self.raw_text.is_empty(), |d| {
+                            d.child(self.raw_text.clone())
+                        }),
+                )
+                .child(Scrollbar::vertical(&self.scroll))
+                .into_any_element(),
+            SseBodyMode::Advanced => {
+                let info = cx.theme().info;
+                let warning = cx.theme().warning;
+                let success = cx.theme().success;
+                let danger = cx.theme().danger;
+                let muted = cx.theme().muted_foreground;
+                let border = cx.theme().border;
+                let radius = cx.theme().radius_lg;
+                let mono = cx.theme().mono_font_family.clone();
+                let mono_size = cx.theme().mono_font_size;
+
+                let has_any = has_pre_answer || !empty;
+                h_flex()
+                    .flex_1()
+                    .min_h_0()
+                    .w_full()
+                    .child(
+                        v_flex()
+                            .flex_none()
+                            .w(px(184.))
+                            .h_full()
+                            .p_2()
+                            .gap_1()
+                            .border_r_1()
+                            .border_color(border)
+                            .bg(cx.theme().secondary.opacity(0.16))
+                            .text_xs()
+                            .child(
+                                div()
+                                    .px_1()
+                                    .pb_1()
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(muted)
+                                    .child(tr!("llm_view.outline_title")),
+                            )
+                            .when(!self.thinking_text.is_empty(), |v| {
+                                v.child(
+                                    h_flex()
+                                        .px_1p5()
+                                        .py_1()
+                                        .gap_1p5()
+                                        .items_center()
+                                        .child(div().w(px(7.)).h(px(7.)).rounded_full().bg(info))
+                                        .child(tr!("llm_view.sec_thinking")),
+                                )
+                            })
+                            .children(self.tool_calls.iter().map(|(ix, name, _)| {
+                                h_flex()
+                                    .px_1p5()
+                                    .py_1()
+                                    .gap_1p5()
+                                    .items_center()
+                                    .child(div().w(px(7.)).h(px(7.)).rounded_full().bg(warning))
+                                    .child(div().truncate().child(tr!(
+                                        "llm_view.sec_tool_item",
+                                        index = *ix,
+                                        name = if name.is_empty() {
+                                            "—".to_string()
+                                        } else {
+                                            name.clone()
+                                        }
+                                    )))
+                            }))
+                            .when(!self.refusal_text.is_empty(), |v| {
+                                v.child(
+                                    h_flex()
+                                        .px_1p5()
+                                        .py_1()
+                                        .gap_1p5()
+                                        .items_center()
+                                        .text_color(danger)
+                                        .child(div().w(px(7.)).h(px(7.)).rounded_full().bg(danger))
+                                        .child(tr!("llm_view.sec_refusal")),
+                                )
+                            })
+                            .when(!empty, |v| {
+                                v.child(
+                                    h_flex()
+                                        .px_1p5()
+                                        .py_1()
+                                        .gap_1p5()
+                                        .items_center()
+                                        .child(div().w(px(7.)).h(px(7.)).rounded_full().bg(success))
+                                        .child(tr!("llm_view.sec_answer")),
+                                )
+                            }),
+                    )
+                    .child(
+                        div()
+                            .relative()
+                            .flex_1()
+                            .min_w_0()
+                            .h_full()
+                            .child(
+                                v_flex()
+                                    .id("sse-live-body")
+                                    .debug_selector(|| "sse-live-body".into())
+                                    .size_full()
+                                    .overflow_y_scroll()
+                                    .track_scroll(&self.scroll)
+                                    .p_3()
+                                    .gap_3()
+                                    .when(!has_any, |v| {
+                                        v.child(
+                                            div()
+                                                .text_xs()
+                                                .text_color(muted)
+                                                .child(tr!("response.waiting_first_byte")),
+                                        )
+                                    })
+                                    .when(!self.thinking_text.is_empty(), |v| {
+                                        v.child(
+                                            v_flex()
+                                                .rounded(radius)
+                                                .border_1()
+                                                .border_color(border)
+                                                .overflow_hidden()
+                                                .child(
+                                                    h_flex()
+                                                        .px_3()
+                                                        .py_1p5()
+                                                        .gap_1p5()
+                                                        .items_center()
+                                                        .border_b_1()
+                                                        .border_color(border)
+                                                        .bg(cx.theme().secondary.opacity(0.24))
+                                                        .text_xs()
+                                                        .font_weight(FontWeight::SEMIBOLD)
+                                                        .child(
+                                                            div()
+                                                                .w(px(7.))
+                                                                .h(px(7.))
+                                                                .rounded_full()
+                                                                .bg(info),
+                                                        )
+                                                        .child(tr!("llm_view.sec_thinking")),
+                                                )
+                                                .child(
+                                                    div()
+                                                        .p_3()
+                                                        .font_family(mono.clone())
+                                                        .text_size(mono_size)
+                                                        .child(self.thinking_text.clone()),
+                                                ),
+                                        )
+                                    })
+                                    .children(self.tool_calls.iter().map(|(ix, name, args)| {
+                                        v_flex()
+                                            .rounded(radius)
+                                            .border_1()
+                                            .border_color(border)
+                                            .overflow_hidden()
+                                            .child(
+                                                h_flex()
+                                                    .px_3()
+                                                    .py_1p5()
+                                                    .gap_1p5()
+                                                    .items_center()
+                                                    .border_b_1()
+                                                    .border_color(border)
+                                                    .bg(cx.theme().secondary.opacity(0.24))
+                                                    .text_xs()
+                                                    .font_weight(FontWeight::SEMIBOLD)
+                                                    .child(
+                                                        div()
+                                                            .w(px(7.))
+                                                            .h(px(7.))
+                                                            .rounded_full()
+                                                            .bg(warning),
+                                                    )
+                                                    .child(tr!(
+                                                        "llm_view.sec_tool_item",
+                                                        index = *ix,
+                                                        name = if name.is_empty() {
+                                                            "—".to_string()
+                                                        } else {
+                                                            name.clone()
+                                                        }
+                                                    )),
+                                            )
+                                            .child(
+                                                div()
+                                                    .p_3()
+                                                    .font_family(mono.clone())
+                                                    .text_size(mono_size)
+                                                    .child(args.clone()),
+                                            )
+                                    }))
+                                    .when(!self.refusal_text.is_empty(), |v| {
+                                        v.child(
+                                            v_flex()
+                                                .rounded(radius)
+                                                .border_1()
+                                                .border_color(danger.opacity(0.5))
+                                                .p_3()
+                                                .gap_1()
+                                                .child(
+                                                    div()
+                                                        .text_xs()
+                                                        .font_weight(FontWeight::SEMIBOLD)
+                                                        .text_color(danger)
+                                                        .child(tr!("llm_view.sec_refusal")),
+                                                )
+                                                .child(
+                                                    div()
+                                                        .text_sm()
+                                                        .child(self.refusal_text.clone()),
+                                                ),
+                                        )
+                                    })
+                                    .when(!empty, |v| {
+                                        v.child(
+                                            v_flex()
+                                                .rounded(radius)
+                                                .border_1()
+                                                .border_color(border)
+                                                .overflow_hidden()
+                                                .child(
+                                                    h_flex()
+                                                        .px_3()
+                                                        .py_1p5()
+                                                        .gap_1p5()
+                                                        .items_center()
+                                                        .border_b_1()
+                                                        .border_color(border)
+                                                        .bg(cx.theme().secondary.opacity(0.24))
+                                                        .text_xs()
+                                                        .font_weight(FontWeight::SEMIBOLD)
+                                                        .child(
+                                                            div()
+                                                                .w(px(7.))
+                                                                .h(px(7.))
+                                                                .rounded_full()
+                                                                .bg(success),
+                                                        )
+                                                        .child(tr!("llm_view.sec_answer")),
+                                                )
+                                                .child(
+                                                    div()
+                                                        .p_3()
+                                                        .when(!render_md, |d| {
+                                                            d.font_family(mono.clone())
+                                                                .text_size(mono_size)
+                                                        })
+                                                        .when(render_md, |d| d.text_sm())
+                                                        .child(
+                                                            if let Some(tv) = self
+                                                                .text_view
+                                                                .as_ref()
+                                                                .filter(|_| render_md)
+                                                            {
+                                                                TextView::new(tv)
+                                                                    .selectable(true)
+                                                                    .into_any_element()
+                                                            } else {
+                                                                div()
+                                                                    .child(self.plain_text.clone())
+                                                                    .into_any_element()
+                                                            },
+                                                        ),
+                                                ),
+                                        )
+                                    }),
+                            )
+                            .child(Scrollbar::vertical(&self.scroll)),
+                    )
+                    .into_any_element()
+            }
+            SseBodyMode::Text | SseBodyMode::Events => div()
+                .relative()
+                .flex_1()
+                .min_h_0()
+                .w_full()
+                .child(
+                    div()
+                        .id("sse-live-body")
+                        .debug_selector(|| "sse-live-body".into())
+                        .size_full()
+                        .min_w_0()
+                        .overflow_y_scroll()
+                        .track_scroll(&self.scroll)
+                        .p_3()
+                        .role(Role::Group)
+                        .aria_label(tr!("response.sse_live_aria"))
+                        .when(!render_md, |d| {
+                            d.font_family(cx.theme().mono_font_family.clone())
+                                .text_size(cx.theme().mono_font_size)
+                        })
+                        .when(render_md, |d| d.text_sm())
+                        .when(empty && has_pre_answer, |d| {
+                            let status = if !self.tool_calls.is_empty() {
+                                tr!("llm_view.streaming_tools")
+                            } else {
+                                tr!("llm_view.streaming_thinking")
+                            };
+                            let btn_label = tr!("llm_view.switch_to_advanced");
+                            d.child(
+                                v_flex()
+                                    .p_4()
+                                    .gap_2()
+                                    .rounded(cx.theme().radius_lg)
+                                    .border_1()
+                                    .border_color(cx.theme().border)
+                                    .bg(cx.theme().secondary.opacity(0.2))
+                                    .child(
+                                        h_flex()
+                                            .gap_2()
+                                            .items_center()
+                                            .text_sm()
+                                            .font_weight(FontWeight::MEDIUM)
+                                            .child(crate::ui::animated_spinner(cx))
+                                            .child(status),
+                                    )
+                                    .child(
+                                        div()
+                                            .text_xs()
+                                            .text_color(cx.theme().muted_foreground)
+                                            .child(tr!("llm_view.streaming_concise_hint")),
+                                    )
+                                    .child(
+                                        h_flex().pt_1().child(
+                                            Button::new("sse-live-open-advanced")
+                                                .outline()
+                                                .xsmall()
+                                                .label(btn_label.clone())
+                                                .accessibility_label(btn_label)
+                                                .on_click(move |_, _, cx| {
+                                                    if let Some(tab) = tab_adv.upgrade() {
+                                                        tab.update(cx, |this, cx| {
+                                                            this.set_sse_live_mode(
+                                                                SseBodyMode::Advanced,
+                                                                cx,
+                                                            )
+                                                        });
+                                                    }
+                                                }),
+                                        ),
+                                    ),
+                            )
+                        })
+                        .when(empty && !has_pre_answer, |d| {
+                            d.text_color(cx.theme().muted_foreground)
+                                .child(tr!("response.waiting_first_byte"))
+                        })
+                        .when(!empty, |d| {
+                            if let Some(tv) = self.text_view.as_ref().filter(|_| render_md) {
+                                d.child(TextView::new(tv).selectable(true))
+                            } else {
+                                d.child(self.plain_text.clone())
+                            }
+                        }),
+                )
+                .child(Scrollbar::vertical(&self.scroll))
+                .into_any_element(),
+        };
+
         v_flex()
             .size_full()
             .min_h_0()
@@ -229,56 +730,52 @@ impl Render for SseLiveView {
                     .text_color(cx.theme().muted_foreground)
                     .child(tr!("response.sse_streaming", events = self.event_count))
                     .child(
-                        TabBar::new("sse-live-markdown-toggle")
-                            .segmented()
-                            .xsmall()
-                            .selected_index(if self.markdown { 0 } else { 1 })
-                            .on_click(move |ix: &usize, _, cx| {
-                                if let Some(tab) = tab.upgrade() {
-                                    let md = *ix == 0;
-                                    tab.update(cx, |this, cx| this.set_sse_markdown(md, cx));
-                                }
+                        h_flex()
+                            .flex_none()
+                            .gap_1p5()
+                            .items_center()
+                            .when(mode == SseBodyMode::Text, |h| {
+                                h.child(
+                                    TabBar::new("sse-live-markdown-toggle")
+                                        .segmented()
+                                        .xsmall()
+                                        .selected_index(if self.markdown { 0 } else { 1 })
+                                        .on_click(move |ix: &usize, _, cx| {
+                                            if let Some(tab) = tab_md.upgrade() {
+                                                let md = *ix == 0;
+                                                tab.update(cx, |this, cx| {
+                                                    this.set_sse_markdown(md, cx)
+                                                });
+                                            }
+                                        })
+                                        .child(tr!("llm_view.render_mode"))
+                                        .child(tr!("llm_view.plain_mode")),
+                                )
                             })
-                            .child(tr!("response.markdown_mode"))
-                            .child(tr!("response.raw_mode")),
+                            .child(
+                                TabBar::new("sse-live-mode-toggle")
+                                    .segmented()
+                                    .xsmall()
+                                    .selected_index(live_mode_ix)
+                                    .on_click(move |ix: &usize, _, cx| {
+                                        if let Some(tab) = tab_mode.upgrade() {
+                                            let next = match *ix {
+                                                0 => SseBodyMode::Text,
+                                                1 => SseBodyMode::Advanced,
+                                                _ => SseBodyMode::Raw,
+                                            };
+                                            tab.update(cx, |this, cx| {
+                                                this.set_sse_live_mode(next, cx)
+                                            });
+                                        }
+                                    })
+                                    .child(tr!("llm_view.mode_concise"))
+                                    .child(tr!("llm_view.mode_advanced"))
+                                    .child(tr!("response.sse_mode_raw")),
+                            ),
                     ),
             )
-            .child(
-                div()
-                    .relative()
-                    .flex_1()
-                    .min_h_0()
-                    .w_full()
-                    .child(
-                        div()
-                            .id("sse-live-body")
-                            .debug_selector(|| "sse-live-body".into())
-                            .size_full()
-                            .min_w_0()
-                            .overflow_y_scroll()
-                            .track_scroll(&self.scroll)
-                            .p_3()
-                            .role(Role::Group)
-                            .aria_label(tr!("response.sse_live_aria"))
-                            .when(!render_md, |d| {
-                                d.font_family(cx.theme().mono_font_family.clone())
-                                    .text_size(cx.theme().mono_font_size)
-                            })
-                            .when(render_md, |d| d.text_sm())
-                            .when(empty, |d| {
-                                d.text_color(cx.theme().muted_foreground)
-                                    .child(tr!("response.waiting_first_byte"))
-                            })
-                            .when(!empty, |d| {
-                                if let Some(tv) = self.text_view.as_ref().filter(|_| render_md) {
-                                    d.child(TextView::new(tv).selectable(true))
-                                } else {
-                                    d.child(self.plain_text.clone())
-                                }
-                            }),
-                    )
-                    .child(Scrollbar::vertical(&self.scroll)),
-            )
+            .child(body)
     }
 }
 
@@ -767,7 +1264,10 @@ impl RequestTab {
             has_pretty,
             is_markdown,
             sse_done,
+            is_llm_sse,
             sse_text_mode,
+            is_llm_json,
+            llm_has_warning,
             banner,
             is_json,
             has_image,
@@ -782,6 +1282,17 @@ impl RequestTab {
                     .sse
                     .as_ref()
                     .is_some_and(|sse| self.effective_sse_mode(sse) == SseBodyMode::Text);
+                let llm_sse = view
+                    .sse
+                    .as_ref()
+                    .is_some_and(|sse| sse.report.has_any_llm_data());
+                let llm_json = view.llm_json.is_some();
+                let llm_warn = view
+                    .sse
+                    .as_ref()
+                    .map(|sse| sse.report.has_warning())
+                    .or_else(|| view.llm_json.as_ref().map(|j| j.report.has_warning()))
+                    .unwrap_or(false);
                 let is_svg = view.image.as_ref().is_some_and(|img| img.format.is_svg());
                 (
                     true,
@@ -791,7 +1302,10 @@ impl RequestTab {
                         && view.image.is_none()
                         && is_markdown_content_type(view.meta.content_type.as_deref()),
                     view.sse.is_some(),
+                    llm_sse,
                     sse_text,
+                    llm_json,
+                    llm_warn,
                     // 证书没问题时不打扰，只有体检出结果才挂横幅
                     cert.filter(|info| !info.is_trustworthy())
                         .and_then(|info| info.warnings.first().copied()),
@@ -804,6 +1318,9 @@ impl RequestTab {
                 )
             }
             _ => (
+                false,
+                false,
+                false,
                 false,
                 false,
                 false,
@@ -822,18 +1339,44 @@ impl RequestTab {
         let compact = self.is_response_compact();
         let narrow = self.is_response_narrow();
         let has_filter_expr = !self.filter.expression(cx).is_empty();
-        let show_filter_bar = is_json
+        let filter_eligible =
+            is_json && (!is_llm_json || self.llm_json_mode == LlmJsonMode::Source);
+        let show_filter_bar = filter_eligible
             && section == ResponseSection::Body
             && (!compact || self.filter_bar_expanded || has_filter_expr);
-        let show_compact_filter_toggle = compact && is_json && section == ResponseSection::Body;
+        let show_compact_filter_toggle =
+            compact && filter_eligible && section == ResponseSection::Body;
         let filter_bar = show_filter_bar.then(|| self.render_filter_bar(window, cx));
         let filter_output = (matches!(self.response, ResponseState::Done { .. })
+            && filter_eligible
             && section == ResponseSection::Body
             && matches!(
                 self.filter.status,
                 crate::state::response_filter::FilterStatus::Matches(_)
             ))
         .then(|| self.render_filter_output(window, cx));
+        let llm_alert_banner = if section == ResponseSection::Body {
+            match &self.response {
+                ResponseState::Done { view, .. } => {
+                    if let Some(sse) = &view.sse
+                        && sse.report.has_any_llm_data()
+                    {
+                        let report = sse.report.clone();
+                        let in_adv = self.effective_sse_mode(sse) == SseBodyMode::Advanced;
+                        llm_inspector::render_llm_alert_banner(&report, true, in_adv, cx)
+                    } else if let Some(llm_json) = &view.llm_json {
+                        let report = llm_json.report.clone();
+                        let in_adv = self.llm_json_mode == LlmJsonMode::Advanced;
+                        llm_inspector::render_llm_alert_banner(&report, false, in_adv, cx)
+                    } else {
+                        None
+                    }
+                }
+                _ => None,
+            }
+        } else {
+            None
+        };
         let ops_report = self.ops_report();
         // 页签随响应变：没有完成的响应就没有「高级信息」，没有启用操作时没有「操作」
         let sections = ResponseSection::visible(is_done, ops_report.is_some());
@@ -1158,8 +1701,101 @@ impl RequestTab {
                                     )
                                 }
                             })
-                            // 只有存在美化文本时才提供 Pretty/Raw(/Table) 切换（SSE 与 SVG 有独立段控）
-                            .when(has_pretty && !has_image && !sse_done, |h| {
+                            // Non-streaming LLM JSON: [Rendered | Plain Text] (in Concise) +
+                            // [Concise | Advanced | Pretty | Raw (| Table)]
+                            .when(is_llm_json && !sse_done, |h| {
+                                let selected = match self.llm_json_mode {
+                                    LlmJsonMode::Concise => 0,
+                                    LlmJsonMode::Advanced => 1,
+                                    LlmJsonMode::Source => {
+                                        if has_json_table && json_mode == JsonBodyMode::Table {
+                                            4
+                                        } else if self.pretty {
+                                            2
+                                        } else {
+                                            3
+                                        }
+                                    }
+                                };
+                                let adv_label: SharedString = if llm_has_warning {
+                                    format!("{} •", tr!("llm_view.mode_advanced")).into()
+                                } else {
+                                    tr!("llm_view.mode_advanced")
+                                };
+                                let mut bar = TabBar::new("llm-json-mode")
+                                    .segmented()
+                                    .xsmall()
+                                    .selected_index(selected)
+                                    .on_click(cx.listener(
+                                        |this, ix: &usize, window, cx| match *ix {
+                                            0 => this.set_llm_json_mode(
+                                                LlmJsonMode::Concise,
+                                                window,
+                                                cx,
+                                            ),
+                                            1 => this.set_llm_json_mode(
+                                                LlmJsonMode::Advanced,
+                                                window,
+                                                cx,
+                                            ),
+                                            4 => {
+                                                this.set_llm_json_mode(
+                                                    LlmJsonMode::Source,
+                                                    window,
+                                                    cx,
+                                                );
+                                                this.set_json_mode(JsonBodyMode::Table, window, cx);
+                                            }
+                                            other => {
+                                                this.set_llm_json_mode(
+                                                    LlmJsonMode::Source,
+                                                    window,
+                                                    cx,
+                                                );
+                                                this.set_json_mode(JsonBodyMode::Text, window, cx);
+                                                this.set_pretty(other == 2, window, cx);
+                                            }
+                                        },
+                                    ))
+                                    .child(tr!("llm_view.mode_concise"))
+                                    .child(adv_label)
+                                    .child(tr!("llm_view.source_pretty"))
+                                    .child(tr!("llm_view.source_raw"));
+                                if has_json_table {
+                                    bar = bar.child(tr!("llm_view.source_table"));
+                                }
+                                h.child(
+                                    h_flex()
+                                        .gap_1p5()
+                                        .items_center()
+                                        .when(self.llm_json_mode == LlmJsonMode::Concise, |inner| {
+                                            inner.child(
+                                                TabBar::new("llm-json-markdown-toggle")
+                                                    .segmented()
+                                                    .xsmall()
+                                                    .selected_index(if self.sse_markdown {
+                                                        0
+                                                    } else {
+                                                        1
+                                                    })
+                                                    .on_click(cx.listener(
+                                                        |this, ix: &usize, window, cx| {
+                                                            this.set_done_sse_markdown(
+                                                                *ix == 0,
+                                                                window,
+                                                                cx,
+                                                            );
+                                                        },
+                                                    ))
+                                                    .child(tr!("llm_view.render_mode"))
+                                                    .child(tr!("llm_view.plain_mode")),
+                                            )
+                                        })
+                                        .child(bar),
+                                )
+                            })
+                            // 只有存在美化文本时才提供 Pretty/Raw(/Table) 切换（SSE、SVG 与 LLM JSON 有独立段控）
+                            .when(has_pretty && !has_image && !sse_done && !is_llm_json, |h| {
                                 let formatting =
                                     self.is_pretty_formatting() || self.is_json_table_loading();
                                 let selected = if has_json_table && json_mode == JsonBodyMode::Table
@@ -1219,6 +1855,48 @@ impl RequestTab {
                                 )
                             })
                             .when(sse_done, |h| {
+                                let sse_bar = if is_llm_sse {
+                                    let adv_label: SharedString = if llm_has_warning {
+                                        format!("{} •", tr!("llm_view.mode_advanced")).into()
+                                    } else {
+                                        tr!("llm_view.mode_advanced")
+                                    };
+                                    TabBar::new("sse-mode")
+                                        .segmented()
+                                        .xsmall()
+                                        .selected_index(self.sse_mode.index())
+                                        .on_click(cx.listener(|this, ix: &usize, window, cx| {
+                                            this.set_sse_mode(
+                                                SseBodyMode::from_index(*ix),
+                                                window,
+                                                cx,
+                                            )
+                                        }))
+                                        .child(SseBodyMode::Text.label())
+                                        .child(adv_label)
+                                        .child(SseBodyMode::Events.label())
+                                        .child(SseBodyMode::Raw.label())
+                                } else {
+                                    let non_llm_ix = if self.sse_mode == SseBodyMode::Raw {
+                                        1
+                                    } else {
+                                        0
+                                    };
+                                    TabBar::new("sse-mode")
+                                        .segmented()
+                                        .xsmall()
+                                        .selected_index(non_llm_ix)
+                                        .on_click(cx.listener(|this, ix: &usize, window, cx| {
+                                            let next = if *ix == 1 {
+                                                SseBodyMode::Raw
+                                            } else {
+                                                SseBodyMode::Events
+                                            };
+                                            this.set_sse_mode(next, window, cx)
+                                        }))
+                                        .child(tr!("response.sse_mode_events"))
+                                        .child(tr!("response.sse_mode_raw"))
+                                };
                                 h.child(
                                     h_flex()
                                         .gap_1p5()
@@ -1242,28 +1920,11 @@ impl RequestTab {
                                                             );
                                                         },
                                                     ))
-                                                    .child(tr!("response.markdown_mode"))
-                                                    .child(tr!("response.raw_mode")),
+                                                    .child(tr!("llm_view.render_mode"))
+                                                    .child(tr!("llm_view.plain_mode")),
                                             )
                                         })
-                                        .child(
-                                            TabBar::new("sse-mode")
-                                                .segmented()
-                                                .xsmall()
-                                                .selected_index(self.sse_mode.index())
-                                                .on_click(cx.listener(
-                                                    |this, ix: &usize, window, cx| {
-                                                        this.set_sse_mode(
-                                                            SseBodyMode::from_index(*ix),
-                                                            window,
-                                                            cx,
-                                                        )
-                                                    },
-                                                ))
-                                                .children(
-                                                    SseBodyMode::ALL.iter().map(|m| m.label()),
-                                                ),
-                                        ),
+                                        .child(sse_bar),
                                 )
                             }),
                     ),
@@ -1280,6 +1941,7 @@ impl RequestTab {
             .when_some(banner, |v, warning| {
                 v.child(self.render_certificate_banner(warning, cx))
             })
+            .when_some(llm_alert_banner, |v, alert| v.child(alert))
             // JSON 响应的 Body 页才有过滤条；表达式为空时它只是一行输入框
             .when_some(filter_bar, |v, bar| v.child(bar))
             .child(div().flex_1().min_h_0().child(self.render_response_body(
@@ -1567,29 +2229,73 @@ impl RequestTab {
         }
     }
 
-    /// SSE 响应完成后的 Body 区：统计条 + 按 `sse_mode` 分派的三视图。
+    /// Completed SSE Body view: Concise (answer only), Advanced (left directory + split blocks),
+    /// Events (with optional LLM category filter chips), or Raw wire payload.
     fn render_sse_body(
         &self,
         view: &ResponseView,
         sse: &SseView,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let content = match self.effective_sse_mode(sse) {
-            SseBodyMode::Events => {
-                render_sse_events(sse.events.clone(), sse.longest_event, &self.body_scroll, cx)
+        match self.effective_sse_mode(sse) {
+            SseBodyMode::Text if sse.report.has_any_llm_data() => {
+                let top_bar = llm_inspector::render_llm_concise_bar(
+                    &sse.report,
+                    view.meta.ttfb,
+                    self.llm_parse_think_tags_cached,
+                    true,
+                    cx,
+                );
+                let content = match self.current_doc(view) {
+                    Some(doc) if doc.doc.line_count() > 0 => {
+                        self.render_prepared_doc(doc, "sse-md", cx)
+                    }
+                    _ => llm_inspector::render_llm_empty_answer_card(
+                        &sse.report,
+                        self.llm_parse_think_tags_cached,
+                        true,
+                        cx,
+                    ),
+                };
+                v_flex()
+                    .size_full()
+                    .min_h_0()
+                    .child(top_bar)
+                    .child(div().flex_1().min_h_0().child(content))
                     .into_any_element()
             }
-            // Text / Raw：与普通响应一样按档位分派（current_doc 已按模式选好文档）
-            _ => match self.current_doc(view) {
-                Some(doc) => self.render_prepared_doc(doc, "sse-md", cx),
-                None => empty_state(tr!("response.empty_body"), cx),
-            },
-        };
-        v_flex()
-            .size_full()
-            .child(self.render_sse_stats(view, sse, cx))
-            .child(div().flex_1().min_h_0().child(content))
-            .into_any_element()
+            SseBodyMode::Advanced => {
+                llm_inspector::render_llm_advanced_view(self, &sse.report, view.meta.ttfb, cx)
+            }
+            SseBodyMode::Events => {
+                let filtered =
+                    llm_inspector::prepare_filtered_sse_events(sse, self.llm_adv.event_filter, cx);
+                v_flex()
+                    .size_full()
+                    .min_h_0()
+                    .child(self.render_sse_stats(view, sse, cx))
+                    .when_some(filtered.filter_bar, |v, bar| v.child(bar))
+                    .child(div().flex_1().min_h_0().child(render_sse_events(
+                        filtered.rows,
+                        filtered.longest,
+                        &self.body_scroll,
+                        cx,
+                    )))
+                    .into_any_element()
+            }
+            _ => {
+                let content = match self.current_doc(view) {
+                    Some(doc) => self.render_prepared_doc(doc, "sse-md", cx),
+                    None => empty_state(tr!("response.empty_body"), cx),
+                };
+                v_flex()
+                    .size_full()
+                    .min_h_0()
+                    .child(self.render_sse_stats(view, sse, cx))
+                    .child(div().flex_1().min_h_0().child(content))
+                    .into_any_element()
+            }
+        }
     }
 
     /// SSE 统计条：TTFT、事件数、token 用量与生成速率。
@@ -1645,9 +2351,49 @@ impl RequestTab {
         filter_output: Option<AnyElement>,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        // SSE 响应整块换成 统计条 + 三视图
+        // SSE 响应整块换成 统计条 + 视图
         if let Some(sse) = &view.sse {
             return self.render_sse_body(view, sse, cx);
+        }
+        // Recognized non-streaming LLM JSON: Concise or Advanced structured views
+        if let Some(llm_json) = &view.llm_json {
+            match self.llm_json_mode {
+                LlmJsonMode::Concise => {
+                    let top_bar = llm_inspector::render_llm_concise_bar(
+                        &llm_json.report,
+                        view.meta.ttfb,
+                        self.llm_parse_think_tags_cached,
+                        false,
+                        cx,
+                    );
+                    let content = match self.current_doc(view) {
+                        Some(doc) if doc.doc.line_count() > 0 => {
+                            self.render_prepared_doc(doc, "llm-json-md", cx)
+                        }
+                        _ => llm_inspector::render_llm_empty_answer_card(
+                            &llm_json.report,
+                            self.llm_parse_think_tags_cached,
+                            false,
+                            cx,
+                        ),
+                    };
+                    return v_flex()
+                        .size_full()
+                        .min_h_0()
+                        .child(top_bar)
+                        .child(div().flex_1().min_h_0().child(content))
+                        .into_any_element();
+                }
+                LlmJsonMode::Advanced => {
+                    return llm_inspector::render_llm_advanced_view(
+                        self,
+                        &llm_json.report,
+                        view.meta.ttfb,
+                        cx,
+                    );
+                }
+                LlmJsonMode::Source => {}
+            }
         }
         if let Some(output) = filter_output {
             return output;

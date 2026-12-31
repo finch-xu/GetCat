@@ -18,6 +18,7 @@ pub mod grpc_view;
 pub mod import_sheet;
 pub mod kind_menu;
 pub mod kv_table;
+pub mod llm_inspector;
 pub mod mcp_server_sheet;
 pub mod mcp_view;
 pub mod mock_proxy_sheet;
