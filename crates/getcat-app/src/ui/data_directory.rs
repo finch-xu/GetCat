@@ -24,6 +24,7 @@ fn path_row(label: SharedString, path: Option<&Path>, cx: &App) -> AnyElement {
         .justify_between()
         .child(
             v_flex()
+                .flex_1()
                 .min_w_0()
                 .gap_0p5()
                 .child(div().text_sm().child(label))
@@ -44,6 +45,7 @@ fn path_row(label: SharedString, path: Option<&Path>, cx: &App) -> AnyElement {
             Button::new(id)
                 .outline()
                 .small()
+                .flex_none()
                 .label(if cfg!(target_os = "macos") {
                     tr!("settings.reveal_finder")
                 } else {

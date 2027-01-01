@@ -30,6 +30,7 @@ use gpui_kit::component::{
     tab::TabBar,
     tag::Tag,
     text::TextView,
+    tooltip::Tooltip,
     v_flex,
 };
 use gpui_kit::prelude::FluentBuilder as _;
@@ -62,6 +63,22 @@ use crate::ui::third_party;
 const DIALOG_WIDTH: f32 = 800.;
 const CONTENT_HEIGHT: f32 = 540.;
 const LEFT_NAV_WIDTH: f32 = 160.;
+/// Extra right padding for scrollable content areas so the gap between cards and the
+/// overlay vertical scrollbar thumb (`4px` inset + `6..8px` thumb width in `gpui-base`)
+/// stays balanced with the left padding.
+pub(crate) const SCROLLBAR_RIGHT_RESERVE: f32 = 12.;
+
+/// Inner corner radius for the left sidebar inside the outer `border_1` + `radius_lg` frame.
+fn sidebar_inner_radius(outer_radius: gpui_kit::Pixels) -> gpui_kit::Pixels {
+    (outer_radius - px(1.)).max(px(0.))
+}
+
+/// Left and right padding for scrollable Settings pages (`pl` matches header `px_5`,
+/// while `pr` adds [`SCROLLBAR_RIGHT_RESERVE`] for the overlay vertical scrollbar).
+fn scroll_content_paddings(rem_size: gpui_kit::Pixels) -> (gpui_kit::Pixels, gpui_kit::Pixels) {
+    let left = rem_size * 1.25;
+    (left, left + px(SCROLLBAR_RIGHT_RESERVE))
+}
 /// 「关于」页的 logo 边长：位图资产是 512 px 见方，这里按对话框排版取值（同上，几何例外）。
 const LOGO_SIZE: f32 = 44.;
 
@@ -529,11 +546,18 @@ impl SettingsDialogView {
                 })
         });
 
+        // GPUI's `overflow_hidden` clips to a rectangular `ContentMask` rather than
+        // rounded corners, so the sidebar background must match the parent's inner
+        // corner radius (`radius_lg - 1px` border) to prevent square corners bleeding out.
+        let inner_radius = sidebar_inner_radius(cx.theme().radius_lg);
+
         v_flex()
             .id("settings-left-nav")
             .w(px(LEFT_NAV_WIDTH))
             .flex_none()
             .h_full()
+            .rounded_tl(inner_radius)
+            .rounded_bl(inner_radius)
             .border_r_1()
             .border_color(border)
             .bg(cx.theme().sidebar)
@@ -610,6 +634,7 @@ impl Render for SettingsDialogView {
                 for (ix, group) in groups.into_iter().enumerate() {
                     group_views.push(render_group_card(ix, group, window, cx));
                 }
+                let (pad_left, pad_right) = scroll_content_paddings(window.rem_size());
                 div()
                     .relative()
                     .flex_1()
@@ -622,7 +647,8 @@ impl Render for SettingsDialogView {
                             .min_w_0()
                             .overflow_y_scroll()
                             .track_scroll(&self.content_scroll)
-                            .px_5()
+                            .pl(pad_left)
+                            .pr(pad_right)
                             .py_4()
                             .gap_4()
                             .children(group_views),
@@ -2334,72 +2360,87 @@ fn mcp_server_group(workspace: WeakEntity<Workspace>) -> GroupSpec {
             ),
             move |_, cx| {
                 let (cli_cmd, cli_found) = crate::ui::mcp_server_sheet::detect_cli_command();
-                let muted = cx.theme().muted_foreground;
-                let status_color = if cli_found {
-                    cx.theme().success
-                } else {
-                    cx.theme().warning
-                };
-                let status_text = if cli_found {
-                    tr!("settings.mcp_server_cli_found", command = cli_cmd)
-                } else {
-                    tr!("settings.mcp_server_cli_missing")
-                };
-                let workspace = workspace.clone();
-
-                h_flex()
-                    .w_full()
-                    .p_3p5()
-                    .gap_3()
-                    .items_center()
-                    .justify_between()
-                    .flex_wrap()
-                    .child(
-                        v_flex()
-                            .flex_1()
-                            .min_w_0()
-                            .gap_1()
-                            .child(
-                                h_flex()
-                                    .gap_2()
-                                    .items_center()
-                                    .child(
-                                        div()
-                                            .size_1p5()
-                                            .flex_none()
-                                            .rounded_full_style(cx)
-                                            .bg(status_color),
-                                    )
-                                    .child(
-                                        div()
-                                            .text_xs()
-                                            .text_color(cx.theme().foreground)
-                                            .child(status_text),
-                                    ),
-                            )
-                            .child(
-                                div()
-                                    .text_xs()
-                                    .text_color(muted)
-                                    .child(tr!("settings.mcp_server_readonly_hint")),
-                            ),
-                    )
-                    .child(
-                        Button::new("settings-open-mcp-drawer")
-                            .outline()
-                            .small()
-                            .flex_none()
-                            .accessibility_label(tr!("settings.mcp_server_open"))
-                            .label(tr!("settings.mcp_server_open"))
-                            .on_click(move |_, window, cx| {
-                                window.close_dialog(cx);
-                                let _ = workspace
-                                    .update(cx, |ws, cx| ws.open_mcp_server_drawer(window, cx));
-                            }),
-                    )
-                    .into_any_element()
+                render_mcp_server_row(cli_cmd, cli_found, workspace.clone(), cx).into_any_element()
             },
         ))
+}
+
+fn render_mcp_server_row(
+    cli_cmd: String,
+    cli_found: bool,
+    workspace: WeakEntity<Workspace>,
+    cx: &App,
+) -> gpui_kit::Div {
+    let muted = cx.theme().muted_foreground;
+    let status_color = if cli_found {
+        cx.theme().success
+    } else {
+        cx.theme().warning
+    };
+    let status_text = if cli_found {
+        tr!("settings.mcp_server_cli_found", command = cli_cmd)
+    } else {
+        tr!("settings.mcp_server_cli_missing")
+    };
+    let status_tip = status_text.clone();
+
+    h_flex()
+        .w_full()
+        .p_3p5()
+        .gap_3()
+        .items_center()
+        .justify_between()
+        .child(
+            v_flex()
+                .flex_1()
+                .min_w_0()
+                .gap_1()
+                .child(
+                    h_flex()
+                        .w_full()
+                        .min_w_0()
+                        .gap_2()
+                        .items_center()
+                        .child(
+                            div()
+                                .size_1p5()
+                                .flex_none()
+                                .rounded_full_style(cx)
+                                .bg(status_color),
+                        )
+                        .child(
+                            div()
+                                .id("settings-mcp-cli-status")
+                                .flex_1()
+                                .min_w_0()
+                                .truncate()
+                                .text_xs()
+                                .text_color(cx.theme().foreground)
+                                .tooltip(move |window, cx| {
+                                    Tooltip::new(status_tip.clone()).build(window, cx)
+                                })
+                                .child(status_text),
+                        ),
+                )
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(muted)
+                        .child(tr!("settings.mcp_server_readonly_hint")),
+                ),
+        )
+        .child(
+            Button::new("settings-open-mcp-drawer")
+                .outline()
+                .small()
+                .flex_none()
+                .accessibility_label(tr!("settings.mcp_server_open"))
+                .label(tr!("settings.mcp_server_open"))
+                .on_click(move |_, window, cx| {
+                    window.close_dialog(cx);
+                    let _ = workspace.update(cx, |ws, cx| ws.open_mcp_server_drawer(window, cx));
+                }),
+        )
 }
 
 fn external_secrets_group() -> GroupSpec {
@@ -4059,5 +4100,88 @@ mod tests {
                 });
             }
         }
+    }
+
+    #[gpui_kit::test]
+    fn settings_mcp_long_path_does_not_overlap_button_and_layout_metrics_stay_balanced(
+        cx: &mut TestAppContext,
+    ) {
+        let _locale = crate::i18n::locale_test_lock();
+        let previous = rust_i18n::locale().to_string();
+        rust_i18n::set_locale("zh-CN");
+
+        cx.update(|cx| {
+            crate::i18n::init();
+            gpui_kit::init(cx);
+            crate::theme::install(cx);
+            crate::bridge::init(cx);
+            settings::install(cx, None);
+        });
+
+        assert_eq!(sidebar_inner_radius(px(14.)), px(13.));
+        assert_eq!(sidebar_inner_radius(px(0.)), px(0.));
+        assert_eq!(
+            scroll_content_paddings(px(16.)),
+            (px(20.), px(20. + SCROLLBAR_RIGHT_RESERVE))
+        );
+
+        struct McpRowHarness {
+            row_width: gpui_kit::Pixels,
+            captured: Rc<std::cell::RefCell<Vec<gpui_kit::Bounds<gpui_kit::Pixels>>>>,
+        }
+
+        impl Render for McpRowHarness {
+            fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+                let captured = self.captured.clone();
+                div().w(self.row_width).child(
+                    render_mcp_server_row(
+                        r"C:\Users\ouyangwei\AppData\Local\Programs\GetCat\getcat-cli.exe"
+                            .to_string(),
+                        true,
+                        WeakEntity::new_invalid(),
+                        cx,
+                    )
+                    .on_children_prepainted(move |bounds, _, _| {
+                        *captured.borrow_mut() = bounds;
+                    }),
+                )
+            }
+        }
+
+        let child_bounds: Rc<std::cell::RefCell<Vec<gpui_kit::Bounds<gpui_kit::Pixels>>>> =
+            Rc::new(std::cell::RefCell::new(Vec::new()));
+        let row_width = px(540.);
+        let captured = child_bounds.clone();
+        let (harness, vcx) = cx.add_window_view(|_, _| McpRowHarness {
+            row_width,
+            captured,
+        });
+        vcx.draw(
+            point(px(0.), px(0.)),
+            size(row_width, px(120.)),
+            move |_, _| harness.clone().into_any_element(),
+        );
+
+        let bounds = child_bounds.borrow();
+        assert_eq!(
+            bounds.len(),
+            2,
+            "MCP server row must have text col + button"
+        );
+        let (text_col, button) = (bounds[0], bounds[1]);
+        assert!(
+            text_col.right() <= button.left(),
+            "long CLI path column ({:?}) overlapped MCP button ({:?})",
+            text_col,
+            button
+        );
+        assert!(
+            button.right() <= row_width,
+            "MCP button ({:?}) overflowed row width ({:?})",
+            button,
+            row_width
+        );
+
+        rust_i18n::set_locale(&previous);
     }
 }

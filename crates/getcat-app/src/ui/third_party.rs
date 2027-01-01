@@ -23,6 +23,7 @@ use gpui_kit::{
 };
 
 use crate::i18n::tr;
+use crate::ui::settings_dialog::SCROLLBAR_RIGHT_RESERVE;
 
 /// Apache License 2.0 原文。
 pub const APP_LICENSE_TEXT: &str = include_str!("../../../../LICENSE");
@@ -146,6 +147,7 @@ pub fn render_app_license_view(
 ) -> AnyElement {
     let border = cx.theme().border;
     let muted = cx.theme().muted_foreground;
+    let pad_x = px(20. * crate::theme::ui_scale(cx));
 
     v_flex()
         .size_full()
@@ -197,7 +199,8 @@ pub fn render_app_license_view(
                         .min_w_0()
                         .overflow_y_scroll()
                         .track_scroll(scroll)
-                        .px_5()
+                        .pl(pad_x)
+                        .pr(pad_x + px(SCROLLBAR_RIGHT_RESERVE))
                         .py_4()
                         .font_family(cx.theme().mono_font_family.clone())
                         .text_xs()
@@ -241,6 +244,7 @@ pub fn render_third_party_view(
         let indices_for_list = indices.clone();
         let mono_for_list = mono.clone();
         let row_height = (THIRD_PARTY_ROW_HEIGHT * crate::theme::ui_scale(cx)).round();
+        let row_pad_x = px(16. * crate::theme::ui_scale(cx));
         let list = uniform_list("third-party-list", shown, move |range, _window, _cx| {
             range
                 .map(|row_ix| {
@@ -252,7 +256,8 @@ pub fn render_third_party_view(
                         .id(("tp-row", row_ix))
                         .w_full()
                         .h(px(row_height))
-                        .px_4()
+                        .pl(row_pad_x)
+                        .pr(row_pad_x + px(SCROLLBAR_RIGHT_RESERVE))
                         .gap_3()
                         .items_center()
                         .justify_between()
