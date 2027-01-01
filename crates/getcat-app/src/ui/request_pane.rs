@@ -6,8 +6,8 @@ use getcat_core::folders::effective::{
 use getcat_core::graphql::{GraphQlOpKind, extract_operations};
 use getcat_core::http::{DEFAULT_HEADERS, default_header_enabled};
 use getcat_core::model::{
-    AuthConfig, HttpVersionPref, LlmContentMode, LlmViewMode, RawFormat, RequestOptions,
-    TlsVersionPref,
+    AuthConfig, DnsMode, HttpVersionPref, LlmContentMode, LlmViewMode, RawFormat,
+    RequestDnsOverride, RequestOptions, TlsVersionPref,
 };
 use gpui_kit::base::actions::Cancel;
 use gpui_kit::component::{
@@ -34,6 +34,7 @@ use crate::i18n::tr;
 use crate::state::graphql::SchemaStatus;
 use crate::state::request_tab::{BodyMode, RequestSection, RequestTab, ScriptPhase};
 use crate::state::{collections, settings, workspaces};
+use crate::ui::dns_editor::DnsConfigEditor;
 use crate::ui::kv_table::{DEFAULT_COLUMN_FRACTIONS, TABLE_SIZE};
 use crate::ui::{format_bytes, section_label, snippets_dropdown_button};
 
@@ -1919,6 +1920,44 @@ impl RequestTab {
                 })
             });
 
+        let weak_tab_dns_read = cx.entity().downgrade();
+        let weak_tab_dns_write = cx.entity().downgrade();
+        let initial_req_dns = options.dns.resolve_against(&global.dns);
+        let req_dns_editor =
+            window.use_keyed_state(("req-settings-dns-editor", entity_id), cx, |window, cx| {
+                DnsConfigEditor::new(
+                    "req-dns",
+                    initial_req_dns,
+                    false,
+                    move |cx| {
+                        weak_tab_dns_read
+                            .upgrade()
+                            .map(|t| {
+                                let opt = &t.read(cx).options.dns;
+                                opt.resolve_against(&settings::current(cx).request.dns)
+                            })
+                            .unwrap_or_default()
+                    },
+                    move |next_dns, cx| {
+                        if let Some(tab) = weak_tab_dns_write.upgrade() {
+                            tab.update(cx, |t, cx| {
+                                let mut next = t.options.clone();
+                                next.dns = RequestDnsOverride::Custom {
+                                    servers: next_dns.servers,
+                                    strategy: next_dns.strategy,
+                                    ip_strategy: next_dns.ip_strategy,
+                                    timeout_ms: next_dns.timeout_ms,
+                                    cache_enabled: next_dns.cache_enabled,
+                                };
+                                t.set_options(next, cx);
+                            });
+                        }
+                    },
+                    window,
+                    cx,
+                )
+            });
+
         let row = |title: SharedString, desc: SharedString, control: AnyElement| {
             h_flex()
                 .w_full()
@@ -2138,6 +2177,52 @@ impl RequestTab {
                     .child(Tab::new().label(tr!("llm_view.view_advanced"))),
             );
 
+        let dns_global_desc: SharedString = match global.dns.mode {
+            DnsMode::System => tr!("dns.req_desc_global_system"),
+            DnsMode::Custom => {
+                let enabled_count = global.dns.servers.iter().filter(|s| s.enabled).count();
+                tr!("dns.req_desc_global_custom", count = enabled_count)
+            }
+        };
+        let dns_global_seed = global.dns.clone();
+        let dns_mode_tabs = div()
+            .id("req-settings-dns-mode")
+            .role(Role::Group)
+            .aria_label(tr!("dns.mode"))
+            .child(
+                TabBar::new("req-settings-dns-mode-tabs")
+                    .segmented()
+                    .xsmall()
+                    .selected_index(options.dns.mode_index())
+                    .on_click(cx.listener(move |this, ix: &usize, _, cx| {
+                        let next_dns = match ix {
+                            1 => RequestDnsOverride::System,
+                            2 => match &this.options.dns {
+                                RequestDnsOverride::Custom { .. } => this.options.dns.clone(),
+                                _ => RequestDnsOverride::custom_from(&dns_global_seed),
+                            },
+                            _ => RequestDnsOverride::FollowGlobal,
+                        };
+                        let mut next = this.options.clone();
+                        next.dns = next_dns;
+                        this.set_options(next, cx);
+                    }))
+                    .child(Tab::new().label(tr!("dns.mode_follow_global")))
+                    .child(Tab::new().label(tr!("dns.mode_system")))
+                    .child(Tab::new().label(tr!("dns.mode_custom"))),
+            );
+        let mut dns_card_items = vec![
+            row(
+                tr!("dns.mode"),
+                dns_global_desc,
+                dns_mode_tabs.into_any_element(),
+            )
+            .into_any_element(),
+        ];
+        if matches!(options.dns, RequestDnsOverride::Custom { .. }) {
+            dns_card_items.push(div().pt_1().child(req_dns_editor).into_any_element());
+        }
+
         v_flex()
             .gap_3()
             .pb_4()
@@ -2251,6 +2336,7 @@ impl RequestTab {
                     .into_any_element(),
                 ],
             ))
+            .child(group_card(tr!("dns.settings_title"), dns_card_items))
             .child(group_card(
                 tr!("request_settings.group_redirects"),
                 vec![

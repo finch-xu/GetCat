@@ -12,7 +12,7 @@ mod wizard;
 
 use std::path::Path;
 
-use getcat_core::model::{ProxyMode, Ulid};
+use getcat_core::model::{DnsMode, ProxyMode, Ulid};
 use getcat_core::sync::engine::RemoteProbeResult;
 use getcat_core::sync::{S3ProviderPreset, SyncConfig, SyncTriggerMode};
 use getcat_core::workspace::{
@@ -445,6 +445,8 @@ pub(super) struct WorkspacesDialogView {
     pub(super) override_proxy_mode: Option<ProxyMode>,
     pub(super) override_proxy_url: Entity<InputState>,
     pub(super) override_no_proxy: Entity<InputState>,
+    pub(super) override_dns_mode: Option<DnsMode>,
+    pub(super) override_dns_servers: Entity<InputState>,
     pub(super) override_verify_tls: Option<bool>,
     pub(super) override_timeout: Entity<InputState>,
 
@@ -534,6 +536,9 @@ impl WorkspacesDialogView {
         });
         let override_no_proxy =
             cx.new(|cx| InputState::new(window, cx).placeholder("localhost, 127.0.0.1, .internal"));
+        let override_dns_servers = cx.new(|cx| {
+            InputState::new(window, cx).placeholder(tr!("dns.ws_override_servers_placeholder"))
+        });
         let override_timeout = cx.new(|cx| {
             InputState::new(window, cx).placeholder(tr!("workspaces.overrides_timeout_placeholder"))
         });
@@ -571,6 +576,10 @@ impl WorkspacesDialogView {
                     (
                         &this.override_proxy_url,
                         "workspaces.overrides_proxy_placeholder",
+                    ),
+                    (
+                        &this.override_dns_servers,
+                        "dns.ws_override_servers_placeholder",
                     ),
                     (
                         &this.override_timeout,
@@ -624,6 +633,8 @@ impl WorkspacesDialogView {
             override_proxy_mode: None,
             override_proxy_url,
             override_no_proxy,
+            override_dns_mode: None,
+            override_dns_servers,
             override_verify_tls: None,
             override_timeout,
             notice: None,
@@ -813,6 +824,22 @@ impl WorkspacesDialogView {
                 window,
                 cx,
             )
+        });
+        self.override_dns_mode = ov.dns.as_ref().map(|d| d.mode);
+        self.override_dns_servers.update(cx, |s, cx| {
+            let joined = ov
+                .dns
+                .as_ref()
+                .map(|d| {
+                    d.servers
+                        .iter()
+                        .filter(|srv| srv.enabled)
+                        .map(|srv| srv.address.as_str())
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                })
+                .unwrap_or_default();
+            s.set_value(joined, window, cx)
         });
         self.override_verify_tls = ov.verify_tls;
         self.override_timeout.update(cx, |s, cx| {

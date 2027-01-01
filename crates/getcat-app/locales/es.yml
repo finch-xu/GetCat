@@ -1471,6 +1471,19 @@ adv:
   protocol: Protocolo
   redirect_chain: Cadena de redirecciones
   diagnostics_title: Diagnóstico de respuesta
+  dns: DNS
+  dns_resolved_ips: IP resueltas
+  dns_system: DNS del sistema
+  dns_system_configured: "Configurado por el SO: %{servers}"
+  dns_system_tooltip: Resuelto por el solucionador nativo del sistema (getaddrinfo). Las API del SO no indican si la respuesta provino de /etc/hosts, de la caché del sistema o de un servidor DNS específico.
+  dns_static_override: Anulación estática
+  dns_proxy_remote: Resuelto por el proxy
+  dns_direct_ip: IP directa (sin consulta DNS)
+  dns_unix_socket: Socket Unix (sin consulta DNS)
+  dns_cached_tag: En caché
+  dns_ttl: "TTL %{secs}s"
+  dns_fallback_note: "Alternativa tras fallo: %{attempts}"
+  dns_earlier_connection: Esta solicitud reutilizó una conexión; la información DNS anterior corresponde a la resolución inicial.
 security:
   title: Seguridad de la conexión
   tls_version: Versión de TLS
@@ -3050,3 +3063,57 @@ llm_view:
   source_pretty: Pretty
   source_raw: Raw
   source_table: Tabla
+dns:
+  title: DNS
+  settings_title: Resolución DNS
+  settings_desc: Anula el DNS del sistema con servidores personalizados UDP, TCP, DoT (TLS), DoH (HTTPS), DoQ (QUIC) o DoH3. Las anulaciones estáticas inferiores siguen teniendo prioridad.
+  mode: Modo de resolución
+  mode_system: Sistema
+  mode_custom: Personalizado
+  mode_follow_global: Seguir global
+  system_hint_servers: "DNS configurado en el SO: %{servers}"
+  system_hint_empty: Usa el solucionador nativo del sistema operativo (getaddrinfo).
+  servers_empty: No hay servidores DNS personalizados configurados. Agrega uno abajo o elige un ajuste preestablecido.
+  address_placeholder: "p. ej. 1.1.1.1, tls://dns.google, https://dns.google/dns-query, quic://dns.adguard-dns.com"
+  address_aria: Dirección del servidor DNS
+  bootstrap_placeholder: IP bootstrap (opcional)
+  bootstrap_aria: Dirección IP bootstrap opcional
+  bootstrap_tag: "Bootstrap: %{ip}"
+  add_server: Agregar
+  presets: Preajustes
+  presets_aria: Agregar servidor DNS público preestablecido
+  toggle_server_aria: "Activar o desactivar el servidor DNS %{server}"
+  move_up_aria: "Subir el servidor DNS %{server}"
+  move_down_aria: "Bajar el servidor DNS %{server}"
+  remove_server_aria: "Eliminar el servidor DNS %{server}"
+  invalid_server: "Servidor DNS no válido: %{error}"
+  variable_tag: Var
+  invalid_tag: No válido
+  strategy: Estrategia de consulta
+  strategy_sequential: Secuencial (conmutación)
+  strategy_concurrent: Concurrente (más rápido)
+  ip_family: Familia IP
+  ip_dual: Automático
+  ip_v4_only: Solo IPv4
+  ip_v6_only: Solo IPv6
+  ip_v4_first: IPv4 primero
+  ip_v6_first: IPv6 primero
+  timeout_ms: Tiempo de espera (ms)
+  cache_enabled: Caché DNS
+  clear_cache: Limpiar caché
+  clear_cache_aria: Limpiar la caché DNS en memoria
+  test_domain_placeholder: Dominio a probar (p. ej. example.com)
+  test_domain_aria: Dominio para la prueba DNS
+  test_button: Probar DNS
+  test_running: Probando…
+  test_ok: "%{proto} %{server} → %{ips} (%{ms})"
+  test_ok_ttl: "%{proto} %{server} → %{ips} (%{ms}, TTL %{ttl}s)"
+  test_failed: "Error en la prueba: %{error}"
+  req_desc_global_system: "Predeterminado global: DNS del sistema"
+  req_desc_global_custom: "Predeterminado global: Personalizado (%{count} servidores)"
+  popover_custom_hint: Edita los servidores DNS personalizados en la configuración de la solicitud
+  ws_summary_system: "DNS: Sistema (%{source})"
+  ws_summary_custom: "DNS: Personalizado (%{count}) (%{source})"
+  ws_override_mode: Anulación DNS
+  ws_override_servers: Servidores DNS personalizados
+  ws_override_servers_placeholder: "URI separadas por comas, p. ej. https://1.1.1.1/dns-query, 8.8.8.8"

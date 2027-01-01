@@ -4,7 +4,8 @@
 //! 触发按钮平时显示协议（与旧的版本下拉同位置），有非默认选项时多一个小圆点提醒。
 
 use getcat_core::model::{
-    HttpVersionPref, LlmContentMode, LlmViewMode, RequestOptions, TlsVersionPref,
+    DnsMode, HttpVersionPref, LlmContentMode, LlmViewMode, RequestDnsOverride, RequestOptions,
+    TlsVersionPref,
 };
 use gpui_kit::component::{
     ActiveTheme, Disableable as _, Icon, Sizable as _,
@@ -305,6 +306,55 @@ fn render_content(tab: &WeakEntity<RequestTab>, window: &mut Window, cx: &mut Ap
             )
     };
 
+    let dns_quick = {
+        let tab = tab.clone();
+        let global_dns = crate::state::settings::current(cx).request.dns.clone();
+        let dns_summary: SharedString = match &options.dns {
+            RequestDnsOverride::FollowGlobal => match global_dns.mode {
+                DnsMode::System => tr!("dns.req_desc_global_system"),
+                DnsMode::Custom => tr!(
+                    "dns.req_desc_global_custom",
+                    count = global_dns.servers.iter().filter(|s| s.enabled).count()
+                ),
+            },
+            RequestDnsOverride::System => tr!("dns.system_hint_empty"),
+            RequestDnsOverride::Custom { .. } => tr!("dns.popover_custom_hint"),
+        };
+        let global_seed = global_dns;
+        v_flex()
+            .gap_1()
+            .child(field_label(tr!("dns.title"), cx))
+            .child(
+                div()
+                    .id("request-options-dns")
+                    .role(Role::Group)
+                    .aria_label(tr!("dns.mode"))
+                    .child(
+                        TabBar::new("request-options-dns-tabs")
+                            .segmented()
+                            .xsmall()
+                            .selected_index(options.dns.mode_index())
+                            .on_click(move |ix: &usize, _, cx| {
+                                let seed = global_seed.clone();
+                                update(&tab, cx, |o| {
+                                    o.dns = match ix {
+                                        1 => RequestDnsOverride::System,
+                                        2 => match &o.dns {
+                                            RequestDnsOverride::Custom { .. } => o.dns.clone(),
+                                            _ => RequestDnsOverride::custom_from(&seed),
+                                        },
+                                        _ => RequestDnsOverride::FollowGlobal,
+                                    };
+                                });
+                            })
+                            .child(Tab::new().label(tr!("dns.mode_follow_global")))
+                            .child(Tab::new().label(tr!("dns.mode_system")))
+                            .child(Tab::new().label(tr!("dns.mode_custom"))),
+                    ),
+            )
+            .child(field_hint(dns_summary, cx))
+    };
+
     let all_settings = {
         let tab = tab.clone();
         Button::new("request-options-all-settings")
@@ -423,6 +473,8 @@ fn render_content(tab: &WeakEntity<RequestTab>, window: &mut Window, cx: &mut Ap
                         .child(llm_view),
                 ),
         )
+        .child(div().h(px(1.)).bg(cx.theme().border))
+        .child(dns_quick)
         .child(div().h(px(1.)).bg(cx.theme().border))
         .child(probe)
         .child(div().h(px(1.)).bg(cx.theme().border))

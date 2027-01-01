@@ -8,9 +8,9 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use getcat_core::model::{
-    AppSettings, ColorScheme, EDITOR_FONT_SIZE_RANGE, HISTORY_BODY_KB_RANGE, HISTORY_ENTRIES_RANGE,
-    HttpVersionPref, KeyValue, LanguagePref, LlmContentMode, LlmViewMode, ProxyMode, RenderMode,
-    ThemePref, UI_FONT_SIZE_RANGE, UpdateSourcePref,
+    AppSettings, ColorScheme, DnsMode, EDITOR_FONT_SIZE_RANGE, HISTORY_BODY_KB_RANGE,
+    HISTORY_ENTRIES_RANGE, HttpVersionPref, KeyValue, LanguagePref, LlmContentMode, LlmViewMode,
+    ProxyMode, RenderMode, ThemePref, UI_FONT_SIZE_RANGE, UpdateSourcePref,
 };
 use gpui_kit::base::SelectableText;
 use gpui_kit::component::{
@@ -27,7 +27,7 @@ use gpui_kit::component::{
     scroll::Scrollbar,
     select::{SearchableVec, Select, SelectEvent, SelectItem, SelectState},
     switch::Switch,
-    tab::TabBar,
+    tab::{Tab, TabBar},
     tag::Tag,
     text::TextView,
     tooltip::Tooltip,
@@ -53,6 +53,7 @@ use crate::state::workspaces::{self, KeychainMigrationStatus};
 use crate::theme;
 use crate::ui::client_certs_editor::ClientCertsEditor;
 use crate::ui::data_directory;
+use crate::ui::dns_editor::DnsConfigEditor;
 use crate::ui::text::{
     color_scheme_label, language_label, render_mode_label, theme_label, update_source_label,
 };
@@ -1819,6 +1820,7 @@ fn request_groups() -> Vec<GroupSpec> {
                 },
             )),
         proxy_group(),
+        dns_group(),
         GroupSpec::new()
             .title(tr!("settings.client_certs"))
             .description(tr!("settings.client_certs_desc"))
@@ -2238,6 +2240,93 @@ fn http_version_label(v: HttpVersionPref) -> SharedString {
         HttpVersionPref::Auto => tr!("settings.http_version_auto"),
         other => other.label().into(),
     }
+}
+
+fn dns_group() -> GroupSpec {
+    GroupSpec::new()
+        .title(tr!("dns.settings_title"))
+        .description(tr!("dns.settings_desc"))
+        .item(ItemSpec::custom(
+            format!(
+                "{} {} dns udp tcp dot doh doq doh3 tls quic nameserver resolver",
+                tr!("dns.settings_title"),
+                tr!("dns.settings_desc")
+            ),
+            |window, cx| {
+                let dns_mode = settings::current(cx).request.dns.mode;
+                let muted = cx.theme().muted_foreground;
+                let mode_tabs = div()
+                    .id("settings-dns-mode")
+                    .role(Role::Group)
+                    .aria_label(tr!("dns.mode"))
+                    .child(
+                        TabBar::new("settings-dns-mode-tabs")
+                            .segmented()
+                            .xsmall()
+                            .selected_index(dns_mode.index())
+                            .on_click(|ix: &usize, _, cx| {
+                                let next = DnsMode::from_index(*ix);
+                                settings::update(cx, |s| s.request.dns.mode = next);
+                            })
+                            .child(Tab::new().label(tr!("dns.mode_system")))
+                            .child(Tab::new().label(tr!("dns.mode_custom"))),
+                    );
+
+                let editor = window.use_keyed_state("global-dns-editor", cx, |window, cx| {
+                    let initial = settings::current(cx).request.dns.clone();
+                    DnsConfigEditor::new(
+                        "global-dns",
+                        initial,
+                        true,
+                        |cx| settings::current(cx).request.dns.clone(),
+                        |next, cx| settings::update(cx, |s| s.request.dns = next),
+                        window,
+                        cx,
+                    )
+                });
+
+                let system_hint = (dns_mode == DnsMode::System).then(|| {
+                    let servers = getcat_core::dns::system_nameservers();
+                    let text: SharedString = if servers.is_empty() {
+                        tr!("dns.system_hint_empty")
+                    } else {
+                        let list = servers
+                            .iter()
+                            .map(ToString::to_string)
+                            .collect::<Vec<_>>()
+                            .join(", ");
+                        tr!("dns.system_hint_servers", servers = list)
+                    };
+                    div()
+                        .text_xs()
+                        .font_family(cx.theme().mono_font_family.clone())
+                        .text_color(muted)
+                        .child(text)
+                });
+
+                v_flex()
+                    .w_full()
+                    .p_3p5()
+                    .gap_3()
+                    .child(
+                        h_flex()
+                            .w_full()
+                            .items_center()
+                            .justify_between()
+                            .gap_3()
+                            .child(
+                                div()
+                                    .text_sm()
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .child(tr!("dns.mode")),
+                            )
+                            .child(mode_tabs),
+                    )
+                    .when_some(system_hint, |v, hint| v.child(hint))
+                    .when(dns_mode == DnsMode::Custom, |v| v.child(editor))
+                    .into_any_element()
+            },
+        ))
 }
 
 fn proxy_group() -> GroupSpec {
@@ -4181,6 +4270,78 @@ mod tests {
             button,
             row_width
         );
+
+        rust_i18n::set_locale(&previous);
+    }
+
+    #[gpui_kit::test]
+    fn settings_dns_editor_manages_servers_and_renders_both_themes(cx: &mut TestAppContext) {
+        let _locale = crate::i18n::locale_test_lock();
+        let previous = rust_i18n::locale().to_string();
+        rust_i18n::set_locale("en");
+
+        cx.update(|cx| {
+            crate::i18n::init();
+            gpui_kit::init(cx);
+            crate::theme::install(cx);
+            crate::bridge::init(cx);
+            settings::install(cx, None);
+        });
+
+        let (dns_editor, visual_cx) = cx.add_window_view(|window, cx| {
+            let initial = settings::current(cx).request.dns.clone();
+            DnsConfigEditor::new(
+                "test-dns",
+                initial,
+                true,
+                |cx| settings::current(cx).request.dns.clone(),
+                |next, cx| settings::update(cx, |s| s.request.dns = next),
+                window,
+                cx,
+            )
+        });
+
+        visual_cx.update(|_, cx| {
+            dns_editor.update(cx, |ed, cx| {
+                assert!(!ed.add_server_entry(String::new(), String::new(), cx));
+                assert!(!ed.add_server_entry("ftp://1.1.1.1".into(), String::new(), cx));
+                assert!(ed.add_server_entry(
+                    "https://dns.google/dns-query".into(),
+                    "8.8.8.8".into(),
+                    cx,
+                ));
+                assert!(ed.add_server_entry(
+                    "quic://dns.adguard-dns.com".into(),
+                    "94.140.14.14".into(),
+                    cx,
+                ));
+                assert!(ed.add_server_entry("1.1.1.1".into(), String::new(), cx));
+                let dns = &settings::current(cx).request.dns;
+                assert_eq!(dns.mode, DnsMode::Custom);
+                assert_eq!(dns.servers.len(), 3);
+            });
+        });
+
+        let (view, vcx) = cx.add_window_view(|window, cx| {
+            SettingsDialogView::new(WeakEntity::new_invalid(), SettingsPage::Request, window, cx)
+        });
+        vcx.read(|app| {
+            let v = view.read(app);
+            assert!(
+                !v.visible_groups(SettingsPage::Request, "doq", app)
+                    .is_empty()
+            );
+            assert!(
+                !v.visible_groups(SettingsPage::Request, "doh3", app)
+                    .is_empty()
+            );
+        });
+        for mode in [ThemeMode::Light, ThemeMode::Dark] {
+            vcx.update(|_, cx| Theme::change(mode, None, cx));
+            vcx.draw(point(px(0.), px(0.)), size(px(840.), px(600.)), |_, _| {
+                view.clone().into_any_element()
+            });
+        }
 
         rust_i18n::set_locale(&previous);
     }

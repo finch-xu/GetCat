@@ -3,7 +3,7 @@
 //! Works directly for both active and inactive workspaces.
 
 use getcat_core::folders::effective::active_global_headers;
-use getcat_core::model::{ProxyMode, ProxySettings};
+use getcat_core::model::{DnsMode, DnsServer, DnsSettings, ProxyMode, ProxySettings};
 use gpui_kit::component::{
     ActiveTheme, Disableable, Sizable,
     button::{Button, ButtonVariants},
@@ -70,6 +70,19 @@ impl WorkspacesDialogView {
         } else {
             tr!("workspaces.source_global_default")
         };
+        let dns_source: SharedString = if info.snapshot.overrides.dns.is_some() {
+            tr!("workspaces.source_local_override")
+        } else {
+            tr!("workspaces.source_global_default")
+        };
+        let dns_summary: SharedString = match eff.dns.mode {
+            DnsMode::System => tr!("dns.ws_summary_system", source = dns_source),
+            DnsMode::Custom => tr!(
+                "dns.ws_summary_custom",
+                count = eff.dns.servers.iter().filter(|s| s.enabled).count(),
+                source = dns_source
+            ),
+        };
 
         v_flex()
             .gap_3()
@@ -102,7 +115,8 @@ impl WorkspacesDialogView {
                         Tag::secondary()
                             .xsmall()
                             .child(format!("Proxy: {:?} ({proxy_source})", eff.proxy.mode)),
-                    ),
+                    )
+                    .child(Tag::secondary().xsmall().child(dns_summary)),
             )
             // Group 1: Workspace Shared Defaults (workspace.meta.json)
             .child(
@@ -290,6 +304,39 @@ impl WorkspacesDialogView {
                         },
                     )
                     .child(form_row(
+                        tr!("dns.ws_override_mode"),
+                        h_flex().gap_1p5().flex_wrap().children(
+                            [
+                                (None, tr!("workspaces.inherit_global")),
+                                (Some(DnsMode::System), tr!("dns.mode_system")),
+                                (Some(DnsMode::Custom), tr!("dns.mode_custom")),
+                            ]
+                            .into_iter()
+                            .enumerate()
+                            .map(|(ix, (val, label))| {
+                                let sel = self.override_dns_mode == val;
+                                let b = Button::new(("ws-ov-dnsmode", ix))
+                                    .xsmall()
+                                    .label(label)
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.override_dns_mode = val;
+                                        cx.notify();
+                                    }));
+                                if sel { b.primary() } else { b.outline() }
+                            }),
+                        ),
+                        cx,
+                    ))
+                    .when(self.override_dns_mode == Some(DnsMode::Custom), |card| {
+                        card.child(form_row(
+                            tr!("dns.ws_override_servers"),
+                            Input::new(&self.override_dns_servers)
+                                .small()
+                                .aria_label(tr!("dns.ws_override_servers")),
+                            cx,
+                        ))
+                    })
+                    .child(form_row(
                         tr!("workspaces.field_override_timeout"),
                         Input::new(&self.override_timeout).small(),
                         cx,
@@ -306,10 +353,12 @@ impl WorkspacesDialogView {
                                     .label(tr!("workspaces.overrides_clear"))
                                     .on_click(cx.listener(move |this, _, window, cx| {
                                         this.override_proxy_mode = None;
+                                        this.override_dns_mode = None;
                                         this.override_verify_tls = None;
                                         for input in [
                                             &this.override_proxy_url,
                                             &this.override_no_proxy,
+                                            &this.override_dns_servers,
                                             &this.override_timeout,
                                         ] {
                                             input.update(cx, |s, cx| {
@@ -367,11 +416,31 @@ impl WorkspacesDialogView {
                                                     .trim()
                                                     .to_string(),
                                             });
+                                        let dns = this.override_dns_mode.map(|mode| {
+                                            let servers = if mode == DnsMode::Custom {
+                                                this.override_dns_servers
+                                                    .read(cx)
+                                                    .value()
+                                                    .split([',', '\n', ';'])
+                                                    .map(str::trim)
+                                                    .filter(|s| !s.is_empty())
+                                                    .map(DnsServer::new)
+                                                    .collect()
+                                            } else {
+                                                Vec::new()
+                                            };
+                                            DnsSettings {
+                                                mode,
+                                                servers,
+                                                ..DnsSettings::default()
+                                            }
+                                        });
                                         let verify_tls = this.override_verify_tls;
                                         workspaces::update_workspace_overrides(
                                             target_id,
                                             |o| {
                                                 o.proxy = proxy;
+                                                o.dns = dns;
                                                 o.verify_tls = verify_tls;
                                                 o.timeout_secs = timeout_parsed;
                                             },

@@ -1471,6 +1471,19 @@ adv:
   protocol: Protocole
   redirect_chain: Chaîne de redirections
   diagnostics_title: Diagnostic de la réponse
+  dns: DNS
+  dns_resolved_ips: IP résolues
+  dns_system: DNS système
+  dns_system_configured: "Configuré par l'OS : %{servers}"
+  dns_system_tooltip: Résolu par le résolveur natif du système (getaddrinfo). Les API système n'indiquent pas si la réponse provient de /etc/hosts, du cache système ou d'un serveur DNS précis.
+  dns_static_override: Surcharge statique
+  dns_proxy_remote: Résolu par le proxy
+  dns_direct_ip: IP directe (aucune requête DNS)
+  dns_unix_socket: Socket Unix (aucune requête DNS)
+  dns_cached_tag: En cache
+  dns_ttl: "TTL %{secs} s"
+  dns_fallback_note: "Basculement après échec : %{attempts}"
+  dns_earlier_connection: Cette requête a réutilisé une connexion ; les informations DNS ci-dessus proviennent de la résolution initiale.
 security:
   title: Sécurité de la connexion
   tls_version: Version TLS
@@ -3050,3 +3063,57 @@ llm_view:
   source_pretty: Pretty
   source_raw: Raw
   source_table: Tableau
+dns:
+  title: DNS
+  settings_title: Résolution DNS
+  settings_desc: Remplacez le DNS système par des serveurs UDP, TCP, DoT (TLS), DoH (HTTPS), DoQ (QUIC) ou DoH3 personnalisés. Les surcharges statiques ci-dessous restent prioritaires.
+  mode: Mode de résolution
+  mode_system: Système
+  mode_custom: Personnalisé
+  mode_follow_global: Suivre le global
+  system_hint_servers: "DNS configuré par l'OS : %{servers}"
+  system_hint_empty: Utilise le résolveur natif du système d'exploitation (getaddrinfo).
+  servers_empty: Aucun serveur DNS personnalisé configuré. Ajoutez-en un ci-dessous ou choisissez un préréglage.
+  address_placeholder: "ex. 1.1.1.1, tls://dns.google, https://dns.google/dns-query, quic://dns.adguard-dns.com"
+  address_aria: Adresse du serveur DNS
+  bootstrap_placeholder: IP bootstrap (optionnel)
+  bootstrap_aria: Adresse IP bootstrap optionnelle
+  bootstrap_tag: "Bootstrap : %{ip}"
+  add_server: Ajouter
+  presets: Préréglages
+  presets_aria: Ajouter un préréglage DNS public
+  toggle_server_aria: "Activer/désactiver le serveur DNS %{server}"
+  move_up_aria: "Monter le serveur DNS %{server}"
+  move_down_aria: "Descendre le serveur DNS %{server}"
+  remove_server_aria: "Supprimer le serveur DNS %{server}"
+  invalid_server: "Serveur DNS invalide : %{error}"
+  variable_tag: Var
+  invalid_tag: Invalide
+  strategy: Stratégie de requête
+  strategy_sequential: Séquentielle (basculement)
+  strategy_concurrent: Parallèle (plus rapide)
+  ip_family: Famille IP
+  ip_dual: Auto
+  ip_v4_only: IPv4 uniquement
+  ip_v6_only: IPv6 uniquement
+  ip_v4_first: IPv4 d'abord
+  ip_v6_first: IPv6 d'abord
+  timeout_ms: Délai d'expiration (ms)
+  cache_enabled: Cache DNS
+  clear_cache: Vider le cache
+  clear_cache_aria: Vider le cache DNS en mémoire
+  test_domain_placeholder: Domaine à tester (ex. example.com)
+  test_domain_aria: Domaine pour le test DNS
+  test_button: Tester le DNS
+  test_running: Test en cours…
+  test_ok: "%{proto} %{server} → %{ips} (%{ms})"
+  test_ok_ttl: "%{proto} %{server} → %{ips} (%{ms}, TTL %{ttl} s)"
+  test_failed: "Échec du test : %{error}"
+  req_desc_global_system: "Défaut global : DNS système"
+  req_desc_global_custom: "Défaut global : Personnalisé (%{count} serveurs)"
+  popover_custom_hint: Modifiez les serveurs DNS dans les paramètres de la requête
+  ws_summary_system: "DNS : Système (%{source})"
+  ws_summary_custom: "DNS : Personnalisé (%{count}) (%{source})"
+  ws_override_mode: Surcharge DNS
+  ws_override_servers: Serveurs DNS personnalisés
+  ws_override_servers_placeholder: "URI séparées par des virgules, ex. https://1.1.1.1/dns-query, 8.8.8.8"

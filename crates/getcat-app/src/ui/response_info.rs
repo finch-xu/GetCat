@@ -4,6 +4,7 @@
 //! 高级信息：连接（新建/复用、远端、协议、最终 URL、跳转链、Alt-Svc 提示）、
 //! 连接安全（真实协商的 TLS 参数 + 主动检测）、证书。
 
+use getcat_core::dns::{DnsDetails, DnsSource};
 use getcat_core::http::{HstsInfo, HstsStatus, ProbeOutcome, ProbeReport, TlsDetails};
 use getcat_core::tls::CertificateInfo;
 use gpui_kit::base::{Accordion, AccordionTrigger, MotionReveal, SelectableText};
@@ -22,6 +23,7 @@ use crate::i18n::tr;
 use crate::state::request_tab::{ProbeState, RequestTab};
 use crate::state::response::{ResponseState, ResponseView};
 use crate::state::settings;
+use crate::ui::format_duration;
 use crate::ui::response_pane::empty_state;
 use crate::ui::text::cert_warning_label;
 use crate::ui::timeline_view::render_timeline;
@@ -154,6 +156,202 @@ fn advertises_h3(view: &ResponseView) -> bool {
 
 fn dash() -> String {
     "—".to_string()
+}
+
+/// Renders DNS resolution telemetry inside Advanced Info → Connection.
+fn dns_rows(
+    dns: &DnsDetails,
+    label_w: DefiniteLength,
+    order: &mut SelectableOrder,
+    cx: &App,
+) -> AnyElement {
+    let muted = cx.theme().muted_foreground;
+    let mono = cx.theme().mono_font_family.clone();
+    let success = cx.theme().success;
+    let primary_label_order = order.next();
+
+    let primary_value: AnyElement = match &dns.source {
+        DnsSource::Custom {
+            server,
+            server_ip,
+            protocol,
+            failed_attempts,
+        } => {
+            let mut line = server.clone();
+            if let Some(ip) = server_ip
+                && !server.contains(ip.as_str())
+            {
+                line.push_str(&format!(" ({ip})"));
+            }
+            if !dns.from_cache && !dns.duration.is_zero() {
+                line.push_str(&format!(" · {}", format_duration(dns.duration)));
+            }
+            let val_order = order.next();
+            let proto_tag = if protocol.is_encrypted() {
+                Tag::custom(success, success, success)
+                    .outline()
+                    .xsmall()
+                    .child(protocol.label())
+            } else {
+                Tag::secondary().xsmall().child(protocol.label())
+            };
+            let fallback_el = (!failed_attempts.is_empty()).then(|| {
+                let summary = failed_attempts
+                    .iter()
+                    .map(|(srv, err)| format!("{srv} ({err})"))
+                    .collect::<Vec<_>>()
+                    .join("; ");
+                let fb_order = order.next();
+                div().text_xs().text_color(muted).child(
+                    SelectableText::new(
+                        "adv-dns-fallback",
+                        tr!("adv.dns_fallback_note", attempts = summary),
+                    )
+                    .document_order(fb_order),
+                )
+            });
+            v_flex()
+                .w_full()
+                .min_w_0()
+                .gap_1()
+                .child(
+                    h_flex()
+                        .w_full()
+                        .min_w_0()
+                        .gap_1p5()
+                        .items_center()
+                        .flex_wrap()
+                        .child(proto_tag)
+                        .when(dns.from_cache, |h| {
+                            h.child(Tag::secondary().xsmall().child(tr!("adv.dns_cached_tag")))
+                        })
+                        .child(div().min_w_0().font_family(mono.clone()).child(
+                            SelectableText::new("adv-dns-server", line).document_order(val_order),
+                        )),
+                )
+                .when_some(fallback_el, |v, el| v.child(el))
+                .into_any_element()
+        }
+        DnsSource::System { os_servers } => {
+            let mut summary = tr!("adv.dns_system").to_string();
+            if !dns.duration.is_zero() {
+                summary.push_str(&format!(" · {}", format_duration(dns.duration)));
+            }
+            let val_order = order.next();
+            let os_note = (!os_servers.is_empty()).then(|| {
+                let note_order = order.next();
+                let tip = tr!("adv.dns_system_tooltip");
+                div()
+                    .id("adv-dns-os-configured")
+                    .text_xs()
+                    .font_family(mono.clone())
+                    .text_color(muted)
+                    .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
+                    .child(
+                        SelectableText::new(
+                            "adv-dns-os-list",
+                            tr!("adv.dns_system_configured", servers = os_servers.join(", ")),
+                        )
+                        .document_order(note_order),
+                    )
+            });
+            v_flex()
+                .w_full()
+                .min_w_0()
+                .gap_0p5()
+                .child(SelectableText::new("adv-dns-sys", summary).document_order(val_order))
+                .when_some(os_note, |v, note| v.child(note))
+                .into_any_element()
+        }
+        DnsSource::StaticOverride { rule } => {
+            let val_order = order.next();
+            h_flex()
+                .w_full()
+                .min_w_0()
+                .gap_1p5()
+                .items_center()
+                .flex_wrap()
+                .child(
+                    Tag::secondary()
+                        .xsmall()
+                        .child(tr!("adv.dns_static_override")),
+                )
+                .child(div().min_w_0().font_family(mono.clone()).child(
+                    SelectableText::new("adv-dns-override", rule.clone()).document_order(val_order),
+                ))
+                .into_any_element()
+        }
+        DnsSource::ProxyRemote { proxy } => {
+            let val_order = order.next();
+            h_flex()
+                .w_full()
+                .min_w_0()
+                .gap_1p5()
+                .items_center()
+                .flex_wrap()
+                .child(Tag::secondary().xsmall().child(tr!("adv.dns_proxy_remote")))
+                .child(div().min_w_0().font_family(mono.clone()).child(
+                    SelectableText::new("adv-dns-proxy", proxy.clone()).document_order(val_order),
+                ))
+                .into_any_element()
+        }
+        DnsSource::DirectIp => {
+            let val_order = order.next();
+            SelectableText::new("adv-dns-direct", tr!("adv.dns_direct_ip"))
+                .document_order(val_order)
+                .into_any_element()
+        }
+        DnsSource::UnixSocket => {
+            let val_order = order.next();
+            SelectableText::new("adv-dns-unix", tr!("adv.dns_unix_socket"))
+                .document_order(val_order)
+                .into_any_element()
+        }
+    };
+
+    let show_ips = !dns.resolved_ips.is_empty()
+        && matches!(
+            dns.source,
+            DnsSource::Custom { .. } | DnsSource::System { .. } | DnsSource::StaticOverride { .. }
+        );
+    let ips_row = show_ips.then(|| {
+        let mut text = dns.resolved_ips.join(", ");
+        if let Some(ttl) = dns.ttl_secs {
+            text.push_str(&format!(" ({})", tr!("adv.dns_ttl", secs = ttl)));
+        }
+        kv_row(
+            "adv-dns-ips",
+            label_w,
+            tr!("adv.dns_resolved_ips"),
+            text,
+            true,
+            order,
+            cx,
+        )
+    });
+
+    let earlier_note = dns.from_earlier_connection.then(|| {
+        let earlier_order = order.next();
+        div().text_xs().text_color(muted).child(
+            SelectableText::new("adv-dns-earlier", tr!("adv.dns_earlier_connection"))
+                .document_order(earlier_order),
+        )
+    });
+
+    v_flex()
+        .w_full()
+        .gap_1()
+        .child(kv_row_custom(
+            "adv-dns",
+            label_w,
+            tr!("adv.dns"),
+            primary_label_order,
+            primary_value,
+            cx,
+        ))
+        .when_some(ips_row, |v, row| v.child(row))
+        .when_some(earlier_note, |v, note| v.child(note))
+        .into_any_element()
 }
 
 /// TLS 参数三行 + 后量子标记。
@@ -659,7 +857,10 @@ impl RequestTab {
                 true,
                 &mut order,
                 cx,
-            ));
+            ))
+            .when_some(conn.and_then(|c| c.dns.as_ref()), |v, dns| {
+                v.child(dns_rows(dns, label_w, &mut order, cx))
+            });
         if let Some(t) = meta.timeline.as_ref().filter(|t| t.hops.len() > 1) {
             let chain = t
                 .hops

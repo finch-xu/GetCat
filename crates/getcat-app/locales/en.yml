@@ -1471,6 +1471,19 @@ adv:
   protocol: Protocol
   redirect_chain: Redirect chain
   diagnostics_title: Response diagnostics
+  dns: DNS
+  dns_resolved_ips: Resolved IPs
+  dns_system: System DNS
+  dns_system_configured: "OS configured: %{servers}"
+  dns_system_tooltip: Resolved by the OS native resolver (getaddrinfo). OS APIs do not report whether the answer came from /etc/hosts, system cache, or a specific upstream DNS server.
+  dns_static_override: Static override
+  dns_proxy_remote: Resolved by proxy
+  dns_direct_ip: Direct IP (no DNS lookup)
+  dns_unix_socket: Unix socket (no DNS lookup)
+  dns_cached_tag: Cached
+  dns_ttl: "TTL %{secs}s"
+  dns_fallback_note: "Fallback after failed: %{attempts}"
+  dns_earlier_connection: This request reused a connection; the DNS info above comes from the lookup that opened it.
 security:
   title: Connection security
   tls_version: TLS version
@@ -3050,3 +3063,57 @@ llm_view:
   source_pretty: Pretty
   source_raw: Raw
   source_table: Table
+dns:
+  title: DNS
+  settings_title: DNS resolution
+  settings_desc: Override system DNS with custom UDP, TCP, DoT (TLS), DoH (HTTPS), DoQ (QUIC), or DoH3 servers. Static resolve overrides below still take precedence.
+  mode: Resolver mode
+  mode_system: System
+  mode_custom: Custom
+  mode_follow_global: Follow global
+  system_hint_servers: "OS configured DNS: %{servers}"
+  system_hint_empty: Uses the operating system's native resolver (getaddrinfo).
+  servers_empty: No custom DNS servers configured. Add a server below or pick a preset.
+  address_placeholder: "e.g. 1.1.1.1, tls://dns.google, https://dns.google/dns-query, quic://dns.adguard-dns.com"
+  address_aria: DNS server address
+  bootstrap_placeholder: Bootstrap IP (optional)
+  bootstrap_aria: Optional bootstrap IP address
+  bootstrap_tag: "Bootstrap: %{ip}"
+  add_server: Add
+  presets: Presets
+  presets_aria: Add public DNS preset
+  toggle_server_aria: "Toggle DNS server %{server}"
+  move_up_aria: "Move DNS server %{server} up"
+  move_down_aria: "Move DNS server %{server} down"
+  remove_server_aria: "Remove DNS server %{server}"
+  invalid_server: "Invalid DNS server: %{error}"
+  variable_tag: Var
+  invalid_tag: Invalid
+  strategy: Query strategy
+  strategy_sequential: Sequential (failover)
+  strategy_concurrent: Concurrent (fastest)
+  ip_family: IP family
+  ip_dual: Auto
+  ip_v4_only: IPv4 only
+  ip_v6_only: IPv6 only
+  ip_v4_first: IPv4 first
+  ip_v6_first: IPv6 first
+  timeout_ms: Query timeout (ms)
+  cache_enabled: DNS cache
+  clear_cache: Clear cache
+  clear_cache_aria: Clear in-memory DNS cache
+  test_domain_placeholder: Domain to test (e.g. example.com)
+  test_domain_aria: Domain for DNS test
+  test_button: Test DNS
+  test_running: Testing…
+  test_ok: "%{proto} %{server} → %{ips} (%{ms})"
+  test_ok_ttl: "%{proto} %{server} → %{ips} (%{ms}, TTL %{ttl}s)"
+  test_failed: "Test failed: %{error}"
+  req_desc_global_system: "Global default: System DNS"
+  req_desc_global_custom: "Global default: Custom (%{count} servers)"
+  popover_custom_hint: Edit custom DNS servers in Request Settings
+  ws_summary_system: "DNS: System (%{source})"
+  ws_summary_custom: "DNS: Custom (%{count}) (%{source})"
+  ws_override_mode: DNS override
+  ws_override_servers: Custom DNS servers
+  ws_override_servers_placeholder: "Comma-separated URIs, e.g. https://1.1.1.1/dns-query, 8.8.8.8"

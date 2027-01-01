@@ -1471,6 +1471,19 @@ adv:
   protocol: 協定
   redirect_chain: 重新導向鏈
   diagnostics_title: 回應診斷
+  dns: DNS 解析
+  dns_resolved_ips: 解析 IP
+  dns_system: 系統 DNS
+  dns_system_configured: "系統設定: %{servers}"
+  dns_system_tooltip: 由作業系統原生解析器（getaddrinfo）解析。系統 API 不會回傳此次命中了 /etc/hosts、系統快取或具體哪一台上游 DNS 伺服器。
+  dns_static_override: 靜態覆寫
+  dns_proxy_remote: 由代理伺服器解析
+  dns_direct_ip: 直連 IP（未進行 DNS 查詢）
+  dns_unix_socket: Unix Socket（未進行 DNS 查詢）
+  dns_cached_tag: 快取
+  dns_ttl: "TTL %{secs}s"
+  dns_fallback_note: "失敗備援紀錄: %{attempts}"
+  dns_earlier_connection: 此次請求重複使用了連線，上方 DNS 資訊來自建立該連線時的解析紀錄。
 security:
   title: 連線安全
   tls_version: TLS 版本
@@ -3050,3 +3063,57 @@ llm_view:
   source_pretty: Pretty
   source_raw: Raw
   source_table: 表格
+dns:
+  title: DNS
+  settings_title: DNS 解析
+  settings_desc: 使用自訂 UDP、TCP、DoT (TLS)、DoH (HTTPS)、DoQ (QUIC) 或 DoH3 伺服器覆寫系統 DNS。下方的靜態網域解析覆寫仍具較高優先權。
+  mode: 解析模式
+  mode_system: 系統預設
+  mode_custom: 自訂
+  mode_follow_global: 跟隨全域
+  system_hint_servers: "目前系統設定的 DNS: %{servers}"
+  system_hint_empty: 使用作業系統原生解析器（getaddrinfo）。
+  servers_empty: 尚未設定自訂 DNS 伺服器。請在下方新增伺服器或選擇常用預設。
+  address_placeholder: "如 1.1.1.1、tls://dns.google、https://dns.google/dns-query、quic://dns.adguard-dns.com"
+  address_aria: DNS 伺服器位址
+  bootstrap_placeholder: Bootstrap IP（選填）
+  bootstrap_aria: 選填 Bootstrap IP 位址
+  bootstrap_tag: "Bootstrap: %{ip}"
+  add_server: 新增
+  presets: 預設
+  presets_aria: 新增公共 DNS 預設
+  toggle_server_aria: "啟用或停用 DNS 伺服器 %{server}"
+  move_up_aria: "上移 DNS 伺服器 %{server}"
+  move_down_aria: "下移 DNS 伺服器 %{server}"
+  remove_server_aria: "刪除 DNS 伺服器 %{server}"
+  invalid_server: "DNS 伺服器位址無效: %{error}"
+  variable_tag: 變數
+  invalid_tag: 無效
+  strategy: 查詢策略
+  strategy_sequential: 順序備援
+  strategy_concurrent: 併發競速
+  ip_family: IP 協定族
+  ip_dual: 自動雙棧
+  ip_v4_only: 僅 IPv4
+  ip_v6_only: 僅 IPv6
+  ip_v4_first: IPv4 優先
+  ip_v6_first: IPv6 優先
+  timeout_ms: 查詢逾時 (ms)
+  cache_enabled: DNS 快取
+  clear_cache: 清除快取
+  clear_cache_aria: 清除記憶體 DNS 快取
+  test_domain_placeholder: 測試網域（如 example.com）
+  test_domain_aria: 用於測試 DNS 連通性的網域
+  test_button: 測試 DNS
+  test_running: 測試中…
+  test_ok: "%{proto} %{server} → %{ips} (%{ms})"
+  test_ok_ttl: "%{proto} %{server} → %{ips} (%{ms}, TTL %{ttl}s)"
+  test_failed: "測試失敗: %{error}"
+  req_desc_global_system: "全域預設: 系統 DNS"
+  req_desc_global_custom: "全域預設: 自訂（%{count} 台伺服器）"
+  popover_custom_hint: 在「請求設定」分頁中編輯自訂 DNS 伺服器
+  ws_summary_system: "DNS: 系統 (%{source})"
+  ws_summary_custom: "DNS: 自訂 (%{count}) (%{source})"
+  ws_override_mode: DNS 覆寫
+  ws_override_servers: 自訂 DNS 伺服器
+  ws_override_servers_placeholder: "逗號分隔 URI，如 https://1.1.1.1/dns-query, 8.8.8.8"

@@ -1471,6 +1471,19 @@ adv:
   protocol: プロトコル
   redirect_chain: リダイレクトの経路
   diagnostics_title: レスポンス診断
+  dns: DNS
+  dns_resolved_ips: 解決済み IP
+  dns_system: システム DNS
+  dns_system_configured: "OS 設定: %{servers}"
+  dns_system_tooltip: OS ネイティブのリゾルバ（getaddrinfo）で解決されました。OS の API では /etc/hosts、システムキャッシュ、または特定の上流 DNS サーバーのいずれが応答したかは取得できません。
+  dns_static_override: 静的オーバーライド
+  dns_proxy_remote: プロキシで解決
+  dns_direct_ip: IP 直接指定（DNS 解決なし）
+  dns_unix_socket: Unix ソケット（DNS 解決なし）
+  dns_cached_tag: キャッシュ
+  dns_ttl: "TTL %{secs}秒"
+  dns_fallback_note: "失敗後のフォールバック: %{attempts}"
+  dns_earlier_connection: このリクエストは接続を再利用しました。上記の DNS 情報はその接続確立時のものです。
 security:
   title: 接続のセキュリティ
   tls_version: TLS バージョン
@@ -3050,3 +3063,57 @@ llm_view:
   source_pretty: Pretty
   source_raw: Raw
   source_table: テーブル
+dns:
+  title: DNS
+  settings_title: DNS 解決
+  settings_desc: カスタム UDP、TCP、DoT (TLS)、DoH (HTTPS)、DoQ (QUIC)、または DoH3 サーバーでシステム DNS を上書きします。下の静的ホスト解決オーバーライドが引き続き優先されます。
+  mode: リゾルバモード
+  mode_system: システム
+  mode_custom: カスタム
+  mode_follow_global: グローバルに従う
+  system_hint_servers: "OS 設定済み DNS: %{servers}"
+  system_hint_empty: OS ネイティブのリゾルバ（getaddrinfo）を使用します。
+  servers_empty: カスタム DNS サーバーが未設定です。下から追加するかプリセットを選択してください。
+  address_placeholder: "例: 1.1.1.1, tls://dns.google, https://dns.google/dns-query, quic://dns.adguard-dns.com"
+  address_aria: DNS サーバーアドレス
+  bootstrap_placeholder: Bootstrap IP（任意）
+  bootstrap_aria: 任意の Bootstrap IP アドレス
+  bootstrap_tag: "Bootstrap: %{ip}"
+  add_server: 追加
+  presets: プリセット
+  presets_aria: パブリック DNS プリセットを追加
+  toggle_server_aria: "DNS サーバー %{server} を切り替え"
+  move_up_aria: "DNS サーバー %{server} を上へ移動"
+  move_down_aria: "DNS サーバー %{server} を下へ移動"
+  remove_server_aria: "DNS サーバー %{server} を削除"
+  invalid_server: "無効な DNS サーバー: %{error}"
+  variable_tag: 変数
+  invalid_tag: 無効
+  strategy: クエリ戦略
+  strategy_sequential: 順次（フェイルオーバー）
+  strategy_concurrent: 並列（最速優先）
+  ip_family: IP ファミリ
+  ip_dual: 自動
+  ip_v4_only: IPv4 のみ
+  ip_v6_only: IPv6 のみ
+  ip_v4_first: IPv4 優先
+  ip_v6_first: IPv6 優先
+  timeout_ms: クエリタイムアウト (ms)
+  cache_enabled: DNS キャッシュ
+  clear_cache: キャッシュをクリア
+  clear_cache_aria: メモリ内の DNS キャッシュをクリア
+  test_domain_placeholder: "テスト対象ドメイン（例: example.com）"
+  test_domain_aria: DNS テスト用ドメイン
+  test_button: DNS をテスト
+  test_running: テスト中…
+  test_ok: "%{proto} %{server} → %{ips} (%{ms})"
+  test_ok_ttl: "%{proto} %{server} → %{ips} (%{ms}, TTL %{ttl}秒)"
+  test_failed: "テスト失敗: %{error}"
+  req_desc_global_system: "グローバル既定: システム DNS"
+  req_desc_global_custom: "グローバル既定: カスタム（%{count} 台）"
+  popover_custom_hint: カスタム DNS サーバーはリクエスト設定タブで編集できます
+  ws_summary_system: "DNS: システム (%{source})"
+  ws_summary_custom: "DNS: カスタム (%{count}) (%{source})"
+  ws_override_mode: DNS オーバーライド
+  ws_override_servers: カスタム DNS サーバー
+  ws_override_servers_placeholder: "カンマ区切りの URI（例: https://1.1.1.1/dns-query, 8.8.8.8）"

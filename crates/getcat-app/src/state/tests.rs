@@ -21523,3 +21523,184 @@ fn llm_live_raw_mode_and_advanced_renders_in_light_and_dark_themes(cx: &mut Test
         });
     }
 }
+
+#[gpui_kit::test]
+fn response_advanced_info_renders_all_dns_sources_and_supports_selection(cx: &mut TestAppContext) {
+    use getcat_core::dns::{DnsDetails, DnsSource};
+    use getcat_core::model::{ConnectionInfo, DnsProtocol};
+    use gpui_kit::base::TextSelection;
+    use gpui_kit::component::{Theme, ThemeMode};
+    use gpui_kit::{Modifiers, MouseButton, point, px};
+
+    let _locale = crate::i18n::locale_test_lock();
+    let previous = rust_i18n::locale().to_string();
+    rust_i18n::set_locale("en");
+
+    let (tab, cx) = tab_in_root_window(cx);
+    let variants = [
+        DnsDetails {
+            query_host: "api.example.com".into(),
+            source: DnsSource::Custom {
+                server: "https://dns.google/dns-query".into(),
+                server_ip: Some("8.8.8.8:443".into()),
+                protocol: DnsProtocol::Doh,
+                failed_attempts: vec![("udp://192.168.1.1".into(), "timed out".into())],
+            },
+            resolved_ips: vec!["93.184.216.34".into()],
+            ttl_secs: Some(240),
+            duration: Duration::from_millis(18),
+            from_cache: true,
+            from_earlier_connection: true,
+        },
+        DnsDetails {
+            query_host: "api.example.com".into(),
+            source: DnsSource::System {
+                os_servers: vec!["192.168.1.1".into(), "8.8.8.8".into()],
+            },
+            resolved_ips: vec!["93.184.216.34".into()],
+            ttl_secs: None,
+            duration: Duration::from_millis(4),
+            from_cache: false,
+            from_earlier_connection: false,
+        },
+        DnsDetails {
+            query_host: "api.local".into(),
+            source: DnsSource::StaticOverride {
+                rule: "api.local:8443 → 127.0.0.1".into(),
+            },
+            resolved_ips: vec!["127.0.0.1".into()],
+            ttl_secs: None,
+            duration: Duration::ZERO,
+            from_cache: false,
+            from_earlier_connection: false,
+        },
+        DnsDetails {
+            query_host: "api.example.com".into(),
+            source: DnsSource::ProxyRemote {
+                proxy: "socks5h://127.0.0.1:1080".into(),
+            },
+            resolved_ips: Vec::new(),
+            ttl_secs: None,
+            duration: Duration::ZERO,
+            from_cache: false,
+            from_earlier_connection: false,
+        },
+        DnsDetails {
+            query_host: "127.0.0.1".into(),
+            source: DnsSource::DirectIp,
+            resolved_ips: vec!["127.0.0.1".into()],
+            ttl_secs: None,
+            duration: Duration::ZERO,
+            from_cache: false,
+            from_earlier_connection: false,
+        },
+        DnsDetails {
+            query_host: "localhost".into(),
+            source: DnsSource::UnixSocket,
+            resolved_ips: Vec::new(),
+            ttl_secs: None,
+            duration: Duration::ZERO,
+            from_cache: false,
+            from_earlier_connection: false,
+        },
+    ];
+
+    for details in &variants {
+        let body = BodyStore::in_memory(b"{}".to_vec());
+        let mut m = meta("application/json", body.len());
+        m.http_version = Some("HTTP/2".into());
+        m.connection = Some(Box::new(ConnectionInfo {
+            remote_addr: Some("93.184.216.34:443".into()),
+            final_url: "https://api.example.com/v1".into(),
+            tls: None,
+            dns: Some(details.clone()),
+        }));
+        let view = ResponseView::prepare(m, &body);
+        cx.update(|window, cx| {
+            tab.update(cx, |t, cx| {
+                t.generation += 1;
+                let g = t.generation;
+                t.apply_outcome(g, Ok((body, view, None)), window, cx);
+                t.response_section = ResponseSection::Advanced;
+                cx.notify();
+            });
+            for mode in [ThemeMode::Light, ThemeMode::Dark] {
+                Theme::change(mode, None, cx);
+                let _ = window.draw(cx);
+            }
+        });
+    }
+
+    // Verify drag-selection captures custom DNS server & resolved IP text on Advanced Info.
+    let body = BodyStore::in_memory(b"{}".to_vec());
+    let mut m = meta("application/json", body.len());
+    m.connection = Some(Box::new(ConnectionInfo {
+        remote_addr: Some("93.184.216.34:443".into()),
+        final_url: "https://api.example.com/v1".into(),
+        tls: None,
+        dns: Some(variants[0].clone()),
+    }));
+    let view = ResponseView::prepare(m, &body);
+    cx.update(|window, cx| {
+        tab.update(cx, |t, cx| {
+            t.generation += 1;
+            let g = t.generation;
+            t.apply_outcome(g, Ok((body, view, None)), window, cx);
+            t.response_section = ResponseSection::Advanced;
+            cx.notify();
+        });
+        let _ = window.draw(cx);
+    });
+    let bounds = tab.read_with(cx, |t, _| t.advanced_scroll.bounds());
+    let start = point(bounds.left() + px(12.), bounds.top() + px(10.));
+    let end = point(bounds.left() + px(600.), bounds.top() + px(260.));
+    cx.simulate_mouse_down(start, MouseButton::Left, Modifiers::default());
+    cx.simulate_mouse_move(end, Some(MouseButton::Left), Modifiers::default());
+    cx.simulate_mouse_up(end, MouseButton::Left, Modifiers::default());
+    cx.update(|window, cx| {
+        let _ = window.draw(cx);
+        let selected = TextSelection::selected_text(window, cx);
+        assert!(
+            selected.contains("https://dns.google/dns-query") && selected.contains("93.184.216.34"),
+            "Advanced Info selection should include DNS server and resolved IP; got: {selected:?}"
+        );
+    });
+
+    rust_i18n::set_locale(&previous);
+}
+
+#[gpui_kit::test]
+fn request_settings_dns_override_updates_count_and_renders_both_themes(cx: &mut TestAppContext) {
+    use getcat_core::model::{
+        DnsIpStrategy, DnsServer, DnsStrategy, RequestDnsOverride, RequestOptions,
+    };
+    use gpui_kit::component::{Theme, ThemeMode};
+
+    let (tab, cx) = tab_in_root_window(cx);
+    cx.update(|window, cx| {
+        tab.update(cx, |t, cx| {
+            assert_eq!(t.options.override_count(), 0);
+            let next = RequestOptions {
+                dns: RequestDnsOverride::Custom {
+                    servers: vec![DnsServer::with_bootstrap(
+                        "https://dns.google/dns-query",
+                        "8.8.8.8",
+                    )],
+                    strategy: DnsStrategy::Concurrent,
+                    ip_strategy: DnsIpStrategy::Ipv4First,
+                    timeout_ms: 2500,
+                    cache_enabled: true,
+                },
+                ..RequestOptions::default()
+            };
+            t.set_options(next, cx);
+            assert_eq!(t.options.override_count(), 1);
+            t.request_section = RequestSection::Settings;
+            cx.notify();
+        });
+        for mode in [ThemeMode::Light, ThemeMode::Dark] {
+            Theme::change(mode, None, cx);
+            let _ = window.draw(cx);
+        }
+    });
+}

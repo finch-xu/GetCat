@@ -65,6 +65,18 @@ pub fn rebuild_client(cx: &mut App, settings: &RequestSettings) {
     ));
 }
 
+/// Clears the in-memory custom DNS cache across the active global and environment-scoped clients.
+pub fn clear_dns_cache(cx: &App) {
+    let Some(global) = cx.try_global::<HttpClient>() else {
+        return;
+    };
+    global.0.clear_dns_cache();
+    let cache = global.1.cache.lock().unwrap_or_else(|e| e.into_inner());
+    for set in cache.values() {
+        set.clear_dns_cache();
+    }
+}
+
 /// The client set a request pinned to `env_id` must use.
 ///
 /// The workspace's active environment uses the shared set (whose jar follows the active scope);

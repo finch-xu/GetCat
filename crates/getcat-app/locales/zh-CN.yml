@@ -1471,6 +1471,19 @@ adv:
   protocol: 协议
   redirect_chain: 跳转链
   diagnostics_title: 响应诊断
+  dns: DNS 解析
+  dns_resolved_ips: 解析 IP
+  dns_system: 系统 DNS
+  dns_system_configured: "系统配置: %{servers}"
+  dns_system_tooltip: 由操作系统原生解析器（getaddrinfo）解析。系统 API 不会暴露本次命中了 /etc/hosts、系统缓存还是具体哪台上游 DNS 服务器。
+  dns_static_override: 静态覆盖
+  dns_proxy_remote: 由代理解析
+  dns_direct_ip: 直连 IP（未进行 DNS 查询）
+  dns_unix_socket: Unix 套接字（未进行 DNS 查询）
+  dns_cached_tag: 缓存
+  dns_ttl: "TTL %{secs}s"
+  dns_fallback_note: "失败回退记录: %{attempts}"
+  dns_earlier_connection: 此次请求复用了连接，上方 DNS 信息来自建立该连接时的解析记录。
 security:
   title: 连接安全
   tls_version: TLS 版本
@@ -3050,3 +3063,57 @@ llm_view:
   source_pretty: Pretty
   source_raw: Raw
   source_table: 表格
+dns:
+  title: DNS
+  settings_title: DNS 解析
+  settings_desc: 使用自定义 UDP、TCP、DoT (TLS)、DoH (HTTPS)、DoQ (QUIC) 或 DoH3 服务器覆盖系统 DNS。下方的静态域名解析覆盖仍具更高优先级。
+  mode: 解析模式
+  mode_system: 系统默认
+  mode_custom: 自定义
+  mode_follow_global: 跟随全局
+  system_hint_servers: "当前系统配置的 DNS: %{servers}"
+  system_hint_empty: 使用操作系统原生解析器（getaddrinfo）。
+  servers_empty: 尚未配置自定义 DNS 服务器。请在下方添加服务器或选择常用预设。
+  address_placeholder: "如 1.1.1.1、tls://dns.google、https://dns.google/dns-query、quic://dns.adguard-dns.com"
+  address_aria: DNS 服务器地址
+  bootstrap_placeholder: Bootstrap IP（可选）
+  bootstrap_aria: 可选 Bootstrap IP 地址
+  bootstrap_tag: "Bootstrap: %{ip}"
+  add_server: 添加
+  presets: 预设
+  presets_aria: 添加公共 DNS 预设
+  toggle_server_aria: "启用或禁用 DNS 服务器 %{server}"
+  move_up_aria: "上移 DNS 服务器 %{server}"
+  move_down_aria: "下移 DNS 服务器 %{server}"
+  remove_server_aria: "删除 DNS 服务器 %{server}"
+  invalid_server: "DNS 服务器地址无效: %{error}"
+  variable_tag: 变量
+  invalid_tag: 无效
+  strategy: 查询策略
+  strategy_sequential: 顺序回退
+  strategy_concurrent: 并发竞速
+  ip_family: IP 协议族
+  ip_dual: 自动双栈
+  ip_v4_only: 仅 IPv4
+  ip_v6_only: 仅 IPv6
+  ip_v4_first: IPv4 优先
+  ip_v6_first: IPv6 优先
+  timeout_ms: 查询超时 (ms)
+  cache_enabled: DNS 缓存
+  clear_cache: 清空缓存
+  clear_cache_aria: 清空内存 DNS 缓存
+  test_domain_placeholder: 测试域名（如 example.com）
+  test_domain_aria: 用于测试 DNS 连通性的域名
+  test_button: 测试 DNS
+  test_running: 测试中…
+  test_ok: "%{proto} %{server} → %{ips} (%{ms})"
+  test_ok_ttl: "%{proto} %{server} → %{ips} (%{ms}, TTL %{ttl}s)"
+  test_failed: "测试失败: %{error}"
+  req_desc_global_system: "全局默认: 系统 DNS"
+  req_desc_global_custom: "全局默认: 自定义（%{count} 台服务器）"
+  popover_custom_hint: 在「请求设置」页签中编辑自定义 DNS 服务器
+  ws_summary_system: "DNS: 系统 (%{source})"
+  ws_summary_custom: "DNS: 自定义 (%{count}) (%{source})"
+  ws_override_mode: DNS 覆盖
+  ws_override_servers: 自定义 DNS 服务器
+  ws_override_servers_placeholder: "逗号分隔 URI，如 https://1.1.1.1/dns-query, 8.8.8.8"
