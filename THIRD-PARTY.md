@@ -10,13 +10,13 @@ Linux、Windows 三个平台的依赖并集，已排除仅测试期使用的 dev
 > 依赖变化后请重新生成本文件：`python3 scripts/gen-third-party.py`
 
 
-共 **1018** 个第三方依赖，分属 **36** 种许可证声明。
+共 **1029** 个第三方依赖，分属 **37** 种许可证声明。
 
 ## 依赖清单
 
 ### Apache-2.0 OR MIT
 
-_591 个依赖_
+_599 个依赖_
 
 | 依赖 | 版本 | 来源 | 备注 |
 | --- | --- | --- | --- |
@@ -51,6 +51,7 @@ _591 个依赖_
 | `anyhow` | 1.0.105 | [github.com/dtolnay/anyhow](https://github.com/dtolnay/anyhow) |  |
 | `arbitrary` | 1.5.0 | [github.com/rust-fuzz/arbitrary/](https://github.com/rust-fuzz/arbitrary/) |  |
 | `arc-swap` | 1.9.5 | [github.com/vorner/arc-swap](https://github.com/vorner/arc-swap) |  |
+| `array-const-fn-init` | 0.1.1 | [github.com/haraldh/array-const-fn-init](https://github.com/haraldh/array-const-fn-init) |  |
 | `arraydeque` | 0.5.1 | [github.com/andylokandy/arraydeque](https://github.com/andylokandy/arraydeque) |  |
 | `arrayvec` | 0.7.9 | [github.com/bluss/arrayvec](https://github.com/bluss/arrayvec) |  |
 | `as-raw-xcb-connection` | 1.0.1 | [github.com/psychon/as-raw-xcb-connection](https://github.com/psychon/as-raw-xcb-connection) |  |
@@ -137,6 +138,8 @@ _591 个依赖_
 | `crc32fast` | 1.5.6 | [github.com/srijs/rust-crc32fast](https://github.com/srijs/rust-crc32fast) |  |
 | `criterion` | 0.8.2 | [github.com/criterion-rs/criterion.rs](https://github.com/criterion-rs/criterion.rs) |  |
 | `criterion-plot` | 0.8.2 | [github.com/criterion-rs/criterion.rs](https://github.com/criterion-rs/criterion.rs) |  |
+| `critical-section` | 1.2.0 | [github.com/rust-embedded/critical-section](https://github.com/rust-embedded/critical-section) |  |
+| `crossbeam-channel` | 0.5.17 | [github.com/crossbeam-rs/crossbeam](https://github.com/crossbeam-rs/crossbeam) |  |
 | `crossbeam-deque` | 0.8.8 | [github.com/crossbeam-rs/crossbeam](https://github.com/crossbeam-rs/crossbeam) |  |
 | `crossbeam-epoch` | 0.9.21 | [github.com/crossbeam-rs/crossbeam](https://github.com/crossbeam-rs/crossbeam) |  |
 | `crossbeam-queue` | 0.3.14 | [github.com/crossbeam-rs/crossbeam](https://github.com/crossbeam-rs/crossbeam) |  |
@@ -227,6 +230,9 @@ _591 个依赖_
 | `heck` | 0.5.0 | [github.com/withoutboats/heck](https://github.com/withoutboats/heck) |  |
 | `hermit-abi` | 0.5.3 | [github.com/hermit-os/hermit-rs](https://github.com/hermit-os/hermit-rs) |  |
 | `hex` | 0.4.3 | [github.com/KokaKiwi/rust-hex](https://github.com/KokaKiwi/rust-hex) |  |
+| `hickory-net` | 0.26.4 | [github.com/hickory-dns/hickory-dns](https://github.com/hickory-dns/hickory-dns) |  |
+| `hickory-proto` | 0.26.4 | [github.com/hickory-dns/hickory-dns](https://github.com/hickory-dns/hickory-dns) |  |
+| `hickory-resolver` | 0.26.4 | [github.com/hickory-dns/hickory-dns](https://github.com/hickory-dns/hickory-dns) |  |
 | `hkdf` | 0.13.0 | [github.com/RustCrypto/KDFs/](https://github.com/RustCrypto/KDFs/) |  |
 | `hmac` | 0.13.0 | [github.com/RustCrypto/MACs](https://github.com/RustCrypto/MACs) |  |
 | `html5ever` | 0.27.0 | [github.com/servo/html5ever](https://github.com/servo/html5ever) |  |
@@ -343,6 +349,7 @@ _591 个依赖_
 | `portable-atomic-util` | 0.2.8 | [github.com/taiki-e/portable-atomic-util](https://github.com/taiki-e/portable-atomic-util) |  |
 | `powerfmt` | 0.2.1 | [github.com/jhpratt/powerfmt](https://github.com/jhpratt/powerfmt) |  |
 | `ppv-lite86` | 0.2.21 | [github.com/cryptocorrosion/cryptocorrosion](https://github.com/cryptocorrosion/cryptocorrosion) |  |
+| `prefix-trie` | 0.10.2 | [github.com/tiborschneider/prefix-trie](https://github.com/tiborschneider/prefix-trie) |  |
 | `presser` | 0.3.1 | [github.com/EmbarkStudios/presser](https://github.com/EmbarkStudios/presser) |  |
 | `proc-macro-crate` | 3.5.0 | [github.com/bkchr/proc-macro-crate](https://github.com/bkchr/proc-macro-crate) |  |
 | `proc-macro2` | 1.0.113 | [github.com/dtolnay/proc-macro2](https://github.com/dtolnay/proc-macro2) |  |
@@ -464,6 +471,7 @@ _591 个依赖_
 | `sys-locale` | 0.3.2 | [github.com/1Password/sys-locale](https://github.com/1Password/sys-locale) |  |
 | `system-configuration` | 0.8.0 | [github.com/mullvad/system-configuration-rs](https://github.com/mullvad/system-configuration-rs) |  |
 | `system-configuration-sys` | 0.6.0 | [github.com/mullvad/system-configuration-rs](https://github.com/mullvad/system-configuration-rs) |  |
+| `tagptr` | 0.2.0 | [github.com/oliver-giersch/tagptr.git](https://github.com/oliver-giersch/tagptr.git) |  |
 | `target-features` | 0.1.6 | [github.com/calebzulawski/target-features](https://github.com/calebzulawski/target-features) |  |
 | `tauri-winrt-notification` | 0.8.1 | [github.com/tauri-apps/winrt-notification](https://github.com/tauri-apps/winrt-notification) |  |
 | `tempfile` | 3.27.0 | [github.com/Stebalien/tempfile](https://github.com/Stebalien/tempfile) |  |
@@ -614,7 +622,7 @@ _591 个依赖_
 
 ### MIT
 
-_219 个依赖_
+_221 个依赖_
 
 | 依赖 | 版本 | 来源 | 备注 |
 | --- | --- | --- | --- |
@@ -659,7 +667,9 @@ _219 个依赖_
 | `generic-array` | 0.14.7 | [github.com/fizyk20/generic-array.git](https://github.com/fizyk20/generic-array.git) |  |
 | `globwalk` | 0.8.1 | [github.com/gilnaa/globwalk](https://github.com/gilnaa/globwalk) |  |
 | `h2` | 0.4.21 | [github.com/hyperium/h2](https://github.com/hyperium/h2) |  |
+| `h3` | 0.0.8 | [github.com/hyperium/h3](https://github.com/hyperium/h3) |  |
 | `h3` | 0.0.9 | [github.com/hyperium/h3](https://github.com/hyperium/h3) |  |
+| `h3-quinn` | 0.0.10 | [github.com/hyperium/h3](https://github.com/hyperium/h3) |  |
 | `h3-quinn` | 0.0.12 | [github.com/hyperium/h3](https://github.com/hyperium/h3) |  |
 | `harfrust` | 0.5.2 | [github.com/harfbuzz/harfrust](https://github.com/harfbuzz/harfrust) |  |
 | `harfrust` | 0.12.0 | [github.com/harfbuzz/harfrust](https://github.com/harfbuzz/harfrust) |  |
@@ -1187,6 +1197,14 @@ _1 个依赖_
 | 依赖 | 版本 | 来源 | 备注 |
 | --- | --- | --- | --- |
 | `aws-lc-rs` | 1.20.0 | [github.com/aws/aws-lc-rs](https://github.com/aws/aws-lc-rs) |  |
+
+### (Apache-2.0 OR MIT) AND Apache-2.0
+
+_1 个依赖_
+
+| 依赖 | 版本 | 来源 | 备注 |
+| --- | --- | --- | --- |
+| `moka` | 0.12.16 | [github.com/moka-rs/moka](https://github.com/moka-rs/moka) |  |
 
 ### (Apache-2.0 OR MIT) AND BSD-3-Clause
 

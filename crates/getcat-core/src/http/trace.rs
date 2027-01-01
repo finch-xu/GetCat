@@ -123,6 +123,7 @@ struct HopTrace {
     status: Option<u16>,
     dns_start: Option<Instant>,
     dns_end: Option<Instant>,
+    dns_details: Option<crate::dns::DnsDetails>,
     connect_start: Option<Instant>,
     connect_end: Option<Instant>,
     connect_ok: bool,
@@ -218,6 +219,12 @@ impl ConnTrace {
         })
     }
 
+    /// DNS details recorded on the last hop when a DNS lookup occurred; `None` when the
+    /// connection was reused, direct IP, Unix socket, or delegated to a proxy.
+    pub fn dns_details(&self) -> Option<crate::dns::DnsDetails> {
+        self.with(|s| s.hops.last().and_then(|hop| hop.dns_details.clone()))
+    }
+
     /// 当前快照。
     pub fn timeline(&self) -> Timeline {
         self.with(|s| build_timeline(s, Instant::now()))
@@ -292,6 +299,14 @@ pub(crate) fn dns_end() {
     record(|s| {
         let (hop, created) = current_hop(s);
         hop.dns_end.replace(Instant::now()).is_none() || created
+    });
+}
+
+pub(crate) fn dns_details(details: crate::dns::DnsDetails) {
+    record(|s| {
+        let (hop, created) = current_hop(s);
+        hop.dns_details = Some(details);
+        created
     });
 }
 
@@ -473,6 +488,7 @@ mod tests {
                 status: Some(200),
                 dns_start: Some(o + ms(2)),
                 dns_end: Some(o + ms(12)),
+                dns_details: None,
                 connect_start: Some(o + ms(2)),
                 connect_end: Some(o + ms(60)),
                 connect_ok: true,

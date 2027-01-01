@@ -130,35 +130,13 @@ pub async fn lookup_system(host: &str, port: u16) -> (Vec<IpAddr>, Duration, Opt
     }
 }
 
-/// Read configured nameservers from `/etc/resolv.conf` on Unix hosts.
+/// Read configured nameservers from the host OS configuration.
 pub fn system_nameservers() -> Vec<IpAddr> {
-    #[cfg(unix)]
-    {
-        if let Ok(content) = std::fs::read_to_string("/etc/resolv.conf") {
-            let servers = parse_resolv_conf(&content);
-            if !servers.is_empty() {
-                return servers;
-            }
-        }
-    }
-    Vec::new()
+    crate::dns::system_nameservers()
 }
 
 pub fn parse_resolv_conf(content: &str) -> Vec<IpAddr> {
-    let mut servers = Vec::new();
-    for line in content.lines() {
-        let clean = line.split(['#', ';']).next().unwrap_or("").trim();
-        let mut parts = clean.split_whitespace();
-        if parts.next() == Some("nameserver")
-            && let Some(raw_ip) = parts.next()
-            // Strip IPv6 zone suffixes like `%en0` that `IpAddr::parse` rejects.
-            && let Ok(ip) = raw_ip.split('%').next().unwrap_or(raw_ip).parse::<IpAddr>()
-            && !servers.contains(&ip)
-        {
-            servers.push(ip);
-        }
-    }
-    servers
+    crate::dns::parse_resolv_conf(content)
 }
 
 /// Build the reverse-DNS domain (`in-addr.arpa` / `ip6.arpa`) for an IP address.

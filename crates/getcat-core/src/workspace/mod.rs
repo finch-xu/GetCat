@@ -39,7 +39,9 @@ use crate::crypto::{
     PassphraseEnvelope, SIG_ALG_ML_DSA_65, create_passphrase_check, decode_b64, encode_b64,
     key_fingerprint, keystore::PublicIdentity, verify_ml_dsa_65, verify_passphrase_check,
 };
-use crate::model::{ClientCert, KeyValue, ProxySettings, RequestSettings, Ulid, now_ms};
+use crate::model::{
+    ClientCert, DnsSettings, KeyValue, ProxySettings, RequestSettings, Ulid, now_ms,
+};
 use crate::store::codec::{StoreError, decode, encode};
 use crate::store::disk::{
     COLLECTIONS_FILE, ENVIRONMENTS_DIR, FOLDERS_DIR, GLOBALS_FILE, Layout, REQUESTS_DIR,
@@ -892,6 +894,8 @@ pub struct WorkspaceOverrides {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub resolve_overrides: Option<Vec<KeyValue>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dns: Option<DnsSettings>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub timeout_secs: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub follow_redirects: Option<bool>,
@@ -936,6 +940,9 @@ impl WorkspaceOverrides {
         }
         if let Some(ref overrides) = self.resolve_overrides {
             out.resolve_overrides = overrides.clone();
+        }
+        if let Some(ref dns) = self.dns {
+            out.dns = dns.clone();
         }
         if let Some(v) = self.timeout_secs {
             out.timeout_secs = v;

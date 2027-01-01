@@ -50,6 +50,7 @@ http.workspace = true
 quinn.workspace = true
 h3.workspace = true
 h3-quinn.workspace = true
+hickory-resolver.workspace = true
 async-compression.workspace = true
 tokio-util.workspace = true
 http-body-util.workspace = true

@@ -20,21 +20,30 @@ use tokio::net::TcpStream;
 
 use super::tls_config;
 use super::trace;
+use crate::dns::GetCatDnsResolver;
 use crate::model::{KeyValue, ProxyMode, ProxySettings};
 
 tokio::task_local! {
-    /// Target port of the active HTTP request hop so `host:port -> ip` resolve overrides can match
-    /// even though `reqwest::dns::Resolve::resolve` only receives the hostname.
-    static TARGET_PORT: Option<u16>;
+    /// Target `(host, port)` of the active HTTP request hop so:
+    /// 1) `host:port -> ip` resolve overrides match even though `reqwest::dns::Resolve::resolve`
+    ///    only receives the hostname, and
+    /// 2) proxy hostname lookups are distinguished from target hostname lookups in `ConnTrace`.
+    static TARGET_HINT: Option<(String, Option<u16>)>;
 }
 
-/// Runs `fut` with `port` recorded in task-local storage for `TracingResolver`.
-pub(crate) async fn scope_target_port<F: Future>(port: Option<u16>, fut: F) -> F::Output {
-    TARGET_PORT.scope(port, fut).await
+/// Runs `fut` with the request's target `(host, port)` recorded in task-local storage for
+/// `TracingResolver`.
+pub(crate) async fn scope_target_hint<F: Future>(
+    host: Option<String>,
+    port: Option<u16>,
+    fut: F,
+) -> F::Output {
+    let hint = host.map(|h| (normalize_host(&h), port));
+    TARGET_HINT.scope(hint, fut).await
 }
 
-fn current_target_port() -> Option<u16> {
-    TARGET_PORT.try_with(|p| *p).ok().flatten()
+fn current_target_hint() -> Option<(String, Option<u16>)> {
+    TARGET_HINT.try_with(Clone::clone).ok().flatten()
 }
 
 /// Pre-parsed host DNS override table (`host` or `host:port` -> IP addresses).
@@ -73,6 +82,16 @@ impl ResolveOverrides {
     /// Looks up overridden addresses for `host` (and optional `port`).
     /// Exact `(host, port)` matches take precedence over port-agnostic `host` matches.
     pub fn lookup(&self, host: &str, port: Option<u16>) -> Option<Vec<SocketAddr>> {
+        self.lookup_with_rule(host, port).map(|(addrs, _)| addrs)
+    }
+
+    /// Same as [`Self::lookup`], also returning a human-readable summary of the matched rule
+    /// (e.g. `api.example.com:8443 → 127.0.0.1`).
+    pub fn lookup_with_rule(
+        &self,
+        host: &str,
+        port: Option<u16>,
+    ) -> Option<(Vec<SocketAddr>, String)> {
         if self.is_empty() {
             return None;
         }
@@ -81,16 +100,30 @@ impl ResolveOverrides {
         if let Some(p) = port
             && let Some(ips) = self.by_host_port.get(&(norm.clone(), p))
         {
-            return Some(
-                ips.iter()
-                    .map(|ip| SocketAddr::new(*ip, out_port))
-                    .collect(),
-            );
+            let ip_list = ips
+                .iter()
+                .map(ToString::to_string)
+                .collect::<Vec<_>>()
+                .join(", ");
+            let rule = format!("{norm}:{p} → {ip_list}");
+            let addrs = ips
+                .iter()
+                .map(|ip| SocketAddr::new(*ip, out_port))
+                .collect();
+            return Some((addrs, rule));
         }
         self.by_host.get(&norm).map(|ips| {
-            ips.iter()
+            let ip_list = ips
+                .iter()
+                .map(ToString::to_string)
+                .collect::<Vec<_>>()
+                .join(", ");
+            let rule = format!("{norm} → {ip_list}");
+            let addrs = ips
+                .iter()
                 .map(|ip| SocketAddr::new(*ip, out_port))
-                .collect()
+                .collect();
+            (addrs, rule)
         })
     }
 }
@@ -142,33 +175,46 @@ fn parse_override_ip(raw: &str) -> Option<IpAddr> {
     raw.trim().parse::<SocketAddr>().ok().map(|s| s.ip())
 }
 
-/// System DNS resolver with timing trace and optional [`ResolveOverrides`].
-#[derive(Debug, Clone, Default)]
+/// DNS resolver backed by [`GetCatDnsResolver`] with timing and server-attribution tracing.
+#[derive(Debug, Clone)]
 pub struct TracingResolver {
-    overrides: Arc<ResolveOverrides>,
+    resolver: Arc<GetCatDnsResolver>,
+    bypass_cache: bool,
 }
 
 impl TracingResolver {
-    pub fn new(overrides: Arc<ResolveOverrides>) -> Self {
-        Self { overrides }
+    pub fn new(resolver: Arc<GetCatDnsResolver>, bypass_cache: bool) -> Self {
+        Self {
+            resolver,
+            bypass_cache,
+        }
     }
 }
 
 impl Resolve for TracingResolver {
     fn resolve(&self, name: Name) -> Resolving {
         let host = name.as_str().to_string();
-        let overrides = self.overrides.clone();
-        let target_port = current_target_port();
+        let norm_host = normalize_host(&host);
+        let resolver = Arc::clone(&self.resolver);
+        let bypass_cache = self.bypass_cache;
+        let target_hint = current_target_hint();
+        let (matches_target, port_hint) = match &target_hint {
+            Some((target_host, port)) if *target_host == norm_host => (true, *port),
+            Some(_) => (false, None),
+            None => (true, None),
+        };
         Box::pin(async move {
             trace::dns_start();
-            if let Some(addrs) = overrides.lookup(&host, target_port) {
-                trace::dns_end();
-                return Ok(Box::new(addrs.into_iter()) as Addrs);
+            let result = resolver
+                .resolve_detailed(&host, port_hint, bypass_cache)
+                .await;
+            trace::dns_end();
+            let resolution = result?;
+            if matches_target {
+                trace::dns_details(resolution.details);
             }
             // Port is replaced by hyper with the destination URL's port.
-            let result = tokio::net::lookup_host((host, 0)).await;
-            trace::dns_end();
-            Ok(Box::new(result?) as Addrs)
+            Ok(Box::new(resolution.addrs.into_iter()) as Addrs)
         })
     }
 }

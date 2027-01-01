@@ -130,6 +130,16 @@ impl ClientSet {
     pub fn default_clients(&self) -> &HttpClients {
         &self.default
     }
+
+    /// Clears the in-memory custom DNS cache across the default and all per-cert client groups.
+    pub fn clear_dns_cache(&self) {
+        self.default.clear_dns_cache();
+        for cert in self.certs.iter() {
+            if let Ok(clients) = &cert.clients {
+                clients.clear_dns_cache();
+            }
+        }
+    }
 }
 
 impl From<HttpClients> for ClientSet {

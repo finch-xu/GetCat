@@ -47,6 +47,7 @@ use crate::auth::sigv4::{self, SigV4Config};
 use crate::body::spill::{HEAD_BYTES, SpillFile};
 use crate::client_cert::{self, ClientSet};
 use crate::cookies::SharedJar;
+use crate::dns::{DnsDetails, DnsSource, GetCatDnsResolver};
 use crate::model::{
     ApiKeyLocation, AuthConfig, BodyKind, ClientKey, ConnectionInfo, FormValue, HttpVersionPref,
     Method, ProxyMode, ProxySettings, RawFormat, RequestDraft, RequestOptions, RequestSettings,
@@ -381,6 +382,13 @@ struct CachedHandshake {
     last_used: Instant,
 }
 
+#[derive(Clone, Debug)]
+struct CachedDns {
+    details: DnsDetails,
+    recorded_at: Instant,
+    last_used: Instant,
+}
+
 /// 发请求用的 client：reqwest client + 这个 client 上最近的握手记录。
 ///
 /// 握手记录用于连接复用的请求：复用时不握手、追踪里拿不到 TLS 参数，就用同一 client、
@@ -393,7 +401,11 @@ pub struct Client {
     follow_redirects: bool,
     max_redirects: u32,
     timeout_secs: u64,
+    proxy: ProxySettings,
+    unix_socket: String,
+    dns_resolver: Arc<GetCatDnsResolver>,
     handshakes: Arc<Mutex<HashMap<String, CachedHandshake>>>,
+    dns_lookups: Arc<Mutex<HashMap<String, CachedDns>>>,
     /// 选了 HTTP/3 的 client：请求改由 quinn + h3 发出（reqwest client 仍留给取令牌等旁路请求）
     h3: Option<Arc<http3::H3Client>>,
     /// Deferred configuration error (e.g. unreadable custom CA PEM or Unix socket on non-Unix).
@@ -401,12 +413,16 @@ pub struct Client {
 }
 
 impl Client {
+    #[allow(clippy::too_many_arguments)]
     fn new(
         inner: reqwest::Client,
         verify_tls: bool,
         follow_redirects: bool,
         max_redirects: u32,
         timeout_secs: u64,
+        proxy: ProxySettings,
+        unix_socket: String,
+        dns_resolver: Arc<GetCatDnsResolver>,
         init_error: Option<RequestError>,
     ) -> Client {
         Client {
@@ -415,10 +431,61 @@ impl Client {
             follow_redirects,
             max_redirects,
             timeout_secs,
+            proxy,
+            unix_socket,
+            dns_resolver,
             handshakes: Arc::default(),
+            dns_lookups: Arc::default(),
             h3: None,
             init_error,
         }
+    }
+
+    /// Clears this client's in-memory custom DNS cache.
+    pub fn clear_dns_cache(&self) {
+        self.dns_resolver.clear_cache();
+    }
+
+    fn remember_dns(&self, authority: String, details: DnsDetails) {
+        let now = Instant::now();
+        let mut map = self.dns_lookups.lock().unwrap_or_else(|e| e.into_inner());
+        map.retain(|_, entry| {
+            now.saturating_duration_since(entry.recorded_at) < HANDSHAKE_CACHE_TTL
+        });
+        if !map.contains_key(&authority)
+            && map.len() >= MAX_CACHED_HANDSHAKES
+            && let Some(lru_key) = map
+                .iter()
+                .min_by_key(|(_, entry)| entry.last_used)
+                .map(|(k, _)| k.clone())
+        {
+            map.remove(&lru_key);
+        }
+        map.insert(
+            authority,
+            CachedDns {
+                details,
+                recorded_at: now,
+                last_used: now,
+            },
+        );
+    }
+
+    fn earlier_dns(&self, authority: &str) -> Option<DnsDetails> {
+        let now = Instant::now();
+        let mut map = self.dns_lookups.lock().unwrap_or_else(|e| e.into_inner());
+        let expired = map.get(authority).is_some_and(|entry| {
+            now.saturating_duration_since(entry.recorded_at) >= HANDSHAKE_CACHE_TTL
+        });
+        if expired {
+            map.remove(authority);
+            return None;
+        }
+        let entry = map.get_mut(authority)?;
+        entry.last_used = now;
+        let mut d = entry.details.clone();
+        d.from_earlier_connection = true;
+        Some(d)
     }
 
     fn remember_handshake(&self, authority: String, details: TlsDetails) {
@@ -534,6 +601,12 @@ fn build_one(
     let decompress = default_header_enabled(disabled, ACCEPT_ENCODING_KEY);
 
     let resolve_overrides = Arc::new(ResolveOverrides::from_settings(&settings.resolve_overrides));
+    let effective_dns = key.dns.resolve_against(&settings.dns);
+    let dns_resolver = Arc::new(GetCatDnsResolver::new(
+        effective_dns,
+        resolve_overrides,
+        settings.custom_ca_certs.clone(),
+    ));
     let mut init_error: Option<RequestError> = None;
 
     let mut builder = reqwest::Client::builder()
@@ -543,7 +616,10 @@ fn build_one(
         .brotli(decompress)
         .zstd(decompress)
         .redirect(redirect)
-        .dns_resolver(TracingResolver::new(resolve_overrides.clone()))
+        .dns_resolver(TracingResolver::new(
+            dns_resolver.clone(),
+            key.fresh_connection,
+        ))
         .connector_layer(TracingLayer)
         // 把对端证书塞进响应的 extensions；不开的话 TlsInfo 根本不会被记录，
         // 「证书」页签也就无从谈起
@@ -631,6 +707,9 @@ fn build_one(
         settings.follow_redirects,
         settings.max_redirects,
         settings.timeout_secs,
+        settings.proxy.clone(),
+        unix_socket.to_string(),
+        dns_resolver.clone(),
         init_error,
     );
     if effective_http == HttpVersionPref::Http3 {
@@ -646,7 +725,7 @@ fn build_one(
             defaults: defaults.clone(),
             proxy: settings.proxy.clone(),
             fresh_connection: key.fresh_connection,
-            resolve_overrides,
+            dns_resolver,
         };
         client.h3 = Some(Arc::new(http3::H3Client::new(
             tls_config::client_config(&tls, identity),
@@ -692,11 +771,14 @@ pub struct HttpClients {
     inner: Arc<ClientsInner>,
 }
 
+/// Maximum distinct [`ClientKey`] instances retained per [`HttpClients`] group.
+const MAX_CACHED_CLIENTS: usize = 32;
+
 struct ClientsInner {
     settings: RequestSettings,
     jar: Option<SharedJar>,
     identity: Option<Vec<u8>>,
-    built: Mutex<HashMap<ClientKey, Client>>,
+    built: Mutex<HashMap<ClientKey, (Client, Instant)>>,
 }
 
 impl HttpClients {
@@ -715,18 +797,36 @@ impl HttpClients {
 
     pub fn get(&self, key: impl Into<ClientKey>) -> Client {
         let key = key.into();
+        let now = Instant::now();
         let mut built = self.inner.built.lock().unwrap_or_else(|e| e.into_inner());
-        built
-            .entry(key.clone())
-            .or_insert_with(|| {
-                build_one(
-                    &self.inner.settings,
-                    self.inner.jar.as_ref(),
-                    self.inner.identity.as_deref(),
-                    key,
-                )
-            })
-            .clone()
+        if let Some((client, last_used)) = built.get_mut(&key) {
+            *last_used = now;
+            return client.clone();
+        }
+        if built.len() >= MAX_CACHED_CLIENTS
+            && let Some(lru_key) = built
+                .iter()
+                .min_by_key(|(_, (_, last_used))| *last_used)
+                .map(|(k, _)| k.clone())
+        {
+            built.remove(&lru_key);
+        }
+        let client = build_one(
+            &self.inner.settings,
+            self.inner.jar.as_ref(),
+            self.inner.identity.as_deref(),
+            key.clone(),
+        );
+        built.insert(key, (client.clone(), now));
+        client
+    }
+
+    /// Clears the in-memory custom DNS cache across every built client in this group.
+    pub fn clear_dns_cache(&self) {
+        let built = self.inner.built.lock().unwrap_or_else(|e| e.into_inner());
+        for (client, _) in built.values() {
+            client.clear_dns_cache();
+        }
     }
 }
 
@@ -1211,12 +1311,11 @@ pub async fn execute_count_body(
     let timeout_secs = req.options.timeout_secs.unwrap_or(client.timeout_secs);
     let fut = Box::pin(async {
         authorize(client, &mut req).await?;
-        trace
-            .scope(async {
-                let resp = send_with_redirects(client, req).await?;
-                receive_count_only(resp, client, started, &trace).await
-            })
-            .await
+        Box::pin(trace.scope(async {
+            let resp = send_with_redirects(client, req).await?;
+            receive_count_only(resp, client, started, &trace).await
+        }))
+        .await
     });
     let result = if timeout_secs > 0 {
         match tokio::time::timeout(Duration::from_secs(timeout_secs), fut).await {
@@ -1298,21 +1397,20 @@ async fn execute_inner(
     let fut = Box::pin(async {
         match authorize(client, &mut req).await {
             Ok(()) => {
-                trace
-                    .scope(async {
-                        let resp = send_with_redirects(client, req).await?;
-                        receive(
-                            resp,
-                            client,
-                            started,
-                            progress,
-                            spill_threshold,
-                            &trace,
-                            progress_interval,
-                        )
-                        .await
-                    })
+                Box::pin(trace.scope(async {
+                    let resp = send_with_redirects(client, req).await?;
+                    receive(
+                        resp,
+                        client,
+                        started,
+                        progress,
+                        spill_threshold,
+                        &trace,
+                        progress_interval,
+                    )
                     .await
+                }))
+                .await
             }
             Err(err) => Err(err),
         }
@@ -1692,12 +1790,13 @@ async fn send_once(client: &Client, req: HttpRequest) -> Result<Incoming, Reques
         }
     }
 
+    let target_host = req.url.host_str().map(str::to_string);
     trace::begin_hop(req.url.as_str());
     let resp = match &client.h3 {
         Some(h3) => Box::pin(h3.send(builder.build()?)).await?,
-        None => {
-            Incoming::from_reqwest(connect::scope_target_port(target_port, builder.send()).await?)
-        }
+        None => Incoming::from_reqwest(
+            connect::scope_target_hint(target_host, target_port, builder.send()).await?,
+        ),
     };
     trace::response_headers(resp.status.as_u16());
     Ok(resp)
@@ -1869,15 +1968,15 @@ fn authority(url: &Url) -> String {
     )
 }
 
-/// 远端地址、最终 URL 与 TLS 参数。新连接用这次握手追踪到的参数并记在 client 上；
-/// 复用连接没有握手，取同一 client 同一主机最近一次握手的结果。
+/// 远端地址、最终 URL、TLS 参数与 DNS 解析详情。新连接用这次建连追踪到的参数并记在 client 上；
+/// 复用连接没有握手或 DNS 查询，取同一 client 同一主机最近一次建连的结果。
 fn connection_info(resp: &Incoming, client: &Client, trace: &ConnTrace) -> ConnectionInfo {
     let url = &resp.url;
     let authority = authority(url);
     let tls = if url.scheme() == "https" {
         match trace.tls_details() {
             Some(details) => {
-                client.remember_handshake(authority, details.clone());
+                client.remember_handshake(authority.clone(), details.clone());
                 Some(details)
             }
             None => client.earlier_handshake(&authority),
@@ -1885,11 +1984,79 @@ fn connection_info(resp: &Incoming, client: &Client, trace: &ConnTrace) -> Conne
     } else {
         None
     };
+    let dns = resolve_connection_dns(url, &authority, resp.remote_addr, client, trace);
     ConnectionInfo {
         remote_addr: resp.remote_addr.map(|a| a.to_string()),
         final_url: url.to_string(),
         tls,
+        dns,
     }
+}
+
+fn resolve_connection_dns(
+    url: &Url,
+    authority: &str,
+    remote_addr: Option<std::net::SocketAddr>,
+    client: &Client,
+    trace: &ConnTrace,
+) -> Option<DnsDetails> {
+    let host = url
+        .host_str()
+        .unwrap_or_default()
+        .trim_start_matches('[')
+        .trim_end_matches(']');
+    if !client.unix_socket.is_empty() {
+        return Some(DnsDetails {
+            query_host: host.to_string(),
+            source: DnsSource::UnixSocket,
+            resolved_ips: Vec::new(),
+            ttl_secs: None,
+            duration: Duration::ZERO,
+            from_cache: false,
+            from_earlier_connection: false,
+        });
+    }
+    if let Some(details) = trace.dns_details() {
+        client.remember_dns(authority.to_string(), details.clone());
+        return Some(details);
+    }
+    if let Ok(ip) = host.parse::<std::net::IpAddr>() {
+        return Some(DnsDetails {
+            query_host: host.to_string(),
+            source: DnsSource::DirectIp,
+            resolved_ips: vec![ip.to_string()],
+            ttl_secs: None,
+            duration: Duration::ZERO,
+            from_cache: false,
+            from_earlier_connection: false,
+        });
+    }
+    let is_tls = url.scheme() == "https";
+    let port = url
+        .port_or_known_default()
+        .unwrap_or(if is_tls { 443 } else { 80 });
+    if let Ok(Some(proxy_url)) =
+        connect::resolve_proxy_for_target(is_tls, host, port, &client.proxy)
+        && matches!(proxy_url.scheme(), "http" | "https" | "socks5h")
+    {
+        let mut sanitized = proxy_url;
+        let _ = sanitized.set_username("");
+        let _ = sanitized.set_password(None);
+        return Some(DnsDetails {
+            query_host: host.to_string(),
+            source: DnsSource::ProxyRemote {
+                proxy: sanitized.to_string(),
+            },
+            resolved_ips: remote_addr
+                .map(|a| vec![a.ip().to_string()])
+                .unwrap_or_default(),
+            ttl_secs: None,
+            duration: Duration::ZERO,
+            from_cache: false,
+            from_earlier_connection: false,
+        });
+    }
+    client.earlier_dns(authority)
 }
 
 #[cfg(test)]

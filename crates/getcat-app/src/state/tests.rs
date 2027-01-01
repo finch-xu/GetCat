@@ -12185,6 +12185,7 @@ fn diagnostics_pages_and_timeline_draw(cx: &mut TestAppContext) {
             post_quantum: true,
             from_earlier_handshake: true,
         }),
+        dns: None,
     }));
     let view = ResponseView::prepare(m, &body);
     cx.update(|window, cx| {
@@ -12464,6 +12465,7 @@ fn advanced_tab_supports_drag_selection_and_final_url(cx: &mut TestAppContext) {
             post_quantum: true,
             from_earlier_handshake: false,
         }),
+        dns: None,
     }));
     m.certificate = Some(Box::new(cert_info(vec![])));
     let view = ResponseView::prepare(m, &body);

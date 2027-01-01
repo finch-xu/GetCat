@@ -2987,6 +2987,9 @@ pub struct RequestOptions {
     /// Per-request inline `<think>...</think>` tag splitting override (`None` = follow global setting).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub llm_parse_think_tags: Option<bool>,
+    /// Per-request DNS resolution override (`FollowGlobal` = follow workspace/global DNS settings).
+    #[serde(default, skip_serializing_if = "RequestDnsOverride::is_default")]
+    pub dns: RequestDnsOverride,
 }
 
 fn is_true(v: &bool) -> bool {
@@ -3014,6 +3017,7 @@ impl Default for RequestOptions {
             llm_content_mode: None,
             llm_view_mode: None,
             llm_parse_think_tags: None,
+            dns: RequestDnsOverride::default(),
         }
     }
 }
@@ -3044,6 +3048,7 @@ impl RequestOptions {
             + usize::from(self.llm_content_mode.is_some())
             + usize::from(self.llm_view_mode.is_some())
             + usize::from(self.llm_parse_think_tags.is_some())
+            + usize::from(!self.dns.is_default())
     }
 
     /// Resolves the effective LLM response content mode (per-request override > global default).
@@ -3072,6 +3077,7 @@ impl RequestOptions {
             verify_tls: self.verify_tls,
             disable_cookies: self.disable_cookies,
             unix_socket: self.unix_socket.trim().to_string(),
+            dns: self.dns.clone(),
         }
     }
 }
@@ -3086,6 +3092,7 @@ pub struct ClientKey {
     pub verify_tls: Option<bool>,
     pub disable_cookies: bool,
     pub unix_socket: String,
+    pub dns: RequestDnsOverride,
 }
 
 impl Default for ClientKey {
@@ -3146,6 +3153,327 @@ pub struct RequestSettings {
     /// Host DNS resolution overrides (`host` or `host:port` -> IP address).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub resolve_overrides: Vec<KeyValue>,
+    /// Custom upstream DNS resolver configuration (defaults to OS system DNS).
+    #[serde(default, skip_serializing_if = "DnsSettings::is_default")]
+    pub dns: DnsSettings,
+}
+
+/// Default per-query timeout in milliseconds for custom DNS lookups.
+pub const DEFAULT_DNS_TIMEOUT_MS: u64 = 3000;
+/// Allowed bounds for custom DNS query timeouts in milliseconds.
+pub const DNS_TIMEOUT_MS_RANGE: std::ops::RangeInclusive<u64> = 500..=30_000;
+
+fn default_dns_timeout_ms() -> u64 {
+    DEFAULT_DNS_TIMEOUT_MS
+}
+
+/// Supported DNS transport protocols for custom upstream nameservers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DnsProtocol {
+    /// Standard DNS over UDP (RFC 1035, default port 53, automatic TCP fallback on truncation).
+    #[default]
+    Udp,
+    /// DNS over TCP (RFC 1035, default port 53).
+    Tcp,
+    /// DNS over TLS (DoT, RFC 7858, default port 853).
+    Dot,
+    /// DNS over HTTPS / HTTP/2 (DoH, RFC 8484, default port 443).
+    Doh,
+    /// DNS over QUIC (DoQ, RFC 9250, default port 853).
+    Doq,
+    /// DNS over HTTP/3 (DoH3, RFC 8484 over RFC 9114, default port 443).
+    Doh3,
+}
+
+impl DnsProtocol {
+    pub const ALL: [DnsProtocol; 6] = [
+        DnsProtocol::Udp,
+        DnsProtocol::Tcp,
+        DnsProtocol::Dot,
+        DnsProtocol::Doh,
+        DnsProtocol::Doq,
+        DnsProtocol::Doh3,
+    ];
+
+    pub const fn label(self) -> &'static str {
+        match self {
+            DnsProtocol::Udp => "UDP",
+            DnsProtocol::Tcp => "TCP",
+            DnsProtocol::Dot => "DoT",
+            DnsProtocol::Doh => "DoH",
+            DnsProtocol::Doq => "DoQ",
+            DnsProtocol::Doh3 => "DoH3",
+        }
+    }
+
+    pub const fn scheme(self) -> &'static str {
+        match self {
+            DnsProtocol::Udp => "udp",
+            DnsProtocol::Tcp => "tcp",
+            DnsProtocol::Dot => "tls",
+            DnsProtocol::Doh => "https",
+            DnsProtocol::Doq => "quic",
+            DnsProtocol::Doh3 => "h3",
+        }
+    }
+
+    pub const fn default_port(self) -> u16 {
+        match self {
+            DnsProtocol::Udp | DnsProtocol::Tcp => 53,
+            DnsProtocol::Dot | DnsProtocol::Doq => 853,
+            DnsProtocol::Doh | DnsProtocol::Doh3 => 443,
+        }
+    }
+
+    pub const fn is_encrypted(self) -> bool {
+        matches!(
+            self,
+            DnsProtocol::Dot | DnsProtocol::Doh | DnsProtocol::Doq | DnsProtocol::Doh3
+        )
+    }
+}
+
+/// One configured custom DNS server entry.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct DnsServer {
+    #[serde(default = "default_true")]
+    pub enabled: bool,
+    /// Server URI or IP[:port] (e.g. `1.1.1.1`, `tcp://8.8.8.8`, `tls://dns.google`,
+    /// `https://dns.google/dns-query`, `quic://dns.adguard-dns.com`, `h3://dns.google/dns-query`).
+    #[serde(default)]
+    pub address: String,
+    /// Optional bootstrap IP used to dial hostname-based DoT/DoH/DoQ/DoH3 servers while
+    /// keeping the URI hostname for TLS SNI and certificate verification.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub bootstrap_ip: String,
+}
+
+impl DnsServer {
+    pub fn new(address: impl Into<String>) -> Self {
+        Self {
+            enabled: true,
+            address: address.into(),
+            bootstrap_ip: String::new(),
+        }
+    }
+
+    pub fn with_bootstrap(address: impl Into<String>, bootstrap_ip: impl Into<String>) -> Self {
+        Self {
+            enabled: true,
+            address: address.into(),
+            bootstrap_ip: bootstrap_ip.into(),
+        }
+    }
+
+    pub fn uses_variables(&self) -> bool {
+        self.address.contains("{{") || self.bootstrap_ip.contains("{{")
+    }
+}
+
+/// How multiple configured custom DNS servers are queried.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DnsStrategy {
+    /// Query enabled servers in list order, falling back to the next server on failure.
+    #[default]
+    Sequential,
+    /// Query all enabled servers concurrently and use the fastest valid response.
+    Concurrent,
+}
+
+impl DnsStrategy {
+    pub const ALL: [DnsStrategy; 2] = [DnsStrategy::Sequential, DnsStrategy::Concurrent];
+
+    pub fn index(self) -> usize {
+        Self::ALL.iter().position(|s| *s == self).unwrap_or(0)
+    }
+
+    pub fn from_index(ix: usize) -> Self {
+        Self::ALL.get(ix).copied().unwrap_or_default()
+    }
+}
+
+/// IP address family strategy for custom DNS lookups.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DnsIpStrategy {
+    /// Query A and AAAA concurrently (dual-stack, IPv4 preferred ordering).
+    #[default]
+    DualStack,
+    /// Query A (IPv4) records only.
+    Ipv4Only,
+    /// Query AAAA (IPv6) records only.
+    Ipv6Only,
+    /// Query A first; fall back to AAAA only when no IPv4 record exists.
+    Ipv4First,
+    /// Query AAAA first; fall back to A only when no IPv6 record exists.
+    Ipv6First,
+}
+
+impl DnsIpStrategy {
+    pub const ALL: [DnsIpStrategy; 5] = [
+        DnsIpStrategy::DualStack,
+        DnsIpStrategy::Ipv4Only,
+        DnsIpStrategy::Ipv6Only,
+        DnsIpStrategy::Ipv4First,
+        DnsIpStrategy::Ipv6First,
+    ];
+
+    pub fn index(self) -> usize {
+        Self::ALL.iter().position(|s| *s == self).unwrap_or(0)
+    }
+
+    pub fn from_index(ix: usize) -> Self {
+        Self::ALL.get(ix).copied().unwrap_or_default()
+    }
+}
+
+/// DNS resolution mode for global or workspace-level settings.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DnsMode {
+    /// Use the operating system's native resolver (`getaddrinfo`).
+    #[default]
+    System,
+    /// Use configured custom upstream DNS servers.
+    Custom,
+}
+
+impl DnsMode {
+    pub const ALL: [DnsMode; 2] = [DnsMode::System, DnsMode::Custom];
+
+    pub fn index(self) -> usize {
+        Self::ALL.iter().position(|m| *m == self).unwrap_or(0)
+    }
+
+    pub fn from_index(ix: usize) -> Self {
+        Self::ALL.get(ix).copied().unwrap_or_default()
+    }
+}
+
+/// Global or workspace-level DNS resolver configuration.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct DnsSettings {
+    #[serde(default)]
+    pub mode: DnsMode,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub servers: Vec<DnsServer>,
+    #[serde(default)]
+    pub strategy: DnsStrategy,
+    #[serde(default)]
+    pub ip_strategy: DnsIpStrategy,
+    #[serde(default = "default_dns_timeout_ms")]
+    pub timeout_ms: u64,
+    #[serde(default = "default_true")]
+    pub cache_enabled: bool,
+}
+
+impl Default for DnsSettings {
+    fn default() -> Self {
+        Self {
+            mode: DnsMode::System,
+            servers: Vec::new(),
+            strategy: DnsStrategy::Sequential,
+            ip_strategy: DnsIpStrategy::DualStack,
+            timeout_ms: DEFAULT_DNS_TIMEOUT_MS,
+            cache_enabled: true,
+        }
+    }
+}
+
+impl DnsSettings {
+    pub fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
+
+    pub fn clamped_timeout_ms(&self) -> u64 {
+        self.timeout_ms
+            .clamp(*DNS_TIMEOUT_MS_RANGE.start(), *DNS_TIMEOUT_MS_RANGE.end())
+    }
+
+    pub fn uses_variables(&self) -> bool {
+        self.mode == DnsMode::Custom && self.servers.iter().any(DnsServer::uses_variables)
+    }
+}
+
+/// Per-request DNS resolution override stored in [`RequestOptions`].
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[serde(tag = "mode", rename_all = "snake_case")]
+pub enum RequestDnsOverride {
+    /// Inherit workspace/global DNS configuration.
+    #[default]
+    FollowGlobal,
+    /// Force the OS native resolver for this request even when global DNS is custom.
+    System,
+    /// Use request-specific custom upstream DNS servers.
+    Custom {
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        servers: Vec<DnsServer>,
+        #[serde(default)]
+        strategy: DnsStrategy,
+        #[serde(default)]
+        ip_strategy: DnsIpStrategy,
+        #[serde(default = "default_dns_timeout_ms")]
+        timeout_ms: u64,
+        #[serde(default = "default_true")]
+        cache_enabled: bool,
+    },
+}
+
+impl RequestDnsOverride {
+    pub fn is_default(&self) -> bool {
+        matches!(self, RequestDnsOverride::FollowGlobal)
+    }
+
+    pub fn mode_index(&self) -> usize {
+        match self {
+            RequestDnsOverride::FollowGlobal => 0,
+            RequestDnsOverride::System => 1,
+            RequestDnsOverride::Custom { .. } => 2,
+        }
+    }
+
+    pub fn custom_from(base: &DnsSettings) -> Self {
+        RequestDnsOverride::Custom {
+            servers: base.servers.clone(),
+            strategy: base.strategy,
+            ip_strategy: base.ip_strategy,
+            timeout_ms: base.timeout_ms,
+            cache_enabled: base.cache_enabled,
+        }
+    }
+
+    /// Resolves the effective [`DnsSettings`] given the workspace/global fallback.
+    pub fn resolve_against(&self, global: &DnsSettings) -> DnsSettings {
+        match self {
+            RequestDnsOverride::FollowGlobal => global.clone(),
+            RequestDnsOverride::System => DnsSettings::default(),
+            RequestDnsOverride::Custom {
+                servers,
+                strategy,
+                ip_strategy,
+                timeout_ms,
+                cache_enabled,
+            } => DnsSettings {
+                mode: DnsMode::Custom,
+                servers: servers.clone(),
+                strategy: *strategy,
+                ip_strategy: *ip_strategy,
+                timeout_ms: *timeout_ms,
+                cache_enabled: *cache_enabled,
+            },
+        }
+    }
+
+    pub fn uses_variables(&self) -> bool {
+        match self {
+            RequestDnsOverride::FollowGlobal | RequestDnsOverride::System => false,
+            RequestDnsOverride::Custom { servers, .. } => {
+                servers.iter().any(DnsServer::uses_variables)
+            }
+        }
+    }
 }
 
 /// 一条客户端证书配置。
@@ -3303,6 +3631,7 @@ impl Default for RequestSettings {
             client_certs: Vec::new(),
             custom_ca_certs: Vec::new(),
             resolve_overrides: Vec::new(),
+            dns: DnsSettings::default(),
         }
     }
 }
@@ -3545,6 +3874,8 @@ pub struct ConnectionInfo {
     pub final_url: String,
     /// 本次 https 连接协商出的 TLS 参数；明文 http 为 None
     pub tls: Option<crate::http::TlsDetails>,
+    /// DNS resolution details for this connection (or the earlier connection when reused).
+    pub dns: Option<crate::dns::DnsDetails>,
 }
 
 #[cfg(test)]

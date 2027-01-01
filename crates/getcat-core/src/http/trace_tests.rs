@@ -414,3 +414,187 @@ async fn security_probe_detects_missing_post_quantum_support() {
         report.post_quantum
     );
 }
+
+async fn spawn_local_udp_dns(ip: [u8; 4], ttl: u32) -> std::net::SocketAddr {
+    let sock = tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    let addr = sock.local_addr().unwrap();
+    tokio::spawn(async move {
+        let mut buf = [0u8; 1024];
+        loop {
+            let Ok((n, peer)) = sock.recv_from(&mut buf).await else {
+                break;
+            };
+            let mut resp = Vec::new();
+            resp.extend_from_slice(&buf[0..2]);
+            resp.extend_from_slice(&0x8180u16.to_be_bytes());
+            resp.extend_from_slice(&1u16.to_be_bytes());
+            resp.extend_from_slice(&1u16.to_be_bytes());
+            resp.extend_from_slice(&0u16.to_be_bytes());
+            resp.extend_from_slice(&0u16.to_be_bytes());
+            let mut pos = 12;
+            while pos < n && buf[pos] != 0 {
+                pos += 1 + usize::from(buf[pos]);
+            }
+            let q_end = (pos + 5).min(n);
+            resp.extend_from_slice(&buf[12..q_end]);
+            resp.extend_from_slice(&[0xc0, 12]);
+            resp.extend_from_slice(&1u16.to_be_bytes());
+            resp.extend_from_slice(&1u16.to_be_bytes());
+            resp.extend_from_slice(&ttl.to_be_bytes());
+            resp.extend_from_slice(&4u16.to_be_bytes());
+            resp.extend_from_slice(&ip);
+            let _ = sock.send_to(&resp, peer).await;
+        }
+    });
+    addr
+}
+
+#[tokio::test]
+async fn custom_dns_populates_connection_info_and_carries_forward_on_reuse() {
+    use crate::dns::DnsSource;
+    use crate::model::{
+        DnsIpStrategy, DnsMode, DnsProtocol, DnsServer, DnsSettings, DnsStrategy, ProxyMode,
+        ProxySettings,
+    };
+
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/ping"))
+        .respond_with(ResponseTemplate::new(200).set_body_string("pong"))
+        .mount(&server)
+        .await;
+    let http_port = server.address().port();
+    let dns_addr = spawn_local_udp_dns([127, 0, 0, 1], 90).await;
+
+    let settings = RequestSettings {
+        proxy: ProxySettings {
+            mode: ProxyMode::None,
+            ..Default::default()
+        },
+        dns: DnsSettings {
+            mode: DnsMode::Custom,
+            servers: vec![DnsServer::new(format!("udp://{dns_addr}"))],
+            strategy: DnsStrategy::Sequential,
+            ip_strategy: DnsIpStrategy::Ipv4Only,
+            timeout_ms: 2000,
+            cache_enabled: true,
+        },
+        ..Default::default()
+    };
+    let clients = build_clients_with(&settings);
+    let client = clients.get(ClientKey::default());
+
+    let url = format!("http://custom-dns.getcat.test:{http_port}/ping");
+    let first = get(&client, url.clone()).await.unwrap();
+    assert_eq!(first.meta.status, 200);
+    let first_dns = first
+        .meta
+        .connection
+        .as_deref()
+        .and_then(|c| c.dns.as_ref())
+        .expect("custom DNS details recorded");
+    assert_eq!(first_dns.query_host, "custom-dns.getcat.test");
+    assert!(!first_dns.from_earlier_connection);
+    assert!(!first_dns.from_cache);
+    assert_eq!(first_dns.ttl_secs, Some(90));
+    assert_eq!(first_dns.resolved_ips, vec!["127.0.0.1".to_string()]);
+    match &first_dns.source {
+        DnsSource::Custom {
+            server,
+            server_ip,
+            protocol,
+            failed_attempts,
+        } => {
+            assert_eq!(*protocol, DnsProtocol::Udp);
+            assert!(server.contains(&dns_addr.to_string()), "{server}");
+            assert_eq!(server_ip.as_deref(), Some(dns_addr.to_string().as_str()));
+            assert!(failed_attempts.is_empty());
+        }
+        other => panic!("expected Custom source, got {other:?}"),
+    }
+
+    // Second request reuses the keep-alive connection and carries forward DNS metadata.
+    let second = get(&client, url).await.unwrap();
+    assert_eq!(second.meta.status, 200);
+    assert!(second.meta.timeline.as_deref().unwrap().reused());
+    let second_dns = second
+        .meta
+        .connection
+        .as_deref()
+        .and_then(|c| c.dns.as_ref())
+        .expect("reused connection carries earlier DNS details");
+    assert!(second_dns.from_earlier_connection);
+    assert_eq!(second_dns.query_host, "custom-dns.getcat.test");
+}
+
+#[tokio::test]
+async fn per_request_dns_override_isolates_client_pool_and_direct_ip_reports_direct() {
+    use crate::dns::DnsSource;
+    use crate::model::{
+        DnsIpStrategy, DnsProtocol, DnsServer, DnsStrategy, ProxyMode, ProxySettings,
+        RequestDnsOverride,
+    };
+
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/ok"))
+        .respond_with(ResponseTemplate::new(200).set_body_string("ok"))
+        .mount(&server)
+        .await;
+    let http_port = server.address().port();
+    let dns_addr = spawn_local_udp_dns([127, 0, 0, 1], 45).await;
+
+    let settings = RequestSettings {
+        proxy: ProxySettings {
+            mode: ProxyMode::None,
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    let clients = build_clients_with(&settings);
+
+    // Direct IP literal reports DirectIp.
+    let default_client = clients.get(ClientKey::default());
+    let direct_resp = get(&default_client, format!("http://127.0.0.1:{http_port}/ok"))
+        .await
+        .unwrap();
+    let direct_dns = direct_resp
+        .meta
+        .connection
+        .as_deref()
+        .and_then(|c| c.dns.as_ref())
+        .expect("direct IP dns metadata");
+    assert_eq!(direct_dns.source, DnsSource::DirectIp);
+
+    // Per-request custom DNS override builds an isolated client using the custom server.
+    let custom_key = key(|o| {
+        o.dns = RequestDnsOverride::Custom {
+            servers: vec![DnsServer::new(format!("udp://{dns_addr}"))],
+            strategy: DnsStrategy::Sequential,
+            ip_strategy: DnsIpStrategy::Ipv4Only,
+            timeout_ms: 2000,
+            cache_enabled: false,
+        };
+    });
+    let override_client = clients.get(custom_key);
+    let resp = get(
+        &override_client,
+        format!("http://override.getcat.test:{http_port}/ok"),
+    )
+    .await
+    .unwrap();
+    assert_eq!(resp.meta.status, 200);
+    let dns = resp
+        .meta
+        .connection
+        .as_deref()
+        .and_then(|c| c.dns.as_ref())
+        .expect("override dns metadata");
+    assert!(matches!(
+        dns.source,
+        DnsSource::Custom {
+            protocol: DnsProtocol::Udp,
+            ..
+        }
+    ));
+}

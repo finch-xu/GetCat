@@ -10,6 +10,7 @@ pub mod crypto;
 pub mod detect;
 pub mod diag;
 pub mod diff;
+pub mod dns;
 pub mod dock_layout;
 pub mod export;
 pub mod folders;
