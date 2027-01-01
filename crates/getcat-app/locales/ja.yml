@@ -1542,6 +1542,13 @@ timeline:
   aria: リクエストのタイムライン：%{summary}
 request_options:
   all_settings: すべての設定…
+  more_overrides: 設定タブのその他の上書き
+  badge_no_pq: 従来 TLS
+  badge_timeout: "タイムアウト %{secs}秒"
+  badge_max_redirects: "最大リダイレクト %{max}"
+  badge_no_cookies: Cookie 無効
+  badge_raw_url: 生 URL
+  badge_redirect_rules: リダイレクト規則
   tooltip: リクエストオプション
   title: リクエストオプション
   subtitle: このリクエストにのみ適用され、一緒に保存されます
@@ -3078,6 +3085,7 @@ dns:
   address_aria: DNS サーバーアドレス
   bootstrap_placeholder: Bootstrap IP（任意）
   bootstrap_aria: 任意の Bootstrap IP アドレス
+  bootstrap_hint: ホスト名指定の DoT/DoH/DoQ/DoH3 に接続する際の任意 IP（TLS SNI は元のホスト名を維持）。
   bootstrap_tag: "Bootstrap: %{ip}"
   add_server: 追加
   presets: プリセット
@@ -3112,6 +3120,8 @@ dns:
   req_desc_global_system: "グローバル既定: システム DNS"
   req_desc_global_custom: "グローバル既定: カスタム（%{count} 台）"
   popover_custom_hint: カスタム DNS サーバーはリクエスト設定タブで編集できます
+  popover_custom_count: "カスタム: %{count} 台有効"
+  popover_edit_servers: サーバーを編集…
   ws_summary_system: "DNS: システム (%{source})"
   ws_summary_custom: "DNS: カスタム (%{count}) (%{source})"
   ws_override_mode: DNS オーバーライド

@@ -20616,43 +20616,46 @@ fn sidebar_overlay_threshold_and_width_preserve_editor_room() {
 #[test]
 fn request_sections_partition_keeps_active_visible() {
     use super::request_tab::RequestSection;
-    use crate::ui::request_pane::partition_request_sections;
+    use crate::ui::request_pane::{
+        partition_request_sections, partition_request_sections_for_labels,
+    };
 
-    // Wide request pane shows all 8 sections with no overflow.
-    let (vis, ov) = partition_request_sections(700., RequestSection::Params);
+    // Normal desktop side-by-side pane (~560px English, ~500px Chinese) shows all 8 tabs cleanly.
+    let (vis, ov) = partition_request_sections(560., RequestSection::Params);
     assert_eq!(vis.len(), 8);
     assert!(ov.is_empty());
 
-    // Medium pane (500px) folds Scripts/Docs/Settings, unless one is active.
-    let (vis, ov) = partition_request_sections(500., RequestSection::Params);
-    assert_eq!(vis.len(), 5);
-    assert_eq!(
-        ov,
-        vec![
-            RequestSection::Scripts,
-            RequestSection::Docs,
-            RequestSection::Settings,
-        ]
-    );
-    let (vis_settings, ov_settings) = partition_request_sections(500., RequestSection::Settings);
+    let zh_items: Vec<(RequestSection, SharedString)> = vec![
+        (RequestSection::Params, "Params".into()),
+        (RequestSection::Auth, "鉴权".into()),
+        (RequestSection::Headers, "Headers".into()),
+        (RequestSection::Body, "Body".into()),
+        (RequestSection::Ops, "前后置".into()),
+        (RequestSection::Scripts, "脚本".into()),
+        (RequestSection::Docs, "文档".into()),
+        (RequestSection::Settings, "设置".into()),
+    ];
+    let (zh_vis, zh_ov) =
+        partition_request_sections_for_labels(480., RequestSection::Params, &zh_items);
+    assert_eq!(zh_vis.len(), 8);
+    assert!(zh_ov.is_empty());
+
+    // Slightly constrained pane (480px English) folds only the overflowing tail tabs gradually
+    // while always keeping the active section visible.
+    let (vis, ov) = partition_request_sections(480., RequestSection::Params);
+    assert!(vis.len() >= 5 && vis.len() < 8, "vis={vis:?} ov={ov:?}");
+    assert_eq!(vis.len() + ov.len(), 8);
+    let (vis_settings, ov_settings) = partition_request_sections(480., RequestSection::Settings);
     assert!(vis_settings.contains(&RequestSection::Settings));
     assert!(!ov_settings.contains(&RequestSection::Settings));
 
-    // Narrow pane (414px, e.g. 1280px side-by-side with 360px sidebar) folds Ops/Scripts/Docs/Settings.
-    let (vis, ov) = partition_request_sections(414., RequestSection::Body);
-    assert_eq!(
-        vis,
-        vec![
-            RequestSection::Params,
-            RequestSection::Auth,
-            RequestSection::Headers,
-            RequestSection::Body,
-        ]
-    );
-    assert_eq!(ov.len(), 4);
-    let (vis_ops, ov_ops) = partition_request_sections(414., RequestSection::Ops);
+    // Narrow pane (360px) folds trailing tabs and still keeps active section visible.
+    let (vis, ov) = partition_request_sections(360., RequestSection::Body);
+    assert!(vis.contains(&RequestSection::Body));
+    assert!(!ov.is_empty());
+    let (vis_ops, ov_ops) = partition_request_sections(360., RequestSection::Ops);
     assert!(vis_ops.contains(&RequestSection::Ops));
-    assert_eq!(ov_ops.len(), 3);
+    assert!(!ov_ops.contains(&RequestSection::Ops));
 }
 
 #[test]

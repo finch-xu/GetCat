@@ -1542,6 +1542,13 @@ timeline:
   aria: "Request timeline: %{summary}"
 request_options:
   all_settings: All settings…
+  more_overrides: More overrides in Settings
+  badge_no_pq: Classic TLS
+  badge_timeout: "Timeout %{secs}s"
+  badge_max_redirects: "Max redirects %{max}"
+  badge_no_cookies: No cookies
+  badge_raw_url: Raw URL
+  badge_redirect_rules: Redirect rules
   tooltip: Request options
   title: Request options
   subtitle: Apply to this request only and are saved with it
@@ -3078,6 +3085,7 @@ dns:
   address_aria: DNS server address
   bootstrap_placeholder: Bootstrap IP (optional)
   bootstrap_aria: Optional bootstrap IP address
+  bootstrap_hint: Optional IP used to dial hostname-based DoT/DoH/DoQ/DoH3 servers while keeping TLS SNI.
   bootstrap_tag: "Bootstrap: %{ip}"
   add_server: Add
   presets: Presets
@@ -3112,6 +3120,8 @@ dns:
   req_desc_global_system: "Global default: System DNS"
   req_desc_global_custom: "Global default: Custom (%{count} servers)"
   popover_custom_hint: Edit custom DNS servers in Request Settings
+  popover_custom_count: "Custom: %{count} servers enabled"
+  popover_edit_servers: Edit servers…
   ws_summary_system: "DNS: System (%{source})"
   ws_summary_custom: "DNS: Custom (%{count}) (%{source})"
   ws_override_mode: DNS override

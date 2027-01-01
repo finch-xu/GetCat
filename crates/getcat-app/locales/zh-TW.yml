@@ -1542,6 +1542,13 @@ timeline:
   aria: 請求時間軸：%{summary}
 request_options:
   all_settings: 全部設定…
+  more_overrides: 「設定」中的其他覆寫項
+  badge_no_pq: 經典 TLS
+  badge_timeout: "逾時 %{secs}s"
+  badge_max_redirects: "最多重新導向 %{max}"
+  badge_no_cookies: 停用 Cookie
+  badge_raw_url: 原始 URL
+  badge_redirect_rules: 重新導向規則
   tooltip: 請求選項
   title: 請求選項
   subtitle: 只作用於這個請求，並隨請求儲存
@@ -3078,6 +3085,7 @@ dns:
   address_aria: DNS 伺服器位址
   bootstrap_placeholder: Bootstrap IP（選填）
   bootstrap_aria: 選填 Bootstrap IP 位址
+  bootstrap_hint: 網域型 DoT/DoH/DoQ/DoH3 選填直連 IP（保留原網域作 TLS SNI 驗證）。
   bootstrap_tag: "Bootstrap: %{ip}"
   add_server: 新增
   presets: 預設
@@ -3112,6 +3120,8 @@ dns:
   req_desc_global_system: "全域預設: 系統 DNS"
   req_desc_global_custom: "全域預設: 自訂（%{count} 台伺服器）"
   popover_custom_hint: 在「請求設定」分頁中編輯自訂 DNS 伺服器
+  popover_custom_count: "自訂: 已啟用 %{count} 台伺服器"
+  popover_edit_servers: 編輯伺服器…
   ws_summary_system: "DNS: 系統 (%{source})"
   ws_summary_custom: "DNS: 自訂 (%{count}) (%{source})"
   ws_override_mode: DNS 覆寫

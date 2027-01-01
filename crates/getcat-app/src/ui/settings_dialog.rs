@@ -1863,27 +1863,6 @@ fn request_groups() -> Vec<GroupSpec> {
                         .into_any_element()
                 },
             )),
-        GroupSpec::new()
-            .title(tr!("docs_auth_ui.resolve_overrides_title"))
-            .description(tr!("docs_auth_ui.resolve_overrides_desc"))
-            .item(ItemSpec::custom(
-                format!(
-                    "{} {} dns host ip resolve override",
-                    tr!("docs_auth_ui.resolve_overrides_title"),
-                    tr!("docs_auth_ui.resolve_overrides_desc")
-                ),
-                |window, cx| {
-                    div()
-                        .w_full()
-                        .p_3p5()
-                        .child(window.use_keyed_state(
-                            "resolve-overrides-editor",
-                            cx,
-                            ResolveOverridesEditor::new,
-                        ))
-                        .into_any_element()
-                },
-            )),
     ]
 }
 
@@ -2324,6 +2303,43 @@ fn dns_group() -> GroupSpec {
                     )
                     .when_some(system_hint, |v, hint| v.child(hint))
                     .when(dns_mode == DnsMode::Custom, |v| v.child(editor))
+                    .into_any_element()
+            },
+        ))
+        .item(ItemSpec::custom(
+            format!(
+                "{} {} dns hosts host ip resolve override",
+                tr!("docs_auth_ui.resolve_overrides_title"),
+                tr!("docs_auth_ui.resolve_overrides_desc")
+            ),
+            |window, cx| {
+                let muted = cx.theme().muted_foreground;
+                let editor = window.use_keyed_state(
+                    "resolve-overrides-editor",
+                    cx,
+                    ResolveOverridesEditor::new,
+                );
+                v_flex()
+                    .w_full()
+                    .p_3p5()
+                    .gap_2p5()
+                    .child(
+                        v_flex()
+                            .gap_0p5()
+                            .child(
+                                div()
+                                    .text_sm()
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .child(tr!("docs_auth_ui.resolve_overrides_title")),
+                            )
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(muted)
+                                    .child(tr!("docs_auth_ui.resolve_overrides_desc")),
+                            ),
+                    )
+                    .child(editor)
                     .into_any_element()
             },
         ))

@@ -1542,6 +1542,13 @@ timeline:
   aria: 请求时间轴：%{summary}
 request_options:
   all_settings: 全部设置…
+  more_overrides: 「设置」中的其他覆盖项
+  badge_no_pq: 经典 TLS
+  badge_timeout: "超时 %{secs}s"
+  badge_max_redirects: "最多跳转 %{max}"
+  badge_no_cookies: 禁用 Cookie
+  badge_raw_url: 原始 URL
+  badge_redirect_rules: 重定向规则
   tooltip: 请求选项
   title: 请求选项
   subtitle: 只作用于这个请求，并随请求保存
@@ -3078,6 +3085,7 @@ dns:
   address_aria: DNS 服务器地址
   bootstrap_placeholder: Bootstrap IP（可选）
   bootstrap_aria: 可选 Bootstrap IP 地址
+  bootstrap_hint: 域名型 DoT/DoH/DoQ/DoH3 可选直连 IP（保留原域名作 TLS SNI 校验）。
   bootstrap_tag: "Bootstrap: %{ip}"
   add_server: 添加
   presets: 预设
@@ -3112,6 +3120,8 @@ dns:
   req_desc_global_system: "全局默认: 系统 DNS"
   req_desc_global_custom: "全局默认: 自定义（%{count} 台服务器）"
   popover_custom_hint: 在「请求设置」页签中编辑自定义 DNS 服务器
+  popover_custom_count: "自定义: 已启用 %{count} 台服务器"
+  popover_edit_servers: 编辑服务器…
   ws_summary_system: "DNS: 系统 (%{source})"
   ws_summary_custom: "DNS: 自定义 (%{count}) (%{source})"
   ws_override_mode: DNS 覆盖

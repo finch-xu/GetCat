@@ -38,44 +38,105 @@ use crate::ui::dns_editor::DnsConfigEditor;
 use crate::ui::kv_table::{DEFAULT_COLUMN_FRACTIONS, TABLE_SIZE};
 use crate::ui::{format_bytes, section_label, snippets_dropdown_button};
 
-/// Width tier breakpoints for folding secondary request section tabs into a "More" dropdown.
-/// Deterministic thresholds avoid multi-locale measurement flicker while keeping every tab
-/// readable when the request card narrows (e.g. side-by-side split with an open sidebar).
-const REQUEST_TABS_ALL_WIDTH: f32 = 660.;
-const REQUEST_TABS_MEDIUM_WIDTH: f32 = 460.;
+/// Horizontal chrome reserved by `TabBar` padding (`px_3` each side) plus small safety slack.
+const REQUEST_TABS_BAR_CHROME: f32 = 28.;
+/// Horizontal padding/gap per `TabBar::small()` underline tab item.
+const REQUEST_TAB_ITEM_PADDING: f32 = 20.;
+/// Reserved width for the trailing "More (N) ▾" overflow button when any tab is folded.
+const REQUEST_TABS_MORE_WIDTH: f32 = 76.;
+/// Minimum primary tabs kept visible even in extremely narrow panes.
+const REQUEST_TABS_MIN_PRIMARY: usize = 3;
 
-/// Returns `0` (all 8 tabs), `1` (5 primary + More), or `2` (4 primary + More).
-pub(crate) fn request_sections_tier(width: f32) -> u8 {
-    if width <= 0. || width >= REQUEST_TABS_ALL_WIDTH {
-        0
-    } else if width >= REQUEST_TABS_MEDIUM_WIDTH {
-        1
-    } else {
-        2
-    }
+/// Estimates the rendered pixel width of a single tab label at `TabBar::small()` size.
+pub(crate) fn estimate_tab_width(label: &str) -> f32 {
+    let text_w: f32 = label
+        .chars()
+        .map(|c| if c.is_ascii() { 7.5 } else { 13.0 })
+        .sum();
+    text_w + REQUEST_TAB_ITEM_PADDING
 }
 
-/// Splits [`RequestSection::ALL`] into `(visible, overflow)` for the given request pane width.
-/// The currently active section is always kept visible so the user never loses context.
+/// Splits `items` into `(visible, overflow)` based on estimated rendered label widths so tabs
+/// only fold when the request pane is genuinely too narrow, folding gradually from the tail
+/// (`8 → 7 → 6 → …`) while always keeping `active` visible.
+pub(crate) fn partition_request_sections_for_labels(
+    width: f32,
+    active: RequestSection,
+    items: &[(RequestSection, SharedString)],
+) -> (Vec<RequestSection>, Vec<RequestSection>) {
+    if width <= 0. || items.is_empty() {
+        return (items.iter().map(|(s, _)| *s).collect(), Vec::new());
+    }
+    let widths: Vec<f32> = items
+        .iter()
+        .map(|(_, label)| estimate_tab_width(label.as_ref()))
+        .collect();
+    let total: f32 = widths.iter().sum::<f32>() + REQUEST_TABS_BAR_CHROME;
+    if total <= width {
+        return (items.iter().map(|(s, _)| *s).collect(), Vec::new());
+    }
+
+    let budget = (width - REQUEST_TABS_BAR_CHROME - REQUEST_TABS_MORE_WIDTH).max(0.);
+    let active_idx = items.iter().position(|(s, _)| *s == active);
+    let mut keep = vec![false; items.len()];
+    let mut used = 0.0_f32;
+
+    // Reserve the active tab first if it sits beyond the guaranteed minimum prefix so it never
+    // gets pushed into the overflow menu.
+    if let Some(ix) = active_idx
+        && ix >= REQUEST_TABS_MIN_PRIMARY
+    {
+        keep[ix] = true;
+        used += widths[ix];
+    }
+
+    for (ix, &w) in widths.iter().enumerate() {
+        if keep[ix] {
+            continue;
+        }
+        if ix < REQUEST_TABS_MIN_PRIMARY || used + w <= budget {
+            keep[ix] = true;
+            used += w;
+        } else {
+            break;
+        }
+    }
+
+    let mut visible = Vec::with_capacity(items.len());
+    let mut overflow = Vec::new();
+    for ((sec, _), is_visible) in items.iter().zip(keep) {
+        if is_visible {
+            visible.push(*sec);
+        } else {
+            overflow.push(*sec);
+        }
+    }
+    (visible, overflow)
+}
+
+/// Convenience helper using default English labels (used by unit tests).
+#[cfg(test)]
 pub(crate) fn partition_request_sections(
     width: f32,
     active: RequestSection,
 ) -> (Vec<RequestSection>, Vec<RequestSection>) {
-    let primary_count = match request_sections_tier(width) {
-        0 => return (RequestSection::ALL.to_vec(), Vec::new()),
-        1 => 5,
-        _ => 4,
-    };
-    let mut visible: Vec<RequestSection> = RequestSection::ALL[..primary_count].to_vec();
-    let mut overflow = Vec::new();
-    for &sec in &RequestSection::ALL[primary_count..] {
-        if sec == active {
-            visible.push(sec);
-        } else {
-            overflow.push(sec);
-        }
-    }
-    (visible, overflow)
+    let items: Vec<(RequestSection, SharedString)> = RequestSection::ALL
+        .iter()
+        .map(|&sec| {
+            let label = match sec {
+                RequestSection::Params => "Params",
+                RequestSection::Auth => "Auth",
+                RequestSection::Headers => "Headers",
+                RequestSection::Body => "Body",
+                RequestSection::Ops => "Pre/Post",
+                RequestSection::Scripts => "Scripts",
+                RequestSection::Docs => "Docs",
+                RequestSection::Settings => "Settings",
+            };
+            (sec, SharedString::from(label))
+        })
+        .collect();
+    partition_request_sections_for_labels(width, active, &items)
 }
 
 /// 增删全局的默认头禁用清单。存禁用项而非启用项，往 `DEFAULT_HEADERS` 里加条目时
@@ -171,8 +232,15 @@ impl RequestTab {
             }
         };
 
-        let (visible_sections, overflow_sections) =
-            partition_request_sections(self.request_pane_width(), section);
+        let section_labels: Vec<(RequestSection, SharedString)> = RequestSection::ALL
+            .iter()
+            .map(|&s| (s, section_meta(s).0))
+            .collect();
+        let (visible_sections, overflow_sections) = partition_request_sections_for_labels(
+            self.request_pane_width(),
+            section,
+            &section_labels,
+        );
         let selected_visible_ix = visible_sections
             .iter()
             .position(|s| *s == section)
@@ -2251,40 +2319,6 @@ impl RequestTab {
                     ),
             )
             .child(group_card(
-                tr!("llm_view.settings_group"),
-                vec![
-                    row(
-                        tr!("llm_view.content_mode"),
-                        tr!(
-                            "llm_view.content_mode_req_desc",
-                            global = global_llm_content_label
-                        ),
-                        llm_content_tabs.into_any_element(),
-                    )
-                    .into_any_element(),
-                    row(
-                        tr!("llm_view.view_mode"),
-                        tr!(
-                            "llm_view.view_mode_req_desc",
-                            global = global_llm_view_label
-                        ),
-                        llm_view_tabs.into_any_element(),
-                    )
-                    .into_any_element(),
-                    row(
-                        tr!("llm_view.parse_think_tags"),
-                        tr!("llm_view.parse_think_tags_desc"),
-                        tristate(
-                            "req-settings-llm-think",
-                            tr!("llm_view.parse_think_tags"),
-                            options.llm_parse_think_tags,
-                            |o, v| o.llm_parse_think_tags = v,
-                        ),
-                    )
-                    .into_any_element(),
-                ],
-            ))
-            .child(group_card(
                 tr!("request_settings.group_protocol"),
                 vec![
                     row(
@@ -2432,6 +2466,40 @@ impl RequestTab {
                                     .aria_label(tr!("docs_auth_ui.unix_socket")),
                             )
                             .into_any_element(),
+                    )
+                    .into_any_element(),
+                ],
+            ))
+            .child(group_card(
+                tr!("llm_view.settings_group"),
+                vec![
+                    row(
+                        tr!("llm_view.content_mode"),
+                        tr!(
+                            "llm_view.content_mode_req_desc",
+                            global = global_llm_content_label
+                        ),
+                        llm_content_tabs.into_any_element(),
+                    )
+                    .into_any_element(),
+                    row(
+                        tr!("llm_view.view_mode"),
+                        tr!(
+                            "llm_view.view_mode_req_desc",
+                            global = global_llm_view_label
+                        ),
+                        llm_view_tabs.into_any_element(),
+                    )
+                    .into_any_element(),
+                    row(
+                        tr!("llm_view.parse_think_tags"),
+                        tr!("llm_view.parse_think_tags_desc"),
+                        tristate(
+                            "req-settings-llm-think",
+                            tr!("llm_view.parse_think_tags"),
+                            options.llm_parse_think_tags,
+                            |o, v| o.llm_parse_think_tags = v,
+                        ),
                     )
                     .into_any_element(),
                 ],

@@ -1542,6 +1542,13 @@ timeline:
   aria: "Chronologie de la requête : %{summary}"
 request_options:
   all_settings: Tous les paramètres…
+  more_overrides: Autres surcharges dans Paramètres
+  badge_no_pq: TLS classique
+  badge_timeout: "Délai %{secs} s"
+  badge_max_redirects: "Max redirections %{max}"
+  badge_no_cookies: Sans cookies
+  badge_raw_url: URL brute
+  badge_redirect_rules: Règles de redirection
   tooltip: Options de la requête
   title: Options de la requête
   subtitle: S’appliquent uniquement à cette requête et sont enregistrées avec elle
@@ -3078,6 +3085,7 @@ dns:
   address_aria: Adresse du serveur DNS
   bootstrap_placeholder: IP bootstrap (optionnel)
   bootstrap_aria: Adresse IP bootstrap optionnelle
+  bootstrap_hint: IP optionnelle pour joindre un serveur DoT/DoH/DoQ/DoH3 par nom tout en conservant le SNI TLS.
   bootstrap_tag: "Bootstrap : %{ip}"
   add_server: Ajouter
   presets: Préréglages
@@ -3112,6 +3120,8 @@ dns:
   req_desc_global_system: "Défaut global : DNS système"
   req_desc_global_custom: "Défaut global : Personnalisé (%{count} serveurs)"
   popover_custom_hint: Modifiez les serveurs DNS dans les paramètres de la requête
+  popover_custom_count: "Personnalisé : %{count} serveurs actifs"
+  popover_edit_servers: Modifier les serveurs…
   ws_summary_system: "DNS : Système (%{source})"
   ws_summary_custom: "DNS : Personnalisé (%{count}) (%{source})"
   ws_override_mode: Surcharge DNS

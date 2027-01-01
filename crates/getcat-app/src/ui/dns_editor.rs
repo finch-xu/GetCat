@@ -553,12 +553,12 @@ impl Render for DnsConfigEditor {
                     })
                     .children(server_rows),
             )
-            // Add server row + presets
+            // Add server row + optional bootstrap IP + presets
             .child(
                 v_flex()
                     .w_full()
                     .gap_2()
-                    .p_2()
+                    .p_2p5()
                     .rounded(radius)
                     .border_1()
                     .border_color(border)
@@ -575,13 +575,6 @@ impl Render for DnsConfigEditor {
                                 ),
                             )
                             .child(
-                                div().w(px(136.)).flex_none().child(
-                                    Input::new(&self.bootstrap_ip)
-                                        .small()
-                                        .aria_label(tr!("dns.bootstrap_aria")),
-                                ),
-                            )
-                            .child(
                                 Button::new((prefix, 11usize))
                                     .outline()
                                     .small()
@@ -592,6 +585,28 @@ impl Render for DnsConfigEditor {
                                     })),
                             )
                             .child(presets_button),
+                    )
+                    .child(
+                        h_flex()
+                            .w_full()
+                            .gap_2()
+                            .items_center()
+                            .flex_wrap()
+                            .child(
+                                div().w(px(200.)).flex_none().child(
+                                    Input::new(&self.bootstrap_ip)
+                                        .small()
+                                        .aria_label(tr!("dns.bootstrap_aria")),
+                                ),
+                            )
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .text_xs()
+                                    .text_color(muted)
+                                    .child(tr!("dns.bootstrap_hint")),
+                            ),
                     )
                     .when_some(self.error.clone(), |v, error| {
                         v.child(div().text_xs().text_color(cx.theme().danger).child(error))
@@ -608,6 +623,7 @@ impl Render for DnsConfigEditor {
                             .justify_between()
                             .items_center()
                             .gap_3()
+                            .flex_wrap()
                             .child(
                                 div()
                                     .text_xs()
@@ -622,6 +638,7 @@ impl Render for DnsConfigEditor {
                             .justify_between()
                             .items_center()
                             .gap_3()
+                            .flex_wrap()
                             .child(
                                 div()
                                     .text_xs()

@@ -1542,6 +1542,13 @@ timeline:
   aria: "Línea de tiempo de la solicitud: %{summary}"
 request_options:
   all_settings: Todos los ajustes…
+  more_overrides: Más anulaciones en Ajustes
+  badge_no_pq: TLS clásico
+  badge_timeout: "Tiempo %{secs}s"
+  badge_max_redirects: "Máx. redirecciones %{max}"
+  badge_no_cookies: Sin cookies
+  badge_raw_url: URL sin codificar
+  badge_redirect_rules: Reglas de redirección
   tooltip: Opciones de solicitud
   title: Opciones de solicitud
   subtitle: Se aplican solo a esta solicitud y se guardan con ella
@@ -3078,6 +3085,7 @@ dns:
   address_aria: Dirección del servidor DNS
   bootstrap_placeholder: IP bootstrap (opcional)
   bootstrap_aria: Dirección IP bootstrap opcional
+  bootstrap_hint: IP opcional para conectar a servidores DoT/DoH/DoQ/DoH3 por nombre manteniendo el SNI TLS.
   bootstrap_tag: "Bootstrap: %{ip}"
   add_server: Agregar
   presets: Preajustes
@@ -3112,6 +3120,8 @@ dns:
   req_desc_global_system: "Predeterminado global: DNS del sistema"
   req_desc_global_custom: "Predeterminado global: Personalizado (%{count} servidores)"
   popover_custom_hint: Edita los servidores DNS personalizados en la configuración de la solicitud
+  popover_custom_count: "Personalizado: %{count} servidores activos"
+  popover_edit_servers: Editar servidores…
   ws_summary_system: "DNS: Sistema (%{source})"
   ws_summary_custom: "DNS: Personalizado (%{count}) (%{source})"
   ws_override_mode: Anulación DNS

@@ -1542,6 +1542,13 @@ timeline:
   aria: "Request-Zeitleiste: %{summary}"
 request_options:
   all_settings: Alle Einstellungen…
+  more_overrides: Weitere Überschreibungen in Einstellungen
+  badge_no_pq: Klassisches TLS
+  badge_timeout: "Timeout %{secs}s"
+  badge_max_redirects: "Max. Weiterleitungen %{max}"
+  badge_no_cookies: Ohne Cookies
+  badge_raw_url: Roh-URL
+  badge_redirect_rules: Weiterleitungsregeln
   tooltip: Anfrageoptionen
   title: Anfrageoptionen
   subtitle: Gelten nur für diese Anfrage und werden mit ihr gespeichert
@@ -3078,6 +3085,7 @@ dns:
   address_aria: DNS-Serveradresse
   bootstrap_placeholder: Bootstrap-IP (optional)
   bootstrap_aria: Optionale Bootstrap-IP-Adresse
+  bootstrap_hint: Optionale IP zum Verbinden mit Hostnamen-basiertem DoT/DoH/DoQ/DoH3 bei unverändertem TLS-SNI.
   bootstrap_tag: "Bootstrap: %{ip}"
   add_server: Hinzufügen
   presets: Vorlagen
@@ -3112,6 +3120,8 @@ dns:
   req_desc_global_system: "Globaler Standard: System-DNS"
   req_desc_global_custom: "Globaler Standard: Benutzerdefiniert (%{count} Server)"
   popover_custom_hint: Benutzerdefinierte DNS-Server in den Anfrageeinstellungen bearbeiten
+  popover_custom_count: "Benutzerdefiniert: %{count} Server aktiv"
+  popover_edit_servers: Server bearbeiten…
   ws_summary_system: "DNS: System (%{source})"
   ws_summary_custom: "DNS: Benutzerdefiniert (%{count}) (%{source})"
   ws_override_mode: DNS-Überschreibung

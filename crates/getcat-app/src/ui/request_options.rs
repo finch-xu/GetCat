@@ -1,21 +1,21 @@
-//! URL 栏里的「请求选项」面板：协议、TLS 版本、连接安全检测，以及只针对这一个请求的实验性开关。
-//!
-//! 勾选即生效（改的是 `RequestTab::options`，随请求保存）；面板不设「应用」按钮。
-//! 触发按钮平时显示协议（与旧的版本下拉同位置），有非默认选项时多一个小圆点提醒。
+//! URL bar quick "Request Options" popover: high-frequency live-tuning controls
+//! (HTTP protocol, DNS mode, TLS verification, redirect following, fresh connection, and
+//! security probe) with a bounded scrollable body, pinned header/footer, and an at-a-glance
+//! summary of any additional overrides configured in the full Request Settings tab.
 
 use getcat_core::model::{
-    DnsMode, HttpVersionPref, LlmContentMode, LlmViewMode, RequestDnsOverride, RequestOptions,
-    TlsVersionPref,
+    DnsMode, HttpVersionPref, RequestDnsOverride, RequestOptions, TlsVersionPref,
 };
 use gpui_kit::component::{
     ActiveTheme, Disableable as _, Icon, Sizable as _,
     button::{Button, ButtonVariants},
-    checkbox::Checkbox,
     h_flex,
-    input::{Input, InputEvent, InputState},
     popover::Popover,
+    scroll::Scrollbar,
     switch::Switch,
     tab::{Tab, TabBar},
+    tag::Tag,
+    tooltip::Tooltip,
     v_flex,
 };
 use gpui_kit::prelude::FluentBuilder as _;
@@ -24,7 +24,11 @@ use gpui_kit::*;
 use crate::i18n::tr;
 use crate::state::request_tab::{RequestSection, RequestTab};
 
-/// 收起来显示在按钮上的短标签。协议名照写，只有 `Auto` 需要本地化。
+/// Maximum height of the scrollable popover body so the pinned header and footer stay reachable
+/// even on compact screens.
+const POPOVER_BODY_MAX_HEIGHT: f32 = 420.;
+
+/// Short trigger label shown beside the icon. Protocol names stay untranslated; only `Auto` is localized.
 fn version_label(pref: HttpVersionPref) -> SharedString {
     match pref {
         HttpVersionPref::Auto => tr!("url_bar.http_version_auto"),
@@ -32,14 +36,8 @@ fn version_label(pref: HttpVersionPref) -> SharedString {
     }
 }
 
-fn tls_label(pref: TlsVersionPref) -> SharedString {
-    match pref {
-        TlsVersionPref::Auto => tr!("url_bar.http_version_auto"),
-        other => other.label().into(),
-    }
-}
-
-/// 除协议外有没有改过别的（协议已经写在按钮上了，不再额外提醒）。
+/// Whether any option other than HTTP version (which is already shown in the trigger button) differs
+/// from defaults.
 fn has_extra(options: &RequestOptions) -> bool {
     RequestOptions {
         http_version: HttpVersionPref::Auto,
@@ -58,6 +56,15 @@ fn update(tab: &WeakEntity<RequestTab>, cx: &mut App, f: impl FnOnce(&mut Reques
     });
 }
 
+fn open_full_settings(tab: &WeakEntity<RequestTab>, cx: &mut App) {
+    if let Some(t) = tab.upgrade() {
+        t.update(cx, |t, cx| {
+            t.request_section = RequestSection::Settings;
+            cx.notify();
+        });
+    }
+}
+
 fn field_label(text: SharedString, cx: &App) -> Div {
     div()
         .text_xs()
@@ -73,241 +80,204 @@ fn field_hint(text: SharedString, cx: &App) -> Div {
         .child(text)
 }
 
-/// 面板正文。每次渲染都从 tab 读最新的选项（Popover 的 content 闭包会被反复调用）。
+/// Collects compact summary labels for overrides configured in the full Request Settings tab
+/// that are intentionally omitted from the compact URL-bar popover.
+pub(crate) fn hidden_override_badges(options: &RequestOptions) -> Vec<SharedString> {
+    let mut badges = Vec::new();
+    if options.tls_version != TlsVersionPref::Auto {
+        badges.push(options.tls_version.label().into());
+    }
+    if options.disable_post_quantum {
+        badges.push(tr!("request_options.badge_no_pq"));
+    }
+    if let Some(secs) = options.timeout_secs {
+        badges.push(tr!("request_options.badge_timeout", secs = secs));
+    }
+    if let Some(max) = options.max_redirects {
+        badges.push(tr!("request_options.badge_max_redirects", max = max));
+    }
+    if options.disable_cookies {
+        badges.push(tr!("request_options.badge_no_cookies"));
+    }
+    if !options.encode_url {
+        badges.push(tr!("request_options.badge_raw_url"));
+    }
+    if options.follow_original_method
+        || options.follow_auth_header
+        || options.remove_referer_on_redirect
+    {
+        badges.push(tr!("request_options.badge_redirect_rules"));
+    }
+    if !options.unix_socket.trim().is_empty() {
+        badges.push(tr!("docs_auth_ui.unix_socket"));
+    }
+    if options.llm_content_mode.is_some()
+        || options.llm_view_mode.is_some()
+        || options.llm_parse_think_tags.is_some()
+    {
+        badges.push(tr!("llm_view.settings_group"));
+    }
+    badges
+}
+
+fn render_tristate_row(
+    id: &'static str,
+    label: SharedString,
+    value: Option<bool>,
+    tab: WeakEntity<RequestTab>,
+    on_change: fn(&mut RequestOptions, Option<bool>),
+    cx: &App,
+) -> AnyElement {
+    let selected = match value {
+        None => 0,
+        Some(true) => 1,
+        Some(false) => 2,
+    };
+    h_flex()
+        .w_full()
+        .items_center()
+        .justify_between()
+        .gap_2()
+        .child(field_label(label.clone(), cx))
+        .child(
+            div()
+                .id(id)
+                .role(Role::Group)
+                .aria_label(label)
+                .flex_none()
+                .child(
+                    TabBar::new((id, 1usize))
+                        .segmented()
+                        .xsmall()
+                        .selected_index(selected)
+                        .on_click(move |ix: &usize, _, cx| {
+                            let next = match ix {
+                                1 => Some(true),
+                                2 => Some(false),
+                                _ => None,
+                            };
+                            update(&tab, cx, |o| on_change(o, next));
+                        })
+                        .child(Tab::new().label(tr!("request_settings.follow_global")))
+                        .child(Tab::new().label(tr!("request_settings.on")))
+                        .child(Tab::new().label(tr!("request_settings.off"))),
+                ),
+        )
+        .into_any_element()
+}
+
+fn render_toggle_row(
+    id: &'static str,
+    label: SharedString,
+    hint: SharedString,
+    checked: bool,
+    tab: WeakEntity<RequestTab>,
+    on_change: fn(&mut RequestOptions, bool),
+    cx: &App,
+) -> AnyElement {
+    let tip = hint.clone();
+    h_flex()
+        .id((id, 0usize))
+        .w_full()
+        .gap_3()
+        .items_center()
+        .justify_between()
+        .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
+        .child(
+            v_flex()
+                .flex_1()
+                .min_w_0()
+                .gap_0p5()
+                .child(field_label(label.clone(), cx))
+                .child(
+                    div()
+                        .truncate()
+                        .text_xs()
+                        .text_color(cx.theme().muted_foreground)
+                        .child(hint),
+                ),
+        )
+        .child(
+            Switch::new(id)
+                .small()
+                .checked(checked)
+                .accessibility_label(label)
+                .on_click(move |val: &bool, _, cx| {
+                    let val = *val;
+                    update(&tab, cx, |o| on_change(o, val));
+                }),
+        )
+        .into_any_element()
+}
+
+/// Popover content: pinned header + bounded scrollable quick controls + pinned footer.
 fn render_content(tab: &WeakEntity<RequestTab>, window: &mut Window, cx: &mut App) -> AnyElement {
     let Some(entity) = tab.upgrade() else {
         return div().into_any_element();
     };
     let entity_id = entity.entity_id();
     let options = entity.read(cx).options.clone();
-
-    let unix_socket_input = window.use_keyed_state(
-        ("request-options-unix-socket", entity_id),
-        cx,
-        |window, cx| {
-            let mut s = InputState::new(window, cx)
-                .placeholder(tr!("docs_auth_ui.unix_socket_placeholder"));
-            if !options.unix_socket.is_empty() {
-                s.set_value(options.unix_socket.clone(), window, cx);
-            }
-            s
-        },
-    );
-    if unix_socket_input.read(cx).value().as_ref() != options.unix_socket.as_str() {
-        let value = options.unix_socket.clone();
-        unix_socket_input.update(cx, |s, cx| s.set_value(value, window, cx));
-    }
-    let _unix_socket_locale_sub = window.use_keyed_state(
-        ("request-options-unix-socket-locale", entity_id),
-        cx,
-        |window, cx| {
-            let input = unix_socket_input.clone();
-            cx.observe_global_in::<crate::i18n::Locale>(window, move |_, window, cx| {
-                input.update(cx, |s, cx| {
-                    s.set_placeholder(tr!("docs_auth_ui.unix_socket_placeholder"), window, cx)
-                });
-            })
-        },
-    );
-    let tab_for_socket = tab.clone();
-    let _unix_socket_sub = window.use_keyed_state(
-        ("request-options-unix-socket-sub", entity_id),
-        cx,
-        |_, cx| {
-            cx.subscribe(&unix_socket_input, move |_, input, ev: &InputEvent, cx| {
-                if matches!(ev, InputEvent::Change) {
-                    let raw = input.read(cx).value().to_string();
-                    update(&tab_for_socket, cx, |o| {
-                        if o.unix_socket != raw {
-                            o.unix_socket = raw;
-                        }
-                    });
-                }
-            })
-        },
-    );
+    let override_count = options.override_count();
+    let scroll_handle = window
+        .use_keyed_state(("request-options-scroll", entity_id), cx, |_, _| {
+            ScrollHandle::new()
+        })
+        .read(cx)
+        .clone();
 
     let protocol = {
         let tab = tab.clone();
-        div()
-            .id("request-options-protocol")
-            .role(Role::Group)
-            .aria_label(tr!("request_options.protocol"))
+        v_flex()
+            .gap_1()
+            .child(field_label(tr!("request_options.protocol"), cx))
             .child(
-                TabBar::new("request-options-protocol-tabs")
-                    .segmented()
-                    .xsmall()
-                    .selected_index(
-                        HttpVersionPref::ALL
-                            .iter()
-                            .position(|p| *p == options.http_version)
-                            .unwrap_or(0),
-                    )
-                    .on_click(move |ix: &usize, _, cx| {
-                        let Some(pref) = HttpVersionPref::ALL.get(*ix).copied() else {
-                            return;
-                        };
-                        update(&tab, cx, |o| o.http_version = pref);
-                    })
-                    .children(
-                        HttpVersionPref::ALL
-                            .iter()
-                            .map(|p| Tab::new().label(version_label(*p))),
+                div()
+                    .id("request-options-protocol")
+                    .role(Role::Group)
+                    .aria_label(tr!("request_options.protocol"))
+                    .child(
+                        TabBar::new("request-options-protocol-tabs")
+                            .segmented()
+                            .xsmall()
+                            .selected_index(
+                                HttpVersionPref::ALL
+                                    .iter()
+                                    .position(|p| *p == options.http_version)
+                                    .unwrap_or(0),
+                            )
+                            .on_click(move |ix: &usize, _, cx| {
+                                let Some(pref) = HttpVersionPref::ALL.get(*ix).copied() else {
+                                    return;
+                                };
+                                update(&tab, cx, |o| o.http_version = pref);
+                            })
+                            .children(
+                                HttpVersionPref::ALL
+                                    .iter()
+                                    .map(|p| Tab::new().label(version_label(*p))),
+                            ),
                     ),
             )
-    };
-
-    let tls = {
-        let tab = tab.clone();
-        div()
-            .id("request-options-tls")
-            .role(Role::Group)
-            .aria_label(tr!("request_options.tls"))
-            .child(
-                TabBar::new("request-options-tls-tabs")
-                    .segmented()
-                    .xsmall()
-                    .selected_index(
-                        TlsVersionPref::ALL
-                            .iter()
-                            .position(|p| *p == options.tls_version)
-                            .unwrap_or(0),
+            .when(options.http_version == HttpVersionPref::Http3, |v| {
+                v.child(field_hint(tr!("request_options.http3_desc"), cx))
+            })
+            .when(
+                options.http_version == HttpVersionPref::Http3
+                    && options.tls_version == TlsVersionPref::Tls12,
+                |v| {
+                    v.child(
+                        div()
+                            .text_xs()
+                            .text_color(cx.theme().warning)
+                            .child(tr!("request_options.http3_tls12_conflict")),
                     )
-                    .on_click(move |ix: &usize, _, cx| {
-                        let Some(pref) = TlsVersionPref::ALL.get(*ix).copied() else {
-                            return;
-                        };
-                        update(&tab, cx, |o| o.tls_version = pref);
-                    })
-                    .children(
-                        TlsVersionPref::ALL
-                            .iter()
-                            .map(|p| Tab::new().label(tls_label(*p))),
-                    ),
-            )
-    };
-
-    let probe = {
-        let tab = tab.clone();
-        h_flex()
-            .gap_3()
-            .items_start()
-            .justify_between()
-            .child(
-                v_flex()
-                    .flex_1()
-                    .min_w_0()
-                    .gap_0p5()
-                    .child(field_label(tr!("request_options.security_probe"), cx))
-                    .child(field_hint(tr!("request_options.security_probe_desc"), cx)),
-            )
-            .child(
-                Switch::new("request-options-probe")
-                    .small()
-                    .checked(options.security_probe)
-                    .accessibility_label(tr!("request_options.security_probe"))
-                    .on_click(move |checked: &bool, _, cx| {
-                        let checked = *checked;
-                        update(&tab, cx, |o| o.security_probe = checked);
-                    }),
-            )
-    };
-
-    let fresh = {
-        let tab = tab.clone();
-        v_flex()
-            .gap_0p5()
-            .child(
-                Checkbox::new("request-options-fresh")
-                    .small()
-                    .checked(options.fresh_connection)
-                    .label(tr!("request_options.fresh_connection"))
-                    .accessibility_label(tr!("request_options.fresh_connection"))
-                    .on_click(move |checked: &bool, _, cx| {
-                        let checked = *checked;
-                        update(&tab, cx, |o| o.fresh_connection = checked);
-                    }),
-            )
-            .child(field_hint(tr!("request_options.fresh_connection_desc"), cx).pl_6())
-    };
-
-    let no_pq = {
-        let tab = tab.clone();
-        v_flex()
-            .gap_0p5()
-            .child(
-                Checkbox::new("request-options-no-pq")
-                    .small()
-                    .checked(options.disable_post_quantum)
-                    .label(tr!("request_options.disable_pq"))
-                    .accessibility_label(tr!("request_options.disable_pq"))
-                    .on_click(move |checked: &bool, _, cx| {
-                        let checked = *checked;
-                        update(&tab, cx, |o| o.disable_post_quantum = checked);
-                    }),
-            )
-            .child(field_hint(tr!("request_options.disable_pq_desc"), cx).pl_6())
-    };
-
-    let llm_content = {
-        let tab = tab.clone();
-        div()
-            .id("request-options-llm-content")
-            .role(Role::Group)
-            .aria_label(tr!("llm_view.content_mode"))
-            .child(
-                TabBar::new("request-options-llm-content-tabs")
-                    .segmented()
-                    .xsmall()
-                    .selected_index(match options.llm_content_mode {
-                        None => 0,
-                        Some(m) => m.index() + 1,
-                    })
-                    .on_click(move |ix: &usize, _, cx| {
-                        let next = if *ix == 0 {
-                            None
-                        } else {
-                            Some(LlmContentMode::from_index(*ix - 1))
-                        };
-                        update(&tab, cx, |o| o.llm_content_mode = next);
-                    })
-                    .child(Tab::new().label(tr!("request_settings.follow_global")))
-                    .child(Tab::new().label(tr!("llm_view.render_mode")))
-                    .child(Tab::new().label(tr!("llm_view.plain_mode")))
-                    .child(Tab::new().label(tr!("response.sse_mode_raw"))),
-            )
-    };
-
-    let llm_view = {
-        let tab = tab.clone();
-        div()
-            .id("request-options-llm-view")
-            .role(Role::Group)
-            .aria_label(tr!("llm_view.view_mode"))
-            .child(
-                TabBar::new("request-options-llm-view-tabs")
-                    .segmented()
-                    .xsmall()
-                    .selected_index(match options.llm_view_mode {
-                        None => 0,
-                        Some(m) => m.index() + 1,
-                    })
-                    .on_click(move |ix: &usize, _, cx| {
-                        let next = if *ix == 0 {
-                            None
-                        } else {
-                            Some(LlmViewMode::from_index(*ix - 1))
-                        };
-                        update(&tab, cx, |o| o.llm_view_mode = next);
-                    })
-                    .child(Tab::new().label(tr!("request_settings.follow_global")))
-                    .child(Tab::new().label(tr!("llm_view.view_concise")))
-                    .child(Tab::new().label(tr!("llm_view.view_advanced"))),
+                },
             )
     };
 
     let dns_quick = {
         let tab = tab.clone();
+        let tab_for_edit = tab.clone();
         let global_dns = crate::state::settings::current(cx).request.dns.clone();
         let dns_summary: SharedString = match &options.dns {
             RequestDnsOverride::FollowGlobal => match global_dns.mode {
@@ -318,12 +288,37 @@ fn render_content(tab: &WeakEntity<RequestTab>, window: &mut Window, cx: &mut Ap
                 ),
             },
             RequestDnsOverride::System => tr!("dns.system_hint_empty"),
-            RequestDnsOverride::Custom { .. } => tr!("dns.popover_custom_hint"),
+            RequestDnsOverride::Custom { servers, .. } => {
+                let enabled = servers.iter().filter(|s| s.enabled).count();
+                if enabled == 0 {
+                    tr!("dns.popover_custom_hint")
+                } else {
+                    tr!("dns.popover_custom_count", count = enabled)
+                }
+            }
         };
+        let is_custom = matches!(options.dns, RequestDnsOverride::Custom { .. });
         let global_seed = global_dns;
         v_flex()
             .gap_1()
-            .child(field_label(tr!("dns.title"), cx))
+            .child(
+                h_flex()
+                    .w_full()
+                    .items_center()
+                    .justify_between()
+                    .gap_2()
+                    .child(field_label(tr!("dns.title"), cx))
+                    .when(is_custom, |h| {
+                        h.child(
+                            Button::new("request-options-dns-edit")
+                                .link()
+                                .xsmall()
+                                .label(tr!("dns.popover_edit_servers"))
+                                .accessibility_label(tr!("dns.popover_edit_servers"))
+                                .on_click(move |_, _, cx| open_full_settings(&tab_for_edit, cx)),
+                        )
+                    }),
+            )
             .child(
                 div()
                     .id("request-options-dns")
@@ -355,143 +350,156 @@ fn render_content(tab: &WeakEntity<RequestTab>, window: &mut Window, cx: &mut Ap
             .child(field_hint(dns_summary, cx))
     };
 
+    let verify_tls_row = render_tristate_row(
+        "request-options-verify-tls",
+        tr!("request_settings.verify_tls"),
+        options.verify_tls,
+        tab.clone(),
+        |o, v| o.verify_tls = v,
+        cx,
+    );
+
+    let redirects_row = render_tristate_row(
+        "request-options-redirects",
+        tr!("request_settings.follow_redirects"),
+        options.follow_redirects,
+        tab.clone(),
+        |o, v| o.follow_redirects = v,
+        cx,
+    );
+
+    let fresh_row = render_toggle_row(
+        "request-options-fresh",
+        tr!("request_options.fresh_connection"),
+        tr!("request_options.fresh_connection_desc"),
+        options.fresh_connection,
+        tab.clone(),
+        |o, v| o.fresh_connection = v,
+        cx,
+    );
+
+    let probe_row = render_toggle_row(
+        "request-options-probe",
+        tr!("request_options.security_probe"),
+        tr!("request_options.security_probe_desc"),
+        options.security_probe,
+        tab.clone(),
+        |o, v| o.security_probe = v,
+        cx,
+    );
+
+    let extra_badges = hidden_override_badges(&options);
+    let extra_strip = (!extra_badges.is_empty()).then(|| {
+        let tab = tab.clone();
+        v_flex()
+            .id("request-options-more-overrides")
+            .w_full()
+            .gap_1p5()
+            .p_2()
+            .rounded(cx.theme().radius)
+            .bg(cx.theme().secondary.opacity(0.6))
+            .cursor_pointer()
+            .on_click(move |_, _, cx| open_full_settings(&tab, cx))
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(cx.theme().muted_foreground)
+                    .child(tr!("request_options.more_overrides")),
+            )
+            .child(
+                h_flex().flex_wrap().gap_1().children(
+                    extra_badges
+                        .into_iter()
+                        .map(|b| Tag::secondary().xsmall().child(b)),
+                ),
+            )
+    });
+
     let all_settings = {
         let tab = tab.clone();
         Button::new("request-options-all-settings")
             .ghost()
             .xsmall()
             .label(tr!("request_options.all_settings"))
-            .on_click(move |_, _, cx| {
-                if let Some(t) = tab.upgrade() {
-                    t.update(cx, |t, cx| {
-                        t.request_section = RequestSection::Settings;
-                        cx.notify();
-                    });
-                }
-            })
+            .accessibility_label(tr!("request_options.all_settings"))
+            .on_click(move |_, _, cx| open_full_settings(&tab, cx))
     };
-
-    let unix_socket_disabled = cfg!(windows);
-    let unix_socket = v_flex()
-        .gap_1()
-        .child(field_label(tr!("docs_auth_ui.unix_socket"), cx))
-        .child(
-            Input::new(&unix_socket_input)
-                .small()
-                .disabled(unix_socket_disabled)
-                .aria_label(tr!("docs_auth_ui.unix_socket")),
-        )
-        .child(field_hint(
-            if unix_socket_disabled {
-                tr!("docs_auth_ui.unix_socket_windows_hint")
-            } else {
-                tr!("docs_auth_ui.unix_socket_hint")
-            },
-            cx,
-        ));
 
     let reset = {
         let tab = tab.clone();
-        let unix_socket_reset = unix_socket_input.clone();
         Button::new("request-options-reset")
             .ghost()
             .xsmall()
             .label(tr!("request_options.reset"))
+            .accessibility_label(tr!("request_options.reset"))
             .disabled(options.is_default())
-            .on_click(move |_, window, cx| {
+            .on_click(move |_, _, cx| {
                 update(&tab, cx, |o| *o = RequestOptions::default());
-                unix_socket_reset.update(cx, |s, cx| s.set_value("", window, cx));
             })
     };
 
+    let border = cx.theme().border;
     v_flex()
-        .w(rems(20.))
-        .gap_3()
+        .w(rems(21.5))
+        .gap_2p5()
+        // Pinned header
         .child(
             v_flex()
                 .gap_0p5()
                 .child(
-                    div()
-                        .text_sm()
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .child(tr!("request_options.title")),
+                    h_flex()
+                        .items_center()
+                        .justify_between()
+                        .gap_2()
+                        .child(
+                            div()
+                                .text_sm()
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .child(tr!("request_options.title")),
+                        )
+                        .when(override_count > 0, |h| {
+                            h.child(Tag::primary().xsmall().child(override_count.to_string()))
+                        }),
                 )
                 .child(field_hint(tr!("request_options.subtitle"), cx)),
         )
+        // Bounded scrollable quick-controls body
         .child(
-            v_flex()
-                .gap_1()
-                .child(field_label(tr!("request_options.protocol"), cx))
-                .child(protocol)
-                .when(options.http_version == HttpVersionPref::Auto, |v| {
-                    v.child(field_hint(tr!("url_bar.http_version_auto_hint"), cx))
-                })
-                .when(options.http_version == HttpVersionPref::Http3, |v| {
-                    v.child(field_hint(tr!("request_options.http3_desc"), cx))
-                }),
-        )
-        .child(
-            v_flex()
-                .gap_1()
-                .child(field_label(tr!("request_options.tls"), cx))
-                .child(tls)
-                .child(field_hint(tr!("request_options.tls_desc"), cx))
-                // QUIC 只有 TLS 1.3：组合不成立时当场说清楚，不等发出去才报错
-                .when(
-                    options.http_version == HttpVersionPref::Http3
-                        && options.tls_version == TlsVersionPref::Tls12,
-                    |v| {
-                        v.child(
-                            div()
-                                .text_xs()
-                                .text_color(cx.theme().warning)
-                                .child(tr!("request_options.http3_tls12_conflict")),
-                        )
-                    },
-                ),
-        )
-        .child(div().h(px(1.)).bg(cx.theme().border))
-        .child(
-            v_flex()
-                .gap_2()
-                .child(
-                    div()
-                        .text_xs()
-                        .text_color(cx.theme().muted_foreground)
-                        .child(tr!("llm_view.settings_group")),
-                )
+            div()
+                .relative()
+                .w_full()
+                .max_h(px(POPOVER_BODY_MAX_HEIGHT))
                 .child(
                     v_flex()
-                        .gap_1()
-                        .child(field_label(tr!("llm_view.content_mode"), cx))
-                        .child(llm_content),
+                        .id("request-options-body-scroll")
+                        .w_full()
+                        .max_h(px(POPOVER_BODY_MAX_HEIGHT))
+                        .overflow_y_scroll()
+                        .track_scroll(&scroll_handle)
+                        .pr_1()
+                        .gap_2p5()
+                        .child(protocol)
+                        .child(div().h(px(1.)).bg(border))
+                        .child(dns_quick)
+                        .child(div().h(px(1.)).bg(border))
+                        .child(v_flex().gap_2().child(verify_tls_row).child(redirects_row))
+                        .child(div().h(px(1.)).bg(border))
+                        .child(v_flex().gap_2().child(fresh_row).child(probe_row))
+                        .when_some(extra_strip, |v, strip| v.child(strip)),
                 )
-                .child(
-                    v_flex()
-                        .gap_1()
-                        .child(field_label(tr!("llm_view.view_mode"), cx))
-                        .child(llm_view),
-                ),
+                .child(Scrollbar::vertical(&scroll_handle)),
         )
-        .child(div().h(px(1.)).bg(cx.theme().border))
-        .child(dns_quick)
-        .child(div().h(px(1.)).bg(cx.theme().border))
-        .child(probe)
-        .child(div().h(px(1.)).bg(cx.theme().border))
+        // Pinned footer
         .child(
-            v_flex()
-                .gap_2()
-                .child(
-                    div()
-                        .text_xs()
-                        .text_color(cx.theme().muted_foreground)
-                        .child(tr!("request_options.experimental")),
-                )
-                .child(fresh)
-                .child(no_pq)
-                .child(unix_socket),
+            h_flex()
+                .pt_2()
+                .border_t_1()
+                .border_color(border)
+                .justify_between()
+                .items_center()
+                .child(all_settings)
+                .child(reset),
         )
-        .child(h_flex().justify_between().child(all_settings).child(reset))
         .into_any_element()
 }
 
@@ -526,25 +534,109 @@ pub fn render_request_options(
 
 #[cfg(test)]
 mod tests {
-    use super::{HttpVersionPref, RequestOptions, has_extra};
+    use super::{
+        Context, HttpVersionPref, IntoElement, Render, RequestOptions, RequestTab, TlsVersionPref,
+        WeakEntity, Window, has_extra, hidden_override_badges,
+    };
 
     #[test]
     fn dot_ignores_protocol_only_changes() {
         let mut o = RequestOptions::default();
         assert!(!has_extra(&o));
         o.http_version = HttpVersionPref::Http2;
-        assert!(!has_extra(&o), "协议已写在按钮上");
+        assert!(!has_extra(&o), "protocol is already shown on the trigger");
         o.fresh_connection = true;
         assert!(has_extra(&o));
     }
 
     #[test]
-    fn unix_socket_triggers_extra_dot_and_non_default() {
+    fn unix_socket_and_advanced_overrides_trigger_dot_and_hidden_badges() {
         let mut o = RequestOptions::default();
         assert!(o.is_default());
         assert!(!has_extra(&o));
+        assert!(hidden_override_badges(&o).is_empty());
+
         o.unix_socket = "/var/run/docker.sock".into();
+        o.tls_version = TlsVersionPref::Tls12;
+        o.timeout_secs = Some(15);
         assert!(!o.is_default());
         assert!(has_extra(&o));
+        assert_eq!(hidden_override_badges(&o).len(), 3);
+    }
+
+    #[gpui_kit::test]
+    fn popover_content_renders_with_scroll_and_hidden_badges_in_both_themes(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        use getcat_core::model::{DnsServer, RequestDnsOverride};
+        use gpui_kit::component::{Theme, ThemeMode};
+        use gpui_kit::{point, px, size};
+
+        let _locale = crate::i18n::locale_test_lock();
+        let previous = rust_i18n::locale().to_string();
+        rust_i18n::set_locale("en");
+
+        cx.update(|cx| {
+            crate::i18n::init();
+            gpui_kit::init(cx);
+            crate::theme::install(cx);
+            crate::bridge::init(cx);
+            crate::state::settings::install(cx, None);
+        });
+
+        let (tab, vcx) = cx.add_window_view(|window, cx| {
+            crate::state::request_tab::RequestTab::new(
+                getcat_core::model::Ulid::generate(),
+                window,
+                cx,
+            )
+        });
+        vcx.update(|_, cx| {
+            tab.update(cx, |t, cx| {
+                t.set_options(
+                    RequestOptions {
+                        http_version: HttpVersionPref::Http3,
+                        tls_version: TlsVersionPref::Tls12,
+                        verify_tls: Some(false),
+                        follow_redirects: Some(false),
+                        fresh_connection: true,
+                        timeout_secs: Some(10),
+                        dns: RequestDnsOverride::Custom {
+                            servers: vec![DnsServer::new("1.1.1.1")],
+                            strategy: getcat_core::model::DnsStrategy::Sequential,
+                            ip_strategy: getcat_core::model::DnsIpStrategy::DualStack,
+                            timeout_ms: 3000,
+                            cache_enabled: true,
+                        },
+                        ..RequestOptions::default()
+                    },
+                    cx,
+                );
+            });
+        });
+
+        struct PopoverHarness {
+            tab: WeakEntity<RequestTab>,
+        }
+
+        impl Render for PopoverHarness {
+            fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+                super::render_content(&self.tab, window, cx)
+            }
+        }
+
+        let weak = tab.downgrade();
+        let (harness, hcx) = cx.add_window_view(|_, _| PopoverHarness { tab: weak });
+        for mode in [ThemeMode::Light, ThemeMode::Dark] {
+            hcx.update(|_, cx| Theme::change(mode, None, cx));
+            let view = harness.clone();
+            hcx.draw(
+                point(px(0.), px(0.)),
+                size(px(400.), px(600.)),
+                move |_, _| view.clone().into_any_element(),
+            );
+        }
+
+        rust_i18n::set_locale(&previous);
     }
 }

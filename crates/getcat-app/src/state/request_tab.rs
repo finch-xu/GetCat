@@ -4928,10 +4928,9 @@ impl RequestTab {
         canvas(
             move |bounds, window, cx| {
                 let next: f32 = bounds.size.width.into();
-                let prev_tier = crate::ui::request_pane::request_sections_tier(width.get());
-                let next_tier = crate::ui::request_pane::request_sections_tier(next);
-                width.set(next);
-                if prev_tier != next_tier {
+                let prev = width.get();
+                if (prev - next).abs() >= 4.0 {
+                    width.set(next);
                     let weak = weak.clone();
                     window.defer(cx, move |_, cx| {
                         let _ = weak.update(cx, |_, cx| cx.notify());
