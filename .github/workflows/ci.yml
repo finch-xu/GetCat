@@ -69,7 +69,7 @@ jobs:
           echo "package=$package" >> "$GITHUB_OUTPUT"
 
   test:
-    name: ${{ matrix.os }}
+    name: Test
     needs: plan
     if: inputs.test
     strategy:
@@ -177,7 +177,7 @@ jobs:
   # 未签名测试包：macOS 用 ad-hoc 签名，下载后需 `xattr -dr com.apple.quarantine GetCat.app`
   # 才能打开；不进 release、不签 minisign，应用内更新器不会拿到它们。
   package:
-    name: Package ${{ matrix.os }}-${{ matrix.arch }}
+    name: Package
     needs: plan
     if: inputs.package
     strategy:

@@ -72,15 +72,24 @@ multiple-versions = "allow"
 version = 2
 yanked = "deny"
 # Block all security vulnerabilities, unsound crates, and yanked crates by default.
-# Only list specific upstream-controlled `unmaintained` advisories with explicit rationale
-# and review dates instead of ignoring `unmaintained` globally.
+# Only list specific upstream-controlled advisories with explicit rationale and
+# review dates instead of ignoring categories globally.
 ignore = [
     { id = "RUSTSEC-2025-0134", reason = "Transitive via rumqttc -> rustls-pemfile 2.2.0; track upstream MQTT crate migration (review: 2027-06-30)" },
     { id = "RUSTSEC-2024-0436", reason = "Transitive via gpui-component -> paste 1.0.15; track upstream GPUI upgrade (review: 2027-06-30)" },
     { id = "RUSTSEC-2026-0192", reason = "Transitive via gpui / font stack -> ttf-parser 0.25.1; track upstream GPUI upgrade (review: 2027-06-30)" },
-    { id = "RUSTSEC-2026-0370", reason = "Linux-only transitive via zbus/accesskit -> zvariant 5.15.1; track upstream zbus migration (review: 2027-06-30)" },
-    { id = "RUSTSEC-2026-0371", reason = "Linux-only transitive via zbus/accesskit -> zbus_names 4.3.5; track upstream zbus migration (review: 2027-06-30)" },
-    { id = "RUSTSEC-2026-0372", reason = "Linux-only transitive via zbus/accesskit -> zvariant_derive 5.15.1; track upstream zbus migration (review: 2027-06-30)" },
+    { id = "RUSTSEC-2026-0370", reason = "Linux-only transitive via zbus/accesskit -> zvariant 5.15.x; track upstream zbus migration (review: 2027-06-30)" },
+    { id = "RUSTSEC-2026-0371", reason = "Linux-only transitive via zbus/accesskit -> zbus_names 4.3.x; track upstream zbus migration (review: 2027-06-30)" },
+    { id = "RUSTSEC-2026-0372", reason = "Linux-only transitive via zbus/accesskit -> zvariant_derive 5.15.x; track upstream zbus migration (review: 2027-06-30)" },
+    # rumqttc 0.25.1 (latest) pins `rustls-webpki = "^0.102.8"` behind `use-rustls-no-provider`
+    # solely for an unused `Error::WebPki(webpki::Error)` variant. GetCat always passes
+    # `TlsConfiguration::Rustls(cfg)` built with `rustls` 0.23 (`rustls-webpki` >= 0.103.17,
+    # where all five advisories below are patched), so 0.102.8 verification code is never executed.
+    { id = "RUSTSEC-2026-0049", reason = "Unreachable transitive rustls-webpki 0.102.8 via rumqttc 0.25.1 (only Error::WebPki type); runtime TLS uses rustls-webpki 0.103.17+ (review: 2027-06-30)" },
+    { id = "RUSTSEC-2026-0098", reason = "Unreachable transitive rustls-webpki 0.102.8 via rumqttc 0.25.1 (only Error::WebPki type); runtime TLS uses rustls-webpki 0.103.17+ (review: 2027-06-30)" },
+    { id = "RUSTSEC-2026-0099", reason = "Unreachable transitive rustls-webpki 0.102.8 via rumqttc 0.25.1 (only Error::WebPki type); runtime TLS uses rustls-webpki 0.103.17+ (review: 2027-06-30)" },
+    { id = "RUSTSEC-2026-0104", reason = "Unreachable transitive rustls-webpki 0.102.8 via rumqttc 0.25.1 (only Error::WebPki type); runtime TLS uses rustls-webpki 0.103.17+ (review: 2027-06-30)" },
+    { id = "RUSTSEC-2026-0382", reason = "Unreachable transitive rustls-webpki 0.102.8 via rumqttc 0.25.1 (only Error::WebPki type); runtime TLS uses rustls-webpki 0.103.17+ (review: 2027-06-30)" },
 ]
 
 [sources]

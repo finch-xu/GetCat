@@ -76,8 +76,9 @@ fn read_windows_nameservers() -> Vec<IpAddr> {
     use windows_sys::Win32::Foundation::{ERROR_BUFFER_OVERFLOW, NO_ERROR};
     use windows_sys::Win32::NetworkManagement::IpHelper::{
         GAA_FLAG_SKIP_ANYCAST, GAA_FLAG_SKIP_FRIENDLY_NAME, GAA_FLAG_SKIP_MULTICAST,
-        GAA_FLAG_SKIP_UNICAST, GetAdaptersAddresses, IP_ADAPTER_ADDRESSES_LH, IfOperStatusUp,
+        GAA_FLAG_SKIP_UNICAST, GetAdaptersAddresses, IP_ADAPTER_ADDRESSES_LH,
     };
+    use windows_sys::Win32::NetworkManagement::Ndis::IfOperStatusUp;
     use windows_sys::Win32::Networking::WinSock::{
         AF_INET, AF_INET6, AF_UNSPEC, SOCKADDR_IN, SOCKADDR_IN6,
     };
@@ -88,28 +89,31 @@ fn read_windows_nameservers() -> Vec<IpAddr> {
         | GAA_FLAG_SKIP_FRIENDLY_NAME;
 
     let mut buf_len: u32 = 16 * 1024;
-    let mut buf = vec![0u8; buf_len as usize];
+    // Allocate as `Vec<u64>` so the buffer is 8-byte aligned for `IP_ADAPTER_ADDRESSES_LH`.
+    let mut buf = vec![0u64; (buf_len as usize).div_ceil(std::mem::size_of::<u64>())];
+    let mut ret = ERROR_BUFFER_OVERFLOW;
 
     for _ in 0..3 {
-        // SAFETY: `buf` is a valid writable byte buffer of `buf_len` bytes; `GetAdaptersAddresses`
-        // writes adapter structures into it or updates `buf_len` on `ERROR_BUFFER_OVERFLOW`.
-        let ret = unsafe {
+        // SAFETY: `buf` is a valid, 8-byte-aligned writable buffer of at least `buf_len` bytes;
+        // `GetAdaptersAddresses` writes adapter structures into it or updates `buf_len` on
+        // `ERROR_BUFFER_OVERFLOW`.
+        ret = unsafe {
             GetAdaptersAddresses(
                 AF_UNSPEC as u32,
                 flags,
-                std::ptr::null_mut(),
+                std::ptr::null(),
                 buf.as_mut_ptr().cast::<IP_ADAPTER_ADDRESSES_LH>(),
                 &mut buf_len,
             )
         };
         if ret == ERROR_BUFFER_OVERFLOW {
-            buf.resize(buf_len as usize, 0);
+            buf.resize((buf_len as usize).div_ceil(std::mem::size_of::<u64>()), 0);
             continue;
         }
-        if ret != NO_ERROR {
-            return Vec::new();
-        }
         break;
+    }
+    if ret != NO_ERROR {
+        return Vec::new();
     }
 
     let mut servers = Vec::new();
@@ -127,14 +131,16 @@ fn read_windows_nameservers() -> Vec<IpAddr> {
                     // SAFETY: `sa` points to a valid `SOCKADDR` whose family determines the layout.
                     let family = unsafe { (*sa).sa_family };
                     let ip = if family == AF_INET {
-                        // SAFETY: `sa_family == AF_INET` guarantees a `SOCKADDR_IN` layout.
-                        let v4 = unsafe { &*(sa.cast::<SOCKADDR_IN>()) };
+                        // SAFETY: `sa_family == AF_INET` guarantees a `SOCKADDR_IN` layout;
+                        // `read_unaligned` avoids assuming stricter alignment than `SOCKADDR`.
+                        let v4 = unsafe { std::ptr::read_unaligned(sa.cast::<SOCKADDR_IN>()) };
                         // SAFETY: `S_addr` is always valid in the union.
                         let octets = unsafe { v4.sin_addr.S_un.S_addr }.to_ne_bytes();
                         Some(IpAddr::V4(Ipv4Addr::from(octets)))
                     } else if family == AF_INET6 {
-                        // SAFETY: `sa_family == AF_INET6` guarantees a `SOCKADDR_IN6` layout.
-                        let v6 = unsafe { &*(sa.cast::<SOCKADDR_IN6>()) };
+                        // SAFETY: `sa_family == AF_INET6` guarantees a `SOCKADDR_IN6` layout;
+                        // `read_unaligned` avoids assuming stricter alignment than `SOCKADDR`.
+                        let v6 = unsafe { std::ptr::read_unaligned(sa.cast::<SOCKADDR_IN6>()) };
                         // SAFETY: `Byte` is always valid in the union.
                         let octets = unsafe { v6.sin6_addr.u.Byte };
                         let addr = Ipv6Addr::from(octets);
