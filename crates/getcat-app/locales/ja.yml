@@ -3133,6 +3133,9 @@ dns:
   ws_override_mode: DNS オーバーライド
   ws_override_servers: カスタム DNS サーバー
   ws_override_servers_placeholder: "カンマ区切りの URI（例: https://1.1.1.1/dns-query, 8.8.8.8）"
+  col_protocol: プロトコル
+  col_server: DNS サーバーアドレス
+  col_bootstrap: Bootstrap IP
 
 scope_settings:
   group_network: ネットワーク

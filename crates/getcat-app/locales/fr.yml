@@ -3133,6 +3133,9 @@ dns:
   ws_override_mode: Surcharge DNS
   ws_override_servers: Serveurs DNS personnalisés
   ws_override_servers_placeholder: "URI séparées par des virgules, ex. https://1.1.1.1/dns-query, 8.8.8.8"
+  col_protocol: Protocole
+  col_server: Adresse du serveur
+  col_bootstrap: IP Bootstrap
 
 scope_settings:
   group_network: Réseau

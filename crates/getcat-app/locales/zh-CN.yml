@@ -3133,6 +3133,9 @@ dns:
   ws_override_mode: DNS 覆盖
   ws_override_servers: 自定义 DNS 服务器
   ws_override_servers_placeholder: "逗号分隔 URI，如 https://1.1.1.1/dns-query, 8.8.8.8"
+  col_protocol: 协议
+  col_server: DNS 服务器地址
+  col_bootstrap: Bootstrap IP
 
 scope_settings:
   group_network: 网络

@@ -3133,6 +3133,9 @@ dns:
   ws_override_mode: DNS override
   ws_override_servers: Custom DNS servers
   ws_override_servers_placeholder: "Comma-separated URIs, e.g. https://1.1.1.1/dns-query, 8.8.8.8"
+  col_protocol: Protocol
+  col_server: Server Address
+  col_bootstrap: Bootstrap IP
 
 scope_settings:
   group_network: Network

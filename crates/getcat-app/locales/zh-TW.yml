@@ -3133,6 +3133,9 @@ dns:
   ws_override_mode: DNS 覆寫
   ws_override_servers: 自訂 DNS 伺服器
   ws_override_servers_placeholder: "逗號分隔 URI，如 https://1.1.1.1/dns-query, 8.8.8.8"
+  col_protocol: 協定
+  col_server: DNS 伺服器位址
+  col_bootstrap: Bootstrap IP
 
 scope_settings:
   group_network: 網路

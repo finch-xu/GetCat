@@ -11,7 +11,7 @@ use getcat_core::model::{
 };
 use getcat_core::workspace::SettingSource;
 use gpui_kit::component::{
-    ActiveTheme, Sizable as _,
+    ActiveTheme, IconName, Sizable as _,
     button::{Button, ButtonVariants},
     checkbox::Checkbox,
     h_flex,
@@ -29,6 +29,7 @@ use gpui_kit::{
 
 use crate::i18n::{Locale, tr};
 use crate::theme;
+use crate::ui::kv_table::{TABLE_SIZE, row_aria_label};
 
 /// Localized short label for a configuration [`SettingSource`].
 pub(crate) fn source_label(source: SettingSource) -> SharedString {
@@ -626,17 +627,24 @@ impl Render for ProxyConfigEditor {
 
 // ---------------------------------------------------------------------------
 // ResolveOverridesEditor (reused identically across Global / Workspace / Request)
+// Uses the exact same inline-editable Headers-style table paradigm as KvTable & DnsConfigEditor.
 // ---------------------------------------------------------------------------
 
 type ReadKvListFn = Rc<dyn Fn(&App) -> Vec<KeyValue>>;
 type ChangeKvListFn = Rc<dyn Fn(Vec<KeyValue>, &mut App)>;
 type ReadInheritedKvFn = Rc<dyn Fn(&App) -> Vec<KeyValue>>;
 
-pub(crate) struct ResolveOverridesEditor {
-    id_prefix: &'static str,
+struct ResolveRow {
+    enabled: bool,
     host: Entity<InputState>,
     ip: Entity<InputState>,
-    error: Option<SharedString>,
+    _subs: Vec<Subscription>,
+}
+
+pub(crate) struct ResolveOverridesEditor {
+    id_prefix: &'static str,
+    rows: Vec<ResolveRow>,
+    last_synced_rows: Vec<KeyValue>,
     read_current: ReadKvListFn,
     on_change: ChangeKvListFn,
     read_inherited: Option<ReadInheritedKvFn>,
@@ -652,119 +660,322 @@ impl ResolveOverridesEditor {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let host = cx.new(|cx| {
-            InputState::new(window, cx)
-                .placeholder(tr!("docs_auth_ui.resolve_override_host_placeholder"))
-        });
-        let ip = cx.new(|cx| {
-            InputState::new(window, cx)
-                .placeholder(tr!("docs_auth_ui.resolve_override_ip_placeholder"))
-        });
-        let subs = vec![
-            cx.subscribe_in(&host, window, |this, _, ev: &InputEvent, window, cx| {
-                if matches!(ev, InputEvent::PressEnter { .. }) {
-                    this.add_from_inputs(window, cx);
-                }
-            }),
-            cx.subscribe_in(&ip, window, |this, _, ev: &InputEvent, window, cx| {
-                if matches!(ev, InputEvent::PressEnter { .. }) {
-                    this.add_from_inputs(window, cx);
-                }
-            }),
-            cx.observe_global_in::<Locale>(window, |this, window, cx| {
-                this.host.update(cx, |s, cx| {
-                    s.set_placeholder(
-                        tr!("docs_auth_ui.resolve_override_host_placeholder"),
-                        window,
-                        cx,
-                    )
-                });
-                this.ip.update(cx, |s, cx| {
-                    s.set_placeholder(
-                        tr!("docs_auth_ui.resolve_override_ip_placeholder"),
-                        window,
-                        cx,
-                    )
-                });
-            }),
-        ];
-        Self {
+        let subs = vec![cx.observe_global_in::<Locale>(window, |this, window, cx| {
+            this.refresh_placeholders(window, cx);
+        })];
+        let mut editor = Self {
             id_prefix,
-            host,
-            ip,
-            error: None,
+            rows: Vec::new(),
+            last_synced_rows: Vec::new(),
             read_current: Rc::new(read_current),
             on_change: Rc::new(on_change),
             read_inherited,
             _subscriptions: subs,
+        };
+        editor.push_row(true, "", "", window, cx);
+        editor
+    }
+
+    fn refresh_placeholders(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let host_ph = tr!("docs_auth_ui.resolve_override_host_placeholder");
+        let ip_ph = tr!("docs_auth_ui.resolve_override_ip_placeholder");
+        for row in &self.rows {
+            row.host
+                .update(cx, |s, cx| s.set_placeholder(host_ph.clone(), window, cx));
+            row.ip
+                .update(cx, |s, cx| s.set_placeholder(ip_ph.clone(), window, cx));
         }
     }
 
+    fn push_row(
+        &mut self,
+        enabled: bool,
+        host: &str,
+        ip: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let host_state = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder(tr!("docs_auth_ui.resolve_override_host_placeholder"))
+                .default_value(host.to_string())
+        });
+        let ip_state = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder(tr!("docs_auth_ui.resolve_override_ip_placeholder"))
+                .default_value(ip.to_string())
+        });
+        let subs = vec![
+            cx.subscribe_in(&host_state, window, Self::on_row_input),
+            cx.subscribe_in(&ip_state, window, Self::on_row_input),
+        ];
+        self.rows.push(ResolveRow {
+            enabled,
+            host: host_state,
+            ip: ip_state,
+            _subs: subs,
+        });
+    }
+
+    fn rebuild_rows(&mut self, entries: &[KeyValue], window: &mut Window, cx: &mut Context<Self>) {
+        self.rows.clear();
+        for row in entries {
+            self.push_row(row.enabled, &row.key, &row.value, window, cx);
+        }
+        self.push_row(true, "", "", window, cx);
+        self.last_synced_rows = entries.to_vec();
+    }
+
+    fn row_is_empty(row: &ResolveRow, cx: &App) -> bool {
+        row.host.read(cx).value().trim().is_empty() && row.ip.read(cx).value().trim().is_empty()
+    }
+
+    fn ensure_trailing_empty_row(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.rows.last().is_some_and(|r| Self::row_is_empty(r, cx)) {
+            self.push_row(true, "", "", window, cx);
+        }
+    }
+
+    fn sync_rows_to_model(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.ensure_trailing_empty_row(window, cx);
+        let valid: Vec<KeyValue> = self
+            .rows
+            .iter()
+            .filter_map(|r| {
+                let host = r.host.read(cx).value().trim().to_string();
+                let ip = r.ip.read(cx).value().trim().to_string();
+                if host.is_empty() || ip.parse::<std::net::IpAddr>().is_err() {
+                    return None;
+                }
+                let mut kv = KeyValue::new(host, ip);
+                kv.enabled = r.enabled;
+                Some(kv)
+            })
+            .collect();
+        self.last_synced_rows = valid.clone();
+        (self.on_change)(valid, cx);
+        cx.notify();
+    }
+
+    fn on_row_input(
+        &mut self,
+        _: &Entity<InputState>,
+        ev: &InputEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if matches!(ev, InputEvent::Change) {
+            self.sync_rows_to_model(window, cx);
+        }
+    }
+
+    #[cfg(test)]
     pub(crate) fn add_entry(&mut self, host: String, ip: String, cx: &mut Context<Self>) -> bool {
         let host = host.trim().to_string();
         let ip = ip.trim().to_string();
         if host.is_empty() {
-            self.error = Some(tr!("docs_auth_ui.resolve_override_error_host"));
-            cx.notify();
             return false;
         }
         if ip.parse::<std::net::IpAddr>().is_err() {
-            self.error = Some(tr!("docs_auth_ui.resolve_override_error_ip"));
-            cx.notify();
             return false;
         }
         let mut rows = (self.read_current)(cx);
         rows.push(KeyValue::new(host, ip));
         (self.on_change)(rows, cx);
-        self.error = None;
         cx.notify();
         true
     }
 
-    fn add_from_inputs(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let host = self.host.read(cx).value().to_string();
-        let ip = self.ip.read(cx).value().to_string();
-        if self.add_entry(host, ip, cx) {
-            self.host.update(cx, |s, cx| s.set_value("", window, cx));
-            self.ip.update(cx, |s, cx| s.set_value("", window, cx));
-        }
-    }
-
-    fn toggle(&mut self, index: usize, enabled: bool, cx: &mut Context<Self>) {
-        let mut rows = (self.read_current)(cx);
-        if let Some(row) = rows.get_mut(index) {
+    fn toggle(&mut self, index: usize, enabled: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(row) = self.rows.get_mut(index) {
             row.enabled = enabled;
-            (self.on_change)(rows, cx);
+            self.sync_rows_to_model(window, cx);
         }
-        cx.notify();
     }
 
-    fn remove(&mut self, index: usize, cx: &mut Context<Self>) {
-        let mut rows = (self.read_current)(cx);
-        if index < rows.len() {
-            rows.remove(index);
-            (self.on_change)(rows, cx);
+    fn remove(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+        if index < self.rows.len() {
+            self.rows.remove(index);
         }
-        cx.notify();
+        self.sync_rows_to_model(window, cx);
     }
 }
 
 impl Render for ResolveOverridesEditor {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let current_rows = (self.read_current)(cx);
+        if current_rows != self.last_synced_rows {
+            self.rebuild_rows(&current_rows, window, cx);
+        } else if self.rows.is_empty() {
+            self.push_row(true, "", "", window, cx);
+        }
+
         let muted = cx.theme().muted_foreground;
         let mono = cx.theme().mono_font_family.clone();
-        let rows = (self.read_current)(cx);
+        let border = cx.theme().border;
+        let row_border = cx.theme().table_row_border;
+        let hover_bg = cx.theme().table_hover;
         let inherited = self
             .read_inherited
             .as_ref()
             .map(|f| f(cx))
             .unwrap_or_default();
         let prefix = self.id_prefix;
+        let total_rows = self.rows.len();
+
+        let mut first_error: Option<SharedString> = None;
+
+        let table_header = h_flex()
+            .w_full()
+            .h(TABLE_SIZE.table_row_height() - px(2.))
+            .flex_none()
+            .bg(cx.theme().table_head)
+            .border_b_1()
+            .border_color(row_border)
+            .text_xs()
+            .font_weight(FontWeight::SEMIBOLD)
+            .text_color(cx.theme().table_head_foreground)
+            .child(div().w_8().flex_none())
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .h_full()
+                    .flex()
+                    .items_center()
+                    .px_2()
+                    .border_r_1()
+                    .border_color(row_border)
+                    .child(tr!("docs_auth_ui.resolve_override_host")),
+            )
+            .child(
+                div()
+                    .w(px(156.))
+                    .flex_none()
+                    .h_full()
+                    .flex()
+                    .items_center()
+                    .px_2()
+                    .border_r_1()
+                    .border_color(row_border)
+                    .child(tr!("docs_auth_ui.resolve_override_ip")),
+            )
+            .child(div().w_8().flex_none());
+
+        let row_views: Vec<_> = self
+            .rows
+            .iter()
+            .enumerate()
+            .map(|(ix, row)| {
+                let is_empty = Self::row_is_empty(row, cx);
+                let is_last = ix + 1 == total_rows;
+                let enabled = row.enabled;
+                let host_val = row.host.read(cx).value().trim().to_string();
+                let ip_val = row.ip.read(cx).value().trim().to_string();
+                if !is_empty && first_error.is_none() {
+                    if host_val.is_empty() {
+                        first_error = Some(tr!("docs_auth_ui.resolve_override_error_host"));
+                    } else if !ip_val.is_empty() && ip_val.parse::<std::net::IpAddr>().is_err() {
+                        first_error = Some(tr!("docs_auth_ui.resolve_override_error_ip"));
+                    }
+                }
+                let toggle_aria = row_aria_label(ix, &tr!("kv.enabled"));
+                let host_aria = row_aria_label(ix, &tr!("docs_auth_ui.resolve_override_host"));
+                let ip_aria = row_aria_label(ix, &tr!("docs_auth_ui.resolve_override_ip"));
+                let remove_aria = row_aria_label(ix, &tr!("kv.remove"));
+
+                h_flex()
+                    .id((prefix, 1000 + ix))
+                    .w_full()
+                    .h(TABLE_SIZE.table_row_height())
+                    .flex_none()
+                    .when(!is_last, |h| h.border_b_1().border_color(row_border))
+                    .hover(|d| d.bg(hover_bg))
+                    .child(
+                        div()
+                            .id((prefix, 2000 + ix))
+                            .role(Role::Group)
+                            .aria_label(toggle_aria.clone())
+                            .w_8()
+                            .h_full()
+                            .flex_none()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .child(
+                                Checkbox::new((prefix, 2500 + ix))
+                                    .checked(enabled)
+                                    .tooltip(toggle_aria)
+                                    .on_click(cx.listener(move |this, val: &bool, window, cx| {
+                                        this.toggle(ix, *val, window, cx);
+                                    })),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .h_full()
+                            .flex()
+                            .items_center()
+                            .border_r_1()
+                            .border_color(row_border)
+                            .when(!enabled && !is_empty, |d| d.opacity(0.55))
+                            .child(
+                                Input::new(&row.host)
+                                    .small()
+                                    .appearance(false)
+                                    .w_full()
+                                    .aria_label(host_aria),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .w(px(156.))
+                            .flex_none()
+                            .h_full()
+                            .flex()
+                            .items_center()
+                            .border_r_1()
+                            .border_color(row_border)
+                            .when(!enabled && !is_empty, |d| d.opacity(0.55))
+                            .child(
+                                Input::new(&row.ip)
+                                    .small()
+                                    .appearance(false)
+                                    .w_full()
+                                    .aria_label(ip_aria),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .w_8()
+                            .h_full()
+                            .flex_none()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .when(!is_empty, |d| {
+                                d.child(
+                                    Button::new((prefix, 3000 + ix))
+                                        .ghost()
+                                        .xsmall()
+                                        .icon(IconName::Close)
+                                        .accessibility_label(remove_aria.clone())
+                                        .tooltip(remove_aria)
+                                        .on_click(cx.listener(move |this, _, window, cx| {
+                                            this.remove(ix, window, cx);
+                                        })),
+                                )
+                            }),
+                    )
+            })
+            .collect();
 
         v_flex()
             .id((prefix, 0usize))
             .w_full()
-            .gap_2p5()
+            .gap_2()
             .when(!inherited.is_empty(), |el| {
                 el.child(
                     v_flex()
@@ -781,7 +992,7 @@ impl Render for ResolveOverridesEditor {
                                 .child(tr!("scope_settings.inherited_entries_label")),
                         )
                         .children(inherited.iter().map(|inh| {
-                            let shadowed = rows
+                            let shadowed = current_rows
                                 .iter()
                                 .any(|r| r.key.trim().eq_ignore_ascii_case(inh.key.trim()));
                             h_flex()
@@ -809,97 +1020,20 @@ impl Render for ResolveOverridesEditor {
                         })),
                 )
             })
-            .when(rows.is_empty(), |el| {
-                el.child(
-                    div()
-                        .text_xs()
-                        .text_color(muted)
-                        .child(tr!("docs_auth_ui.resolve_overrides_empty")),
-                )
-            })
-            .children(rows.iter().enumerate().map(|(ix, row)| {
-                let host = row.key.clone();
-                let ip = row.value.clone();
-                let enabled = row.enabled;
-                h_flex()
-                    .id((prefix, 1000 + ix))
-                    .gap_2()
-                    .items_center()
-                    .child(
-                        Checkbox::new((prefix, 2000 + ix))
-                            .small()
-                            .checked(enabled)
-                            .accessibility_label(tr!(
-                                "docs_auth_ui.resolve_override_toggle_aria",
-                                host = host.clone()
-                            ))
-                            .on_click(cx.listener(move |this, val: &bool, _, cx| {
-                                this.toggle(ix, *val, cx);
-                            })),
-                    )
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .truncate()
-                            .font_family(mono.clone())
-                            .text_xs()
-                            .when(!enabled, |d| d.text_color(muted))
-                            .child(format!("{host} → {ip}")),
-                    )
-                    .child(
-                        Button::new((prefix, 3000 + ix))
-                            .ghost()
-                            .xsmall()
-                            .label(tr!("cookies.delete"))
-                            .accessibility_label(tr!(
-                                "docs_auth_ui.resolve_override_remove_aria",
-                                host = host
-                            ))
-                            .on_click(cx.listener(move |this, _, _, cx| this.remove(ix, cx))),
-                    )
-            }))
             .child(
                 v_flex()
-                    .gap_2()
-                    .p_2()
+                    .w_full()
                     .rounded(cx.theme().radius)
                     .border_1()
-                    .border_color(cx.theme().border)
-                    .child(
-                        h_flex()
-                            .gap_2()
-                            .items_center()
-                            .flex_wrap()
-                            .child(
-                                div().flex_1().min_w(px(120.)).child(
-                                    Input::new(&self.host)
-                                        .small()
-                                        .aria_label(tr!("docs_auth_ui.resolve_override_host")),
-                                ),
-                            )
-                            .child(
-                                div().w(px(136.)).flex_none().child(
-                                    Input::new(&self.ip)
-                                        .small()
-                                        .aria_label(tr!("docs_auth_ui.resolve_override_ip")),
-                                ),
-                            )
-                            .child(
-                                Button::new((prefix, 9000usize))
-                                    .outline()
-                                    .small()
-                                    .label(tr!("docs_auth_ui.resolve_override_add"))
-                                    .accessibility_label(tr!("docs_auth_ui.resolve_override_add"))
-                                    .on_click(cx.listener(|this, _, window, cx| {
-                                        this.add_from_inputs(window, cx)
-                                    })),
-                            ),
-                    )
-                    .when_some(self.error.clone(), |el, error| {
-                        el.child(div().text_xs().text_color(cx.theme().danger).child(error))
-                    }),
+                    .border_color(border)
+                    .bg(cx.theme().table)
+                    .overflow_hidden()
+                    .child(table_header)
+                    .children(row_views),
             )
+            .when_some(first_error, |el, error| {
+                el.child(div().text_xs().text_color(cx.theme().danger).child(error))
+            })
     }
 }
 

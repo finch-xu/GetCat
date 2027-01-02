@@ -3133,6 +3133,9 @@ dns:
   ws_override_mode: Anulación DNS
   ws_override_servers: Servidores DNS personalizados
   ws_override_servers_placeholder: "URI separadas por comas, p. ej. https://1.1.1.1/dns-query, 8.8.8.8"
+  col_protocol: Protocolo
+  col_server: Dirección del servidor
+  col_bootstrap: IP Bootstrap
 
 scope_settings:
   group_network: Red
