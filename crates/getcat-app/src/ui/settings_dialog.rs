@@ -1823,7 +1823,7 @@ fn request_groups() -> Vec<GroupSpec> {
                         .child(
                             TabBar::new("settings-llm-content-mode")
                                 .segmented()
-                                .small()
+                                .xsmall()
                                 .selected_index(current.index())
                                 .on_click(|ix: &usize, _, cx| {
                                     let mode = LlmContentMode::from_index(*ix);
@@ -1853,7 +1853,7 @@ fn request_groups() -> Vec<GroupSpec> {
                         .child(
                             TabBar::new("settings-llm-view-mode")
                                 .segmented()
-                                .small()
+                                .xsmall()
                                 .selected_index(current.index())
                                 .on_click(|ix: &usize, _, cx| {
                                     let mode = LlmViewMode::from_index(*ix);

@@ -39,7 +39,7 @@ use crate::ui::network_editors::{
     CustomCaCertsEditor, ProxyConfigEditor, ResolveOverridesEditor, inherited_tag,
     override_accent_color, proxy_summary, render_client_certs_preview, render_custom_ca_preview,
     render_dns_preview, render_list_merge_mode_row, render_proxy_preview,
-    render_resolve_overrides_preview, scoped_card, source_label, source_tag,
+    render_resolve_overrides_preview, scoped_card_with_body, source_label, source_tag,
 };
 
 use super::WorkspacesDialogView;
@@ -253,8 +253,8 @@ fn complex_card_header(
         .into_any_element()
 }
 
-/// Renders one scalar setting row inside a Workspace Request group card with left override bar,
-/// source badge, optional Shared/Local switcher, control, and Reset button.
+/// Renders one scalar setting row inside a Workspace Request group card with an inner rounded
+/// left accent bar when overridden, source badge, clean storage/reset controls, and zero crowding.
 #[allow(clippy::too_many_arguments)]
 fn scalar_row(
     id: &'static str,
@@ -278,66 +278,88 @@ fn scalar_row(
 
     h_flex()
         .w_full()
-        .py_2()
-        .pl_2p5()
-        .gap_3()
-        .items_center()
-        .justify_between()
-        .flex_wrap()
-        .border_l(px(3.))
-        .border_color(accent.unwrap_or(gpui_kit::transparent_black()))
+        .items_stretch()
+        .px_3p5()
+        .py_2p5()
+        .gap_2p5()
+        .when_some(accent, |row, color| {
+            row.child(
+                div()
+                    .w(px(3.))
+                    .flex_none()
+                    .self_stretch()
+                    .rounded_full()
+                    .bg(color),
+            )
+        })
         .child(
             v_flex()
                 .flex_1()
-                .min_w(px(180.))
-                .gap_0p5()
+                .min_w_0()
+                .gap_1p5()
                 .child(
                     h_flex()
-                        .gap_1p5()
+                        .w_full()
                         .items_center()
-                        .flex_wrap()
+                        .justify_between()
+                        .gap_3()
                         .child(
-                            div()
-                                .text_xs()
-                                .font_weight(FontWeight::MEDIUM)
-                                .child(title.clone()),
+                            v_flex()
+                                .flex_1()
+                                .min_w_0()
+                                .gap_0p5()
+                                .child(
+                                    h_flex()
+                                        .gap_1p5()
+                                        .items_center()
+                                        .flex_wrap()
+                                        .child(
+                                            div()
+                                                .text_sm()
+                                                .font_weight(FontWeight::MEDIUM)
+                                                .child(title.clone()),
+                                        )
+                                        .child(badge),
+                                )
+                                .child(div().text_xs().text_color(muted).child(desc)),
                         )
-                        .child(badge),
+                        .child(div().flex_none().child(control)),
                 )
-                .child(div().text_xs().text_color(muted).child(desc)),
-        )
-        .child(
-            h_flex()
-                .flex_none()
-                .gap_1p5()
-                .items_center()
-                .flex_wrap()
-                .when_some(storage, |h, st| {
-                    if can_share
-                        && !read_only
-                        && let Some(switch) = on_switch_storage
-                    {
-                        h.child(storage_switcher((id, 1), st, read_only, move |next, cx| {
-                            switch(next, cx)
-                        }))
-                    } else if !can_share {
-                        h.child(local_only_badge())
-                    } else {
-                        h
-                    }
-                })
-                .child(control)
-                .when(storage.is_some(), |h| {
-                    h.child(
-                        Button::new((id, 2usize))
-                            .ghost()
-                            .xsmall()
-                            .label(tr!("scope_settings.reset_inherit"))
-                            .accessibility_label(tr!(
-                                "scope_settings.reset_inherit_aria",
-                                name = title
-                            ))
-                            .on_click(move |_, _, cx| on_reset(cx)),
+                .when_some(storage, |col, st| {
+                    col.child(
+                        h_flex()
+                            .w_full()
+                            .items_center()
+                            .justify_end()
+                            .gap_2()
+                            .map(|h| {
+                                if can_share
+                                    && !read_only
+                                    && let Some(switch) = on_switch_storage
+                                {
+                                    h.child(storage_switcher(
+                                        (id, 1),
+                                        st,
+                                        read_only,
+                                        move |next, cx| switch(next, cx),
+                                    ))
+                                } else if !can_share {
+                                    h.child(local_only_badge())
+                                } else {
+                                    h
+                                }
+                            })
+                            .child(
+                                Button::new((id, 2usize))
+                                    .ghost()
+                                    .xsmall()
+                                    .label(tr!("scope_settings.reset_inherit"))
+                                    .accessibility_label(tr!(
+                                        "scope_settings.reset_inherit_aria",
+                                        name = title
+                                    ))
+                                    .on_click(move |_, _, cx| on_reset(cx)),
+                            ),
                     )
                 }),
         )
@@ -347,23 +369,36 @@ fn scalar_row(
 fn group_shell(title: SharedString, rows: Vec<AnyElement>, cx: &App) -> AnyElement {
     let border = cx.theme().border;
     let muted = cx.theme().muted_foreground;
-    v_flex()
+    let len = rows.len();
+    let mut card = v_flex()
         .w_full()
-        .p_3p5()
-        .gap_1()
         .rounded(cx.theme().radius_lg)
         .border_1()
         .border_color(border)
-        .bg(cx.theme().group_box)
+        .bg(cx.theme().group_box);
+    for (ix, row) in rows.into_iter().enumerate() {
+        let is_last = ix + 1 == len;
+        card = card.child(
+            div()
+                .w_full()
+                .when(!is_last, |d| {
+                    d.border_b_1().border_color(border.opacity(0.7))
+                })
+                .child(row),
+        );
+    }
+    v_flex()
+        .w_full()
+        .gap_1p5()
         .child(
             div()
-                .pb_1()
+                .px_0p5()
                 .text_xs()
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(muted)
                 .child(title),
         )
-        .children(rows)
+        .child(card)
         .into_any_element()
 }
 
@@ -621,67 +656,76 @@ impl WorkspacesDialogView {
             }
         };
 
-        let dns_card = scoped_card(dns_storage.map(WsStorage::as_source), cx)
-            .child(complex_card_header(
-                "ws-dns-hdr",
-                tr!("dns.settings_title"),
-                tr!("dns.settings_desc"),
-                dns_source,
-                true,
-                read_only,
-                move |cx| {
-                    let seed = global_dns_seed.clone();
-                    workspaces::update_workspace_overrides(target_id, |o| o.dns = Some(seed), cx);
-                },
-                move |cx| {
-                    workspaces::update_workspace_overrides(target_id, |o| o.dns = None, cx);
-                    if !read_only {
-                        let _ = workspaces::mutate_workspace_shared_defaults(
+        let dns_card = scoped_card_with_body(
+            dns_storage.map(WsStorage::as_source),
+            v_flex()
+                .gap_2p5()
+                .child(complex_card_header(
+                    "ws-dns-hdr",
+                    tr!("dns.settings_title"),
+                    tr!("dns.settings_desc"),
+                    dns_source,
+                    true,
+                    read_only,
+                    move |cx| {
+                        let seed = global_dns_seed.clone();
+                        workspaces::update_workspace_overrides(
                             target_id,
-                            |d| d.dns = None,
+                            |o| o.dns = Some(seed),
                             cx,
                         );
-                    }
-                },
-                Some(Rc::new(move |next_storage, cx| {
-                    let (sh, lo) = read_ws_state(target_id, cx);
-                    let val = lo
-                        .dns
-                        .or(sh.dns)
-                        .unwrap_or_else(|| settings::current(cx).request.dns.clone());
-                    match next_storage {
-                        WsStorage::Shared => {
-                            if workspaces::mutate_workspace_shared_defaults(
-                                target_id,
-                                |d| d.dns = Some(val),
-                                cx,
-                            )
-                            .is_ok()
-                            {
-                                workspaces::update_workspace_overrides(
-                                    target_id,
-                                    |o| o.dns = None,
-                                    cx,
-                                );
-                            }
-                        }
-                        WsStorage::Local => {
-                            workspaces::update_workspace_overrides(
-                                target_id,
-                                |o| o.dns = Some(val),
-                                cx,
-                            );
+                    },
+                    move |cx| {
+                        workspaces::update_workspace_overrides(target_id, |o| o.dns = None, cx);
+                        if !read_only {
                             let _ = workspaces::mutate_workspace_shared_defaults(
                                 target_id,
                                 |d| d.dns = None,
                                 cx,
                             );
                         }
-                    }
-                })),
-                cx,
-            ))
-            .child(dns_body);
+                    },
+                    Some(Rc::new(move |next_storage, cx| {
+                        let (sh, lo) = read_ws_state(target_id, cx);
+                        let val = lo
+                            .dns
+                            .or(sh.dns)
+                            .unwrap_or_else(|| settings::current(cx).request.dns.clone());
+                        match next_storage {
+                            WsStorage::Shared => {
+                                if workspaces::mutate_workspace_shared_defaults(
+                                    target_id,
+                                    |d| d.dns = Some(val),
+                                    cx,
+                                )
+                                .is_ok()
+                                {
+                                    workspaces::update_workspace_overrides(
+                                        target_id,
+                                        |o| o.dns = None,
+                                        cx,
+                                    );
+                                }
+                            }
+                            WsStorage::Local => {
+                                workspaces::update_workspace_overrides(
+                                    target_id,
+                                    |o| o.dns = Some(val),
+                                    cx,
+                                );
+                                let _ = workspaces::mutate_workspace_shared_defaults(
+                                    target_id,
+                                    |d| d.dns = None,
+                                    cx,
+                                );
+                            }
+                        }
+                    })),
+                    cx,
+                ))
+                .child(dns_body),
+            cx,
+        );
 
         // Card 2: Host Resolve Overrides (reuses ResolveOverridesEditor!)
         let hosts_source = eff.sources.resolve_overrides;
@@ -765,85 +809,37 @@ impl WorkspacesDialogView {
                 .into_any_element(),
         };
 
-        let hosts_card = scoped_card(hosts_storage.map(WsStorage::as_source), cx)
-            .child(complex_card_header(
-                "ws-hosts-hdr",
-                tr!("docs_auth_ui.resolve_overrides_title"),
-                tr!("docs_auth_ui.resolve_overrides_desc"),
-                hosts_source,
-                true,
-                read_only,
-                move |cx| {
-                    workspaces::update_workspace_overrides(
-                        target_id,
-                        |o| {
-                            o.resolve_overrides = Some(Vec::<KeyValue>::new());
-                            o.resolve_overrides_mode = ListMergeMode::Append;
-                        },
-                        cx,
-                    );
-                },
-                move |cx| {
-                    workspaces::update_workspace_overrides(
-                        target_id,
-                        |o| {
-                            o.resolve_overrides = None;
-                            o.resolve_overrides_mode = ListMergeMode::Append;
-                        },
-                        cx,
-                    );
-                    if !read_only {
-                        let _ = workspaces::mutate_workspace_shared_defaults(
+        let hosts_card = scoped_card_with_body(
+            hosts_storage.map(WsStorage::as_source),
+            v_flex()
+                .gap_2p5()
+                .child(complex_card_header(
+                    "ws-hosts-hdr",
+                    tr!("docs_auth_ui.resolve_overrides_title"),
+                    tr!("docs_auth_ui.resolve_overrides_desc"),
+                    hosts_source,
+                    true,
+                    read_only,
+                    move |cx| {
+                        workspaces::update_workspace_overrides(
                             target_id,
-                            |d| {
-                                d.resolve_overrides = None;
-                                d.resolve_overrides_mode = ListMergeMode::Append;
+                            |o| {
+                                o.resolve_overrides = Some(Vec::<KeyValue>::new());
+                                o.resolve_overrides_mode = ListMergeMode::Append;
                             },
                             cx,
                         );
-                    }
-                },
-                Some(Rc::new(move |next_storage, cx| {
-                    let (sh, lo) = read_ws_state(target_id, cx);
-                    let (rows, mode) = if let Some(r) = lo.resolve_overrides {
-                        (r, lo.resolve_overrides_mode)
-                    } else {
-                        (
-                            sh.resolve_overrides.unwrap_or_default(),
-                            sh.resolve_overrides_mode,
-                        )
-                    };
-                    match next_storage {
-                        WsStorage::Shared => {
-                            if workspaces::mutate_workspace_shared_defaults(
-                                target_id,
-                                |d| {
-                                    d.resolve_overrides = Some(rows);
-                                    d.resolve_overrides_mode = mode;
-                                },
-                                cx,
-                            )
-                            .is_ok()
-                            {
-                                workspaces::update_workspace_overrides(
-                                    target_id,
-                                    |o| {
-                                        o.resolve_overrides = None;
-                                        o.resolve_overrides_mode = ListMergeMode::Append;
-                                    },
-                                    cx,
-                                );
-                            }
-                        }
-                        WsStorage::Local => {
-                            workspaces::update_workspace_overrides(
-                                target_id,
-                                |o| {
-                                    o.resolve_overrides = Some(rows);
-                                    o.resolve_overrides_mode = mode;
-                                },
-                                cx,
-                            );
+                    },
+                    move |cx| {
+                        workspaces::update_workspace_overrides(
+                            target_id,
+                            |o| {
+                                o.resolve_overrides = None;
+                                o.resolve_overrides_mode = ListMergeMode::Append;
+                            },
+                            cx,
+                        );
+                        if !read_only {
                             let _ = workspaces::mutate_workspace_shared_defaults(
                                 target_id,
                                 |d| {
@@ -853,11 +849,64 @@ impl WorkspacesDialogView {
                                 cx,
                             );
                         }
-                    }
-                })),
-                cx,
-            ))
-            .child(hosts_body);
+                    },
+                    Some(Rc::new(move |next_storage, cx| {
+                        let (sh, lo) = read_ws_state(target_id, cx);
+                        let (rows, mode) = if let Some(r) = lo.resolve_overrides {
+                            (r, lo.resolve_overrides_mode)
+                        } else {
+                            (
+                                sh.resolve_overrides.unwrap_or_default(),
+                                sh.resolve_overrides_mode,
+                            )
+                        };
+                        match next_storage {
+                            WsStorage::Shared => {
+                                if workspaces::mutate_workspace_shared_defaults(
+                                    target_id,
+                                    |d| {
+                                        d.resolve_overrides = Some(rows);
+                                        d.resolve_overrides_mode = mode;
+                                    },
+                                    cx,
+                                )
+                                .is_ok()
+                                {
+                                    workspaces::update_workspace_overrides(
+                                        target_id,
+                                        |o| {
+                                            o.resolve_overrides = None;
+                                            o.resolve_overrides_mode = ListMergeMode::Append;
+                                        },
+                                        cx,
+                                    );
+                                }
+                            }
+                            WsStorage::Local => {
+                                workspaces::update_workspace_overrides(
+                                    target_id,
+                                    |o| {
+                                        o.resolve_overrides = Some(rows);
+                                        o.resolve_overrides_mode = mode;
+                                    },
+                                    cx,
+                                );
+                                let _ = workspaces::mutate_workspace_shared_defaults(
+                                    target_id,
+                                    |d| {
+                                        d.resolve_overrides = None;
+                                        d.resolve_overrides_mode = ListMergeMode::Append;
+                                    },
+                                    cx,
+                                );
+                            }
+                        }
+                    })),
+                    cx,
+                ))
+                .child(hosts_body),
+            cx,
+        );
 
         // Card 3: Proxy (local-only security policy; reuses ProxyConfigEditor!)
         let proxy_source = eff.sources.proxy;
@@ -886,32 +935,38 @@ impl WorkspacesDialogView {
                 )
             });
 
-        let proxy_card = scoped_card(
+        let proxy_card = scoped_card_with_body(
             proxy_overridden.then_some(SettingSource::WorkspaceLocal),
+            v_flex()
+                .gap_2p5()
+                .child(complex_card_header(
+                    "ws-proxy-hdr",
+                    tr!("settings.proxy"),
+                    tr!("settings.proxy_mode_desc"),
+                    proxy_source,
+                    false,
+                    read_only,
+                    move |cx| {
+                        let seed = global_proxy_seed.clone();
+                        workspaces::update_workspace_overrides(
+                            target_id,
+                            |o| o.proxy = Some(seed),
+                            cx,
+                        );
+                    },
+                    move |cx| {
+                        workspaces::update_workspace_overrides(target_id, |o| o.proxy = None, cx);
+                    },
+                    None,
+                    cx,
+                ))
+                .child(if proxy_overridden {
+                    proxy_editor.into_any_element()
+                } else {
+                    render_proxy_preview(&eff.request.proxy, cx)
+                }),
             cx,
-        )
-        .child(complex_card_header(
-            "ws-proxy-hdr",
-            tr!("settings.proxy"),
-            tr!("settings.proxy_mode_desc"),
-            proxy_source,
-            false,
-            read_only,
-            move |cx| {
-                let seed = global_proxy_seed.clone();
-                workspaces::update_workspace_overrides(target_id, |o| o.proxy = Some(seed), cx);
-            },
-            move |cx| {
-                workspaces::update_workspace_overrides(target_id, |o| o.proxy = None, cx);
-            },
-            None,
-            cx,
-        ))
-        .child(if proxy_overridden {
-            proxy_editor.into_any_element()
-        } else {
-            render_proxy_preview(&eff.request.proxy, cx)
-        });
+        );
 
         v_flex()
             .w_full()
@@ -1033,6 +1088,52 @@ impl WorkspacesDialogView {
                         }
                     }),
             );
+
+        let req_summary_banner = h_flex()
+            .w_full()
+            .px_3()
+            .py_2()
+            .gap_2()
+            .items_center()
+            .flex_wrap()
+            .rounded(cx.theme().radius)
+            .border_1()
+            .border_color(cx.theme().border)
+            .bg(cx.theme().secondary.opacity(0.35))
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(muted)
+                    .child(tr!("workspaces.effective_summary_prefix")),
+            )
+            .child(Tag::secondary().xsmall().child(format!(
+                "HTTP: {} ({})",
+                http_version_label(eff.request.http_version),
+                source_label(eff.sources.http_version)
+            )))
+            .child(Tag::secondary().xsmall().child(format!(
+                "TLS: {} ({})",
+                if eff.request.verify_tls { "ON" } else { "OFF" },
+                source_label(eff.sources.verify_tls)
+            )))
+            .child(Tag::secondary().xsmall().child(format!(
+                "Timeout: {} ({})",
+                if eff.request.timeout_secs == 0 {
+                    tr!("workspaces.overview_timeout_unlimited")
+                } else {
+                    format!("{}s", eff.request.timeout_secs).into()
+                },
+                source_label(eff.sources.timeout_secs)
+            )))
+            .child(Tag::secondary().xsmall().child(format!(
+                "Cookies: {} ({})",
+                if eff.request.cookies_enabled {
+                    "ON"
+                } else {
+                    "OFF"
+                },
+                source_label(eff.sources.cookies_enabled)
+            )));
 
         // --- Group 1: Protocol & Security ---
         let default_ws_storage = if read_only {
@@ -1414,61 +1515,63 @@ impl WorkspacesDialogView {
                     cx,
                 )
             });
-        let certs_card = scoped_card(
+        let certs_card = scoped_card_with_body(
             certs_overridden.then_some(SettingSource::WorkspaceLocal),
-            cx,
-        )
-        .child(complex_card_header(
-            "ws-certs-hdr",
-            tr!("settings.client_certs"),
-            tr!("settings.client_certs_desc"),
-            eff.sources.client_certs,
-            false,
-            read_only,
-            move |cx| {
-                workspaces::update_workspace_overrides(
-                    target_id,
-                    |o| {
-                        o.client_certs = Some(Vec::new());
-                        o.client_certs_mode = ListMergeMode::Append;
-                    },
-                    cx,
-                );
-            },
-            move |cx| {
-                workspaces::update_workspace_overrides(
-                    target_id,
-                    |o| {
-                        o.client_certs = None;
-                        o.client_certs_mode = ListMergeMode::Append;
-                    },
-                    cx,
-                );
-            },
-            None,
-            cx,
-        ))
-        .child(if certs_overridden {
             v_flex()
-                .w_full()
-                .gap_2()
-                .child(render_list_merge_mode_row(
-                    "ws-certs-merge",
-                    local.client_certs_mode,
-                    move |mode, _, cx| {
+                .gap_2p5()
+                .child(complex_card_header(
+                    "ws-certs-hdr",
+                    tr!("settings.client_certs"),
+                    tr!("settings.client_certs_desc"),
+                    eff.sources.client_certs,
+                    false,
+                    read_only,
+                    move |cx| {
                         workspaces::update_workspace_overrides(
                             target_id,
-                            |o| o.client_certs_mode = mode,
+                            |o| {
+                                o.client_certs = Some(Vec::new());
+                                o.client_certs_mode = ListMergeMode::Append;
+                            },
                             cx,
                         );
                     },
+                    move |cx| {
+                        workspaces::update_workspace_overrides(
+                            target_id,
+                            |o| {
+                                o.client_certs = None;
+                                o.client_certs_mode = ListMergeMode::Append;
+                            },
+                            cx,
+                        );
+                    },
+                    None,
                     cx,
                 ))
-                .child(certs_editor)
-                .into_any_element()
-        } else {
-            render_client_certs_preview(&eff.request.client_certs, cx)
-        });
+                .child(if certs_overridden {
+                    v_flex()
+                        .w_full()
+                        .gap_2()
+                        .child(render_list_merge_mode_row(
+                            "ws-certs-merge",
+                            local.client_certs_mode,
+                            move |mode, _, cx| {
+                                workspaces::update_workspace_overrides(
+                                    target_id,
+                                    |o| o.client_certs_mode = mode,
+                                    cx,
+                                );
+                            },
+                            cx,
+                        ))
+                        .child(certs_editor)
+                        .into_any_element()
+                } else {
+                    render_client_certs_preview(&eff.request.client_certs, cx)
+                }),
+            cx,
+        );
 
         // Custom Root CA Card (local-only, reuses CustomCaCertsEditor!)
         let ca_overridden = eff.sources.custom_ca_certs == SettingSource::WorkspaceLocal;
@@ -1498,58 +1601,63 @@ impl WorkspacesDialogView {
                 })),
             )
         });
-        let ca_card = scoped_card(ca_overridden.then_some(SettingSource::WorkspaceLocal), cx)
-            .child(complex_card_header(
-                "ws-ca-hdr",
-                tr!("docs_auth_ui.custom_ca_title"),
-                tr!("docs_auth_ui.custom_ca_desc"),
-                eff.sources.custom_ca_certs,
-                false,
-                read_only,
-                move |cx| {
-                    workspaces::update_workspace_overrides(
-                        target_id,
-                        |o| {
-                            o.custom_ca_certs = Some(Vec::new());
-                            o.custom_ca_certs_mode = ListMergeMode::Append;
-                        },
-                        cx,
-                    );
-                },
-                move |cx| {
-                    workspaces::update_workspace_overrides(
-                        target_id,
-                        |o| {
-                            o.custom_ca_certs = None;
-                            o.custom_ca_certs_mode = ListMergeMode::Append;
-                        },
-                        cx,
-                    );
-                },
-                None,
-                cx,
-            ))
-            .child(if ca_overridden {
-                v_flex()
-                    .w_full()
-                    .gap_2()
-                    .child(render_list_merge_mode_row(
-                        "ws-ca-merge",
-                        local.custom_ca_certs_mode,
-                        move |mode, _, cx| {
-                            workspaces::update_workspace_overrides(
-                                target_id,
-                                |o| o.custom_ca_certs_mode = mode,
-                                cx,
-                            );
-                        },
-                        cx,
-                    ))
-                    .child(ca_editor)
-                    .into_any_element()
-            } else {
-                render_custom_ca_preview(&eff.request.custom_ca_certs, cx)
-            });
+        let ca_card = scoped_card_with_body(
+            ca_overridden.then_some(SettingSource::WorkspaceLocal),
+            v_flex()
+                .gap_2p5()
+                .child(complex_card_header(
+                    "ws-ca-hdr",
+                    tr!("docs_auth_ui.custom_ca_title"),
+                    tr!("docs_auth_ui.custom_ca_desc"),
+                    eff.sources.custom_ca_certs,
+                    false,
+                    read_only,
+                    move |cx| {
+                        workspaces::update_workspace_overrides(
+                            target_id,
+                            |o| {
+                                o.custom_ca_certs = Some(Vec::new());
+                                o.custom_ca_certs_mode = ListMergeMode::Append;
+                            },
+                            cx,
+                        );
+                    },
+                    move |cx| {
+                        workspaces::update_workspace_overrides(
+                            target_id,
+                            |o| {
+                                o.custom_ca_certs = None;
+                                o.custom_ca_certs_mode = ListMergeMode::Append;
+                            },
+                            cx,
+                        );
+                    },
+                    None,
+                    cx,
+                ))
+                .child(if ca_overridden {
+                    v_flex()
+                        .w_full()
+                        .gap_2()
+                        .child(render_list_merge_mode_row(
+                            "ws-ca-merge",
+                            local.custom_ca_certs_mode,
+                            move |mode, _, cx| {
+                                workspaces::update_workspace_overrides(
+                                    target_id,
+                                    |o| o.custom_ca_certs_mode = mode,
+                                    cx,
+                                );
+                            },
+                            cx,
+                        ))
+                        .child(ca_editor)
+                        .into_any_element()
+                } else {
+                    render_custom_ca_preview(&eff.request.custom_ca_certs, cx)
+                }),
+            cx,
+        );
 
         // --- Group 2: Timeouts & Redirects ---
         let timeout_src = eff.sources.timeout_secs;
@@ -1966,8 +2074,8 @@ impl WorkspacesDialogView {
         };
         let headers_summary_row = h_flex()
             .w_full()
-            .py_2()
-            .pl_2p5()
+            .px_3p5()
+            .py_2p5()
             .gap_3()
             .items_center()
             .justify_between()
@@ -1976,7 +2084,7 @@ impl WorkspacesDialogView {
                     .gap_0p5()
                     .child(
                         div()
-                            .text_xs()
+                            .text_sm()
                             .font_weight(FontWeight::MEDIUM)
                             .child(tr!("workspaces.field_shared_global_headers")),
                     )
@@ -2362,6 +2470,7 @@ impl WorkspacesDialogView {
             .gap_3()
             .pb_3()
             .child(header_bar)
+            .child(req_summary_banner)
             .child(protocol_group)
             .child(certs_card)
             .child(ca_card)
@@ -2369,5 +2478,116 @@ impl WorkspacesDialogView {
             .child(cookies_group)
             .child(llm_group)
             .into_any_element()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use getcat_core::model::{DnsMode, DnsServer, DnsSettings, ProxyMode, ProxySettings};
+    use gpui_kit::component::{Theme, ThemeMode};
+    use gpui_kit::{TestAppContext, WeakEntity, point, px, size};
+
+    use super::*;
+    use crate::ui::workspace_dialog::{DetailSubpage, WorkspaceDialogTab, WorkspacesDialogView};
+
+    #[gpui_kit::test]
+    fn workspace_network_and_request_pages_render_inherited_and_overridden_in_both_themes(
+        cx: &mut TestAppContext,
+    ) {
+        cx.executor().allow_parking();
+        let _locale = crate::i18n::locale_test_lock();
+        let previous = rust_i18n::locale().to_string();
+        rust_i18n::set_locale("zh-CN");
+
+        let tmp = tempfile::tempdir().unwrap();
+        let app_root = tmp.path().join("app");
+        let initial = workspaces::open_initial(app_root, false);
+        let store_res = initial.store;
+        let handle = initial.handle;
+        let app_settings = initial.app_settings;
+
+        cx.update(|cx| {
+            crate::i18n::init();
+            gpui_kit::init(cx);
+            crate::theme::install(cx);
+            crate::bridge::init(cx);
+            cx.set_global(handle);
+            crate::state::store::install(cx, store_res);
+            crate::state::settings::install(cx, app_settings);
+        });
+
+        let active_id = cx.read(|app| workspaces::active_entry(app).unwrap().local_state_id);
+
+        // Render both pages in inherited state first, then with rich multi-protocol overrides.
+        let (view, vcx) = cx.add_window_view(|window, cx| {
+            WorkspacesDialogView::new(
+                WeakEntity::new_invalid(),
+                WorkspaceDialogTab::Network,
+                window,
+                cx,
+            )
+        });
+
+        for overridden in [false, true] {
+            if overridden {
+                vcx.update(|_, cx| {
+                    let _ = workspaces::mutate_workspace_shared_defaults(
+                        active_id,
+                        |d| {
+                            d.dns = Some(DnsSettings {
+                                mode: DnsMode::Custom,
+                                servers: vec![
+                                    DnsServer::with_bootstrap(
+                                        "https://cloudflare-dns.com/dns-query",
+                                        "1.1.1.1",
+                                    ),
+                                    DnsServer::with_bootstrap(
+                                        "quic://dns.adguard-dns.com",
+                                        "94.140.14.14",
+                                    ),
+                                ],
+                                ..DnsSettings::default()
+                            });
+                            d.resolve_overrides =
+                                Some(vec![KeyValue::new("api.local", "10.0.0.8")]);
+                            d.timeout_secs = Some(20);
+                            d.http_version = Some(HttpVersionPref::Http2);
+                            d.tls_version = Some(TlsVersionPref::Tls12);
+                            d.cookies_enabled = Some(false);
+                        },
+                        cx,
+                    );
+                    workspaces::update_workspace_overrides(
+                        active_id,
+                        |o| {
+                            o.proxy = Some(ProxySettings {
+                                mode: ProxyMode::Manual,
+                                url: "http://127.0.0.1:7890".into(),
+                                no_proxy: "localhost,127.0.0.1".into(),
+                            });
+                            o.verify_tls = Some(false);
+                        },
+                        cx,
+                    );
+                });
+            }
+
+            for page in [DetailSubpage::Network, DetailSubpage::Request] {
+                vcx.update(|_, cx| {
+                    view.update(cx, |v, cx| {
+                        v.detail_page = page;
+                        cx.notify();
+                    });
+                });
+                for mode in [ThemeMode::Light, ThemeMode::Dark] {
+                    vcx.update(|_, cx| Theme::change(mode, None, cx));
+                    vcx.draw(point(px(0.), px(0.)), size(px(880.), px(600.)), |_, _| {
+                        view.clone().into_any_element()
+                    });
+                }
+            }
+        }
+
+        rust_i18n::set_locale(&previous);
     }
 }

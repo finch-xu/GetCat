@@ -93,22 +93,35 @@ pub(crate) fn inherited_tag(parent: SettingSource, _cx: &App) -> AnyElement {
         .into_any_element()
 }
 
-/// Renders a polished card with an optional 3px left override bar when the setting is overridden
-/// at the current tier.
-pub(crate) fn scoped_card(override_source: Option<SettingSource>, cx: &App) -> Div {
+/// Renders a polished card with a subtle 3px rounded inner left accent bar when overridden
+/// at the current tier, keeping the outer 1px border geometry crisp on all four corners.
+pub(crate) fn scoped_card_with_body(
+    override_source: Option<SettingSource>,
+    body: Div,
+    cx: &App,
+) -> Div {
     let border = cx.theme().border;
     let accent = override_source.and_then(|s| override_accent_color(s, cx));
-    v_flex()
+    h_flex()
         .w_full()
+        .items_stretch()
         .p_3p5()
-        .gap_2p5()
+        .gap_3()
         .rounded(cx.theme().radius_lg)
         .border_1()
-        .border_color(accent.map(|c| c.opacity(0.4)).unwrap_or(border))
+        .border_color(border)
         .bg(cx.theme().group_box)
-        .when_some(accent, |d, color| {
-            d.border_l(px(3.)).border_color(color.opacity(0.65))
+        .when_some(accent, |row, color| {
+            row.child(
+                div()
+                    .w(px(3.))
+                    .flex_none()
+                    .self_stretch()
+                    .rounded_full()
+                    .bg(color),
+            )
         })
+        .child(body.flex_1().min_w_0())
 }
 
 /// Compact read-only preview of an inherited [`DnsSettings`] block.
@@ -857,15 +870,16 @@ impl Render for ResolveOverridesEditor {
                         h_flex()
                             .gap_2()
                             .items_center()
+                            .flex_wrap()
                             .child(
-                                div().flex_1().min_w_0().child(
+                                div().flex_1().min_w(px(120.)).child(
                                     Input::new(&self.host)
                                         .small()
                                         .aria_label(tr!("docs_auth_ui.resolve_override_host")),
                                 ),
                             )
                             .child(
-                                div().w(px(140.)).child(
+                                div().w(px(136.)).flex_none().child(
                                     Input::new(&self.ip)
                                         .small()
                                         .aria_label(tr!("docs_auth_ui.resolve_override_ip")),
