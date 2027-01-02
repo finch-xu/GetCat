@@ -8,7 +8,7 @@
 #   BUILD_DEB   1 = also build GetCat-linux-$ARCH_LABEL.deb (same as passing --deb)
 #
 # Outputs:
-#   $OUT_DIR/GetCat-linux-$ARCH_LABEL.tar.gz       Contains getcat, getcat-cli, LICENSE, THIRD-PARTY.md (flat)
+#   $OUT_DIR/GetCat-linux-$ARCH_LABEL.tar.gz       Desktop archive (getcat, LICENSE, THIRD-PARTY.md)
 #   $OUT_DIR/getcat-cli-linux-$ARCH_LABEL.tar.gz   Standalone CLI archive (getcat-cli, LICENSE, THIRD-PARTY.md)
 #   $OUT_DIR/GetCat-linux-$ARCH_LABEL.deb          Optional Debian package (built when --deb / BUILD_DEB=1 and dpkg-deb is available)
 # The binary must be named `getcat`: the in-app updater locates the replacement by executable name.
@@ -62,7 +62,7 @@ chmod 755 "$stage/getcat" "$stage/getcat-cli"
 tarball="$OUT_DIR/GetCat-linux-$ARCH_LABEL.tar.gz"
 cli_tarball="$OUT_DIR/getcat-cli-linux-$ARCH_LABEL.tar.gz"
 rm -f "$tarball" "$cli_tarball"
-tar -C "$stage" -cf - getcat getcat-cli LICENSE THIRD-PARTY.md | gzip -9 > "$tarball"
+tar -C "$stage" -cf - getcat LICENSE THIRD-PARTY.md | gzip -9 > "$tarball"
 tar -C "$stage" -cf - getcat-cli LICENSE THIRD-PARTY.md | gzip -9 > "$cli_tarball"
 
 echo "已生成 ${tarball}："
@@ -99,9 +99,6 @@ if [ "$BUILD_DEB" = "1" ]; then
       "$deb_stage/usr/share/doc/getcat"
 
     install -m 755 "$stage/getcat" "$deb_stage/usr/bin/getcat"
-    if [ -x "$stage/getcat-cli" ]; then
-      install -m 755 "$stage/getcat-cli" "$deb_stage/usr/bin/getcat-cli"
-    fi
 
     icon_src="crates/getcat-app/assets/logo/getcat.png"
     [ -f "$icon_src" ] || { echo "Missing icon file: $icon_src" >&2; rm -rf "$stage" "$deb_stage"; exit 1; }

@@ -124,7 +124,6 @@ def render_homebrew_cask(version: str, checksums: dict[str, str], repo: str) -> 
         '  depends_on macos: ">= :big_sur"\n'
         "\n"
         '  app "GetCat.app"\n'
-        '  binary "#{appdir}/GetCat.app/Contents/MacOS/getcat-cli"\n'
         "\n"
         "  zap trash: [\n"
         '    "~/Library/Application Support/GetCat",\n'
@@ -168,7 +167,6 @@ def render_winget_installer(version: str, checksums: dict[str, str], repo: str) 
         "UpgradeBehavior: install\n"
         "Commands:\n"
         "  - getcat\n"
-        "  - getcat-cli\n"
         "AppsAndFeaturesEntries:\n"
         "  - DisplayName: GetCat\n"
         "    Publisher: finch-xu\n"
@@ -327,9 +325,6 @@ def render_aur_pkgbuild(version: str, checksums: dict[str, str], repo: str) -> s
         "\n"
         "package() {\n"
         '  install -Dm755 "${srcdir}/getcat" "${pkgdir}/usr/bin/getcat"\n'
-        '  if [ -f "${srcdir}/getcat-cli" ]; then\n'
-        '    install -Dm755 "${srcdir}/getcat-cli" "${pkgdir}/usr/bin/getcat-cli"\n'
-        "  fi\n"
         '  install -Dm644 "${srcdir}/LICENSE" "${pkgdir}/usr/share/licenses/${pkgname}/LICENSE"\n'
         '  if [ -f "${srcdir}/THIRD-PARTY.md" ]; then\n'
         '    install -Dm644 "${srcdir}/THIRD-PARTY.md" "${pkgdir}/usr/share/licenses/${pkgname}/THIRD-PARTY.md"\n'

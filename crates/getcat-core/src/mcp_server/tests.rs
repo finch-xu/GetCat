@@ -595,12 +595,89 @@ fn redact_and_config_helpers() {
         write_args,
         vec!["mcp", "--workspace", "Team API", "--allow-write"]
     );
-    let write_json = format_server_mcp_json_with_write("getcat-cli", None, None, true);
+    let write_json = format_server_mcp_json_with_write("getcat", None, None, true);
     let parsed_write: Value = serde_json::from_str(&write_json).unwrap();
+    assert_eq!(parsed_write["mcpServers"]["getcat"]["command"], "getcat");
     assert_eq!(
         parsed_write["mcpServers"]["getcat"]["args"],
         json!(["mcp", "--allow-write"])
     );
+
+    let fallback_json = format_server_mcp_json("   ", None, None);
+    let parsed_fallback: Value = serde_json::from_str(&fallback_json).unwrap();
+    assert_eq!(parsed_fallback["mcpServers"]["getcat"]["command"], "getcat");
+}
+
+#[test]
+fn parse_mcp_cli_args_handles_options_help_version_and_errors() {
+    use std::ffi::OsString;
+    use std::path::PathBuf;
+
+    use crate::mcp_server::{DEFAULT_MAX_BODY_BYTES, McpCliAction, parse_mcp_cli_args};
+
+    let to_os = |items: &[&str]| -> Vec<OsString> { items.iter().map(OsString::from).collect() };
+
+    let McpCliAction::Run(default_cfg) = parse_mcp_cli_args("getcat", to_os(&[])).unwrap() else {
+        panic!("expected Run action");
+    };
+    assert!(default_cfg.data_dir.is_none());
+    assert!(default_cfg.workspace.is_none());
+    assert!(!default_cfg.allow_write);
+    assert!(!default_cfg.allow_protected);
+    assert!(!default_cfg.insecure);
+    assert_eq!(default_cfg.max_body_bytes, DEFAULT_MAX_BODY_BYTES);
+
+    let McpCliAction::Run(full_cfg) = parse_mcp_cli_args(
+        "getcat",
+        to_os(&[
+            "--data-dir",
+            "/tmp/getcat data",
+            "--workspace=Team API",
+            "--secret",
+            "API_KEY=sec=ret",
+            "--secret=TOKEN=abc",
+            "--identity-file=/tmp/id.key",
+            "--allow-protected",
+            "--allow-write",
+            "--insecure",
+            "--max-body-bytes",
+            "8192",
+        ]),
+    )
+    .unwrap() else {
+        panic!("expected Run action");
+    };
+    assert_eq!(full_cfg.data_dir, Some(PathBuf::from("/tmp/getcat data")));
+    assert_eq!(full_cfg.workspace.as_deref(), Some("Team API"));
+    assert_eq!(full_cfg.extra_secrets.len(), 2);
+    assert_eq!(full_cfg.extra_secrets[0].key, "API_KEY");
+    assert_eq!(full_cfg.extra_secrets[0].value, "sec=ret");
+    assert!(full_cfg.extra_secrets[0].secret);
+    assert_eq!(full_cfg.extra_secrets[1].key, "TOKEN");
+    assert_eq!(full_cfg.extra_secrets[1].value, "abc");
+    assert_eq!(full_cfg.identity_file, Some(PathBuf::from("/tmp/id.key")));
+    assert!(full_cfg.allow_protected);
+    assert!(full_cfg.allow_write);
+    assert!(full_cfg.insecure);
+    assert_eq!(full_cfg.max_body_bytes, 8192);
+
+    let McpCliAction::Help(help) = parse_mcp_cli_args("getcat", to_os(&["--help"])).unwrap() else {
+        panic!("expected Help action");
+    };
+    assert!(help.contains("Usage: getcat mcp [OPTIONS]"));
+    assert!(help.contains("--allow-write"));
+
+    let McpCliAction::Version(ver) = parse_mcp_cli_args("getcat", to_os(&["-V"])).unwrap() else {
+        panic!("expected Version action");
+    };
+    assert!(ver.starts_with("getcat "));
+
+    assert!(parse_mcp_cli_args("getcat", to_os(&["--workspace"])).is_err());
+    assert!(parse_mcp_cli_args("getcat", to_os(&["--secret", "NO_EQUALS"])).is_err());
+    assert!(parse_mcp_cli_args("getcat", to_os(&["--secret", "=empty"])).is_err());
+    assert!(parse_mcp_cli_args("getcat", to_os(&["--max-body-bytes", "abc"])).is_err());
+    assert!(parse_mcp_cli_args("getcat", to_os(&["--allow-write=true"])).is_err());
+    assert!(parse_mcp_cli_args("getcat", to_os(&["--unknown"])).is_err());
 }
 
 fn server_with_write(dir: &Path, allow_write: bool, allow_protected: bool) -> McpServer {

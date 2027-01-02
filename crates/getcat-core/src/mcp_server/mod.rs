@@ -21,6 +21,7 @@ mod tools;
 #[cfg(test)]
 mod tests;
 
+use std::ffi::OsString;
 use std::path::PathBuf;
 
 use serde_json::{Map, Value, json};
@@ -32,6 +33,194 @@ use crate::model::Variable;
 pub const DEFAULT_MAX_BODY_BYTES: usize = 32 * 1024;
 pub const MIN_BODY_BYTES_CAP: usize = 1024;
 pub const MAX_BODY_BYTES_CAP: usize = 256 * 1024;
+
+/// Parsed outcome of `getcat mcp <args...>`.
+#[derive(Debug, Clone)]
+pub enum McpCliAction {
+    Run(McpServerConfig),
+    Help(String),
+    Version(String),
+}
+
+/// Parses a single `KEY=VALUE` secret argument into a secret [`Variable`].
+pub fn parse_secret_arg(item: &str) -> Result<Variable, String> {
+    let Some((k, v)) = item.split_once('=') else {
+        return Err(format!("invalid --secret \"{item}\": expected KEY=VALUE"));
+    };
+    let key = k.trim();
+    if key.is_empty() {
+        return Err(format!("invalid --secret \"{item}\": key cannot be empty"));
+    }
+    let mut var = Variable::new(key, v);
+    var.secret = true;
+    Ok(var)
+}
+
+/// Formats help text for the headless `mcp` subcommand exposed by the desktop binary.
+pub fn mcp_cli_help(program: &str) -> String {
+    format!(
+        "Run a local read-only MCP server over stdio for AI coding agents\n\
+\n\
+Usage: {program} mcp [OPTIONS]\n\
+\n\
+Options:\n\
+      --data-dir <DIR>            GetCat data directory (defaults to the app data directory)\n\
+      --workspace <NAME|PATH>     Workspace name or path to an external workspace directory\n\
+      --secret <KEY=VALUE>        Inject a secret variable at runtime (repeatable; never saved)\n\
+      --identity-file <FILE>      Path to a GetCat post-quantum identity key file\n\
+      --allow-protected           Allow mutating operations against protected environments\n\
+      --allow-write               Enable opt-in workspace authoring tools\n\
+      --insecure                  Skip TLS certificate verification\n\
+      --max-body-bytes <BYTES>    Maximum response body bytes before truncation [default: {DEFAULT_MAX_BODY_BYTES}]\n\
+  -h, --help                      Print help\n\
+  -V, --version                   Print version\n"
+    )
+}
+
+/// Parses CLI arguments following the `mcp` subcommand without requiring `clap`.
+pub fn parse_mcp_cli_args<I>(program: &str, args: I) -> Result<McpCliAction, String>
+where
+    I: IntoIterator<Item = OsString>,
+{
+    let mut config = McpServerConfig::default();
+    let mut iter = args.into_iter();
+
+    while let Some(raw) = iter.next() {
+        let Some(arg) = raw.to_str() else {
+            return Err(format!(
+                "invalid UTF-8 argument for `mcp`: {}",
+                raw.to_string_lossy()
+            ));
+        };
+        if arg == "-h" || arg == "--help" {
+            return Ok(McpCliAction::Help(mcp_cli_help(program)));
+        }
+        if arg == "-V" || arg == "--version" {
+            return Ok(McpCliAction::Version(format!(
+                "{program} {}",
+                env!("CARGO_PKG_VERSION")
+            )));
+        }
+
+        let (flag, inline_value) = match arg.split_once('=') {
+            Some((k, v)) if k.starts_with("--") => (k, Some(OsString::from(v))),
+            _ => (arg, None),
+        };
+
+        let next_os_value = |flag_name: &str,
+                             inline: Option<OsString>,
+                             it: &mut I::IntoIter|
+         -> Result<OsString, String> {
+            match inline {
+                Some(v) => Ok(v),
+                None => it
+                    .next()
+                    .ok_or_else(|| format!("missing value for {flag_name}")),
+            }
+        };
+
+        let next_str_value = |flag_name: &str,
+                              inline: Option<OsString>,
+                              it: &mut I::IntoIter|
+         -> Result<String, String> {
+            let v = next_os_value(flag_name, inline, it)?;
+            v.into_string().map_err(|bad| {
+                format!(
+                    "invalid UTF-8 value for {flag_name}: {}",
+                    bad.to_string_lossy()
+                )
+            })
+        };
+
+        match flag {
+            "--data-dir" => {
+                config.data_dir = Some(PathBuf::from(next_os_value(
+                    "--data-dir",
+                    inline_value,
+                    &mut iter,
+                )?));
+            }
+            "--workspace" => {
+                config.workspace = Some(next_str_value("--workspace", inline_value, &mut iter)?);
+            }
+            "--secret" => {
+                let raw_secret = next_str_value("--secret", inline_value, &mut iter)?;
+                config.extra_secrets.push(parse_secret_arg(&raw_secret)?);
+            }
+            "--identity-file" => {
+                config.identity_file = Some(PathBuf::from(next_os_value(
+                    "--identity-file",
+                    inline_value,
+                    &mut iter,
+                )?));
+            }
+            "--allow-protected" => {
+                if inline_value.is_some() {
+                    return Err("--allow-protected does not take a value".to_string());
+                }
+                config.allow_protected = true;
+            }
+            "--allow-write" => {
+                if inline_value.is_some() {
+                    return Err("--allow-write does not take a value".to_string());
+                }
+                config.allow_write = true;
+            }
+            "--insecure" => {
+                if inline_value.is_some() {
+                    return Err("--insecure does not take a value".to_string());
+                }
+                config.insecure = true;
+            }
+            "--max-body-bytes" => {
+                let raw_bytes = next_str_value("--max-body-bytes", inline_value, &mut iter)?;
+                config.max_body_bytes = raw_bytes
+                    .parse::<usize>()
+                    .map_err(|e| format!("invalid --max-body-bytes \"{raw_bytes}\": {e}"))?;
+            }
+            _ => {
+                return Err(format!(
+                    "unexpected argument \"{arg}\" for `{program} mcp` (run `{program} mcp --help` for usage)"
+                ));
+            }
+        }
+    }
+
+    Ok(McpCliAction::Run(config))
+}
+
+/// Runs the newline-delimited JSON-RPC 2.0 MCP server on process stdin/stdout until EOF.
+///
+/// Shared by both `getcat mcp` (headless desktop binary mode) and `getcat-cli mcp`.
+pub fn run_stdio_blocking(config: McpServerConfig) -> Result<(), String> {
+    let mut server = McpServer::new(config);
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .map_err(|e| format!("failed to initialize tokio runtime: {e}"))?;
+    let stdin = std::io::stdin();
+    let stdout = std::io::stdout();
+    let mut reader = std::io::BufReader::new(stdin.lock());
+    let mut writer = stdout.lock();
+    let mut line = String::new();
+    loop {
+        line.clear();
+        let n = std::io::BufRead::read_line(&mut reader, &mut line)
+            .map_err(|e| format!("MCP stdin read error: {e}"))?;
+        if n == 0 {
+            break;
+        }
+        if let Some(response) = runtime.block_on(Box::pin(server.handle_line(&line))) {
+            let mut encoded = serde_json::to_string(&response)
+                .map_err(|e| format!("MCP JSON encode error: {e}"))?;
+            encoded.push('\n');
+            std::io::Write::write_all(&mut writer, encoded.as_bytes())
+                .and_then(|()| std::io::Write::flush(&mut writer))
+                .map_err(|e| format!("MCP stdout write error: {e}"))?;
+        }
+    }
+    Ok(())
+}
 
 const SUPPORTED_PROTOCOL_VERSIONS: &[&str] =
     &["2026-07-28", "2025-06-18", "2025-03-26", "2024-11-05"];

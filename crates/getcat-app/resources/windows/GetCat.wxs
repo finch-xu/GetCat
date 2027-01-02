@@ -127,13 +127,6 @@
               KeyPath="yes" />
       </Component>
 
-      <Component Directory="INSTALLFOLDER" Id="CliExecutable">
-        <File Id="GetCatCliExe"
-              Name="getcat-cli.exe"
-              Source="$(var.PayloadDir)\getcat-cli.exe"
-              KeyPath="yes" />
-      </Component>
-
       <Component Directory="INSTALLFOLDER" Id="LicenseFile">
         <File Id="LicenseTxt"
               Name="LICENSE"

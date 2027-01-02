@@ -1094,8 +1094,7 @@ settings:
   keychain_migration_failed: 切換金鑰儲存方式失敗：%{error}
   mcp_server: MCP 服務（AI Agent 接入）
   mcp_server_desc: 透過 stdio 將工作區、請求集合、環境變數與執行能力提供給 Claude Code、Cursor、Windsurf 等 AI 程式設計工具。
-  mcp_server_cli_found: "已偵測到 CLI：%{command}"
-  mcp_server_cli_missing: 未在 PATH 或應用程式同級目錄中找到 getcat-cli
+  mcp_server_ready: "內建 MCP 服務：%{command}"
   mcp_server_open: 開啟 MCP 接入面板
   mcp_server_readonly_hint: 磁碟唯讀 · 金鑰與敏感標頭自動遮罩 · 受保護環境預設攔截寫入操作
   data_dir: 資料目錄
@@ -1302,7 +1301,6 @@ mcp_server:
   capabilities_toggle: 已暴露的能力（8 個工具 · 4 類資源）
   capabilities_tools: 工具（Tools）
   capabilities_resources: 資源（Resources）
-  cli_missing_tooltip: 未偵測到 getcat-cli
 runner:
   skipped_non_http: 有 %{count} 個 WebSocket / MCP 請求不會被執行
   title: 執行集合

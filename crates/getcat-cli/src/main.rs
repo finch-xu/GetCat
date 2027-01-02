@@ -15,7 +15,9 @@ use getcat_core::cookies::{GLOBAL_SCOPE, SharedJar};
 use getcat_core::crypto::{HybridKemKeyPair, decode_b64, vault::TeamSecrets};
 use getcat_core::folders::migrate::migrate_groups;
 use getcat_core::http;
-use getcat_core::mcp_server::{DEFAULT_MAX_BODY_BYTES, McpServer, McpServerConfig};
+use getcat_core::mcp_server::{
+    DEFAULT_MAX_BODY_BYTES, McpServerConfig, parse_secret_arg, run_stdio_blocking,
+};
 use getcat_core::mock_server::{DEFAULT_MOCK_PORT, MockRouter, MockServer, MockServerConfig};
 use getcat_core::model::{
     IceServerEntry, KeyValue, RequestKind, StunTurnAuthMode, StunTurnSettings, StunTurnTransport,
@@ -422,24 +424,9 @@ fn load_cli_identity(path: Option<&Path>) -> Result<Option<HybridKemKeyPair>, Us
 }
 
 fn parse_cli_secrets(raw: &[String]) -> Result<Vec<Variable>, UsageError> {
-    let mut out = Vec::with_capacity(raw.len());
-    for item in raw {
-        let Some((k, v)) = item.split_once('=') else {
-            return Err(UsageError(format!(
-                "invalid --secret \"{item}\": expected KEY=VALUE"
-            )));
-        };
-        let key = k.trim();
-        if key.is_empty() {
-            return Err(UsageError(format!(
-                "invalid --secret \"{item}\": key cannot be empty"
-            )));
-        }
-        let mut var = Variable::new(key, v);
-        var.secret = true;
-        out.push(var);
-    }
-    Ok(out)
+    raw.iter()
+        .map(|item| parse_secret_arg(item).map_err(UsageError))
+        .collect()
 }
 
 fn run(args: RunArgs) -> Result<ExitCode, UsageError> {
@@ -905,31 +892,7 @@ fn run_mcp(args: McpArgs) -> Result<ExitCode, UsageError> {
         insecure: args.insecure,
         max_body_bytes: args.max_body_bytes,
     };
-    let mut server = McpServer::new(config);
-    let runtime = tokio::runtime::Builder::new_multi_thread()
-        .enable_all()
-        .build()?;
-    let stdin = std::io::stdin();
-    let stdout = std::io::stdout();
-    let mut reader = std::io::BufReader::new(stdin.lock());
-    let mut writer = stdout.lock();
-    let mut line = String::new();
-    loop {
-        line.clear();
-        let n = std::io::BufRead::read_line(&mut reader, &mut line)
-            .map_err(|e| UsageError(format!("MCP stdin read error: {e}")))?;
-        if n == 0 {
-            break;
-        }
-        if let Some(response) = runtime.block_on(Box::pin(server.handle_line(&line))) {
-            let mut encoded = serde_json::to_string(&response)
-                .map_err(|e| UsageError(format!("MCP JSON encode error: {e}")))?;
-            encoded.push('\n');
-            std::io::Write::write_all(&mut writer, encoded.as_bytes())
-                .and_then(|()| std::io::Write::flush(&mut writer))
-                .map_err(|e| UsageError(format!("MCP stdout write error: {e}")))?;
-        }
-    }
+    run_stdio_blocking(config).map_err(UsageError)?;
     Ok(ExitCode::SUCCESS)
 }
 

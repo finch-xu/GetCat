@@ -106,7 +106,7 @@ class PackageManifestGeneratorTests(unittest.TestCase):
                 cask,
             )
             self.assertIn('app "GetCat.app"', cask)
-            self.assertIn('binary "#{appdir}/GetCat.app/Contents/MacOS/getcat-cli"', cask)
+            self.assertNotIn("getcat-cli", cask)
 
             if shutil.which("ruby"):
                 proc = subprocess.run(
@@ -148,6 +148,8 @@ class PackageManifestGeneratorTests(unittest.TestCase):
             self.assertIn("DefaultLocale: en-US", version_yaml)
             self.assertIn("ManifestType: version", version_yaml)
 
+            self.assertIn("Commands:\n  - getcat\n", installer_yaml)
+            self.assertNotIn("getcat-cli", installer_yaml)
             self.assertIn("InstallerType: msi", installer_yaml)
             self.assertIn(
                 "InstallerUrl: https://github.com/acme/GetCat/releases/download/v1.6.0/GetCat-windows-x64.msi",
@@ -267,7 +269,7 @@ class PackageManifestGeneratorTests(unittest.TestCase):
             self.assertIn(f"sha256sums_aarch64=('{SAMPLE_HASHES['GetCat-linux-arm64.tar.gz']}')", pkgbuild)
             self.assertIn("[Desktop Entry]", pkgbuild)
             self.assertIn('install -Dm755 "${srcdir}/getcat" "${pkgdir}/usr/bin/getcat"', pkgbuild)
-            self.assertIn('install -Dm755 "${srcdir}/getcat-cli" "${pkgdir}/usr/bin/getcat-cli"', pkgbuild)
+            self.assertNotIn("getcat-cli", pkgbuild)
 
             proc = subprocess.run(
                 ["bash", "-n", str(pkgbuild_path)],

@@ -1094,8 +1094,7 @@ settings:
   keychain_migration_failed: キーストレージを切り替えられませんでした：%{error}
   mcp_server: MCP サーバー（AI エージェント）
   mcp_server_desc: stdio 経由でワークスペース、コレクション、環境、リクエスト実行を Claude Code、Cursor、Windsurf に公開します。
-  mcp_server_cli_found: "CLI 検出済み：%{command}"
-  mcp_server_cli_missing: PATH またはアプリと同じディレクトリに getcat-cli が見つかりません
+  mcp_server_ready: "内蔵 MCP サーバー：%{command}"
   mcp_server_open: MCP 設定を開く
   mcp_server_readonly_hint: ディスク読み取り専用 · シークレットと機密ヘッダーを自動マスク · 保護環境をガード
   data_dir: データディレクトリ
@@ -1302,7 +1301,6 @@ mcp_server:
   capabilities_toggle: 公開中の機能（ツール 8 件 · リソース 4 件）
   capabilities_tools: ツール
   capabilities_resources: リソース
-  cli_missing_tooltip: getcat-cli が見つかりません
 runner:
   skipped_non_http: WebSocket / MCP リクエスト %{count} 件は実行されません
   title: コレクションを実行

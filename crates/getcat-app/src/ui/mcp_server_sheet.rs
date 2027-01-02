@@ -1,8 +1,8 @@
-//! Left slide-over drawer body for configuring GetCat's local read-only stdio MCP server
-//! (`getcat-cli mcp`) in AI coding agents (Claude Code, Cursor, Windsurf, Codex, etc.).
+//! Left slide-over drawer body for configuring GetCat's built-in local stdio MCP server
+//! (`getcat mcp`) in AI coding agents (Claude Code, Cursor, Windsurf, Codex, etc.).
 //!
 //! Kept as an independent GPUI entity (matching `CodeSheet`) so rendering never mutates
-//! `Workspace` and filesystem CLI detection runs only on creation / drawer open.
+//! `Workspace` and executable path resolution runs only on creation / drawer open.
 
 use std::path::PathBuf;
 use std::time::Duration;
@@ -73,29 +73,19 @@ pub enum McpServerScope {
     AllWorkspaces,
 }
 
-/// Detects `getcat-cli` beside the running executable first, then on `PATH`.
-pub(crate) fn detect_cli_command() -> (String, bool) {
-    let bin_name = if cfg!(windows) {
-        "getcat-cli.exe"
+/// Resolves the command path for GetCat's built-in stdio MCP server (`getcat mcp`).
+///
+/// Uses the running desktop executable path so AI agents can invoke `getcat mcp` directly
+/// even when the binary is not on `PATH` (macOS `.app`, Windows MSI/portable `.exe`, Linux).
+pub(crate) fn resolve_mcp_command() -> String {
+    if let Ok(exe) = std::env::current_exe() {
+        return exe.display().to_string();
+    }
+    if cfg!(windows) {
+        "getcat.exe".to_string()
     } else {
-        "getcat-cli"
-    };
-    if let Ok(exe) = std::env::current_exe()
-        && let Some(dir) = exe.parent()
-    {
-        let sibling = dir.join(bin_name);
-        if sibling.is_file() {
-            return (sibling.display().to_string(), true);
-        }
+        "getcat".to_string()
     }
-    if let Some(path_var) = std::env::var_os("PATH") {
-        for dir in std::env::split_paths(&path_var) {
-            if dir.join(bin_name).is_file() {
-                return ("getcat-cli".to_string(), true);
-            }
-        }
-    }
-    ("getcat-cli".to_string(), false)
 }
 
 /// Returns the active data directory when it differs from the platform default root.
@@ -127,8 +117,7 @@ pub struct McpServerSheet {
     tab: McpServerTab,
     scope: McpServerScope,
     allow_write: bool,
-    cli_cmd: String,
-    cli_found: bool,
+    mcp_cmd: String,
     active_workspace: Option<String>,
     custom_data_dir: Option<PathBuf>,
     prompt_text: SharedString,
@@ -145,8 +134,7 @@ impl McpServerSheet {
             tab: McpServerTab::default(),
             scope: McpServerScope::default(),
             allow_write: false,
-            cli_cmd: String::new(),
-            cli_found: false,
+            mcp_cmd: String::new(),
             active_workspace: None,
             custom_data_dir: None,
             prompt_text: SharedString::default(),
@@ -160,10 +148,9 @@ impl McpServerSheet {
         sheet
     }
 
-    /// Re-runs CLI detection and snapshots active workspace / data directory state.
-    /// Returns whether `getcat-cli` was detected.
-    pub fn refresh(&mut self, cx: &mut Context<Self>) -> bool {
-        let (cli_cmd, cli_found) = detect_cli_command();
+    /// Refreshes the built-in MCP command path and snapshots active workspace / data directory state.
+    pub fn refresh(&mut self, cx: &mut Context<Self>) {
+        let mcp_cmd = resolve_mcp_command();
         let next_workspace = active_workspace_arg(cx);
         let next_data_dir = custom_data_dir_arg(cx);
 
@@ -175,15 +162,13 @@ impl McpServerSheet {
             _ => {}
         }
 
-        self.cli_cmd = cli_cmd;
-        self.cli_found = cli_found;
+        self.mcp_cmd = mcp_cmd;
         self.active_workspace = next_workspace;
         self.custom_data_dir = next_data_dir;
         self.regenerate();
         self.copied = false;
         self.copy_generation = self.copy_generation.wrapping_add(1);
         cx.notify();
-        self.cli_found
     }
 
     fn effective_workspace(&self) -> Option<&str> {
@@ -197,14 +182,14 @@ impl McpServerSheet {
         let ws = self.effective_workspace().map(str::to_owned);
         let data_dir = self.custom_data_dir.clone();
         self.json_text = format_server_mcp_json_with_write(
-            &self.cli_cmd,
+            &self.mcp_cmd,
             ws.as_deref(),
             data_dir.as_deref(),
             self.allow_write,
         )
         .into();
         self.cli_text = format_server_claude_cli_with_write(
-            &self.cli_cmd,
+            &self.mcp_cmd,
             ws.as_deref(),
             data_dir.as_deref(),
             self.allow_write,
@@ -212,14 +197,14 @@ impl McpServerSheet {
         .into();
         self.prompt_text = if self.allow_write {
             format_agent_prompt_with_write(
-                &self.cli_cmd,
+                &self.mcp_cmd,
                 ws.as_deref(),
                 data_dir.as_deref(),
                 &self.json_text,
             )
             .into()
         } else {
-            format_server_agent_prompt(&self.cli_cmd, ws.as_deref(), data_dir.as_deref()).into()
+            format_server_agent_prompt(&self.mcp_cmd, ws.as_deref(), data_dir.as_deref()).into()
         };
     }
 
@@ -286,10 +271,6 @@ impl McpServerSheet {
             });
         })
         .detach();
-    }
-
-    pub(crate) fn cli_found_status(&self) -> bool {
-        self.cli_found
     }
 
     #[cfg(test)]
@@ -365,19 +346,8 @@ impl Render for McpServerSheet {
         let border = cx.theme().border;
         let code_bg = cx.theme().secondary;
         let card_bg = cx.theme().group_box;
-        let status_color = if self.cli_found {
-            cx.theme().success
-        } else {
-            cx.theme().warning
-        };
-        let status_text = if self.cli_found {
-            tr!(
-                "settings.mcp_server_cli_found",
-                command = self.cli_cmd.clone()
-            )
-        } else {
-            tr!("settings.mcp_server_cli_missing")
-        };
+        let status_color = cx.theme().success;
+        let status_text = tr!("settings.mcp_server_ready", command = self.mcp_cmd.clone());
 
         let selected_ix = match self.tab {
             McpServerTab::Prompt => 0,
@@ -687,15 +657,15 @@ impl Render for McpServerSheet {
 }
 
 fn format_agent_prompt_with_write(
-    cli_command: &str,
+    mcp_command: &str,
     workspace: Option<&str>,
     data_dir: Option<&std::path::Path>,
     mcp_json: &str,
 ) -> String {
-    let command = if cli_command.trim().is_empty() {
-        "getcat-cli"
+    let command = if mcp_command.trim().is_empty() {
+        "getcat"
     } else {
-        cli_command.trim()
+        mcp_command.trim()
     };
     let args = build_server_args_with_options(workspace, data_dir, true);
     let args_json =

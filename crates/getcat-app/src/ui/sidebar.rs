@@ -271,43 +271,17 @@ impl Workspace {
             .when(self.active_git_workspace_dir(cx).is_some(), |rail| {
                 rail.child(self.render_rail_git_button(cx))
             })
-            .child({
-                let cli_detected = self.mcp_cli_detected();
-                let tooltip: SharedString = if cli_detected {
-                    tr!("mcp_server.title")
-                } else {
-                    format!(
-                        "{} — {}",
-                        tr!("mcp_server.title"),
-                        tr!("mcp_server.cli_missing_tooltip")
-                    )
-                    .into()
-                };
-                div()
-                    .relative()
-                    .child(
-                        Button::new("rail-mcp-server")
-                            .ghost()
-                            .selected(self.is_mcp_server_open())
-                            .icon(Icon::empty().path(ICON_MCP).size_4())
-                            .accessibility_label(tr!("mcp_server.title"))
-                            .tooltip(tooltip)
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                this.toggle_mcp_server_drawer(window, cx);
-                            })),
-                    )
-                    .when(!cli_detected, |d| {
-                        d.child(
-                            div()
-                                .absolute()
-                                .top_1()
-                                .right_1()
-                                .size_1p5()
-                                .rounded_full_style(cx)
-                                .bg(cx.theme().warning),
-                        )
-                    })
-            })
+            .child(
+                Button::new("rail-mcp-server")
+                    .ghost()
+                    .selected(self.is_mcp_server_open())
+                    .icon(Icon::empty().path(ICON_MCP).size_4())
+                    .accessibility_label(tr!("mcp_server.title"))
+                    .tooltip(tr!("mcp_server.title"))
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.toggle_mcp_server_drawer(window, cx);
+                    })),
+            )
             .child(
                 Button::new("rail-workspaces")
                     .ghost()

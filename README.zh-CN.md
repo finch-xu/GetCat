@@ -32,8 +32,8 @@ GPU 渲染 · 低资源占用 · 无需账号 · 数据全在本地 · No Electr
 - **原生高性能，极低内存与 CPU 占用**：纯 Rust + GPUI GPU 原生渲染（无 Electron / Tauri / WebView），冷启动仅约 `0.76 s`，空闲 `0%` CPU、稳态内存约 `73 MB`；流式零拷贝与三档按需渲染让 50 MB 大 JSON 峰值内存比主流 Electron 客户端低 **17.9×**，百 MB 响应与长流输出丝滑不卡顿。
 - **全栈 13 协议一处搞定**：不止 HTTP REST —— 原生内置 **HTTP/1.1 · HTTP/2 · HTTP/3 (QUIC)**、**gRPC**（`.proto` 与 Server Reflection，Unary 及双向流）、**GraphQL**（Schema 内省补全与实时订阅）、**SSE**、**WebSocket**、**Socket.IO**、**MQTT**（3.1.1 / 5.0）、**MCP**（Streamable HTTP / SSE / 本地 Stdio 三栏控制台）、**S3**（AWS S3 / Cloudflare R2 / 阿里云 OSS / 腾讯云 COS / MinIO 文件浏览、SigV4 拆解与预签名 URL）、**WebDAV**（`PROPFIND` / `207 Multi-Status` 浏览与 HTTP Wire Trace）、**STUN / TURN**、无头 **WebRTC** 与一站式**网络诊断（`DIAG`）**（DNS / 免提权路由追踪 / TLS 与证书链体检）。
 - **指定 HTTP/3、自定义 TLS/DNS 与现代鉴权**：支持按请求显式锁定 **HTTP/3 (QUIC)**、`HTTP/2` 或 `HTTP/1.1`，配置单请求超时、重定向策略与 Unix 域套接字，指定 **TLS 1.2 / 1.3**、开关连接复用与**后量子混合密钥交换（`X25519MLKEM768`）**，添加自定义**根 CA（PEM）**与 **DNS 解析覆盖**（代理、自定义 CA 与 mTLS 跨 WebSocket、GraphQL、gRPC 与 MQTT 全协议对齐），实时呈现 DNS / TCP / TLS / 等待 / 下载耗时瀑布图，并内置 **JWT Bearer**、**OAuth 2.0**（PKCE / 客户端凭证 / 密码 / 设备码）、AWS SigV4、Digest 与 API Key 鉴权。
-- **面向 AI Agent（内置本地 MCP 服务）与 LLM 流式调试**：通过随附的 **`getcat-cli mcp` 本地 MCP 服务**将工作区通过 Stdio 暴露给 **Claude Code、Cursor、Windsurf、VS Code 与 Codex**（默认严格只读并自动脱敏密钥 + `Prod Guard` 拦截，可选 `--allow-write` 启用安全编辑）；SSE / NDJSON 响应边收边渲染 Markdown，自动解析 **OpenAI、Anthropic、Google Gemini（`generateContent` 与 Interactions API）、DeepSeek / Qwen 与 Ollama** 事件流并统计 **TTFT、思考/推理 Token、首个回答延迟与生成速率（`tok/s`）**，并一键互导 MCP 客户端配置。
-- **纯本地 JSON、可视化 Git 版本管理与零云端同步**：免账号、零遥测、绝不强制上云；所有数据均为可读的本地 JSON 文件，内置**可视化 Git 版本管理**（顶部栏分支 / 同步胶囊、密钥脱敏语义差异对比、贝塞尔曲线提交树、分支管理与 Rebase / Merge 冲突解决、自动维护 `CATALOG.md`），支持 **S3 / OSS / WebDAV** 自托管同步、四档工作区加密（含后量子团队加密 `ML-KEM-768`）及随附命令行工具 `getcat-cli`。
+- **面向 AI Agent（内置本地 MCP 服务）与 LLM 流式调试**：通过桌面端内置的 **`getcat mcp` 本地 MCP 服务**（独立 CLI 亦支持 `getcat-cli mcp`）将工作区通过 Stdio 暴露给 **Claude Code、Cursor、Windsurf、VS Code 与 Codex**（默认严格只读并自动脱敏密钥 + `Prod Guard` 拦截，可选 `--allow-write` 启用安全编辑）；SSE / NDJSON 响应边收边渲染 Markdown，自动解析 **OpenAI、Anthropic、Google Gemini（`generateContent` 与 Interactions API）、DeepSeek / Qwen 与 Ollama** 事件流并统计 **TTFT、思考/推理 Token、首个回答延迟与生成速率（`tok/s`）**，并一键互导 MCP 客户端配置。
+- **纯本地 JSON、可视化 Git 版本管理与零云端同步**：免账号、零遥测、绝不强制上云；所有数据均为可读的本地 JSON 文件，内置**可视化 Git 版本管理**（顶部栏分支 / 同步胶囊、密钥脱敏语义差异对比、贝塞尔曲线提交树、分支管理与 Rebase / Merge 冲突解决、自动维护 `CATALOG.md`），支持 **S3 / OSS / WebDAV** 自托管同步、四档工作区加密（含后量子团队加密 `ML-KEM-768`）及独立命令行工具 `getcat-cli`。
 - **脚本编排、并发压测、本地 Mock / 抓包与开放生态**：沙箱化 JS 前后置脚本（内置 Postman `pm.*` 兼容层）与可视化 JSON Schema / XPath / Regex 断言；`{{变量}}` 实时补全与悬浮预览、环境多级继承、`$faker` 管道、声明式 `$response` 链式引用及可选 1Password `{{$op.*}}`；**定时任务（`Cron`）**、基于 Tokio 的并发**压测模式**与自包含 HTML 报告，以及本地 **Mock 服务与 HTTP / HTTPS 抓包代理**；支持导入 **cURL、Postman、Bruno、Insomnia、OpenAPI 与 HAR**，导出 **OpenAPI 3.1** 或离线 **HTML5 / Markdown API 文档**，并提供 **11 种目标语言代码生成**。
 - **三端一致体验与 7 种界面语言**：**macOS、Linux、Windows**（含单文件免安装版）原生跨平台体验一致，提供富媒体响应查看器（GPU 图片预览、二进制 **Hex**、**XML** 与虚拟化 **JSON 表格**）、10 套配色方案（含 WCAG AAA 高对比度）、自定义快捷键，并内置 7 种完整界面语言：**English** · **简体中文** · **繁體中文** · **日本語** · **Français** · **Deutsch** · **Español**。
 
@@ -159,7 +159,7 @@ vulkaninfo --summary
 
 ### 命令行
 
-`getcat-cli` 现已随桌面端安装包内置（macOS `.app`、Linux `.tar.gz` / `.deb`、Windows `.msi`），也在 GitHub Releases 提供独立的 `getcat-cli-<os>-<arch>` 压缩包。默认读取同一个数据目录（或 `--data-dir`）且严格只读，可以放心用于 CI 或指向用 Git 管理的工作区：
+`getcat-cli` 在 GitHub Releases 以独立的 `getcat-cli-<os>-<arch>` 压缩包发布（桌面端安装包保持轻量，并直接在主程序内建 `getcat mcp`）。默认读取同一个数据目录（或 `--data-dir`）且严格只读，可以放心用于 CI 或指向用 Git 管理的工作区：
 
 ```bash
 getcat-cli run "API/Users" --env Staging --data rows.csv --reporter junit --out report.xml

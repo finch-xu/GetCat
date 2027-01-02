@@ -641,9 +641,6 @@ pub struct Workspace {
     git_drawer_open: bool,
     pub(crate) git_drawer_focus: FocusHandle,
     git_drawer_prev_focus: Option<WeakFocusHandle>,
-    /// Cached result of `getcat-cli` detection, populated lazily when opening the MCP drawer
-    /// so startup and `render_sidebar_rail` never do disk I/O.
-    mcp_cli_detected: Option<bool>,
     /// 标题行原地改名用的输入框（窗口里同时只会编辑一个标题，全局一份）。
     pub(crate) title_editor: Entity<InputState>,
     /// 正在改名的是哪个 Tab；None = 标题行在展示状态。提交 / 取消都先清掉它，
@@ -949,7 +946,6 @@ impl Workspace {
             git_drawer_open: false,
             git_drawer_focus: cx.focus_handle(),
             git_drawer_prev_focus: None,
-            mcp_cli_detected: None,
             title_editor: cx.new(|cx| InputState::new(window, cx)),
             editing_title: None,
             _subs: Vec::new(),
@@ -9003,10 +8999,6 @@ impl Workspace {
         self.mcp_server_open
     }
 
-    pub fn mcp_cli_detected(&self) -> bool {
-        self.mcp_cli_detected.unwrap_or(true)
-    }
-
     pub fn toggle_mcp_server_drawer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.mcp_server_open {
             self.close_mcp_server_drawer(window, cx);
@@ -9095,11 +9087,9 @@ impl Workspace {
             self.tool_drawer_prev_focus = None;
         }
         if let Some(sheet) = &self.mcp_server_sheet {
-            let found = sheet.update(cx, |s, cx| s.refresh(cx));
-            self.mcp_cli_detected = Some(found);
+            sheet.update(cx, |s, cx| s.refresh(cx));
         } else {
             let sheet = cx.new(McpServerSheet::new);
-            self.mcp_cli_detected = Some(sheet.read(cx).cli_found_status());
             self.mcp_server_sheet = Some(sheet);
         }
         if !self.mcp_server_open {

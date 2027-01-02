@@ -2069,35 +2069,26 @@ fn mcp_server_group(workspace: WeakEntity<Workspace>) -> GroupSpec {
         .description(tr!("settings.mcp_server_desc"))
         .item(ItemSpec::custom(
             format!(
-                "{} {} {} getcat-cli mcp stdio claude cursor windsurf codex prompt",
+                "{} {} {} getcat mcp stdio claude cursor windsurf codex prompt",
                 tr!("settings.mcp_server"),
                 tr!("settings.mcp_server_desc"),
                 tr!("settings.mcp_server_open"),
             ),
             move |_, cx| {
-                let (cli_cmd, cli_found) = crate::ui::mcp_server_sheet::detect_cli_command();
-                render_mcp_server_row(cli_cmd, cli_found, workspace.clone(), cx).into_any_element()
+                let mcp_cmd = crate::ui::mcp_server_sheet::resolve_mcp_command();
+                render_mcp_server_row(mcp_cmd, workspace.clone(), cx).into_any_element()
             },
         ))
 }
 
 fn render_mcp_server_row(
-    cli_cmd: String,
-    cli_found: bool,
+    mcp_cmd: String,
     workspace: WeakEntity<Workspace>,
     cx: &App,
 ) -> gpui_kit::Div {
     let muted = cx.theme().muted_foreground;
-    let status_color = if cli_found {
-        cx.theme().success
-    } else {
-        cx.theme().warning
-    };
-    let status_text = if cli_found {
-        tr!("settings.mcp_server_cli_found", command = cli_cmd)
-    } else {
-        tr!("settings.mcp_server_cli_missing")
-    };
+    let status_color = cx.theme().success;
+    let status_text = tr!("settings.mcp_server_ready", command = mcp_cmd);
     let status_tip = status_text.clone();
 
     h_flex()
@@ -3845,9 +3836,7 @@ mod tests {
                 let captured = self.captured.clone();
                 div().w(self.row_width).child(
                     render_mcp_server_row(
-                        r"C:\Users\ouyangwei\AppData\Local\Programs\GetCat\getcat-cli.exe"
-                            .to_string(),
-                        true,
+                        r"C:\Users\ouyangwei\AppData\Local\Programs\GetCat\getcat.exe".to_string(),
                         WeakEntity::new_invalid(),
                         cx,
                     )

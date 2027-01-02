@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# 把 getcat 与 getcat-cli 打成 macOS 的 GetCat.app、dmg 以及独立 CLI 压缩包：构建 → 组装 .app
-# （内含 getcat 与 getcat-cli）→ 签名 →（可选）公证并 staple .app → 打 dmg → 签名 dmg
-# →（可选）公证并 staple dmg。
+# 把 getcat 与 getcat-cli 分别打成 macOS 的 GetCat.app/dmg 与独立 CLI 压缩包：构建 → 组装 .app
+# （仅含 getcat，内置 `getcat mcp`）→ 签名 →（可选）公证并 staple .app → 打 dmg → 签名 dmg
+# →（可选）公证并 staple dmg；同时单独签名并（可选）公证 getcat-cli 打入独立压缩包。
 #
 # 全部参数走环境变量：
 #   TARGET                  cargo --target（默认 aarch64-apple-darwin；x64 传 x86_64-apple-darwin）
@@ -89,8 +89,6 @@ plutil -lint "$contents/Info.plist" >/dev/null
 printf 'APPL????' >"$contents/PkgInfo"
 cp "$binary" "$contents/MacOS/$bin_name"
 chmod 755 "$contents/MacOS/$bin_name"
-cp "$cli_binary" "$contents/MacOS/$cli_bin_name"
-chmod 755 "$contents/MacOS/$cli_bin_name"
 cp LICENSE "$contents/Resources/LICENSE"
 cp THIRD-PARTY.md "$contents/Resources/THIRD-PARTY.md"
 
@@ -108,7 +106,7 @@ iconutil -c icns "$iconset" -o "$contents/Resources/$app_name.icns"
 rm -rf "$iconset"
 
 # ---------------------------------------------------------------------------
-# 签名：先内层 Mach-O（getcat-cli 与 getcat），再整个 bundle（Apple 已弃用 --deep）
+# 签名：先内层 Mach-O（getcat），再整个 bundle（Apple 已弃用 --deep）
 # ---------------------------------------------------------------------------
 sign_flags=(--force --options runtime --sign "$APPLE_SIGNING_IDENTITY")
 if [ "$APPLE_SIGNING_IDENTITY" != "-" ]; then
@@ -118,29 +116,31 @@ if [ -n "$ENTITLEMENTS" ]; then
   sign_flags+=(--entitlements "$ENTITLEMENTS")
 fi
 
-log "codesign"
-codesign "${sign_flags[@]}" "$contents/MacOS/$cli_bin_name"
+log "codesign app"
 codesign "${sign_flags[@]}" "$contents/MacOS/$bin_name"
 codesign "${sign_flags[@]}" "$app"
 codesign --verify --deep --strict --verbose=2 "$app"
 
-# 独立 CLI 压缩包：打入已签名的 getcat-cli（供 CI 与未安装 .app 的用户单独下载）
+# 独立 CLI 压缩包：单独签名 getcat-cli（不再打入 GetCat.app，供 CI 与命令行用户按需下载）
 cli_stage="$stage/cli-root"
 cli_tarball="$OUT_DIR/$cli_bin_name-macos-$ARCH_LABEL.tar.gz"
 rm -rf "$cli_stage" "$cli_tarball"
 mkdir -p "$cli_stage"
-cp -p "$contents/MacOS/$cli_bin_name" "$cli_stage/$cli_bin_name"
+cp "$cli_binary" "$cli_stage/$cli_bin_name"
+chmod 755 "$cli_stage/$cli_bin_name"
+log "codesign standalone cli"
+codesign "${sign_flags[@]}" "$cli_stage/$cli_bin_name"
+codesign --verify --strict --verbose=2 "$cli_stage/$cli_bin_name"
 cp LICENSE "$cli_stage/LICENSE"
 cp THIRD-PARTY.md "$cli_stage/THIRD-PARTY.md"
 tar -C "$cli_stage" -cf - "$cli_bin_name" LICENSE THIRD-PARTY.md | gzip -9 > "$cli_tarball"
-rm -rf "$cli_stage"
 
 # ---------------------------------------------------------------------------
 # 公证
 # ---------------------------------------------------------------------------
-notarize() {
-  # $1 = 待提交文件（zip 或 dmg），$2 = 给 staple 的目标（.app 或 dmg）
-  local submission="$1" staple_target="$2" result status id
+notarize_submit() {
+  # $1 = 待提交文件（zip 或 dmg）
+  local submission="$1" result status id
   log "notarytool submit $submission"
   result="$(xcrun notarytool submit "$submission" \
     --apple-id "$APPLE_ID" --password "$APPLE_PASSWORD" --team-id "$APPLE_TEAM_ID" \
@@ -153,6 +153,12 @@ notarize() {
       --apple-id "$APPLE_ID" --password "$APPLE_PASSWORD" --team-id "$APPLE_TEAM_ID" >&2 || true
     exit 1
   fi
+}
+
+notarize() {
+  # $1 = 待提交文件（zip 或 dmg），$2 = 给 staple 的目标（.app 或 dmg）
+  local submission="$1" staple_target="$2"
+  notarize_submit "$submission"
   log "stapler staple $staple_target"
   xcrun stapler staple "$staple_target"
   xcrun stapler validate "$staple_target"
@@ -163,7 +169,14 @@ if [ "$NOTARIZE" = "1" ]; then
   ditto -c -k --keepParent "$app" "$zip"
   notarize "$zip" "$app"
   rm -f "$zip"
+
+  # 单独公证独立 CLI 二进制（单 Mach-O 无法 stapler，Apple 服务端会记录其 CDHash 票据）
+  cli_zip="$stage/$cli_bin_name-notarize.zip"
+  ditto -c -k "$cli_stage/$cli_bin_name" "$cli_zip"
+  notarize_submit "$cli_zip"
+  rm -f "$cli_zip"
 fi
+rm -rf "$cli_stage"
 
 # ---------------------------------------------------------------------------
 # dmg：根目录只放 .app 和指向 /Applications 的符号链接

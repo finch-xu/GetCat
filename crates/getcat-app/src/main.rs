@@ -28,6 +28,10 @@ mod window_bounds;
 // UI localization: crates/getcat-app/locales/<locale>.yml; falls back to English when a key is missing
 rust_i18n::i18n!("locales", fallback = "en");
 
+use std::ffi::OsString;
+use std::process::ExitCode;
+
+use getcat_core::mcp_server::{McpCliAction, parse_mcp_cli_args, run_stdio_blocking};
 use getcat_core::store::{Layout, Loaded, load_all};
 use gpui_kit::component::TitleBar;
 use gpui_kit::*;
@@ -101,7 +105,51 @@ fn linux_window_icon() -> Option<std::sync::Arc<image::RgbaImage>> {
     }
 }
 
-fn main() {
+/// Dispatches `getcat mcp [OPTIONS]` in headless stdio mode before initializing GPUI or logging.
+///
+/// Returns `Some(exit_code)` when the `mcp` subcommand was invoked so the desktop binary can act
+/// directly as a local MCP server without opening a window, bouncing the macOS Dock icon, or
+/// emitting log lines onto JSON-RPC stdout. Returns `None` for normal GUI launches (including
+/// macOS LaunchServices `-psn_*` arguments).
+fn maybe_run_headless_mcp<I>(args: I) -> Option<ExitCode>
+where
+    I: IntoIterator<Item = OsString>,
+{
+    let mut iter = args.into_iter();
+    let _program = iter.next();
+    let first = iter.next()?;
+    if first != "mcp" {
+        return None;
+    }
+
+    match parse_mcp_cli_args("getcat", iter) {
+        Ok(McpCliAction::Help(text)) => {
+            print!("{text}");
+            Some(ExitCode::SUCCESS)
+        }
+        Ok(McpCliAction::Version(text)) => {
+            println!("{text}");
+            Some(ExitCode::SUCCESS)
+        }
+        Ok(McpCliAction::Run(config)) => match run_stdio_blocking(config) {
+            Ok(()) => Some(ExitCode::SUCCESS),
+            Err(msg) => {
+                eprintln!("error: {msg}");
+                Some(ExitCode::from(2))
+            }
+        },
+        Err(msg) => {
+            eprintln!("error: {msg}");
+            Some(ExitCode::from(2))
+        }
+    }
+}
+
+fn main() -> ExitCode {
+    if let Some(code) = maybe_run_headless_mcp(std::env::args_os()) {
+        return code;
+    }
+
     tracing_subscriber::fmt()
         .with_env_filter(
             tracing_subscriber::EnvFilter::try_from_default_env()
@@ -241,6 +289,8 @@ fn main() {
         })
         .detach();
     });
+
+    ExitCode::SUCCESS
 }
 
 #[cfg(target_os = "macos")]
@@ -500,9 +550,33 @@ fn reopen_main_window(cx: &mut App) {
 #[cfg(test)]
 mod tests {
     use super::{
-        MainWindow, Workspace, bridge, current_workspace, i18n, prepare_window_close_for, theme,
+        MainWindow, Workspace, bridge, current_workspace, i18n, maybe_run_headless_mcp,
+        prepare_window_close_for, theme,
     };
     use gpui_kit::{AppContext as _, TestAppContext};
+    use std::ffi::OsString;
+    use std::process::ExitCode;
+
+    #[test]
+    fn maybe_run_headless_mcp_only_intercepts_mcp_subcommand() {
+        let to_os =
+            |items: &[&str]| -> Vec<OsString> { items.iter().map(OsString::from).collect() };
+
+        assert!(maybe_run_headless_mcp(to_os(&["getcat"])).is_none());
+        assert!(maybe_run_headless_mcp(to_os(&["getcat", "-psn_0_12345"])).is_none());
+        assert_eq!(
+            maybe_run_headless_mcp(to_os(&["getcat", "mcp", "--help"])),
+            Some(ExitCode::SUCCESS)
+        );
+        assert_eq!(
+            maybe_run_headless_mcp(to_os(&["getcat", "mcp", "--version"])),
+            Some(ExitCode::SUCCESS)
+        );
+        assert_eq!(
+            maybe_run_headless_mcp(to_os(&["getcat", "mcp", "--invalid-flag"])),
+            Some(ExitCode::from(2))
+        );
+    }
 
     #[gpui_kit::test]
     fn prepare_window_close_ignores_auxiliary_windows(cx: &mut TestAppContext) {

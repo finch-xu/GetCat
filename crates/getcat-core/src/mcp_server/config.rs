@@ -1,5 +1,5 @@
 //! Helpers for generating client configuration snippets (`mcp.json`, Claude Code CLI)
-//! pointing to GetCat's own local Stdio MCP server (`getcat-cli mcp`).
+//! pointing to GetCat's local Stdio MCP server (`getcat mcp` or `getcat-cli mcp`).
 
 use std::path::Path;
 
@@ -7,8 +7,8 @@ use serde_json::{Map, Value, json};
 
 use crate::codegen::curl::quote_posix;
 
-/// Builds CLI arguments for `getcat-cli mcp`, appending optional `--workspace`, `--data-dir`,
-/// and `--allow-write`.
+/// Builds CLI arguments for `getcat mcp` (or `getcat-cli mcp`), appending optional
+/// `--workspace`, `--data-dir`, and `--allow-write`.
 pub fn build_server_args_with_options(
     workspace: Option<&str>,
     data_dir: Option<&Path>,
@@ -32,7 +32,8 @@ pub fn build_server_args_with_options(
     args
 }
 
-/// Builds CLI arguments for `getcat-cli mcp`, appending optional `--workspace` and `--data-dir`.
+/// Builds CLI arguments for `getcat mcp` (or `getcat-cli mcp`), appending optional
+/// `--workspace` and `--data-dir`.
 pub fn build_server_args(workspace: Option<&str>, data_dir: Option<&Path>) -> Vec<String> {
     build_server_args_with_options(workspace, data_dir, false)
 }
@@ -141,7 +142,7 @@ Notes:\n\
 fn normalized_command(cli_command: &str) -> String {
     let trimmed = cli_command.trim();
     if trimmed.is_empty() {
-        "getcat-cli".to_string()
+        "getcat".to_string()
     } else {
         trimmed.to_string()
     }

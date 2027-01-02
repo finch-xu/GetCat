@@ -1,7 +1,7 @@
 ﻿# Windows 打包：构建 release 二进制（getcat 与 getcat-cli），产出三份东西 ——
 #
 #   $OUT_DIR/GetCat-windows-$ARCH_LABEL.exe       免安装单文件（名字不能改：老版本的更新器按它匹配）
-#   $OUT_DIR/GetCat-windows-$ARCH_LABEL.msi       per-user 安装包（WiX v6，装到 %LOCALAPPDATA%\Programs\GetCat，内含 getcat.exe 与 getcat-cli.exe）
+#   $OUT_DIR/GetCat-windows-$ARCH_LABEL.msi       per-user 安装包（WiX v6，装到 %LOCALAPPDATA%\Programs\GetCat，仅含 getcat.exe，内置 `getcat mcp`）
 #   $OUT_DIR/getcat-cli-windows-$ARCH_LABEL.zip   独立 CLI 压缩包（内含 getcat-cli.exe、LICENSE、THIRD-PARTY.md）
 #
 # 环境变量：
@@ -192,11 +192,8 @@ if (Test-Path $payloadDir) { Remove-Item -LiteralPath $payloadDir -Recurse -Forc
 New-Item -ItemType Directory -Force -Path $payloadDir | Out-Null
 
 $stagedMsiExe = Join-Path $payloadDir 'getcat.exe'
-$stagedMsiCliExe = Join-Path $payloadDir 'getcat-cli.exe'
 Copy-Item -LiteralPath $binary -Destination $stagedMsiExe -Force
-Copy-Item -LiteralPath $cliBinary -Destination $stagedMsiCliExe -Force
 Sign-IfConfigured -FilePath $stagedMsiExe
-Sign-IfConfigured -FilePath $stagedMsiCliExe
 Copy-Item -LiteralPath (Join-Path $repoRoot 'LICENSE') -Destination (Join-Path $payloadDir 'LICENSE') -Force
 Copy-Item -LiteralPath (Join-Path $repoRoot 'THIRD-PARTY.md') -Destination (Join-Path $payloadDir 'THIRD-PARTY.md') -Force
 

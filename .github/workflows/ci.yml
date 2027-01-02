@@ -135,7 +135,7 @@ jobs:
 
           $payload = Join-Path $env:RUNNER_TEMP 'msi-payload'
           New-Item -ItemType Directory -Force -Path $payload | Out-Null
-          foreach ($name in 'getcat.exe', 'getcat-cli.exe', 'LICENSE', 'THIRD-PARTY.md', 'install-source.txt') {
+          foreach ($name in 'getcat.exe', 'LICENSE', 'THIRD-PARTY.md', 'install-source.txt') {
             Set-Content -LiteralPath (Join-Path $payload $name) -Value 'placeholder' -NoNewline
           }
 
@@ -245,20 +245,28 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
-      - name: Smoke-test CLI
+      - name: Smoke-test CLI and built-in MCP
         shell: bash
         run: |
           set -euo pipefail
           if [ "${{ matrix.os }}" = "macos" ]; then
-            bin="dist/${{ matrix.arch }}/GetCat.app/Contents/MacOS/getcat-cli"
+            app_bin="dist/${{ matrix.arch }}/GetCat.app/Contents/MacOS/getcat"
+            cli_bin="target/aarch64-apple-darwin/release/getcat-cli"
+            test ! -e "dist/${{ matrix.arch }}/GetCat.app/Contents/MacOS/getcat-cli"
           elif [ "${{ matrix.os }}" = "windows" ]; then
-            bin="target/release/getcat-cli.exe"
+            app_bin="target/release/getcat.exe"
+            cli_bin="target/release/getcat-cli.exe"
           else
-            bin="target/release/getcat-cli"
+            app_bin="target/release/getcat"
+            cli_bin="target/release/getcat-cli"
           fi
-          "$bin" --version
-          "$bin" run --help > /dev/null
-          "$bin" mcp --help > /dev/null
+          "$cli_bin" --version
+          "$cli_bin" run --help > /dev/null
+          "$cli_bin" mcp --help > /dev/null
+          "$app_bin" mcp --version > /dev/null
+          "$app_bin" mcp --help > /dev/null
+          resp="$(printf '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18"}}\n' | "$app_bin" mcp)"
+          printf '%s\n' "$resp" | grep -q '"serverInfo"'
 
       - uses: actions/upload-artifact@v4
         with:

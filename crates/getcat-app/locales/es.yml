@@ -1094,8 +1094,7 @@ settings:
   keychain_migration_failed: "No se pudo cambiar el almacenamiento de claves: %{error}"
   mcp_server: Servidor MCP (Agentes de IA)
   mcp_server_desc: Expón espacios de trabajo, colecciones, entornos y ejecución de solicitudes a Claude Code, Cursor o Windsurf mediante stdio.
-  mcp_server_cli_found: "CLI detectada: %{command}"
-  mcp_server_cli_missing: No se encontró getcat-cli en PATH ni junto a la aplicación
+  mcp_server_ready: "Servidor MCP integrado: %{command}"
   mcp_server_open: Abrir configuración MCP
   mcp_server_readonly_hint: Solo lectura en disco · Secretos y encabezados sensibles ocultos · Entornos protegidos resguardados
   data_dir: Directorio de datos
@@ -1302,7 +1301,6 @@ mcp_server:
   capabilities_toggle: Capacidades expuestas (8 herramientas · 4 recursos)
   capabilities_tools: Herramientas
   capabilities_resources: Recursos
-  cli_missing_tooltip: getcat-cli no detectado
 runner:
   skipped_non_http: El ejecutor de colecciones no ejecuta %{count} solicitud(es) WebSocket/MCP
   title: Ejecutar colección
