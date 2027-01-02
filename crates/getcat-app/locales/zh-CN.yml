@@ -988,6 +988,7 @@ settings:
   title: 设置
   reset: 恢复默认
   general: 通用
+  network: 网络
   request: 请求
   data: 数据
   about: 关于
@@ -1146,7 +1147,12 @@ settings:
   search_placeholder: 搜索设置…
   no_results: 当前页面没有匹配的设置项
   general_subtitle: 外观主题、界面语言与编辑器字体排版
-  request_subtitle: 默认超时、重定向、TLS 校验、Cookie、代理与客户端证书
+  network_subtitle: DNS 解析器、Hosts 域名映射与代理路由
+  request_subtitle: 协议、TLS、超时、重定向、Cookie、证书与 LLM 响应展示
+  tls_version: TLS 版本
+  tls_version_desc: 请求设为自动时使用的默认 TLS 协议版本
+  disable_pq: 禁用后量子密钥交换
+  disable_pq_desc: 仅使用经典 ECDHE，用于兼容不支持后量子握手的中间设备
   data_subtitle: 本地数据存储路径与请求历史保留策略
   updates_subtitle: 自动更新检查策略与更新下载源
   about_subtitle: 应用基本信息、项目链接与开源许可说明
@@ -3127,3 +3133,47 @@ dns:
   ws_override_mode: DNS 覆盖
   ws_override_servers: 自定义 DNS 服务器
   ws_override_servers_placeholder: "逗号分隔 URI，如 https://1.1.1.1/dns-query, 8.8.8.8"
+
+scope_settings:
+  group_network: 网络
+  group_protocol: 协议与安全
+  group_redirects: 超时与重定向
+  group_cookies: Cookies 与行为
+  source_global: 全局
+  source_ws_shared: 工作区 · 共享
+  source_ws_local: 工作区 · 本机
+  source_request: 本请求
+  inherited_from: "继承 · %{source}"
+  overridden_badge: 已覆盖
+  override_action: 覆盖
+  reset_inherit: 恢复继承
+  reset_inherit_aria: "将 %{name} 恢复为继承上游"
+  storage_shared: 团队共享 (Git)
+  storage_local: 仅本机
+  local_only_badge: 仅本机
+  merge_mode_label: 合并方式
+  merge_append: 追加合并
+  merge_replace: 完全替换
+  inherited_entries_label: "从上游继承："
+  shadowed_badge: 已被本层覆盖
+  inherit_tab: 继承
+  effective_from: "当前生效 (%{source})：%{value}"
+  preview_dns_system: 系统 DNS（操作系统解析器）
+  preview_dns_custom: "%{count} 台服务器 · %{strategy} · %{ip} · %{timeout}ms"
+  preview_hosts_empty: 未配置 Hosts 映射
+  preview_certs_empty: 未配置客户端证书
+  preview_ca_empty: 未配置自定义根证书
+  ws_network_subtitle: 为当前工作区覆盖全局 DNS、Hosts 映射与代理
+  ws_request_subtitle: 为当前工作区覆盖协议、TLS、超时、重定向、Cookie、证书与 LLM 展示
+  ws_reset_all_network: 清空网络覆盖
+  ws_reset_all_request: 清空请求覆盖
+  ws_shared_headers_hint: 通过 workspace.meta.json 与团队共享
+  req_proxy_desc: 为当前请求覆盖工作区/全局代理（如临时直连或切到抓包代理）
+  req_hosts_desc: 仅为当前请求追加或替换域名到 IP 的强制映射
+  req_cookies_desc: 控制当前请求是否自动携带与保存 Cookie
+  badge_proxy_direct: 直连
+  badge_proxy_manual: 自定义代理
+  badge_proxy_system: 系统代理
+  badge_hosts: "Hosts (%{count})"
+  badge_cookies_on: 强制 Cookie
+  badge_pq_on: 启用后量子

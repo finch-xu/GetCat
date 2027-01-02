@@ -7,7 +7,7 @@ use std::collections::HashSet;
 use std::path::Path;
 
 use getcat_core::folders::effective::active_global_headers;
-use getcat_core::model::{AuthConfig, ProxyMode, RenderMode, RequestKind, Ulid, now_ms};
+use getcat_core::model::{AuthConfig, DnsMode, ProxyMode, RenderMode, RequestKind, Ulid, now_ms};
 use getcat_core::sync::SyncConfig;
 use getcat_core::workspace::git::GitChangeKind;
 use getcat_core::workspace::{
@@ -1510,29 +1510,23 @@ impl Workspace {
 
     fn render_overview_network_and_tools(&self, cx: &mut Context<Self>) -> AnyElement {
         let h = workspaces::handle(cx);
-        let eff = workspaces::effective_request_settings(cx);
+        let ws_cfg = workspaces::effective_workspace_config(cx);
+        let eff = &ws_cfg.request;
         let shared_def = h
             .and_then(|h| h.active_meta.as_ref())
             .map(|m| m.default_request.clone())
             .unwrap_or_default();
-        let overrides = h.map(|h| h.overrides.clone()).unwrap_or_default();
 
-        let timeout_src = if overrides.timeout_secs.is_some() {
-            tr!("workspaces.source_local_override")
-        } else if shared_def.timeout_secs.is_some() {
-            tr!("workspaces.source_workspace_shared")
-        } else {
-            tr!("workspaces.source_global_default")
-        };
-        let tls_src = if overrides.verify_tls.is_some() {
-            tr!("workspaces.source_local_override")
-        } else {
-            tr!("workspaces.source_global_default")
-        };
-        let proxy_src = if overrides.proxy.is_some() {
-            tr!("workspaces.source_local_override")
-        } else {
-            tr!("workspaces.source_global_default")
+        let timeout_src = crate::ui::network_editors::source_label(ws_cfg.sources.timeout_secs);
+        let tls_src = crate::ui::network_editors::source_label(ws_cfg.sources.verify_tls);
+        let proxy_src = crate::ui::network_editors::source_label(ws_cfg.sources.proxy);
+        let dns_src = crate::ui::network_editors::source_label(ws_cfg.sources.dns);
+        let dns_val: SharedString = match eff.dns.mode {
+            DnsMode::System => tr!("dns.mode_system"),
+            DnsMode::Custom => tr!(
+                "dns.popover_custom_count",
+                count = eff.dns.servers.iter().filter(|s| s.enabled).count()
+            ),
         };
 
         let proxy_val: SharedString = match eff.proxy.mode {
@@ -1586,6 +1580,7 @@ impl Workspace {
                                     })),
                             ),
                     )
+                    .child(kv_summary_row(tr!("dns.title"), dns_val, Some(dns_src), cx))
                     .child(kv_summary_row(
                         tr!("settings.proxy"),
                         proxy_val,

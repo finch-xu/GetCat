@@ -1,14 +1,17 @@
 //! 请求面板：Params / Auth / Headers / Body / Ops 五段。
 
+use std::rc::Rc;
+
 use getcat_core::folders::effective::{
     EffectiveSources, HeaderSource, active_global_headers, global_header_disabled,
 };
 use getcat_core::graphql::{GraphQlOpKind, extract_operations};
 use getcat_core::http::{DEFAULT_HEADERS, default_header_enabled};
 use getcat_core::model::{
-    AuthConfig, DnsMode, HttpVersionPref, LlmContentMode, LlmViewMode, RawFormat,
-    RequestDnsOverride, RequestOptions, TlsVersionPref,
+    AuthConfig, DnsMode, DnsSettings, HttpVersionPref, KeyValue, ListMergeMode, LlmContentMode,
+    LlmViewMode, ProxySettings, RawFormat, RequestDnsOverride, RequestOptions, TlsVersionPref,
 };
+use getcat_core::workspace::SettingSource;
 use gpui_kit::base::actions::Cancel;
 use gpui_kit::component::{
     ActiveTheme, Disableable as _, Icon, IconName, Selectable, Sizable,
@@ -36,6 +39,11 @@ use crate::state::request_tab::{BodyMode, RequestSection, RequestTab, ScriptPhas
 use crate::state::{collections, settings, workspaces};
 use crate::ui::dns_editor::DnsConfigEditor;
 use crate::ui::kv_table::{DEFAULT_COLUMN_FRACTIONS, TABLE_SIZE};
+use crate::ui::network_editors::{
+    ProxyConfigEditor, ResolveOverridesEditor, inherited_tag, override_accent_color, proxy_summary,
+    render_dns_preview, render_list_merge_mode_row, render_proxy_preview,
+    render_resolve_overrides_preview, scoped_card, source_label, source_tag,
+};
 use crate::ui::{format_bytes, section_label, snippets_dropdown_button};
 
 /// Horizontal chrome reserved by `TabBar` padding (`px_3` each side) plus small safety slack.
@@ -1878,8 +1886,10 @@ impl RequestTab {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let options = self.options.clone();
-        let app_settings = settings::current(cx).clone();
-        let global = app_settings.request.clone();
+        let ws_cfg = workspaces::effective_workspace_config(cx);
+        let eff_cfg = ws_cfg.with_request_options(&options);
+        let parent_req = ws_cfg.request.clone();
+        let parent_llm = ws_cfg.llm;
         let muted = cx.theme().muted_foreground;
         let border = cx.theme().border;
         let card_bg = cx.theme().group_box;
@@ -1890,7 +1900,7 @@ impl RequestTab {
             cx,
             |window, cx| {
                 let mut s =
-                    InputState::new(window, cx).placeholder(global.max_redirects.to_string());
+                    InputState::new(window, cx).placeholder(parent_req.max_redirects.to_string());
                 if let Some(v) = options.max_redirects {
                     s.set_value(v.to_string(), window, cx);
                 }
@@ -1900,12 +1910,29 @@ impl RequestTab {
         let timeout_input =
             window.use_keyed_state(("req-settings-timeout", entity_id), cx, |window, cx| {
                 let mut s =
-                    InputState::new(window, cx).placeholder(global.timeout_secs.to_string());
+                    InputState::new(window, cx).placeholder(parent_req.timeout_secs.to_string());
                 if let Some(v) = options.timeout_secs {
                     s.set_value(v.to_string(), window, cx);
                 }
                 s
             });
+        // Keep placeholders synchronized with workspace/global changes.
+        let last_placeholders =
+            window.use_keyed_state(("req-settings-placeholders", entity_id), cx, |_, _| {
+                (parent_req.max_redirects, parent_req.timeout_secs)
+            });
+        let (prev_max, prev_to) = *last_placeholders.read(cx);
+        if prev_max != parent_req.max_redirects {
+            let ph = parent_req.max_redirects.to_string();
+            max_redir_input.update(cx, |s, cx| s.set_placeholder(ph, window, cx));
+            last_placeholders.update(cx, |v, _| v.0 = parent_req.max_redirects);
+        }
+        if prev_to != parent_req.timeout_secs {
+            let ph = parent_req.timeout_secs.to_string();
+            timeout_input.update(cx, |s, cx| s.set_placeholder(ph, window, cx));
+            last_placeholders.update(cx, |v, _| v.1 = parent_req.timeout_secs);
+        }
+
         let unix_socket_input =
             window.use_keyed_state(("req-settings-unix-socket", entity_id), cx, |window, cx| {
                 let mut s = InputState::new(window, cx)
@@ -1988,9 +2015,10 @@ impl RequestTab {
                 })
             });
 
+        // Reusable DNS editor (reads effective workspace DNS as fallback, NOT raw global!)
         let weak_tab_dns_read = cx.entity().downgrade();
         let weak_tab_dns_write = cx.entity().downgrade();
-        let initial_req_dns = options.dns.resolve_against(&global.dns);
+        let initial_req_dns = options.dns.resolve_against(&parent_req.dns);
         let req_dns_editor =
             window.use_keyed_state(("req-settings-dns-editor", entity_id), cx, |window, cx| {
                 DnsConfigEditor::new(
@@ -1998,24 +2026,25 @@ impl RequestTab {
                     initial_req_dns,
                     false,
                     move |cx| {
+                        let parent_dns = workspaces::effective_request_settings(cx).dns;
                         weak_tab_dns_read
                             .upgrade()
-                            .map(|t| {
-                                let opt = &t.read(cx).options.dns;
-                                opt.resolve_against(&settings::current(cx).request.dns)
-                            })
-                            .unwrap_or_default()
+                            .map(|t| t.read(cx).options.dns.resolve_against(&parent_dns))
+                            .unwrap_or(parent_dns)
                     },
                     move |next_dns, cx| {
                         if let Some(tab) = weak_tab_dns_write.upgrade() {
                             tab.update(cx, |t, cx| {
                                 let mut next = t.options.clone();
-                                next.dns = RequestDnsOverride::Custom {
-                                    servers: next_dns.servers,
-                                    strategy: next_dns.strategy,
-                                    ip_strategy: next_dns.ip_strategy,
-                                    timeout_ms: next_dns.timeout_ms,
-                                    cache_enabled: next_dns.cache_enabled,
+                                next.dns = match next_dns.mode {
+                                    DnsMode::System => RequestDnsOverride::System,
+                                    DnsMode::Custom => RequestDnsOverride::Custom {
+                                        servers: next_dns.servers,
+                                        strategy: next_dns.strategy,
+                                        ip_strategy: next_dns.ip_strategy,
+                                        timeout_ms: next_dns.timeout_ms,
+                                        cache_enabled: next_dns.cache_enabled,
+                                    },
                                 };
                                 t.set_options(next, cx);
                             });
@@ -2026,19 +2055,119 @@ impl RequestTab {
                 )
             });
 
-        let row = |title: SharedString, desc: SharedString, control: AnyElement| {
+        // Reusable Hosts Resolve Overrides editor (per-request Append/Replace!)
+        let weak_tab_hosts_read = cx.entity().downgrade();
+        let weak_tab_hosts_write = cx.entity().downgrade();
+        let weak_tab_hosts_inh = cx.entity().downgrade();
+        let req_hosts_editor = window.use_keyed_state(
+            ("req-settings-hosts-editor", entity_id),
+            cx,
+            |window, cx| {
+                ResolveOverridesEditor::new(
+                    "req-hosts",
+                    move |cx| {
+                        weak_tab_hosts_read
+                            .upgrade()
+                            .and_then(|t| t.read(cx).options.resolve_overrides.clone())
+                            .unwrap_or_default()
+                    },
+                    move |rows, cx| {
+                        if let Some(tab) = weak_tab_hosts_write.upgrade() {
+                            tab.update(cx, |t, cx| {
+                                let mut next = t.options.clone();
+                                next.resolve_overrides = Some(rows);
+                                t.set_options(next, cx);
+                            });
+                        }
+                    },
+                    Some(Rc::new(move |cx| {
+                        let mode = weak_tab_hosts_inh
+                            .upgrade()
+                            .map(|t| t.read(cx).options.resolve_overrides_mode)
+                            .unwrap_or(ListMergeMode::Append);
+                        if mode == ListMergeMode::Append {
+                            workspaces::effective_request_settings(cx).resolve_overrides
+                        } else {
+                            Vec::new()
+                        }
+                    })),
+                    window,
+                    cx,
+                )
+            },
+        );
+
+        // Reusable Proxy editor (per-request System / Manual / Direct!)
+        let weak_tab_proxy_read = cx.entity().downgrade();
+        let weak_tab_proxy_write = cx.entity().downgrade();
+        let initial_req_proxy = options
+            .proxy
+            .clone()
+            .unwrap_or_else(|| parent_req.proxy.clone());
+        let req_proxy_editor = window.use_keyed_state(
+            ("req-settings-proxy-editor", entity_id),
+            cx,
+            |window, cx| {
+                ProxyConfigEditor::new(
+                    "req-proxy",
+                    initial_req_proxy,
+                    move |cx| {
+                        weak_tab_proxy_read
+                            .upgrade()
+                            .and_then(|t| t.read(cx).options.proxy.clone())
+                            .unwrap_or_else(|| workspaces::effective_request_settings(cx).proxy)
+                    },
+                    move |proxy, cx| {
+                        if let Some(tab) = weak_tab_proxy_write.upgrade() {
+                            tab.update(cx, |t, cx| {
+                                let mut next = t.options.clone();
+                                next.proxy = Some(proxy);
+                                t.set_options(next, cx);
+                            });
+                        }
+                    },
+                    window,
+                    cx,
+                )
+            },
+        );
+
+        let scoped_row = |title: SharedString,
+                          desc: SharedString,
+                          parent_source: Option<SettingSource>,
+                          overridden: bool,
+                          control: AnyElement| {
+            let accent = overridden
+                .then(|| override_accent_color(SettingSource::Request, cx))
+                .flatten();
             h_flex()
                 .w_full()
                 .items_center()
                 .justify_between()
                 .gap_4()
                 .py_2()
+                .pl_2p5()
+                .border_l(px(3.))
+                .border_color(accent.unwrap_or(transparent_black()))
                 .child(
                     v_flex()
                         .flex_1()
                         .min_w_0()
                         .gap_0p5()
-                        .child(div().text_sm().font_weight(FontWeight::MEDIUM).child(title))
+                        .child(
+                            h_flex()
+                                .gap_1p5()
+                                .items_center()
+                                .flex_wrap()
+                                .child(div().text_sm().font_weight(FontWeight::MEDIUM).child(title))
+                                .when(overridden, |h| {
+                                    h.child(source_tag(SettingSource::Request, cx))
+                                })
+                                .when_some(
+                                    (!overridden).then_some(parent_source).flatten(),
+                                    |h, src| h.child(inherited_tag(src, cx)),
+                                ),
+                        )
                         .child(div().text_xs().text_color(muted).child(desc)),
                 )
                 .child(div().flex_none().child(control))
@@ -2072,7 +2201,7 @@ impl RequestTab {
                             on_change(&mut next, next_val);
                             this.set_options(next, cx);
                         }))
-                        .child(Tab::new().label(tr!("request_settings.follow_global")))
+                        .child(Tab::new().label(tr!("scope_settings.inherit_tab")))
                         .child(Tab::new().label(tr!("request_settings.on")))
                         .child(Tab::new().label(tr!("request_settings.off"))),
                 )
@@ -2083,11 +2212,14 @@ impl RequestTab {
                           title: SharedString,
                           desc: SharedString,
                           checked: bool,
+                          is_non_default: bool,
                           on_change: fn(&mut RequestOptions, bool)| {
             let label = title.clone();
-            row(
+            scoped_row(
                 title,
                 desc,
+                None,
+                is_non_default,
                 Switch::new(id)
                     .small()
                     .checked(checked)
@@ -2104,11 +2236,11 @@ impl RequestTab {
 
         let group_card = |heading: SharedString, items: Vec<AnyElement>| {
             v_flex()
-                .p_3()
+                .p_3p5()
                 .gap_1()
                 .rounded(cx.theme().radius_lg)
                 .border_1()
-                .border_color(border.opacity(0.7))
+                .border_color(border.opacity(0.75))
                 .bg(card_bg)
                 .child(
                     div()
@@ -2121,6 +2253,403 @@ impl RequestTab {
                 .children(items)
         };
 
+        // --- Effective Summary Banner ---
+        let dns_eff_summary: SharedString = match eff_cfg.request.dns.mode {
+            DnsMode::System => tr!(
+                "dns.ws_summary_system",
+                source = source_label(eff_cfg.sources.dns)
+            ),
+            DnsMode::Custom => tr!(
+                "dns.ws_summary_custom",
+                count = eff_cfg
+                    .request
+                    .dns
+                    .servers
+                    .iter()
+                    .filter(|s| s.enabled)
+                    .count(),
+                source = source_label(eff_cfg.sources.dns)
+            ),
+        };
+        let timeout_eff_val: SharedString = if eff_cfg.request.timeout_secs == 0 {
+            tr!("workspaces.overview_timeout_unlimited")
+        } else {
+            format!("{}s", eff_cfg.request.timeout_secs).into()
+        };
+        let summary_strip = h_flex()
+            .w_full()
+            .px_3()
+            .py_2()
+            .gap_1p5()
+            .items_center()
+            .flex_wrap()
+            .rounded(cx.theme().radius)
+            .border_1()
+            .border_color(border)
+            .bg(cx.theme().secondary.opacity(0.35))
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(muted)
+                    .child(tr!("workspaces.effective_summary_prefix")),
+            )
+            .child(Tag::secondary().xsmall().child(dns_eff_summary))
+            .child(Tag::secondary().xsmall().child(format!(
+                "Proxy: {} ({})",
+                proxy_summary(&eff_cfg.request.proxy),
+                source_label(eff_cfg.sources.proxy)
+            )))
+            .child(Tag::secondary().xsmall().child(format!(
+                "TLS: {} ({})",
+                if eff_cfg.request.verify_tls {
+                    "ON"
+                } else {
+                    "OFF"
+                },
+                source_label(eff_cfg.sources.verify_tls)
+            )))
+            .child(Tag::secondary().xsmall().child(format!(
+                "Timeout: {} ({})",
+                timeout_eff_val,
+                source_label(eff_cfg.sources.timeout_secs)
+            )));
+
+        // --- Section 1: Network (DNS, Hosts, Proxy, Unix Socket) ---
+        let dns_overridden = !options.dns.is_default();
+        let dns_seed_from_ws = parent_req.dns.clone();
+        let dns_card = scoped_card(dns_overridden.then_some(SettingSource::Request), cx)
+            .child(
+                h_flex()
+                    .w_full()
+                    .items_start()
+                    .justify_between()
+                    .gap_3()
+                    .flex_wrap()
+                    .child(
+                        v_flex()
+                            .flex_1()
+                            .min_w(px(180.))
+                            .gap_0p5()
+                            .child(
+                                h_flex()
+                                    .gap_2()
+                                    .items_center()
+                                    .flex_wrap()
+                                    .child(
+                                        div()
+                                            .text_sm()
+                                            .font_weight(FontWeight::SEMIBOLD)
+                                            .child(tr!("dns.settings_title")),
+                                    )
+                                    .child(if dns_overridden {
+                                        source_tag(SettingSource::Request, cx)
+                                    } else {
+                                        inherited_tag(ws_cfg.sources.dns, cx)
+                                    }),
+                            )
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(muted)
+                                    .child(tr!("dns.settings_desc")),
+                            ),
+                    )
+                    .child(if dns_overridden {
+                        Button::new("req-dns-reset")
+                            .ghost()
+                            .xsmall()
+                            .label(tr!("scope_settings.reset_inherit"))
+                            .accessibility_label(tr!(
+                                "scope_settings.reset_inherit_aria",
+                                name = tr!("dns.settings_title")
+                            ))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                let mut next = this.options.clone();
+                                next.dns = RequestDnsOverride::FollowGlobal;
+                                this.set_options(next, cx);
+                            }))
+                    } else {
+                        let seed = dns_seed_from_ws.clone();
+                        Button::new("req-dns-override")
+                            .outline()
+                            .xsmall()
+                            .label(tr!("scope_settings.override_action"))
+                            .accessibility_label(tr!("dns.settings_title"))
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                let mut next = this.options.clone();
+                                next.dns = match seed.mode {
+                                    DnsMode::System => RequestDnsOverride::System,
+                                    DnsMode::Custom => RequestDnsOverride::custom_from(&seed),
+                                };
+                                this.set_options(next, cx);
+                            }))
+                    }),
+            )
+            .child(if !dns_overridden {
+                render_dns_preview(&eff_cfg.request.dns, cx)
+            } else {
+                let is_custom = matches!(options.dns, RequestDnsOverride::Custom { .. });
+                let dns_mode_idx = usize::from(is_custom);
+                let seed_for_custom = dns_seed_from_ws.clone();
+                let mode_tabs = div()
+                    .id("req-settings-dns-mode")
+                    .role(Role::Group)
+                    .aria_label(tr!("dns.mode"))
+                    .child(
+                        TabBar::new("req-settings-dns-mode-tabs")
+                            .segmented()
+                            .xsmall()
+                            .selected_index(dns_mode_idx)
+                            .on_click(cx.listener(move |this, ix: &usize, _, cx| {
+                                let mut next = this.options.clone();
+                                next.dns = if *ix == 0 {
+                                    RequestDnsOverride::System
+                                } else {
+                                    match &this.options.dns {
+                                        RequestDnsOverride::Custom { .. } => {
+                                            this.options.dns.clone()
+                                        }
+                                        _ => RequestDnsOverride::custom_from(&seed_for_custom),
+                                    }
+                                };
+                                this.set_options(next, cx);
+                            }))
+                            .child(Tab::new().label(tr!("dns.mode_system")))
+                            .child(Tab::new().label(tr!("dns.mode_custom"))),
+                    );
+                v_flex()
+                    .w_full()
+                    .gap_2p5()
+                    .child(
+                        h_flex()
+                            .w_full()
+                            .items_center()
+                            .justify_between()
+                            .gap_2()
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .child(tr!("dns.mode")),
+                            )
+                            .child(mode_tabs),
+                    )
+                    .when(!is_custom, |v| {
+                        v.child(render_dns_preview(&DnsSettings::default(), cx))
+                    })
+                    .when(is_custom, |v| v.child(req_dns_editor))
+                    .into_any_element()
+            });
+
+        let hosts_overridden = options.resolve_overrides.is_some();
+        let weak_tab_merge = cx.entity().downgrade();
+        let hosts_card = scoped_card(hosts_overridden.then_some(SettingSource::Request), cx)
+            .child(
+                h_flex()
+                    .w_full()
+                    .items_start()
+                    .justify_between()
+                    .gap_3()
+                    .flex_wrap()
+                    .child(
+                        v_flex()
+                            .flex_1()
+                            .min_w(px(180.))
+                            .gap_0p5()
+                            .child(
+                                h_flex()
+                                    .gap_2()
+                                    .items_center()
+                                    .flex_wrap()
+                                    .child(
+                                        div()
+                                            .text_sm()
+                                            .font_weight(FontWeight::SEMIBOLD)
+                                            .child(tr!("docs_auth_ui.resolve_overrides_title")),
+                                    )
+                                    .child(if hosts_overridden {
+                                        source_tag(SettingSource::Request, cx)
+                                    } else {
+                                        inherited_tag(ws_cfg.sources.resolve_overrides, cx)
+                                    }),
+                            )
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(muted)
+                                    .child(tr!("scope_settings.req_hosts_desc")),
+                            ),
+                    )
+                    .child(if hosts_overridden {
+                        Button::new("req-hosts-reset")
+                            .ghost()
+                            .xsmall()
+                            .label(tr!("scope_settings.reset_inherit"))
+                            .accessibility_label(tr!(
+                                "scope_settings.reset_inherit_aria",
+                                name = tr!("docs_auth_ui.resolve_overrides_title")
+                            ))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                let mut next = this.options.clone();
+                                next.resolve_overrides = None;
+                                next.resolve_overrides_mode = ListMergeMode::Append;
+                                this.set_options(next, cx);
+                            }))
+                    } else {
+                        Button::new("req-hosts-override")
+                            .outline()
+                            .xsmall()
+                            .label(tr!("scope_settings.override_action"))
+                            .accessibility_label(tr!("docs_auth_ui.resolve_overrides_title"))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                let mut next = this.options.clone();
+                                next.resolve_overrides = Some(Vec::<KeyValue>::new());
+                                next.resolve_overrides_mode = ListMergeMode::Append;
+                                this.set_options(next, cx);
+                            }))
+                    }),
+            )
+            .child(if !hosts_overridden {
+                render_resolve_overrides_preview(&eff_cfg.request.resolve_overrides, cx)
+            } else {
+                v_flex()
+                    .w_full()
+                    .gap_2()
+                    .child(render_list_merge_mode_row(
+                        "req-hosts-merge",
+                        options.resolve_overrides_mode,
+                        move |mode, _, cx| {
+                            if let Some(tab) = weak_tab_merge.upgrade() {
+                                tab.update(cx, |t, cx| {
+                                    let mut next = t.options.clone();
+                                    next.resolve_overrides_mode = mode;
+                                    t.set_options(next, cx);
+                                });
+                            }
+                        },
+                        cx,
+                    ))
+                    .child(req_hosts_editor)
+                    .into_any_element()
+            });
+
+        let proxy_overridden = options.proxy.is_some();
+        let proxy_seed = parent_req.proxy.clone();
+        let proxy_card = scoped_card(proxy_overridden.then_some(SettingSource::Request), cx)
+            .child(
+                h_flex()
+                    .w_full()
+                    .items_start()
+                    .justify_between()
+                    .gap_3()
+                    .flex_wrap()
+                    .child(
+                        v_flex()
+                            .flex_1()
+                            .min_w(px(180.))
+                            .gap_0p5()
+                            .child(
+                                h_flex()
+                                    .gap_2()
+                                    .items_center()
+                                    .flex_wrap()
+                                    .child(
+                                        div()
+                                            .text_sm()
+                                            .font_weight(FontWeight::SEMIBOLD)
+                                            .child(tr!("settings.proxy")),
+                                    )
+                                    .child(if proxy_overridden {
+                                        source_tag(SettingSource::Request, cx)
+                                    } else {
+                                        inherited_tag(ws_cfg.sources.proxy, cx)
+                                    }),
+                            )
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(muted)
+                                    .child(tr!("scope_settings.req_proxy_desc")),
+                            ),
+                    )
+                    .child(if proxy_overridden {
+                        Button::new("req-proxy-reset")
+                            .ghost()
+                            .xsmall()
+                            .label(tr!("scope_settings.reset_inherit"))
+                            .accessibility_label(tr!(
+                                "scope_settings.reset_inherit_aria",
+                                name = tr!("settings.proxy")
+                            ))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                let mut next = this.options.clone();
+                                next.proxy = None;
+                                this.set_options(next, cx);
+                            }))
+                    } else {
+                        let seed: ProxySettings = proxy_seed.clone();
+                        Button::new("req-proxy-override")
+                            .outline()
+                            .xsmall()
+                            .label(tr!("scope_settings.override_action"))
+                            .accessibility_label(tr!("settings.proxy"))
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                let mut next = this.options.clone();
+                                next.proxy = Some(seed.clone());
+                                this.set_options(next, cx);
+                            }))
+                    }),
+            )
+            .child(if proxy_overridden {
+                req_proxy_editor.into_any_element()
+            } else {
+                render_proxy_preview(&eff_cfg.request.proxy, cx)
+            });
+
+        let unix_socket_disabled = cfg!(windows);
+        let unix_socket_desc = if unix_socket_disabled {
+            tr!("docs_auth_ui.unix_socket_windows_hint")
+        } else {
+            tr!("docs_auth_ui.unix_socket_hint")
+        };
+
+        let network_section = v_flex()
+            .w_full()
+            .gap_2p5()
+            .child(
+                div()
+                    .px_1()
+                    .text_xs()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(muted)
+                    .child(tr!("scope_settings.group_network")),
+            )
+            .child(dns_card)
+            .child(hosts_card)
+            .child(proxy_card)
+            .child(group_card(
+                tr!("docs_auth_ui.unix_socket"),
+                vec![
+                    scoped_row(
+                        tr!("docs_auth_ui.unix_socket"),
+                        unix_socket_desc,
+                        None,
+                        !options.unix_socket.trim().is_empty(),
+                        div()
+                            .w(px(220.))
+                            .child(
+                                Input::new(&unix_socket_input)
+                                    .small()
+                                    .disabled(unix_socket_disabled)
+                                    .aria_label(tr!("docs_auth_ui.unix_socket")),
+                            )
+                            .into_any_element(),
+                    )
+                    .into_any_element(),
+                ],
+            ));
+
+        // --- Section 2: Protocol & Security ---
         let http_tabs = TabBar::new("req-settings-http")
             .segmented()
             .xsmall()
@@ -2139,7 +2668,7 @@ impl RequestTab {
             }))
             .children(HttpVersionPref::ALL.iter().map(|p| {
                 let label: SharedString = match p {
-                    HttpVersionPref::Auto => tr!("url_bar.http_version_auto"),
+                    HttpVersionPref::Auto => tr!("scope_settings.inherit_tab"),
                     other => other.label().into(),
                 };
                 Tab::new().label(label)
@@ -2163,7 +2692,7 @@ impl RequestTab {
             }))
             .children(TlsVersionPref::ALL.iter().map(|p| {
                 let label: SharedString = match p {
-                    TlsVersionPref::Auto => tr!("url_bar.http_version_auto"),
+                    TlsVersionPref::Auto => tr!("scope_settings.inherit_tab"),
                     other => other.label().into(),
                 };
                 Tab::new().label(label)
@@ -2172,19 +2701,13 @@ impl RequestTab {
         let max_redir_reset = max_redir_input.clone();
         let timeout_reset = timeout_input.clone();
         let unix_socket_reset = unix_socket_input.clone();
-        let unix_socket_disabled = cfg!(windows);
-        let unix_socket_desc = if unix_socket_disabled {
-            tr!("docs_auth_ui.unix_socket_windows_hint")
-        } else {
-            tr!("docs_auth_ui.unix_socket_hint")
-        };
 
-        let global_llm_content_label = match app_settings.llm_content_mode {
+        let parent_llm_content_label = match parent_llm.content_mode {
             LlmContentMode::Rendered => tr!("llm_view.content_rendered"),
             LlmContentMode::Extracted => tr!("llm_view.content_extracted"),
             LlmContentMode::Raw => tr!("llm_view.content_raw"),
         };
-        let global_llm_view_label = match app_settings.llm_view_mode {
+        let parent_llm_view_label = match parent_llm.view_mode {
             LlmViewMode::Concise => tr!("llm_view.view_concise"),
             LlmViewMode::Advanced => tr!("llm_view.view_advanced"),
         };
@@ -2210,13 +2733,12 @@ impl RequestTab {
                         next.llm_content_mode = next_mode;
                         this.set_options(next, cx);
                     }))
-                    .child(Tab::new().label(tr!("request_settings.follow_global")))
+                    .child(Tab::new().label(tr!("scope_settings.inherit_tab")))
                     .child(Tab::new().label(tr!("llm_view.content_rendered")))
                     .child(Tab::new().label(tr!("llm_view.content_extracted")))
                     .child(Tab::new().label(tr!("llm_view.content_raw"))),
             );
-        let llm_view_dimmed =
-            options.effective_llm_content_mode(&app_settings) == LlmContentMode::Raw;
+        let llm_view_dimmed = eff_cfg.llm.content_mode == LlmContentMode::Raw;
         let llm_view_tabs = div()
             .id("req-settings-llm-view")
             .role(Role::Group)
@@ -2240,56 +2762,10 @@ impl RequestTab {
                         next.llm_view_mode = next_mode;
                         this.set_options(next, cx);
                     }))
-                    .child(Tab::new().label(tr!("request_settings.follow_global")))
+                    .child(Tab::new().label(tr!("scope_settings.inherit_tab")))
                     .child(Tab::new().label(tr!("llm_view.view_concise")))
                     .child(Tab::new().label(tr!("llm_view.view_advanced"))),
             );
-
-        let dns_global_desc: SharedString = match global.dns.mode {
-            DnsMode::System => tr!("dns.req_desc_global_system"),
-            DnsMode::Custom => {
-                let enabled_count = global.dns.servers.iter().filter(|s| s.enabled).count();
-                tr!("dns.req_desc_global_custom", count = enabled_count)
-            }
-        };
-        let dns_global_seed = global.dns.clone();
-        let dns_mode_tabs = div()
-            .id("req-settings-dns-mode")
-            .role(Role::Group)
-            .aria_label(tr!("dns.mode"))
-            .child(
-                TabBar::new("req-settings-dns-mode-tabs")
-                    .segmented()
-                    .xsmall()
-                    .selected_index(options.dns.mode_index())
-                    .on_click(cx.listener(move |this, ix: &usize, _, cx| {
-                        let next_dns = match ix {
-                            1 => RequestDnsOverride::System,
-                            2 => match &this.options.dns {
-                                RequestDnsOverride::Custom { .. } => this.options.dns.clone(),
-                                _ => RequestDnsOverride::custom_from(&dns_global_seed),
-                            },
-                            _ => RequestDnsOverride::FollowGlobal,
-                        };
-                        let mut next = this.options.clone();
-                        next.dns = next_dns;
-                        this.set_options(next, cx);
-                    }))
-                    .child(Tab::new().label(tr!("dns.mode_follow_global")))
-                    .child(Tab::new().label(tr!("dns.mode_system")))
-                    .child(Tab::new().label(tr!("dns.mode_custom"))),
-            );
-        let mut dns_card_items = vec![
-            row(
-                tr!("dns.mode"),
-                dns_global_desc,
-                dns_mode_tabs.into_any_element(),
-            )
-            .into_any_element(),
-        ];
-        if matches!(options.dns, RequestDnsOverride::Custom { .. }) {
-            dns_card_items.push(div().pt_1().child(req_dns_editor).into_any_element());
-        }
 
         v_flex()
             .gap_3()
@@ -2318,24 +2794,56 @@ impl RequestTab {
                             })),
                     ),
             )
+            .child(summary_strip)
+            // 1. Network (exact same top section as Global & Workspace!)
+            .child(network_section)
+            // 2. Protocol & Security
             .child(group_card(
-                tr!("request_settings.group_protocol"),
+                tr!("scope_settings.group_protocol"),
                 vec![
-                    row(
+                    scoped_row(
                         tr!("request_settings.http_version"),
-                        tr!("request_settings.http_version_desc"),
+                        tr!(
+                            "scope_settings.effective_from",
+                            source = source_label(ws_cfg.sources.http_version),
+                            value = match parent_req.http_version {
+                                HttpVersionPref::Auto => tr!("url_bar.http_version_auto"),
+                                other => other.label().into(),
+                            }
+                        ),
+                        Some(ws_cfg.sources.http_version),
+                        options.http_version != HttpVersionPref::Auto,
                         http_tabs.into_any_element(),
                     )
                     .into_any_element(),
-                    row(
+                    scoped_row(
                         tr!("request_settings.tls_version"),
-                        tr!("request_settings.tls_version_desc"),
+                        tr!(
+                            "scope_settings.effective_from",
+                            source = source_label(ws_cfg.sources.tls_version),
+                            value = match parent_req.tls_version {
+                                TlsVersionPref::Auto => tr!("url_bar.http_version_auto"),
+                                other => other.label().into(),
+                            }
+                        ),
+                        Some(ws_cfg.sources.tls_version),
+                        options.tls_version != TlsVersionPref::Auto,
                         tls_tabs.into_any_element(),
                     )
                     .into_any_element(),
-                    row(
+                    scoped_row(
                         tr!("request_settings.verify_tls"),
-                        tr!("request_settings.verify_tls_desc"),
+                        tr!(
+                            "scope_settings.effective_from",
+                            source = source_label(ws_cfg.sources.verify_tls),
+                            value = if parent_req.verify_tls {
+                                tr!("request_settings.on")
+                            } else {
+                                tr!("request_settings.off")
+                            }
+                        ),
+                        Some(ws_cfg.sources.verify_tls),
+                        options.verify_tls.is_some(),
                         tristate(
                             "req-settings-verify-tls",
                             tr!("request_settings.verify_tls"),
@@ -2344,18 +2852,27 @@ impl RequestTab {
                         ),
                     )
                     .into_any_element(),
-                    switch_row(
-                        "req-settings-disable-pq",
+                    scoped_row(
                         tr!("request_settings.disable_pq"),
                         tr!("request_settings.disable_pq_desc"),
-                        options.disable_post_quantum,
-                        |o, v| o.disable_post_quantum = v,
+                        Some(ws_cfg.sources.disable_post_quantum),
+                        options.effective_disable_pq_override().is_some(),
+                        tristate(
+                            "req-settings-disable-pq",
+                            tr!("request_settings.disable_pq"),
+                            options.effective_disable_pq_override(),
+                            |o, v| {
+                                o.disable_post_quantum_override = v;
+                                o.disable_post_quantum = v.unwrap_or(false);
+                            },
+                        ),
                     )
                     .into_any_element(),
                     switch_row(
                         "req-settings-fresh-conn",
                         tr!("request_settings.fresh_connection"),
                         tr!("request_settings.fresh_connection_desc"),
+                        options.fresh_connection,
                         options.fresh_connection,
                         |o, v| o.fresh_connection = v,
                     )
@@ -2365,18 +2882,52 @@ impl RequestTab {
                         tr!("request_settings.security_probe"),
                         tr!("request_settings.security_probe_desc"),
                         options.security_probe,
+                        options.security_probe,
                         |o, v| o.security_probe = v,
                     )
                     .into_any_element(),
                 ],
             ))
-            .child(group_card(tr!("dns.settings_title"), dns_card_items))
+            // 3. Timeouts & Redirects
             .child(group_card(
-                tr!("request_settings.group_redirects"),
+                tr!("scope_settings.group_redirects"),
                 vec![
-                    row(
+                    scoped_row(
+                        tr!("request_settings.timeout_secs"),
+                        tr!(
+                            "scope_settings.effective_from",
+                            source = source_label(ws_cfg.sources.timeout_secs),
+                            value = if parent_req.timeout_secs == 0 {
+                                tr!("workspaces.overview_timeout_unlimited")
+                            } else {
+                                format!("{}s", parent_req.timeout_secs).into()
+                            }
+                        ),
+                        Some(ws_cfg.sources.timeout_secs),
+                        options.timeout_secs.is_some(),
+                        div()
+                            .w(px(96.))
+                            .child(
+                                Input::new(&timeout_input)
+                                    .small()
+                                    .aria_label(tr!("request_settings.timeout_secs")),
+                            )
+                            .into_any_element(),
+                    )
+                    .into_any_element(),
+                    scoped_row(
                         tr!("request_settings.follow_redirects"),
-                        tr!("request_settings.follow_redirects_desc"),
+                        tr!(
+                            "scope_settings.effective_from",
+                            source = source_label(ws_cfg.sources.follow_redirects),
+                            value = if parent_req.follow_redirects {
+                                tr!("request_settings.on")
+                            } else {
+                                tr!("request_settings.off")
+                            }
+                        ),
+                        Some(ws_cfg.sources.follow_redirects),
+                        options.follow_redirects.is_some(),
                         tristate(
                             "req-settings-follow-redir",
                             tr!("request_settings.follow_redirects"),
@@ -2385,15 +2936,22 @@ impl RequestTab {
                         ),
                     )
                     .into_any_element(),
-                    row(
+                    scoped_row(
                         tr!("request_settings.max_redirects"),
                         tr!(
-                            "request_settings.max_redirects_desc",
-                            global = global.max_redirects
+                            "scope_settings.effective_from",
+                            source = source_label(ws_cfg.sources.max_redirects),
+                            value = parent_req.max_redirects.to_string()
                         ),
+                        Some(ws_cfg.sources.max_redirects),
+                        options.max_redirects.is_some(),
                         div()
                             .w(px(96.))
-                            .child(Input::new(&max_redir_input).small())
+                            .child(
+                                Input::new(&max_redir_input)
+                                    .small()
+                                    .aria_label(tr!("request_settings.max_redirects")),
+                            )
                             .into_any_element(),
                     )
                     .into_any_element(),
@@ -2401,6 +2959,7 @@ impl RequestTab {
                         "req-settings-orig-method",
                         tr!("request_settings.follow_original_method"),
                         tr!("request_settings.follow_original_method_desc"),
+                        options.follow_original_method,
                         options.follow_original_method,
                         |o, v| o.follow_original_method = v,
                     )
@@ -2410,6 +2969,7 @@ impl RequestTab {
                         tr!("request_settings.follow_auth_header"),
                         tr!("request_settings.follow_auth_header_desc"),
                         options.follow_auth_header,
+                        options.follow_auth_header,
                         |o, v| o.follow_auth_header = v,
                     )
                     .into_any_element(),
@@ -2418,24 +2978,30 @@ impl RequestTab {
                         tr!("request_settings.remove_referer"),
                         tr!("request_settings.remove_referer_desc"),
                         options.remove_referer_on_redirect,
+                        options.remove_referer_on_redirect,
                         |o, v| o.remove_referer_on_redirect = v,
                     )
                     .into_any_element(),
                 ],
             ))
+            // 4. Cookies & Behavior
             .child(group_card(
-                tr!("request_settings.group_general"),
+                tr!("scope_settings.group_cookies"),
                 vec![
-                    row(
-                        tr!("request_settings.timeout_secs"),
-                        tr!(
-                            "request_settings.timeout_secs_desc",
-                            global = global.timeout_secs
+                    scoped_row(
+                        tr!("settings.cookies_enabled"),
+                        tr!("scope_settings.req_cookies_desc"),
+                        Some(ws_cfg.sources.cookies_enabled),
+                        options.effective_cookies_override().is_some(),
+                        tristate(
+                            "req-settings-cookies",
+                            tr!("settings.cookies_enabled"),
+                            options.effective_cookies_override(),
+                            |o, v| {
+                                o.cookies_enabled = v;
+                                o.disable_cookies = v == Some(false);
+                            },
                         ),
-                        div()
-                            .w(px(96.))
-                            .child(Input::new(&timeout_input).small())
-                            .into_any_element(),
                     )
                     .into_any_element(),
                     switch_row(
@@ -2443,57 +3009,45 @@ impl RequestTab {
                         tr!("request_settings.encode_url"),
                         tr!("request_settings.encode_url_desc"),
                         options.encode_url,
+                        !options.encode_url,
                         |o, v| o.encode_url = v,
-                    )
-                    .into_any_element(),
-                    switch_row(
-                        "req-settings-disable-cookies",
-                        tr!("request_settings.disable_cookies"),
-                        tr!("request_settings.disable_cookies_desc"),
-                        options.disable_cookies,
-                        |o, v| o.disable_cookies = v,
-                    )
-                    .into_any_element(),
-                    row(
-                        tr!("docs_auth_ui.unix_socket"),
-                        unix_socket_desc,
-                        div()
-                            .w(px(220.))
-                            .child(
-                                Input::new(&unix_socket_input)
-                                    .small()
-                                    .disabled(unix_socket_disabled)
-                                    .aria_label(tr!("docs_auth_ui.unix_socket")),
-                            )
-                            .into_any_element(),
                     )
                     .into_any_element(),
                 ],
             ))
+            // 5. LLM Response Display
             .child(group_card(
                 tr!("llm_view.settings_group"),
                 vec![
-                    row(
+                    scoped_row(
                         tr!("llm_view.content_mode"),
                         tr!(
-                            "llm_view.content_mode_req_desc",
-                            global = global_llm_content_label
+                            "scope_settings.effective_from",
+                            source = source_label(ws_cfg.sources.llm_content_mode),
+                            value = parent_llm_content_label
                         ),
+                        Some(ws_cfg.sources.llm_content_mode),
+                        options.llm_content_mode.is_some(),
                         llm_content_tabs.into_any_element(),
                     )
                     .into_any_element(),
-                    row(
+                    scoped_row(
                         tr!("llm_view.view_mode"),
                         tr!(
-                            "llm_view.view_mode_req_desc",
-                            global = global_llm_view_label
+                            "scope_settings.effective_from",
+                            source = source_label(ws_cfg.sources.llm_view_mode),
+                            value = parent_llm_view_label
                         ),
+                        Some(ws_cfg.sources.llm_view_mode),
+                        options.llm_view_mode.is_some(),
                         llm_view_tabs.into_any_element(),
                     )
                     .into_any_element(),
-                    row(
+                    scoped_row(
                         tr!("llm_view.parse_think_tags"),
                         tr!("llm_view.parse_think_tags_desc"),
+                        Some(ws_cfg.sources.llm_parse_think_tags),
+                        options.llm_parse_think_tags.is_some(),
                         tristate(
                             "req-settings-llm-think",
                             tr!("llm_view.parse_think_tags"),

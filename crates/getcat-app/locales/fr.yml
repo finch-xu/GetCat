@@ -988,6 +988,7 @@ settings:
   title: Paramètres
   reset: Rétablir les valeurs par défaut
   general: Général
+  network: Réseau
   request: Requête
   data: Données
   about: À propos
@@ -1146,7 +1147,12 @@ settings:
   search_placeholder: Rechercher dans les paramètres…
   no_results: Aucun paramètre correspondant sur cette page
   general_subtitle: Apparence, langue et typographie de l’éditeur
-  request_subtitle: Délais, redirections, TLS, cookies, proxy et certificats clients
+  network_subtitle: Résolveur DNS, mappages d'hôtes et routage proxy
+  request_subtitle: Protocole, TLS, délais, redirections, cookies, certificats et affichage LLM
+  tls_version: Version TLS
+  tls_version_desc: Version TLS par défaut pour les requêtes configurées sur Auto
+  disable_pq: Désactiver l'échange de clés post-quantique
+  disable_pq_desc: Utiliser uniquement ECDHE classique pour contourner les équipements incompatibles
   data_subtitle: Emplacement de stockage local et conservation de l’historique
   updates_subtitle: Vérification automatique des mises à jour et source
   about_subtitle: Informations sur l’application, liens et licences open source
@@ -3127,3 +3133,47 @@ dns:
   ws_override_mode: Surcharge DNS
   ws_override_servers: Serveurs DNS personnalisés
   ws_override_servers_placeholder: "URI séparées par des virgules, ex. https://1.1.1.1/dns-query, 8.8.8.8"
+
+scope_settings:
+  group_network: Réseau
+  group_protocol: "Protocole et sécurité"
+  group_redirects: "Délais et redirections"
+  group_cookies: "Cookies et comportement"
+  source_global: Global
+  source_ws_shared: "Espace · Partagé"
+  source_ws_local: "Espace · Local"
+  source_request: Requête
+  inherited_from: "Hérité · %{source}"
+  overridden_badge: Surchargé
+  override_action: Surcharger
+  reset_inherit: Réinitialiser
+  reset_inherit_aria: "Réinitialiser %{name} pour hériter du parent"
+  storage_shared: "Partagé (Git)"
+  storage_local: Local
+  local_only_badge: Local uniquement
+  merge_mode_label: Mode de fusion
+  merge_append: Ajouter
+  merge_replace: Remplacer
+  inherited_entries_label: "Hérité du parent :"
+  shadowed_badge: Surchargé
+  inherit_tab: Hériter
+  effective_from: "Actif (%{source}) : %{value}"
+  preview_dns_system: DNS système (résolveur OS)
+  preview_dns_custom: "%{count} serveur(s) · %{strategy} · %{ip} · %{timeout}ms"
+  preview_hosts_empty: Aucun mappage d'hôte configuré
+  preview_certs_empty: Aucun certificat client configuré
+  preview_ca_empty: Aucun certificat CA racine personnalisé
+  ws_network_subtitle: Surcharger DNS, mappages d'hôtes et proxy globaux pour cet espace
+  ws_request_subtitle: Surcharger protocole, TLS, délais, redirections, cookies, certificats et affichage LLM
+  ws_reset_all_network: Réinitialiser le réseau
+  ws_reset_all_request: Réinitialiser les requêtes
+  ws_shared_headers_hint: Partagé avec l'équipe via workspace.meta.json
+  req_proxy_desc: Surcharger le proxy de l'espace/global pour cette requête uniquement
+  req_hosts_desc: Ajouter ou remplacer des mappages hôte → IP pour cette requête uniquement
+  req_cookies_desc: Activer ou désactiver le stockage automatique des cookies pour cette requête
+  badge_proxy_direct: Direct
+  badge_proxy_manual: Proxy
+  badge_proxy_system: Proxy système
+  badge_hosts: "Hosts (%{count})"
+  badge_cookies_on: Cookies ON
+  badge_pq_on: PQ ON

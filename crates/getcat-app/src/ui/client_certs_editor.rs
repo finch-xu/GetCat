@@ -4,6 +4,7 @@
 //! 临时状态。新增时当场读一遍证书校验——读不出来就不加，免得到发送时才发现。
 
 use std::path::PathBuf;
+use std::rc::Rc;
 
 use getcat_core::client_cert::load_identity_pem;
 use getcat_core::model::{ClientCert, ClientCertKind};
@@ -29,7 +30,11 @@ enum Slot {
     Pkcs12,
 }
 
+type ReadCertsFn = Rc<dyn Fn(&App) -> Vec<ClientCert>>;
+type ChangeCertsFn = Rc<dyn Fn(Vec<ClientCert>, &mut App)>;
+
 pub struct ClientCertsEditor {
+    id_prefix: &'static str,
     host: Entity<InputState>,
     password: Entity<InputState>,
     pkcs12: bool,
@@ -37,11 +42,29 @@ pub struct ClientCertsEditor {
     key: Option<PathBuf>,
     p12: Option<PathBuf>,
     error: Option<SharedString>,
+    read_current: ReadCertsFn,
+    on_change: ChangeCertsFn,
     _subscriptions: Vec<Subscription>,
 }
 
 impl ClientCertsEditor {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        Self::new_with(
+            "client-cert",
+            |cx| settings::current(cx).request.client_certs.clone(),
+            |certs, cx| settings::update(cx, |s| s.request.client_certs = certs),
+            window,
+            cx,
+        )
+    }
+
+    pub fn new_with(
+        id_prefix: &'static str,
+        read_current: impl Fn(&App) -> Vec<ClientCert> + 'static,
+        on_change: impl Fn(Vec<ClientCert>, &mut App) + 'static,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let host = cx.new(|cx| {
             InputState::new(window, cx).placeholder(tr!("settings.client_cert_host_placeholder"))
         });
@@ -59,6 +82,7 @@ impl ClientCertsEditor {
             });
         })];
         Self {
+            id_prefix,
             host,
             password,
             pkcs12: false,
@@ -66,6 +90,8 @@ impl ClientCertsEditor {
             key: None,
             p12: None,
             error: None,
+            read_current: Rc::new(read_current),
+            on_change: Rc::new(on_change),
             _subscriptions: subs,
         }
     }
@@ -127,7 +153,9 @@ impl ClientCertsEditor {
             cx.notify();
             return;
         }
-        settings::update(cx, |s| s.request.client_certs.push(cert));
+        let mut certs = (self.read_current)(cx);
+        certs.push(cert);
+        (self.on_change)(certs, cx);
         self.host.update(cx, |s, cx| s.set_value("", window, cx));
         self.password
             .update(cx, |s, cx| s.set_value("", window, cx));
@@ -139,11 +167,11 @@ impl ClientCertsEditor {
     }
 
     pub fn remove(&mut self, index: usize, cx: &mut Context<Self>) {
-        settings::update(cx, |s| {
-            if index < s.request.client_certs.len() {
-                s.request.client_certs.remove(index);
-            }
-        });
+        let mut certs = (self.read_current)(cx);
+        if index < certs.len() {
+            certs.remove(index);
+            (self.on_change)(certs, cx);
+        }
         cx.notify();
     }
 
@@ -179,7 +207,7 @@ impl ClientCertsEditor {
 
     fn file_button(
         &self,
-        id: &'static str,
+        id: (&'static str, usize),
         slot: Slot,
         label: SharedString,
         current: Option<&PathBuf>,
@@ -231,13 +259,14 @@ fn describe(cert: &ClientCert) -> String {
 impl Render for ClientCertsEditor {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let muted = cx.theme().muted_foreground;
-        let certs = &settings::current(cx).request.client_certs;
+        let certs = (self.read_current)(cx);
+        let prefix = self.id_prefix;
         let mut list = v_flex().gap_1();
         for (ix, cert) in certs.iter().enumerate() {
             let host = cert.host.clone();
             list = list.child(
                 h_flex()
-                    .id(("client-cert-row", ix))
+                    .id((prefix, 1000 + ix))
                     .gap_2()
                     .items_center()
                     .child(
@@ -256,7 +285,7 @@ impl Render for ClientCertsEditor {
                             .child(describe(cert)),
                     )
                     .child(
-                        Button::new(("client-cert-remove", ix))
+                        Button::new((prefix, 2000 + ix))
                             .ghost()
                             .xsmall()
                             .label(tr!("cookies.delete"))
@@ -269,7 +298,7 @@ impl Render for ClientCertsEditor {
             );
         }
         v_flex()
-            .id("client-certs")
+            .id((prefix, 0usize))
             .w_full()
             .gap_3()
             .when(certs.is_empty(), |el| {
@@ -299,7 +328,7 @@ impl Render for ClientCertsEditor {
                                 ),
                             )
                             .child(
-                                TabBar::new("client-cert-kind")
+                                TabBar::new((prefix, 10usize))
                                     .segmented()
                                     .small()
                                     .selected_index(usize::from(self.pkcs12))
@@ -315,7 +344,7 @@ impl Render for ClientCertsEditor {
                     .map(|el| {
                         if self.pkcs12 {
                             el.child(self.file_button(
-                                "client-cert-choose-p12",
+                                (prefix, 11usize),
                                 Slot::Pkcs12,
                                 tr!("settings.client_cert_choose_p12"),
                                 self.p12.as_ref(),
@@ -328,14 +357,14 @@ impl Render for ClientCertsEditor {
                             )
                         } else {
                             el.child(self.file_button(
-                                "client-cert-choose-cert",
+                                (prefix, 12usize),
                                 Slot::Cert,
                                 tr!("settings.client_cert_choose_cert"),
                                 self.cert.as_ref(),
                                 cx,
                             ))
                             .child(self.file_button(
-                                "client-cert-choose-key",
+                                (prefix, 13usize),
                                 Slot::Key,
                                 tr!("settings.client_cert_choose_key"),
                                 self.key.as_ref(),
@@ -348,7 +377,7 @@ impl Render for ClientCertsEditor {
                     })
                     .child(
                         h_flex().justify_end().child(
-                            Button::new("client-cert-add")
+                            Button::new((prefix, 14usize))
                                 .primary()
                                 .small()
                                 .label(tr!("settings.client_cert_add"))

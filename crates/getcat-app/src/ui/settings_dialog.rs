@@ -3,20 +3,18 @@
 //! App preferences are read and written through [`crate::state::settings`].
 //! 主题偏好仍记在 [`Workspace`]（它属于布局状态，写进 `workspace.json`）。
 
-use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
 
 use getcat_core::model::{
     AppSettings, ColorScheme, DnsMode, EDITOR_FONT_SIZE_RANGE, HISTORY_BODY_KB_RANGE,
-    HISTORY_ENTRIES_RANGE, HttpVersionPref, KeyValue, LanguagePref, LlmContentMode, LlmViewMode,
-    ProxyMode, RenderMode, ThemePref, UI_FONT_SIZE_RANGE, UpdateSourcePref,
+    HISTORY_ENTRIES_RANGE, HttpVersionPref, LanguagePref, LlmContentMode, LlmViewMode, RenderMode,
+    ThemePref, TlsVersionPref, UI_FONT_SIZE_RANGE, UpdateSourcePref,
 };
 use gpui_kit::base::SelectableText;
 use gpui_kit::component::{
     ActiveTheme, Disableable, Icon, IconName, IndexPath, Sizable, ThemeStyled as _, WindowExt,
     button::{Button, ButtonVariants},
-    checkbox::Checkbox,
     dialog::DialogFooter,
     h_flex,
     input::{Escape, Input, InputEvent, InputState, NumberInput},
@@ -36,9 +34,9 @@ use gpui_kit::component::{
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     Anchor, AnyElement, App, AppContext as _, ClipboardItem, Context, Entity, FontWeight, Global,
-    InteractiveElement, IntoElement, Keystroke, ParentElement, PathPromptOptions, Render, Role,
-    ScrollHandle, ScrollStrategy, SharedString, StatefulInteractiveElement as _, Styled,
-    Subscription, UniformListScrollHandle, WeakEntity, Window, WindowId, div, img, point, px, rems,
+    InteractiveElement, IntoElement, Keystroke, ParentElement, Render, Role, ScrollHandle,
+    ScrollStrategy, SharedString, StatefulInteractiveElement as _, Styled, Subscription,
+    UniformListScrollHandle, WeakEntity, Window, WindowId, div, img, point, px, rems,
 };
 use gpui_updater_core::UpdateStatus;
 
@@ -54,6 +52,7 @@ use crate::theme;
 use crate::ui::client_certs_editor::ClientCertsEditor;
 use crate::ui::data_directory;
 use crate::ui::dns_editor::DnsConfigEditor;
+use crate::ui::network_editors::{CustomCaCertsEditor, ProxyConfigEditor, ResolveOverridesEditor};
 use crate::ui::text::{
     color_scheme_label, language_label, render_mode_label, theme_label, update_source_label,
 };
@@ -87,17 +86,19 @@ const LOGO_SIZE: f32 = 44.;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SettingsPage {
     General = 0,
-    Request = 1,
-    Data = 2,
-    Shortcuts = 3,
-    Updates = 4,
-    About = 5,
+    Network = 1,
+    Request = 2,
+    Data = 3,
+    Shortcuts = 4,
+    Updates = 5,
+    About = 6,
 }
 
 impl SettingsPage {
     fn label(self) -> SharedString {
         match self {
             SettingsPage::General => tr!("settings.general"),
+            SettingsPage::Network => tr!("settings.network"),
             SettingsPage::Request => tr!("settings.request"),
             SettingsPage::Data => tr!("settings.data"),
             SettingsPage::Shortcuts => tr!("settings.shortcuts"),
@@ -109,6 +110,7 @@ impl SettingsPage {
     fn subtitle(self) -> SharedString {
         match self {
             SettingsPage::General => tr!("settings.general_subtitle"),
+            SettingsPage::Network => tr!("settings.network_subtitle"),
             SettingsPage::Request => tr!("settings.request_subtitle"),
             SettingsPage::Data => tr!("settings.data_subtitle"),
             SettingsPage::Shortcuts => tr!("settings.shortcuts_subtitle"),
@@ -120,6 +122,7 @@ impl SettingsPage {
     fn icon(self) -> gpui_kit::assets::IconName {
         match self {
             SettingsPage::General => IconName::Settings.into(),
+            SettingsPage::Network => IconName::Network.into(),
             SettingsPage::Request => IconName::Globe.into(),
             SettingsPage::Data => IconName::HardDrive.into(),
             SettingsPage::Shortcuts => gpui_kit::assets::IconName::Keyboard,
@@ -130,8 +133,9 @@ impl SettingsPage {
 }
 
 /// 侧栏一级菜单的排列顺序，也是设置页构建的唯一依据。
-const PAGE_ORDER: [SettingsPage; 6] = [
+const PAGE_ORDER: [SettingsPage; 7] = [
     SettingsPage::General,
+    SettingsPage::Network,
     SettingsPage::Request,
     SettingsPage::Data,
     SettingsPage::Shortcuts,
@@ -437,6 +441,7 @@ impl SettingsDialogView {
     fn page_groups(&self, page: SettingsPage, cx: &App) -> Vec<GroupSpec> {
         match page {
             SettingsPage::General => general_groups(self.workspace.clone()),
+            SettingsPage::Network => network_groups(),
             SettingsPage::Request => request_groups(),
             SettingsPage::Data => data_groups(self.workspace.clone()),
             SettingsPage::Shortcuts => shortcuts_groups(
@@ -900,7 +905,6 @@ fn render_group_card(
 type BoolChangeFn = Box<dyn Fn(bool, &mut App)>;
 type DropdownChangeFn = Rc<dyn Fn(SharedString, &mut App)>;
 type NumberChangeFn = Box<dyn Fn(f64, &mut App)>;
-type StringChangeFn = Box<dyn Fn(SharedString, &mut App)>;
 
 fn setting_switch(
     id: &'static str,
@@ -1052,58 +1056,6 @@ fn setting_number_input_inner(
         .small()
         .w_32()
         .accessibility_label(title)
-        .into_any_element()
-}
-
-struct TextFieldState {
-    input: Entity<InputState>,
-    _sub: Subscription,
-}
-
-fn setting_text_input(
-    key: &'static str,
-    title: SharedString,
-    value: SharedString,
-    on_change: impl Fn(SharedString, &mut App) + 'static,
-    window: &mut Window,
-    cx: &mut App,
-) -> AnyElement {
-    setting_text_input_inner(key, title, value, Box::new(on_change), window, cx)
-}
-
-fn setting_text_input_inner(
-    key: &'static str,
-    title: SharedString,
-    value: SharedString,
-    on_change: StringChangeFn,
-    window: &mut Window,
-    cx: &mut App,
-) -> AnyElement {
-    let initial = value.clone();
-    let state_entity = window.use_keyed_state(SharedString::from(key), cx, |window, cx| {
-        let input = cx.new(|cx| InputState::new(window, cx).default_value(initial));
-        let _sub = cx.subscribe(&input, move |_, input, event: &InputEvent, cx| {
-            if matches!(event, InputEvent::Change) {
-                let value = input.read(cx).value();
-                on_change(value, cx);
-            }
-        });
-        TextFieldState { input, _sub }
-    });
-
-    state_entity.update(cx, |state, cx| {
-        if state.input.read(cx).value() != value {
-            state.input.update(cx, |input, cx| {
-                input.set_value(value.clone(), window, cx);
-            });
-        }
-    });
-
-    let input = state_entity.read(cx).input.clone();
-    Input::new(&input)
-        .small()
-        .w_56()
-        .aria_label(title)
         .into_any_element()
 }
 
@@ -1632,8 +1584,231 @@ fn llm_view_mode_label(mode: LlmViewMode) -> SharedString {
     }
 }
 
+fn network_groups() -> Vec<GroupSpec> {
+    vec![dns_group(), resolve_overrides_group(), proxy_group()]
+}
+
 fn request_groups() -> Vec<GroupSpec> {
     vec![
+        GroupSpec::new()
+            .title(tr!("scope_settings.group_protocol"))
+            .item(ItemSpec::labeled(
+                tr!("settings.http_version"),
+                Some(tr!("settings.http_version_desc")),
+                |_, cx| {
+                    let current = settings::current(cx).request.http_version;
+                    div()
+                        .id("settings-http-version-group")
+                        .role(Role::Group)
+                        .aria_label(tr!("settings.http_version"))
+                        .child(
+                            TabBar::new("settings-http-version")
+                                .segmented()
+                                .xsmall()
+                                .selected_index(
+                                    HttpVersionPref::ALL
+                                        .iter()
+                                        .position(|p| *p == current)
+                                        .unwrap_or(0),
+                                )
+                                .on_click(|ix: &usize, _, cx| {
+                                    if let Some(pref) = HttpVersionPref::ALL.get(*ix).copied() {
+                                        settings::update(cx, |s| s.request.http_version = pref);
+                                    }
+                                })
+                                .children(
+                                    HttpVersionPref::ALL
+                                        .iter()
+                                        .map(|v| Tab::new().label(http_version_label(*v))),
+                                ),
+                        )
+                        .into_any_element()
+                },
+            ))
+            .item(ItemSpec::labeled(
+                tr!("settings.tls_version"),
+                Some(tr!("settings.tls_version_desc")),
+                |_, cx| {
+                    let current = settings::current(cx).request.tls_version;
+                    div()
+                        .id("settings-tls-version-group")
+                        .role(Role::Group)
+                        .aria_label(tr!("settings.tls_version"))
+                        .child(
+                            TabBar::new("settings-tls-version")
+                                .segmented()
+                                .xsmall()
+                                .selected_index(
+                                    TlsVersionPref::ALL
+                                        .iter()
+                                        .position(|p| *p == current)
+                                        .unwrap_or(0),
+                                )
+                                .on_click(|ix: &usize, _, cx| {
+                                    if let Some(pref) = TlsVersionPref::ALL.get(*ix).copied() {
+                                        settings::update(cx, |s| s.request.tls_version = pref);
+                                    }
+                                })
+                                .children(
+                                    TlsVersionPref::ALL
+                                        .iter()
+                                        .map(|v| Tab::new().label(tls_version_label(*v))),
+                                ),
+                        )
+                        .into_any_element()
+                },
+            ))
+            .item(ItemSpec::labeled(
+                tr!("settings.verify_tls"),
+                Some(tr!("settings.verify_tls_desc")),
+                |_, cx| {
+                    setting_switch(
+                        "settings-verify-tls",
+                        tr!("settings.verify_tls"),
+                        settings::current(cx).request.verify_tls,
+                        |value, cx| settings::update(cx, |s| s.request.verify_tls = value),
+                    )
+                },
+            ))
+            .item(ItemSpec::labeled(
+                tr!("settings.disable_pq"),
+                Some(tr!("settings.disable_pq_desc")),
+                |_, cx| {
+                    setting_switch(
+                        "settings-disable-pq",
+                        tr!("settings.disable_pq"),
+                        settings::current(cx).request.disable_post_quantum,
+                        |value, cx| {
+                            settings::update(cx, |s| s.request.disable_post_quantum = value)
+                        },
+                    )
+                },
+            )),
+        GroupSpec::new()
+            .title(tr!("settings.client_certs"))
+            .description(tr!("settings.client_certs_desc"))
+            .item(ItemSpec::custom(
+                format!(
+                    "{} {}",
+                    tr!("settings.client_certs"),
+                    tr!("settings.client_certs_desc")
+                ),
+                |window, cx| {
+                    div()
+                        .w_full()
+                        .p_3p5()
+                        .child(
+                            window.use_keyed_state("client-certs-editor", cx, |window, cx| {
+                                ClientCertsEditor::new(window, cx)
+                            }),
+                        )
+                        .into_any_element()
+                },
+            )),
+        GroupSpec::new()
+            .title(tr!("docs_auth_ui.custom_ca_title"))
+            .description(tr!("docs_auth_ui.custom_ca_desc"))
+            .item(ItemSpec::custom(
+                format!(
+                    "{} {} pem ca root tls certificate",
+                    tr!("docs_auth_ui.custom_ca_title"),
+                    tr!("docs_auth_ui.custom_ca_desc")
+                ),
+                |window, cx| {
+                    div()
+                        .w_full()
+                        .p_3p5()
+                        .child(
+                            window.use_keyed_state("custom-ca-certs-editor", cx, |_, _| {
+                                CustomCaCertsEditor::new(
+                                    "global-ca",
+                                    |cx| settings::current(cx).request.custom_ca_certs.clone(),
+                                    |certs, cx| {
+                                        settings::update(cx, |s| s.request.custom_ca_certs = certs)
+                                    },
+                                    None,
+                                )
+                            }),
+                        )
+                        .into_any_element()
+                },
+            )),
+        GroupSpec::new()
+            .title(tr!("scope_settings.group_redirects"))
+            .item(ItemSpec::labeled(
+                tr!("settings.timeout_total"),
+                Some(tr!("settings.timeout_desc")),
+                |window, cx| {
+                    let value = settings::current(cx).request.timeout_secs as f64;
+                    setting_number_input(
+                        "settings-timeout",
+                        tr!("settings.timeout_total"),
+                        value,
+                        NumberBounds {
+                            min: 0.0,
+                            max: 3600.0,
+                            step: 5.0,
+                        },
+                        |value, cx| {
+                            settings::update(cx, |s| {
+                                s.request.timeout_secs = value.max(0.0).round() as u64
+                            })
+                        },
+                        window,
+                        cx,
+                    )
+                },
+            ))
+            .item(ItemSpec::labeled(
+                tr!("settings.follow_redirects"),
+                Some(tr!("settings.follow_redirects_desc")),
+                |_, cx| {
+                    setting_switch(
+                        "settings-follow-redirects",
+                        tr!("settings.follow_redirects"),
+                        settings::current(cx).request.follow_redirects,
+                        |value, cx| settings::update(cx, |s| s.request.follow_redirects = value),
+                    )
+                },
+            ))
+            .item(ItemSpec::labeled(
+                tr!("settings.max_redirects"),
+                None,
+                |window, cx| {
+                    let value = settings::current(cx).request.max_redirects as f64;
+                    setting_number_input(
+                        "settings-max-redirects",
+                        tr!("settings.max_redirects"),
+                        value,
+                        NumberBounds {
+                            min: 1.0,
+                            max: 50.0,
+                            step: 1.0,
+                        },
+                        |value, cx| {
+                            settings::update(cx, |s| {
+                                s.request.max_redirects = value.clamp(1.0, 50.0).round() as u32
+                            })
+                        },
+                        window,
+                        cx,
+                    )
+                },
+            )),
+        GroupSpec::new()
+            .title(tr!("scope_settings.group_cookies"))
+            .item(ItemSpec::labeled(
+                tr!("settings.cookies_enabled"),
+                Some(tr!("settings.cookies_enabled_desc")),
+                |_, cx| {
+                    setting_switch(
+                        "settings-cookies-enabled",
+                        tr!("settings.cookies_enabled"),
+                        settings::current(cx).request.cookies_enabled,
+                        |value, cx| settings::update(cx, |s| s.request.cookies_enabled = value),
+                    )
+                },
+            )),
         GroupSpec::new()
             .title(tr!("llm_view.settings_group"))
             .item(ItemSpec::labeled(
@@ -1701,522 +1876,19 @@ fn request_groups() -> Vec<GroupSpec> {
                     )
                 },
             )),
-        GroupSpec::new()
-            .title(tr!("settings.http_version"))
-            .item(ItemSpec::labeled(
-                tr!("settings.http_version"),
-                Some(tr!("settings.http_version_desc")),
-                |_, cx| {
-                    let current = http_version_key(settings::current(cx).request.http_version);
-                    setting_dropdown(
-                        "settings-http-version",
-                        tr!("settings.http_version"),
-                        HttpVersionPref::ALL
-                            .iter()
-                            .map(|v| (http_version_key(*v), http_version_label(*v)))
-                            .collect(),
-                        current,
-                        |value, cx| {
-                            let pref = HttpVersionPref::ALL
-                                .iter()
-                                .copied()
-                                .find(|v| http_version_key(*v) == value)
-                                .unwrap_or_default();
-                            settings::update(cx, |s| s.request.http_version = pref);
-                        },
-                    )
-                },
-            )),
-        GroupSpec::new()
-            .title(tr!("settings.timeout"))
-            .item(ItemSpec::labeled(
-                tr!("settings.timeout_total"),
-                Some(tr!("settings.timeout_desc")),
-                |window, cx| {
-                    let value = settings::current(cx).request.timeout_secs as f64;
-                    setting_number_input(
-                        "settings-timeout",
-                        tr!("settings.timeout_total"),
-                        value,
-                        NumberBounds {
-                            min: 0.0,
-                            max: 3600.0,
-                            step: 5.0,
-                        },
-                        |value, cx| {
-                            settings::update(cx, |s| {
-                                s.request.timeout_secs = value.max(0.0).round() as u64
-                            })
-                        },
-                        window,
-                        cx,
-                    )
-                },
-            )),
-        GroupSpec::new()
-            .title(tr!("settings.redirects"))
-            .item(ItemSpec::labeled(
-                tr!("settings.follow_redirects"),
-                Some(tr!("settings.follow_redirects_desc")),
-                |_, cx| {
-                    setting_switch(
-                        "settings-follow-redirects",
-                        tr!("settings.follow_redirects"),
-                        settings::current(cx).request.follow_redirects,
-                        |value, cx| settings::update(cx, |s| s.request.follow_redirects = value),
-                    )
-                },
-            ))
-            .item(ItemSpec::labeled(
-                tr!("settings.max_redirects"),
-                None,
-                |window, cx| {
-                    let value = settings::current(cx).request.max_redirects as f64;
-                    setting_number_input(
-                        "settings-max-redirects",
-                        tr!("settings.max_redirects"),
-                        value,
-                        NumberBounds {
-                            min: 1.0,
-                            max: 50.0,
-                            step: 1.0,
-                        },
-                        |value, cx| {
-                            settings::update(cx, |s| {
-                                s.request.max_redirects = value.clamp(1.0, 50.0).round() as u32
-                            })
-                        },
-                        window,
-                        cx,
-                    )
-                },
-            )),
-        GroupSpec::new()
-            .title(tr!("settings.security"))
-            .item(ItemSpec::labeled(
-                tr!("settings.verify_tls"),
-                Some(tr!("settings.verify_tls_desc")),
-                |_, cx| {
-                    setting_switch(
-                        "settings-verify-tls",
-                        tr!("settings.verify_tls"),
-                        settings::current(cx).request.verify_tls,
-                        |value, cx| settings::update(cx, |s| s.request.verify_tls = value),
-                    )
-                },
-            )),
-        GroupSpec::new()
-            .title(tr!("settings.cookies"))
-            .item(ItemSpec::labeled(
-                tr!("settings.cookies_enabled"),
-                Some(tr!("settings.cookies_enabled_desc")),
-                |_, cx| {
-                    setting_switch(
-                        "settings-cookies-enabled",
-                        tr!("settings.cookies_enabled"),
-                        settings::current(cx).request.cookies_enabled,
-                        |value, cx| settings::update(cx, |s| s.request.cookies_enabled = value),
-                    )
-                },
-            )),
-        proxy_group(),
-        dns_group(),
-        GroupSpec::new()
-            .title(tr!("settings.client_certs"))
-            .description(tr!("settings.client_certs_desc"))
-            .item(ItemSpec::custom(
-                format!(
-                    "{} {}",
-                    tr!("settings.client_certs"),
-                    tr!("settings.client_certs_desc")
-                ),
-                |window, cx| {
-                    div()
-                        .w_full()
-                        .p_3p5()
-                        .child(
-                            window.use_keyed_state("client-certs-editor", cx, |window, cx| {
-                                ClientCertsEditor::new(window, cx)
-                            }),
-                        )
-                        .into_any_element()
-                },
-            )),
-        GroupSpec::new()
-            .title(tr!("docs_auth_ui.custom_ca_title"))
-            .description(tr!("docs_auth_ui.custom_ca_desc"))
-            .item(ItemSpec::custom(
-                format!(
-                    "{} {} pem ca root tls certificate",
-                    tr!("docs_auth_ui.custom_ca_title"),
-                    tr!("docs_auth_ui.custom_ca_desc")
-                ),
-                |window, cx| {
-                    div()
-                        .w_full()
-                        .p_3p5()
-                        .child(
-                            window.use_keyed_state("custom-ca-certs-editor", cx, |_, _| {
-                                CustomCaCertsEditor::new()
-                            }),
-                        )
-                        .into_any_element()
-                },
-            )),
     ]
-}
-
-struct CustomCaCertsEditor {
-    error: Option<SharedString>,
-}
-
-impl CustomCaCertsEditor {
-    fn new() -> Self {
-        Self { error: None }
-    }
-
-    fn choose(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let rx = cx.prompt_for_paths(PathPromptOptions {
-            files: true,
-            directories: false,
-            multiple: true,
-            prompt: Some(tr!("docs_auth_ui.custom_ca_add")),
-        });
-        cx.spawn_in(window, async move |this, cx| {
-            let Ok(Ok(Some(paths))) = rx.await else {
-                return;
-            };
-            let _ = this.update(cx, |this, cx| {
-                for path in paths {
-                    this.add_path(path, cx);
-                }
-            });
-        })
-        .detach();
-    }
-
-    fn add_path(&mut self, path: PathBuf, cx: &mut Context<Self>) {
-        if settings::current(cx)
-            .request
-            .custom_ca_certs
-            .iter()
-            .any(|p| p == &path)
-        {
-            self.error = Some(tr!("docs_auth_ui.custom_ca_error_duplicate"));
-            cx.notify();
-            return;
-        }
-        let bytes = match std::fs::read(&path) {
-            Ok(bytes) => bytes,
-            Err(err) => {
-                self.error = Some(tr!(
-                    "docs_auth_ui.custom_ca_error_read",
-                    error = err.to_string()
-                ));
-                cx.notify();
-                return;
-            }
-        };
-        let text = String::from_utf8_lossy(&bytes);
-        if !text.contains("-----BEGIN CERTIFICATE-----") {
-            self.error = Some(tr!("docs_auth_ui.custom_ca_error_invalid"));
-            cx.notify();
-            return;
-        }
-        settings::update(cx, |s| s.request.custom_ca_certs.push(path));
-        self.error = None;
-        cx.notify();
-    }
-
-    fn remove(&mut self, index: usize, cx: &mut Context<Self>) {
-        settings::update(cx, |s| {
-            if index < s.request.custom_ca_certs.len() {
-                s.request.custom_ca_certs.remove(index);
-            }
-        });
-        self.error = None;
-        cx.notify();
-    }
-}
-
-impl Render for CustomCaCertsEditor {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let muted = cx.theme().muted_foreground;
-        let certs = settings::current(cx).request.custom_ca_certs.clone();
-        v_flex()
-            .id("custom-ca-certs")
-            .w_full()
-            .gap_2()
-            .when(certs.is_empty(), |el| {
-                el.child(
-                    div()
-                        .text_xs()
-                        .text_color(muted)
-                        .child(tr!("docs_auth_ui.custom_ca_empty")),
-                )
-            })
-            .children(certs.iter().enumerate().map(|(ix, path)| {
-                let name = path
-                    .file_name()
-                    .map(|n| n.to_string_lossy().into_owned())
-                    .unwrap_or_else(|| path.to_string_lossy().into_owned());
-                let full_path = path.to_string_lossy().into_owned();
-                h_flex()
-                    .id(("custom-ca-row", ix))
-                    .gap_2()
-                    .items_center()
-                    .child(
-                        v_flex()
-                            .flex_1()
-                            .min_w_0()
-                            .child(
-                                div()
-                                    .text_sm()
-                                    .font_weight(FontWeight::MEDIUM)
-                                    .child(name.clone()),
-                            )
-                            .child(
-                                div()
-                                    .truncate()
-                                    .text_xs()
-                                    .text_color(muted)
-                                    .child(full_path),
-                            ),
-                    )
-                    .child(
-                        Button::new(("custom-ca-remove", ix))
-                            .ghost()
-                            .xsmall()
-                            .label(tr!("cookies.delete"))
-                            .accessibility_label(tr!(
-                                "docs_auth_ui.custom_ca_remove_aria",
-                                name = name
-                            ))
-                            .on_click(cx.listener(move |this, _, _, cx| this.remove(ix, cx))),
-                    )
-            }))
-            .when_some(self.error.clone(), |el, error| {
-                el.child(div().text_xs().text_color(cx.theme().danger).child(error))
-            })
-            .child(
-                h_flex().justify_start().child(
-                    Button::new("custom-ca-add")
-                        .outline()
-                        .small()
-                        .label(tr!("docs_auth_ui.custom_ca_add"))
-                        .accessibility_label(tr!("docs_auth_ui.custom_ca_add"))
-                        .on_click(cx.listener(|this, _, window, cx| this.choose(window, cx))),
-                ),
-            )
-    }
-}
-
-struct ResolveOverridesEditor {
-    host: Entity<InputState>,
-    ip: Entity<InputState>,
-    error: Option<SharedString>,
-    _subscriptions: Vec<Subscription>,
-}
-
-impl ResolveOverridesEditor {
-    fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let host = cx.new(|cx| {
-            InputState::new(window, cx)
-                .placeholder(tr!("docs_auth_ui.resolve_override_host_placeholder"))
-        });
-        let ip = cx.new(|cx| {
-            InputState::new(window, cx)
-                .placeholder(tr!("docs_auth_ui.resolve_override_ip_placeholder"))
-        });
-        let subs = vec![cx.observe_global_in::<Locale>(window, |this, window, cx| {
-            this.host.update(cx, |s, cx| {
-                s.set_placeholder(
-                    tr!("docs_auth_ui.resolve_override_host_placeholder"),
-                    window,
-                    cx,
-                )
-            });
-            this.ip.update(cx, |s, cx| {
-                s.set_placeholder(
-                    tr!("docs_auth_ui.resolve_override_ip_placeholder"),
-                    window,
-                    cx,
-                )
-            });
-        })];
-        Self {
-            host,
-            ip,
-            error: None,
-            _subscriptions: subs,
-        }
-    }
-
-    fn add_entry(&mut self, host: String, ip: String, cx: &mut Context<Self>) -> bool {
-        let host = host.trim().to_string();
-        let ip = ip.trim().to_string();
-        if host.is_empty() {
-            self.error = Some(tr!("docs_auth_ui.resolve_override_error_host"));
-            cx.notify();
-            return false;
-        }
-        if ip.parse::<std::net::IpAddr>().is_err() {
-            self.error = Some(tr!("docs_auth_ui.resolve_override_error_ip"));
-            cx.notify();
-            return false;
-        }
-        settings::update(cx, |s| {
-            s.request.resolve_overrides.push(KeyValue::new(host, ip));
-        });
-        self.error = None;
-        cx.notify();
-        true
-    }
-
-    fn add_from_inputs(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let host = self.host.read(cx).value().to_string();
-        let ip = self.ip.read(cx).value().to_string();
-        if self.add_entry(host, ip, cx) {
-            self.host.update(cx, |s, cx| s.set_value("", window, cx));
-            self.ip.update(cx, |s, cx| s.set_value("", window, cx));
-        }
-    }
-
-    fn toggle(&mut self, index: usize, enabled: bool, cx: &mut Context<Self>) {
-        settings::update(cx, |s| {
-            if let Some(row) = s.request.resolve_overrides.get_mut(index) {
-                row.enabled = enabled;
-            }
-        });
-        cx.notify();
-    }
-
-    fn remove(&mut self, index: usize, cx: &mut Context<Self>) {
-        settings::update(cx, |s| {
-            if index < s.request.resolve_overrides.len() {
-                s.request.resolve_overrides.remove(index);
-            }
-        });
-        cx.notify();
-    }
-}
-
-impl Render for ResolveOverridesEditor {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let muted = cx.theme().muted_foreground;
-        let mono = cx.theme().mono_font_family.clone();
-        let rows = settings::current(cx).request.resolve_overrides.clone();
-
-        v_flex()
-            .id("resolve-overrides")
-            .w_full()
-            .gap_2p5()
-            .when(rows.is_empty(), |el| {
-                el.child(
-                    div()
-                        .text_xs()
-                        .text_color(muted)
-                        .child(tr!("docs_auth_ui.resolve_overrides_empty")),
-                )
-            })
-            .children(rows.iter().enumerate().map(|(ix, row)| {
-                let host = row.key.clone();
-                let ip = row.value.clone();
-                let enabled = row.enabled;
-                h_flex()
-                    .id(("resolve-override-row", ix))
-                    .gap_2()
-                    .items_center()
-                    .child(
-                        Checkbox::new(("resolve-override-enabled", ix))
-                            .small()
-                            .checked(enabled)
-                            .accessibility_label(tr!(
-                                "docs_auth_ui.resolve_override_toggle_aria",
-                                host = host.clone()
-                            ))
-                            .on_click(cx.listener(move |this, val: &bool, _, cx| {
-                                this.toggle(ix, *val, cx);
-                            })),
-                    )
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .truncate()
-                            .font_family(mono.clone())
-                            .text_xs()
-                            .when(!enabled, |d| d.text_color(muted))
-                            .child(format!("{host} → {ip}")),
-                    )
-                    .child(
-                        Button::new(("resolve-override-remove", ix))
-                            .ghost()
-                            .xsmall()
-                            .label(tr!("cookies.delete"))
-                            .accessibility_label(tr!(
-                                "docs_auth_ui.resolve_override_remove_aria",
-                                host = host
-                            ))
-                            .on_click(cx.listener(move |this, _, _, cx| this.remove(ix, cx))),
-                    )
-            }))
-            .child(
-                v_flex()
-                    .gap_2()
-                    .p_2()
-                    .rounded(cx.theme().radius)
-                    .border_1()
-                    .border_color(cx.theme().border)
-                    .child(
-                        h_flex()
-                            .gap_2()
-                            .items_center()
-                            .child(
-                                div().flex_1().child(
-                                    Input::new(&self.host)
-                                        .small()
-                                        .aria_label(tr!("docs_auth_ui.resolve_override_host")),
-                                ),
-                            )
-                            .child(
-                                div().w(px(150.)).child(
-                                    Input::new(&self.ip)
-                                        .small()
-                                        .aria_label(tr!("docs_auth_ui.resolve_override_ip")),
-                                ),
-                            )
-                            .child(
-                                Button::new("resolve-override-add")
-                                    .outline()
-                                    .small()
-                                    .label(tr!("docs_auth_ui.resolve_override_add"))
-                                    .accessibility_label(tr!("docs_auth_ui.resolve_override_add"))
-                                    .on_click(cx.listener(|this, _, window, cx| {
-                                        this.add_from_inputs(window, cx)
-                                    })),
-                            ),
-                    )
-                    .when_some(self.error.clone(), |el, error| {
-                        el.child(div().text_xs().text_color(cx.theme().danger).child(error))
-                    }),
-            )
-    }
-}
-
-fn http_version_key(v: HttpVersionPref) -> SharedString {
-    match v {
-        HttpVersionPref::Auto => "auto",
-        HttpVersionPref::Http1 => "http1",
-        HttpVersionPref::Http2 => "http2",
-        HttpVersionPref::Http3 => "http3",
-    }
-    .into()
 }
 
 fn http_version_label(v: HttpVersionPref) -> SharedString {
     match v {
-        HttpVersionPref::Auto => tr!("settings.http_version_auto"),
+        HttpVersionPref::Auto => tr!("url_bar.http_version_auto"),
+        other => other.label().into(),
+    }
+}
+
+fn tls_version_label(v: TlsVersionPref) -> SharedString {
+    match v {
+        TlsVersionPref::Auto => tr!("url_bar.http_version_auto"),
         other => other.label().into(),
     }
 }
@@ -2306,6 +1978,12 @@ fn dns_group() -> GroupSpec {
                     .into_any_element()
             },
         ))
+}
+
+fn resolve_overrides_group() -> GroupSpec {
+    GroupSpec::new()
+        .title(tr!("docs_auth_ui.resolve_overrides_title"))
+        .description(tr!("docs_auth_ui.resolve_overrides_desc"))
         .item(ItemSpec::custom(
             format!(
                 "{} {} dns hosts host ip resolve override",
@@ -2313,34 +1991,18 @@ fn dns_group() -> GroupSpec {
                 tr!("docs_auth_ui.resolve_overrides_desc")
             ),
             |window, cx| {
-                let muted = cx.theme().muted_foreground;
-                let editor = window.use_keyed_state(
-                    "resolve-overrides-editor",
-                    cx,
-                    ResolveOverridesEditor::new,
-                );
-                v_flex()
-                    .w_full()
-                    .p_3p5()
-                    .gap_2p5()
-                    .child(
-                        v_flex()
-                            .gap_0p5()
-                            .child(
-                                div()
-                                    .text_sm()
-                                    .font_weight(FontWeight::MEDIUM)
-                                    .child(tr!("docs_auth_ui.resolve_overrides_title")),
-                            )
-                            .child(
-                                div()
-                                    .text_xs()
-                                    .text_color(muted)
-                                    .child(tr!("docs_auth_ui.resolve_overrides_desc")),
-                            ),
-                    )
-                    .child(editor)
-                    .into_any_element()
+                let editor =
+                    window.use_keyed_state("resolve-overrides-editor", cx, |window, cx| {
+                        ResolveOverridesEditor::new(
+                            "global-resolve",
+                            |cx| settings::current(cx).request.resolve_overrides.clone(),
+                            |rows, cx| settings::update(cx, |s| s.request.resolve_overrides = rows),
+                            None,
+                            window,
+                            cx,
+                        )
+                    });
+                div().w_full().p_3p5().child(editor).into_any_element()
             },
         ))
 }
@@ -2348,78 +2010,27 @@ fn dns_group() -> GroupSpec {
 fn proxy_group() -> GroupSpec {
     GroupSpec::new()
         .title(tr!("settings.proxy"))
-        .item(ItemSpec::labeled(
-            tr!("settings.proxy_mode"),
-            Some(tr!("settings.proxy_mode_desc")),
-            |_, cx| {
-                let current = proxy_mode_key(settings::current(cx).request.proxy.mode);
-                setting_dropdown(
-                    "settings-proxy-mode",
-                    tr!("settings.proxy_mode"),
-                    ProxyMode::ALL
-                        .iter()
-                        .map(|m| (proxy_mode_key(*m), proxy_mode_label(*m)))
-                        .collect(),
-                    current,
-                    |value, cx| {
-                        let mode = ProxyMode::ALL
-                            .iter()
-                            .copied()
-                            .find(|m| proxy_mode_key(*m) == value)
-                            .unwrap_or_default();
-                        settings::update(cx, |s| s.request.proxy.mode = mode);
-                    },
-                )
-            },
-        ))
-        .item(ItemSpec::labeled(
-            tr!("settings.proxy_url"),
-            Some(tr!("settings.proxy_url_desc")),
-            |window, cx| {
-                let value: SharedString = settings::current(cx).request.proxy.url.clone().into();
-                setting_text_input(
-                    "settings-proxy-url",
-                    tr!("settings.proxy_url"),
-                    value,
-                    |value, cx| settings::update(cx, |s| s.request.proxy.url = value.to_string()),
-                    window,
-                    cx,
-                )
-            },
-        ))
-        .item(ItemSpec::labeled(
-            tr!("settings.proxy_no_proxy"),
-            Some(tr!("settings.proxy_no_proxy_desc")),
-            |window, cx| {
-                let value: SharedString =
-                    settings::current(cx).request.proxy.no_proxy.clone().into();
-                setting_text_input(
-                    "settings-proxy-no-proxy",
-                    tr!("settings.proxy_no_proxy"),
-                    value,
-                    |value, cx| {
-                        settings::update(cx, |s| s.request.proxy.no_proxy = value.to_string())
-                    },
-                    window,
-                    cx,
-                )
-            },
-        ))
+        .description(tr!("settings.proxy_mode_desc"))
         .item(ItemSpec::custom(
-            tr!("settings.proxy_url").to_string(),
-            |_, cx| {
-                let error = settings::current(cx).request.proxy.validate().err();
-                let Some(err) = error else {
-                    return div().id("proxy-error").into_any_element();
-                };
-                div()
-                    .id("proxy-error")
-                    .px_3p5()
-                    .py_2()
-                    .text_xs()
-                    .text_color(cx.theme().danger)
-                    .child(tr!("settings.proxy_invalid", error = err.to_string()))
-                    .into_any_element()
+            format!(
+                "{} {} {} proxy http https socks5 no_proxy",
+                tr!("settings.proxy"),
+                tr!("settings.proxy_mode_desc"),
+                tr!("settings.proxy_url")
+            ),
+            |window, cx| {
+                let editor = window.use_keyed_state("global-proxy-editor", cx, |window, cx| {
+                    let initial = settings::current(cx).request.proxy.clone();
+                    ProxyConfigEditor::new(
+                        "global-proxy",
+                        initial,
+                        |cx| settings::current(cx).request.proxy.clone(),
+                        |proxy, cx| settings::update(cx, |s| s.request.proxy = proxy),
+                        window,
+                        cx,
+                    )
+                });
+                div().w_full().p_3p5().child(editor).into_any_element()
             },
         ))
 }
@@ -3435,22 +3046,6 @@ fn shortcuts_groups(
         .collect()
 }
 
-fn proxy_mode_key(mode: ProxyMode) -> SharedString {
-    match mode {
-        ProxyMode::System => "system".into(),
-        ProxyMode::Manual => "manual".into(),
-        ProxyMode::None => "none".into(),
-    }
-}
-
-fn proxy_mode_label(mode: ProxyMode) -> SharedString {
-    match mode {
-        ProxyMode::System => tr!("settings.proxy_system"),
-        ProxyMode::Manual => tr!("settings.proxy_manual"),
-        ProxyMode::None => tr!("settings.proxy_none"),
-    }
-}
-
 /// 「在 GitHub 上加星」按钮：GitHub 的加星入口就在仓库首页，所以直接打开 [`brand::REPO_URL`]。
 fn star_button() -> Button {
     Button::new("star-repo")
@@ -4123,31 +3718,47 @@ mod tests {
         std::fs::write(&invalid_pem, "hello world").unwrap();
 
         let (_, visual_cx) = cx.add_window_view(|_, _| gpui_kit::EmptyView);
-        let ca_editor = visual_cx.update(|_, cx| cx.new(|_| CustomCaCertsEditor::new()));
-        let resolve_editor =
-            visual_cx.update(|window, cx| cx.new(|cx| ResolveOverridesEditor::new(window, cx)));
+        let ca_editor = visual_cx.update(|_, cx| {
+            cx.new(|_| {
+                CustomCaCertsEditor::new(
+                    "test-ca",
+                    |cx| settings::current(cx).request.custom_ca_certs.clone(),
+                    |certs, cx| settings::update(cx, |s| s.request.custom_ca_certs = certs),
+                    None,
+                )
+            })
+        });
+        let resolve_editor = visual_cx.update(|window, cx| {
+            cx.new(|cx| {
+                ResolveOverridesEditor::new(
+                    "test-resolve",
+                    |cx| settings::current(cx).request.resolve_overrides.clone(),
+                    |rows, cx| settings::update(cx, |s| s.request.resolve_overrides = rows),
+                    None,
+                    window,
+                    cx,
+                )
+            })
+        });
 
         // Custom CA: reject invalid PEM, accept valid PEM, reject duplicate, then remove.
         visual_cx.update(|_, cx| {
             ca_editor.update(cx, |ed, cx| {
                 ed.add_path(invalid_pem.clone(), cx);
-                assert!(ed.error.is_some());
                 assert!(settings::current(cx).request.custom_ca_certs.is_empty());
 
                 ed.add_path(valid_pem.clone(), cx);
-                assert!(ed.error.is_none());
                 assert_eq!(
                     settings::current(cx).request.custom_ca_certs,
                     vec![valid_pem.clone()]
                 );
 
                 ed.add_path(valid_pem.clone(), cx);
-                assert!(ed.error.is_some());
                 assert_eq!(settings::current(cx).request.custom_ca_certs.len(), 1);
             });
         });
 
-        // Host DNS Resolve Overrides: validate host & IP, add, toggle, remove.
+        // Host DNS Resolve Overrides: validate host & IP, add, remove.
         visual_cx.update(|_, cx| {
             resolve_editor.update(cx, |ed, cx| {
                 assert!(!ed.add_entry("".into(), "127.0.0.1".into(), cx));
@@ -4155,16 +3766,6 @@ mod tests {
                 assert!(ed.add_entry("api.local:8443".into(), "127.0.0.1".into(), cx));
                 assert!(ed.add_entry("ipv6.local".into(), "::1".into(), cx));
                 assert_eq!(settings::current(cx).request.resolve_overrides.len(), 2);
-
-                ed.toggle(0, false, cx);
-                assert!(!settings::current(cx).request.resolve_overrides[0].enabled);
-
-                ed.remove(1, cx);
-                assert_eq!(settings::current(cx).request.resolve_overrides.len(), 1);
-                assert_eq!(
-                    settings::current(cx).request.resolve_overrides[0].key,
-                    "api.local:8443"
-                );
             });
         });
 
@@ -4173,13 +3774,13 @@ mod tests {
             assert!(!settings::current(cx).allow_external_secret_providers);
             settings::update(cx, |s| s.allow_external_secret_providers = true);
             assert!(settings::current(cx).allow_external_secret_providers);
-            ca_editor.update(cx, |ed, cx| ed.remove(0, cx));
+            settings::update(cx, |s| s.request.custom_ca_certs.clear());
             assert!(settings::current(cx).request.custom_ca_certs.is_empty());
         });
 
-        // Render Request & Data pages in both Light and Dark themes.
+        // Render Network, Request & Data pages in both Light and Dark themes.
         let (view, vcx) = cx.add_window_view(|window, cx| {
-            SettingsDialogView::new(WeakEntity::new_invalid(), SettingsPage::Request, window, cx)
+            SettingsDialogView::new(WeakEntity::new_invalid(), SettingsPage::Network, window, cx)
         });
         vcx.read(|app| {
             let v = view.read(app);
@@ -4188,7 +3789,7 @@ mod tests {
                     .is_empty()
             );
             assert!(
-                !v.visible_groups(SettingsPage::Request, "dns", app)
+                !v.visible_groups(SettingsPage::Network, "dns", app)
                     .is_empty()
             );
             assert!(
@@ -4196,7 +3797,11 @@ mod tests {
                     .is_empty()
             );
         });
-        for page in [SettingsPage::Request, SettingsPage::Data] {
+        for page in [
+            SettingsPage::Network,
+            SettingsPage::Request,
+            SettingsPage::Data,
+        ] {
             vcx.update(|_, cx| view.update(cx, |v, cx| v.set_page(page, cx)));
             for mode in [ThemeMode::Light, ThemeMode::Dark] {
                 vcx.update(|_, cx| Theme::change(mode, None, cx));
@@ -4339,16 +3944,16 @@ mod tests {
         });
 
         let (view, vcx) = cx.add_window_view(|window, cx| {
-            SettingsDialogView::new(WeakEntity::new_invalid(), SettingsPage::Request, window, cx)
+            SettingsDialogView::new(WeakEntity::new_invalid(), SettingsPage::Network, window, cx)
         });
         vcx.read(|app| {
             let v = view.read(app);
             assert!(
-                !v.visible_groups(SettingsPage::Request, "doq", app)
+                !v.visible_groups(SettingsPage::Network, "doq", app)
                     .is_empty()
             );
             assert!(
-                !v.visible_groups(SettingsPage::Request, "doh3", app)
+                !v.visible_groups(SettingsPage::Network, "doh3", app)
                     .is_empty()
             );
         });

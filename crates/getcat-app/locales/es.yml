@@ -988,6 +988,7 @@ settings:
   title: Ajustes
   reset: Restablecer valores predeterminados
   general: General
+  network: Red
   request: Solicitud
   data: Datos
   about: Acerca de
@@ -1146,7 +1147,12 @@ settings:
   search_placeholder: Buscar ajustes…
   no_results: No hay ajustes coincidentes en esta página
   general_subtitle: Apariencia, idioma y tipografía del editor
-  request_subtitle: Tiempos de espera predeterminados, redirecciones, TLS, cookies, proxy y certificados de cliente
+  network_subtitle: Resolutor DNS, asignaciones de hosts y enrutamiento proxy
+  request_subtitle: Protocolo, TLS, tiempos de espera, redirecciones, cookies, certificados y vista LLM
+  tls_version: Versión TLS
+  tls_version_desc: Versión TLS predeterminada para solicitudes en modo Automático
+  disable_pq: Desactivar intercambio de claves poscuántico
+  disable_pq_desc: Usar solo ECDHE clásico para evitar incompatibilidades con equipos intermedios
   data_subtitle: Ubicación de almacenamiento local y retención del historial de solicitudes
   updates_subtitle: Comprobación automática de actualizaciones y origen de descarga
   about_subtitle: Información de la aplicación, enlaces al código fuente y avisos de código abierto
@@ -3127,3 +3133,47 @@ dns:
   ws_override_mode: Anulación DNS
   ws_override_servers: Servidores DNS personalizados
   ws_override_servers_placeholder: "URI separadas por comas, p. ej. https://1.1.1.1/dns-query, 8.8.8.8"
+
+scope_settings:
+  group_network: Red
+  group_protocol: "Protocolo y seguridad"
+  group_redirects: "Tiempos y redirecciones"
+  group_cookies: "Cookies y comportamiento"
+  source_global: Global
+  source_ws_shared: "Espacio · Compartido"
+  source_ws_local: "Espacio · Local"
+  source_request: Solicitud
+  inherited_from: "Heredado · %{source}"
+  overridden_badge: Sobrescrito
+  override_action: Sobrescribir
+  reset_inherit: Restablecer
+  reset_inherit_aria: "Restablecer %{name} para heredar del nivel superior"
+  storage_shared: "Compartido (Git)"
+  storage_local: Local
+  local_only_badge: Solo local
+  merge_mode_label: Modo de combinación
+  merge_append: Anexar
+  merge_replace: Reemplazar
+  inherited_entries_label: "Heredado del nivel superior:"
+  shadowed_badge: Sobrescrito
+  inherit_tab: Heredar
+  effective_from: "Efectivo (%{source}): %{value}"
+  preview_dns_system: DNS del sistema (resolutor del SO)
+  preview_dns_custom: "%{count} servidor(es) · %{strategy} · %{ip} · %{timeout}ms"
+  preview_hosts_empty: No hay asignaciones de hosts configuradas
+  preview_certs_empty: No hay certificados de cliente configurados
+  preview_ca_empty: No hay certificados CA raíz personalizados
+  ws_network_subtitle: Sobrescribir DNS, asignaciones de hosts y proxy globales para este espacio
+  ws_request_subtitle: Sobrescribir protocolo, TLS, tiempos, redirecciones, cookies, certificados y vista LLM
+  ws_reset_all_network: Restablecer red
+  ws_reset_all_request: Restablecer solicitud
+  ws_shared_headers_hint: Compartido con el equipo mediante workspace.meta.json
+  req_proxy_desc: Sobrescribir el proxy del espacio/global solo para esta solicitud
+  req_hosts_desc: Anexar o reemplazar asignaciones host → IP solo para esta solicitud
+  req_cookies_desc: Activar o desactivar la gestión automática de cookies para esta solicitud
+  badge_proxy_direct: Directo
+  badge_proxy_manual: Proxy
+  badge_proxy_system: Proxy del sistema
+  badge_hosts: "Hosts (%{count})"
+  badge_cookies_on: Cookies ON
+  badge_pq_on: PQ ON

@@ -988,6 +988,7 @@ settings:
   title: Settings
   reset: Reset to defaults
   general: General
+  network: Network
   request: Request
   data: Data
   about: About
@@ -1146,7 +1147,12 @@ settings:
   search_placeholder: Search settings…
   no_results: No matching settings on this page
   general_subtitle: Appearance, language, and editor typography
-  request_subtitle: Default timeouts, redirects, TLS, cookies, proxy, and client certificates
+  network_subtitle: DNS resolver, host mappings, and proxy routing
+  request_subtitle: Protocol, TLS, timeouts, redirects, cookies, certificates, and LLM display
+  tls_version: TLS version
+  tls_version_desc: Default TLS protocol version for requests set to Auto
+  disable_pq: Disable post-quantum key exchange
+  disable_pq_desc: Use classic ECDHE only to work around incompatible middleboxes
   data_subtitle: Local storage location and request history retention
   updates_subtitle: Automatic update checks and download source
   about_subtitle: Application info, source links, and open-source notices
@@ -3127,3 +3133,47 @@ dns:
   ws_override_mode: DNS override
   ws_override_servers: Custom DNS servers
   ws_override_servers_placeholder: "Comma-separated URIs, e.g. https://1.1.1.1/dns-query, 8.8.8.8"
+
+scope_settings:
+  group_network: Network
+  group_protocol: "Protocol & Security"
+  group_redirects: "Timeouts & Redirects"
+  group_cookies: "Cookies & Behavior"
+  source_global: Global
+  source_ws_shared: "Workspace · Shared"
+  source_ws_local: "Workspace · Local"
+  source_request: Request
+  inherited_from: "Inherited · %{source}"
+  overridden_badge: Overridden
+  override_action: Override
+  reset_inherit: Reset
+  reset_inherit_aria: "Reset %{name} to inherit from parent"
+  storage_shared: "Shared (Git)"
+  storage_local: Local
+  local_only_badge: Local only
+  merge_mode_label: Merge mode
+  merge_append: Append
+  merge_replace: Replace
+  inherited_entries_label: "Inherited from parent:"
+  shadowed_badge: Overridden
+  inherit_tab: Inherit
+  effective_from: "Effective (%{source}): %{value}"
+  preview_dns_system: System DNS (OS resolver)
+  preview_dns_custom: "%{count} server(s) · %{strategy} · %{ip} · %{timeout}ms"
+  preview_hosts_empty: No host mappings configured
+  preview_certs_empty: No client certificates configured
+  preview_ca_empty: No custom root CA certificates
+  ws_network_subtitle: Override global DNS, host mappings, and proxy for this workspace
+  ws_request_subtitle: Override protocol, TLS, timeouts, redirects, cookies, certificates, and LLM display
+  ws_reset_all_network: Reset network overrides
+  ws_reset_all_request: Reset request overrides
+  ws_shared_headers_hint: Shared with teammates via workspace.meta.json
+  req_proxy_desc: Override workspace/global proxy for this request (e.g. direct or local debugger)
+  req_hosts_desc: Append or replace host-to-IP mappings for this request only
+  req_cookies_desc: Enable or disable automatic Cookie jar for this request
+  badge_proxy_direct: Direct
+  badge_proxy_manual: Proxy
+  badge_proxy_system: System proxy
+  badge_hosts: "Hosts (%{count})"
+  badge_cookies_on: Cookies ON
+  badge_pq_on: PQ ON

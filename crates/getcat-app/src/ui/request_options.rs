@@ -4,7 +4,8 @@
 //! summary of any additional overrides configured in the full Request Settings tab.
 
 use getcat_core::model::{
-    DnsMode, HttpVersionPref, RequestDnsOverride, RequestOptions, TlsVersionPref,
+    DnsMode, HttpVersionPref, ProxyMode, ProxySettings, RequestDnsOverride, RequestOptions,
+    TlsVersionPref,
 };
 use gpui_kit::component::{
     ActiveTheme, Disableable as _, Icon, Sizable as _,
@@ -23,6 +24,8 @@ use gpui_kit::*;
 
 use crate::i18n::tr;
 use crate::state::request_tab::{RequestSection, RequestTab};
+use crate::state::workspaces;
+use crate::ui::network_editors::{proxy_summary, source_label};
 
 /// Maximum height of the scrollable popover body so the pinned header and footer stay reachable
 /// even on compact screens.
@@ -87,8 +90,12 @@ pub(crate) fn hidden_override_badges(options: &RequestOptions) -> Vec<SharedStri
     if options.tls_version != TlsVersionPref::Auto {
         badges.push(options.tls_version.label().into());
     }
-    if options.disable_post_quantum {
-        badges.push(tr!("request_options.badge_no_pq"));
+    if let Some(pq_disabled) = options.effective_disable_pq_override() {
+        badges.push(if pq_disabled {
+            tr!("request_options.badge_no_pq")
+        } else {
+            tr!("scope_settings.badge_pq_on")
+        });
     }
     if let Some(secs) = options.timeout_secs {
         badges.push(tr!("request_options.badge_timeout", secs = secs));
@@ -96,8 +103,16 @@ pub(crate) fn hidden_override_badges(options: &RequestOptions) -> Vec<SharedStri
     if let Some(max) = options.max_redirects {
         badges.push(tr!("request_options.badge_max_redirects", max = max));
     }
-    if options.disable_cookies {
-        badges.push(tr!("request_options.badge_no_cookies"));
+    if let Some(cookies_on) = options.effective_cookies_override() {
+        badges.push(if cookies_on {
+            tr!("scope_settings.badge_cookies_on")
+        } else {
+            tr!("request_options.badge_no_cookies")
+        });
+    }
+    if let Some(ref hosts) = options.resolve_overrides {
+        let count = hosts.iter().filter(|h| h.enabled).count();
+        badges.push(tr!("scope_settings.badge_hosts", count = count));
     }
     if !options.encode_url {
         badges.push(tr!("request_options.badge_raw_url"));
@@ -158,7 +173,7 @@ fn render_tristate_row(
                             };
                             update(&tab, cx, |o| on_change(o, next));
                         })
-                        .child(Tab::new().label(tr!("request_settings.follow_global")))
+                        .child(Tab::new().label(tr!("scope_settings.inherit_tab")))
                         .child(Tab::new().label(tr!("request_settings.on")))
                         .child(Tab::new().label(tr!("request_settings.off"))),
                 ),
@@ -275,18 +290,27 @@ fn render_content(tab: &WeakEntity<RequestTab>, window: &mut Window, cx: &mut Ap
             )
     };
 
+    let ws_cfg = workspaces::effective_workspace_config(cx);
+
     let dns_quick = {
         let tab = tab.clone();
         let tab_for_edit = tab.clone();
-        let global_dns = crate::state::settings::current(cx).request.dns.clone();
+        let parent_dns = ws_cfg.request.dns.clone();
         let dns_summary: SharedString = match &options.dns {
-            RequestDnsOverride::FollowGlobal => match global_dns.mode {
-                DnsMode::System => tr!("dns.req_desc_global_system"),
-                DnsMode::Custom => tr!(
-                    "dns.req_desc_global_custom",
-                    count = global_dns.servers.iter().filter(|s| s.enabled).count()
-                ),
-            },
+            RequestDnsOverride::FollowGlobal => {
+                let val: SharedString = match parent_dns.mode {
+                    DnsMode::System => tr!("dns.mode_system"),
+                    DnsMode::Custom => tr!(
+                        "dns.popover_custom_count",
+                        count = parent_dns.servers.iter().filter(|s| s.enabled).count()
+                    ),
+                };
+                tr!(
+                    "scope_settings.effective_from",
+                    source = source_label(ws_cfg.sources.dns),
+                    value = val
+                )
+            }
             RequestDnsOverride::System => tr!("dns.system_hint_empty"),
             RequestDnsOverride::Custom { servers, .. } => {
                 let enabled = servers.iter().filter(|s| s.enabled).count();
@@ -298,7 +322,7 @@ fn render_content(tab: &WeakEntity<RequestTab>, window: &mut Window, cx: &mut Ap
             }
         };
         let is_custom = matches!(options.dns, RequestDnsOverride::Custom { .. });
-        let global_seed = global_dns;
+        let parent_seed = parent_dns;
         v_flex()
             .gap_1()
             .child(
@@ -330,7 +354,7 @@ fn render_content(tab: &WeakEntity<RequestTab>, window: &mut Window, cx: &mut Ap
                             .xsmall()
                             .selected_index(options.dns.mode_index())
                             .on_click(move |ix: &usize, _, cx| {
-                                let seed = global_seed.clone();
+                                let seed = parent_seed.clone();
                                 update(&tab, cx, |o| {
                                     o.dns = match ix {
                                         1 => RequestDnsOverride::System,
@@ -342,12 +366,90 @@ fn render_content(tab: &WeakEntity<RequestTab>, window: &mut Window, cx: &mut Ap
                                     };
                                 });
                             })
-                            .child(Tab::new().label(tr!("dns.mode_follow_global")))
+                            .child(Tab::new().label(tr!("scope_settings.inherit_tab")))
                             .child(Tab::new().label(tr!("dns.mode_system")))
                             .child(Tab::new().label(tr!("dns.mode_custom"))),
                     ),
             )
             .child(field_hint(dns_summary, cx))
+    };
+
+    let proxy_quick = {
+        let tab = tab.clone();
+        let tab_for_edit = tab.clone();
+        let parent_proxy = ws_cfg.request.proxy.clone();
+        let selected_ix = match &options.proxy {
+            None => 0,
+            Some(p) if p.mode == ProxyMode::None => 1,
+            Some(_) => 2,
+        };
+        let is_custom_proxy = selected_ix == 2;
+        let proxy_hint: SharedString = match &options.proxy {
+            None => tr!(
+                "scope_settings.effective_from",
+                source = source_label(ws_cfg.sources.proxy),
+                value = proxy_summary(&parent_proxy)
+            ),
+            Some(p) => proxy_summary(p),
+        };
+        let parent_proxy_seed = parent_proxy;
+        v_flex()
+            .gap_1()
+            .child(
+                h_flex()
+                    .w_full()
+                    .items_center()
+                    .justify_between()
+                    .gap_2()
+                    .child(field_label(tr!("settings.proxy"), cx))
+                    .when(is_custom_proxy, |h| {
+                        h.child(
+                            Button::new("request-options-proxy-edit")
+                                .link()
+                                .xsmall()
+                                .label(tr!("workspaces.overview_configure"))
+                                .accessibility_label(tr!("workspaces.overview_configure"))
+                                .on_click(move |_, _, cx| open_full_settings(&tab_for_edit, cx)),
+                        )
+                    }),
+            )
+            .child(
+                div()
+                    .id("request-options-proxy")
+                    .role(Role::Group)
+                    .aria_label(tr!("settings.proxy"))
+                    .child(
+                        TabBar::new("request-options-proxy-tabs")
+                            .segmented()
+                            .xsmall()
+                            .selected_index(selected_ix)
+                            .on_click(move |ix: &usize, _, cx| {
+                                let seed = parent_proxy_seed.clone();
+                                update(&tab, cx, |o| {
+                                    o.proxy = match ix {
+                                        1 => Some(ProxySettings {
+                                            mode: ProxyMode::None,
+                                            url: String::new(),
+                                            no_proxy: String::new(),
+                                        }),
+                                        2 => Some(match &o.proxy {
+                                            Some(p) if p.mode != ProxyMode::None => p.clone(),
+                                            _ => ProxySettings {
+                                                mode: ProxyMode::Manual,
+                                                url: seed.url.clone(),
+                                                no_proxy: seed.no_proxy.clone(),
+                                            },
+                                        }),
+                                        _ => None,
+                                    };
+                                });
+                            })
+                            .child(Tab::new().label(tr!("scope_settings.inherit_tab")))
+                            .child(Tab::new().label(tr!("scope_settings.badge_proxy_direct")))
+                            .child(Tab::new().label(tr!("scope_settings.badge_proxy_manual"))),
+                    ),
+            )
+            .child(field_hint(proxy_hint, cx))
     };
 
     let verify_tls_row = render_tristate_row(
@@ -481,6 +583,7 @@ fn render_content(tab: &WeakEntity<RequestTab>, window: &mut Window, cx: &mut Ap
                         .child(protocol)
                         .child(div().h(px(1.)).bg(border))
                         .child(dns_quick)
+                        .child(proxy_quick)
                         .child(div().h(px(1.)).bg(border))
                         .child(v_flex().gap_2().child(verify_tls_row).child(redirects_row))
                         .child(div().h(px(1.)).bg(border))

@@ -988,6 +988,7 @@ settings:
   title: Einstellungen
   reset: Auf Standard zurücksetzen
   general: Allgemein
+  network: Netzwerk
   request: Anfrage
   data: Daten
   about: Über
@@ -1146,7 +1147,12 @@ settings:
   search_placeholder: Einstellungen durchsuchen…
   no_results: Keine passenden Einstellungen auf dieser Seite
   general_subtitle: Erscheinungsbild, Sprache und Editor-Typografie
-  request_subtitle: Standard-Timeouts, Weiterleitungen, TLS, Cookies, Proxy und Client-Zertifikate
+  network_subtitle: DNS-Resolver, Host-Zuordnungen und Proxy-Routing
+  request_subtitle: Protokoll, TLS, Timeouts, Weiterleitungen, Cookies, Zertifikate und LLM-Anzeige
+  tls_version: TLS-Version
+  tls_version_desc: Standard-TLS-Version für Anfragen mit Einstellung Auto
+  disable_pq: Post-Quanten-Schlüsselaustausch deaktivieren
+  disable_pq_desc: Nur klassisches ECDHE verwenden, um inkompatible Zwischensysteme zu umgehen
   data_subtitle: Lokaler Speicherort und Aufbewahrung des Anfrageverlaufs
   updates_subtitle: Automatische Update-Prüfungen und Download-Quelle
   about_subtitle: Programminformationen, Quell-Links und Open-Source-Hinweise
@@ -3127,3 +3133,47 @@ dns:
   ws_override_mode: DNS-Überschreibung
   ws_override_servers: Benutzerdefinierte DNS-Server
   ws_override_servers_placeholder: "Kommagetrennte URIs, z. B. https://1.1.1.1/dns-query, 8.8.8.8"
+
+scope_settings:
+  group_network: Netzwerk
+  group_protocol: "Protokoll & Sicherheit"
+  group_redirects: "Timeouts & Weiterleitungen"
+  group_cookies: "Cookies & Verhalten"
+  source_global: Global
+  source_ws_shared: "Arbeitsbereich · Geteilt"
+  source_ws_local: "Arbeitsbereich · Lokal"
+  source_request: Anfrage
+  inherited_from: "Geerbt · %{source}"
+  overridden_badge: Überschrieben
+  override_action: Überschreiben
+  reset_inherit: Zurücksetzen
+  reset_inherit_aria: "%{name} auf vererbten Wert zurücksetzen"
+  storage_shared: "Geteilt (Git)"
+  storage_local: Lokal
+  local_only_badge: Nur lokal
+  merge_mode_label: Zusammenführung
+  merge_append: Anhängen
+  merge_replace: Ersetzen
+  inherited_entries_label: "Von übergeordneter Ebene geerbt:"
+  shadowed_badge: Überschrieben
+  inherit_tab: Erben
+  effective_from: "Aktiv (%{source}): %{value}"
+  preview_dns_system: System-DNS (OS-Resolver)
+  preview_dns_custom: "%{count} Server · %{strategy} · %{ip} · %{timeout}ms"
+  preview_hosts_empty: Keine Host-Zuordnungen konfiguriert
+  preview_certs_empty: Keine Client-Zertifikate konfiguriert
+  preview_ca_empty: Keine eigenen Root-CA-Zertifikate
+  ws_network_subtitle: Globales DNS, Host-Zuordnungen und Proxy für diesen Arbeitsbereich überschreiben
+  ws_request_subtitle: Protokoll, TLS, Timeouts, Weiterleitungen, Cookies, Zertifikate und LLM-Anzeige überschreiben
+  ws_reset_all_network: Netzwerk-Überschreibungen zurücksetzen
+  ws_reset_all_request: Anfrage-Überschreibungen zurücksetzen
+  ws_shared_headers_hint: Über workspace.meta.json im Team geteilt
+  req_proxy_desc: Arbeitsbereichs-/Global-Proxy nur für diese Anfrage überschreiben
+  req_hosts_desc: Host-zu-IP-Zuordnungen nur für diese Anfrage anhängen oder ersetzen
+  req_cookies_desc: Automatische Cookie-Verwaltung für diese Anfrage aktivieren oder deaktivieren
+  badge_proxy_direct: Direkt
+  badge_proxy_manual: Proxy
+  badge_proxy_system: System-Proxy
+  badge_hosts: "Hosts (%{count})"
+  badge_cookies_on: Cookies AN
+  badge_pq_on: PQ AN

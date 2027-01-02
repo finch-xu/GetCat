@@ -988,6 +988,7 @@ settings:
   title: 設定
   reset: デフォルトに戻す
   general: 一般
+  network: ネットワーク
   request: リクエスト
   data: データ
   about: バージョン情報
@@ -1146,7 +1147,12 @@ settings:
   search_placeholder: 設定を検索…
   no_results: このページに一致する設定項目はありません
   general_subtitle: 外観、言語、エディタのフォント設定
-  request_subtitle: タイムアウト、リダイレクト、TLS、Cookie、プロキシ、クライアント証明書
+  network_subtitle: DNS リゾルバ、Hosts マッピング、プロキシ設定
+  request_subtitle: プロトコル、TLS、タイムアウト、リダイレクト、Cookie、証明書、LLM 表示
+  tls_version: TLS バージョン
+  tls_version_desc: リクエストが自動のときに使用する既定の TLS バージョン
+  disable_pq: 耐量子鍵交換を無効化
+  disable_pq_desc: 非互換の中間装置を回避するため従来の ECDHE のみを使用します
   data_subtitle: ローカルデータの保存先と履歴の保持設定
   updates_subtitle: 自動アップデート確認と取得元
   about_subtitle: アプリ情報、リンク、オープンソースライセンス情報
@@ -3127,3 +3133,47 @@ dns:
   ws_override_mode: DNS オーバーライド
   ws_override_servers: カスタム DNS サーバー
   ws_override_servers_placeholder: "カンマ区切りの URI（例: https://1.1.1.1/dns-query, 8.8.8.8）"
+
+scope_settings:
+  group_network: ネットワーク
+  group_protocol: プロトコルとセキュリティ
+  group_redirects: タイムアウトとリダイレクト
+  group_cookies: Cookies と動作
+  source_global: グローバル
+  source_ws_shared: ワークスペース · 共有
+  source_ws_local: ワークスペース · ローカル
+  source_request: このリクエスト
+  inherited_from: "継承 · %{source}"
+  overridden_badge: 上書き済み
+  override_action: 上書き
+  reset_inherit: 継承に戻す
+  reset_inherit_aria: "%{name} を親からの継承に戻す"
+  storage_shared: チーム共有 (Git)
+  storage_local: ローカルのみ
+  local_only_badge: ローカルのみ
+  merge_mode_label: マージ方法
+  merge_append: 追加マージ
+  merge_replace: すべて置換
+  inherited_entries_label: "上位から継承："
+  shadowed_badge: 上書き済み
+  inherit_tab: 継承
+  effective_from: "有効値 (%{source})：%{value}"
+  preview_dns_system: システム DNS（OS リゾルバ）
+  preview_dns_custom: "%{count} 件のサーバー · %{strategy} · %{ip} · %{timeout}ms"
+  preview_hosts_empty: Hosts マッピングは未設定です
+  preview_certs_empty: クライアント証明書は未設定です
+  preview_ca_empty: カスタムルート CA 証明書は未設定です
+  ws_network_subtitle: このワークスペースの DNS、Hosts マッピング、プロキシを上書き
+  ws_request_subtitle: このワークスペースのプロトコル、TLS、タイムアウト、リダイレクト、Cookie、証明書、LLM 表示を上書き
+  ws_reset_all_network: ネットワーク上書きをリセット
+  ws_reset_all_request: リクエスト上書きをリセット
+  ws_shared_headers_hint: workspace.meta.json でチーム共有されます
+  req_proxy_desc: このリクエストのみワークスペース/グローバルのプロキシを上書きします
+  req_hosts_desc: このリクエストのみホスト→IP マッピングを追加または置換します
+  req_cookies_desc: このリクエストでの自動 Cookie 送受信を有効または無効にします
+  badge_proxy_direct: 直接接続
+  badge_proxy_manual: カスタムプロキシ
+  badge_proxy_system: システムプロキシ
+  badge_hosts: "Hosts (%{count})"
+  badge_cookies_on: Cookie 強制オン
+  badge_pq_on: PQ オン

@@ -24,6 +24,7 @@ pub mod mcp_server_sheet;
 pub mod mcp_view;
 pub mod mock_proxy_sheet;
 pub mod mqtt_view;
+pub mod network_editors;
 pub mod ops_table;
 pub mod request_options;
 pub mod request_pane;

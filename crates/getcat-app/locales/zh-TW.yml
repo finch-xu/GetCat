@@ -988,6 +988,7 @@ settings:
   title: 設定
   reset: 還原預設值
   general: 一般
+  network: 網路
   request: 請求
   data: 資料
   about: 關於
@@ -1146,7 +1147,12 @@ settings:
   search_placeholder: 搜尋設定…
   no_results: 目前頁面沒有相符的設定項目
   general_subtitle: 外觀主題、介面語言與編輯器字型排版
-  request_subtitle: 預設逾時、重新導向、TLS 驗證、Cookie、代理與用戶端憑證
+  network_subtitle: DNS 解析器、Hosts 網域對應與代理路由
+  request_subtitle: 協定、TLS、逾時、重新導向、Cookie、憑證與 LLM 回應顯示
+  tls_version: TLS 版本
+  tls_version_desc: 請求設為自動時使用的預設 TLS 協定版本
+  disable_pq: 停用後量子金鑰交換
+  disable_pq_desc: 僅使用傳統 ECDHE，以相容不支援後量子交握的中間設備
   data_subtitle: 本機資料儲存路徑與請求歷史保留原則
   updates_subtitle: 自動更新檢查原則與更新下載來源
   about_subtitle: 應用程式基本資訊、專案連結與開放原始碼授權說明
@@ -3127,3 +3133,47 @@ dns:
   ws_override_mode: DNS 覆寫
   ws_override_servers: 自訂 DNS 伺服器
   ws_override_servers_placeholder: "逗號分隔 URI，如 https://1.1.1.1/dns-query, 8.8.8.8"
+
+scope_settings:
+  group_network: 網路
+  group_protocol: 協定與安全
+  group_redirects: 逾時與重新導向
+  group_cookies: Cookies 與行為
+  source_global: 全域
+  source_ws_shared: 工作區 · 共用
+  source_ws_local: 工作區 · 本機
+  source_request: 本請求
+  inherited_from: "繼承 · %{source}"
+  overridden_badge: 已覆寫
+  override_action: 覆寫
+  reset_inherit: 恢復繼承
+  reset_inherit_aria: "將 %{name} 恢復為繼承上游"
+  storage_shared: 團隊共用 (Git)
+  storage_local: 僅本機
+  local_only_badge: 僅本機
+  merge_mode_label: 合併方式
+  merge_append: 附加合併
+  merge_replace: 完全取代
+  inherited_entries_label: "從上游繼承："
+  shadowed_badge: 已被本層覆寫
+  inherit_tab: 繼承
+  effective_from: "目前生效 (%{source})：%{value}"
+  preview_dns_system: 系統 DNS（作業系統解析器）
+  preview_dns_custom: "%{count} 台伺服器 · %{strategy} · %{ip} · %{timeout}ms"
+  preview_hosts_empty: 未設定 Hosts 對應
+  preview_certs_empty: 未設定用戶端憑證
+  preview_ca_empty: 未設定自訂根憑證
+  ws_network_subtitle: 為目前工作區覆寫全域 DNS、Hosts 對應與代理
+  ws_request_subtitle: 為目前工作區覆寫協定、TLS、逾時、重新導向、Cookie、憑證與 LLM 顯示
+  ws_reset_all_network: 清除網路覆寫
+  ws_reset_all_request: 清除請求覆寫
+  ws_shared_headers_hint: 透過 workspace.meta.json 與團隊共用
+  req_proxy_desc: 為目前請求覆寫工作區/全域代理（例如暫時直連或改走本機代理）
+  req_hosts_desc: 僅為目前請求附加或取代網域到 IP 的強制對應
+  req_cookies_desc: 控制目前請求是否自動攜帶與儲存 Cookie
+  badge_proxy_direct: 直連
+  badge_proxy_manual: 自訂代理
+  badge_proxy_system: 系統代理
+  badge_hosts: "Hosts (%{count})"
+  badge_cookies_on: 強制 Cookie
+  badge_pq_on: 啟用後量子

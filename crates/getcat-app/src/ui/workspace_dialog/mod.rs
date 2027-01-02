@@ -12,7 +12,7 @@ mod wizard;
 
 use std::path::Path;
 
-use getcat_core::model::{DnsMode, ProxyMode, Ulid};
+use getcat_core::model::Ulid;
 use getcat_core::sync::engine::RemoteProbeResult;
 use getcat_core::sync::{S3ProviderPreset, SyncConfig, SyncTriggerMode};
 use getcat_core::workspace::{
@@ -60,36 +60,46 @@ pub enum WorkspaceDialogTab {
     Security = 1,
     Sync = 2,
     Network = 3,
-    Overview = 4,
+    Request = 4,
+    Overview = 5,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub(super) enum DetailSubpage {
     #[default]
     Overview = 0,
-    Security = 1,
-    Sync = 2,
-    Network = 3,
+    Network = 1,
+    Request = 2,
+    Security = 3,
+    Sync = 4,
 }
 
 impl DetailSubpage {
-    const ALL: [Self; 4] = [Self::Overview, Self::Security, Self::Sync, Self::Network];
+    const ALL: [Self; 5] = [
+        Self::Overview,
+        Self::Network,
+        Self::Request,
+        Self::Security,
+        Self::Sync,
+    ];
 
     fn label(self) -> SharedString {
         match self {
             Self::Overview => tr!("workspaces.detail_overview"),
+            Self::Network => tr!("settings.network"),
+            Self::Request => tr!("settings.request"),
             Self::Security => tr!("workspaces.detail_security"),
             Self::Sync => tr!("workspaces.detail_sync"),
-            Self::Network => tr!("workspaces.detail_network"),
         }
     }
 
     fn icon(self) -> IconName {
         match self {
             Self::Overview => IconName::Folder,
+            Self::Network => IconName::Network,
+            Self::Request => IconName::Globe,
             Self::Security => IconName::Settings,
             Self::Sync => IconName::Redo2,
-            Self::Network => IconName::Globe,
         }
     }
 }
@@ -438,18 +448,6 @@ pub(super) struct WorkspacesDialogView {
     pub(super) sync_test_busy: bool,
     pub(super) sync_test_result: Option<Result<RemoteProbeResult, String>>,
 
-    // Detail ④ Request & Network Overrides inputs
-    pub(super) shared_timeout: Entity<InputState>,
-    pub(super) shared_follow_redirects: Option<bool>,
-    pub(super) shared_max_redirects: Entity<InputState>,
-    pub(super) override_proxy_mode: Option<ProxyMode>,
-    pub(super) override_proxy_url: Entity<InputState>,
-    pub(super) override_no_proxy: Entity<InputState>,
-    pub(super) override_dns_mode: Option<DnsMode>,
-    pub(super) override_dns_servers: Entity<InputState>,
-    pub(super) override_verify_tls: Option<bool>,
-    pub(super) override_timeout: Entity<InputState>,
-
     pub(super) notice: Option<(bool, SharedString)>,
     _subs: Vec<Subscription>,
 }
@@ -527,22 +525,6 @@ impl WorkspacesDialogView {
                 .masked(true)
         });
 
-        let shared_timeout = cx.new(|cx| {
-            InputState::new(window, cx).placeholder(tr!("workspaces.overrides_timeout_placeholder"))
-        });
-        let shared_max_redirects = cx.new(|cx| InputState::new(window, cx).placeholder("10"));
-        let override_proxy_url = cx.new(|cx| {
-            InputState::new(window, cx).placeholder(tr!("workspaces.overrides_proxy_placeholder"))
-        });
-        let override_no_proxy =
-            cx.new(|cx| InputState::new(window, cx).placeholder("localhost, 127.0.0.1, .internal"));
-        let override_dns_servers = cx.new(|cx| {
-            InputState::new(window, cx).placeholder(tr!("dns.ws_override_servers_placeholder"))
-        });
-        let override_timeout = cx.new(|cx| {
-            InputState::new(window, cx).placeholder(tr!("workspaces.overrides_timeout_placeholder"))
-        });
-
         let subs = vec![
             cx.subscribe(&search_input, |_, _, ev: &InputEvent, cx| {
                 if matches!(ev, InputEvent::Change) {
@@ -568,22 +550,6 @@ impl WorkspacesDialogView {
                     (
                         &this.detail_passphrase_unlock,
                         "workspaces.passphrase_unlock_placeholder",
-                    ),
-                    (
-                        &this.shared_timeout,
-                        "workspaces.overrides_timeout_placeholder",
-                    ),
-                    (
-                        &this.override_proxy_url,
-                        "workspaces.overrides_proxy_placeholder",
-                    ),
-                    (
-                        &this.override_dns_servers,
-                        "dns.ws_override_servers_placeholder",
-                    ),
-                    (
-                        &this.override_timeout,
-                        "workspaces.overrides_timeout_placeholder",
                     ),
                 ] {
                     input.update(cx, |s, cx| s.set_placeholder(tr!(key), window, cx));
@@ -627,16 +593,6 @@ impl WorkspacesDialogView {
             sync_config_expanded: true,
             sync_test_busy: false,
             sync_test_result: None,
-            shared_timeout,
-            shared_follow_redirects: None,
-            shared_max_redirects,
-            override_proxy_mode: None,
-            override_proxy_url,
-            override_no_proxy,
-            override_dns_mode: None,
-            override_dns_servers,
-            override_verify_tls: None,
-            override_timeout,
             notice: None,
             _subs: subs,
         };
@@ -647,9 +603,10 @@ impl WorkspacesDialogView {
         {
             let page = match initial_tab {
                 WorkspaceDialogTab::List | WorkspaceDialogTab::Overview => DetailSubpage::Overview,
+                WorkspaceDialogTab::Network => DetailSubpage::Network,
+                WorkspaceDialogTab::Request => DetailSubpage::Request,
                 WorkspaceDialogTab::Security => DetailSubpage::Security,
                 WorkspaceDialogTab::Sync => DetailSubpage::Sync,
-                WorkspaceDialogTab::Network => DetailSubpage::Network,
             };
             view.open_detail(active_id, page, window, cx);
         }
@@ -776,79 +733,6 @@ impl WorkspacesDialogView {
                 self.sync_auto_interval_secs = None;
             }
         }
-
-        // Populate Network shared defaults + local overrides
-        let shared_def = info
-            .snapshot
-            .meta
-            .as_ref()
-            .map(|m| m.default_request.clone())
-            .unwrap_or_default();
-        self.shared_timeout.update(cx, |s, cx| {
-            s.set_value(
-                shared_def
-                    .timeout_secs
-                    .map(|v| v.to_string())
-                    .unwrap_or_default(),
-                window,
-                cx,
-            )
-        });
-        self.shared_follow_redirects = shared_def.follow_redirects;
-        self.shared_max_redirects.update(cx, |s, cx| {
-            s.set_value(
-                shared_def
-                    .max_redirects
-                    .map(|v| v.to_string())
-                    .unwrap_or_default(),
-                window,
-                cx,
-            )
-        });
-
-        let ov = &info.snapshot.overrides;
-        self.override_proxy_mode = ov.proxy.as_ref().map(|p| p.mode);
-        self.override_proxy_url.update(cx, |s, cx| {
-            s.set_value(
-                ov.proxy.as_ref().map(|p| p.url.clone()).unwrap_or_default(),
-                window,
-                cx,
-            )
-        });
-        self.override_no_proxy.update(cx, |s, cx| {
-            s.set_value(
-                ov.proxy
-                    .as_ref()
-                    .map(|p| p.no_proxy.clone())
-                    .unwrap_or_default(),
-                window,
-                cx,
-            )
-        });
-        self.override_dns_mode = ov.dns.as_ref().map(|d| d.mode);
-        self.override_dns_servers.update(cx, |s, cx| {
-            let joined = ov
-                .dns
-                .as_ref()
-                .map(|d| {
-                    d.servers
-                        .iter()
-                        .filter(|srv| srv.enabled)
-                        .map(|srv| srv.address.as_str())
-                        .collect::<Vec<_>>()
-                        .join(", ")
-                })
-                .unwrap_or_default();
-            s.set_value(joined, window, cx)
-        });
-        self.override_verify_tls = ov.verify_tls;
-        self.override_timeout.update(cx, |s, cx| {
-            s.set_value(
-                ov.timeout_secs.map(|v| v.to_string()).unwrap_or_default(),
-                window,
-                cx,
-            )
-        });
     }
 
     fn render_list_view(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -1412,7 +1296,7 @@ impl WorkspacesDialogView {
                         cx.notify();
                     }))
                     .child(Icon::new(page.icon()).size_3p5().text_color(if active {
-                        cx.theme().primary
+                        crate::theme::accent_foreground(cx)
                     } else {
                         muted
                     }))
@@ -1426,9 +1310,10 @@ impl WorkspacesDialogView {
 
         let right_body: AnyElement = match self.detail_page {
             DetailSubpage::Overview => self.render_detail_overview(&info, cx),
+            DetailSubpage::Network => self.render_detail_network(&info, window, cx),
+            DetailSubpage::Request => self.render_detail_request(&info, window, cx),
             DetailSubpage::Security => self.render_detail_security(&info, cx),
             DetailSubpage::Sync => self.render_detail_sync(&info, window, cx),
-            DetailSubpage::Network => self.render_detail_network(&info, cx),
         };
 
         v_flex()
