@@ -6,19 +6,25 @@
 //! remove), and an empty editable row is always kept at the bottom so adding a server never
 //! requires a separate form or delete-then-readd cycle.
 
+use std::cell::RefCell;
+use std::collections::HashSet;
 use std::rc::Rc;
 
-use getcat_core::dns::{DNS_PRESETS, DnsDetails, DnsSource, parse_dns_server, test_query};
+use getcat_core::dns::{
+    DnsDetails, DnsFilterTag, DnsPresetFilterCategory, DnsPresetProtocolFilter, DnsSource,
+    count_providers_in_category, filter_preset_providers, parse_dns_server, test_query,
+};
 use getcat_core::model::{
     DNS_TIMEOUT_MS_RANGE, DnsIpStrategy, DnsMode, DnsServer, DnsSettings, DnsStrategy,
 };
 use gpui_kit::component::{
-    ActiveTheme, Disableable as _, IconName, Sizable as _,
+    ActiveTheme, Disableable as _, Icon, IconName, Sizable as _,
     button::{Button, ButtonVariants},
     checkbox::Checkbox,
     h_flex,
     input::{Input, InputEvent, InputState},
-    menu::{DropdownMenu as _, PopupMenuItem},
+    popover::{Popover, PopoverState},
+    scroll::ScrollableElement as _,
     switch::Switch,
     tab::{Tab, TabBar},
     tag::Tag,
@@ -26,16 +32,16 @@ use gpui_kit::component::{
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    Anchor, App, AppContext as _, Context, Entity, Focusable as _, FontWeight, InteractiveElement,
-    IntoElement, ParentElement, Render, Role, SharedString, StatefulInteractiveElement as _,
-    Styled, Subscription, Task, Window, div, px,
+    Anchor, AnyElement, App, AppContext as _, Context, Entity, Focusable as _, FontWeight,
+    InteractiveElement, IntoElement, ParentElement, Render, Role, SharedString,
+    StatefulInteractiveElement as _, Styled, Subscription, Task, WeakEntity, Window, div, px,
 };
 use gpui_tokio::Tokio;
 
 use crate::bridge;
 use crate::i18n::{Locale, tr};
-use crate::ui::format_duration;
 use crate::ui::kv_table::{TABLE_SIZE, row_aria_label};
+use crate::ui::{format_duration, tint_bg};
 
 #[derive(Debug, Clone)]
 enum DnsTestState {
@@ -64,6 +70,10 @@ pub(crate) struct DnsConfigEditor {
     last_synced_servers: Vec<DnsServer>,
     timeout_ms: Entity<InputState>,
     test_domain: Entity<InputState>,
+    preset_search: Entity<InputState>,
+    preset_category: DnsPresetFilterCategory,
+    preset_proto_filter: DnsPresetProtocolFilter,
+    active_preset_popover: RefCell<Option<WeakEntity<PopoverState>>>,
     test_state: DnsTestState,
     _test_task: Option<Task<()>>,
     show_clear_cache: bool,
@@ -96,6 +106,9 @@ impl DnsConfigEditor {
             s.set_value("example.com", window, cx);
             s
         });
+        let preset_search = cx.new(|cx| {
+            InputState::new(window, cx).placeholder(tr!("dns.preset_search_placeholder"))
+        });
 
         let subs = vec![
             cx.subscribe_in(
@@ -112,8 +125,15 @@ impl DnsConfigEditor {
                     }
                 },
             ),
+            cx.subscribe_in(&preset_search, window, |this, _, ev: &InputEvent, _, cx| {
+                if matches!(ev, InputEvent::Change) {
+                    this.notify_preset_popover(cx);
+                    cx.notify();
+                }
+            }),
             cx.observe_global_in::<Locale>(window, |this, window, cx| {
                 this.refresh_placeholders(window, cx);
+                this.notify_preset_popover(cx);
             }),
         ];
 
@@ -123,6 +143,10 @@ impl DnsConfigEditor {
             last_synced_servers: initial.servers.clone(),
             timeout_ms,
             test_domain,
+            preset_search,
+            preset_category: DnsPresetFilterCategory::Popular,
+            preset_proto_filter: DnsPresetProtocolFilter::All,
+            active_preset_popover: RefCell::new(None),
             test_state: DnsTestState::Idle,
             _test_task: None,
             show_clear_cache,
@@ -157,6 +181,63 @@ impl DnsConfigEditor {
         self.test_domain.update(cx, |s, cx| {
             s.set_placeholder(tr!("dns.test_domain_placeholder"), window, cx)
         });
+        self.preset_search.update(cx, |s, cx| {
+            s.set_placeholder(tr!("dns.preset_search_placeholder"), window, cx)
+        });
+    }
+
+    fn notify_preset_popover(&self, cx: &mut App) {
+        if let Some(pop) = self
+            .active_preset_popover
+            .borrow()
+            .as_ref()
+            .and_then(WeakEntity::upgrade)
+        {
+            pop.update(cx, |_, cx| cx.notify());
+        }
+    }
+
+    fn set_preset_category(
+        &mut self,
+        category: DnsPresetFilterCategory,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.preset_category = category;
+        if !self.preset_search.read(cx).value().is_empty() {
+            self.preset_search
+                .update(cx, |s, cx| s.set_value("", window, cx));
+        }
+        self.notify_preset_popover(cx);
+        cx.notify();
+    }
+
+    fn set_preset_proto_filter(&mut self, proto: DnsPresetProtocolFilter, cx: &mut Context<Self>) {
+        self.preset_proto_filter = proto;
+        self.notify_preset_popover(cx);
+        cx.notify();
+    }
+
+    fn toggle_preset(
+        &mut self,
+        address: &str,
+        bootstrap_ip: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let existing_ix = self.rows.iter().position(|r| {
+            r.address
+                .read(cx)
+                .value()
+                .trim()
+                .eq_ignore_ascii_case(address)
+        });
+        if let Some(ix) = existing_ix {
+            self.remove_row(ix, window, cx);
+        } else {
+            self.add_preset(address, bootstrap_ip, window, cx);
+        }
+        self.notify_preset_popover(cx);
     }
 
     fn push_row(
@@ -673,26 +754,30 @@ impl Render for DnsConfigEditor {
             .collect();
 
         let me_for_presets = cx.entity().downgrade();
-        let presets_button = Button::new((prefix, 10usize))
-            .outline()
-            .xsmall()
-            .icon(IconName::Plus)
-            .label(tr!("dns.presets"))
-            .dropdown_caret(true)
-            .accessibility_label(tr!("dns.presets_aria"))
-            .dropdown_menu_with_anchor(Anchor::TopRight, move |mut menu, _, _| {
-                for preset in DNS_PRESETS {
-                    let me = me_for_presets.clone();
-                    let label = format!("{} ({})", preset.label, preset.address);
-                    let addr = preset.address;
-                    let boot = preset.bootstrap_ip;
-                    menu = menu.item(PopupMenuItem::new(label).on_click(move |_, window, cx| {
-                        if let Some(me) = me.upgrade() {
-                            me.update(cx, |this, cx| this.add_preset(addr, boot, window, cx));
-                        }
-                    }));
+        let me_for_open = me_for_presets.clone();
+        let presets_button = Popover::new((prefix, 10usize))
+            .anchor(Anchor::TopRight)
+            .offset(px(6.))
+            .p_0()
+            .overflow_hidden()
+            .on_open_change(move |open, window, cx| {
+                if *open && let Some(me) = me_for_open.upgrade() {
+                    let search = me.read(cx).preset_search.clone();
+                    search.update(cx, |s, cx| s.focus(window, cx));
                 }
-                menu
+            })
+            .trigger(
+                Button::new((prefix, 12usize))
+                    .outline()
+                    .xsmall()
+                    .icon(IconName::Plus)
+                    .label(tr!("dns.presets"))
+                    .dropdown_caret(true)
+                    .accessibility_label(tr!("dns.presets_aria")),
+            )
+            .content(move |_, window, cx| {
+                let popover = cx.entity().downgrade();
+                render_preset_popover_panel(me_for_presets.clone(), popover, window, cx)
             });
 
         let add_row_button = Button::new((prefix, 11usize))
@@ -976,12 +1061,729 @@ impl Render for DnsConfigEditor {
     }
 }
 
+fn preset_category_label(category: DnsPresetFilterCategory) -> SharedString {
+    match category {
+        DnsPresetFilterCategory::Popular => tr!("dns.preset_cat_popular"),
+        DnsPresetFilterCategory::China => tr!("dns.preset_cat_china"),
+        DnsPresetFilterCategory::Anycast => tr!("dns.preset_cat_anycast"),
+        DnsPresetFilterCategory::Regional => tr!("dns.preset_cat_regional"),
+        DnsPresetFilterCategory::Personal => tr!("dns.preset_cat_personal"),
+        DnsPresetFilterCategory::All => tr!("dns.preset_cat_all"),
+    }
+}
+
+fn preset_proto_filter_label(proto: DnsPresetProtocolFilter) -> SharedString {
+    match proto {
+        DnsPresetProtocolFilter::All => tr!("dns.preset_proto_all"),
+        DnsPresetProtocolFilter::Encrypted => tr!("dns.preset_proto_encrypted"),
+        DnsPresetProtocolFilter::Doh => "DoH".into(),
+        DnsPresetProtocolFilter::Doh3 => "DoH3".into(),
+        DnsPresetProtocolFilter::Doq => "DoQ".into(),
+        DnsPresetProtocolFilter::Dot => "DoT".into(),
+        DnsPresetProtocolFilter::Udp => "UDP".into(),
+    }
+}
+
+fn preset_tag_badge(tag: DnsFilterTag, cx: &App) -> AnyElement {
+    let theme = cx.theme();
+    match tag {
+        DnsFilterTag::Unfiltered => Tag::secondary()
+            .xsmall()
+            .child(tr!("dns.preset_tag_unfiltered"))
+            .into_any_element(),
+        DnsFilterTag::AdBlock => Tag::custom(theme.info, theme.info, theme.info)
+            .outline()
+            .xsmall()
+            .child(tr!("dns.preset_tag_adblock"))
+            .into_any_element(),
+        DnsFilterTag::Security => Tag::custom(theme.warning, theme.warning, theme.warning)
+            .outline()
+            .xsmall()
+            .child(tr!("dns.preset_tag_security"))
+            .into_any_element(),
+        DnsFilterTag::Family => Tag::custom(theme.danger, theme.danger, theme.danger)
+            .outline()
+            .xsmall()
+            .child(tr!("dns.preset_tag_family"))
+            .into_any_element(),
+        DnsFilterTag::Privacy => Tag::custom(theme.success, theme.success, theme.success)
+            .outline()
+            .xsmall()
+            .child(tr!("dns.preset_tag_privacy"))
+            .into_any_element(),
+    }
+}
+
+fn effective_preset_query(raw_query: &str) -> String {
+    let q = raw_query.trim();
+    if q.is_empty() || q.is_ascii() {
+        return q.to_string();
+    }
+    let q_lower = q.to_lowercase();
+    let localized_aliases = [
+        (tr!("dns.preset_tag_unfiltered"), "unfiltered"),
+        (tr!("dns.preset_tag_adblock"), "adblock"),
+        (tr!("dns.preset_tag_security"), "security"),
+        (tr!("dns.preset_tag_family"), "family"),
+        (tr!("dns.preset_tag_privacy"), "privacy"),
+        (tr!("dns.preset_cat_china"), "china"),
+        (tr!("dns.preset_cat_anycast"), "anycast"),
+    ];
+    for (label, canonical) in localized_aliases {
+        if label.to_lowercase().contains(&q_lower) {
+            return canonical.to_string();
+        }
+    }
+    q.to_string()
+}
+
+fn render_preset_popover_panel(
+    editor_weak: WeakEntity<DnsConfigEditor>,
+    popover: WeakEntity<PopoverState>,
+    window: &Window,
+    cx: &App,
+) -> AnyElement {
+    let Some(editor) = editor_weak.upgrade() else {
+        return div().into_any_element();
+    };
+
+    let (prefix, search_input, active_category, proto_filter, selected_addrs) = {
+        let ed = editor.read(cx);
+        *ed.active_preset_popover.borrow_mut() = Some(popover);
+        let addrs: HashSet<String> = ed
+            .rows
+            .iter()
+            .filter_map(|r| {
+                let v = r.address.read(cx).value().trim().to_ascii_lowercase();
+                (!v.is_empty()).then_some(v)
+            })
+            .collect();
+        (
+            ed.id_prefix,
+            ed.preset_search.clone(),
+            ed.preset_category,
+            ed.preset_proto_filter,
+            addrs,
+        )
+    };
+
+    let query = search_input.read(cx).value().trim().to_string();
+    let has_query = !query.is_empty();
+    let effective_query = effective_preset_query(&query);
+    let filtered = filter_preset_providers(active_category, proto_filter, &effective_query);
+    let total_providers = filtered.len();
+    let total_endpoints: usize = filtered
+        .iter()
+        .map(|p| p.variants.iter().map(|v| v.endpoints.len()).sum::<usize>())
+        .sum();
+    let selected_count = selected_addrs.len();
+
+    let viewport = window.viewport_size();
+    let panel_width = (f32::from(viewport.width) - 48.).clamp(380., 580.);
+    let panel_height = (f32::from(viewport.height) - 140.).clamp(300., 400.);
+
+    let border = cx.theme().border;
+    let row_border = cx.theme().table_row_border;
+    let muted = cx.theme().muted_foreground;
+    let fg = cx.theme().foreground;
+    let group_box = cx.theme().group_box;
+    let sidebar_bg = cx.theme().sidebar;
+    let bg = cx.theme().background;
+    let secondary = cx.theme().secondary;
+    let list_hover = cx.theme().list_hover;
+    let list_active = cx.theme().list_active;
+    let primary = cx.theme().primary;
+    let primary_fg = cx.theme().primary_foreground;
+    let success = cx.theme().success;
+    let mono = cx.theme().mono_font_family.clone();
+    let radius = cx.theme().radius;
+
+    // Protocol filter pills row
+    let proto_pills = h_flex()
+        .w_full()
+        .items_center()
+        .gap_1()
+        .flex_wrap()
+        .child(
+            div()
+                .text_xs()
+                .text_color(muted)
+                .pr_0p5()
+                .child(tr!("dns.preset_proto_label")),
+        )
+        .children(
+            DnsPresetProtocolFilter::ALL
+                .into_iter()
+                .enumerate()
+                .map(|(ix, pf)| {
+                    let is_active = pf == proto_filter;
+                    let is_enc_pill = pf == DnsPresetProtocolFilter::Encrypted;
+                    let label = preset_proto_filter_label(pf);
+                    let ed_ref = editor_weak.clone();
+
+                    let (pill_bg, pill_fg, pill_border) = if is_active && is_enc_pill {
+                        (success, cx.theme().success_foreground, success)
+                    } else if is_active {
+                        (primary, primary_fg, primary)
+                    } else {
+                        (bg, muted, border)
+                    };
+
+                    div()
+                        .id((prefix, 7000 + ix))
+                        .role(Role::Button)
+                        .aria_label(label.clone())
+                        .px_2()
+                        .py(px(2.))
+                        .rounded_full()
+                        .border_1()
+                        .border_color(pill_border)
+                        .bg(pill_bg)
+                        .text_xs()
+                        .font_weight(if is_active {
+                            FontWeight::SEMIBOLD
+                        } else {
+                            FontWeight::MEDIUM
+                        })
+                        .text_color(pill_fg)
+                        .cursor_pointer()
+                        .when(!is_active, |d| d.hover(|s| s.bg(list_hover).text_color(fg)))
+                        .on_click(move |_, _, cx| {
+                            if let Some(ed) = ed_ref.upgrade() {
+                                ed.update(cx, |this, cx| this.set_preset_proto_filter(pf, cx));
+                            }
+                        })
+                        .child(label)
+                }),
+        );
+
+    // Left category rail
+    let build_cat_item = |ix: usize, cat: DnsPresetFilterCategory| {
+        let count = count_providers_in_category(cat, proto_filter);
+        let is_active = !has_query && cat == active_category;
+        let label = preset_category_label(cat);
+        let ed_ref = editor_weak.clone();
+
+        h_flex()
+            .id((prefix, 7100 + ix))
+            .role(Role::Button)
+            .aria_label(label.clone())
+            .w_full()
+            .flex_none()
+            .items_center()
+            .justify_between()
+            .gap_1p5()
+            .px_2()
+            .py_1()
+            .rounded(radius)
+            .cursor_pointer()
+            .bg(if is_active {
+                list_active
+            } else {
+                cx.theme().transparent
+            })
+            .text_color(if is_active { fg } else { muted })
+            .font_weight(if is_active {
+                FontWeight::SEMIBOLD
+            } else {
+                FontWeight::NORMAL
+            })
+            .hover(|s| s.bg(list_hover).text_color(fg))
+            .on_click(move |_, window, cx| {
+                if let Some(ed) = ed_ref.upgrade() {
+                    ed.update(cx, |this, cx| this.set_preset_category(cat, window, cx));
+                }
+            })
+            .child(div().flex_1().min_w_0().truncate().text_xs().child(label))
+            .child(
+                div()
+                    .flex_none()
+                    .px_1p5()
+                    .rounded_full()
+                    .bg(if is_active { primary } else { secondary })
+                    .text_color(if is_active { primary_fg } else { muted })
+                    .text_xs()
+                    .font_family(mono.clone())
+                    .child(count.to_string()),
+            )
+    };
+
+    let cat_rail = v_flex()
+        .id((prefix, 7200usize))
+        .w(px(148.))
+        .flex_none()
+        .h_full()
+        .bg(sidebar_bg)
+        .border_r_1()
+        .border_color(border)
+        .p_1p5()
+        .gap_0p5()
+        .overflow_y_scrollbar()
+        .child(
+            div()
+                .flex_none()
+                .px_2()
+                .pt_0p5()
+                .pb_1()
+                .text_xs()
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(muted)
+                .opacity(0.78)
+                .child(tr!("dns.preset_group_quick")),
+        )
+        .child(build_cat_item(0, DnsPresetFilterCategory::Popular))
+        .child(build_cat_item(1, DnsPresetFilterCategory::China))
+        .child(
+            div()
+                .flex_none()
+                .px_2()
+                .pt_2()
+                .pb_1()
+                .text_xs()
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(muted)
+                .opacity(0.78)
+                .child(tr!("dns.preset_group_arch")),
+        )
+        .child(build_cat_item(2, DnsPresetFilterCategory::Anycast))
+        .child(build_cat_item(3, DnsPresetFilterCategory::Regional))
+        .child(build_cat_item(4, DnsPresetFilterCategory::Personal))
+        .child(build_cat_item(5, DnsPresetFilterCategory::All));
+
+    // Right provider cards list
+    let mut row_uid = 8000usize;
+    let provider_cards: Vec<AnyElement> = filtered
+        .into_iter()
+        .map(|fp| {
+            let provider = fp.provider;
+            let show_variant_header = fp.variants.len() > 1
+                || fp
+                    .variants
+                    .first()
+                    .is_some_and(|v| !v.variant.name.is_empty() || !v.variant.tags.is_empty());
+
+            let variant_sections: Vec<AnyElement> = fp
+                .variants
+                .into_iter()
+                .enumerate()
+                .map(|(v_ix, fv)| {
+                    let variant = fv.variant;
+                    let variant_title: SharedString = if variant.name.is_empty() {
+                        tr!("dns.preset_variant_default")
+                    } else {
+                        variant.name.into()
+                    };
+
+                    let ep_rows: Vec<AnyElement> = fv
+                        .endpoints
+                        .into_iter()
+                        .map(|ep| {
+                            let id = row_uid;
+                            row_uid += 1;
+                            let is_added =
+                                selected_addrs.contains(&ep.address.to_ascii_lowercase());
+                            let proto_label: SharedString = if ep.is_ipv6 {
+                                tr!("dns.preset_udp_v6")
+                            } else {
+                                ep.protocol.label().into()
+                            };
+                            let proto_badge = if ep.protocol.is_encrypted() {
+                                Tag::custom(success, success, success)
+                                    .outline()
+                                    .xsmall()
+                                    .child(proto_label)
+                                    .into_any_element()
+                            } else {
+                                Tag::secondary()
+                                    .xsmall()
+                                    .child(proto_label)
+                                    .into_any_element()
+                            };
+
+                            let addr = ep.address;
+                            let boot = ep.bootstrap_ip;
+                            let ed_ref = editor_weak.clone();
+                            let action_badge = if is_added {
+                                h_flex()
+                                    .flex_none()
+                                    .items_center()
+                                    .gap_1()
+                                    .px_1p5()
+                                    .py(px(2.))
+                                    .rounded(px(5.))
+                                    .border_1()
+                                    .border_color(success.opacity(0.45))
+                                    .bg(tint_bg(success, 0.13, bg, cx))
+                                    .text_xs()
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .text_color(success)
+                                    .child(Icon::new(IconName::Check).size_3())
+                                    .child(tr!("dns.preset_added"))
+                            } else {
+                                h_flex()
+                                    .flex_none()
+                                    .items_center()
+                                    .gap_0p5()
+                                    .px_1p5()
+                                    .py(px(2.))
+                                    .rounded(px(5.))
+                                    .border_1()
+                                    .border_color(border)
+                                    .bg(cx.theme().background)
+                                    .text_xs()
+                                    .text_color(muted)
+                                    .child(Icon::new(IconName::Plus).size_3())
+                                    .child(tr!("dns.preset_add"))
+                            };
+
+                            h_flex()
+                                .id((prefix, id))
+                                .role(Role::Button)
+                                .aria_label(tr!("dns.preset_toggle_aria", server = addr))
+                                .w_full()
+                                .flex_none()
+                                .items_center()
+                                .gap_2()
+                                .px_2p5()
+                                .py_1()
+                                .cursor_pointer()
+                                .bg(if is_added {
+                                    list_active
+                                } else {
+                                    cx.theme().transparent
+                                })
+                                .hover(|s| s.bg(list_hover))
+                                .on_click(move |_, window, cx| {
+                                    if let Some(ed) = ed_ref.upgrade() {
+                                        ed.update(cx, |this, cx| {
+                                            this.toggle_preset(addr, boot, window, cx);
+                                        });
+                                    }
+                                })
+                                .child(
+                                    div()
+                                        .w(px(52.))
+                                        .flex_none()
+                                        .flex()
+                                        .items_center()
+                                        .child(proto_badge),
+                                )
+                                .child(
+                                    v_flex()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .child(
+                                            div()
+                                                .w_full()
+                                                .truncate()
+                                                .text_xs()
+                                                .font_family(mono.clone())
+                                                .text_color(fg)
+                                                .child(addr),
+                                        )
+                                        .when(!boot.is_empty(), |v| {
+                                            v.child(
+                                                div()
+                                                    .w_full()
+                                                    .truncate()
+                                                    .text_xs()
+                                                    .font_family(mono.clone())
+                                                    .text_color(muted)
+                                                    .opacity(0.85)
+                                                    .child(tr!("dns.bootstrap_tag", ip = boot)),
+                                            )
+                                        }),
+                                )
+                                .child(action_badge)
+                                .into_any_element()
+                        })
+                        .collect();
+
+                    v_flex()
+                        .w_full()
+                        .flex_none()
+                        .when(v_ix > 0, |v| v.border_t_1().border_color(row_border))
+                        .when(show_variant_header, |v| {
+                            v.child(
+                                h_flex()
+                                    .w_full()
+                                    .items_center()
+                                    .justify_between()
+                                    .gap_2()
+                                    .px_2p5()
+                                    .pt_1p5()
+                                    .pb_0p5()
+                                    .child(
+                                        div()
+                                            .flex_1()
+                                            .min_w_0()
+                                            .truncate()
+                                            .text_xs()
+                                            .font_weight(FontWeight::MEDIUM)
+                                            .text_color(muted)
+                                            .child(variant_title),
+                                    )
+                                    .when(!variant.tags.is_empty(), |h| {
+                                        h.child(
+                                            h_flex().flex_none().gap_1().items_center().children(
+                                                variant
+                                                    .tags
+                                                    .iter()
+                                                    .take(2)
+                                                    .map(|t| preset_tag_badge(*t, cx)),
+                                            ),
+                                        )
+                                    }),
+                            )
+                        })
+                        .children(ep_rows)
+                        .into_any_element()
+                })
+                .collect();
+
+            v_flex()
+                .w_full()
+                .flex_none()
+                .rounded(radius)
+                .border_1()
+                .border_color(border)
+                .bg(bg)
+                .overflow_hidden()
+                .child(
+                    h_flex()
+                        .w_full()
+                        .items_center()
+                        .justify_between()
+                        .gap_2()
+                        .px_2p5()
+                        .py_1p5()
+                        .bg(group_box)
+                        .border_b_1()
+                        .border_color(row_border)
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .truncate()
+                                .text_xs()
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(fg)
+                                .child(provider.name),
+                        )
+                        .child(
+                            div()
+                                .flex_none()
+                                .px_1p5()
+                                .py(px(1.))
+                                .rounded(px(4.))
+                                .border_1()
+                                .border_color(border)
+                                .bg(secondary)
+                                .text_xs()
+                                .font_family(mono.clone())
+                                .text_color(muted)
+                                .child(provider.region),
+                        ),
+                )
+                .children(variant_sections)
+                .into_any_element()
+        })
+        .collect();
+
+    let list_pane = v_flex()
+        .id((prefix, 7300usize))
+        .flex_1()
+        .min_w_0()
+        .h_full()
+        .p_2()
+        .gap_2()
+        .overflow_y_scrollbar()
+        .when(provider_cards.is_empty(), |v| {
+            v.items_center().justify_center().child(
+                div()
+                    .px_4()
+                    .py_8()
+                    .text_xs()
+                    .text_color(muted)
+                    .child(tr!("dns.preset_empty")),
+            )
+        })
+        .children(provider_cards);
+
+    let scope_label: SharedString = if has_query {
+        tr!("dns.preset_footer_search_scope", query = query)
+    } else {
+        preset_category_label(active_category)
+    };
+    let footer_summary = tr!(
+        "dns.preset_footer_summary",
+        scope = scope_label,
+        providers = total_providers.to_string(),
+        endpoints = total_endpoints.to_string(),
+        selected = selected_count.to_string()
+    );
+
+    v_flex()
+        .id((prefix, 7400usize))
+        .w(px(panel_width))
+        .h(px(panel_height))
+        .overflow_hidden()
+        // Top bar: Search input + Protocol filter pills
+        .child(
+            v_flex()
+                .w_full()
+                .flex_none()
+                .p_2p5()
+                .gap_2()
+                .bg(group_box)
+                .border_b_1()
+                .border_color(border)
+                .child(
+                    Input::new(&search_input)
+                        .small()
+                        .cleanable(true)
+                        .prefix(Icon::new(IconName::Search).size_3p5().text_color(muted))
+                        .aria_label(tr!("dns.preset_search_aria")),
+                )
+                .child(proto_pills),
+        )
+        // Split body: Left category rail + Right provider list
+        .child(
+            h_flex()
+                .w_full()
+                .flex_1()
+                .min_h_0()
+                .child(cat_rail)
+                .child(list_pane),
+        )
+        // Footer bar
+        .child(
+            h_flex()
+                .w_full()
+                .flex_none()
+                .items_center()
+                .justify_between()
+                .gap_2()
+                .px_3()
+                .py_1p5()
+                .bg(group_box)
+                .border_t_1()
+                .border_color(border)
+                .text_xs()
+                .text_color(muted)
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
+                        .font_family(mono)
+                        .child(footer_summary),
+                )
+                .child(div().flex_none().child(tr!("dns.preset_footer_hint"))),
+        )
+        .into_any_element()
+}
+
 #[cfg(test)]
 mod tests {
     use gpui_kit::TestAppContext;
+    use gpui_kit::component::ThemeMode;
 
     use super::*;
     use crate::state::settings;
+
+    #[gpui_kit::test]
+    fn dns_preset_popover_toggles_filters_and_renders_both_themes(cx: &mut TestAppContext) {
+        let _locale = crate::i18n::locale_test_lock();
+        let previous = rust_i18n::locale().to_string();
+        rust_i18n::set_locale("en");
+
+        cx.update(|cx| {
+            crate::i18n::init();
+            gpui_kit::init(cx);
+            crate::theme::install(cx);
+            crate::bridge::init(cx);
+            settings::install(cx, None);
+        });
+
+        let (editor, vcx) = cx.add_window_view(|window, cx| {
+            let initial = settings::current(cx).request.dns.clone();
+            DnsConfigEditor::new(
+                "test-dns-presets",
+                initial,
+                false,
+                |cx| settings::current(cx).request.dns.clone(),
+                |next, cx| settings::update(cx, |s| s.request.dns = next),
+                window,
+                cx,
+            )
+        });
+
+        // Default category is Popular and protocol filter is All.
+        vcx.read(|app| {
+            let ed = editor.read(app);
+            assert_eq!(ed.preset_category, DnsPresetFilterCategory::Popular);
+            assert_eq!(ed.preset_proto_filter, DnsPresetProtocolFilter::All);
+        });
+
+        // Toggle a preset on, then toggle a second preset on (multi-select), then toggle first off.
+        vcx.update(|window, cx| {
+            editor.update(cx, |ed, cx| {
+                ed.toggle_preset("https://dns.alidns.com/dns-query", "223.5.5.5", window, cx);
+                ed.toggle_preset("quic://dns.adguard-dns.com", "94.140.14.14", window, cx);
+            });
+        });
+        vcx.read(|app| {
+            let servers = &settings::current(app).request.dns.servers;
+            assert_eq!(servers.len(), 2);
+            assert_eq!(servers[0].address, "https://dns.alidns.com/dns-query");
+            assert_eq!(servers[0].bootstrap_ip, "223.5.5.5");
+            assert_eq!(servers[1].address, "quic://dns.adguard-dns.com");
+        });
+
+        vcx.update(|window, cx| {
+            editor.update(cx, |ed, cx| {
+                ed.toggle_preset("https://dns.alidns.com/dns-query", "223.5.5.5", window, cx);
+            });
+        });
+        vcx.read(|app| {
+            let servers = &settings::current(app).request.dns.servers;
+            assert_eq!(servers.len(), 1);
+            assert_eq!(servers[0].address, "quic://dns.adguard-dns.com");
+        });
+
+        // Switching category clears active search query, and protocol filter updates cleanly.
+        let search = vcx.read(|app| editor.read(app).preset_search.clone());
+        vcx.update(|window, cx| {
+            search.update(cx, |s, cx| s.insert("quad101", window, cx));
+            editor.update(cx, |ed, cx| {
+                ed.set_preset_proto_filter(DnsPresetProtocolFilter::Doq, cx);
+                ed.set_preset_category(DnsPresetFilterCategory::China, window, cx);
+            });
+        });
+        vcx.read(|app| {
+            let ed = editor.read(app);
+            assert_eq!(ed.preset_category, DnsPresetFilterCategory::China);
+            assert_eq!(ed.preset_proto_filter, DnsPresetProtocolFilter::Doq);
+            assert!(ed.preset_search.read(app).value().is_empty());
+        });
+
+        // Render the categorized preset popover panel in both Dark and Light themes.
+        let popover = vcx.update(|_, cx| cx.new(|cx| PopoverState::new(true, cx)));
+        for mode in [ThemeMode::Dark, ThemeMode::Light] {
+            vcx.update(|window, cx| {
+                gpui_kit::component::Theme::change(mode, Some(window), cx);
+                let _panel = render_preset_popover_panel(
+                    editor.downgrade(),
+                    popover.downgrade(),
+                    window,
+                    cx,
+                );
+            });
+        }
+
+        rust_i18n::set_locale(&previous);
+    }
 
     #[gpui_kit::test]
     fn dns_table_inline_edits_auto_appends_empty_row_and_inserts_presets(cx: &mut TestAppContext) {

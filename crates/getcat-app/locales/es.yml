@@ -3136,6 +3136,33 @@ dns:
   col_protocol: Protocolo
   col_server: Dirección del servidor
   col_bootstrap: IP Bootstrap
+  preset_search_placeholder: "Buscar proveedor, dominio, IP o región (ej. Cloudflare, DoQ, EU)…"
+  preset_search_aria: Buscar ajustes preestablecidos de DNS
+  preset_group_quick: Acceso rápido
+  preset_group_arch: Por arquitectura
+  preset_cat_popular: Populares
+  preset_cat_china: China directo
+  preset_cat_anycast: Anycast público
+  preset_cat_regional: Regionales
+  preset_cat_personal: "Personal y privacidad"
+  preset_cat_all: Todos los proveedores
+  preset_proto_label: "Protocolo:"
+  preset_proto_all: Todos
+  preset_proto_encrypted: Cifrados
+  preset_tag_unfiltered: Sin filtro
+  preset_tag_adblock: Bloqueo de anuncios
+  preset_tag_security: Seguridad
+  preset_tag_family: Familia
+  preset_tag_privacy: Sin registros
+  preset_variant_default: Predeterminado
+  preset_add: Añadir
+  preset_added: Añadido
+  preset_toggle_aria: "Añadir o quitar el ajuste preestablecido de DNS %{server}"
+  preset_empty: No se encontraron ajustes preestablecidos de DNS. Pruebe otra palabra clave o filtro de protocolo.
+  preset_footer_summary: "%{scope} · %{providers} proveedores / %{endpoints} endpoints · %{selected} seleccionados"
+  preset_footer_search_scope: "Búsqueda \"%{query}\""
+  preset_footer_hint: Haz clic para añadir o quitar varios
+  preset_udp_v6: UDP v6
 
 scope_settings:
   group_network: Red

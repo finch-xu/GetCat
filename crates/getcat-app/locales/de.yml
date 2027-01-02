@@ -3136,6 +3136,33 @@ dns:
   col_protocol: Protokoll
   col_server: Serveradresse
   col_bootstrap: Bootstrap-IP
+  preset_search_placeholder: "Anbieter, Domain, IP oder Region suchen (z. B. Cloudflare, DoQ, DE)…"
+  preset_search_aria: DNS-Vorlagen durchsuchen
+  preset_group_quick: Schnellauswahl
+  preset_group_arch: Nach Architektur
+  preset_cat_popular: Beliebt
+  preset_cat_china: China Direkt
+  preset_cat_anycast: Öffentliches Anycast
+  preset_cat_regional: Regional
+  preset_cat_personal: "Privat & Datenschutz"
+  preset_cat_all: Alle Anbieter
+  preset_proto_label: "Protokoll:"
+  preset_proto_all: Alle
+  preset_proto_encrypted: Verschlüsselt
+  preset_tag_unfiltered: Ungefiltert
+  preset_tag_adblock: Werbeblocker
+  preset_tag_security: Sicherheit
+  preset_tag_family: Familie
+  preset_tag_privacy: Keine Logs
+  preset_variant_default: Standard
+  preset_add: Hinzufügen
+  preset_added: Hinzugefügt
+  preset_toggle_aria: "DNS-Vorlage %{server} hinzufügen oder entfernen"
+  preset_empty: Keine passenden DNS-Vorlagen gefunden. Versuchen Sie ein anderes Stichwort oder Protokoll.
+  preset_footer_summary: "%{scope} · %{providers} Anbieter / %{endpoints} Endpunkte · %{selected} ausgewählt"
+  preset_footer_search_scope: "Suche „%{query}“"
+  preset_footer_hint: Klicken zum Mehrfach-Auswählen
+  preset_udp_v6: UDP v6
 
 scope_settings:
   group_network: Netzwerk

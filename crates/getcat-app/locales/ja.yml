@@ -3136,6 +3136,33 @@ dns:
   col_protocol: プロトコル
   col_server: DNS サーバーアドレス
   col_bootstrap: Bootstrap IP
+  preset_search_placeholder: "プロバイダ・ドメイン・IP・地域を検索（例: Cloudflare, Ali, DoQ, JP）…"
+  preset_search_aria: DNS プリセットを検索
+  preset_group_quick: クイック分類
+  preset_group_arch: アーキテクチャ別
+  preset_cat_popular: おすすめ
+  preset_cat_china: 中国ダイレクト
+  preset_cat_anycast: パブリック Anycast
+  preset_cat_regional: 地域リゾルバ
+  preset_cat_personal: 個人・プライバシー
+  preset_cat_all: すべて
+  preset_proto_label: "プロトコル:"
+  preset_proto_all: すべて
+  preset_proto_encrypted: 暗号化のみ
+  preset_tag_unfiltered: フィルタなし
+  preset_tag_adblock: 広告ブロック
+  preset_tag_security: セキュリティ
+  preset_tag_family: ファミリー
+  preset_tag_privacy: ノーログ
+  preset_variant_default: デフォルト
+  preset_add: 追加
+  preset_added: 追加済み
+  preset_toggle_aria: "DNS プリセット %{server} を追加または削除"
+  preset_empty: 一致する DNS プリセットが見つかりません。別のキーワードやプロトコルをお試しください。
+  preset_footer_summary: "%{scope} · %{providers} プロバイダ / %{endpoints} エンドポイント · %{selected} 件選択中"
+  preset_footer_search_scope: "検索 \"%{query}\""
+  preset_footer_hint: クリックで複数追加/解除
+  preset_udp_v6: UDP v6
 
 scope_settings:
   group_network: ネットワーク

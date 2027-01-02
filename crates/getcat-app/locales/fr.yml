@@ -3136,6 +3136,33 @@ dns:
   col_protocol: Protocole
   col_server: Adresse du serveur
   col_bootstrap: IP Bootstrap
+  preset_search_placeholder: "Rechercher un fournisseur, domaine, IP ou région (ex. Cloudflare, DoQ, EU)…"
+  preset_search_aria: Rechercher des préréglages DNS
+  preset_group_quick: Accès rapide
+  preset_group_arch: Par architecture
+  preset_cat_popular: Populaires
+  preset_cat_china: Chine direct
+  preset_cat_anycast: Anycast public
+  preset_cat_regional: Régionaux
+  preset_cat_personal: "Personnel et confidentialité"
+  preset_cat_all: Tous les fournisseurs
+  preset_proto_label: "Protocole :"
+  preset_proto_all: Tous
+  preset_proto_encrypted: Chiffrés
+  preset_tag_unfiltered: Sans filtre
+  preset_tag_adblock: Anti-pub
+  preset_tag_security: Sécurité
+  preset_tag_family: Famille
+  preset_tag_privacy: Sans journaux
+  preset_variant_default: Par défaut
+  preset_add: Ajouter
+  preset_added: Ajouté
+  preset_toggle_aria: "Ajouter ou retirer le préréglage DNS %{server}"
+  preset_empty: Aucun préréglage DNS correspondant. Essayez un autre mot-clé ou filtre de protocole.
+  preset_footer_summary: "%{scope} · %{providers} fournisseurs / %{endpoints} points d'accès · %{selected} sélectionnés"
+  preset_footer_search_scope: "Recherche « %{query} »"
+  preset_footer_hint: Cliquer pour activer/retirer plusieurs serveurs
+  preset_udp_v6: UDP v6
 
 scope_settings:
   group_network: Réseau

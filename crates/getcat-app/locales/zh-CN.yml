@@ -3136,6 +3136,33 @@ dns:
   col_protocol: 协议
   col_server: DNS 服务器地址
   col_bootstrap: Bootstrap IP
+  preset_search_placeholder: "搜索提供商、域名、IP 或地区（如 Cloudflare、Ali、DoQ、JP）…"
+  preset_search_aria: 搜索 DNS 预设
+  preset_group_quick: 快捷分组
+  preset_group_arch: 按架构分类
+  preset_cat_popular: 常用推荐
+  preset_cat_china: 国内直连
+  preset_cat_anycast: 公共 Anycast
+  preset_cat_regional: 区域解析器
+  preset_cat_personal: 个人与隐私
+  preset_cat_all: 全部提供商
+  preset_proto_label: "协议:"
+  preset_proto_all: 全部
+  preset_proto_encrypted: 仅加密
+  preset_tag_unfiltered: 无过滤
+  preset_tag_adblock: 广告拦截
+  preset_tag_security: 安全防护
+  preset_tag_family: 家庭保护
+  preset_tag_privacy: 零日志
+  preset_variant_default: 默认
+  preset_add: 添加
+  preset_added: 已添加
+  preset_toggle_aria: "添加或移除 DNS 预设 %{server}"
+  preset_empty: 没有匹配的 DNS 预设，请尝试其他关键词或切换协议筛选。
+  preset_footer_summary: "%{scope} · %{providers} 提供商 / %{endpoints} 端点 · 已选 %{selected} 台"
+  preset_footer_search_scope: "搜索 \"%{query}\""
+  preset_footer_hint: 点击可连续添加/取消
+  preset_udp_v6: UDP v6
 
 scope_settings:
   group_network: 网络

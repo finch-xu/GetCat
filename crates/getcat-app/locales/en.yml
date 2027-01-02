@@ -3136,6 +3136,33 @@ dns:
   col_protocol: Protocol
   col_server: Server Address
   col_bootstrap: Bootstrap IP
+  preset_search_placeholder: "Search providers, domains, IPs, or regions (e.g. Cloudflare, Ali, DoQ, JP)…"
+  preset_search_aria: Search DNS presets
+  preset_group_quick: Quick Picks
+  preset_group_arch: By Architecture
+  preset_cat_popular: Popular
+  preset_cat_china: China Direct
+  preset_cat_anycast: Public Anycast
+  preset_cat_regional: Regional
+  preset_cat_personal: "Personal & Privacy"
+  preset_cat_all: All Providers
+  preset_proto_label: "Protocol:"
+  preset_proto_all: All
+  preset_proto_encrypted: Encrypted
+  preset_tag_unfiltered: Unfiltered
+  preset_tag_adblock: Ad Block
+  preset_tag_security: Security
+  preset_tag_family: Family
+  preset_tag_privacy: No-Logs
+  preset_variant_default: Default
+  preset_add: Add
+  preset_added: Added
+  preset_toggle_aria: "Toggle DNS preset %{server}"
+  preset_empty: No matching DNS presets found. Try another keyword or protocol filter.
+  preset_footer_summary: "%{scope} · %{providers} providers / %{endpoints} endpoints · %{selected} selected"
+  preset_footer_search_scope: "Search \"%{query}\""
+  preset_footer_hint: Click to toggle multiple
+  preset_udp_v6: UDP v6
 
 scope_settings:
   group_network: Network

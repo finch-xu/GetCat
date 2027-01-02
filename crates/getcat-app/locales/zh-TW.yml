@@ -3136,6 +3136,33 @@ dns:
   col_protocol: 協定
   col_server: DNS 伺服器位址
   col_bootstrap: Bootstrap IP
+  preset_search_placeholder: "搜尋提供商、網域、IP 或地區（如 Cloudflare、Ali、DoQ、JP）…"
+  preset_search_aria: 搜尋 DNS 預設
+  preset_group_quick: 快捷分組
+  preset_group_arch: 依架構分類
+  preset_cat_popular: 常用推薦
+  preset_cat_china: 中國直連
+  preset_cat_anycast: 公共 Anycast
+  preset_cat_regional: 區域解析器
+  preset_cat_personal: 個人與隱私
+  preset_cat_all: 全部提供商
+  preset_proto_label: "協定:"
+  preset_proto_all: 全部
+  preset_proto_encrypted: 僅加密
+  preset_tag_unfiltered: 無過濾
+  preset_tag_adblock: 廣告封鎖
+  preset_tag_security: 安全防護
+  preset_tag_family: 家庭保護
+  preset_tag_privacy: 零日誌
+  preset_variant_default: 預設
+  preset_add: 新增
+  preset_added: 已新增
+  preset_toggle_aria: "新增或移除 DNS 預設 %{server}"
+  preset_empty: 沒有符合的 DNS 預設，請嘗試其他關鍵字或切換協定篩選。
+  preset_footer_summary: "%{scope} · %{providers} 提供商 / %{endpoints} 端點 · 已選 %{selected} 台"
+  preset_footer_search_scope: "搜尋 \"%{query}\""
+  preset_footer_hint: 點擊可連續新增/取消
+  preset_udp_v6: UDP v6
 
 scope_settings:
   group_network: 網路
