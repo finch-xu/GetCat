@@ -21,7 +21,6 @@ use crate::i18n::tr;
 use crate::state::request_tab::{
     HistoryContext, RequestTab, bump_activity_pulse, push_protocol_history,
 };
-use crate::state::settings;
 use crate::ui::result_viewer::{PreparedResult, ResultViewerState, ViewMode, prepare_result};
 
 const DEFAULT_GRPC_TIMEOUT: Duration = Duration::from_secs(30);
@@ -326,8 +325,9 @@ impl RequestTab {
             .map(|h| (h.key, h.value))
             .collect();
         let use_tls = self.grpc_settings.use_tls;
-        let verify_tls = settings::current(cx).request.verify_tls;
-        let timeout = match settings::current(cx).request.timeout_secs {
+        let req_settings = crate::state::workspaces::effective_request_settings(cx);
+        let verify_tls = req_settings.verify_tls;
+        let timeout = match req_settings.timeout_secs {
             0 => DEFAULT_GRPC_TIMEOUT,
             s => Duration::from_secs(s),
         };
@@ -450,7 +450,7 @@ impl RequestTab {
         };
         let history_ctx = self.snapshot_history_context(cx);
         let (resolved, _) = self.resolve_effective_draft(self.draft(cx), cx);
-        let req_settings = settings::current(cx).request.clone();
+        let req_settings = crate::state::workspaces::effective_request_settings(cx);
         let timeout = if resolved.grpc.timeout_ms > 0 {
             Duration::from_millis(resolved.grpc.timeout_ms)
         } else if req_settings.timeout_secs == 0 {

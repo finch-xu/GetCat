@@ -2560,10 +2560,10 @@ impl RequestTab {
     /// Resolves effective LLM display defaults from per-request overrides + global settings
     /// and updates the transient response view modes accordingly (never marks the request dirty).
     pub fn apply_llm_display_defaults(&mut self, cx: &App) {
-        let global = settings::current(cx);
-        let content_mode = self.options.effective_llm_content_mode(global);
-        let view_mode = self.options.effective_llm_view_mode(global);
-        self.llm_parse_think_tags_cached = self.options.effective_llm_parse_think_tags(global);
+        let llm = crate::state::workspaces::effective_request_config(cx, &self.options).llm;
+        let content_mode = llm.content_mode;
+        let view_mode = llm.view_mode;
+        self.llm_parse_think_tags_cached = llm.parse_think_tags;
         match content_mode {
             LlmContentMode::Raw => {
                 self.sse_mode = SseBodyMode::Raw;

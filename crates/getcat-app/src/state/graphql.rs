@@ -26,7 +26,6 @@ use crate::state::request_tab::{
     BodyMode, HistoryContext, RequestSection, RequestTab, bump_activity_pulse,
     push_protocol_history,
 };
-use crate::state::settings;
 
 /// 共享的 schema 槽。
 pub type SchemaSlot = Rc<RefCell<Option<Rc<Schema>>>>;
@@ -259,7 +258,7 @@ impl RequestTab {
                     .map(|h| (h.key.clone(), h.value.clone()))
                     .collect()
             });
-        let req_settings = settings::current(cx).request.clone();
+        let req_settings = crate::state::workspaces::effective_request_settings(cx);
         let proxy = crate::bridge::resolved_proxy(cx);
         let timeout = match req_settings.timeout_secs {
             0 => Duration::from_secs(30),

@@ -17,7 +17,6 @@ use crate::i18n::tr;
 use crate::state::request_tab::{
     HistoryContext, RequestTab, bump_activity_pulse, push_protocol_history,
 };
-use crate::state::settings;
 
 const MAX_MESSAGES: usize = 1000;
 const MAX_MESSAGE_BYTES: usize = 32 * 1024 * 1024;
@@ -459,8 +458,9 @@ impl RequestTab {
         }
         let history_ctx = self.snapshot_history_context(cx);
         let (resolved, _) = self.resolve_effective_draft(self.draft(cx), cx);
-        let verify_tls = settings::current(cx).request.verify_tls;
-        let timeout_secs = settings::current(cx).request.timeout_secs;
+        let req_settings = crate::state::workspaces::effective_request_settings(cx);
+        let verify_tls = req_settings.verify_tls;
+        let timeout_secs = req_settings.timeout_secs;
         let timeout = if timeout_secs == 0 {
             Duration::from_secs(15)
         } else {

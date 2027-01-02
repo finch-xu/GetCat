@@ -563,12 +563,11 @@ fn run(args: RunArgs) -> Result<ExitCode, UsageError> {
     if args.insecure {
         settings.verify_tls = false;
     }
-    // 代理里的 {{var}} 与应用一样按全局 + 当前环境展开
+    // Expand `{{var}}` in workspace/global proxy and DNS settings using global + active environment.
     {
         let ctx = sets.context(&[]);
         let mut resolver = Resolver::new(&ctx);
-        resolver.resolve_in(&mut settings.proxy.url);
-        resolver.resolve_in(&mut settings.proxy.no_proxy);
+        settings.resolve_network_variables(&mut resolver);
     }
     let jar = SharedJar::new(loaded.cookies.take().unwrap_or_default());
     jar.set_scope(

@@ -306,7 +306,7 @@ impl RequestTab {
         cx.default_global::<SendPulse>().0 += 1;
         bump_activity_pulse(cx);
 
-        let verify_tls = settings::current(cx).request.verify_tls;
+        let verify_tls = crate::state::workspaces::effective_request_settings(cx).verify_tls;
         let probe_settings = resolved.stun_turn;
         let (tx, mut rx) = mpsc::unbounded_channel::<StunTurnEvent>();
         let bg = Tokio::spawn(cx, async move {

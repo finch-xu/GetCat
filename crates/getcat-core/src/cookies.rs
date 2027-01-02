@@ -109,6 +109,9 @@ pub struct SharedJar {
     /// When set, this handle always reads and writes this scope instead of the shared active one.
     /// Lets a tab pinned to its own environment keep cookies apart from the global environment.
     pinned_scope: Option<String>,
+    /// Optional per-client override of `State::enabled` (e.g. a request forcing cookies on even
+    /// when workspace/global settings disabled cookies).
+    enabled_override: Option<bool>,
 }
 
 impl Default for SharedJar {
@@ -128,6 +131,7 @@ impl SharedJar {
                 revision: 0,
             })),
             pinned_scope: None,
+            enabled_override: None,
         }
     }
 
@@ -137,6 +141,17 @@ impl SharedJar {
         SharedJar {
             state: self.state.clone(),
             pinned_scope: Some(scope.to_string()),
+            enabled_override: self.enabled_override,
+        }
+    }
+
+    /// A handle onto the same jar with an explicit enabled/disabled override independent of the
+    /// shared `set_enabled` toggle.
+    pub fn with_enabled_override(&self, enabled: bool) -> SharedJar {
+        SharedJar {
+            state: self.state.clone(),
+            pinned_scope: self.pinned_scope.clone(),
+            enabled_override: Some(enabled),
         }
     }
 
@@ -282,7 +297,7 @@ pub fn apply_scope_changes(
 impl reqwest::cookie::CookieStore for SharedJar {
     fn set_cookies(&self, cookie_headers: &mut dyn Iterator<Item = &HeaderValue>, url: &Url) {
         let mut state = self.lock();
-        if !state.enabled {
+        if !self.enabled_override.unwrap_or(state.enabled) {
             return;
         }
         let cookies: Vec<RawCookie<'static>> = cookie_headers
@@ -301,7 +316,7 @@ impl reqwest::cookie::CookieStore for SharedJar {
 
     fn cookies(&self, url: &Url) -> Option<HeaderValue> {
         let state = self.lock();
-        if !state.enabled {
+        if !self.enabled_override.unwrap_or(state.enabled) {
             return None;
         }
         let jar = state.jars.get(self.effective_scope(&state))?;

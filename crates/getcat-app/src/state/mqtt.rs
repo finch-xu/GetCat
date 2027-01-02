@@ -18,7 +18,7 @@ use crate::i18n::tr;
 use crate::state::request_tab::{
     HistoryContext, RequestTab, bump_activity_pulse, push_protocol_history,
 };
-use crate::state::{collections, settings, variables};
+use crate::state::{collections, variables};
 use crate::ui::result_viewer::{
     PreparedResult, ResultViewerState, ViewMode, prepare_result, try_pretty_json,
 };
@@ -329,12 +329,12 @@ impl RequestTab {
         }
         let history_ctx = self.snapshot_history_context(cx);
         let (resolved, _) = self.resolve_effective_draft(self.draft(cx), cx);
-        let req_settings = &settings::current(cx).request;
+        let req_settings = crate::state::workspaces::effective_request_settings(cx);
         let timeout = match req_settings.timeout_secs {
             0 => DEFAULT_TIMEOUT,
             s => Duration::from_secs(s),
         };
-        let req = mqtt::request_from_draft_with_settings(&resolved, req_settings, timeout);
+        let req = mqtt::request_from_draft_with_settings(&resolved, &req_settings, timeout);
 
         self.mqtt_state.generation = self.mqtt_state.generation.wrapping_add(1);
         let generation = self.mqtt_state.generation;

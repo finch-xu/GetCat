@@ -15,7 +15,7 @@ use crate::i18n::tr;
 use crate::state::request_tab::{
     HistoryContext, RequestTab, bump_activity_pulse, push_protocol_history,
 };
-use crate::state::{collections, settings, variables};
+use crate::state::{collections, variables};
 
 /// 时间线最多保留的消息数；超出后成批丢掉最早的（避免每条消息都整体搬移）
 pub const MAX_MESSAGES: usize = 2000;
@@ -303,7 +303,7 @@ impl RequestTab {
         }
         let history_ctx = self.snapshot_history_context(cx);
         let (resolved_draft, _) = self.resolve_effective_draft(self.draft(cx), cx);
-        let mut req_settings = settings::current(cx).request.clone();
+        let mut req_settings = crate::state::workspaces::effective_request_settings(cx);
         req_settings.proxy = crate::bridge::resolved_proxy(cx);
         let timeout = match req_settings.timeout_secs {
             0 => DEFAULT_HANDSHAKE_TIMEOUT,

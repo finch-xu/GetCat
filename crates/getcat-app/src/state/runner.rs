@@ -18,7 +18,7 @@ use tokio::sync::mpsc;
 
 use crate::bridge;
 use crate::state::workspaces::WorkspaceToken;
-use crate::state::{collections, cookies, oauth, settings, variables, workspaces};
+use crate::state::{collections, cookies, oauth, variables, workspaces};
 
 /// 数据文件上限：再大就不是"测试数据"了，读进内存、逐行建变量表也不划算。
 pub const DATA_FILE_MAX_BYTES: u64 = 10 * 1024 * 1024;
@@ -431,7 +431,8 @@ impl RunnerState {
             .unwrap_or_else(|| GLOBAL_SCOPE.to_string());
         let jar = SharedJar::new(cookies::jar(cx).map(|j| j.snapshot()).unwrap_or_default());
         jar.set_scope(&scope);
-        let clients = bridge::build_clients(&settings::current(cx).request, &base, Some(&jar));
+        let req_settings = crate::state::workspaces::effective_request_settings(cx);
+        let clients = bridge::build_clients(&req_settings, &base, Some(&jar));
         self.cookies = Some(RunCookies {
             synced: jar.list(&scope),
             synced_revision: jar.revision(),
@@ -526,7 +527,8 @@ impl RunnerState {
             .unwrap_or_else(|| GLOBAL_SCOPE.to_string());
         let jar = SharedJar::new(cookies::jar(cx).map(|j| j.snapshot()).unwrap_or_default());
         jar.set_scope(&scope);
-        let clients = bridge::build_clients(&settings::current(cx).request, &base, Some(&jar));
+        let req_settings = crate::state::workspaces::effective_request_settings(cx);
+        let clients = bridge::build_clients(&req_settings, &base, Some(&jar));
         let env = RunEnv {
             collections: collections::collections(cx).clone(),
             sets: base,

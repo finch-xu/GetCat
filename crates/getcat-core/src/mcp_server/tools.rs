@@ -773,11 +773,12 @@ async fn run_http_request(
                 resolved_url = http_req.url.to_string();
 
                 let mut settings = snapshot.settings.clone();
+                let mut resolved_options = draft.options.clone();
                 {
                     let ctx = snapshot.sets.context(&chain);
                     let mut resolver = Resolver::new(&ctx);
-                    resolver.resolve_in(&mut settings.proxy.url);
-                    resolver.resolve_in(&mut settings.proxy.no_proxy);
+                    settings.resolve_network_variables(&mut resolver);
+                    resolved_options.resolve_network_variables(&mut resolver);
                 }
                 let jar = SharedJar::new(snapshot.cookies);
                 jar.set_scope(
@@ -796,7 +797,7 @@ async fn run_http_request(
                         post_outcomes = ops::skip_all(&post_ops).results;
                     }
                     Ok(client_group) => {
-                        let client = client_group.get(draft.options.client_key());
+                        let client = client_group.get(resolved_options.client_key());
                         let sent = Instant::now();
                         let outcome = Box::pin(http::execute(&client, http_req, None)).await;
                         duration_ms = sent.elapsed().as_millis() as u64;
@@ -1828,8 +1829,7 @@ async fn tool_run_folder(
     {
         let ctx = snapshot.sets.context(&[]);
         let mut resolver = Resolver::new(&ctx);
-        resolver.resolve_in(&mut settings.proxy.url);
-        resolver.resolve_in(&mut settings.proxy.no_proxy);
+        settings.resolve_network_variables(&mut resolver);
     }
     let jar = SharedJar::new(snapshot.cookies);
     jar.set_scope(

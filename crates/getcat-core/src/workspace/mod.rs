@@ -40,7 +40,9 @@ use crate::crypto::{
     key_fingerprint, keystore::PublicIdentity, verify_ml_dsa_65, verify_passphrase_check,
 };
 use crate::model::{
-    ClientCert, DnsSettings, KeyValue, ProxySettings, RequestSettings, Ulid, now_ms,
+    AppSettings, ClientCert, DnsSettings, HttpVersionPref, KeyValue, ListMergeMode, LlmContentMode,
+    LlmViewMode, ProxySettings, RequestOptions, RequestSettings, TlsVersionPref, Ulid,
+    merge_client_certs, merge_custom_ca_certs, merge_resolve_overrides, now_ms,
 };
 use crate::store::codec::{StoreError, decode, encode};
 use crate::store::disk::{
@@ -251,6 +253,26 @@ pub struct WorkspaceRequestDefaults {
     pub max_redirects: Option<u32>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub headers: Vec<KeyValue>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub http_version: Option<HttpVersionPref>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tls_version: Option<TlsVersionPref>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub disable_post_quantum: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cookies_enabled: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dns: Option<DnsSettings>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resolve_overrides: Option<Vec<KeyValue>>,
+    #[serde(default, skip_serializing_if = "ListMergeMode::is_default")]
+    pub resolve_overrides_mode: ListMergeMode,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub llm_content_mode: Option<LlmContentMode>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub llm_view_mode: Option<LlmViewMode>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub llm_parse_think_tags: Option<bool>,
 }
 
 impl WorkspaceRequestDefaults {
@@ -889,10 +911,16 @@ pub struct WorkspaceOverrides {
     pub verify_tls: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub client_certs: Option<Vec<ClientCert>>,
+    #[serde(default, skip_serializing_if = "ListMergeMode::is_default")]
+    pub client_certs_mode: ListMergeMode,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub custom_ca_certs: Option<Vec<PathBuf>>,
+    #[serde(default, skip_serializing_if = "ListMergeMode::is_default")]
+    pub custom_ca_certs_mode: ListMergeMode,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub resolve_overrides: Option<Vec<KeyValue>>,
+    #[serde(default, skip_serializing_if = "ListMergeMode::is_default")]
+    pub resolve_overrides_mode: ListMergeMode,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub dns: Option<DnsSettings>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -901,6 +929,313 @@ pub struct WorkspaceOverrides {
     pub follow_redirects: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_redirects: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub http_version: Option<HttpVersionPref>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tls_version: Option<TlsVersionPref>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub disable_post_quantum: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cookies_enabled: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub llm_content_mode: Option<LlmContentMode>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub llm_view_mode: Option<LlmViewMode>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub llm_parse_think_tags: Option<bool>,
+}
+
+/// Which configuration tier provided the effective value of a setting.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum SettingSource {
+    Global,
+    WorkspaceShared,
+    WorkspaceLocal,
+    Request,
+}
+
+/// Resolved LLM response presentation preferences across Global → Workspace → Request.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct EffectiveLlmSettings {
+    pub content_mode: LlmContentMode,
+    pub view_mode: LlmViewMode,
+    pub parse_think_tags: bool,
+}
+
+/// Per-field winning tier for effective network & request settings.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct EffectiveConfigSources {
+    pub dns: SettingSource,
+    pub resolve_overrides: SettingSource,
+    pub proxy: SettingSource,
+    pub http_version: SettingSource,
+    pub tls_version: SettingSource,
+    pub verify_tls: SettingSource,
+    pub disable_post_quantum: SettingSource,
+    pub client_certs: SettingSource,
+    pub custom_ca_certs: SettingSource,
+    pub timeout_secs: SettingSource,
+    pub follow_redirects: SettingSource,
+    pub max_redirects: SettingSource,
+    pub cookies_enabled: SettingSource,
+    pub llm_content_mode: SettingSource,
+    pub llm_view_mode: SettingSource,
+    pub llm_parse_think_tags: SettingSource,
+}
+
+impl Default for EffectiveConfigSources {
+    fn default() -> Self {
+        Self {
+            dns: SettingSource::Global,
+            resolve_overrides: SettingSource::Global,
+            proxy: SettingSource::Global,
+            http_version: SettingSource::Global,
+            tls_version: SettingSource::Global,
+            verify_tls: SettingSource::Global,
+            disable_post_quantum: SettingSource::Global,
+            client_certs: SettingSource::Global,
+            custom_ca_certs: SettingSource::Global,
+            timeout_secs: SettingSource::Global,
+            follow_redirects: SettingSource::Global,
+            max_redirects: SettingSource::Global,
+            cookies_enabled: SettingSource::Global,
+            llm_content_mode: SettingSource::Global,
+            llm_view_mode: SettingSource::Global,
+            llm_parse_think_tags: SettingSource::Global,
+        }
+    }
+}
+
+/// Fully resolved settings (values + per-field provenance) at either the workspace or request tier.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EffectiveRequestConfig {
+    pub request: RequestSettings,
+    pub llm: EffectiveLlmSettings,
+    pub sources: EffectiveConfigSources,
+}
+
+impl EffectiveRequestConfig {
+    /// Resolves effective settings for a workspace:
+    /// `Global AppSettings` → `Workspace Shared Defaults` → `Workspace Machine-Local Overrides`.
+    pub fn resolve_workspace(
+        app: &AppSettings,
+        shared_defaults: Option<&WorkspaceRequestDefaults>,
+        local_overrides: &WorkspaceOverrides,
+    ) -> Self {
+        let mut request = app.request.clone();
+        let mut llm = EffectiveLlmSettings {
+            content_mode: app.llm_content_mode,
+            view_mode: app.llm_view_mode,
+            parse_think_tags: app.llm_parse_think_tags,
+        };
+        let mut sources = EffectiveConfigSources::default();
+
+        if let Some(def) = shared_defaults {
+            if let Some(v) = def.http_version {
+                request.http_version = v;
+                sources.http_version = SettingSource::WorkspaceShared;
+            }
+            if let Some(v) = def.tls_version {
+                request.tls_version = v;
+                sources.tls_version = SettingSource::WorkspaceShared;
+            }
+            if let Some(v) = def.disable_post_quantum {
+                request.disable_post_quantum = v;
+                sources.disable_post_quantum = SettingSource::WorkspaceShared;
+            }
+            if let Some(v) = def.timeout_secs {
+                request.timeout_secs = v;
+                sources.timeout_secs = SettingSource::WorkspaceShared;
+            }
+            if let Some(v) = def.follow_redirects {
+                request.follow_redirects = v;
+                sources.follow_redirects = SettingSource::WorkspaceShared;
+            }
+            if let Some(v) = def.max_redirects {
+                request.max_redirects = v;
+                sources.max_redirects = SettingSource::WorkspaceShared;
+            }
+            if let Some(v) = def.cookies_enabled {
+                request.cookies_enabled = v;
+                sources.cookies_enabled = SettingSource::WorkspaceShared;
+            }
+            if let Some(ref dns) = def.dns {
+                request.dns = dns.clone();
+                sources.dns = SettingSource::WorkspaceShared;
+            }
+            if let Some(ref overrides) = def.resolve_overrides {
+                request.resolve_overrides = merge_resolve_overrides(
+                    &request.resolve_overrides,
+                    def.resolve_overrides_mode,
+                    overrides,
+                );
+                sources.resolve_overrides = SettingSource::WorkspaceShared;
+            }
+            if let Some(v) = def.llm_content_mode {
+                llm.content_mode = v;
+                sources.llm_content_mode = SettingSource::WorkspaceShared;
+            }
+            if let Some(v) = def.llm_view_mode {
+                llm.view_mode = v;
+                sources.llm_view_mode = SettingSource::WorkspaceShared;
+            }
+            if let Some(v) = def.llm_parse_think_tags {
+                llm.parse_think_tags = v;
+                sources.llm_parse_think_tags = SettingSource::WorkspaceShared;
+            }
+        }
+
+        if let Some(ref proxy) = local_overrides.proxy {
+            request.proxy = proxy.clone();
+            sources.proxy = SettingSource::WorkspaceLocal;
+        }
+        if let Some(v) = local_overrides.verify_tls {
+            request.verify_tls = v;
+            sources.verify_tls = SettingSource::WorkspaceLocal;
+        }
+        if let Some(ref certs) = local_overrides.client_certs {
+            request.client_certs = merge_client_certs(
+                &request.client_certs,
+                local_overrides.client_certs_mode,
+                certs,
+            );
+            sources.client_certs = SettingSource::WorkspaceLocal;
+        }
+        if let Some(ref cas) = local_overrides.custom_ca_certs {
+            request.custom_ca_certs = merge_custom_ca_certs(
+                &request.custom_ca_certs,
+                local_overrides.custom_ca_certs_mode,
+                cas,
+            );
+            sources.custom_ca_certs = SettingSource::WorkspaceLocal;
+        }
+        if let Some(ref overrides) = local_overrides.resolve_overrides {
+            request.resolve_overrides = merge_resolve_overrides(
+                &request.resolve_overrides,
+                local_overrides.resolve_overrides_mode,
+                overrides,
+            );
+            sources.resolve_overrides = SettingSource::WorkspaceLocal;
+        }
+        if let Some(ref dns) = local_overrides.dns {
+            request.dns = dns.clone();
+            sources.dns = SettingSource::WorkspaceLocal;
+        }
+        if let Some(v) = local_overrides.http_version {
+            request.http_version = v;
+            sources.http_version = SettingSource::WorkspaceLocal;
+        }
+        if let Some(v) = local_overrides.tls_version {
+            request.tls_version = v;
+            sources.tls_version = SettingSource::WorkspaceLocal;
+        }
+        if let Some(v) = local_overrides.disable_post_quantum {
+            request.disable_post_quantum = v;
+            sources.disable_post_quantum = SettingSource::WorkspaceLocal;
+        }
+        if let Some(v) = local_overrides.timeout_secs {
+            request.timeout_secs = v;
+            sources.timeout_secs = SettingSource::WorkspaceLocal;
+        }
+        if let Some(v) = local_overrides.follow_redirects {
+            request.follow_redirects = v;
+            sources.follow_redirects = SettingSource::WorkspaceLocal;
+        }
+        if let Some(v) = local_overrides.max_redirects {
+            request.max_redirects = v;
+            sources.max_redirects = SettingSource::WorkspaceLocal;
+        }
+        if let Some(v) = local_overrides.cookies_enabled {
+            request.cookies_enabled = v;
+            sources.cookies_enabled = SettingSource::WorkspaceLocal;
+        }
+        if let Some(v) = local_overrides.llm_content_mode {
+            llm.content_mode = v;
+            sources.llm_content_mode = SettingSource::WorkspaceLocal;
+        }
+        if let Some(v) = local_overrides.llm_view_mode {
+            llm.view_mode = v;
+            sources.llm_view_mode = SettingSource::WorkspaceLocal;
+        }
+        if let Some(v) = local_overrides.llm_parse_think_tags {
+            llm.parse_think_tags = v;
+            sources.llm_parse_think_tags = SettingSource::WorkspaceLocal;
+        }
+
+        Self {
+            request,
+            llm,
+            sources,
+        }
+    }
+
+    /// Layers per-request [`RequestOptions`] overrides on top of this workspace config.
+    pub fn with_request_options(&self, options: &RequestOptions) -> Self {
+        let mut out = self.clone();
+
+        if !options.dns.is_default() {
+            out.request.dns = options.dns.resolve_against(&self.request.dns);
+            out.sources.dns = SettingSource::Request;
+        }
+        if let Some(ref overrides) = options.resolve_overrides {
+            out.request.resolve_overrides = merge_resolve_overrides(
+                &self.request.resolve_overrides,
+                options.resolve_overrides_mode,
+                overrides,
+            );
+            out.sources.resolve_overrides = SettingSource::Request;
+        }
+        if let Some(ref proxy) = options.proxy {
+            out.request.proxy = proxy.clone();
+            out.sources.proxy = SettingSource::Request;
+        }
+        if options.http_version != HttpVersionPref::Auto {
+            out.request.http_version = options.http_version;
+            out.sources.http_version = SettingSource::Request;
+        }
+        if options.tls_version != TlsVersionPref::Auto {
+            out.request.tls_version = options.tls_version;
+            out.sources.tls_version = SettingSource::Request;
+        }
+        if let Some(v) = options.verify_tls {
+            out.request.verify_tls = v;
+            out.sources.verify_tls = SettingSource::Request;
+        }
+        if let Some(v) = options.effective_disable_pq_override() {
+            out.request.disable_post_quantum = v;
+            out.sources.disable_post_quantum = SettingSource::Request;
+        }
+        if let Some(v) = options.timeout_secs {
+            out.request.timeout_secs = v;
+            out.sources.timeout_secs = SettingSource::Request;
+        }
+        if let Some(v) = options.follow_redirects {
+            out.request.follow_redirects = v;
+            out.sources.follow_redirects = SettingSource::Request;
+        }
+        if let Some(v) = options.max_redirects {
+            out.request.max_redirects = v;
+            out.sources.max_redirects = SettingSource::Request;
+        }
+        if let Some(v) = options.effective_cookies_override() {
+            out.request.cookies_enabled = v;
+            out.sources.cookies_enabled = SettingSource::Request;
+        }
+        if let Some(v) = options.llm_content_mode {
+            out.llm.content_mode = v;
+            out.sources.llm_content_mode = SettingSource::Request;
+        }
+        if let Some(v) = options.llm_view_mode {
+            out.llm.view_mode = v;
+            out.sources.llm_view_mode = SettingSource::Request;
+        }
+        if let Some(v) = options.llm_parse_think_tags {
+            out.llm.parse_think_tags = v;
+            out.sources.llm_parse_think_tags = SettingSource::Request;
+        }
+
+        out
+    }
 }
 
 impl WorkspaceOverrides {
@@ -914,46 +1249,11 @@ impl WorkspaceOverrides {
         base: &RequestSettings,
         shared_defaults: Option<&WorkspaceRequestDefaults>,
     ) -> RequestSettings {
-        let mut out = base.clone();
-        if let Some(def) = shared_defaults {
-            if let Some(v) = def.timeout_secs {
-                out.timeout_secs = v;
-            }
-            if let Some(v) = def.follow_redirects {
-                out.follow_redirects = v;
-            }
-            if let Some(v) = def.max_redirects {
-                out.max_redirects = v;
-            }
-        }
-        if let Some(ref proxy) = self.proxy {
-            out.proxy = proxy.clone();
-        }
-        if let Some(v) = self.verify_tls {
-            out.verify_tls = v;
-        }
-        if let Some(ref certs) = self.client_certs {
-            out.client_certs = certs.clone();
-        }
-        if let Some(ref cas) = self.custom_ca_certs {
-            out.custom_ca_certs = cas.clone();
-        }
-        if let Some(ref overrides) = self.resolve_overrides {
-            out.resolve_overrides = overrides.clone();
-        }
-        if let Some(ref dns) = self.dns {
-            out.dns = dns.clone();
-        }
-        if let Some(v) = self.timeout_secs {
-            out.timeout_secs = v;
-        }
-        if let Some(v) = self.follow_redirects {
-            out.follow_redirects = v;
-        }
-        if let Some(v) = self.max_redirects {
-            out.max_redirects = v;
-        }
-        out
+        let app = AppSettings {
+            request: base.clone(),
+            ..AppSettings::default()
+        };
+        EffectiveRequestConfig::resolve_workspace(&app, shared_defaults, self).request
     }
 }
 
@@ -2467,5 +2767,120 @@ mod tests {
             meta.default_request.headers
         );
         assert_eq!(decoded.verify_policy(), PolicyVerification::Valid);
+    }
+
+    #[test]
+    fn effective_request_config_three_tier_precedence_and_list_merge_modes() {
+        use crate::model::{
+            DnsMode, DnsServer, DnsSettings, HttpVersionPref, ListMergeMode, LlmContentMode,
+            LlmViewMode, ProxyMode, ProxySettings, RequestDnsOverride, RequestOptions,
+            TlsVersionPref,
+        };
+
+        let mut app = AppSettings::default();
+        app.request.http_version = HttpVersionPref::Http1;
+        app.request.tls_version = TlsVersionPref::Tls13;
+        app.request.timeout_secs = 30;
+        app.request.cookies_enabled = false;
+        app.request.proxy = ProxySettings {
+            mode: ProxyMode::Manual,
+            url: "http://global-proxy:8080".into(),
+            no_proxy: String::new(),
+        };
+        app.request.dns = DnsSettings {
+            mode: DnsMode::Custom,
+            servers: vec![DnsServer::new("1.1.1.1")],
+            ..DnsSettings::default()
+        };
+        app.request.resolve_overrides = vec![
+            KeyValue::new("a.local", "10.0.0.1"),
+            KeyValue::new("b.local", "10.0.0.2"),
+        ];
+        app.llm_content_mode = LlmContentMode::Rendered;
+        app.llm_view_mode = LlmViewMode::Concise;
+
+        let shared = WorkspaceRequestDefaults {
+            timeout_secs: Some(15),
+            http_version: Some(HttpVersionPref::Http2),
+            dns: Some(DnsSettings {
+                mode: DnsMode::Custom,
+                servers: vec![DnsServer::new("10.10.0.53")],
+                ..DnsSettings::default()
+            }),
+            resolve_overrides: Some(vec![
+                KeyValue::new("b.local", "10.20.0.2"),
+                KeyValue::new("c.local", "10.20.0.3"),
+            ]),
+            resolve_overrides_mode: ListMergeMode::Append,
+            llm_content_mode: Some(LlmContentMode::Extracted),
+            ..WorkspaceRequestDefaults::default()
+        };
+
+        let local = WorkspaceOverrides {
+            verify_tls: Some(false),
+            proxy: Some(ProxySettings {
+                mode: ProxyMode::Manual,
+                url: "http://local-proxy:7890".into(),
+                no_proxy: "*.corp.local".into(),
+            }),
+            ..WorkspaceOverrides::default()
+        };
+
+        // 1. Workspace tier merges Global -> Shared -> Local with accurate provenance.
+        let ws_cfg = EffectiveRequestConfig::resolve_workspace(&app, Some(&shared), &local);
+        assert_eq!(ws_cfg.request.timeout_secs, 15);
+        assert_eq!(ws_cfg.sources.timeout_secs, SettingSource::WorkspaceShared);
+        assert_eq!(ws_cfg.request.http_version, HttpVersionPref::Http2);
+        assert_eq!(ws_cfg.sources.http_version, SettingSource::WorkspaceShared);
+        assert_eq!(ws_cfg.request.tls_version, TlsVersionPref::Tls13);
+        assert_eq!(ws_cfg.sources.tls_version, SettingSource::Global);
+        assert!(!ws_cfg.request.verify_tls);
+        assert_eq!(ws_cfg.sources.verify_tls, SettingSource::WorkspaceLocal);
+        assert_eq!(ws_cfg.request.proxy.url, "http://local-proxy:7890");
+        assert_eq!(ws_cfg.sources.proxy, SettingSource::WorkspaceLocal);
+        assert_eq!(ws_cfg.request.dns.servers[0].address, "10.10.0.53");
+        assert_eq!(ws_cfg.sources.dns, SettingSource::WorkspaceShared);
+        assert_eq!(ws_cfg.llm.content_mode, LlmContentMode::Extracted);
+        assert_eq!(
+            ws_cfg.sources.llm_content_mode,
+            SettingSource::WorkspaceShared
+        );
+        // Append merge replaces b.local and keeps a.local + adds c.local.
+        assert_eq!(ws_cfg.request.resolve_overrides.len(), 3);
+        assert_eq!(ws_cfg.request.resolve_overrides[0].key, "a.local");
+        assert_eq!(ws_cfg.request.resolve_overrides[1].key, "b.local");
+        assert_eq!(ws_cfg.request.resolve_overrides[1].value, "10.20.0.2");
+        assert_eq!(ws_cfg.request.resolve_overrides[2].key, "c.local");
+
+        // 2. Request tier overrides proxy, DNS, symmetric cookies_enabled, and Replace hosts.
+        let req_opts = RequestOptions {
+            proxy: Some(ProxySettings {
+                mode: ProxyMode::None,
+                url: String::new(),
+                no_proxy: String::new(),
+            }),
+            dns: RequestDnsOverride::System,
+            cookies_enabled: Some(true),
+            resolve_overrides: Some(vec![KeyValue::new("only.local", "127.0.0.1")]),
+            resolve_overrides_mode: ListMergeMode::Replace,
+            ..RequestOptions::default()
+        };
+        let req_cfg = ws_cfg.with_request_options(&req_opts);
+        assert_eq!(req_cfg.request.proxy.mode, ProxyMode::None);
+        assert_eq!(req_cfg.sources.proxy, SettingSource::Request);
+        assert_eq!(req_cfg.request.dns.mode, DnsMode::System);
+        assert_eq!(req_cfg.sources.dns, SettingSource::Request);
+        assert!(req_cfg.request.cookies_enabled);
+        assert_eq!(req_cfg.sources.cookies_enabled, SettingSource::Request);
+        assert_eq!(req_cfg.request.resolve_overrides.len(), 1);
+        assert_eq!(req_cfg.request.resolve_overrides[0].key, "only.local");
+        assert_eq!(req_cfg.sources.resolve_overrides, SettingSource::Request);
+        // Untouched fields keep Workspace / Global sources.
+        assert_eq!(req_cfg.request.timeout_secs, 15);
+        assert_eq!(req_cfg.sources.timeout_secs, SettingSource::WorkspaceShared);
+        assert_eq!(req_cfg.request.tls_version, TlsVersionPref::Tls13);
+        assert_eq!(req_cfg.sources.tls_version, SettingSource::Global);
+        assert_eq!(req_cfg.llm.view_mode, LlmViewMode::Concise);
+        assert_eq!(req_cfg.sources.llm_view_mode, SettingSource::Global);
     }
 }

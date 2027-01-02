@@ -26,7 +26,6 @@ use gpui_tokio::Tokio;
 
 use crate::i18n::{Locale, tr};
 use crate::state::request_tab::{RequestTab, push_protocol_history};
-use crate::state::settings;
 
 const MAX_PREVIEW_BYTES: usize = 64 * 1024;
 const MAX_TRACES: usize = 100;
@@ -849,7 +848,7 @@ impl RequestTab {
         }
         let history_ctx = record_history.then(|| self.snapshot_history_context(cx));
         let started = Instant::now();
-        let http_settings = settings::current(cx).request.clone();
+        let http_settings = crate::state::workspaces::effective_request_settings(cx);
         let generation = self.storage_state.generation.wrapping_add(1);
         self.storage_state.generation = generation;
         self.storage_state.busy = true;
@@ -1096,7 +1095,7 @@ impl RequestTab {
                 format!("{}/", self.storage_state.current_path.trim_end_matches('/'))
             }
         );
-        let http_settings = settings::current(cx).request.clone();
+        let http_settings = crate::state::workspaces::effective_request_settings(cx);
         let generation = self.storage_state.generation.wrapping_add(1);
         self.storage_state.generation = generation;
         self.storage_state.busy = true;
@@ -1180,7 +1179,7 @@ impl RequestTab {
     }
 
     fn storage_download_to(&mut self, remote_path: String, dest: PathBuf, cx: &mut Context<Self>) {
-        let http_settings = settings::current(cx).request.clone();
+        let http_settings = crate::state::workspaces::effective_request_settings(cx);
         let generation = self.storage_state.generation.wrapping_add(1);
         self.storage_state.generation = generation;
         self.storage_state.busy = true;
@@ -1245,7 +1244,7 @@ impl RequestTab {
         if entry.is_dir {
             return;
         }
-        let http_settings = settings::current(cx).request.clone();
+        let http_settings = crate::state::workspaces::effective_request_settings(cx);
         let generation = self.storage_state.generation.wrapping_add(1);
         self.storage_state.generation = generation;
         self.storage_state.busy = true;
@@ -1313,7 +1312,7 @@ impl RequestTab {
                 self.storage_state.current_path.trim_end_matches('/')
             )
         };
-        let http_settings = settings::current(cx).request.clone();
+        let http_settings = crate::state::workspaces::effective_request_settings(cx);
         let generation = self.storage_state.generation.wrapping_add(1);
         self.storage_state.generation = generation;
         self.storage_state.busy = true;
@@ -1371,7 +1370,7 @@ impl RequestTab {
         let Some(entry) = self.storage_state.selected_item().cloned() else {
             return;
         };
-        let http_settings = settings::current(cx).request.clone();
+        let http_settings = crate::state::workspaces::effective_request_settings(cx);
         let generation = self.storage_state.generation.wrapping_add(1);
         self.storage_state.generation = generation;
         self.storage_state.busy = true;
@@ -1474,7 +1473,7 @@ impl RequestTab {
         }
         let history_ctx = self.snapshot_history_context(cx);
         let started = Instant::now();
-        let http_settings = settings::current(cx).request.clone();
+        let http_settings = crate::state::workspaces::effective_request_settings(cx);
         let generation = self.storage_state.generation.wrapping_add(1);
         self.storage_state.generation = generation;
         self.storage_state.busy = true;

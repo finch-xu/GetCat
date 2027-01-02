@@ -580,7 +580,20 @@ fn build_one(
     } else {
         key.http_version
     };
+    let effective_tls_version = if key.tls_version == TlsVersionPref::Auto {
+        settings.tls_version
+    } else {
+        key.tls_version
+    };
+    let effective_post_quantum = key.post_quantum.unwrap_or(!settings.disable_post_quantum);
     let effective_verify_tls = key.verify_tls.unwrap_or(settings.verify_tls);
+    let effective_proxy = key.proxy.as_ref().unwrap_or(&settings.proxy);
+    let effective_resolve_list = match &key.resolve_overrides {
+        Some((mode, list)) => {
+            crate::model::merge_resolve_overrides(&settings.resolve_overrides, *mode, list)
+        }
+        None => settings.resolve_overrides.clone(),
+    };
     // Redirects and total timeouts are enforced per request inside `execute_inner` so each
     // request can override follow_redirects, max_redirects, timeout_secs, method/auth/referer
     // behavior without exploding the cached client matrix.
@@ -600,7 +613,7 @@ fn build_one(
     // 自动补上。要真的拿到原始压缩字节，得连自动解压一起关。
     let decompress = default_header_enabled(disabled, ACCEPT_ENCODING_KEY);
 
-    let resolve_overrides = Arc::new(ResolveOverrides::from_settings(&settings.resolve_overrides));
+    let resolve_overrides = Arc::new(ResolveOverrides::from_settings(&effective_resolve_list));
     let effective_dns = key.dns.resolve_against(&settings.dns);
     let dns_resolver = Arc::new(GetCatDnsResolver::new(
         effective_dns,
@@ -631,8 +644,8 @@ fn build_one(
     };
     let tls = TlsOptions {
         verify: effective_verify_tls,
-        versions: key.tls_version,
-        post_quantum: key.post_quantum,
+        versions: effective_tls_version,
+        post_quantum: effective_post_quantum,
         http: reqwest_http,
         custom_ca_certs: settings.custom_ca_certs.clone(),
     };
@@ -675,7 +688,7 @@ fn build_one(
                     "HTTP/3 is not supported over Unix domain sockets".to_string(),
                 )
             });
-            builder = apply_proxy(builder, &settings.proxy);
+            builder = apply_proxy(builder, effective_proxy);
         } else {
             #[cfg(unix)]
             {
@@ -688,17 +701,23 @@ fn build_one(
                         "Unix domain sockets are not supported on this platform".to_string(),
                     )
                 });
-                builder = apply_proxy(builder, &settings.proxy);
+                builder = apply_proxy(builder, effective_proxy);
             }
         }
     } else {
-        builder = apply_proxy(builder, &settings.proxy);
+        builder = apply_proxy(builder, effective_proxy);
     }
-    let effective_jar = if key.disable_cookies { None } else { jar };
-    if let Some(jar) = effective_jar {
-        // 开关在罐上而不是这里：关掉 cookie 时 client 照样挂着罐，由罐自己不存不发，
-        // 这样切换开关不必等 client 重建也立刻生效
-        jar.set_enabled(settings.cookies_enabled);
+    let effective_jar = match key.cookies_enabled {
+        Some(false) => None,
+        Some(true) => jar.map(|j| j.with_enabled_override(true)),
+        None => {
+            if let Some(j) = jar {
+                j.set_enabled(settings.cookies_enabled);
+            }
+            jar.cloned()
+        }
+    };
+    if let Some(ref jar) = effective_jar {
         builder = builder.cookie_provider(Arc::new(jar.clone()));
     }
     let mut client = Client::new(
@@ -707,7 +726,7 @@ fn build_one(
         settings.follow_redirects,
         settings.max_redirects,
         settings.timeout_secs,
-        settings.proxy.clone(),
+        effective_proxy.clone(),
         unix_socket.to_string(),
         dns_resolver.clone(),
         init_error,
@@ -723,14 +742,14 @@ fn build_one(
             max_redirects: 0,
             decompress,
             defaults: defaults.clone(),
-            proxy: settings.proxy.clone(),
+            proxy: effective_proxy.clone(),
             fresh_connection: key.fresh_connection,
             dns_resolver,
         };
         client.h3 = Some(Arc::new(http3::H3Client::new(
             tls_config::client_config(&tls, identity),
             h3,
-            effective_jar.cloned(),
+            effective_jar,
         )));
     }
     client

@@ -538,9 +538,16 @@ async fn execute_http_item(
     };
     result.url = req.url.to_string();
     req.tokens = tokens.cloned();
+    let mut resolved_options = draft.options.clone();
+    if resolved_options.uses_network_variables() {
+        let effective_sets = local_sets_override.as_ref().unwrap_or(vars.as_ref());
+        let ctx = effective_sets.context(&chain).with_overlay(row);
+        let mut resolver = crate::vars::Resolver::new(&ctx);
+        resolved_options.resolve_network_variables(&mut resolver);
+    }
     let client = match clients.select(&req.url) {
-        // Respect per-request client options (HTTP/TLS version, etc.).
-        Ok(clients) => clients.get(draft.options.client_key()),
+        // Respect per-request client options (HTTP/TLS/DNS/proxy/hosts overrides).
+        Ok(clients) => clients.get(resolved_options.client_key()),
         Err(e) => {
             result.error = Some(e.to_string());
             result.post = ops::skip_all(&post_ops).results;

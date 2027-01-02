@@ -447,12 +447,34 @@ pub fn should_strip_shared_secrets(cx: &App) -> bool {
 
 /// Effective [`RequestSettings`] for the active workspace (global settings + shared defaults + local overrides).
 pub fn effective_request_settings(cx: &App) -> RequestSettings {
-    let base = &settings::current(cx).request;
+    effective_workspace_config(cx).request
+}
+
+/// Full effective configuration (network/request settings, LLM display defaults, and per-field
+/// provenance) for the active workspace (`Global → Workspace Shared → Workspace Local`).
+pub fn effective_workspace_config(cx: &App) -> getcat_core::workspace::EffectiveRequestConfig {
+    let app = settings::current(cx);
     let Some(h) = handle(cx) else {
-        return base.clone();
+        return getcat_core::workspace::EffectiveRequestConfig::resolve_workspace(
+            app,
+            None,
+            &WorkspaceOverrides::default(),
+        );
     };
     let shared_defaults = h.active_meta.as_ref().map(|m| &m.default_request);
-    h.overrides.apply(base, shared_defaults)
+    getcat_core::workspace::EffectiveRequestConfig::resolve_workspace(
+        app,
+        shared_defaults,
+        &h.overrides,
+    )
+}
+
+/// Full effective configuration for a single request (`Global → Workspace → RequestOptions`).
+pub fn effective_request_config(
+    cx: &App,
+    options: &getcat_core::model::RequestOptions,
+) -> getcat_core::workspace::EffectiveRequestConfig {
+    effective_workspace_config(cx).with_request_options(options)
 }
 
 /// Composes three-state variables (`Shared + TeamSecrets(host-checked) + LocalSecrets + LocalOverrides`).
@@ -3124,13 +3146,11 @@ pub fn update_workspace_shared_defaults(
     Ok(())
 }
 
-/// Updates only the network timeout/redirect fields of `workspace.meta.json`'s `default_request`,
-/// preserving existing shared global `headers`.
-pub fn update_workspace_shared_network_defaults(
+/// Mutates shared default request settings inside `workspace.meta.json` for ANY workspace
+/// (active or inactive), preserving untouched fields such as shared headers.
+pub fn mutate_workspace_shared_defaults(
     target_id: Ulid,
-    timeout_secs: Option<u64>,
-    follow_redirects: Option<bool>,
-    max_redirects: Option<u32>,
+    f: impl FnOnce(&mut getcat_core::workspace::WorkspaceRequestDefaults),
     cx: &mut App,
 ) -> Result<(), WorkspaceError> {
     let (entry, existing_meta, is_active) = {
@@ -3147,15 +3167,34 @@ pub fn update_workspace_shared_network_defaults(
     }
     let mut meta = existing_meta
         .unwrap_or_else(|| WorkspaceMeta::new_unsigned(entry.workspace_id, &entry.name));
-    meta.default_request.timeout_secs = timeout_secs;
-    meta.default_request.follow_redirects = follow_redirects;
-    meta.default_request.max_redirects = max_redirects;
+    f(&mut meta.default_request);
     persist_meta_for_target(cx, target_id, meta)?;
     if is_active {
         let effective = effective_request_settings(cx);
         bridge::rebuild_client(cx, &effective);
     }
     Ok(())
+}
+
+/// Updates only the network timeout/redirect fields of `workspace.meta.json`'s `default_request`,
+/// preserving existing shared global `headers`.
+#[allow(dead_code)]
+pub fn update_workspace_shared_network_defaults(
+    target_id: Ulid,
+    timeout_secs: Option<u64>,
+    follow_redirects: Option<bool>,
+    max_redirects: Option<u32>,
+    cx: &mut App,
+) -> Result<(), WorkspaceError> {
+    mutate_workspace_shared_defaults(
+        target_id,
+        |d| {
+            d.timeout_secs = timeout_secs;
+            d.follow_redirects = follow_redirects;
+            d.max_redirects = max_redirects;
+        },
+        cx,
+    )
 }
 
 /// Updates machine-local per-workspace network/TLS overrides for ANY workspace (active or inactive).

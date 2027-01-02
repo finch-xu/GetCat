@@ -112,23 +112,18 @@ pub fn build_clients(
     jar: Option<&SharedJar>,
 ) -> ClientSet {
     let mut settings = settings.clone();
-    if network_uses_variables(&settings) {
+    if settings.uses_network_variables() {
         let ctx = sets.context(&[]);
         let mut resolver = vars::Resolver::new(&ctx);
-        resolver.resolve_in(&mut settings.proxy.url);
-        resolver.resolve_in(&mut settings.proxy.no_proxy);
-        for srv in &mut settings.dns.servers {
-            resolver.resolve_in(&mut srv.address);
-            resolver.resolve_in(&mut srv.bootstrap_ip);
-        }
+        settings.resolve_network_variables(&mut resolver);
     }
     http::build_client_set(&settings, jar)
 }
 
-/// 当前生效的代理设置（`{{var}}` 已按全局变量 + 当前环境展开，与建 client 时一致）。
+/// Effective proxy settings for the active workspace (with `{{var}}` expanded from global + active env).
 pub fn resolved_proxy(cx: &App) -> getcat_core::model::ProxySettings {
-    let mut proxy = crate::state::settings::current(cx).request.proxy.clone();
-    if proxy.url.contains("{{") || proxy.no_proxy.contains("{{") {
+    let mut proxy = crate::state::workspaces::effective_request_settings(cx).proxy;
+    if proxy.uses_variables() {
         let ctx = variables::variables(cx).context(&[]);
         let mut resolver = vars::Resolver::new(&ctx);
         resolver.resolve_in(&mut proxy.url);
@@ -143,9 +138,7 @@ pub fn proxy_uses_variables(settings: &RequestSettings) -> bool {
 }
 
 fn network_uses_variables(settings: &RequestSettings) -> bool {
-    settings.proxy.url.contains("{{")
-        || settings.proxy.no_proxy.contains("{{")
-        || settings.dns.uses_variables()
+    settings.uses_network_variables()
 }
 
 /// Runs an HTTP request on the tokio runtime for a request pinned to `env_id` (see
@@ -178,21 +171,14 @@ pub fn send_since_with_env(
 ) -> Task<anyhow::Result<Result<HttpResponse, RequestError>>> {
     // OAuth 2.0 令牌用全局缓存：取到 / 刷新的令牌留给后续请求
     req.tokens = oauth::tokens(cx);
-    // Expand variables in per-request custom DNS server addresses using the target environment.
+    // Expand variables in per-request custom DNS & proxy overrides using the target environment.
     let mut resolved_options = options;
-    if resolved_options.dns.uses_variables() {
+    if resolved_options.uses_network_variables() {
         let mut sets = variables::variables(cx).clone();
         sets.active_environment = env_id;
         let ctx = sets.context(&[]);
         let mut resolver = vars::Resolver::new(&ctx);
-        if let getcat_core::model::RequestDnsOverride::Custom { servers, .. } =
-            &mut resolved_options.dns
-        {
-            for srv in servers {
-                resolver.resolve_in(&mut srv.address);
-                resolver.resolve_in(&mut srv.bootstrap_ip);
-            }
-        }
+        resolved_options.resolve_network_variables(&mut resolver);
     }
     // 按主机挑带客户端证书的 client；匹配到的证书读不出来时直接报错，不会不带证书发出
     let set = client_set_for_env(cx, env_id);

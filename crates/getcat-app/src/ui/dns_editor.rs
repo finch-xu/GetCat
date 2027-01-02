@@ -29,7 +29,6 @@ use gpui_tokio::Tokio;
 
 use crate::bridge;
 use crate::i18n::{Locale, tr};
-use crate::state::settings;
 use crate::ui::format_duration;
 
 #[derive(Debug, Clone)]
@@ -251,7 +250,7 @@ impl DnsConfigEditor {
             }
         }
         let domain = self.test_domain.read(cx).value().trim().to_string();
-        let custom_cas = settings::current(cx).request.custom_ca_certs.clone();
+        let custom_cas = crate::state::workspaces::effective_request_settings(cx).custom_ca_certs;
 
         self.test_state = DnsTestState::Running;
         cx.notify();

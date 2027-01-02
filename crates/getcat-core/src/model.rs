@@ -108,7 +108,7 @@ impl Method {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
 pub struct KeyValue {
     pub key: String,
     pub value: String,
@@ -2990,6 +2990,118 @@ pub struct RequestOptions {
     /// Per-request DNS resolution override (`FollowGlobal` = follow workspace/global DNS settings).
     #[serde(default, skip_serializing_if = "RequestDnsOverride::is_default")]
     pub dns: RequestDnsOverride,
+    /// Per-request proxy override (`None` = inherit workspace/global proxy).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub proxy: Option<ProxySettings>,
+    /// Per-request host resolution overrides (`None` = inherit workspace/global hosts).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resolve_overrides: Option<Vec<KeyValue>>,
+    /// How `resolve_overrides` combines with inherited entries (`Append` or `Replace`).
+    #[serde(default, skip_serializing_if = "ListMergeMode::is_default")]
+    pub resolve_overrides_mode: ListMergeMode,
+    /// Per-request cookie handling override (`None` = inherit workspace/global; overrides legacy `disable_cookies`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cookies_enabled: Option<bool>,
+    /// Per-request post-quantum key exchange disable override (`None` = inherit; overrides legacy `disable_post_quantum`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub disable_post_quantum_override: Option<bool>,
+}
+
+/// How a list-valued override combines with inherited parent entries.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ListMergeMode {
+    /// Append entries onto the inherited parent list, replacing entries with the same key/host.
+    #[default]
+    Append,
+    /// Replace the inherited parent list completely.
+    Replace,
+}
+
+impl ListMergeMode {
+    pub const ALL: [Self; 2] = [Self::Append, Self::Replace];
+
+    pub fn is_default(&self) -> bool {
+        matches!(self, Self::Append)
+    }
+
+    pub fn index(self) -> usize {
+        match self {
+            Self::Append => 0,
+            Self::Replace => 1,
+        }
+    }
+
+    pub fn from_index(ix: usize) -> Self {
+        match ix {
+            1 => Self::Replace,
+            _ => Self::Append,
+        }
+    }
+}
+
+/// Combines inherited host resolve overrides with a child layer's overrides.
+pub fn merge_resolve_overrides(
+    base: &[KeyValue],
+    mode: ListMergeMode,
+    overlay: &[KeyValue],
+) -> Vec<KeyValue> {
+    match mode {
+        ListMergeMode::Replace => overlay.to_vec(),
+        ListMergeMode::Append => {
+            let mut out = base.to_vec();
+            for entry in overlay {
+                let needle = entry.key.trim();
+                if !needle.is_empty() {
+                    out.retain(|e| !e.key.trim().eq_ignore_ascii_case(needle));
+                }
+                out.push(entry.clone());
+            }
+            out
+        }
+    }
+}
+
+/// Combines inherited custom root CA certificate paths with a child layer's overrides.
+pub fn merge_custom_ca_certs(
+    base: &[PathBuf],
+    mode: ListMergeMode,
+    overlay: &[PathBuf],
+) -> Vec<PathBuf> {
+    match mode {
+        ListMergeMode::Replace => overlay.to_vec(),
+        ListMergeMode::Append => {
+            let mut out = base.to_vec();
+            for path in overlay {
+                if !out.iter().any(|existing| existing == path) {
+                    out.push(path.clone());
+                }
+            }
+            out
+        }
+    }
+}
+
+/// Combines inherited mTLS client certificates with a child layer's overrides (matching host replaced).
+pub fn merge_client_certs(
+    base: &[ClientCert],
+    mode: ListMergeMode,
+    overlay: &[ClientCert],
+) -> Vec<ClientCert> {
+    match mode {
+        ListMergeMode::Replace => overlay.to_vec(),
+        ListMergeMode::Append => {
+            let mut out = base.to_vec();
+            for cert in overlay {
+                let needle = cert.host.trim();
+                if !needle.is_empty() {
+                    out.retain(|existing| !existing.host.trim().eq_ignore_ascii_case(needle));
+                }
+                out.push(cert.clone());
+            }
+            out
+        }
+    }
 }
 
 fn is_true(v: &bool) -> bool {
@@ -3018,6 +3130,11 @@ impl Default for RequestOptions {
             llm_view_mode: None,
             llm_parse_think_tags: None,
             dns: RequestDnsOverride::default(),
+            proxy: None,
+            resolve_overrides: None,
+            resolve_overrides_mode: ListMergeMode::Append,
+            cookies_enabled: None,
+            disable_post_quantum_override: None,
         }
     }
 }
@@ -3027,6 +3144,18 @@ impl RequestOptions {
         *self == RequestOptions::default()
     }
 
+    /// Effective per-request cookies override (`Some(bool)` when explicitly set, `None` when inherited).
+    pub fn effective_cookies_override(&self) -> Option<bool> {
+        self.cookies_enabled
+            .or_else(|| self.disable_cookies.then_some(false))
+    }
+
+    /// Effective per-request disable-PQ override (`Some(bool)` when explicitly set, `None` when inherited).
+    pub fn effective_disable_pq_override(&self) -> Option<bool> {
+        self.disable_post_quantum_override
+            .or_else(|| self.disable_post_quantum.then_some(true))
+    }
+
     /// Number of fields differing from defaults (for the `Settings (N)` tab badge).
     pub fn override_count(&self) -> usize {
         let d = Self::default();
@@ -3034,12 +3163,12 @@ impl RequestOptions {
             + usize::from(self.tls_version != d.tls_version)
             + usize::from(self.security_probe != d.security_probe)
             + usize::from(self.fresh_connection != d.fresh_connection)
-            + usize::from(self.disable_post_quantum != d.disable_post_quantum)
+            + usize::from(self.effective_disable_pq_override().is_some())
             + usize::from(self.timeout_secs.is_some())
             + usize::from(self.verify_tls.is_some())
             + usize::from(self.follow_redirects.is_some())
             + usize::from(self.max_redirects.is_some())
-            + usize::from(self.disable_cookies)
+            + usize::from(self.effective_cookies_override().is_some())
             + usize::from(!self.encode_url)
             + usize::from(self.follow_original_method)
             + usize::from(self.follow_auth_header)
@@ -3049,6 +3178,8 @@ impl RequestOptions {
             + usize::from(self.llm_view_mode.is_some())
             + usize::from(self.llm_parse_think_tags.is_some())
             + usize::from(!self.dns.is_default())
+            + usize::from(self.proxy.is_some())
+            + usize::from(self.resolve_overrides.is_some())
     }
 
     /// Resolves the effective LLM response content mode (per-request override > global default).
@@ -3067,17 +3198,45 @@ impl RequestOptions {
             .unwrap_or(app.llm_parse_think_tags)
     }
 
+    /// Whether per-request DNS or proxy settings reference `{{var}}` placeholders.
+    pub fn uses_network_variables(&self) -> bool {
+        self.dns.uses_variables()
+            || self
+                .proxy
+                .as_ref()
+                .is_some_and(ProxySettings::uses_variables)
+    }
+
+    /// Expands `{{var}}` placeholders in per-request DNS and proxy overrides.
+    pub fn resolve_network_variables(&mut self, resolver: &mut crate::vars::Resolver<'_>) {
+        if let RequestDnsOverride::Custom { servers, .. } = &mut self.dns {
+            for srv in servers {
+                resolver.resolve_in(&mut srv.address);
+                resolver.resolve_in(&mut srv.bootstrap_ip);
+            }
+        }
+        if let Some(proxy) = &mut self.proxy {
+            resolver.resolve_in(&mut proxy.url);
+            resolver.resolve_in(&mut proxy.no_proxy);
+        }
+    }
+
     /// Options that select which pre-built client instance is used.
     pub fn client_key(&self) -> ClientKey {
         ClientKey {
             http_version: self.http_version,
             tls_version: self.tls_version,
             fresh_connection: self.fresh_connection,
-            post_quantum: !self.disable_post_quantum,
+            post_quantum: self.effective_disable_pq_override().map(|d| !d),
             verify_tls: self.verify_tls,
-            disable_cookies: self.disable_cookies,
+            cookies_enabled: self.effective_cookies_override(),
             unix_socket: self.unix_socket.trim().to_string(),
             dns: self.dns.clone(),
+            proxy: self.proxy.clone(),
+            resolve_overrides: self
+                .resolve_overrides
+                .as_ref()
+                .map(|list| (self.resolve_overrides_mode, list.clone())),
         }
     }
 }
@@ -3088,11 +3247,13 @@ pub struct ClientKey {
     pub http_version: HttpVersionPref,
     pub tls_version: TlsVersionPref,
     pub fresh_connection: bool,
-    pub post_quantum: bool,
+    pub post_quantum: Option<bool>,
     pub verify_tls: Option<bool>,
-    pub disable_cookies: bool,
+    pub cookies_enabled: Option<bool>,
     pub unix_socket: String,
     pub dns: RequestDnsOverride,
+    pub proxy: Option<ProxySettings>,
+    pub resolve_overrides: Option<(ListMergeMode, Vec<KeyValue>)>,
 }
 
 impl Default for ClientKey {
@@ -3117,6 +3278,12 @@ pub struct RequestSettings {
     /// Default HTTP protocol version for requests set to `Auto`.
     #[serde(default)]
     pub http_version: HttpVersionPref,
+    /// Default TLS protocol version for requests set to `Auto`.
+    #[serde(default)]
+    pub tls_version: TlsVersionPref,
+    /// Disable post-quantum TLS key exchange by default (use classic ECDHE only).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub disable_post_quantum: bool,
     /// 整个请求（连接 + 读完响应）的总超时，秒；0 表示不限（默认值，见 [`default_timeout_secs`]）。
     #[serde(default = "default_timeout_secs")]
     pub timeout_secs: u64,
@@ -3532,7 +3699,7 @@ impl Default for ClientCertKind {
 }
 
 /// 代理模式。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ProxyMode {
     /// 跟随系统（`HTTP_PROXY` / `HTTPS_PROXY` / `NO_PROXY` 与系统代理设置）。
@@ -3557,7 +3724,7 @@ impl ProxyMode {
 }
 
 /// 代理设置。`url` 与 `no_proxy` 支持 `{{var}}`（构建 client 前由调用方按当前变量展开）。
-#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
 pub struct ProxySettings {
     #[serde(default)]
     pub mode: ProxyMode,
@@ -3581,6 +3748,10 @@ pub enum ProxyError {
 }
 
 impl ProxySettings {
+    pub fn uses_variables(&self) -> bool {
+        self.url.contains("{{") || self.no_proxy.contains("{{")
+    }
+
     /// 手动模式下校验代理地址；含 `{{` 的留到展开后再说。
     pub fn validate(&self) -> Result<(), ProxyError> {
         if self.mode != ProxyMode::Manual {
@@ -3621,6 +3792,8 @@ impl Default for RequestSettings {
     fn default() -> Self {
         Self {
             http_version: HttpVersionPref::Auto,
+            tls_version: TlsVersionPref::Auto,
+            disable_post_quantum: false,
             timeout_secs: default_timeout_secs(),
             follow_redirects: true,
             max_redirects: default_max_redirects(),
@@ -3632,6 +3805,27 @@ impl Default for RequestSettings {
             custom_ca_certs: Vec::new(),
             resolve_overrides: Vec::new(),
             dns: DnsSettings::default(),
+        }
+    }
+}
+
+impl RequestSettings {
+    /// Whether proxy or custom DNS settings reference `{{var}}` placeholders.
+    pub fn uses_network_variables(&self) -> bool {
+        self.proxy.uses_variables() || self.dns.uses_variables()
+    }
+
+    /// Expands `{{var}}` placeholders in proxy and custom DNS server entries.
+    pub fn resolve_network_variables(&mut self, resolver: &mut crate::vars::Resolver<'_>) {
+        if self.proxy.uses_variables() {
+            resolver.resolve_in(&mut self.proxy.url);
+            resolver.resolve_in(&mut self.proxy.no_proxy);
+        }
+        if self.dns.uses_variables() {
+            for srv in &mut self.dns.servers {
+                resolver.resolve_in(&mut srv.address);
+                resolver.resolve_in(&mut srv.bootstrap_ip);
+            }
         }
     }
 }
